@@ -16062,6 +16062,20 @@ class ProjectRegistry:
         d["survey_data"] = _json_sanitize(json.loads(d.pop("survey_data") or "{}"))
         return d
 
+    def latest_filesystem_survey_id(self, fs_slug: str) -> int | None:
+        """TR-107 P1b: the id of the row `get_latest_filesystem_survey` would return, without reading or decoding its
+        survey_data. The WHERE and ORDER BY are exactly that method's, with no tie-break added, so `survey_memo.SurveyMemo`
+        can hand back the same row from its one list read."""
+        normalized = self._normalize_slug(fs_slug)
+        with self._conn() as conn:
+            row = conn.execute(
+                """SELECT id FROM filesystem_surveys
+                   WHERE filesystem_slug = ?
+                   ORDER BY surveyed_at DESC LIMIT 1""",
+                (normalized,),
+            ).fetchone()
+        return int(row["id"]) if row else None
+
     def list_filesystem_surveys(self, fs_slug: str) -> list[dict]:
         """List all survey runs for a filesystem ordered by timestamp."""
         normalized = self._normalize_slug(fs_slug)
