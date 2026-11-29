@@ -221,16 +221,36 @@ function reviewGoneHtml(list, it) {
 
 /** One list: its heading with the count, the first `shown` proposals, "more (N)" for the rest, then the verdicts whose
  *  proposal a later run did not make again ("no longer proposed"). */
+/** TR-107 R2: what the heading says about rows the run did not keep. A run's `matched_not_kept` counts the matches it cut
+ *  ("showing 500 of N matches"); a run stored before TR-107 counted only columns (`not_kept`), said as columns, never
+ *  as matches. */
+function notKeptWords(items, section) {
+  const cut = section.matched_not_kept;
+  if (cut) return ` · showing ${items.length} of ${items.length + cut} matches; the rest were not kept by this run`;
+  if (cut == null && section.not_kept) return ` · ${section.not_kept} columns not kept by the run`;
+  return '';
+}
+
+/** TR-107 R1: no_match and unmatched_patterned are findings, not proposals. One line counts the patterned ones and
+ *  links to their list on the Survey page (TR-71: the detail stays there). */
+function patternedLineHtml(section) {
+  const n = section.patterned || 0;
+  if (!n) return '';
+  return `<div data-review-patterned class="mt-s1 text-provenance text-ink-muted">${esc(n === 1 ? '1 column looks patterned but matches no data class' : `${n} columns look patterned but match no data class`)}
+    · <button type="button" data-review-patterned-link class="cursor-pointer bg-transparent p-0 text-provenance text-accent-ink underline">see the list on the Survey page</button></div>`;
+}
+
 function reviewListHtml(list, section, shown, signedIn) {
   const items = section.items || [];
   const gone = section.gone || [];
   if (!items.length && !gone.length) {
-    return `<div data-review-list="${list.key}" class="mt-s2"><div class="text-caps uppercase tracking-caps text-ink-muted">${esc(list.title)} · none proposed</div></div>`;
+    return `<div data-review-list="${list.key}" class="mt-s2"><div class="text-caps uppercase tracking-caps text-ink-muted">${esc(list.title)} · none proposed</div>${patternedLineHtml(section)}</div>`;
   }
   const rest = Math.max(0, items.length - shown.n);
   const goneRest = Math.max(0, gone.length - shown.g);
   return `<div data-review-list="${list.key}" class="mt-s2">
-    <div class="text-caps uppercase tracking-caps text-ink-muted">${esc(list.title)} · ${items.length}${section.not_kept ? ` · ${section.not_kept} more not kept by the run` : ''}</div>
+    <div class="text-caps uppercase tracking-caps text-ink-muted">${esc(list.title)} · ${items.length}${esc(notKeptWords(items, section))}</div>
+    ${patternedLineHtml(section)}
     ${items.slice(0, shown.n).map((it) => reviewItemHtml(list, it, signedIn)).join('')}
     ${rest ? `<button type="button" data-review-more="${list.key}" class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">more (${rest})</button>` : ''}
     ${gone.length ? `<div class="mt-s1 text-provenance text-ink-muted">${esc(section.gone.length)} no longer proposed</div>
@@ -276,6 +296,11 @@ export async function renderFilesystemReview(el, slug) {
     const details = el.querySelector('[data-fs-review-details]');
     el.querySelectorAll('[data-review-more]').forEach((b) => b.addEventListener('click', () => { shownBy[b.dataset.reviewMore].n += REVIEW_PAGE; draw(true); }));
     el.querySelectorAll('[data-review-more-gone]').forEach((b) => b.addEventListener('click', () => { shownBy[b.dataset.reviewMoreGone].g += REVIEW_PAGE; draw(true); }));
+    // TR-107 R1: the patterned columns' list is on the Survey & analyses tab (the data-class match card)
+    el.querySelectorAll('[data-review-patterned-link]').forEach((b) => b.addEventListener('click', () => {
+      const tab = document.querySelector('[data-subtab="survey"]');
+      if (tab) tab.click();
+    }));
     el.querySelectorAll('[data-review-verdict]').forEach((b) => b.addEventListener('click', async () => {
       if (b.disabled || b.dataset.pending) return;                  // a second press is ignored
       b.dataset.pending = '1';

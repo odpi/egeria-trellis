@@ -89,9 +89,11 @@ test('a run shows its words, the proposal rule, the matches worth a look by file
   assert.match(text(sec), /every match is a proposal · a person confirms it; nothing is published to Egeria/);
   const table = host.querySelector('[data-fs-measure-table="class-match"]');
   const rows = [...table.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map(text).join(' '));
-  assert.equal(rows.length, 2, 'the established match and the proposal; "no class matched" is in the words, not the table');
+  // TR-107 R3: the Proposals table lists the data-class matches only; the pattern no class has is in its own folded list
+  assert.equal(rows.length, 1, 'the match; the pattern is in "Patterned, no data class"; "no class matched" is in the words');
   assert.match(rows[0], /hr\/payroll\.csv email matches Email Address yes .*head sample of 24 of 24 rows/);
-  assert.match(rows[1], /id a pattern no class has · proposal uuid/);
+  const patterned = host.querySelector('[data-fs-class-patterned] [data-fs-measure-table="class-patterned"] tbody tr');
+  assert.match([...patterned.querySelectorAll('td')].map(text).join(' '), /^hr\/payroll\.csv id uuid/);
   assert.match(text(host.querySelector('[data-fs-class-names]')), /1 file whose name suggests personal data · on the name only/);
   const name = host.querySelector('[data-fs-measure-table="class-names"] tbody tr');
   assert.deepEqual([...name.querySelectorAll('td')].map(text), ['hr/payroll.csv', 'hr, payroll']);

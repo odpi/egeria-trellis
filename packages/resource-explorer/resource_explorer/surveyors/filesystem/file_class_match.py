@@ -41,8 +41,13 @@ STALE_WORDS = "newer profiles exist · match again to bring this up to date"
 SAMPLE_BYTES = 1024 * 1024
 #: Values kept per column (non-null, in file order).
 MAX_VALUES = 200
-#: Matches kept on the run row (privacy-relevant and established first).
+#: Rows kept on the run row: the data-class matches first (PROPOSED_VERDICTS), then privacy-relevant, then the rest.
 MAX_KEPT = 500
+#: TR-107 R1: the verdicts that make a column a data-class PROPOSAL, the one definition everything reads: the count
+#: (`matching`), the cap's rank (`_rank`), Curate's review (`fs_review.class_proposals`) and the card's Proposals table
+#: (fs-survey.js mirrors it). no_match and unmatched_patterned are findings, not proposals. Not
+#: `column_matching.ESTABLISHED_VERDICTS`, which the database path uses and which counts those two as established.
+PROPOSED_VERDICTS = frozenset({"matched", "partial_match"})
 CLAIM_STALE_SECONDS = 900
 ALREADY_RUNNING_WORDS = "a data-class match for {slug} is already running"
 #: Words in a file or folder name that suggest personal data. A proposal on the name only, said so.
@@ -178,14 +183,31 @@ _VERDICT_RANK = {"matched": 0, "partial_match": 0, "unmatched_patterned": 1, "no
 
 
 def _rank(d: dict) -> tuple:
-    return (not d["privacy_relevant"], _VERDICT_RANK.get(d["verdict"], 3), -d["confidence"], d["file_path"], d["column"])
+    # TR-107 R2: a data-class match ranks ahead of every non-match BEFORE privacy_relevant, so MAX_KEPT keeps the matches
+    # (a privacy-relevant no_match used to rank ahead of a match that was not privacy-relevant).
+    return (d["verdict"] not in PROPOSED_VERDICTS, not d["privacy_relevant"], _VERDICT_RANK.get(d["verdict"], 3),
+            -d["confidence"], d["file_path"], d["column"])
 
 
 def matching(verdicts: dict | None) -> int:
-    """TR-128(a): the columns that MATCH a data class: matched and partial_match, by verdict. Not `established`, which
+    """TR-128(a): the columns that MATCH a data class: the PROPOSED_VERDICTS, by verdict. Not `established`, which
     also counts no_match and unmatched_patterned (both are findings, neither is a match)."""
     v = verdicts or {}
-    return int(v.get("matched", 0)) + int(v.get("partial_match", 0))
+    return sum(int(v.get(k, 0)) for k in PROPOSED_VERDICTS)
+
+
+def columns_not_kept(metrics: dict | None) -> int:
+    """TR-107 R2 counts: the columns the run did not keep on its row. A run stored before TR-107 wrote this count as
+    `matches_not_kept`; it is read as columns, never as matches."""
+    m = metrics or {}
+    return int(m.get("columns_not_kept", m.get("matches_not_kept")) or 0)
+
+
+def matched_not_kept(metrics: dict | None) -> int | None:
+    """TR-107 R2 counts: the data-class matches the run did not keep, or None for a run stored before TR-107 (which
+    never counted them: its `matches_not_kept` is columns, see `columns_not_kept`)."""
+    m = metrics or {}
+    return int(m["matched_not_kept"] or 0) if "matched_not_kept" in m else None
 
 
 def run_file_class_match(fs_entity, registry, *, catalog_loader: Callable[[], object] | None = None) -> dict:
@@ -286,7 +308,10 @@ def run_file_class_match(fs_entity, registry, *, catalog_loader: Callable[[], ob
             "file_outcomes": dict(Counter(f["outcome"] for f in files_out)),
             "name_signals": names[:200], "name_signal_files": len(names),
             "catalog": catalog.as_dict(), "matches": matches[:MAX_KEPT],
-            "matches_not_kept": max(0, len(matches) - MAX_KEPT),
+            # TR-107 R2 counts: `columns_not_kept` is what `matches_not_kept` used to mean; `matched_not_kept` is the
+            # matches among them (0 unless the matches alone pass MAX_KEPT, since they rank first).
+            "columns_not_kept": max(0, len(matches) - MAX_KEPT),
+            "matched_not_kept": sum(1 for d in matches[MAX_KEPT:] if d["verdict"] in PROPOSED_VERDICTS),
             "sample": {"bytes": SAMPLE_BYTES, "max_values": MAX_VALUES, "strategy": "head"},
             "machine": fp.machine(),
         }
