@@ -4,8 +4,10 @@ Two lists, both RE's own records (nothing here calls Egeria):
 
 * **folder descriptions**: the newest walk's `folder_narratives` (each README-type file's title and first paragraph,
   `walk_extensions.folder_narratives`), one proposal per narrative file;
-* **data-class matches**: the newest `file_data_class_match` run's established matches (a profiled column that matches a
-  data class Egeria holds), one proposal per file, column and class.
+* **data-class matches**: the newest `file_data_class_match` run's kept rows whose verdict is matched or partial_match
+  (`file_class_match.PROPOSED_VERDICTS`: a profiled column that matches a data class Egeria holds), one proposal per file,
+  column and class. TR-107: no_match and unmatched_patterned are findings, not proposals; the review only counts the
+  patterned ones.
 
 **The verdict store** is `resource_scope_events` (the signed, append-only selection record Curate's other choices already
 use), not a new table. Its `locator` is free text, so a proposal's key (a file path, a column and a class) fits; its
@@ -65,18 +67,25 @@ def folder_proposals(registry, slug: str) -> tuple[str, list[dict]]:
     return run, out
 
 
-def class_proposals(registry, slug: str) -> tuple[str, list[dict], int]:
-    """(the match run's time, one proposal per established match, matches the run did not keep), from the newest
-    `file_data_class_match` run. `("", [], 0)` when it never ran."""
+def class_proposals(registry, slug: str) -> tuple[str, list[dict], dict]:
+    """(the match run's time, one proposal per data-class match, the run's counts), from the newest
+    `file_data_class_match` run. `("", [], counts)` when it never ran.
+
+    TR-107 R1: a proposal is a kept row whose verdict is in `file_class_match.PROPOSED_VERDICTS` (matched,
+    partial_match). no_match and unmatched_patterned are findings: never proposed, only counted (`patterned`).
+    The counts: `columns_not_kept` (an old run's `matches_not_kept`, read as columns), `matched_not_kept` (None for an
+    old run, which never counted it) and `patterned` (the run's unmatched_patterned columns)."""
     from resource_explorer.surveyors.filesystem import file_class_match as fcm
 
     rows = registry.query_step_runs(slug=slug, step_key=fcm.STEP_KEY, entity_type="filesystem", limit=1)
     m = (rows[0].get("metrics") or {}) if rows else {}
+    counts = {"columns_not_kept": fcm.columns_not_kept(m), "matched_not_kept": fcm.matched_not_kept(m),
+              "patterned": int((m.get("verdicts") or {}).get("unmatched_patterned") or 0)}
     if not m:
-        return "", [], 0
+        return "", [], counts
     out = []
     for d in m.get("matches") or []:
-        if not d.get("established"):
+        if d.get("verdict") not in fcm.PROPOSED_VERDICTS:
             continue
         cls = d.get("matched_qualified_name") or d.get("matched_guid") or ""
         file_path, column = str(d.get("file_path") or ""), str(d.get("column") or "")
@@ -87,7 +96,7 @@ def class_proposals(registry, slug: str) -> tuple[str, list[dict], int]:
                     "confidence": d.get("confidence"), "privacy_relevant": bool(d.get("privacy_relevant")),
                     # TR-126: where the values came from, when RE read them for matching only (an Egeria-profiled file)
                     "read_note": str(d.get("read_note") or "")})
-    return str(m.get("ran_at") or ""), out, int(m.get("matches_not_kept") or 0)
+    return str(m.get("ran_at") or ""), out, counts
 
 
 # ── the verdicts ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -107,14 +116,15 @@ def _verdict_view(ev: dict | None) -> dict | None:
     return {"verdict": ev["choice"], "by": ev["author"], "at": ev["changed_at"], "run": ev.get("proposal_rule") or ""}
 
 
-def _section(kind: str, run: str, proposals: list[dict], verdicts: dict[str, dict], *, not_kept: int = 0) -> dict:
+def _section(kind: str, run: str, proposals: list[dict], verdicts: dict[str, dict], *, not_kept: int = 0,
+             **counts) -> dict:
     items = [{**p, "listed": True, "verdict": _verdict_view(verdicts.get(p["key"]))} for p in proposals]
     here = {p["key"] for p in proposals}
     gone = [{"key": k, "listed": False, "words": GONE_WORDS, "verdict": _verdict_view(ev),
              **_gone_fields(kind, k)} for k, ev in verdicts.items() if k not in here]
     confirmed = sum(1 for i in items if (i["verdict"] or {}).get("verdict") == CONFIRM)
     rejected = sum(1 for i in items if (i["verdict"] or {}).get("verdict") == REJECT)
-    return {"kind": kind, "run": run, "items": items, "gone": gone, "not_kept": not_kept,
+    return {"kind": kind, "run": run, "items": items, "gone": gone, "not_kept": not_kept, **counts,
             "proposed": len(items), "confirmed": confirmed, "rejected": rejected,
             "to_review": len(items) - confirmed - rejected}
 
@@ -132,9 +142,11 @@ def build_review(registry, slug: str) -> dict:
     """Both lists with each proposal's verdict, and the counts the collapsed band reads. Read-only."""
     verdicts = current_verdicts(registry, slug)
     f_run, f_items = folder_proposals(registry, slug)
-    c_run, c_items, c_not_kept = class_proposals(registry, slug)
+    c_run, c_items, c_counts = class_proposals(registry, slug)
     folders = _section(KIND_FOLDER, f_run, f_items, verdicts[KIND_FOLDER])
-    classes = _section(KIND_CLASS, c_run, c_items, verdicts[KIND_CLASS], not_kept=c_not_kept)
+    # `not_kept` keeps its meaning (columns the run did not keep); the "showing … of N matches" line reads matched_not_kept
+    classes = _section(KIND_CLASS, c_run, c_items, verdicts[KIND_CLASS], not_kept=c_counts["columns_not_kept"],
+                       matched_not_kept=c_counts["matched_not_kept"], patterned=c_counts["patterned"])
     return {"folders": folders, "classes": classes,
             "to_review": folders["to_review"] + classes["to_review"],
             "confirmed": folders["confirmed"] + classes["confirmed"],

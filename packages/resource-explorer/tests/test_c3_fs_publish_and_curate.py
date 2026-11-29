@@ -252,7 +252,9 @@ def _class_run(registry, matches, *, ran_at="2026-11-19T02:00:00", not_kept=0):
 
 
 def _match(file, column, cls="Email Address", guid="dc-1", *, established=True):
-    return {"file_path": file, "column": column, "established": established, "matched_qualified_name": f"DataClass::{cls}",
+    # TR-107: a stored row carries its verdict, which decides whether it is proposed
+    return {"file_path": file, "column": column, "verdict": "matched" if established else "no_match",
+            "established": established, "matched_qualified_name": f"DataClass::{cls}",
             "matched_display_name": cls, "matched_guid": guid, "confidence": 90, "privacy_relevant": True}
 
 
@@ -436,7 +438,7 @@ def test_confirmed_match_confidence_is_sent_as_int(api, registry, tmp_path, monk
                              entity_type="filesystem", source="resource-explorer",
                              executor="local", metrics={
         "ran_at": "2026-11-19T03:00:00",
-        "matches": [{"file_path": "a.csv", "column": "email", "established": True,
+        "matches": [{"file_path": "a.csv", "column": "email", "verdict": "matched", "established": True,
                      "matched_qualified_name": "DataClass::Email Address",
                      "matched_display_name": "Email Address", "matched_guid": "dc-1",
                      "confidence": 87, "privacy_relevant": True}],

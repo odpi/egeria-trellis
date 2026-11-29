@@ -568,6 +568,10 @@ export function narrativeDocsHtml(nd) {
   </div>`;
 }
 
+/** TR-107 R1: the verdicts that make a column a data-class proposal. Mirrors file_class_match.PROPOSED_VERDICTS
+ *  (Python); change both together. */
+export const PROPOSED_VERDICTS = new Set(['matched', 'partial_match']);
+
 const VERDICT_WORDS = { matched: 'matches', partial_match: 'partly matches', unmatched_patterned: 'a pattern no class has · proposal',
   no_match: 'no class matched', inconclusive: 'inconclusive', not_sampled: 'not sampled', no_candidates: 'not compared',
   not_applicable: 'not applicable' };
@@ -583,10 +587,15 @@ export function classMatchHtml(cm, fold = null) {
     <div data-fs-class-price data-fs-class-priced="${price.priced ? 'yes' : 'no'}" class="text-caveat text-ink">${esc(price.words || W.notPriced)}</div>`;
   const run = cm.run;
   if (!run) return `<div data-fs-class data-fs-class-state="none" class="mt-s3">${head}<div class="text-provenance text-ink-muted">${esc(W.classNotRun)}</div></div>`;
-  const shown = (run.matches || []).filter((m) => m.established || m.verdict === 'unmatched_patterned');
+  // TR-107 R3: the Proposals table lists the data-class matches only; a pattern no class has is in its own folded list;
+  // no_match is a count in the run's words, never listed.
+  const shown = (run.matches || []).filter((m) => PROPOSED_VERDICTS.has(m.verdict));
+  const patterned = (run.matches || []).filter((m) => m.verdict === 'unmatched_patterned');
   const rows = shown.map((m) => [m.file_path, m.header_suspect ? '(header looks like data)' : m.column,
     VERDICT_WORDS[m.verdict] || m.verdict, m.matched_display_name || (m.detected_patterns || []).join(', ') || dash,
     m.privacy_relevant ? 'yes' : '', m.statement]);
+  const pRows = patterned.map((m) => [m.file_path, m.header_suspect ? '(header looks like data)' : m.column,
+    (m.detected_patterns || []).join(', ') || dash, m.privacy_relevant ? 'yes' : '', m.statement]);
   const names = (run.name_signals || []).map((n) => [n.file_path, (n.words || []).join(', ')]);
   const notOpened = (run.file_outcomes || {}).egeria_profiled;
   const readForMatching = (run.file_outcomes || {}).egeria_profiled_sampled;
@@ -595,6 +604,8 @@ export function classMatchHtml(cm, fold = null) {
     ${notOpened ? `<div data-fs-class-egeria class="text-provenance text-ink-muted">${esc(`${num(notOpened)} file${notOpened === 1 ? '' : 's'} profiled by Egeria · could not be read here, so not sampled`)}</div>` : ''}
     <div class="text-provenance text-ink-muted">${esc(run.rule || '')}</div>
     ${rows.length ? measureTableHtml('class-match', 'Proposals', ['File', 'Column', 'Verdict', 'Class or pattern', 'Privacy', 'Statement'], rows) : ''}
+    ${pRows.length ? `<details data-fs-class-patterned class="mt-s2"><summary class="cursor-pointer text-caveat text-ink">${esc(`Patterned, no data class · ${num(pRows.length)}`)}</summary>
+      ${measureTableHtml('class-patterned', 'Patterned, no data class', ['File', 'Column', 'Pattern', 'Privacy', 'Statement'], pRows)}</details>` : ''}
     ${names.length ? `<div data-fs-class-names class="text-provenance text-ink">${esc(W.classNames(run.name_signal_files))}</div>
       ${measureTableHtml('class-names', 'Names', ['File', 'Words'], names)}` : ''}`;
   // The price and the stale warning stay outside the fold.
@@ -608,7 +619,7 @@ export function classMatchHtml(cm, fold = null) {
 /** Personal or sensitive data's rows: the proposals and names in its tables. */
 function classRows(cm) {
   const run = cm && cm.run;
-  const n = run ? (run.matches || []).filter((m) => m.established || m.verdict === 'unmatched_patterned').length
+  const n = run ? (run.matches || []).filter((m) => PROPOSED_VERDICTS.has(m.verdict) || m.verdict === 'unmatched_patterned').length
     + (run.name_signals || []).length : 0;
   return { rows: n, hasTable: n > 0 };
 }

@@ -89,9 +89,12 @@ def test_a_cut_at_the_cap_keeps_every_real_match(monkeypatch):
     assert set(kept) == {"m1", "m2", "p1"}
 
 
-def test_privacy_relevant_rows_still_come_first():
-    rows = [_d("matched", 96, "m"), _d("unmatched_patterned", 70, "u", privacy=True)]
-    assert [d["column"] for d in sorted(rows, key=fcm._rank)][0] == "u"
+def test_privacy_relevant_rows_come_first_after_the_matches():
+    """TR-107 R2 replaced TR-128's "privacy-relevant rows still come first": a match now ranks ahead of every non-match
+    BEFORE privacy_relevant; privacy_relevant still orders the rows within the matches and within the findings."""
+    rows = [_d("no_match", 100, "n"), _d("matched", 96, "m"), _d("unmatched_patterned", 70, "u", privacy=True),
+            _d("matched", 90, "mp", privacy=True)]
+    assert [d["column"] for d in sorted(rows, key=fcm._rank)] == ["mp", "m", "u", "n"]
 
 
 # ── (c) a Send to a file system that is not published answers 409, not 502 ──────────────────────────────────────
