@@ -92,15 +92,16 @@ def test_the_server_tree_is_stopped_the_same_way(home):
         _reap(parent.pid, child)
 
 
-def test_a_child_that_will_not_stop_is_not_reported_as_stopped(home):
+def test_a_child_that_ignores_term_gets_kill_after_the_grace_period(home):
+    """TR-140 (B3): TERM first, then KILL after PREFECT_DOWN_WAIT. Before TR-140 such a child was named and left alive."""
     parent, child = _tree(home, "worker", child_ignores_term=True)
     try:
         out = _down(home, PREFECT_DOWN_WAIT="1")
-        assert _alive(child)
-        assert "Stopped worker" not in out.stdout
-        assert "did not stop" in out.stdout + out.stderr and str(child) in out.stdout + out.stderr
-        assert out.returncode != 0
-        assert (home / ".prefect-run" / "worker.pid").exists()      # kept, so a second run tries again
+        time.sleep(0.2)
+        assert not _alive(child), out.stdout
+        assert f"still running 1s after SIGTERM (pid {child}" in out.stdout and "after SIGKILL" in out.stdout
+        assert out.returncode == 0
+        assert not (home / ".prefect-run" / "worker.pid").exists()
     finally:
         _reap(parent.pid, child)
 
