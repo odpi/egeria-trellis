@@ -23,7 +23,7 @@ dependencies = [
     "trellis-accel",
     # Chat votes and their triage (advisor/feedback_store.py, Phase 2 A-F1), shared with Resource Explorer --
     # packages/trellis-feedback. The `api` extra brings the router EA mounts at /api/feedback/v2.
-    "trellis-feedback[api]>=0.3,<0.4",
+    "trellis-feedback[api]>=0.3,<0.5",
     "docling>=2.150.0",
     "click>=8.1.0",
     "rich>=13.7.0",
