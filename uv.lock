@@ -10292,7 +10292,7 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "trellis-feedback"
-version = "0.3.0"
+version = "0.4.0"
 source = { editable = "packages/trellis-feedback" }
 dependencies = [
     { name = "sqlalchemy" },
@@ -10535,7 +10535,7 @@ requires-dist = [{ name = "starlette", specifier = ">=0.37.0" }]
 
 [[package]]
 name = "trellis-vectorstore"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "packages/trellis-vectorstore" }
 dependencies = [
     { name = "numpy" },

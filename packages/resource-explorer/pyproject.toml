@@ -17,7 +17,7 @@ dependencies = [
     "trellis-microflow",
     # Shared vector-store implementation (BaseVectorStore/PgVectorStore),
     # extracted alongside Egeria Advisor's equivalent — packages/trellis-vectorstore
-    "trellis-vectorstore",
+    "trellis-vectorstore>=0.2,<0.3",
     # Containment trees over ingested artifacts, OFF by default
     # (ARTIFACT_TREE_ENABLED) — packages/trellis-artifact-tree
     "trellis-artifact-tree",
@@ -42,7 +42,7 @@ dependencies = [
     "trellis-auth",
     # Page feedback and its triage (feedback_store.py), shared with Egeria Advisor —
     # packages/trellis-feedback, docs/trellis-feedback-extraction.md.
-    "trellis-feedback>=0.2,<0.4",  # stats() reads its items table directly
+    "trellis-feedback>=0.4,<0.5",  # stats() reads its items table directly
     # The browser pieces shared with Egeria Advisor (the looks, column resizing, markdown, the envelope
     # renderer) -- packages/trellis-ui, served at /static/trellis-ui/ (web/app.py). Declared for the reason
     # trellis-auth is: a root sources entry makes it available, not required.
