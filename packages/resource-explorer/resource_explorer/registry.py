@@ -16095,6 +16095,47 @@ class ProjectRegistry:
             result.append(d)
         return result
 
+    def newest_narratives_survey(self, fs_slug: str) -> dict | None:
+        """TR-107 D-107-9: the survey row `narrative_docs.newest_narratives` selects, decoding rows one at a time instead
+        of all of them. A read only; not a survey writer.
+
+        The row ids and surveyed_at are read with `list_filesystem_surveys`' own WHERE and ORDER BY (no blob), then put in
+        a stable Python sort on surveyed_at, descending: a Python string comparison like `max`'s, whatever the
+        backend's collation, with equal values left in the SQL order. Rows are decoded in that order, each exactly as
+        `list_filesystem_surveys` decodes it, and the first whose `folder_narratives` is a list is returned (None when
+        none is).
+
+        Exact because every writer of `folder_narratives` (walk_extensions.attach_extensions and its two callers) stores
+        the walk's `surveyed_at` as `walk_extensions.run_id`, as the blob's `surveyed_at` and as the column, so a
+        narrative row's selection key IS its column value. `newest_narratives` falls back to the full read when the row
+        returned here breaks that. Not covered: an OLDER narrative row edited by hand so that its key is larger than
+        its column; today's full read would pick that row, this read picks the newer one (stated difference, D-107-9).
+        """
+        normalized = self._normalize_slug(fs_slug)
+        with self._conn() as conn:
+            heads = [dict(h) for h in conn.execute(
+                """SELECT id, surveyed_at
+                   FROM filesystem_surveys
+                   WHERE filesystem_slug = ?
+                   ORDER BY surveyed_at DESC""",
+                (normalized,),
+            ).fetchall()]
+            for head in sorted(heads, key=lambda h: h.get("surveyed_at") or "", reverse=True):
+                row = conn.execute(
+                    """SELECT id, filesystem_slug, surveyed_at, egeria_report_guid,
+                              file_count, data_file_count, total_size_bytes, source, survey_data
+                       FROM filesystem_surveys
+                       WHERE id = ?""",
+                    (head["id"],),
+                ).fetchone()
+                if row is None:
+                    continue
+                d = dict(row)
+                d["survey_data"] = _json_sanitize(json.loads(d.pop("survey_data") or "{}"))
+                if isinstance((d.get("survey_data") or {}).get("folder_narratives"), list):
+                    return d
+        return None
+
     def _row_to_filesystem(self, row: sqlite3.Row) -> FileSystemEntity:
         """Convert a file_systems row to a FileSystemEntity dataclass."""
         import dataclasses

@@ -85,9 +85,45 @@ def collection_for(store, slug: str) -> str:
     return store.collection_name(f"fs_{slug}", COLLECTION_TYPE)
 
 
+#: Slugs the D-107-9 guard has already warned about in this process (one WARNING per slug).
+_GUARD_WARNED: set[str] = set()
+
+
+def _selection_key(row: dict) -> str:
+    """The key `_newest_narratives_reference` takes `max` over, and the run it returns, for one narrative row."""
+    sd = row.get("survey_data") or {}
+    return (sd.get("walk_extensions") or {}).get("run_id") or sd.get("surveyed_at") or row.get("surveyed_at") or ""
+
+
 def newest_narratives(registry, slug: str) -> tuple[str, list[dict]] | None:
     """(walk run id, the narrative entries that walk recorded), from the newest stored walk that looked for them; None when
-    no walk has. A walk that looked and found none is `(run, [])`."""
+    no walk has. A walk that looked and found none is `(run, [])`.
+
+    TR-107 D-107-9: read through `newest_narratives_survey` (ProjectRegistry: decodes rows newest first until the first
+    narrative row; SurveyMemo: picks from the rows the request already holds), which returns the row the reference
+    below selects whenever a narrative row's key equals its surveyed_at, as every writer stores it. If the row it
+    returns breaks that, the full reference read decides, and a WARNING is logged once per slug. A registry without the
+    method (a test double) gets the reference read."""
+    read = getattr(type(registry), "newest_narratives_survey", None)
+    if not callable(read):
+        return _newest_narratives_reference(registry, slug)
+    row = registry.newest_narratives_survey(slug)
+    if row is None:
+        return None
+    run = _selection_key(row)
+    column = row.get("surveyed_at") or ""
+    if run != column:
+        if slug not in _GUARD_WARNED:
+            _GUARD_WARNED.add(slug)
+            log.warning("%s: the newest narrative row's key differs from its surveyed_at (lengths %d, %d); "
+                        "reading every survey row instead", slug, len(run), len(column))
+        return _newest_narratives_reference(registry, slug)
+    return run, list(row["survey_data"]["folder_narratives"])
+
+
+def _newest_narratives_reference(registry, slug: str) -> tuple[str, list[dict]] | None:
+    """`newest_narratives` as it was at cfa09399 (every survey row decoded, `max` by the selection key): the guard's
+    fallback and the tests' reference."""
     rows = [r for r in registry.list_filesystem_surveys(slug)
             if isinstance((r.get("survey_data") or {}).get("folder_narratives"), list)]
     if not rows:
