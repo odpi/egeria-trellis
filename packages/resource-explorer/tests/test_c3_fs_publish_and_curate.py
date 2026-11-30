@@ -328,7 +328,8 @@ def test_the_review_routes_sign_with_the_actor_and_read_without_egeria(api, regi
     r = client.put("/api/filesystems/walkme/review/verdict", headers=headers,
                    json={"kind": fs_review.KIND_FOLDER, "key": "data/README.md", "verdict": "confirm"})
     assert r.status_code == 200, r.text
-    assert r.json()["items"][0]["verdict"]["by"] == "walkext-tester" and r.json()["confirmed"] == 1
+    # TR-107 S3 P3: the answer is the changed row and its section's counts
+    assert r.json()["item"]["verdict"]["by"] == "walkext-tester" and r.json()["confirmed"] == 1
     refused = client.put("/api/filesystems/walkme/review/verdict", headers=headers,
                          json={"kind": fs_review.KIND_FOLDER, "key": "elsewhere.md", "verdict": "confirm"})
     assert refused.status_code == 422 and "not proposed now" in refused.json()["detail"]

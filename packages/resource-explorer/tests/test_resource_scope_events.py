@@ -100,8 +100,10 @@ def test_the_ddl_survives_the_postgres_translator():
 
 def test_the_registry_has_no_update_or_delete_for_scope_events():
     names = [n for n in dir(ProjectRegistry) if "resource_scope" in n]
+    # TR-107 S3 P2: newest_resource_scope_choices is a read (the review's verdict rows); the source check below still
+    # finds no UPDATE or DELETE
     assert sorted(names) == ["append_resource_scope_event", "append_resource_scope_events", "current_resource_scope",
-                             "list_resource_scope_events"]
+                             "list_resource_scope_events", "newest_resource_scope_choices"]
     import inspect
     src = inspect.getsource(ProjectRegistry)
     assert not re.search(r"(UPDATE|DELETE FROM)\s+resource_scope_events", src)

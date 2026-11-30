@@ -258,29 +258,46 @@ function reviewListHtml(list, section, shown, signedIn) {
       ${goneRest ? `<button type="button" data-review-more-gone="${list.key}" class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">more (${goneRest})</button>` : ''}` : ''}</div>`;
 }
 
+/** The send button (only data-class matches are sent to Egeria; folder descriptions stay in RE) and its feedback. */
+function sendAreaHtml(r, signedIn) {
+  const confirmedClasses = (r.classes || {}).confirmed || 0;
+  const sendButton = signedIn && confirmedClasses > 0
+    ? `<button type="button" data-fs-send-classes class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[1px] text-caveat text-accent-ink" title="Sends the ${esc(confirmedClasses)} confirmed data-class matches to Egeria, one DataClassAnnotation each">Send confirmed data classes</button>`
+    : '';
+  return `${sendButton}<span class="text-provenance text-state-warn" data-fs-send-feedback></span>`;
+}
+
+/** TR-107 S3 P3: a verdict's answer is the changed row and its section's counts. Patch the held review: every row of
+ *  that list with the key (a run may list a key twice), the section's four counts, and the totals re-summed over both
+ *  lists, as before. Returns the patched review. */
+export function patchReview(review, listKey, delta) {
+  const section = { ...(review[listKey] || {}) };
+  section.items = (section.items || []).map((it) => (it.key === delta.item.key ? delta.item : it));
+  for (const k of ['proposed', 'confirmed', 'rejected', 'to_review']) section[k] = delta[k];
+  const out = { ...review, [listKey]: section };
+  const sum = (k) => REVIEW_LISTS.reduce((n, l) => n + ((out[l.key] || {})[k] || 0), 0);
+  out.to_review = sum('to_review');
+  out.confirmed = sum('confirmed');
+  return out;
+}
+
 /** The whole band for a read answer: ONE line while collapsed, the lists open on demand. With nothing proposed and no
  *  verdict held, the old sentence stands (nothing to review). */
 export function filesystemReviewHtml(review, shownBy, signedIn, open = false) {
   const r = review || {};
   const held = REVIEW_LISTS.some((l) => ((r[l.key] || {}).items || []).length || ((r[l.key] || {}).gone || []).length);
   if (!held) return filesystemWorkHtml();
-  // Only data-class matches are sent to Egeria; folder descriptions stay in RE
-  const confirmedClasses = (r.classes || {}).confirmed || 0;
-  const sendButton = signedIn && confirmedClasses > 0
-    ? `<button type="button" data-fs-send-classes class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[1px] text-caveat text-accent-ink" title="Sends the ${esc(confirmedClasses)} confirmed data-class matches to Egeria, one DataClassAnnotation each">Send confirmed data classes</button>`
-    : '';
-  const sendFeedback = `<span class="text-provenance text-state-warn" data-fs-send-feedback></span>`;
   const staysLine = `<div class="mt-s1 text-provenance text-ink-muted" data-fs-review-stays>${esc(r.stays || '')}</div>`;
   return `<div data-curate-work="filesystem" data-fs-review class="text-caveat">
     <details data-fs-review-details${open ? ' open' : ''}><summary class="cursor-pointer text-ink" data-fs-review-line>${esc(reviewLine(r))}</summary>
       ${staysLine}
-      <div class="mt-s1 text-caveat">${sendButton}${sendFeedback}</div>
+      <div class="mt-s1 text-caveat" data-fs-send-area>${sendAreaHtml(r, signedIn)}</div>
       ${REVIEW_LISTS.map((l) => reviewListHtml(l, r[l.key] || {}, shownBy[l.key], signedIn)).join('')}
     </details></div>`;
 }
 
 /** Fill the file system's band 2 from the server's review (RE's own rows). A failed read says so; it never throws into
- *  the pane. A verdict is redrawn from the server's answer, never from the click. */
+ *  the pane. A verdict is drawn from the server's answer, never from the click (TR-107 S3 P3: its row and the counts). */
 export async function renderFilesystemReview(el, slug) {
   if (!el) return;
   const signedIn = !!whoAmI();
@@ -291,36 +308,38 @@ export async function renderFilesystemReview(el, slug) {
   }
   if (stale(el, slug)) return;
   const shownBy = Object.fromEntries(REVIEW_LISTS.map((l) => [l.key, { n: REVIEW_PAGE, g: REVIEW_PAGE }]));
-  const draw = (open) => {
-    el.innerHTML = filesystemReviewHtml(review, shownBy, signedIn, open);
-    const details = el.querySelector('[data-fs-review-details]');
-    el.querySelectorAll('[data-review-more]').forEach((b) => b.addEventListener('click', () => { shownBy[b.dataset.reviewMore].n += REVIEW_PAGE; draw(true); }));
-    el.querySelectorAll('[data-review-more-gone]').forEach((b) => b.addEventListener('click', () => { shownBy[b.dataset.reviewMoreGone].g += REVIEW_PAGE; draw(true); }));
-    // TR-107 R1: the patterned columns' list is on the Survey & analyses tab (the data-class match card)
-    el.querySelectorAll('[data-review-patterned-link]').forEach((b) => b.addEventListener('click', () => {
-      const tab = document.querySelector('[data-subtab="survey"]');
-      if (tab) tab.click();
-    }));
-    el.querySelectorAll('[data-review-verdict]').forEach((b) => b.addEventListener('click', async () => {
-      if (b.disabled || b.dataset.pending) return;                  // a second press is ignored
-      b.dataset.pending = '1';
-      const list = REVIEW_LISTS.find((l) => b.closest(`[data-review-list="${l.key}"]`));
-      const row = b.closest('[data-review-item]');
-      try {
-        const section = await putFilesystemReviewVerdict(slug, list.kind, b.dataset.reviewKey, b.dataset.reviewVerdict);
-        if (!el.isConnected) return;
-        review = { ...review, [list.key]: section };
-        const sum = (k) => REVIEW_LISTS.reduce((n, l) => n + ((review[l.key] || {})[k] || 0), 0);
-        review.to_review = sum('to_review');
-        review.confirmed = sum('confirmed');
-        draw(true);
-      } catch (err) {
-        delete b.dataset.pending;
-        const fb = row && row.querySelector('[data-review-feedback]');
-        if (fb) fb.textContent = `not saved · ${err.message || 'the verdict was refused'}`;
+  // A verdict patches its row(s), the counts line and (for a data class) the send area; the band is not redrawn
+  const wireVerdict = (b) => b.addEventListener('click', async () => {
+    if (b.disabled || b.dataset.pending) return;                  // a second press is ignored
+    b.dataset.pending = '1';
+    const list = REVIEW_LISTS.find((l) => b.closest(`[data-review-list="${l.key}"]`));
+    const row = b.closest('[data-review-item]');
+    try {
+      const delta = await putFilesystemReviewVerdict(slug, list.kind, b.dataset.reviewKey, b.dataset.reviewVerdict);
+      if (!el.isConnected) return;
+      review = patchReview(review, list.key, delta);
+      const listEl = el.querySelector(`[data-review-list="${list.key}"]`);
+      [...listEl.querySelectorAll('[data-review-item]')].filter((r) => r.dataset.reviewItem === delta.item.key).forEach((r) => {
+        const tpl = document.createElement('template');
+        tpl.innerHTML = reviewItemHtml(list, delta.item, signedIn).trim();
+        const fresh = tpl.content.firstElementChild;
+        r.replaceWith(fresh);
+        fresh.querySelectorAll('[data-review-verdict]').forEach(wireVerdict);
+      });
+      const line = el.querySelector('[data-fs-review-line]');
+      if (line) line.textContent = reviewLine(review);
+      if (list.key === 'classes') {
+        const area = el.querySelector('[data-fs-send-area]');
+        if (area) { area.innerHTML = sendAreaHtml(review, signedIn); wireSend(); }
       }
-    }));
-    // Wire up the send confirmed data classes button
+    } catch (err) {
+      delete b.dataset.pending;
+      const fb = row && row.querySelector('[data-review-feedback]');
+      if (fb) fb.textContent = `not saved · ${err.message || 'the verdict was refused'}`;
+    }
+  });
+  // Wire up the send confirmed data classes button
+  const wireSend = () => {
     const sendBtn = el.querySelector('[data-fs-send-classes]');
     if (sendBtn) {
       sendBtn.addEventListener('click', async () => {
@@ -346,6 +365,19 @@ export async function renderFilesystemReview(el, slug) {
         }
       });
     }
+  };
+  const draw = (open) => {
+    el.innerHTML = filesystemReviewHtml(review, shownBy, signedIn, open);
+    const details = el.querySelector('[data-fs-review-details]');
+    el.querySelectorAll('[data-review-more]').forEach((b) => b.addEventListener('click', () => { shownBy[b.dataset.reviewMore].n += REVIEW_PAGE; draw(true); }));
+    el.querySelectorAll('[data-review-more-gone]').forEach((b) => b.addEventListener('click', () => { shownBy[b.dataset.reviewMoreGone].g += REVIEW_PAGE; draw(true); }));
+    // TR-107 R1: the patterned columns' list is on the Survey & analyses tab (the data-class match card)
+    el.querySelectorAll('[data-review-patterned-link]').forEach((b) => b.addEventListener('click', () => {
+      const tab = document.querySelector('[data-subtab="survey"]');
+      if (tab) tab.click();
+    }));
+    el.querySelectorAll('[data-review-verdict]').forEach(wireVerdict);
+    wireSend();
     return details;
   };
   draw(false);
