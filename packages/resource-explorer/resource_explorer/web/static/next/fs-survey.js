@@ -199,6 +199,13 @@ function sectionHtml(key, open, heading, answer, attrs, body, space = 'loose') {
 }
 const words = (...parts) => parts.filter(Boolean).join(' · ');
 
+/** A value with its "as seen through <kind>: …" label when the file system's recorded reach labels this signal
+ *  (`view.fidelity`, reach_provenance.FIDELITY); the value alone otherwise. */
+export const seenThrough = (value, fidelity, signal) =>
+  (fidelity && fidelity[signal] ? `${value} · ${fidelity[signal]}` : value);
+
+const LAB_PRESS_HELP = 'Lab: RE-led only; nothing is sent to Egeria';
+
 const statRow = (label, value) =>
   `<div class="flex gap-s2 text-caveat"><span class="w-[16ch] shrink-0 text-ink-muted">${esc(label)}</span><span class="text-ink">${esc(value)}</span></div>`;
 
@@ -362,7 +369,7 @@ export function measureTableHtml(id, title, headers, rows) {
 
 /** The walk's extensions (Files build step 1): bulk and depth per folder, owner and mode, hashes, noise directories, and each
  *  folder's own narrative as a proposal. What it says about the rows and about publishing comes from the view's stored proof. */
-export function walkMeasuresHtml(ext, fold = null, note = '') {
+export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null) {
   const W = FOLDER_SURVEY_WORDS;
   if (!ext) return `<div data-fs-measures data-fs-measures-state="none" class="mt-s3 text-caveat text-ink-muted">${esc(W.measuresHeading)} · ${esc(W.noMeasures)}</div>`;
   const f = ext.folders || {};
@@ -395,8 +402,8 @@ export function walkMeasuresHtml(ext, fold = null, note = '') {
     <div class="mt-s2">
       ${statRow('Deepest level', num(f.deepest_folder_depth))}
       ${statRow('Folders with files', num(f.folders_with_files))}
-      ${statRow('Owners', num(o.distinct_owners))}
-      ${statRow('Groups', num(o.distinct_groups))}
+      ${statRow('Owners', seenThrough(num(o.distinct_owners), fidelity, 'owner'))}
+      ${statRow('Groups', seenThrough(num(o.distinct_groups), fidelity, 'group'))}
       ${statRow('World-readable', num(o.world_readable_files))}
       ${statRow('Modes', modes || dash)}
       ${statRow('Not walked', notWalked || 'none')}
@@ -664,31 +671,37 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
   // `open` says which sections start open; without it each starts by its own rows (more than 8, or a table: collapsed).
   const rowsBy = sectionRows(view);
   const fold = (key) => ({ open: open && key in open ? !!open[key] : sectionStartsOpen(rowsBy[key]) });
+  // A lab file system (lab_mode): every press that would send to Egeria is drawn off with the lab words. The server
+  // refuses them anyway; this only says so before the press.
+  const lab = !!(view && view.lab_no_egeria);
+  const sends = new Set(['attach', 'publish', 'publish-measures', 'publish-profiles']);
   const btn = (act, label, on, help) => `<button type="button" data-fs-act="${act}" ${on ? '' : 'disabled'} title="${esc(help)}"
     class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(label)}</button>`;
+  // A press that sends to Egeria is drawn off on a lab file system (the card says why on one line, below the presses).
+  const sendOn = (act) => !(lab && sends.has(act));
   return `<div id="fs-folder-survey" class="mt-s3 mb-s3" data-fs-card>
     <div class="text-caps uppercase tracking-caps text-ink-muted">${esc(W.heading)}</div>
     <div class="mt-[2px] flex flex-wrap items-baseline gap-s2">
       ${reachLineHtml(reach, keptNote)}
       ${btn('check', busy === 'check' ? W.checking : W.check, !busy, W.checkHelp)}
-      ${needsAsset ? btn('attach', busy === 'attach' ? W.attaching : W.attach, !busy, W.attachHelp) : ''}
+      ${needsAsset ? btn('attach', busy === 'attach' ? W.attaching : W.attach, !busy && sendOn('attach'), W.attachHelp) : ''}
       ${btn('survey', surveyLabel, surveyOn, surveyHelp)}
-      ${needsPublish ? btn('publish', busy === 'publish' ? W.publishing : pendingRe ? W.publishMeasures : W.publish, !busy, W.publishHelp) : ''}
+      ${needsPublish ? btn('publish', busy === 'publish' ? W.publishing : pendingRe ? W.publishMeasures : W.publish, !busy && sendOn('publish'), W.publishHelp) : ''}
       ${besideEgeria ? btn('measure', busy === 'measure' ? W.measuringBeside : W.measureBeside, !busy, W.measureBesideHelp) : ''}
-      ${needsPublishMeasures ? btn('publish-measures', busy === 'publish-measures' ? W.publishing : W.publishMeasures, !busy, W.publishMeasuresHelp) : ''}
+      ${needsPublishMeasures ? btn('publish-measures', busy === 'publish-measures' ? W.publishing : W.publishMeasures, !busy && sendOn('publish-measures'), W.publishMeasuresHelp) : ''}
       ${fp && fp.price && fp.price.walk ? btn('profile', busy === 'profile' ? W.profiling : W.profilePress, !busy, W.profilePressHelp) : ''}
       ${fpRun && fpRun.counts && fpRun.counts.submitted ? btn('read-egeria', busy === 'read-egeria' ? W.reading : W.readEgeria, !busy, W.readEgeriaHelp) : ''}
-      ${fpRun && !(fpRun.publish && fpRun.publish.complete) && fpRun.counts && fpRun.counts.by_re ? btn('publish-profiles', busy === 'publish-profiles' ? W.publishing : W.publishProfiles, !busy, W.publishProfilesHelp) : ''}
+      ${fpRun && !(fpRun.publish && fpRun.publish.complete) && fpRun.counts && fpRun.counts.by_re ? btn('publish-profiles', busy === 'publish-profiles' ? W.publishing : W.publishProfiles, !busy && sendOn('publish-profiles'), W.publishProfilesHelp) : ''}
       ${derivable(view).length ? btn('derive', busy === 'derive' ? W.deriving : W.derivePress, !busy, W.deriveHelp) : ''}
       ${view && view.narrative_docs && view.narrative_docs.price && view.narrative_docs.price.files ? btn('read-narratives', busy === 'read-narratives' ? W.narrativeReading : W.narrativePress, !busy, W.narrativePressHelp) : ''}
       ${view && view.class_match && view.class_match.price && view.class_match.price.columns ? btn('match-classes', busy === 'match-classes' ? W.classMatching : W.classPress, !busy, W.classPressHelp) : ''}
     </div>
-    ${surveyWhy ? `<div data-fs-survey-why class="mt-[2px] text-provenance text-ink-muted">${esc(surveyWhy)}</div>` : ''}
+    ${surveyWhy ? `<div data-fs-survey-why class="mt-[2px] text-provenance text-ink-muted">${esc(surveyWhy)}</div>` : ''}${lab ? `<div data-fs-lab class="mt-[2px] text-provenance text-accent-ink">${esc(LAB_PRESS_HELP)} · publishing is off</div>` : ''}
     ${priceLineHtml(view && view.price)}
     ${besideEgeria && view && view.measure_price ? `<div data-fs-measure-price class="mt-[2px] text-caveat text-ink-muted">${esc(view.measure_price.words || W.notPriced)}</div>` : ''}
     ${error ? `<div data-fs-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}
     ${folderResultsHtml(view, fold('files'), publishNote)}
-    ${walkMeasuresHtml(view && view.extensions, fold('measures'), publishNote)}
+    ${walkMeasuresHtml(view && view.extensions, fold('measures'), publishNote, view && view.fidelity)}
     ${narrativeDocsHtml(view && view.narrative_docs)}
     ${fileProfilesHtml(view && view.file_profiles, fold('profiles'), read)}
     ${classMatchHtml(view && view.class_match, fold('classes'))}

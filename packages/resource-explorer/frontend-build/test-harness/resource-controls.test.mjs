@@ -154,12 +154,16 @@ for (const kind of ['repo', 'db', 'filesystem']) {
       const m = await openMenu(d);
       stagesSeen.push(st);
       const items = [...m.querySelectorAll('[role="menuitem"]')].map((x) => x.dataset.act);
-      assert.deepEqual(items, ['menu-hide', 'menu-remove'], `${st}: hide first, remove last`);
+      // A file system or a database also offers "Edit details…" (BRIEF-RE-REACH-PROVENANCE (d), POINT 2), after Hide.
+      const editable = kind !== 'repo';
+      assert.deepEqual(items, editable ? ['menu-hide', 'menu-edit-details', 'menu-remove'] : ['menu-hide', 'menu-remove'],
+        `${st}: hide first, remove last`);
       assert.match(text(m.querySelector('[data-act="menu-hide"]')), /^Hide from my list\b.*view preference/);
       assert.match(text(m.querySelector('[data-act="menu-remove"]')), /^Remove from Resource Explorer…$/);
-      // A rule sits between them, and Remove is last, in ink (not accent).
+      if (editable) assert.match(text(m.querySelector('[data-act="menu-edit-details"]')), /^Edit details….*nothing is sent to Egeria/);
+      // A rule sits before Remove, and Remove is last, in ink (not accent).
       const kids = [...m.children];
-      assert.equal(kids[1].getAttribute('role'), 'separator');
+      assert.equal(kids[editable ? 2 : 1].getAttribute('role'), 'separator');
       assert.equal(kids[kids.length - 1].dataset.act, 'menu-remove');
       assert.equal(accents(m).length, 0, `${st}: the menu carries no accent`);
       d.dispatchEvent(new ctx.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

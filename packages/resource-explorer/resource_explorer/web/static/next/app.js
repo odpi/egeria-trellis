@@ -229,6 +229,7 @@ import { rememberedCredential, setRemembered } from '/static/next/run-credential
 import { mountDependencyTable } from '/static/next/stages/dependencies.js';
 import { mountDeclaredTopology } from '/static/next/stages/declared-topology.js';
 import { openCredentialForm } from '/static/next/credential-change.js';
+import { reachHeaderHtml, editDetailsHtml, bindEditDetails } from '/static/next/reach-provenance.js';
 import { mountTablePreview, setPreviewPick } from '/static/next/table-preview.js';
 import { mountValueProfile, setProfilePick, takeProfilePick } from '/static/next/value-profile.js';
 import { installSessionBanner } from '/static/next/session-banner.js';
@@ -3676,7 +3677,7 @@ export function resourceHeaderHtml(slug) {
     </div>
     <div class="mt-s1 text-provenance text-ink-muted">${surveyed} · ${published}${state.resourceType === 'repo' && indexStateCueHtml(p, state.firstIndex?.lines?.[slug]) ? ` · ${indexStateCueHtml(p, state.firstIndex?.lines?.[slug])}` : ''}${state.resourceType === 'repo' && p && p.index_state === 'indexed' ? '<span data-reindex-host></span>' : ''}</div>${state.resourceType === 'repo' ? branchesLineHtml(ov) : ''}${(state.resourceType === 'filesystem' || state.resourceType === 'db') && p.description
       ? `
-    <div data-resource-description class="mt-s1 max-w-[70ch] whitespace-pre-line text-caveat text-ink-muted">${esc(p.description)}</div>` : ''}
+    <div data-resource-description class="mt-s1 max-w-[70ch] whitespace-pre-line text-caveat text-ink-muted">${esc(p.description)}</div>` : ''}${state.resourceType === 'filesystem' ? reachHeaderHtml(p) : ''}
     ${credentialBanner}
     ${staleLinkBannerHtml(staleOv)}${state.resourceType === 'repo' ? scoutingTilesHtml(ov) + scoutingSignalHtml(state.scoutingSignal?.slug === slug ? state.scoutingSignal : null) : ''}
     ${state.resourceType === 'db' ? changeCredentialsLineHtml(p) : ''}
@@ -4048,6 +4049,8 @@ function toggleResourceMenu() {
   const slug = state.selectedSlug;
   if (!btn || !slug) return;
   const hidden = !!selectedProject()?.working_set_hidden;
+  // Edit details (BRIEF-RE-REACH-PROVENANCE (d)): a file system or a database, once its row is back.
+  const editable = (state.resourceType === 'filesystem' || state.resourceType === 'db') && !!selectedProject();
   const menu = document.createElement('div');
   menu.id = 'resource-menu';
   menu.dataset.slug = slug;
@@ -4061,13 +4064,20 @@ function toggleResourceMenu() {
       <span class="mt-[2px] block text-provenance text-ink-muted">${hidden
         ? 'Put it back in your list. It was only ever hidden from your view.'
         : 'A view preference: it changes only your list. The resource stays registered.'}</span>
-    </button>
+    </button>${editable ? `
+    <button type="button" role="menuitem" data-act="menu-edit-details" class="block w-full cursor-pointer bg-transparent px-3 py-2 text-left text-ink hover:bg-chrome-surface hover:text-chrome-ink">
+      Edit details…
+      <span class="mt-[2px] block text-provenance text-ink-muted">${state.resourceType === 'filesystem'
+        ? 'Description, how RE reaches it, and lab mode. Saved here only; nothing is sent to Egeria.'
+        : 'Its description. Saved here only; nothing is sent to Egeria.'}</span>
+    </button>` : ''}
     <div class="border-t border-rule" role="separator"></div>
     <button type="button" role="menuitem" data-act="menu-remove" class="block w-full cursor-pointer bg-transparent px-3 py-2 text-left text-ink hover:bg-chrome-surface hover:text-chrome-ink">Remove from Resource Explorer…</button>`;
   (btn.closest('header') || btn.parentElement || document.body).appendChild(menu);
   btn.setAttribute('aria-expanded', 'true');
   menu.querySelector('[data-act="menu-hide"]').addEventListener('click', () => { closeResourceMenu(); toggleHiddenFromMenu(); });
   menu.querySelector('[data-act="menu-remove"]').addEventListener('click', () => { closeResourceMenu(); openRemovePanel(); });
+  menu.querySelector('[data-act="menu-edit-details"]')?.addEventListener('click', () => { closeResourceMenu(); openEditDetailsPanel(); });
   document.addEventListener('click', onDocClickCloseMenu, true);
   document.addEventListener('keydown', onKeyCloseMenu, true);
   menu.querySelector('[data-act="menu-hide"]').focus();
@@ -4113,6 +4123,29 @@ async function toggleHiddenFromMenu() {
   } catch (err) {
     panel.innerHTML = `<span class="text-state-warn">Not saved: ${esc(err.message)}</span>`;
   }
+}
+
+/** Edit details: the dialog in the panel under the top bar, prefilled from the row. A save writes the row's new
+ *  values back onto it and redraws the pane, so the header shows them at once. */
+function openEditDetailsPanel() {
+  const slug = state.selectedSlug;
+  const p = selectedProject();
+  if (!slug || !p) return;
+  const kind = state.resourceType === 'filesystem' ? 'filesystem' : 'database';
+  const panel = showControlsPanel(editDetailsHtml(kind, p), slug);
+  bindEditDetails(panel, kind, slug, p, {
+    onCancel: closeControlsPanel,
+    onSaved: async (answer) => {
+      for (const key of ['description', 'reach_mode', 'reach_host', 'mount_kind', 'copied_at', 'copy_source', 'lab_no_egeria']) {
+        if (answer && key in answer) p[key] = answer[key];
+      }
+      renderSidebar();
+      await loadPane();
+      const note = answer && answer.note ? ` <span data-ed-note class="text-ink">${esc(answer.note)}</span>` : '';
+      showControlsPanel(`<span data-ed-saved>Saved. Nothing was sent to Egeria.</span>${note} <button type="button" data-act="panel-close" class="cursor-pointer bg-transparent text-ink underline">Close</button>`, slug)
+        .querySelector('[data-act="panel-close"]').addEventListener('click', closeControlsPanel);
+    },
+  });
 }
 
 /** Remove from Resource Explorer: the per-kind confirmation as a panel under

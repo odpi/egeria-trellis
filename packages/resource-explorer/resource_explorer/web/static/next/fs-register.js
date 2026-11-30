@@ -29,6 +29,7 @@ import { esc, state, ensureResourceListLoaded, refreshGroupsAndSidebar, selectRe
 import { openDialog, closeCellDetail } from '/static/next/worklist.js';
 import { registerFilesystem, checkFilesystemMount, listGroups, checkS3Reach, listReachMechanisms }
   from '/static/re-api.js';
+import { REACH_MODES, MOUNT_KINDS, NOT_RECORDED, LAB_WORDS, detailsRefusal } from '/static/next/reach-provenance.js';
 
 /** Placeholder words, in one table so the designer's words replace them in one place. */
 export const FS_REGISTER_WORDS = {
@@ -55,13 +56,30 @@ export const FS_REGISTER_WORDS = {
   notChecked: 'not checked yet',
   description: 'Description',
   descriptionHint: "What this is and how it reaches this machine, e.g. 'copy of <host>:<path>, rsync <date>'",
+  reach: 'How RE reaches this (optional)',
+  reachHelp: 'A survey of a copy or a mount says so, and labels what the copy or mount changes (owners, times). Host names only, never an address.',
+  reachHost: 'Host (a name)',
+  mountKind: 'Mount kind',
+  copySource: 'Copied from (host:path)',
+  copiedAt: 'Copied at (UTC)',
 };
 
 const blank = () => ({
   slug: '', display_name: '', description: '', local_mount_point: '', canonical_mount_point: '', group_slug: '',
   protocol: 'local', endpoint_url: '', region: '', bucket: '', root_prefix: '', path_style: false, tls_verify: true,
   credential_kind: 'none', credential_ref: '', access_key_id: '', secret_access_key: '',
+  reach_mode: '', reach_host: '', mount_kind: '', copied_at: '', copy_source: '', lab_no_egeria: false,
 });
+
+/** The reach fields and the lab flag a registration sends: only those set, so a form left blank sends what it always did. */
+export function provenancePayload(f) {
+  const out = {};
+  for (const k of ['reach_mode', 'reach_host', 'mount_kind', 'copied_at', 'copy_source']) {
+    if (f[k]) out[k] = f[k];
+  }
+  if (f.lab_no_egeria) out.lab_no_egeria = true;
+  return out;
+}
 
 const view = {
   f: blank(),
@@ -96,7 +114,8 @@ export function requiredFilled(f, storeConfigured = true) {
   if (f.credential_kind === 'secret_ref') return !keyCannotBeHeld(f, storeConfigured) && !!(f.access_key_id && f.secret_access_key);
   return true;
 }
-const canRegister = () => requiredFilled(view.f, view.storeConfigured) && !slugIsTaken(view.f.slug) && view.reg.phase !== 'saving';
+const canRegister = () => requiredFilled(view.f, view.storeConfigured) && !slugIsTaken(view.f.slug) && view.reg.phase !== 'saving'
+  && !detailsRefusal(view.f);
 
 /** The cue for the slug field: '' when fine. */
 function slugCue() {
@@ -147,11 +166,36 @@ function formHtml() {
     <div class="mt-s2">${field('Canonical mount (blank = the mount)', '', input('canonical_mount_point', 'file://shared-nfs/data'))}</div>`}
     <div class="mt-s2">${field('Group', '', `<select data-fsr="group_slug" class="w-full rounded-sm border border-rule bg-transparent px-2 py-[3px] text-caveat text-ink">
       <option value="">No group</option>${groupOptions}</select>`)}</div>
+    ${reachFieldsHtml(field, input)}
     <div class="mt-s3 flex items-center gap-s2">
       <button data-act="fsr-register" ${canRegister() ? '' : 'disabled'}
         class="cursor-pointer rounded-sm border border-accent bg-transparent px-s3 py-[3px] text-caveat text-accent-ink disabled:cursor-default disabled:opacity-60"
         >${saving ? FS_REGISTER_WORDS.registering : FS_REGISTER_WORDS.register}</button>
       <span data-fsr-state class="text-caveat text-state-warn">${view.reg.error ? esc(view.reg.error) : ''}</span>
+    </div>`;
+}
+
+/** The optional reach record and the lab flag (BRIEF-RE-REACH-PROVENANCE (a), (b)). The fields that belong to one mode
+ *  show only for it. An address in the host or the copy's source is said here and holds Register. */
+export function reachFieldsHtml(field, input) {
+  const f = view.f;
+  const sel = (key, values, current) => `<select data-fsr="${key}" class="w-full rounded-sm border border-rule bg-transparent px-2 py-[3px] text-caveat text-ink">
+      <option value="" ${current ? '' : 'selected'}>${esc(NOT_RECORDED)}</option>${values.map((v) =>
+        `<option value="${esc(v)}" ${v === current ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
+  const refusal = detailsRefusal(f);
+  return `<div data-fsr-reach class="mt-s2">
+      <div class="text-provenance text-ink-muted">${esc(FS_REGISTER_WORDS.reachHelp)}</div>
+      <div class="mt-s1 grid grid-cols-2 gap-s2">
+        ${field(FS_REGISTER_WORDS.reach, '', sel('reach_mode', REACH_MODES, f.reach_mode))}
+        ${field(FS_REGISTER_WORDS.reachHost, '', input('reach_host', 'datahost-1'))}
+      </div>${f.reach_mode === 'mount' ? `
+      <div class="mt-s2">${field(FS_REGISTER_WORDS.mountKind, '', sel('mount_kind', MOUNT_KINDS, f.mount_kind))}</div>` : ''}${f.reach_mode === 'copy' ? `
+      <div class="mt-s2 grid grid-cols-2 gap-s2">
+        ${field(FS_REGISTER_WORDS.copySource, '', input('copy_source', 'datahost-1:/data'))}
+        ${field(FS_REGISTER_WORDS.copiedAt, '', input('copied_at', '2026-11-30T00:00:00Z'))}
+      </div>` : ''}
+      <label class="mt-s2 flex items-center gap-s2 text-caveat text-ink"><input data-fsr="lab_no_egeria" type="checkbox" ${f.lab_no_egeria ? 'checked' : ''}> ${esc(LAB_WORDS)}</label>
+      <div data-fsr-reach-cue class="text-caveat text-state-warn">${refusal ? esc(refusal) : ''}</div>
     </div>`;
 }
 
@@ -240,6 +284,8 @@ function paintCues(host) {
   };
   set('slug', slugCue(), 'slug');
   set('mount', mountCue(), 'local_mount_point');
+  const reachCue = host.querySelector('[data-fsr-reach-cue]');
+  if (reachCue) reachCue.textContent = detailsRefusal(view.f);
   const reg = host.querySelector('[data-act="fsr-register"]');
   if (reg) reg.disabled = !canRegister();
   const chk = host.querySelector('[data-act="fsr-check-reach"]');
@@ -263,6 +309,9 @@ function bind(host) {
   });
   host.querySelector('[data-fsr="local_mount_point"]')?.addEventListener('change', () => checkMount(host));
   host.querySelector('[data-fsr="group_slug"]')?.addEventListener('change', () => capture(host));
+  host.querySelectorAll('[data-fsr="reach_mode"], [data-fsr="mount_kind"]').forEach((sel) => {
+    sel.addEventListener('change', () => { capture(host); rerender(host); });
+  });
   host.querySelectorAll('[data-fsr="protocol"], [data-fsr="credential_kind"]').forEach((sel) => {
     sel.addEventListener('change', () => { capture(host); view.reach = { phase: 'idle', sentence: '', reachable: null }; rerender(host); });
   });
@@ -324,10 +373,10 @@ async function submit(host) {
     out = !isS3(f)
       ? await registerFilesystem({
         slug: f.slug, display_name: f.display_name, description: f.description, local_mount_point: f.local_mount_point,
-        canonical_mount_point: f.canonical_mount_point, group_slug: f.group_slug,
+        canonical_mount_point: f.canonical_mount_point, group_slug: f.group_slug, ...provenancePayload(f),
       })
       : await registerFilesystem({ slug: f.slug, display_name: f.display_name, description: f.description,
-        group_slug: f.group_slug, ...s3Payload(f) });
+        group_slug: f.group_slug, ...s3Payload(f), ...provenancePayload(f) });
   } catch (err) {
     const taken = err && err.status === 400 && /already registered/i.test(String(err.message || ''));
     if (taken) {

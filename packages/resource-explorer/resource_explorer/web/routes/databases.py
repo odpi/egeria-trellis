@@ -585,6 +585,34 @@ async def update_database_credentials(slug: str, req: DatabaseCredentialsUpdate)
     return _to_summary(updated)
 
 
+class DatabaseDescriptionUpdate(BaseModel):
+    """Request body for editing a database's description (and nothing else)."""
+    description: str = ""
+
+
+@router.patch("/{slug}/description")
+def update_database_description(slug: str, req: DatabaseDescriptionUpdate) -> dict:
+    """Edit ONLY this database's description (BRIEF-RE-REACH-PROVENANCE-2026-11-30 (d)). The registry only: nothing is
+    sent to Egeria. Empty clears it. One activity row when it changed, without the text."""
+    from resource_explorer import reach_provenance as rp
+    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.run_queue import requested_by
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    registry = ProjectRegistry()
+    database = registry.get_database(slug, allow_unreadable=True)
+    if not database:
+        raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
+    require_resource_write(registry, "database", slug, "decision")
+    try:
+        text = rp.validate_description(req.description)
+    except rp.ReachProvenanceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    changed = registry.update_database_description(database.slug, text, by=requested_by() or "")
+    updated = registry.get_database(slug, allow_unreadable=True) or database
+    return {"slug": updated.slug, "description": updated.description or "", "changed": ["description"] if changed else []}
+
+
 class EgeriaHostUpdate(BaseModel):
     """Request body for changing a database's Egeria-visible host (and nothing else)."""
     egeria_host: str = ""

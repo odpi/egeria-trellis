@@ -718,7 +718,12 @@ def extension_specs(sd: dict) -> list[dict]:
     if ow is not None:
         props = strs({"Distinct owners": ow.get("distinct_owners"), "Distinct groups": ow.get("distinct_groups"),
                       "World-readable files": ow.get("world_readable_files")})
-        out.append(spec(CAPTURE_FILE_OWNERSHIP, "measure", resource_properties=props, json_properties=dict(props)))
+        own = spec(CAPTURE_FILE_OWNERSHIP, "measure", resource_properties=props, json_properties=dict(props))
+        seen = [w for w in ((ext.get("fidelity") or {}).get(s, "") for s in ("owner", "group")) if w]
+        if seen:
+            # The recorded reach changes who the files seem to belong to (reach_provenance.FIDELITY): said on the report.
+            own["explanation"] += " Owners and groups " + "; ".join(dict.fromkeys(seen)) + "."
+        out.append(own)
     if ext.get("modes") is not None:
         out.append(spec(PROFILE_FILE_MODES, "profile", value_count={str(k): int(v) for k, v in ext["modes"].items()}))
     hs = ext.get("hashing")
@@ -789,6 +794,10 @@ def attach_extensions(fs_entity, registry, survey_data: dict, *, led_by: str = L
     except Exception as exc:  # noqa: BLE001 -- the walk stands; the missing rows are said
         log.exception("%s: could not keep the walk's per-file rows", fs_entity.slug)
         block["rows_kept"] = {"rows": 0, "pruned_runs": [], "error": f"{type(exc).__name__}: {exc}"}
+    from resource_explorer import reach_provenance
+
+    if (fidelity := reach_provenance.fidelity_table(fs_entity)):
+        block["fidelity"] = fidelity       # what the recorded copy or mount changes (absent when nothing is recorded)
     survey_data["walk_extensions"] = block
     survey_data["folder_narratives"] = narratives["entries"]
     return survey_data

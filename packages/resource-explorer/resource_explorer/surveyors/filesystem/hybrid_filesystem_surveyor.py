@@ -27,6 +27,11 @@ def run_hybrid_filesystem_survey(
     fs_entity = registry.get_filesystem(filesystem_slug)
     if not fs_entity:
         raise ValueError(f"FileSystem with slug '{filesystem_slug}' not found in registry.")
+    if force_egeria_publish:
+        # A lab file system publishes nothing (lab_mode): refused before anything runs, so no half-run is left behind.
+        from resource_explorer.lab_mode import refuse_if_lab
+
+        refuse_if_lab(fs_entity, "survey publish", registry)
 
     # 1. Run local surveyor
     local_surveyor = LocalFileSystemSurveyor(fs_entity, registry)

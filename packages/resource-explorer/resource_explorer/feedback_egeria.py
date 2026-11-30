@@ -331,8 +331,12 @@ def publish_my_feedback(registry, entity_type: str, slug: str, asset_guid: str, 
     operations Egeria checks for it (`OPERATIONS`); a refused item gets a dead row "not permitted · <reason>"
     (its state is read from that row), and the rest are queued and drained inline."""
     from resource_explorer.egeria_outbox import drain_outbox
+    from resource_explorer.lab_mode import lab_words_for
 
     presser = (presser or "").strip()
+    if (lab := lab_words_for(registry, entity_type, slug, "feedback")):
+        return {**plan_as_dict(feedback_plan(registry, entity_type, slug, viewer=presser)),
+                "refused": lab, "queued": [], "drain": {}}
     if identity is None:
         try:
             from resource_explorer.egeria_clients import current_principal

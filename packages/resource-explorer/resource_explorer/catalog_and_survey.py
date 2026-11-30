@@ -706,6 +706,10 @@ def register_with_egeria(registry, port: RegistrationPort, entity_type: str, slu
     from resource_explorer import secret_redaction
 
     entity = nsr._resource_entity(registry, entity_type, slug)
+    if entity_type == "filesystem":
+        from resource_explorer.lab_mode import refuse_if_lab
+
+        refuse_if_lab(entity, "registration with Egeria", registry)
     reason = wiring_reason(entity_type, technology_type, entity)
     if reason:
         raise RegistrationRefused(reason)

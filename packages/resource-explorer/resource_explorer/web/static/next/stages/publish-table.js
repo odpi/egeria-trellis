@@ -135,7 +135,8 @@ function requestActionHtml(r, signedIn, entityType) {
     <button type="button" data-request-action data-ra-step="${esc(o.step)}" data-ra-finding="${esc(o.finding)}" data-ra-run="${esc(o.run_id)}"
       title="${esc(REQUEST_ACTION_TITLE)}"
       class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60">${REQUEST_ACTION}</button>
-    <span class="block text-provenance text-ink-muted">${esc(REQUEST_ACTION_NOTE)}</span>
+    <span class="block text-provenance text-ink-muted">${esc(REQUEST_ACTION_NOTE)}</span>${(o.fidelity || []).map((w) => `
+    <span class="block text-provenance text-ink-muted" data-request-action-fidelity>${esc(w)}</span>`).join('')}
     <span class="block text-provenance text-ink-muted" data-request-action-feedback></span></span>`;
 }
 

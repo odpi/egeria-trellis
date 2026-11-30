@@ -1218,6 +1218,10 @@ def _run(fs_entity, registry, walk: dict, files: list[dict], run_id: str, *, por
          heartbeat: Callable[[], Any]) -> dict:
     slug = fs_entity.slug
     led_by = walk.get("led_by") or "re"
+    from resource_explorer.lab_mode import is_lab
+
+    if is_lab(fs_entity, registry):
+        led_by = "re"       # a lab file system (lab_mode): every file is profiled here, none is sent to Egeria
     root = Path(fs_entity.local_mount_point)
     from resource_explorer import reach_mechanisms
 
@@ -1374,6 +1378,9 @@ def price(registry, slug: str, *, limit: int = PROFILE_LIMIT_BYTES) -> dict:
     if walk is None:
         return {"walk": False, "words": NO_WALK_WORDS}
     led_by = walk.get("led_by") or "re"
+    fs = registry.get_filesystem(slug) if hasattr(registry, "get_filesystem") else None
+    if getattr(fs, "lab_no_egeria", False) is True:
+        led_by = "re"       # a lab file system: priced as profiled here (see `_run`)
     readable = readable_extensions()
     egeria = [f for f in files if source_for(f["file_path"], led_by) == SOURCE_EGERIA]
     re_side = [f for f in files if source_for(f["file_path"], led_by) == SOURCE_RE]

@@ -109,7 +109,12 @@ def _run_filesystem_inventory(fs_entity, registry, fork=None, **_) -> dict:
     # block (counts only for the publish) is added to the result. Before the blob is stored: rows never ride in it.
     we.attach_extensions(fs_entity, registry, survey_data, led_by=we.LED_BY_RE, reader=reader)
     # Who led and what the probe proved, kept WITH the result, so the report's sentence comes from stored proof.
+    from resource_explorer import reach_provenance
+
     survey_data["surveyed_by"] = {"surveyor": file_reach.SURVEYOR_RE, "reach": fork.as_dict()}
+    if (headline := reach_provenance.headline(fs_entity)):
+        # What the record said when this walk ran (a copy or a mount says so). Absent when nothing is recorded.
+        survey_data["surveyed_by"]["reach_headline"] = headline
 
     persisted, persist_error = False, ""
     try:
@@ -195,6 +200,10 @@ def _trigger_egeria_native_survey(fs_entity, registry, step, **_) -> dict:
             f"Filesystem '{fs_entity.slug}' has no stored Egeria asset guid — "
             "cannot trigger Egeria's native survey for an unpublished filesystem."
         )
+    from resource_explorer.lab_mode import refuse_if_lab
+
+    # trigger_survey_by_guid takes only a GUID, so the lab flag (lab_mode) is checked here, at its one caller.
+    refuse_if_lab(fs_entity, "Egeria survey")
     surveyor = EgeriaFileSystemSurveyor()
     triggered_at = datetime.now(timezone.utc)
     engine_action_guid = surveyor.trigger_survey_by_guid(fs_guid)
@@ -269,6 +278,12 @@ def _run_egeria_adaptive(
     # whenever the file system names which Egeria (URL and view server).
     if force_egeria_publish is None:
         force_egeria_publish = bool((egeria_url or fs_entity.egeria_url) and (egeria_server or fs_entity.egeria_server))
+        from resource_explorer.lab_mode import is_lab
+
+        if force_egeria_publish and is_lab(fs_entity, registry):
+            # A definition run chose nothing itself: on a lab file system its step publishes nothing (lab_mode). A caller
+            # that passed True explicitly is refused by run_hybrid_filesystem_survey instead.
+            force_egeria_publish = False
     try:
         survey_data = run_hybrid_filesystem_survey(
             fs_entity.slug, registry=registry, force_egeria_publish=force_egeria_publish,
@@ -324,6 +339,10 @@ def _publish(entity, step_outputs: list, surveyed_at: str, registry) -> str:
     if not survey_data:
         raise NothingToPublish("Egeria's Folder Survey leads · there is no Resource Explorer walk to publish")
 
+    from resource_explorer.lab_mode import LabNoEgeria, is_lab
+
+    if is_lab(entity, registry):
+        raise NothingToPublish(str(LabNoEgeria("survey annotations")))
     fork = file_reach.fork_for(registry, entity)
     refusal = file_reach.refusal_words(fork, for_egeria_lead=False)
     if refusal:

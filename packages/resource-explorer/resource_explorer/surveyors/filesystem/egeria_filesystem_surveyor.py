@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from resource_explorer.config import egeria_platform_url, egeria_view_server  # noqa: E402,F401
+from resource_explorer.lab_mode import refuse_if_lab as _refuse_if_lab  # every Egeria write below refuses a lab fs
 from resource_explorer.survey_time import egeria_name_time
 
 if TYPE_CHECKING:
@@ -189,6 +190,7 @@ class EgeriaFileSystemSurveyor:
         A read-back that raised (Egeria down, or the GUID unknown) is `matched: False` with `why`, never an
         exception, so the caller records what was observed.
         """
+        _refuse_if_lab(fs_entity, "attach root folder", registry)
         from resource_explorer.egeria_absence import _is_guid
         from resource_explorer.private_publish import refuse_unsupported_private
 
@@ -248,6 +250,7 @@ class EgeriaFileSystemSurveyor:
         registry: ProjectRegistry | None = None,
     ) -> dict:
         """Catalog the filesystem root folder and data files in Egeria, then publish the survey report."""
+        _refuse_if_lab(fs_entity, "catalog and survey", registry)
         # Interim (2026-10-13 review): no private (born-private) publish exists for file systems yet, so a file system
         # in a private investigation is refused here, before anything is written, recorded once per state.
         from resource_explorer.private_publish import refuse_unsupported_private
@@ -428,6 +431,7 @@ class EgeriaFileSystemSurveyor:
         resolutions, instead of the opaque SERVER_ERROR_500 that reached the UI
         verbatim before. See resource_explorer/egeria_linkage.py.
         """
+        _refuse_if_lab(fs_entity, "survey annotations", registry)
         from resource_explorer.egeria_linkage import guard_linkage
 
         with guard_linkage(registry, "filesystem", fs_entity.slug,
@@ -744,6 +748,7 @@ class EgeriaFileSystemSurveyor:
         second press after a partial publish adds only the missing annotations and never a second report. The proof
         names, per annotation, the column and the GUID Egeria holds for it ('' when it did not land), and is
         `complete` only when every annotation is in Egeria and the report was read back."""
+        _refuse_if_lab(fs_entity, "file profiles", registry)
         from resource_explorer.egeria_linkage import guard_linkage
         from resource_explorer.private_publish import refuse_unsupported_private
         from resource_explorer.surveyors.filesystem import file_profiles as fp
@@ -807,6 +812,7 @@ class EgeriaFileSystemSurveyor:
         annotation has a stable name (`data_class_match` + the column), the report's annotations are read once, and only
         those it does not hold are created. A rejected, unreviewed or no-longer-proposed match is never in `confirmed`;
         a confirmed match with no data-class GUID is said in `not_sent`, never sent blind."""
+        _refuse_if_lab(fs_entity, "data classes", registry)
         from resource_explorer.egeria_linkage import guard_linkage
         from resource_explorer.private_publish import refuse_unsupported_private
         from resource_explorer.surveyors.survey_report import DataClassAnnotation
@@ -876,6 +882,7 @@ class EgeriaFileSystemSurveyor:
         finding key; the report's annotations are read once (`_held_annotation_names`) and a held one is never created
         again: `nothing_new` and the existing GUID. A held list that could not be read to its end is unknown, and an
         unknown list creates nothing. Same `refuse_unsupported_private` and `guard_linkage` as the TR-86 publish."""
+        _refuse_if_lab(fs_entity, "request for action", registry)
         from resource_explorer.egeria_linkage import guard_linkage
         from resource_explorer.private_publish import refuse_unsupported_private
         from resource_explorer.surveyors.survey_report import RequestForActionAnnotation

@@ -2710,6 +2710,12 @@ def filesystem_survey(
     _warn_ignored_egeria_credentials(egeria_user, egeria_password)
     if use_egeria:
         _require_resource_write(registry, "filesystem", slug)    # Brief Z2: catalogs and publishes it
+        from resource_explorer.lab_mode import LabNoEgeria, is_lab
+
+        if is_lab(fs_entity):
+            # A lab file system publishes nothing (lab_mode): refused before anything runs.
+            console.print(f"[red]{LabNoEgeria('survey publish', slug)} · run it without --egeria[/red]")
+            raise typer.Exit(1)
     console.print(f"[cyan]Surveying filesystem '{slug}'...[/cyan]")
     registry.update_filesystem_status(slug, ProjectStatus.ACTIVE)
     
