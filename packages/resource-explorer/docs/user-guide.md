@@ -451,6 +451,55 @@ What you see afterwards is the same cards the presses fill, with the same words.
 
 **Not built yet in this section:** remote reach for file systems; see section 10.
 
+#### Surveying a folder on another host: what you may need to install
+
+Resource Explorer walks a file system through a **local path**. To survey files that live on another machine, you either copy them to a local folder, or mount the remote folder at a local path. Only one of these ways needs extra software on a Mac:
+
+| How the files reach this machine | Extra software on macOS |
+|---|---|
+| A local folder, or a copy (rsync, a snapshot or a tarball) | none |
+| An NFS or SMB mount | none: macOS has both built in |
+| An S3 bucket or other object store | none: Resource Explorer reads it through its own reach mechanism |
+| **An sshfs mount** (read the remote folder in place over SSH) | **macFUSE 5.x and SSHFS** |
+
+So install macFUSE and SSHFS only if you want to survey a remote folder in place over SSH. SSH is often the only way in: the remote host needs no file-sharing service and no new open port.
+
+**What to install:**
+- **macFUSE 5.5.0 or later**, from [macfuse.github.io](https://macfuse.github.io/);
+- **SSHFS 3.7.5**, linked from the same page.
+
+Both packages are signed "Developer ID Installer: Benjamin Fleischer (3T5GSNBU6W)" and notarized. Check before installing: `pkgutil --check-signature <file.pkg>`.
+
+**Use the FSKit backend.** Mind the two macOS versions involved:
+- **FSKit itself needs macOS 15.4 or later.** macFUSE's wiki: "FSKit … has been introduced in macOS 15.4".
+- **A read-only mount (`rdonly`) with FSKit needs macOS 26.4 or later.** macFUSE 5.5.0's release notes: "Add support for read-only mounts on macOS 26.4 and later."
+- **On macOS 15.4 to 26.3, the mount is not read-only on the Mac side,** even with `rdonly`. Only the remote side's read-only sftp-server (`-R`, below) then stops writes. Keep `-R` on every mount.
+
+FSKit needs **no kernel extension, no reboot into Recovery and no "Reduced Security"**.
+- Ask for it on every mount with `-o backend=fskit`.
+- If macOS shows "System Extension Blocked" or asks to allow a kernel extension, decline. That is the older kernel backend.
+- The first mount may ask you to enable the extension in **System Settings → General → Login Items & Extensions → File System Extensions**.
+
+**Mount read-only, then register the mount point as an ordinary local file system:**
+
+```
+mkdir -p ~/mounts/<name>
+sshfs <user>@<host>:<remote folder> ~/mounts/<name> \
+  -o backend=fskit,rdonly,reconnect,volname=<name> \
+  -o sftp_server="/usr/lib/openssh/sftp-server -R"
+```
+
+- `sftp_server=… -R` makes the remote side read-only as well. The path shown is the usual one on Ubuntu or Debian.
+- Unmount afterwards with `umount ~/mounts/<name>`.
+
+**What a mount is expected to change** (from the design, not yet measured). The survey reads the remote files over the network, so expect:
+- **ctime:** SFTP carries no change time, so the ctime Resource Explorer records may be synthesised;
+- **owners and groups:** they may show the remote numeric ids, or ids remapped by sshfs.
+
+Modification times and permission modes should come through unchanged. Until a file system records how it is reached, put "sshfs mount of <host>:<path>" in its display name.
+
+**A known install snag.** If `sshfs` reports "command not found" after the install, check `ls -ld /usr/local/bin`. On one Mac the installer left that folder readable by root only (`drwx------`). Restore it with `sudo chmod 755 /usr/local/bin`.
+
 
 ---
 
