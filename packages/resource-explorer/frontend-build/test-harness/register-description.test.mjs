@@ -253,6 +253,25 @@ for (const kind of ['filesystem', 'db']) {
   });
 }
 
+// #1140 CI: an empty description must add ZERO bytes to the header, so the byte-identity pins elsewhere
+// (curate-tabs-repo, understanding-single) still hold. The header with a description, minus exactly its one line, must
+// equal the header with an empty one, byte for byte; and empty and absent must be identical.
+for (const kind of ['filesystem', 'db', 'repo']) {
+  test(`an empty ${kind} description adds no bytes to the header`, async () => {
+    const empty = (await header(kind, { description: '' })).innerHTML;
+    const absent = (await header(kind, {})).innerHTML;
+    assert.equal(empty, absent);
+    const withIt = (await header(kind, { description: 'D' })).innerHTML;
+    // innerHTML serialises the bare attribute as data-resource-description=""
+    const line = '\n    <div data-resource-description="" class="mt-s1 max-w-[70ch] whitespace-pre-line text-caveat text-ink-muted">D</div>';
+    if (kind === 'repo') assert.equal(withIt, empty, 'the repository header never draws it');
+    else {
+      assert.ok(withIt.includes(line), 'the line, with its own newline and indent');
+      assert.equal(withIt.replace(line, ''), empty, 'without it the header is byte-identical');
+    }
+  });
+}
+
 test('a repository header with a description is unchanged', async () => {
   const withIt = await header('repo', { description: 'a GitHub description' });
   const without = await header('repo', {});

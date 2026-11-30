@@ -3674,9 +3674,9 @@ export function resourceHeaderHtml(slug) {
         </button>
       </span>
     </div>
-    <div class="mt-s1 text-provenance text-ink-muted">${surveyed} · ${published}${state.resourceType === 'repo' && indexStateCueHtml(p, state.firstIndex?.lines?.[slug]) ? ` · ${indexStateCueHtml(p, state.firstIndex?.lines?.[slug])}` : ''}${state.resourceType === 'repo' && p && p.index_state === 'indexed' ? '<span data-reindex-host></span>' : ''}</div>${state.resourceType === 'repo' ? branchesLineHtml(ov) : ''}
-    ${(state.resourceType === 'filesystem' || state.resourceType === 'db') && p.description
-      ? `<div data-resource-description class="mt-s1 max-w-[70ch] whitespace-pre-line text-caveat text-ink-muted">${esc(p.description)}</div>` : ''}
+    <div class="mt-s1 text-provenance text-ink-muted">${surveyed} · ${published}${state.resourceType === 'repo' && indexStateCueHtml(p, state.firstIndex?.lines?.[slug]) ? ` · ${indexStateCueHtml(p, state.firstIndex?.lines?.[slug])}` : ''}${state.resourceType === 'repo' && p && p.index_state === 'indexed' ? '<span data-reindex-host></span>' : ''}</div>${state.resourceType === 'repo' ? branchesLineHtml(ov) : ''}${(state.resourceType === 'filesystem' || state.resourceType === 'db') && p.description
+      ? `
+    <div data-resource-description class="mt-s1 max-w-[70ch] whitespace-pre-line text-caveat text-ink-muted">${esc(p.description)}</div>` : ''}
     ${credentialBanner}
     ${staleLinkBannerHtml(staleOv)}${state.resourceType === 'repo' ? scoutingTilesHtml(ov) + scoutingSignalHtml(state.scoutingSignal?.slug === slug ? state.scoutingSignal : null) : ''}
     ${state.resourceType === 'db' ? changeCredentialsLineHtml(p) : ''}
