@@ -58,8 +58,27 @@ def _seed(registry, tmp_path, shape: str) -> int:
 @pytest.fixture
 def counts(monkeypatch):
     """Real reads and decodes of filesystem_surveys in this process: rows per list call, 1 per get_latest row."""
-    c = {"list": 0, "latest": 0, "decodes": 0}
+    c = {"list": 0, "latest": 0, "narr": 0, "decodes": 0}
     real_list, real_latest = ProjectRegistry.list_filesystem_surveys, ProjectRegistry.get_latest_filesystem_survey
+    real_narr = ProjectRegistry.newest_narratives_survey
+    import resource_explorer.registry as reg_mod
+    real_sanitize, depth, blobs = reg_mod._json_sanitize, [0], [0]
+
+    def sanitize(obj):                       # D-107-9: one count per decoded blob (the outermost call only)
+        if depth[0] == 0:
+            blobs[0] += 1
+        depth[0] += 1
+        try:
+            return real_sanitize(obj)
+        finally:
+            depth[0] -= 1
+
+    def narr(self, *a, **k):                 # D-107-9: the cheap read decodes rows until the first narrative row
+        before = blobs[0]
+        row = real_narr(self, *a, **k)
+        c["narr"] += 1
+        c["decodes"] += blobs[0] - before
+        return row
 
     def listing(self, *a, **k):
         rows = real_list(self, *a, **k)
@@ -75,6 +94,8 @@ def counts(monkeypatch):
 
     monkeypatch.setattr(ProjectRegistry, "list_filesystem_surveys", listing)
     monkeypatch.setattr(ProjectRegistry, "get_latest_filesystem_survey", latest)
+    monkeypatch.setattr(ProjectRegistry, "newest_narratives_survey", narr)
+    monkeypatch.setattr(reg_mod, "_json_sanitize", sanitize)
     return c
 
 
@@ -93,9 +114,15 @@ def routes(registry, monkeypatch):
 @pytest.mark.parametrize("route", ["review", "folder-survey"])
 def test_t1_one_list_read_per_request_and_get_latest_adds_no_decode(registry, tmp_path, counts, routes, shape, route):
     rows = _seed(registry, tmp_path, shape)
-    counts.update(list=0, latest=0, decodes=0)
+    counts.update(list=0, latest=0, narr=0, decodes=0)
     routes[route](SLUG)
-    assert counts == {"list": 1, "latest": 0, "decodes": rows}
+    if route == "review":
+        # D-107-9: /review's only survey read is newest_narratives, now the cheap read (no narrative row here: it
+        # decodes every row and finds none); nothing lists the rows.
+        assert counts == {"list": 0, "latest": 0, "narr": 1, "decodes": rows}
+    else:
+        # /folder-survey lists first; newest_narratives is then answered from the memo (no read, no decode).
+        assert counts == {"list": 1, "latest": 0, "narr": 0, "decodes": rows}
 
 
 # ── t2 (P1b) ─────────────────────────────────────────────────────────────────────────────────────────────────────

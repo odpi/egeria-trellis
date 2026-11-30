@@ -50,6 +50,19 @@ class SurveyMemo:
         # A row written after the memo was filled (not through this wrapper) is read the old way, never guessed.
         return row if row is not None else self._registry.get_latest_filesystem_survey(fs_slug)
 
+    def newest_narratives_survey(self, fs_slug: str) -> dict | None:
+        """TR-107 D-107-9: the row `ProjectRegistry.newest_narratives_survey` returns. If this request already holds the
+        file system's rows, it is picked from them by the same rule (stable sort on surveyed_at, descending, the first
+        with a `folder_narratives` list): no read, no decode. Otherwise the registry's cheap read runs and the memo is
+        not filled (a full list is never forced). A read: not in SURVEY_WRITERS."""
+        key = self._key(fs_slug)
+        if key not in self._rows:
+            return self._registry.newest_narratives_survey(fs_slug)
+        for row in sorted(self._rows[key], key=lambda r: r.get("surveyed_at") or "", reverse=True):
+            if isinstance((row.get("survey_data") or {}).get("folder_narratives"), list):
+                return row
+        return None
+
     def __getattr__(self, name: str):
         attr = getattr(self._registry, name)
         if name in SURVEY_WRITERS:
