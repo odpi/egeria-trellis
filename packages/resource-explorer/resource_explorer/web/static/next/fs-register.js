@@ -3,7 +3,9 @@
  * Reached from the sidebar's "＋ Add a file system" (the Find action while the FS chip is on). The form posts to
  * the existing `POST /api/filesystems/` with the route's own model and nothing else:
  *
- *   slug, display_name, local_mount_point, canonical_mount_point, group_slug
+ *   slug, display_name, description, local_mount_point, canonical_mount_point, group_slug
+ *
+ * `description` is optional (empty sends '', the route's default) and is shown, read-only, in the file system's header.
  *
  * There is NO Egeria field. The platform URL and view server come from the platform configuration the server
  * already reads (classic's modal asked for them per resource; that is dropped on purpose). Registering sends
@@ -51,10 +53,12 @@ export const FS_REGISTER_WORDS = {
   checkReach: 'Check reach',
   checking: 'Checking…',
   notChecked: 'not checked yet',
+  description: 'Description',
+  descriptionHint: "What this is and how it reaches this machine, e.g. 'copy of <host>:<path>, rsync <date>'",
 };
 
 const blank = () => ({
-  slug: '', display_name: '', local_mount_point: '', canonical_mount_point: '', group_slug: '',
+  slug: '', display_name: '', description: '', local_mount_point: '', canonical_mount_point: '', group_slug: '',
   protocol: 'local', endpoint_url: '', region: '', bucket: '', root_prefix: '', path_style: false, tls_verify: true,
   credential_kind: 'none', credential_ref: '', access_key_id: '', secret_access_key: '',
 });
@@ -134,6 +138,7 @@ function formHtml() {
       ${field('Slug *', cueHtml(sc, 'slug'), input('slug', 'my-data', sc))}
       ${field('Display name *', '', input('display_name', 'My shared mount'))}
     </div>
+    <div class="mt-s2">${field(FS_REGISTER_WORDS.description, '', input('description', FS_REGISTER_WORDS.descriptionHint))}</div>
     <div class="mt-s2">${field(FS_REGISTER_WORDS.where, '', `<select data-fsr="protocol" class="w-full rounded-sm border border-rule bg-transparent px-2 py-[3px] text-caveat text-ink">
       <option value="local" ${isS3(f) ? '' : 'selected'}>${esc(FS_REGISTER_WORDS.whereLocal)}</option>
       <option value="s3" ${isS3(f) ? 'selected' : ''}>${esc(FS_REGISTER_WORDS.whereS3)}</option></select>`)}</div>
@@ -318,10 +323,11 @@ async function submit(host) {
   try {
     out = !isS3(f)
       ? await registerFilesystem({
-        slug: f.slug, display_name: f.display_name, local_mount_point: f.local_mount_point,
+        slug: f.slug, display_name: f.display_name, description: f.description, local_mount_point: f.local_mount_point,
         canonical_mount_point: f.canonical_mount_point, group_slug: f.group_slug,
       })
-      : await registerFilesystem({ slug: f.slug, display_name: f.display_name, group_slug: f.group_slug, ...s3Payload(f) });
+      : await registerFilesystem({ slug: f.slug, display_name: f.display_name, description: f.description,
+        group_slug: f.group_slug, ...s3Payload(f) });
   } catch (err) {
     const taken = err && err.status === 400 && /already registered/i.test(String(err.message || ''));
     if (taken) {

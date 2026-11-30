@@ -103,6 +103,7 @@ export function registerOneDatabaseHtml(groups = []) {
       ${field('Group', `<select data-rdb="group_slug" class="w-full rounded-sm border border-rule bg-transparent px-2 py-[3px] text-caveat text-ink">
         <option value="">No group</option>${groupOptions}</select>`)}
     </div>
+    <div class="mt-s2">${field('Description', input('description', 'What this database is and where it lives'))}</div>
     <div class="mt-s3 border-t border-rule pt-s2">
       <div class="mb-s2 text-caps uppercase tracking-caps text-ink-muted">Credential <span class="normal-case text-ink-muted">(stored with the database)</span></div>
       <div class="grid grid-cols-2 gap-s2">

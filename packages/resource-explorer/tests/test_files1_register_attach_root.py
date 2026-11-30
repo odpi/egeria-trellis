@@ -342,7 +342,8 @@ def test_the_form_posts_the_routes_own_model_and_no_egeria_field():
     src = (Path(__file__).resolve().parents[1] / "resource_explorer/web/static/next/fs-register.js").read_text()
     body = re.search(r"registerFilesystem\(\{(.*?)\}\)", src, re.S).group(1)
     sent = set(re.findall(r"(\w+):", body))
-    assert sent == {"slug", "display_name", "local_mount_point", "canonical_mount_point", "group_slug"}
+    # + description: the route model's optional field, sent '' when empty (FS register description, 2026-11-30)
+    assert sent == {"slug", "display_name", "description", "local_mount_point", "canonical_mount_point", "group_slug"}
     assert sent <= set(FileSystemRegistration.model_fields)
     assert not [k for k in sent if k.startswith("egeria")]
 
