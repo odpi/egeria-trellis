@@ -18,7 +18,8 @@ import { makeDomEnvironment, ensureLoaderRegistered } from './dom-harness.mjs';
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 
-const ROUTE_MODEL_KEYS = ['canonical_mount_point', 'display_name', 'group_slug', 'local_mount_point', 'slug'];
+// + description (the route model's optional field, sent '' when empty; FS register description, 2026-11-30)
+const ROUTE_MODEL_KEYS = ['canonical_mount_point', 'description', 'display_name', 'group_slug', 'local_mount_point', 'slug'];
 
 function makeBackend({
   existing = [], mountState = 'readable', registerError = null, rootStates = [{ state: 'not_attached' }],

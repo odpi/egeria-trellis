@@ -1,6 +1,6 @@
 [project]
 name = "trellis-vectorstore"
-version = "0.1.0"
+version = "0.2.0"
 description = "Shared pgvector-backed vector store — extracted from resource-explorer and egeria-advisor, which had independently converged on structurally similar but behaviorally distinct PgVectorStore implementations. See docs/trellis-vectorstore-extraction.md."
 readme = "README.md"
 authors = [{ name = "Dan Wolfson" }]

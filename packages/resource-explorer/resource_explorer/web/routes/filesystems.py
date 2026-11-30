@@ -849,11 +849,13 @@ def get_filesystem_folder_survey(slug: str) -> dict:
     """The newest folder survey, whoever led it, in one shape (file types, counts, the inaccessible files, the walk's
     limits and whether it was capped), with the probe state. Registry-only."""
     from resource_explorer.folder_survey_view import folder_survey_view
+    from resource_explorer.survey_memo import SurveyMemo
 
     registry = ProjectRegistry()
     if not registry.filesystem_exists(slug):
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
-    return folder_survey_view(registry, slug)
+    # TR-107 P1: the survey rows are read once for this request (survey_memo), not once per caller
+    return folder_survey_view(SurveyMemo(registry), slug)
 
 
 class FolderSurveyRequest(BaseModel):
@@ -1108,11 +1110,13 @@ class ReviewVerdictBody(BaseModel):
 def get_filesystem_review(slug: str) -> dict:
     """The proposals Curate reviews, each with its signed verdict (`fs_review.build_review`). RE's own rows: no Egeria call."""
     from resource_explorer import fs_review
+    from resource_explorer.survey_memo import SurveyMemo
 
     registry = ProjectRegistry()
     if not registry.filesystem_exists(slug):
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
-    return fs_review.build_review(registry, slug)
+    # TR-107 P1: the survey rows are read once for this request (survey_memo)
+    return fs_review.build_review(SurveyMemo(registry), slug)
 
 
 @router.put("/{slug}/review/verdict")

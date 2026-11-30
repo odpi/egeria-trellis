@@ -16047,13 +16047,14 @@ class ProjectRegistry:
             return cur.rowcount
 
     def get_latest_filesystem_survey(self, fs_slug: str) -> dict | None:
-        """Retrieve the latest filesystem survey run."""
+        """Retrieve the latest filesystem survey run. Ties on surveyed_at go to the later-written row (the larger id),
+        as in every reader of these rows (D-107-11/D-107-12)."""
         normalized = self._normalize_slug(fs_slug)
         with self._conn() as conn:
             row = conn.execute(
                 """SELECT * FROM filesystem_surveys
                    WHERE filesystem_slug = ?
-                   ORDER BY surveyed_at DESC LIMIT 1""",
+                   ORDER BY surveyed_at DESC, id DESC LIMIT 1""",
                 (normalized,),
             ).fetchone()
         if not row:
@@ -16062,8 +16063,24 @@ class ProjectRegistry:
         d["survey_data"] = _json_sanitize(json.loads(d.pop("survey_data") or "{}"))
         return d
 
+    def latest_filesystem_survey_id(self, fs_slug: str) -> int | None:
+        """TR-107 P1b: the id of the row `get_latest_filesystem_survey` would return, without reading or decoding its
+        survey_data. The WHERE and ORDER BY are exactly that method's (ties: the larger id, D-107-11), so
+        `survey_memo.SurveyMemo` can hand back the same row from its one list read."""
+        normalized = self._normalize_slug(fs_slug)
+        with self._conn() as conn:
+            row = conn.execute(
+                """SELECT id FROM filesystem_surveys
+                   WHERE filesystem_slug = ?
+                   ORDER BY surveyed_at DESC, id DESC LIMIT 1""",
+                (normalized,),
+            ).fetchone()
+        return int(row["id"]) if row else None
+
     def list_filesystem_surveys(self, fs_slug: str) -> list[dict]:
-        """List all survey runs for a filesystem ordered by timestamp."""
+        """List all survey runs for a filesystem, newest first; rows with the same surveyed_at come later-written
+        (larger id) first, so a reader taking the first or the max of the newest agrees with get_latest_filesystem_survey
+        (D-107-12)."""
         normalized = self._normalize_slug(fs_slug)
         with self._conn() as conn:
             rows = conn.execute(
@@ -16071,7 +16088,7 @@ class ProjectRegistry:
                           file_count, data_file_count, total_size_bytes, source, survey_data
                    FROM filesystem_surveys
                    WHERE filesystem_slug = ?
-                   ORDER BY surveyed_at DESC""",
+                   ORDER BY surveyed_at DESC, id DESC""",
                 (normalized,),
             ).fetchall()
         result = []
@@ -16080,6 +16097,47 @@ class ProjectRegistry:
             d["survey_data"] = _json_sanitize(json.loads(d.pop("survey_data") or "{}"))
             result.append(d)
         return result
+
+    def newest_narratives_survey(self, fs_slug: str) -> dict | None:
+        """TR-107 D-107-9: the survey row `narrative_docs.newest_narratives` selects, decoding rows one at a time instead
+        of all of them. A read only; not a survey writer.
+
+        The row ids and surveyed_at are read with `list_filesystem_surveys`' own WHERE and ORDER BY (no blob), then put in
+        a stable Python sort on surveyed_at, descending: a Python string comparison like `max`'s, whatever the
+        backend's collation, with equal values left in the SQL order (the larger id first, D-107-12). Rows are decoded in that order, each exactly as
+        `list_filesystem_surveys` decodes it, and the first whose `folder_narratives` is a list is returned (None when
+        none is).
+
+        Exact because every writer of `folder_narratives` (walk_extensions.attach_extensions and its two callers) stores
+        the walk's `surveyed_at` as `walk_extensions.run_id`, as the blob's `surveyed_at` and as the column, so a
+        narrative row's selection key IS its column value. `newest_narratives` falls back to the full read when the row
+        returned here breaks that. Not covered: an OLDER narrative row edited by hand so that its key is larger than
+        its column; today's full read would pick that row, this read picks the newer one (stated difference, D-107-9).
+        """
+        normalized = self._normalize_slug(fs_slug)
+        with self._conn() as conn:
+            heads = [dict(h) for h in conn.execute(
+                """SELECT id, surveyed_at
+                   FROM filesystem_surveys
+                   WHERE filesystem_slug = ?
+                   ORDER BY surveyed_at DESC, id DESC""",
+                (normalized,),
+            ).fetchall()]
+            for head in sorted(heads, key=lambda h: h.get("surveyed_at") or "", reverse=True):
+                row = conn.execute(
+                    """SELECT id, filesystem_slug, surveyed_at, egeria_report_guid,
+                              file_count, data_file_count, total_size_bytes, source, survey_data
+                       FROM filesystem_surveys
+                       WHERE id = ?""",
+                    (head["id"],),
+                ).fetchone()
+                if row is None:
+                    continue
+                d = dict(row)
+                d["survey_data"] = _json_sanitize(json.loads(d.pop("survey_data") or "{}"))
+                if isinstance((d.get("survey_data") or {}).get("folder_narratives"), list):
+                    return d
+        return None
 
     def _row_to_filesystem(self, row: sqlite3.Row) -> FileSystemEntity:
         """Convert a file_systems row to a FileSystemEntity dataclass."""
@@ -17507,6 +17565,31 @@ class ProjectRegistry:
                           proposal_rule, reason, author, changed_at
                    FROM resource_scope_events WHERE resource_type = ? AND resource_slug = ? ORDER BY id""",
                 (resource_type, slug)).fetchall()
+        return [dict(r) for r in rows]
+
+    def newest_resource_scope_choices(self, resource_type: str, slug: str, *, kinds: tuple[str, ...],
+                                      choices: tuple[str, ...]) -> list[dict]:
+        """For each (kind, locator): its newest event AMONG the events whose kind is in `kinds` and whose choice is in
+        `choices` (TR-107 S3 P2). A later event of another kind or choice on the same locator (a clear, a scope choice)
+        never hides an earlier one that matches. Ordered by each key's FIRST matching event, the order a dict filled from
+        `list_resource_scope_events` oldest first keeps. Same columns as `list_resource_scope_events`."""
+        if not kinds or not choices:
+            return []
+        slug = self._normalize_slug(slug)
+        k_marks, c_marks = ", ".join("?" for _ in kinds), ", ".join("?" for _ in choices)
+        with self._conn() as conn:
+            rows = conn.execute(
+                f"""SELECT e.id, e.resource_type, e.resource_slug, e.locator, e.kind, e.choice, e.action, e.source,
+                           e.proposal_rule, e.reason, e.author, e.changed_at
+                    FROM resource_scope_events e
+                    JOIN (SELECT kind, locator, MAX(id) AS last_id, MIN(id) AS first_id
+                          FROM resource_scope_events
+                          WHERE resource_type = ? AND resource_slug = ?
+                            AND kind IN ({k_marks}) AND choice IN ({c_marks})
+                          GROUP BY kind, locator) g
+                      ON e.id = g.last_id
+                    ORDER BY g.first_id""",  # noqa: S608 -- only "?" marks are interpolated
+                (resource_type, slug, *kinds, *choices)).fetchall()
         return [dict(r) for r in rows]
 
     def current_resource_scope(self, resource_type: str, slug: str) -> dict[str, dict]:

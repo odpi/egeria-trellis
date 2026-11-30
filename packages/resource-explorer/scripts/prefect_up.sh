@@ -39,8 +39,20 @@ _reachable() {
   curl -s -m 2 -o /dev/null -w '%{http_code}' "${API_URL}/health" 2>/dev/null | grep -q '^200$'
 }
 
+_pid_of() { sed -n 1p "$STATE_DIR/$1.pid"; }
+
 _pid_alive() {
-  [ -f "$STATE_DIR/$1.pid" ] && kill -0 "$(cat "$STATE_DIR/$1.pid")" 2>/dev/null
+  [ -f "$STATE_DIR/$1.pid" ] && kill -0 "$(_pid_of "$1")" 2>/dev/null
+}
+
+# TR-140: each background process is started with job control on (`set -m`), so it leads a process group of its own
+# (pgid == pid) and everything it starts stays in that group even after its parent exits. The pid file records the pid,
+# that group and the pid's start time, so prefect_down.sh can stop the whole group and can tell a reused pid apart.
+# With job control on, the shell no longer points a background job's stdin at /dev/null (and macOS nohup does not
+# either), so both launches redirect it explicitly: a read from the terminal would otherwise stop them (SIGTTIN).
+_record() {  # $1 = name, $2 = pid
+  printf '%s\npgid=%s\nstart=%s\n' "$2" "$(ps -o pgid= -p "$2" | tr -d ' ')" \
+    "$(ps -o lstart= -p "$2" | tr -s ' ' | sed -e 's/^ //' -e 's/ $//')" > "$STATE_DIR/$1.pid"
 }
 
 # ── 1. Server ────────────────────────────────────────────────────────────
@@ -48,9 +60,11 @@ if _reachable; then
   echo "✓ Prefect server already reachable at ${API_URL}"
 else
   echo "→ Starting Prefect server (log: $STATE_DIR/server.log)…"
+  set -m
   nohup uv run --package resource-explorer prefect server start \
-    > "$STATE_DIR/server.log" 2>&1 &
-  echo $! > "$STATE_DIR/server.pid"
+    < /dev/null > "$STATE_DIR/server.log" 2>&1 &
+  set +m
+  _record server $!
   for _ in $(seq 1 30); do
     _reachable && break
     sleep 1
@@ -77,15 +91,17 @@ echo "✓ Deployed"
 
 # ── 4. Worker ────────────────────────────────────────────────────────────
 if _pid_alive worker; then
-  echo "✓ Worker already running (pid $(cat "$STATE_DIR/worker.pid"))"
+  echo "✓ Worker already running (pid $(_pid_of worker))"
 else
   echo "→ Starting worker for pool '$WORK_POOL' (log: $STATE_DIR/worker.log)…"
+  set -m
   nohup env -u EGERIA_USER -u EGERIA_USER_PASSWORD uv run --package resource-explorer resource-explorer prefect worker --pool "$WORK_POOL" \
-    > "$STATE_DIR/worker.log" 2>&1 &
-  echo $! > "$STATE_DIR/worker.pid"
+    < /dev/null > "$STATE_DIR/worker.log" 2>&1 &
+  set +m
+  _record worker $!
   sleep 2
   _pid_alive worker || { echo "✗ Worker failed to start — see $STATE_DIR/worker.log"; exit 1; }
-  echo "✓ Worker up (pid $(cat "$STATE_DIR/worker.pid"))"
+  echo "✓ Worker up (pid $(_pid_of worker))"
 fi
 
 echo

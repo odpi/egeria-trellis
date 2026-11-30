@@ -9,7 +9,8 @@
  *  - the Survey card's Publish comes back while a chosen measure is not on the report yet, in the same published line
  *    (no new line, no list), and "already published · nothing new to send" is shown as the press's answer;
  *  - the proposals band is ONE line while collapsed; lists open on demand, 20 at a time; Confirm / Reject save a signed
- *    verdict and redraw from the server's answer; a verdict whose proposal vanished reads "no longer proposed".
+ *    verdict and draw the server's answer (TR-107 S3 P3: the changed row and its section's counts, no band redraw); a
+ *    verdict whose proposal vanished reads "no longer proposed".
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -260,12 +261,12 @@ test('open, a list shows 20 and pages by "more"; a data-class match names the fi
   assert.match(text(host.querySelector('[data-fs-review-stays]')), /stay in Resource Explorer; confirmed data classes go to Egeria only when you press Send\./);
 });
 
-test('Confirm saves one signed verdict and the band redraws from the server answer, count and all', async () => {
+test('Confirm saves one signed verdict and the band shows the server answer, count and all', async () => {
   const r = REVIEW();
   const { host, calls } = await reviewBand(r, { onVerdict: (body) => {
     assert.deepEqual(body, { kind: 'fs_folder_description', key: 'd0/README.md', verdict: 'confirm' });
-    const items = proposals(45); items[0].verdict = { verdict: 'confirm', by: 'dan', at: '2026-11-19T12:00:00', run: 'r1' };
-    return { kind: 'fs_folder_description', items, gone: [], not_kept: 0, proposed: 45, confirmed: 1, rejected: 0, to_review: 44 };
+    const item = { ...proposals(1)[0], verdict: { verdict: 'confirm', by: 'dan', at: '2026-11-19T12:00:00', run: 'r1' } };
+    return { kind: 'fs_folder_description', item, proposed: 45, confirmed: 1, rejected: 0, to_review: 44 };
   } });
   host.querySelector('[data-fs-review-details]').open = true;
   host.querySelector('[data-review-item="d0/README.md"] [data-review-verdict="confirm"]').click();
@@ -276,6 +277,45 @@ test('Confirm saves one signed verdict and the band redraws from the server answ
   assert.match(text(row.querySelector('[data-review-verdict-words]')), /^confirmed by dan 2026-11-19$/);
   assert.equal(row.querySelector('[data-review-verdict="confirm"]').getAttribute('aria-pressed'), 'true');
   assert.equal(host.querySelector('[data-fs-review-details]').open, true, 'stays open after a verdict');
+});
+
+test('TR-107 S3 P3: a verdict patches its one row and the counts, and does not redraw the band', async () => {
+  const r = REVIEW();
+  r.classes = { kind: 'fs_data_class', run: 'm1', items: [{ key: 'a.csv::email::DataClass::Email', file: 'a.csv', column: 'email',
+    data_class: 'Email Address', privacy_relevant: true, listed: true, verdict: null }], gone: [], not_kept: 0,
+  proposed: 1, confirmed: 0, rejected: 0, to_review: 1 };
+  r.to_review = 43; r.confirmed = 3;
+  const { host, calls } = await reviewBand(r, { onVerdict: (body) => {
+    const item = { ...r.classes.items[0], verdict: { verdict: 'confirm', by: 'dan', at: '2026-11-29T12:00:00', run: 'm1' } };
+    assert.equal(body.key, item.key);
+    return { kind: 'fs_data_class', item, proposed: 1, confirmed: 1, rejected: 0, to_review: 0 };
+  } });
+  host.querySelector('[data-fs-review-details]').open = true;
+  assert.equal(host.querySelector('[data-fs-send-classes]'), null, 'nothing confirmed yet: no Send');
+  const band = host.querySelector('[data-fs-review]');
+  const folderList = host.querySelector('[data-review-list="folders"]');
+  const otherRow = host.querySelector('[data-review-item="d1/README.md"]');
+  const classList = host.querySelector('[data-review-list="classes"]');
+  host.querySelector('[data-review-item="a.csv::email::DataClass::Email"] [data-review-verdict="confirm"]').click();
+  await tick(60);
+  assert.equal(calls.filter((c) => c.m === 'PUT').length, 1);
+  assert.equal(calls.filter((c) => c.m === 'GET').length, 1, 'no second read of the review');
+  // the band, both lists and every other row are the same nodes: nothing was redrawn
+  assert.equal(host.querySelector('[data-fs-review]'), band);
+  assert.equal(host.querySelector('[data-review-list="folders"]'), folderList);
+  assert.equal(host.querySelector('[data-review-list="classes"]'), classList);
+  assert.equal(host.querySelector('[data-review-item="d1/README.md"]'), otherRow);
+  const row = host.querySelector('[data-review-item="a.csv::email::DataClass::Email"]');
+  assert.match(text(row.querySelector('[data-review-verdict-words]')), /^confirmed by dan 2026-11-29$/);
+  assert.equal(row.querySelector('[data-review-verdict="confirm"]').getAttribute('aria-pressed'), 'true');
+  // the counts: this section from the answer, the totals re-summed over both lists (folders 42 + classes 0; 3 + 1)
+  assert.equal(text(host.querySelector('[data-fs-review-line]')), '42 proposals to review · 4 confirmed');
+  assert.ok(host.querySelector('[data-fs-send-classes]'), 'one confirmed data class: Send is offered');
+  assert.equal(host.querySelector('[data-fs-review-details]').open, true);
+  // the patched row answers a second press: one more PUT
+  row.querySelector('[data-review-verdict="reject"]').click();
+  await tick(60);
+  assert.equal(calls.filter((c) => c.m === 'PUT').length, 2);
 });
 
 test('a verdict whose proposal is no longer proposed is listed as such, never dropped', async () => {
