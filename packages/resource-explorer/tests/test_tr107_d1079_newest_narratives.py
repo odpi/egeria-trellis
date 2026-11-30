@@ -190,7 +190,8 @@ def test_the_memo_answers_from_its_rows_without_a_read(registry, decodes, monkey
     memo.list_filesystem_surveys(SLUG)
     monkeypatch.setattr(ProjectRegistry, "newest_narratives_survey", lambda *a, **k: pytest.fail("read the registry"))
     decodes[0] = 0
-    assert memo.newest_narratives_survey(SLUG)["survey_data"]["folder_narratives"] == [_narr("first/README.md")]
+    # D-107-12: among rows tied on surveyed_at the later-written (larger id) row is newest, in the list and so in the memo
+    assert memo.newest_narratives_survey(SLUG)["survey_data"]["folder_narratives"] == [_narr("second/README.md")]
     assert decodes[0] == 0
 
 

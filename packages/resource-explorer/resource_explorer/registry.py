@@ -16047,13 +16047,14 @@ class ProjectRegistry:
             return cur.rowcount
 
     def get_latest_filesystem_survey(self, fs_slug: str) -> dict | None:
-        """Retrieve the latest filesystem survey run."""
+        """Retrieve the latest filesystem survey run. Ties on surveyed_at go to the later-written row (the larger id),
+        as in every reader of these rows (D-107-11/D-107-12)."""
         normalized = self._normalize_slug(fs_slug)
         with self._conn() as conn:
             row = conn.execute(
                 """SELECT * FROM filesystem_surveys
                    WHERE filesystem_slug = ?
-                   ORDER BY surveyed_at DESC LIMIT 1""",
+                   ORDER BY surveyed_at DESC, id DESC LIMIT 1""",
                 (normalized,),
             ).fetchone()
         if not row:
@@ -16064,20 +16065,22 @@ class ProjectRegistry:
 
     def latest_filesystem_survey_id(self, fs_slug: str) -> int | None:
         """TR-107 P1b: the id of the row `get_latest_filesystem_survey` would return, without reading or decoding its
-        survey_data. The WHERE and ORDER BY are exactly that method's, with no tie-break added, so `survey_memo.SurveyMemo`
-        can hand back the same row from its one list read."""
+        survey_data. The WHERE and ORDER BY are exactly that method's (ties: the larger id, D-107-11), so
+        `survey_memo.SurveyMemo` can hand back the same row from its one list read."""
         normalized = self._normalize_slug(fs_slug)
         with self._conn() as conn:
             row = conn.execute(
                 """SELECT id FROM filesystem_surveys
                    WHERE filesystem_slug = ?
-                   ORDER BY surveyed_at DESC LIMIT 1""",
+                   ORDER BY surveyed_at DESC, id DESC LIMIT 1""",
                 (normalized,),
             ).fetchone()
         return int(row["id"]) if row else None
 
     def list_filesystem_surveys(self, fs_slug: str) -> list[dict]:
-        """List all survey runs for a filesystem ordered by timestamp."""
+        """List all survey runs for a filesystem, newest first; rows with the same surveyed_at come later-written
+        (larger id) first, so a reader taking the first or the max of the newest agrees with get_latest_filesystem_survey
+        (D-107-12)."""
         normalized = self._normalize_slug(fs_slug)
         with self._conn() as conn:
             rows = conn.execute(
@@ -16085,7 +16088,7 @@ class ProjectRegistry:
                           file_count, data_file_count, total_size_bytes, source, survey_data
                    FROM filesystem_surveys
                    WHERE filesystem_slug = ?
-                   ORDER BY surveyed_at DESC""",
+                   ORDER BY surveyed_at DESC, id DESC""",
                 (normalized,),
             ).fetchall()
         result = []
@@ -16101,7 +16104,7 @@ class ProjectRegistry:
 
         The row ids and surveyed_at are read with `list_filesystem_surveys`' own WHERE and ORDER BY (no blob), then put in
         a stable Python sort on surveyed_at, descending: a Python string comparison like `max`'s, whatever the
-        backend's collation, with equal values left in the SQL order. Rows are decoded in that order, each exactly as
+        backend's collation, with equal values left in the SQL order (the larger id first, D-107-12). Rows are decoded in that order, each exactly as
         `list_filesystem_surveys` decodes it, and the first whose `folder_narratives` is a list is returned (None when
         none is).
 
@@ -16117,7 +16120,7 @@ class ProjectRegistry:
                 """SELECT id, surveyed_at
                    FROM filesystem_surveys
                    WHERE filesystem_slug = ?
-                   ORDER BY surveyed_at DESC""",
+                   ORDER BY surveyed_at DESC, id DESC""",
                 (normalized,),
             ).fetchall()]
             for head in sorted(heads, key=lambda h: h.get("surveyed_at") or "", reverse=True):
