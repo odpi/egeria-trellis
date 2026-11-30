@@ -17523,6 +17523,31 @@ class ProjectRegistry:
                 (resource_type, slug)).fetchall()
         return [dict(r) for r in rows]
 
+    def newest_resource_scope_choices(self, resource_type: str, slug: str, *, kinds: tuple[str, ...],
+                                      choices: tuple[str, ...]) -> list[dict]:
+        """For each (kind, locator): its newest event AMONG the events whose kind is in `kinds` and whose choice is in
+        `choices` (TR-107 S3 P2). A later event of another kind or choice on the same locator (a clear, a scope choice)
+        never hides an earlier one that matches. Ordered by each key's FIRST matching event, the order a dict filled from
+        `list_resource_scope_events` oldest first keeps. Same columns as `list_resource_scope_events`."""
+        if not kinds or not choices:
+            return []
+        slug = self._normalize_slug(slug)
+        k_marks, c_marks = ", ".join("?" for _ in kinds), ", ".join("?" for _ in choices)
+        with self._conn() as conn:
+            rows = conn.execute(
+                f"""SELECT e.id, e.resource_type, e.resource_slug, e.locator, e.kind, e.choice, e.action, e.source,
+                           e.proposal_rule, e.reason, e.author, e.changed_at
+                    FROM resource_scope_events e
+                    JOIN (SELECT kind, locator, MAX(id) AS last_id, MIN(id) AS first_id
+                          FROM resource_scope_events
+                          WHERE resource_type = ? AND resource_slug = ?
+                            AND kind IN ({k_marks}) AND choice IN ({c_marks})
+                          GROUP BY kind, locator) g
+                      ON e.id = g.last_id
+                    ORDER BY g.first_id""",  # noqa: S608 -- only "?" marks are interpolated
+                (resource_type, slug, *kinds, *choices)).fetchall()
+        return [dict(r) for r in rows]
+
     def current_resource_scope(self, resource_type: str, slug: str) -> dict[str, dict]:
         """locator -> its newest event. A cleared locator is present with choice '' (so the screen can say
         who cleared it); a locator never touched is absent."""

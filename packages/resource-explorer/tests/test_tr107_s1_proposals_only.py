@@ -175,6 +175,12 @@ def test_unchanged_the_publish_sends_exactly_the_confirmed_keys(registry, tmp_pa
                            verdict="confirm", author="tester")
     fs_review.save_verdict(registry, "walkme", kind=fs_review.KIND_CLASS, key=k("d/a.csv", "phone", "Phone Number"),
                            verdict="reject", author="tester")
+    # TR-107 S3 F1: later NON-verdict events on a confirmed key (a clear of its kind, a scope choice on the same locator)
+    # never hide the verdict: the key is still sent
+    registry.append_resource_scope_event("filesystem", "walkme", locator=k("d/a.csv", "email", "Email Address"),
+                                         kind=fs_review.KIND_CLASS, action="clear", author="tester")
+    registry.append_resource_scope_event("filesystem", "walkme", locator=k("d/b.csv", "ssn", "National Id"),
+                                         kind="file", choice="leave_out", author="tester")
     egeria = install(monkeypatch, FakeEgeria())
     from resource_explorer.surveyors.filesystem.egeria_filesystem_surveyor import EgeriaFileSystemSurveyor
 
