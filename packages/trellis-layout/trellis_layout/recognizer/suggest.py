@@ -44,8 +44,13 @@ import json
 import sys
 from pathlib import Path
 
-from recognizer import manifests as mf
-from recognizer.layout_profile import load_profile
+try:
+    from . import manifests as mf
+    from .layout_profile import load_profile
+except ImportError:                                   # run as a script
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import manifests as mf  # type: ignore
+    from layout_profile import load_profile  # type: ignore
 
 DEFAULT_PROFILES = Path(__file__).resolve().parent.parent / "profiles"
 WEIGHTS = {"manifest": 0.45, "grammar": 0.40, "applies_to": 0.15}

@@ -20,7 +20,9 @@ Every file under `trellis_layout/` except `__init__.py` is a copy of a file unde
 
 ## Changes in trellis
 
-None. No file was edited: every file below is byte-identical to upstream.
+1 file(s) differ from upstream, marked "modified in trellis" below with both sha256 values. Every other file is byte-identical to upstream.
+
+- `recognizer/suggest.py`: lines 47-48 imported `recognizer` as a top-level package, which works only with `trellis_layout/` itself on `sys.path`; they now import relatively, with the script fallback the other recognizer modules use, so `trellis_layout.recognizer.suggest` imports by the package name. No other line changed.
 
 ## Files
 
@@ -58,7 +60,7 @@ rows and `__init__.py`.
 | `recognizer/listpaths.py` | `dfa6e84a9e3a04182c094f38a261b4a0dfe3596a` | `88a3dad1b02fd04578a9019a477d2cc98ddd86825d194aa8191da83aa332363b` | `88a3dad1b02fd04578a9019a477d2cc98ddd86825d194aa8191da83aa332363b` | copied |
 | `recognizer/manifests.py` | `805c40d4444337dc77d4a3e39d14ff7949286966` | `6fd8f0e28a8e63e9db5a537a015f013757eeeb7ab45f2cbab78e8132a7912889` | `6fd8f0e28a8e63e9db5a537a015f013757eeeb7ab45f2cbab78e8132a7912889` | copied |
 | `recognizer/recognize.py` | `9101d344c67f9ab2fdd41735140b23825659a3b0` | `c5eacbba5d990d990cf21c9302d1df4d03f2d62f8bb8299d289b775876492ab3` | `c5eacbba5d990d990cf21c9302d1df4d03f2d62f8bb8299d289b775876492ab3` | copied |
-| `recognizer/suggest.py` | `52846f989b0a4bb46622a52696866675f2b3b807` | `17c635a2cc66e1def380e55d5ae8245be51dcb32ddf7d347c6f6da0fb4f55de0` | `17c635a2cc66e1def380e55d5ae8245be51dcb32ddf7d347c6f6da0fb4f55de0` | copied |
+| `recognizer/suggest.py` | `52846f989b0a4bb46622a52696866675f2b3b807` | `17c635a2cc66e1def380e55d5ae8245be51dcb32ddf7d347c6f6da0fb4f55de0` | `8800bf07e45d2d9ca50ab982ff19de695011321db2e74da61cb7eb0da46ff648` | modified in trellis |
 | `samples/bids_gen.py` | `e95d6563d3f3cde322ec2b551bd4ab49a9aa5788` | `1ecee37f8c5df63d0fb75f7472835212e10b91473c0e92c6dc5f4935cc06c0c8` | `1ecee37f8c5df63d0fb75f7472835212e10b91473c0e92c6dc5f4935cc06c0c8` | copied |
 | `samples/cae_sweep_fixture.paths.tsv` | `30508fff67aa5375d4819311ec5957adbefcc357` | `8047c7625bfa98faa5e6d722d9384196f98d2da8e96f9509b149204c417f170f` | `8047c7625bfa98faa5e6d722d9384196f98d2da8e96f9509b149204c417f170f` | copied |
 | `samples/cae_testbed_lists.py` | `7d4a2ff8767dfb9925673827960a6ea4620e932c` | `8c01e0c9342d910afabf8cc1d1829190166210737a9acc934253910256b9c61c` | `8c01e0c9342d910afabf8cc1d1829190166210737a9acc934253910256b9c61c` | copied |
