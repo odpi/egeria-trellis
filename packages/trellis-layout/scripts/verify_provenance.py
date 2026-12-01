@@ -3,7 +3,8 @@
 For every row of PROVENANCE.md's file table:
   - the file exists and its sha256 equals the row's "sha256 in trellis";
   - a "copied" row has equal upstream and trellis sha256 (byte-identical to upstream);
-  - a "modified in trellis" row has different upstream and trellis sha256.
+  - a "modified in trellis" row has different upstream and trellis sha256;
+  - a "new in trellis" row (a file trellis added, with no upstream) has "—" in both upstream columns, and the other rows have an upstream sha.
 And no file exists under trellis_layout/ beyond the rows and __init__.py (caches excluded: __pycache__, .pytest_cache).
 
 Prints one line per problem and a summary; exits 0 when there is none, 1 otherwise.
@@ -16,7 +17,8 @@ import re
 import sys
 from pathlib import Path
 
-ROW = re.compile(r"^\| `([^`]+)` \| `([0-9a-f]{40})` \| `([0-9a-f]{64})` \| `([0-9a-f]{64})` \| (copied|modified in trellis) \|$")
+UP = r"(?:`([0-9a-f]{40})`|(—))"
+ROW = re.compile(r"^\| `([^`]+)` \| " + UP + r" \| (?:`([0-9a-f]{64})`|(—)) \| `([0-9a-f]{64})` \| (copied|modified in trellis|new in trellis) \|$")
 NEW_IN_TRELLIS = {"__init__.py"}
 CACHE_PARTS = {"__pycache__", ".pytest_cache"}
 
@@ -32,9 +34,13 @@ def check(package_dir: Path) -> tuple[list[str], dict]:
     for line in (package_dir / "PROVENANCE.md").read_text(encoding="utf-8").splitlines():
         m = ROW.match(line)
         if m:
-            rel, _blob, up, here, status = m.groups()
+            rel, blob, no_blob, up, no_up, here, status = m.groups()
             if rel in rows:
                 problems.append(f"{rel}: listed twice")
+            if status == "new in trellis" and not (no_blob and no_up):
+                problems.append(f"{rel}: marked new in trellis but has an upstream sha (both upstream columns must be —)")
+            if status != "new in trellis" and not (blob and up):
+                problems.append(f"{rel}: marked {status} but an upstream column is —")
             rows[rel] = (up, here, status)
     if not rows:
         return ["PROVENANCE.md has no file rows"], {}
@@ -57,6 +63,7 @@ def check(package_dir: Path) -> tuple[list[str], dict]:
             problems.append(f"{rel}: not in PROVENANCE.md")
     counts = {"rows": len(rows), "copied": sum(r[2] == "copied" for r in rows.values()),
               "modified": sum(r[2] == "modified in trellis" for r in rows.values()),
+              "new": sum(r[2] == "new in trellis" for r in rows.values()),
               "modified_paths": sorted(rel for rel, r in rows.items() if r[2] == "modified in trellis")}
     return problems, counts
 
@@ -69,7 +76,7 @@ def main(argv: list[str]) -> int:
     for rel in counts.get("modified_paths", []):
         print(f"modified in trellis: {rel}")
     print(f"{counts.get('rows', 0)} rows: {counts.get('copied', 0)} copied byte-identical, "
-          f"{counts.get('modified', 0)} modified in trellis; {len(problems)} problem(s)")
+          f"{counts.get('modified', 0)} modified in trellis, {counts.get('new', 0)} new in trellis; {len(problems)} problem(s)")
     return 1 if problems else 0
 
 
