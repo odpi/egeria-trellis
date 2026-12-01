@@ -110,6 +110,18 @@ def _run_credential(body: RunRequest, submitted_by: str) -> tuple[str, str] | No
     return user, pwd
 
 
+def _refuse_lab(registry, entity_type: str, slug: str, what: str) -> None:
+    """409 before any Egeria session is opened when a lab file system would be sent something (lab_mode). The deeper
+    checks (`submit_native_survey`, `register_with_egeria`) refuse again for any other caller."""
+    if entity_type != "filesystem":
+        return
+    from resource_explorer.lab_mode import LabNoEgeria, is_lab
+
+    fs = registry.get_filesystem(slug)
+    if is_lab(fs):
+        raise HTTPException(status_code=409, detail=str(LabNoEgeria(what, fs.slug)))
+
+
 @router.post("/{entity_type}/{slug}/run")
 async def run_native_survey(entity_type: str, slug: str, body: RunRequest, request: Request) -> dict:
     """Submit one native survey to Egeria and prove the dispatch by reading the
@@ -124,6 +136,7 @@ async def run_native_survey(entity_type: str, slug: str, body: RunRequest, reque
     run_credential = _run_credential(body, submitted_by)
     from resource_explorer.web.routes.curate import authorize_resource_write
     await authorize_resource_write(registry, entity_type, slug, write="start_action")    # Brief Z2
+    _refuse_lab(registry, entity_type, slug, "Egeria survey")
 
     def _do() -> dict:
         if entity_type == "filesystem" and body.process_qualified_name == nsr.FOLDER_SURVEY_QN:
@@ -227,6 +240,7 @@ async def register_with_egeria(entity_type: str, slug: str, request: Request,
     submitted_by = requested_by()       # read HERE, in the request, then passed down
     from resource_explorer.web.routes.curate import authorize_resource_write
     await authorize_resource_write(registry, entity_type, slug, write="publish")         # Brief Z2
+    _refuse_lab(registry, entity_type, slug, "registration with Egeria")
     proc = cas._process_for(entity_type, tech, nsr.KIND_CATALOG_AND_SURVEY)
     process_qn = proc.qualified_name if proc else ""
 

@@ -66,6 +66,8 @@ CONNECTION_BROKEN = "connection_broken"  # Egeria's 404-001 named an unfilled ~{
 REMOTE = "remote"                       # outcome 3: Resource Explorer reaches it through a mechanism; Egeria cannot
 REMOTE_UNREACHABLE = "remote_unreachable"  # outcome 3, and the mechanism's check was refused
 NOT_CHECKED = "not_checked"
+LAB = "lab"                             # the lab flag turned an Egeria-led verdict RE-led (lab_mode)
+LAB_UNREADABLE = "lab_unreadable"       # the lab flag is set, Egeria would lead, and RE cannot read the path here
 UNDECIDED = "undecided"
 
 #: Who surveyed, in the words the report and the screens carry.
@@ -118,7 +120,7 @@ UNDECIDED_WORDS = "could not tell whether Egeria can read this path"
 
 #: Outcomes only a settled run writes; a re-check does not overwrite a verified one.
 _VERIFIED = ("egeria_verified", "reachable")
-_RE_LEADS = (RE_ONLY, MOUNTS_UNKNOWN, EGERIA_CANNOT, REMOTE)
+_RE_LEADS = (RE_ONLY, MOUNTS_UNKNOWN, EGERIA_CANNOT, REMOTE, LAB)
 _EGERIA_LEADS = (EGERIA, EXPECTED, CONNECTION_BROKEN)   # a broken connection is not a verdict: the lever stays
 
 
@@ -158,7 +160,7 @@ class ForkState:
     @property
     def decided(self) -> bool:
         return self.state in (EGERIA, EXPECTED, MOUNTS_UNKNOWN, RE_ONLY, EGERIA_CANNOT, NOBODY, CONNECTION_BROKEN,
-                              REMOTE, REMOTE_UNREACHABLE)
+                              REMOTE, REMOTE_UNREACHABLE, LAB, LAB_UNREADABLE)
 
     @property
     def container_path(self) -> str:       # name kept for older readers
@@ -192,8 +194,34 @@ def read_detail(row: dict) -> dict:
     return d if isinstance(d, dict) else {}
 
 
-def fork_from_row(fs, row: dict | None) -> ForkState:
-    """The state the newest probe row proves. Pure: a row (or none) in, a state out."""
+def fork_from_row(fs, row: dict | None, *,
+                  read_check: Callable[[str], tuple[bool, str]] | None = None) -> ForkState:
+    """The state the newest probe row proves: a row (or none) in, a state out. Pure, except for a lab file system whose
+    row would let Egeria lead (see `_lab_fork`)."""
+    state = _fork_from_row(fs, row)
+    if getattr(fs, "lab_no_egeria", False) is True and state.state in _EGERIA_LEADS:
+        return _lab_fork(fs, state, read_check or re_can_read)
+    return state
+
+
+def _lab_fork(fs, state: ForkState, read_check: Callable[[str], tuple[bool, str]]) -> ForkState:
+    """The lab flag (lab_mode) makes an Egeria-led verdict RE-led: the probe's row and its why stay, the mode does not
+    switch. RE must then be able to read the path itself (R1): when it cannot, nobody leads, in words."""
+    from resource_explorer.lab_mode import LAB_WORDS
+
+    common = dict(checked_at=state.checked_at, path=state.path, why=state.why,
+                  evidence_action_guid=state.evidence_action_guid)
+    readable, why = read_check(getattr(fs, "local_mount_point", "") or "")
+    if not readable:
+        where = getattr(fs, "local_mount_point", "") or state.path
+        return ForkState(state=LAB_UNREADABLE,
+                         sentence=f"Lab: RE-led only, and RE cannot read {where} here" + (f" ({why})" if why else ""),
+                         **common)
+    return ForkState(state=LAB, sentence=LAB_WORDS, surveyor=SURVEYOR_RE,
+                     report_sentence="surveyed by Resource Explorer · lab: nothing is sent to Egeria", **common)
+
+
+def _fork_from_row(fs, row: dict | None) -> ForkState:
     if not row:
         return ForkState()
     outcome = row.get("outcome") or ""
@@ -428,7 +456,7 @@ def refusal_words(state: ForkState, *, for_egeria_lead: bool) -> str:
             from resource_explorer.reach_mechanisms.s3 import EGERIA_NO_REACH
 
             return f"{EGERIA_NO_REACH} · Resource Explorer leads"
-        if state.state in (NOBODY, UNDECIDED, CONNECTION_BROKEN, REMOTE_UNREACHABLE):
+        if state.state in (NOBODY, UNDECIDED, CONNECTION_BROKEN, REMOTE_UNREACHABLE, LAB_UNREADABLE):
             return state.sentence + (f" · {state.why}" if state.why and state.why not in state.sentence else "")
         return NOT_CHECKED_WORDS if not state.path_changed else f"{NOT_CHECKED_WORDS} · {state.why}"
     # Resource Explorer's walk.
@@ -437,6 +465,6 @@ def refusal_words(state: ForkState, *, for_egeria_lead: bool) -> str:
     if state.state in _EGERIA_LEADS:
         return "Egeria can read this path · its Folder Survey leads" if state.state == EGERIA else (
             state.sentence + " · its Folder Survey leads")
-    if state.state in (NOBODY, UNDECIDED, CONNECTION_BROKEN, REMOTE_UNREACHABLE):
+    if state.state in (NOBODY, UNDECIDED, CONNECTION_BROKEN, REMOTE_UNREACHABLE, LAB_UNREADABLE):
         return state.sentence + (f" · {state.why}" if state.why and state.why not in state.sentence else "")
     return NOT_CHECKED_WORDS if not state.path_changed else f"{NOT_CHECKED_WORDS} · {state.why}"

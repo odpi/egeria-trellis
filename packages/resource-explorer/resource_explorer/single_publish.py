@@ -81,6 +81,11 @@ def send_with_publish(registry, entity_type: str, slug: str, asset_guid: str, pr
     if not asset_guid:
         out["skipped"] = "the resource is not in Egeria, so nothing else was sent"
         return out
+    from resource_explorer.lab_mode import lab_words_for
+
+    if (lab := lab_words_for(registry, entity_type, slug, "tags, group, feedback and documentation sources")):
+        out["skipped"] = lab
+        return out
     from resource_explorer import curation_egeria as ce
     from resource_explorer import feedback_egeria as fe
 

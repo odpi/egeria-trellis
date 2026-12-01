@@ -452,6 +452,11 @@ def sync_curation(registry, entity_type: str, slug: str, *, by: str = "", asset_
     result: dict = {"refused": "", "queued": [], "cancelled": [], "drain": {}, "not_permitted": []}
     if not any(i.action or i.cancel_ids for i in plan["items"]):
         return {**plan_as_dict(plan), **result}
+    from resource_explorer.lab_mode import lab_words_for
+
+    if (lab := lab_words_for(registry, entity_type, slug, "tags and group")):
+        result["refused"] = lab          # a lab file system (lab_mode): nothing is queued, the local change stands
+        return {**plan_as_dict(plan), **result}
     checked: set[str] = set()
 
     def refused(p: dict) -> str:
@@ -537,6 +542,10 @@ def retry_item(registry, entity_type: str, slug: str, kind: str, name: str, *, b
     inline. Raises `RetryRefused` when the item is not dead, `CurationDenied` (workflows.curate) when access
     says no."""
     by = by or _caller_user()
+    from resource_explorer.lab_mode import refuse_if_lab
+
+    if entity_type == "filesystem":
+        refuse_if_lab(registry.get_filesystem(slug), f"{kind} {name}")
     plan = curation_plan(registry, entity_type, slug)
     item = next((i for i in plan["items"] if i.kind == kind and i.name == name), None)
     if item is None or not item.retry:

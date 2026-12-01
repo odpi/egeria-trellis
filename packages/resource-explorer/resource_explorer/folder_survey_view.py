@@ -76,10 +76,24 @@ def _egeria_candidate(registry, slug: str) -> dict | None:
             return {"surveyor": file_reach.SURVEYOR_EGERIA, "at": at,
                     "report_guid": report, "annotations": registry.query_native_survey_annotations(report),
                     "run_state": newest_state, "run_since": newest_since, "limits": None, "published": pre is None,
-                    "publish": None, "pre_reset": pre, "report_sentence": file_reach.EGERIA_REPORT_SENTENCE,
+                    "publish": None, "pre_reset": pre,
+                    "report_sentence": _with_reach_headline(registry, slug, file_reach.EGERIA_REPORT_SENTENCE),
                     # Said on every Egeria-led report (design 2026-10-21 section 2, and the analysis level sent).
                     "detail_lines": [file_reach.analysis_level_line(), file_reach.EGERIA_CSV_LINE]}
     return {"none": True, "run_state": newest_state, "run_since": newest_since} if runs else None
+
+
+def _with_reach_headline(registry, slug: str, sentence: str, *, stored: dict | None = None) -> str:
+    """The report sentence with the reach record's headline (reach_provenance; design §1: a survey of a copy or a mount
+    says so). The headline stored with the walk wins; else today's record. Unchanged when nothing is recorded."""
+    from resource_explorer import reach_provenance
+
+    if stored and "reach_headline" in stored:
+        h = stored.get("reach_headline") or ""
+        return f"{sentence} · {h}" if h else sentence
+    get = getattr(registry, "get_filesystem", None)
+    fs = get(slug) if get else None
+    return reach_provenance.with_headline(sentence, fs) if fs is not None else sentence
 
 
 def _latest_published(rows: list[dict], surveyed_at, *, source: str = "") -> dict | None:
@@ -126,7 +140,9 @@ def _re_candidate(registry, slug: str) -> dict | None:
             "publish": publish, "measures_pending": _measures_pending(registry, slug, guid) if guid else 0,
             "annotations": folder_specs(sd, include_paths=True), "limits": sd.get("walk_limits"), "run_state": "",
             "reach_at_run": reach,
-            "report_sentence": reach.get("report_sentence") or "surveyed by Resource Explorer",
+            "report_sentence": _with_reach_headline(registry, slug,
+                                                    reach.get("report_sentence") or "surveyed by Resource Explorer",
+                                                    stored=sd.get("surveyed_by") or {}),
             "detail_lines": [], "broken_symlinks": sd.get("broken_symlinks") or [],
             "broken_symlink_count": sd.get("broken_symlink_count")}
 
@@ -287,6 +303,13 @@ def folder_survey_view(registry, slug: str) -> dict:
             "class_match": _class_match(registry, slug)}
     base["price"], base["derived"] = _walk_derived(registry, slug, fork)
     base["measure_price"] = _measure_price(registry, slug)
+    from resource_explorer import reach_provenance
+
+    if fs is not None and (fidelity := reach_provenance.fidelity_table(fs)):
+        # "as seen through <kind>" per signal, only when the recorded reach labels one (else the view is unchanged).
+        base["fidelity"] = fidelity
+    if getattr(fs, "lab_no_egeria", False) is True:
+        base["lab_no_egeria"] = True        # the card draws its Egeria presses off (only when set: else unchanged)
     _egeria_counts_only(base["file_profiles"], egeria)
     if not candidates:
         return {**base, "state": "none", "surveyor": "", "surveyed_at": "", "report_guid": "", "published": False,

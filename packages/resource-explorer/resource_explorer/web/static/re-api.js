@@ -257,6 +257,13 @@ export const getOpenData = (slug) => get(od(`/datasets/${encodeURIComponent(slug
  *  local_mount_point, canonical_mount_point, group_slug. The Egeria server and platform come from the platform
  *  configuration the server already reads, never from this call. The answer is the STORED row. */
 export const registerFilesystem = (payload) => post('/api/filesystems/', payload);
+/** Edit a file system's description, reach record and lab flag (BRIEF-RE-REACH-PROVENANCE (d)): only the keys sent
+ *  change; the registry only, nothing is sent to Egeria. */
+export const editFilesystemDetails = (slug, fields) =>
+  patch(`/api/filesystems/${encodeURIComponent(slug)}`, fields);
+/** Edit a database's description (the registry only). Empty clears it. */
+export const editDatabaseDescription = (slug, description) =>
+  patch(`/api/databases/${encodeURIComponent(slug)}/description`, { description });
 /** Can the server read this mount path? `{ state: readable | not_a_folder | not_readable | empty }`. A warning only. */
 export const checkFilesystemMount = (path) => post('/api/filesystems/check-mount', { path });
 /** Outcome 3 "Check reach" before Register: one list call under the root. `{ reachable, sentence, error, … }`. Stores

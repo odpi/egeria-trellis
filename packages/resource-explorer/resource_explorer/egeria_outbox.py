@@ -1161,8 +1161,20 @@ def _collection_refusal(registry, row: dict, identity=None) -> str:
 def _queued_write_refusal(registry, row: dict, identity=None) -> str:
     """Every drain-time re-check (Brief Z2 round 2's documentation sources, Brief Z3's collections, Brief F's tag
     and group rows). `identity`: who this drain runs as (a private investigation's rows need its owner)."""
-    return (_doc_source_refusal(registry, row) or _collection_refusal(registry, row, identity)
-            or _curation_refusal(registry, row))
+    return (_lab_refusal(registry, row) or _doc_source_refusal(registry, row)
+            or _collection_refusal(registry, row, identity) or _curation_refusal(registry, row))
+
+
+def _lab_refusal(registry, row: dict) -> str:
+    """A queued write for a lab file system (lab_mode) is never sent: whatever queued it (a tag, a group, feedback, a
+    documentation source, a catalogue row), the drain refuses it. A read-back row only reads, and goes ahead."""
+    if (row.get("entity_type") or "") != "filesystem" or row.get("element_kind") == PUBLISH_READ_BACK:
+        return ""
+    from resource_explorer.lab_mode import LabNoEgeria, is_lab
+
+    get = getattr(registry, "get_filesystem", None)
+    fs = get(row.get("entity_slug") or "") if get else None
+    return f"not permitted · {LabNoEgeria('queued write')}" if is_lab(fs) else ""
 
 
 def _row_identity(row: dict, drain_identity):

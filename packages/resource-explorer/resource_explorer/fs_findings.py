@@ -54,6 +54,29 @@ FS_RFA_FINDINGS: dict[tuple[str, str], FsFinding] = {(f.step, f.finding): f for 
 )}
 
 
+#: The file signals each finding counts from (fs_activity: time since last MODIFIED; fs_permissions: the walk's stat of
+#: owner, group and mode; fs_duplicates: size then content). Read with `reach_provenance.FIDELITY` for its labels.
+FINDING_SIGNALS: dict[tuple[str, str], tuple[str, ...]] = {
+    ("fs_permissions", "world_readable_sensitive"): ("mode",),
+    ("fs_permissions", "world_writable"): ("mode", "owner", "group"),
+    ("fs_duplicates", "fs_duplicates"): ("size",),
+    ("fs_activity", "fs_activity"): ("mtime",),
+}
+
+
+def fidelity_for(fs, step: str, finding: str) -> list[str]:
+    """"as seen through <kind>: …" for each signal this finding counts from that the file system's recorded reach
+    distorts or did not measure ([] when none: nothing is added)."""
+    from resource_explorer import reach_provenance
+
+    out = []
+    for signal in FINDING_SIGNALS.get((step, finding), ()):
+        words = reach_provenance.fidelity(fs, signal)
+        if words and words not in out:
+            out.append(words)
+    return out
+
+
 class FindingRefused(Exception):
     """`status` is the HTTP status; the message is the words."""
 
@@ -131,6 +154,11 @@ def offer_for(registry, slug: str, step: str, measure: str) -> dict | None:
         except Exception:  # noqa: BLE001 -- FindingRefused or an unreadable store: no offer is the safe answer
             found = None
         if found:
-            return {"step": step, "finding": finding, "run_id": found["run_id"], "count": found["count"],
-                    "unit": spec.unit, "key": found["key"]}
+            offer = {"step": step, "finding": finding, "run_id": found["run_id"], "count": found["count"],
+                     "unit": spec.unit, "key": found["key"]}
+            get = getattr(registry, "get_filesystem", None)
+            labels = fidelity_for(get(slug), step, finding) if get else []
+            if labels:
+                offer["fidelity"] = labels      # only when the recorded reach labels it (else the offer is unchanged)
+            return offer
     return None

@@ -917,6 +917,12 @@ def cannot_run_reason(process: NativeProcess, entity, *, registry=None, technolo
     private = _private_refusal(process, entity, registry)
     if private:
         return private
+    if (getattr(entity, "lab_no_egeria", False) is True and not hasattr(entity, "db_type")
+            and process.qualified_name != FOLDER_SURVEY_QN):
+        # A lab file system (lab_mode): nothing is sent to Egeria. The Folder Survey row keeps its own RE-led words below.
+        from resource_explorer.lab_mode import LabNoEgeria
+
+        return str(LabNoEgeria("Egeria survey"))
     if process.kind == KIND_CATALOG_AND_SURVEY:
         # Not run through `submit_native_survey`: registering is its own press (register_with_egeria).
         return cas.wiring_reason("database" if hasattr(entity, "db_type") else "filesystem",
@@ -2257,6 +2263,11 @@ def submit_native_survey(registry, port: EgeriaSurveyPort, entity_type: str, slu
     entity = _resource_entity(registry, entity_type, slug)
     if entity is None:
         raise NativeSurveyCannotRun(f"{entity_type} {slug!r} is not registered")
+    if entity_type == "filesystem":
+        # Layer 2 of the lab flag: no Egeria survey of any kind is launched for a lab file system, whoever asks.
+        from resource_explorer.lab_mode import refuse_if_lab
+
+        refuse_if_lab(entity, "Egeria survey", registry)
     process = next((p for p in _processes_for_rows(entity_type, technology_type)
                     if p.qualified_name == process_qualified_name), None)
     if process is None or process.kind == KIND_DELETE:

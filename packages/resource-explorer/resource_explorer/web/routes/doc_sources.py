@@ -483,6 +483,10 @@ def publish_local_doc_sources(entity_type: str, slug: str, asset_guid: str, *,
     from resource_explorer.egeria_clients import current_principal
 
     registry = registry or _registry()
+    from resource_explorer.lab_mode import lab_words_for
+
+    if lab_words_for(registry, entity_type, slug, "documentation sources"):
+        return []       # a lab file system (lab_mode): nothing is sent; single_publish says why
     entity = _resolve_entity(registry, entity_type, slug)
     # Who: whoever this publish runs as (Brief I) — the signed-in Caller on a route, the daemon on
     # the requester's behalf in a queued run. Built once, BEFORE the loop: no identity is a 401.
