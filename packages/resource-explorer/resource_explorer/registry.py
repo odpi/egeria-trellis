@@ -1914,10 +1914,19 @@ def _decode_detail_row(row: dict) -> dict:
 #: Change Rates compares them, and `never -> timestamp` IS a reset.
 STATS_NEVER_RESET = "never"
 
-#: A `database_surveys.source` that records a publish, never a measurement.
+#: A `database_surveys.source` or `filesystem_surveys.source` that records a publish, never a measurement.
 #: Rows carrying it were written by publish steps that copied (or, in the
 #: false-zero bug, invented) numbers; the string is never evidence.
 NOT_A_MEASUREMENT_SOURCES = frozenset({"egeria-published"})
+
+#: The order of a file system's survey rows, newest first (D-107-11/12/13): by surveyed_at; on a tie a measurement row
+#: before a publish-proof row (NOT_A_MEASUREMENT_SOURCES); then the later-written row (the larger id). The CASE gives 0
+#: for a NULL source on SQLite and Postgres alike (a bare `source = '...'` would be NULL, sorted first on one and last
+#: on the other). Built from the set, sorted, so the SQL text is the same whatever order the set iterates in.
+_PROOF_ROWS_LAST = ("CASE WHEN source IN ("
+                    + ", ".join("'" + s.replace("'", "''") + "'" for s in sorted(NOT_A_MEASUREMENT_SOURCES))
+                    + ") THEN 1 ELSE 0 END")
+FILESYSTEM_SURVEYS_NEWEST_FIRST = f"surveyed_at DESC, {_PROOF_ROWS_LAST} ASC, id DESC"
 
 #: Reason stamped on rows the false-zero repair marks.
 FALSE_ZERO_REASON = "no measurement: publish step ran without a schema step"
@@ -16047,14 +16056,14 @@ class ProjectRegistry:
             return cur.rowcount
 
     def get_latest_filesystem_survey(self, fs_slug: str) -> dict | None:
-        """Retrieve the latest filesystem survey run. Ties on surveyed_at go to the later-written row (the larger id),
-        as in every reader of these rows (D-107-11/D-107-12)."""
+        """Retrieve the latest filesystem survey run. Ties on surveyed_at: measurement rows first, then the later-written
+        row (the larger id), as in every reader of these rows (FILESYSTEM_SURVEYS_NEWEST_FIRST; D-107-12/13)."""
         normalized = self._normalize_slug(fs_slug)
         with self._conn() as conn:
             row = conn.execute(
-                """SELECT * FROM filesystem_surveys
+                f"""SELECT * FROM filesystem_surveys
                    WHERE filesystem_slug = ?
-                   ORDER BY surveyed_at DESC, id DESC LIMIT 1""",
+                   ORDER BY {FILESYSTEM_SURVEYS_NEWEST_FIRST} LIMIT 1""",
                 (normalized,),
             ).fetchone()
         if not row:
@@ -16065,30 +16074,31 @@ class ProjectRegistry:
 
     def latest_filesystem_survey_id(self, fs_slug: str) -> int | None:
         """TR-107 P1b: the id of the row `get_latest_filesystem_survey` would return, without reading or decoding its
-        survey_data. The WHERE and ORDER BY are exactly that method's (ties: the larger id, D-107-11), so
+        survey_data. The WHERE and ORDER BY are exactly that method's (ties: measurement rows first, then the later-written
+        row; D-107-12/13), so
         `survey_memo.SurveyMemo` can hand back the same row from its one list read."""
         normalized = self._normalize_slug(fs_slug)
         with self._conn() as conn:
             row = conn.execute(
-                """SELECT id FROM filesystem_surveys
+                f"""SELECT id FROM filesystem_surveys
                    WHERE filesystem_slug = ?
-                   ORDER BY surveyed_at DESC, id DESC LIMIT 1""",
+                   ORDER BY {FILESYSTEM_SURVEYS_NEWEST_FIRST} LIMIT 1""",
                 (normalized,),
             ).fetchone()
         return int(row["id"]) if row else None
 
     def list_filesystem_surveys(self, fs_slug: str) -> list[dict]:
-        """List all survey runs for a filesystem, newest first; rows with the same surveyed_at come later-written
-        (larger id) first, so a reader taking the first or the max of the newest agrees with get_latest_filesystem_survey
-        (D-107-12)."""
+        """List all survey runs for a filesystem, newest first; rows with the same surveyed_at come measurement rows first
+        (a publish proof after them; nothing is left out), then later-written (larger id) first, so a reader taking the
+        first or the max of the newest agrees with get_latest_filesystem_survey (D-107-12/13)."""
         normalized = self._normalize_slug(fs_slug)
         with self._conn() as conn:
             rows = conn.execute(
-                """SELECT id, filesystem_slug, surveyed_at, egeria_report_guid,
+                f"""SELECT id, filesystem_slug, surveyed_at, egeria_report_guid,
                           file_count, data_file_count, total_size_bytes, source, survey_data
                    FROM filesystem_surveys
                    WHERE filesystem_slug = ?
-                   ORDER BY surveyed_at DESC, id DESC""",
+                   ORDER BY {FILESYSTEM_SURVEYS_NEWEST_FIRST}""",
                 (normalized,),
             ).fetchall()
         result = []
@@ -16104,7 +16114,8 @@ class ProjectRegistry:
 
         The row ids and surveyed_at are read with `list_filesystem_surveys`' own WHERE and ORDER BY (no blob), then put in
         a stable Python sort on surveyed_at, descending: a Python string comparison like `max`'s, whatever the
-        backend's collation, with equal values left in the SQL order (the larger id first, D-107-12). Rows are decoded in that order, each exactly as
+        backend's collation, with equal values left in the SQL order (ties: measurement rows first, then the later-written
+        row; D-107-12/13). Rows are decoded in that order, each exactly as
         `list_filesystem_surveys` decodes it, and the first whose `folder_narratives` is a list is returned (None when
         none is).
 
@@ -16117,10 +16128,10 @@ class ProjectRegistry:
         normalized = self._normalize_slug(fs_slug)
         with self._conn() as conn:
             heads = [dict(h) for h in conn.execute(
-                """SELECT id, surveyed_at
+                f"""SELECT id, surveyed_at
                    FROM filesystem_surveys
                    WHERE filesystem_slug = ?
-                   ORDER BY surveyed_at DESC, id DESC""",
+                   ORDER BY {FILESYSTEM_SURVEYS_NEWEST_FIRST}""",
                 (normalized,),
             ).fetchall()]
             for head in sorted(heads, key=lambda h: h.get("surveyed_at") or "", reverse=True):
