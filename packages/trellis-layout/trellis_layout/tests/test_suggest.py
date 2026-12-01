@@ -155,3 +155,103 @@ def test_cli_writes_json(tmp_path):
     out = tmp_path / "s.json"
     assert sg.main([str(p), "--profiles-dir", str(PROFILES), "--json", str(out)]) == 0
     assert out.read_text(encoding="utf-8") == sg.dumps(sg.suggest(p, PROFILES))
+
+
+# ---- D-LS-5: the workspace-structure signal W, its precedence SC-W, and the suggested_composition field --------------------------------------------
+def structure(tmp_path, paths, name="w.tsv"):
+    res = sg.suggest(write(tmp_path, paths, name), PROFILES)
+    return res, by_id(res)["workspace-repo"]["signals"]
+
+
+def files(folder, n, ext=".txt", first=None):
+    out = [f"{folder}/{first}"] if first else []
+    return out + [f"{folder}/f{i:03d}{ext}" for i in range(n - len(out))]
+
+
+@pytest.mark.parametrize("cls, paths", [
+    ("P", files("pkg", 4, ".txt", "pyproject.toml")),
+    ("C", files("lib", 4, ".py")),
+    ("D", files("deploy", 4, ".txt", "a/b/docker-compose.yml")),
+    ("N", files("labs", 4, ".ipynb")),
+    ("M", files("notes", 5, ".md")),
+    ("S", files("data", 5, ".csv")),
+])
+def test_structure_classes(tmp_path, cls, paths):
+    """Each W class, alone in a tree: one first-level folder of that class."""
+    _, s = structure(tmp_path, paths)
+    assert s["structure_detail"]["folders"][cls] == 1
+    assert sum(s["structure_detail"]["folders"].values()) == 1
+
+
+def test_structure_class_order(tmp_path):
+    """First match wins: a manifest at the top beats code, code beats a compose file, a compose file beats notebooks."""
+    _, s = structure(tmp_path, ["a/pyproject.toml", "a/x.py", "a/y.py", "a/compose.yml",
+                                "b/m1.py", "b/m2.py", "b/compose.yml", "b/r.txt",
+                                "c/compose.yml", "c/n1.ipynb", "c/n2.ipynb", "c/n3.ipynb"])
+    assert s["structure_detail"]["folders"] == {"P": 1, "C": 1, "D": 1, "N": 0, "M": 0, "S": 0}
+
+
+def test_compose_deeper_than_two_is_not_a_deployment(tmp_path):
+    _, s = structure(tmp_path, files("deploy", 4, ".txt", "a/b/c/docker-compose.yml"))
+    assert s["structure_detail"]["folders"]["D"] == 0
+
+
+def test_hidden_folders_and_root_files_are_not_counted(tmp_path):
+    _, s = structure(tmp_path, files(".cache", 5, ".py") + files("x/node_modules", 5, ".js") + ["README.md", "pyproject.toml"] + files("labs", 3, ".ipynb"))
+    assert s["structure_detail"]["files"] == 3
+    assert s["structure"] == 1.0
+
+
+def test_structure_needs_a_deployment_or_notebook_part(tmp_path):
+    """Documentation and data alone never make a workspace: W is 0."""
+    _, s = structure(tmp_path, files("notes", 5, ".md") + files("data", 5, ".csv"))
+    assert s["structure"] == 0.0
+
+
+def test_structure_subtracts_package_and_code_files(tmp_path):
+    _, s = structure(tmp_path, files("labs", 3, ".ipynb") + files("lib", 7, ".py"))
+    assert s["structure"] == 0.0                                  # 0.3 - 0.7, floored at 0
+
+
+@pytest.mark.parametrize("d, p, first", [(6, 4, True), (59, 41, False)])
+def test_precedence_at_the_tau_boundary(tmp_path, d, p, first):
+    """W = 0.6 - 0.4 = 0.20 (= TAU_W) takes precedence; W = 0.59 - 0.41 = 0.18 does not."""
+    res, s = structure(tmp_path, files("deploy", d, ".yaml", "compose.yml") + files("pkg", p, ".txt", "pyproject.toml"))
+    assert s["structure"] == pytest.approx(0.2 if first else 0.18)
+    assert (res["top"][0] == "workspace-repo") is first
+
+
+def test_precedence_above_a_composition(tmp_path):
+    """SC-W puts workspace-repo first even where code and a site are composed; the composition stays in the list."""
+    paths = CODE + ["mkdocs.yml", "docs/index.md"] + files("deploy", 20, ".yaml", "compose.yml") + files("labs", 20, ".ipynb")
+    res, s = structure(tmp_path, paths)
+    assert s["structure"] >= sg.TAU_W
+    assert res["suggested_composition"] is not None
+    assert res["top"][:2] == ["workspace-repo", "code-repo-conventions,docs-site"]
+
+
+def test_structure_is_never_scored(tmp_path, monkeypatch):
+    """v0.2 scores are byte-identical whatever W is: W only reorders."""
+    paths = CODE + files("deploy", 20, ".yaml", "compose.yml") + files("labs", 20, ".ipynb")
+    a = sg.suggest(write(tmp_path, paths), PROFILES)
+    real = sg.s_structure
+    monkeypatch.setattr(sg, "s_structure", lambda rules, tree: (0.0, real(rules, tree)[1]))
+    b = sg.suggest(write(tmp_path, paths, "u.tsv"), PROFILES)
+    assert [(r["profile_id"], r["score"]) for r in a["suggestions"]] == [(r["profile_id"], r["score"]) for r in b["suggestions"]]
+    assert a["top"][0] == "workspace-repo" and b["top"][0] != "workspace-repo"
+
+
+def test_top_order_is_v02_with_a_composition(tmp_path):
+    """D-LS-5: `top` keeps v0.2's order, the composition first and then the profiles by score, even when a profile scores above it."""
+    fixture = [line.split("\t")[0] for line in FIXTURE.read_text(encoding="utf-8").splitlines() if line]
+    res = sg.suggest(write(tmp_path, fixture + ["pyproject.toml", "mkdocs.yml", "docs/index.md"]), PROFILES)
+    r = by_id(res)
+    assert res["suggested_composition"]["score"] < r["cae-sweep"]["score"]
+    assert res["top"] == ["code-repo-conventions,docs-site"] + [x["profile_id"] for x in res["suggestions"]][:2]
+    assert res["top"][:2] == ["code-repo-conventions,docs-site", "cae-sweep"]
+
+
+def test_composition_alias_is_identical(tmp_path):
+    for paths in (CODE + ["mkdocs.yml"], CODE):
+        res = sg.suggest(write(tmp_path, paths), PROFILES)
+        assert res["suggested_composition"] == res["composition"]

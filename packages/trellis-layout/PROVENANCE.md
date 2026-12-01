@@ -20,9 +20,10 @@ Every file under `trellis_layout/` except `__init__.py` is a copy of a file unde
 
 ## Changes in trellis
 
-1 file(s) differ from upstream, marked "modified in trellis" below with both sha256 values. Every other file is byte-identical to upstream.
+3 file(s) differ from upstream, marked "modified in trellis" below with both sha256 values. Every other file is byte-identical to upstream.
 
-- `recognizer/suggest.py`: lines 47-48 imported `recognizer` as a top-level package, which works only with `trellis_layout/` itself on `sys.path`; they now import relatively, with the script fallback the other recognizer modules use, so `trellis_layout.recognizer.suggest` imports by the package name. No other line changed.
+- `recognizer/suggest.py`: lines 47-48 imported `recognizer` as a top-level package, which works only with `trellis_layout/` itself on `sys.path`; they now import relatively, with the script fallback the other recognizer modules use, so `trellis_layout.recognizer.suggest` imports by the package name. No other line changed in that step.
+- D-LS-5: suggester follow-ups. `recognizer/suggest.py` gains a workspace-structure signal (reported, not scored), a `suggested_composition` field with `composition` kept as a deprecated alias, and the ranking order is unchanged; `tests/test_suggest.py` gains tests for the new signal and field; `tests/test_suggest_eval.py`'s expected top-1 for four seen trees was updated to match, with its docstring. `recognizer/suggest.py` carries both changes: the import change above, then this one.
 
 ## Files
 
@@ -60,7 +61,7 @@ rows and `__init__.py`.
 | `recognizer/listpaths.py` | `dfa6e84a9e3a04182c094f38a261b4a0dfe3596a` | `88a3dad1b02fd04578a9019a477d2cc98ddd86825d194aa8191da83aa332363b` | `88a3dad1b02fd04578a9019a477d2cc98ddd86825d194aa8191da83aa332363b` | copied |
 | `recognizer/manifests.py` | `805c40d4444337dc77d4a3e39d14ff7949286966` | `6fd8f0e28a8e63e9db5a537a015f013757eeeb7ab45f2cbab78e8132a7912889` | `6fd8f0e28a8e63e9db5a537a015f013757eeeb7ab45f2cbab78e8132a7912889` | copied |
 | `recognizer/recognize.py` | `9101d344c67f9ab2fdd41735140b23825659a3b0` | `c5eacbba5d990d990cf21c9302d1df4d03f2d62f8bb8299d289b775876492ab3` | `c5eacbba5d990d990cf21c9302d1df4d03f2d62f8bb8299d289b775876492ab3` | copied |
-| `recognizer/suggest.py` | `52846f989b0a4bb46622a52696866675f2b3b807` | `17c635a2cc66e1def380e55d5ae8245be51dcb32ddf7d347c6f6da0fb4f55de0` | `8800bf07e45d2d9ca50ab982ff19de695011321db2e74da61cb7eb0da46ff648` | modified in trellis |
+| `recognizer/suggest.py` | `52846f989b0a4bb46622a52696866675f2b3b807` | `17c635a2cc66e1def380e55d5ae8245be51dcb32ddf7d347c6f6da0fb4f55de0` | `c21f71395e05a3dbff7ae3861b116dd889c6fb22e41e6ed694768dc42ef07546` | modified in trellis |
 | `samples/bids_gen.py` | `e95d6563d3f3cde322ec2b551bd4ab49a9aa5788` | `1ecee37f8c5df63d0fb75f7472835212e10b91473c0e92c6dc5f4935cc06c0c8` | `1ecee37f8c5df63d0fb75f7472835212e10b91473c0e92c6dc5f4935cc06c0c8` | copied |
 | `samples/cae_sweep_fixture.paths.tsv` | `30508fff67aa5375d4819311ec5957adbefcc357` | `8047c7625bfa98faa5e6d722d9384196f98d2da8e96f9509b149204c417f170f` | `8047c7625bfa98faa5e6d722d9384196f98d2da8e96f9509b149204c417f170f` | copied |
 | `samples/cae_testbed_lists.py` | `7d4a2ff8767dfb9925673827960a6ea4620e932c` | `8c01e0c9342d910afabf8cc1d1829190166210737a9acc934253910256b9c61c` | `8c01e0c9342d910afabf8cc1d1829190166210737a9acc934253910256b9c61c` | copied |
@@ -115,5 +116,5 @@ rows and `__init__.py`.
 | `tests/test_numbers_egeria_v6.py` | `3958d26eaa31b4eda34d177dd6577b98569570be` | `01be663ddce5cdf2e984aeb2f08c1c303ef79a9a6121b8c64abe697a532d3720` | `01be663ddce5cdf2e984aeb2f08c1c303ef79a9a6121b8c64abe697a532d3720` | copied |
 | `tests/test_profile.py` | `23ca45c6310fd21daab8de274e2730bb42313869` | `a224005b61c1d1cd4e99f256d2a8114f0540b37eebac65f7c0440cbcc027af57` | `a224005b61c1d1cd4e99f256d2a8114f0540b37eebac65f7c0440cbcc027af57` | copied |
 | `tests/test_recognize.py` | `79b82597b378028c1b0efe4bfa7eab54d63a1391` | `e5554a4b4622ff753c845f0e6310ce45915d2b8ce227b2abdbddc015cb246879` | `e5554a4b4622ff753c845f0e6310ce45915d2b8ce227b2abdbddc015cb246879` | copied |
-| `tests/test_suggest.py` | `5e49ec6e3a9a0f8fc432dba79811798de5f5e77e` | `3ab27802d8ea288da764d081b47af0760fc5905075c108a453a98b609af0e620` | `3ab27802d8ea288da764d081b47af0760fc5905075c108a453a98b609af0e620` | copied |
-| `tests/test_suggest_eval.py` | `e21015e29fd98f6700cef646418dd7ff5074da34` | `2cc5f8231bcce69bb69740289d9a5aa78a1569aafa47ad8beed1edec4596dce4` | `2cc5f8231bcce69bb69740289d9a5aa78a1569aafa47ad8beed1edec4596dce4` | copied |
+| `tests/test_suggest.py` | `5e49ec6e3a9a0f8fc432dba79811798de5f5e77e` | `3ab27802d8ea288da764d081b47af0760fc5905075c108a453a98b609af0e620` | `c7b112589eee28a495fc1ee78f31488af54957c3c1d3cd88f365b38659a737f4` | modified in trellis |
+| `tests/test_suggest_eval.py` | `e21015e29fd98f6700cef646418dd7ff5074da34` | `2cc5f8231bcce69bb69740289d9a5aa78a1569aafa47ad8beed1edec4596dce4` | `09aef3b7d2217d785105eba5aec02d38c607989b97cc1672e441a84ff63216dc` | modified in trellis |
