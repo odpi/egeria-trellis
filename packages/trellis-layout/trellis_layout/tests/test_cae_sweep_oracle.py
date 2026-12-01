@@ -44,8 +44,9 @@ def test_tier4_matches_ground_truth(tmp_path, stage):
 
 @pytest.mark.parametrize("stage", STAGES)
 def test_tier3_has_no_findings(tmp_path, stage):
+    paths = lst("tier3", stage)
     assert expected("tier3", stage) == set()
-    assert to_testbed(survey(lst("tier3", stage), tmp_path / "o"), PREFIX["tier3"]) == set()
+    assert to_testbed(survey(paths, tmp_path / "o"), PREFIX["tier3"]) == set()
 
 
 def test_mutation_stray_file_adds_one_unexpected(tmp_path):

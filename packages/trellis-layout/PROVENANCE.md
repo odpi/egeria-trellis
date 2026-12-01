@@ -20,11 +20,12 @@ Every file under `trellis_layout/` except `__init__.py` is a copy of a file unde
 
 ## Changes in trellis
 
-5 file(s) differ from upstream, marked "modified in trellis" below with both sha256 values, and 6 file(s) are new in trellis (no upstream), marked "new in trellis". Every other file is byte-identical to upstream.
+6 file(s) differ from upstream, marked "modified in trellis" below with both sha256 values, and 6 file(s) are new in trellis (no upstream), marked "new in trellis". Every other file is byte-identical to upstream.
 
 - `recognizer/suggest.py`: lines 47-48 imported `recognizer` as a top-level package, which works only with `trellis_layout/` itself on `sys.path`; they now import relatively, with the script fallback the other recognizer modules use, so `trellis_layout.recognizer.suggest` imports by the package name. No other line changed in that step.
 - D-LS-5: suggester follow-ups. `recognizer/suggest.py` gains a workspace-structure signal (reported, not scored), a `suggested_composition` field with `composition` kept as a deprecated alias, and the ranking order is unchanged; `tests/test_suggest.py` gains tests for the new signal and field; `tests/test_suggest_eval.py`'s expected top-1 for four seen trees was updated to match, with its docstring. `recognizer/suggest.py` carries both changes: the import change above, then this one.
 - D-LP-3: the `lakehouse-partitions` profile 0.1.0 (proposed) is new in trellis, with its sample generator `samples/lakehouse_gen.py`, the committed sample list `samples/lakehouse_sample.paths.tsv` (seed 1) and three tests (`tests/test_lakehouse_profile.py`, `tests/test_lakehouse_gen.py`, and the data-dependent `tests/test_lakehouse_oracle.py`, which skips without `LAYOUT_CAE_TESTBED_DIR`). `samples/cae_testbed_lists.py` gains `--lakehouse`, which writes that test's path lists from a generated CAE testbed store; `SOURCES.md` gains the profile's sources.
+- D-LP-3: `tests/test_cae_sweep_oracle.py`'s tier-3 test now asks for its path list (which skips when it was not made) before it reads the ground truth, so the oracle tests skip, rather than fail, when `LAYOUT_CAE_TESTBED_DIR` names a folder without the lists.
 
 ## Files
 
@@ -83,7 +84,7 @@ beyond these rows and `__init__.py`. New public profiles are added here, not ups
 | `tests/census_egeria_v6.json` | `6c23a8d9756aa187b28214764640e1ae1fb79772` | `bcfbf65b87b6c8729e91f56690b4b8f81ada324dba95bc0714821edd355e9287` | `bcfbf65b87b6c8729e91f56690b4b8f81ada324dba95bc0714821edd355e9287` | copied |
 | `tests/test_bids_gen.py` | `5ade99d165b736754f445461d5ae32cff383a776` | `d9f5bc22352dd0c12add5291a67876f8fb0f57fa9f78617c6d1c7db7585d01a8` | `d9f5bc22352dd0c12add5291a67876f8fb0f57fa9f78617c6d1c7db7585d01a8` | copied |
 | `tests/test_bids_profile.py` | `a49deae18aa9ef24d755b4db59d0566431f72654` | `e00560dcfd1b4f9c29c71580c10b55c56be2c8dab95bd962a9d5d7374a64ecd2` | `e00560dcfd1b4f9c29c71580c10b55c56be2c8dab95bd962a9d5d7374a64ecd2` | copied |
-| `tests/test_cae_sweep_oracle.py` | `4f58c692eefa30a3169bb7b021563931e26487be` | `dcebbbd86e0fdfa156ea7bece5b6cb93b45c413a2355d389fb994d115f9aca15` | `dcebbbd86e0fdfa156ea7bece5b6cb93b45c413a2355d389fb994d115f9aca15` | copied |
+| `tests/test_cae_sweep_oracle.py` | `4f58c692eefa30a3169bb7b021563931e26487be` | `dcebbbd86e0fdfa156ea7bece5b6cb93b45c413a2355d389fb994d115f9aca15` | `e8e3a16cc358021fa4314f95083599a82ffa91339193b8e2b68449f6136c68fb` | modified in trellis |
 | `tests/test_cae_sweep_profile.py` | `b73b672281c748780801ffe3529580d51ad9c9d0` | `844f6f33c44297b0f284e53d282e755627e2de82982fd13c4e1f509ae037d463` | `844f6f33c44297b0f284e53d282e755627e2de82982fd13c4e1f509ae037d463` | copied |
 | `tests/test_d.py` | `28bdcb96e6f2b131177517b6abdbc4078e5d5924` | `827d372a3802f955d4def2bdd8284fc8b777e19e55b8914d7b4b4d523d39dab2` | `827d372a3802f955d4def2bdd8284fc8b777e19e55b8914d7b4b4d523d39dab2` | copied |
 | `tests/test_drift.py` | `eab8012b34808402f4beb7d67da414a1a546764c` | `b92ef147bfdb37440164eadde6ebb3e2ac67f314f6ff1ad33faeb871ebc16eab` | `b92ef147bfdb37440164eadde6ebb3e2ac67f314f6ff1ad33faeb871ebc16eab` | copied |
