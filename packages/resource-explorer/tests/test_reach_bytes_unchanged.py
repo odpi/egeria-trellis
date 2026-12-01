@@ -11,11 +11,19 @@ order included.
 
 Deterministic: fixed registration time, fixed file times, the walk's measured duration and ctimes pinned before it is
 stored, and the tree's temporary path replaced by `<TREE>`.
+
+Host-independent (#1142 CI): the keys in HOST_KEYS hold the host the test runs on. They are replaced by `<HOST>` in the
+render and in the expected bytes (the committed fixture is recorded already sanitised, so it holds no host detail), and
+each is asserted present and non-empty in the live render where it is expected. The test also runs as if on another host
+(`socket.gethostname` replaced for the whole test, CI's situation) and must pass the same way, and as if on a later day (`other_day`: Resource Explorer's clock frozen at FROZEN_DAY
+while the answers render).
 """
 from __future__ import annotations
 
 import json
 import os
+import re
+import socket
 import tempfile
 from pathlib import Path
 
@@ -29,6 +37,79 @@ REACH_KEYS_ADDED = ("provenance",)
 FIXED = 1764496800                       # every file and folder in the tree
 REGISTERED = "2026-11-30T09:00:00"
 SURVEYED = "2026-11-30T10:05:00+00:00"
+
+#: Every host-dependent key the rendered answers carry, each with why. Nothing else is normalised.
+HOST_KEYS = {
+    "machine": "the walk records socket.gethostname() (walk_limits.machine), shown in the card's limits",
+}
+#: Where each host key appears in the live render, and how many times (asserted present and non-empty there).
+HOST_KEY_COUNTS = {"walked.folder-survey": {"machine": 1}}
+_HOST_RX = {k: re.compile(r'"' + re.escape(k) + r'":"([^"\\]*)"') for k in HOST_KEYS}
+OTHER_HOST = "ci-runner-not-this-mac"
+
+
+FROZEN_DAY = "2027-03-15T12:00:00+00:00"          # well after every fixture date
+
+
+def _freeze_re_clock(monkeypatch, when: str) -> None:
+    """Resource Explorer's own clock reads `when` while the answers render: every `datetime`, `date`, `time.time` (and
+    the `datetime`/`time` modules) a `resource_explorer` module holds is replaced in that module only. Sign-in
+    (trellis_auth) keeps the real clock, so the session token stays valid. Guards any render path that compares with
+    "now" (an age, "N days ago", a dormancy hint) that a later change could add."""
+    import datetime as _dt
+    import sys
+    import time as _time
+    import types
+
+    frozen = _dt.datetime.fromisoformat(when)
+
+    class _FrozenDatetime(_dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return frozen.astimezone(tz) if tz is not None else frozen.astimezone(_dt.timezone.utc).replace(tzinfo=None)
+
+        @classmethod
+        def utcnow(cls):
+            return frozen.astimezone(_dt.timezone.utc).replace(tzinfo=None)
+
+        @classmethod
+        def today(cls):
+            return cls.utcnow()
+
+    class _FrozenDate(_dt.date):
+        @classmethod
+        def today(cls):
+            return frozen.date()
+
+    ts = frozen.timestamp()
+    dt_module = types.SimpleNamespace(**{**vars(_dt), "datetime": _FrozenDatetime, "date": _FrozenDate})
+    time_module = types.SimpleNamespace(**{**vars(_time), "time": lambda: ts})
+    for name, mod in list(sys.modules.items()):
+        if not name.startswith("resource_explorer") or mod is None:
+            continue
+        for attr, val in list(vars(mod).items()):
+            if val is _dt.datetime:
+                monkeypatch.setattr(mod, attr, _FrozenDatetime)
+            elif val is _dt.date:
+                monkeypatch.setattr(mod, attr, _FrozenDate)
+            elif val is _dt:
+                monkeypatch.setattr(mod, attr, dt_module)
+            elif val is _time:
+                monkeypatch.setattr(mod, attr, time_module)
+            elif val is _time.time:
+                monkeypatch.setattr(mod, attr, lambda: ts)
+
+
+def _host_free(answer: str, text: str, *, live: bool) -> str:
+    """`text` with each HOST_KEYS value replaced by `<HOST>`. On a live render, each key must appear exactly where
+    HOST_KEY_COUNTS says, non-empty, and nowhere else."""
+    for key, rx in _HOST_RX.items():
+        values = rx.findall(text)
+        if live:
+            assert len(values) == HOST_KEY_COUNTS.get(answer, {}).get(key, 0), (answer, key, len(values))
+            assert all(v for v in values), (answer, key, "empty")
+        text = rx.sub(f'"{key}":"<HOST>"', text)
+    return text
 
 
 def _pin(obj):
@@ -48,8 +129,8 @@ def _pin(obj):
     return obj
 
 
-@pytest.fixture
-def rendered(tmp_path, monkeypatch):
+@pytest.fixture(params=["this_host", "other_host", "other_day"])
+def rendered(request, tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     from resource_explorer.auth import create_access_token
@@ -58,6 +139,8 @@ def rendered(tmp_path, monkeypatch):
     from resource_explorer.web.app import app
     from tests.zone_fakes import open_access
 
+    if request.param == "other_host":
+        monkeypatch.setattr(socket, "gethostname", lambda: OTHER_HOST)     # CI's situation: another host, start to end
     registry = ProjectRegistry(db_path=str(tmp_path / "bytes.db"))
     monkeypatch.setattr("resource_explorer.registry.ProjectRegistry.__init__",
                         lambda self, db_path=None, **k: setattr(self, "__dict__", registry.__dict__) or None)
@@ -83,6 +166,8 @@ def rendered(tmp_path, monkeypatch):
 
     headers = {"Authorization": "Bearer " + create_access_token(user_id="bytes-tester", egeria_token="tok")}
     client = TestClient(app)
+    if request.param == "other_day":
+        _freeze_re_clock(monkeypatch, FROZEN_DAY)        # the render as on a later day
     out = {}
     paths = {"summary": "/api/filesystems/"}
     for slug in ("walked", "bare"):
@@ -106,11 +191,12 @@ def _without(text: str, keys) -> object:
 
 
 def test_nothing_recorded_renders_the_bytes_main_rendered(rendered):
+    rendered = {k: _host_free(k, v, live=True) for k, v in rendered.items()}     # the host keys asserted, then <HOST>
     if not EXPECTED.exists():
         recorded = Path(tempfile.gettempdir()) / EXPECTED.name
-        recorded.write_text(json.dumps(rendered, indent=1, sort_keys=True) + "\n")
+        recorded.write_text(json.dumps(rendered, indent=1, sort_keys=True) + "\n")       # recorded host-free
         pytest.skip(f"recorded {recorded} ({len(rendered)} answers): this is the base run")
-    expected = json.loads(EXPECTED.read_text())
+    expected = {k: _host_free(k, v, live=False) for k, v in json.loads(EXPECTED.read_text()).items()}
     assert sorted(rendered) == sorted(expected)
     for key, base in expected.items():
         now = rendered[key]
