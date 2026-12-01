@@ -45,6 +45,7 @@ import {
   getCurateFeedback, addCurateFeedback, getCurateNotes, deleteCurateNote,
   assignGroup, listGroups, getDataClassRules, getQualityProposals, postQualityVerdict, postQualityTableComparison, getQualityRules, postQualityPublish,
   getFilesystemReview, putFilesystemReviewVerdict, publishFilesystemDataClasses,
+  getDatabaseReview, putDatabaseReviewVerdict, sendDatabaseDataClasses,
 } from '/static/re-api.js';
 import { mountQualityChecks } from '/static/next/stages/quality-checks.js';
 import {
@@ -381,6 +382,127 @@ export async function renderFilesystemReview(el, slug) {
     return details;
   };
   draw(false);
+}
+
+/* ── DVA: a database's data-class matches, Confirm | Reject, and Send ──────
+ * Its own titled section, placed just BEFORE the Structure tab's glossary section (not under the glossary's "No
+ * proposals yet: needs data classes per column …" sentence, which is about glossary terms and would read as contradicting
+ * a list of matches; the Architect's F1). Every state drawn comes from the server's review
+ * (GET /api/databases/{slug}/review), re-read after each verdict and after Send: never from the click. A verdict
+ * records RE's verdict only; Send is the one press that writes to Egeria. A database with no match proposed and no
+ * verdict held gets nothing here: the Structure tab is byte-identical to before. */
+
+function dbReviewItemHtml(it, signedIn) {
+  const half = (verdict, label) => `<button type="button" data-db-review-verdict="${verdict}" data-db-review-key="${esc(it.key)}"
+    aria-pressed="${it.verdict && it.verdict.verdict === verdict ? 'true' : 'false'}"${signedIn ? '' : ` disabled title="${esc(signInReason('give a verdict'))}"`}
+    class="cursor-pointer rounded-sm border ${it.verdict && it.verdict.verdict === verdict ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink'} bg-transparent px-2 py-[1px] text-caveat disabled:cursor-default disabled:opacity-60">${label}</button>`;
+  return `<div class="flex flex-wrap items-baseline gap-x-s2 py-[2px] text-caveat" data-db-review-item="${esc(it.key)}">
+    <span class="min-w-0 text-ink">${esc(it.path)} <span class="text-ink-muted">matches</span> ${esc(it.data_class)}${it.privacy_relevant ? ' <span class="text-ink-muted">· privacy-relevant</span>' : ''}</span>${half('confirm', 'Confirm')}${half('reject', 'Reject')}
+    <span class="text-provenance text-ink-muted" data-db-review-verdict-words>${esc(verdictWords(it.verdict))}</span>
+    <span class="text-provenance text-ink-muted" data-db-review-egeria>${esc(it.egeria || '')}</span>
+    <span class="text-provenance text-state-warn" data-db-review-feedback></span></div>`;
+}
+
+function dbReviewGoneHtml(it) {
+  return `<div class="py-[2px] text-caveat text-ink-muted" data-db-review-gone="${esc(it.key)}">${esc(it.path)} · ${esc(it.data_class)}
+    <span class="text-provenance">· ${esc(it.words)} · ${esc(verdictWords(it.verdict))}${it.egeria ? ` · ${esc(it.egeria)}` : ''}</span></div>`;
+}
+
+/** The counts line: every row is counted once, as confirmed, rejected or still to review (the Architect's F2). */
+export function dbReviewLine(r, n) {
+  return `${n} proposed · ${r.confirmed || 0} confirmed · ${r.rejected || 0} rejected · ${r.to_review || 0} to review`;
+}
+
+/** The section for a review answer, or '' when nothing is proposed and no verdict is held. */
+export function databaseReviewHtml(review, shown, signedIn) {
+  const r = review || {};
+  const items = r.items || [];
+  const gone = r.gone || [];
+  if (!items.length && !gone.length) return '';
+  const rest = Math.max(0, items.length - shown.n);
+  const send = signedIn && (r.to_send || 0) > 0
+    ? `<button type="button" data-db-send-classes class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[1px] text-caveat text-accent-ink" title="Writes ${esc(r.to_send)} change${r.to_send === 1 ? '' : 's'} to Egeria: each confirmed match a validated DataValueAssignment, each sent match rejected since deprecated">Send confirmed data classes</button>`
+    : '';
+  return `<div data-curate-work="data-classes" data-db-review class="mb-s2 text-caveat">
+    <div class="text-answer text-ink">Data-class matches on columns</div>
+    <div class="text-caps uppercase tracking-caps text-ink-muted" data-db-review-line>${esc(dbReviewLine(r, items.length))}</div>
+    <div class="text-provenance text-ink-muted" data-db-review-stays>${esc(r.stays || '')}</div>
+    <div class="mt-s1" data-db-send-area>${send}<span class="text-provenance text-state-warn" data-db-send-feedback></span></div>
+    ${items.slice(0, shown.n).map((it) => dbReviewItemHtml(it, signedIn)).join('')}
+    ${rest ? `<button type="button" data-db-review-more class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">more (${rest})</button>` : ''}
+    ${gone.length ? `<div class="mt-s1 text-provenance text-ink-muted">${esc(gone.length)} no longer proposed</div>${gone.map(dbReviewGoneHtml).join('')}` : ''}</div>`;
+}
+
+/** Draw the data-class review as its own section just before the glossary section `sectionEl`. Nothing is inserted
+ *  while nothing is proposed and no verdict is held; a review that cannot be read says so in that place. */
+export async function renderDatabaseReview(sectionEl, slug) {
+  if (!sectionEl) return;
+  const signedIn = !!whoAmI();
+  const shown = { n: REVIEW_PAGE };
+  let review = null;
+  let held = null;                                     // the section this draws, once drawn
+  const place = (el) => { if (held && held.isConnected) held.replaceWith(el); else sectionEl.before(el); held = el; };
+  const draw = (feedback = '') => {
+    const html = databaseReviewHtml(review, shown, signedIn);
+    if (!html) { if (held && held.isConnected) held.remove(); held = null; return; }
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html.trim();
+    const fresh = tpl.content.firstElementChild;
+    place(fresh);
+    if (feedback) { const fb = fresh.querySelector('[data-db-send-feedback]'); if (fb) fb.textContent = feedback; }
+    fresh.querySelectorAll('[data-db-review-verdict]').forEach(wireVerdict);
+    const more = fresh.querySelector('[data-db-review-more]');
+    if (more) more.addEventListener('click', () => { shown.n += REVIEW_PAGE; draw(); });
+    const send = fresh.querySelector('[data-db-send-classes]');
+    if (send) send.addEventListener('click', () => pressSend(send));
+  };
+  const reread = async () => {
+    review = await getDatabaseReview(slug);
+    return !stale(sectionEl, slug);
+  };
+  const wireVerdict = (b) => b.addEventListener('click', async () => {
+    if (b.disabled || b.dataset.pending) return;                   // a second press is ignored
+    b.dataset.pending = '1';
+    const row = b.closest('[data-db-review-item]');
+    try {
+      await putDatabaseReviewVerdict(slug, b.dataset.dbReviewKey, b.dataset.dbReviewVerdict);
+      if (await reread()) draw();
+    } catch (err) {
+      delete b.dataset.pending;
+      const fb = row && row.querySelector('[data-db-review-feedback]');
+      if (fb && fb.isConnected) fb.textContent = `not saved · ${err.message || 'the verdict was refused'}`;
+    }
+  });
+  const pressSend = async (btn) => {
+    if (btn.disabled || btn.dataset.pending) return;
+    btn.disabled = true;
+    btn.dataset.pending = '1';
+    let words = '';
+    try {
+      const result = await sendDatabaseDataClasses(slug);
+      words = result.words || 'sent';
+    } catch (err) {
+      words = `not sent · ${err.message || 'the send was refused'}`;
+    }
+    try {
+      if (await reread()) draw(words);
+    } catch (err) {
+      const fb = held && held.querySelector('[data-db-send-feedback]');
+      if (fb) fb.textContent = `${words} · the review could not be read again: ${err.message || 'unreadable'}`;
+      btn.disabled = false;
+      delete btn.dataset.pending;
+    }
+  };
+  try {
+    if (!(await reread())) return;
+  } catch (err) {
+    if (stale(sectionEl, slug)) return;
+    const tpl = document.createElement('template');
+    tpl.innerHTML = `<div data-curate-work="data-classes" data-db-review class="mb-s2 text-caveat"><div class="text-answer text-ink">Data-class matches on columns</div><div class="text-state-warn">The data-class matches could not be read: ${esc(err.message || 'unreadable')}</div></div>`;
+    place(tpl.content.firstElementChild);
+    return;
+  }
+  draw();
 }
 
 /* ── Band 1: Findable ─────────────────────────────────────────────────── */

@@ -20,7 +20,7 @@ import {
 } from '/static/re-api.js';
 import {
   bandFrameHtml, renderFindableBand, renderPeopleBand, databaseWorkHtml, databaseScopeHtml, databaseStructureHtml,
-  filesystemWorkHtml, renderFilesystemReview, renderRulesBlock, renderQualityBlock, UNSIGNED_LABEL,
+  filesystemWorkHtml, renderFilesystemReview, renderRulesBlock, renderQualityBlock, renderDatabaseReview, UNSIGNED_LABEL,
 } from '/static/next/stages/curate-bands.js';
 import { renderCatalogueScope, setCommitPanelGate, startScopeCommitIfShown } from '/static/next/stages/curate-scope.js';
 import { renderPublishBand, renderPublishRepo, renderPublishDb, paintDbPublishState, showPublishFailure } from '/static/next/stages/publish.js';
@@ -649,6 +649,8 @@ export async function renderCurate(slug) {
       rulesStarted = true;
       renderRulesBlock(structureHost.querySelector('[data-curate-rules]')).catch(() => {});
       state.curate.quality = renderQualityBlock(structureHost.querySelector('[data-curate-quality]'), slug);
+      // DVA: the data-class matches to confirm or reject, and Send (RE's own rows until Send is pressed).
+      renderDatabaseReview(structureHost.querySelector('[data-curate-work="glossary"]'), slug).catch(() => {});
     };
     state.curate.onTabShown = () => {
       if (superseded() || !frame.isConnected) return;
@@ -678,6 +680,7 @@ export async function renderCurate(slug) {
       // PI-041: the read-only rules block under the glossary section; it fails inside itself.
       bands.push(renderRulesBlock(host.querySelector('[data-curate-rules]')));
       state.curate.quality = renderQualityBlock(host.querySelector('[data-curate-quality]'), slug);
+      bands.push(renderDatabaseReview(host.querySelector('[data-curate-work="glossary"]'), slug).catch(() => {}));
       // Band 2's first section: what gets catalogued. A failure says so in
       // its own slot (renderCatalogueScope), never takes the pane down.
       bands.push(renderCatalogueScope(host.querySelector('[data-curate-scope]'), slug)

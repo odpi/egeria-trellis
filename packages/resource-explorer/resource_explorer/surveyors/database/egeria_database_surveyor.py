@@ -2201,6 +2201,145 @@ class EgeriaDatabaseSurveyor:
                 res.extend(self._extract_leaf_sources(child))
         return list(set(res))
 
+    def _data_designer_client(self):
+        from pyegeria.omvs.data_designer import DataDesigner
+
+        return self._clients().of(DataDesigner)
+
+    def publish_confirmed_data_classes(self, db_entity: DatabaseEntity, registry) -> dict:
+        """DVA, the Send press: make each confirmed data-class match a VALIDATED `DataValueAssignment` from the column's
+        `RelationalColumn` to the `DataClass`, and set each sent match that was later rejected DEPRECATED. C9 (the
+        Architect's CONVENTIONS-EGERIA-MODELLING addendum): a steward-confirmed match on an element with a schema
+        attribute is a DataValueAssignment; a retraction is DEPRECATED, never a delete.
+
+        The only Egeria write of the review (the project owner, 2026-12-01: "Write to egeria when send is pressed"):
+        `db_review.save_verdict` never calls Egeria. Per confirmed match, in order: the column's GUID by the JDBC
+        cataloguer's qualifiedName (`<schema QN>::<table>::<column>`); the class re-read for its contentStatus (only
+        an Active class is assigned: a DRAFT waits); the match run's SurveyReport (the `source`; a run whose report is
+        not in Egeria is not sent); then `data_value_assignment.assign`, which reads the column's assignments first,
+        writes at most once and reads back every property. A read that fails writes nothing ("couldn't check"); a
+        read-back that does not match is a failure, never retried.
+
+        Returns the proof and records it (`db_review.STEP_KEY`); the proof's `assignments` carries forward every key an
+        earlier Send reported, so the review reads the latest word for each from one row."""
+        from resource_explorer import db_review
+        from resource_explorer.catalogue_gateway import schema_qualified_name, server_name_for
+        from resource_explorer.egeria_linkage import guard_linkage
+        from resource_explorer.private_publish import refuse_unsupported_private
+        from resource_explorer.surveyors.database import data_value_assignment as dva
+
+        name = db_entity.display_name or db_entity.slug
+        refuse_unsupported_private(registry, "database", db_entity.slug, name=name)
+        if not db_entity.egeria_asset_guid:
+            raise EgeriaDatabaseSurveyorError(
+                f"Database '{name}' is not cataloged in Egeria — there is nothing to assign to.")
+        run, to_validate, to_deprecate = db_review.send_plan(registry, db_entity.slug)
+        held = dict(db_review.sent_state(registry, db_entity.slug))
+        from datetime import UTC
+
+        at = datetime.now(UTC).replace(tzinfo=None).isoformat(timespec="seconds")
+        results: list[dict] = []
+
+        def note(key: str, state: str, **extra) -> None:
+            row = {"key": key, "state": state, "at": at, **extra}
+            results.append(row)
+            held[key] = {k: v for k, v in row.items() if k != "key"}
+
+        with guard_linkage(registry, "database", db_entity.slug, name, db_entity.egeria_asset_guid or ""):
+            expert = self._metadata_expert_client()
+            designer = self._data_designer_client() if to_validate else None
+            report_qn = f"SurveyReport::PostgreSQL::{db_entity.slug}::{egeria_name_time(run)}" if run else ""
+            report_why = ""
+            if to_validate:
+                try:
+                    if not (report_qn and self._find_element_guid(report_qn)):
+                        report_why = ("the match run's SurveyReport is not in Egeria yet: publish the survey, then "
+                                      "Send again")
+                except EgeriaDatabaseSurveyorError as exc:
+                    report_why = f"couldn't check the match run's SurveyReport: {str(exc)[:200]}"
+            server = server_name_for(db_entity)
+            column_guids: dict[str, str | None] = {}
+            for item in to_validate:
+                key, cls_guid = item["key"], item["data_class_guid"]
+                if report_why:
+                    note(key, db_review.NOT_SENT, why=report_why, action="assign")
+                    continue
+                path = item["path"]
+                if path not in column_guids:
+                    qn = (f"{schema_qualified_name(server, db_entity.database_name, item['schema'])}"
+                          f"::{item['table']}::{item['column']}")
+                    try:
+                        column_guids[path] = self._find_element_guid(qn)
+                    except EgeriaDatabaseSurveyorError as exc:
+                        column_guids[path] = None
+                        log.warning("DVA: column look-up failed for %s: %s", path, exc)
+                col_guid = column_guids[path]
+                if col_guid is None:
+                    note(key, db_review.NOT_SENT, why="couldn't check whether the column is in Egeria", action="assign")
+                    continue
+                if not col_guid:
+                    note(key, db_review.NOT_SENT, why="the column is not in Egeria yet (catalog it on Contents)",
+                         action="assign")
+                    continue
+                try:
+                    state, detail = dva.class_state(expert, cls_guid)
+                except dva.CouldNotCheck as exc:
+                    note(key, db_review.NOT_SENT, why=f"couldn't check the data class: {exc}", action="assign")
+                    continue
+                if state != "ok":
+                    why = {"absent": "the data class is not in Egeria",
+                           "not_a_class": f"the matched element is a {detail or 'element of another type'}, not a DataClass",
+                           "not_active": ("the class is a DRAFT proposal; it is assigned once the class is Active"
+                                          if detail == "DRAFT" else
+                                          f"the class's contentStatus is {detail}; it is assigned once the class is Active")}[state]
+                    note(key, db_review.NOT_SENT, why=why, action="assign")
+                    continue
+                verdict = item.get("verdict") or {}
+                props = dva.link_properties(confidence=item.get("confidence") or 0, evidence=item.get("evidence") or "",
+                                            steward=str(verdict.get("by") or ""), source=report_qn)
+                try:
+                    done = dva.assign(designer, expert, column_guid=col_guid, class_guid=cls_guid, properties=props)
+                except dva.CouldNotCheck as exc:
+                    note(key, db_review.NOT_SENT, why=f"couldn't check: {exc}", action="assign")
+                    continue
+                except dva.AssignmentFailed as exc:
+                    note(key, db_review.SEND_FAILED, why=str(exc)[:400], action="assign", column_guid=col_guid,
+                         class_guid=cls_guid)
+                    continue
+                note(key, db_review.SENT_VALIDATED, outcome=done["outcome"], relationship_guid=done["relationship_guid"],
+                     existing=done["existing"], action="assign", column_guid=col_guid, class_guid=cls_guid)
+            for item in to_deprecate:
+                key, col_guid, cls_guid = item["key"], item["column_guid"], item["data_class_guid"]
+                if not (col_guid and cls_guid):
+                    note(key, db_review.SEND_FAILED, why="the earlier Send recorded no column or class GUID",
+                         action="deprecate", column_guid=col_guid, class_guid=cls_guid)
+                    continue
+                try:
+                    done = dva.deprecate(expert, column_guid=col_guid, class_guid=cls_guid)
+                except (dva.CouldNotCheck, dva.AssignmentFailed) as exc:
+                    note(key, db_review.SEND_FAILED, why=str(exc)[:400], action="deprecate", column_guid=col_guid,
+                         class_guid=cls_guid)
+                    continue
+                state = "none" if done["outcome"] == dva.NOTHING_TO_DEPRECATE else db_review.SENT_DEPRECATED
+                note(key, state, outcome=done["outcome"], relationship_guid=done["relationship_guid"],
+                     action="deprecate", column_guid=col_guid, class_guid=cls_guid)
+
+        def count(state: str) -> int:
+            return sum(1 for r in results if r["state"] == state)
+
+        proof = {"run": run, "source": report_qn, "at": at, "results": results, "assignments": held,
+                 "validated": count(db_review.SENT_VALIDATED),
+                 "created": sum(1 for r in results if r.get("outcome") == dva.ASSIGNED),
+                 "updated": sum(1 for r in results if r.get("outcome") in (dva.UPDATED, dva.DEPRECATED_NOW)),
+                 "deprecated": count(db_review.SENT_DEPRECATED),
+                 "not_sent": count(db_review.NOT_SENT), "failed": count(db_review.SEND_FAILED),
+                 "nothing_new": bool(results) and all(r.get("outcome") in (dva.ALREADY, dva.ALREADY_DEPRECATED,
+                                                                           dva.NOTHING_TO_DEPRECATE) for r in results)}
+        if registry is not None:
+            registry.record_step_run(db_entity.slug, db_review.STEP_KEY, at, entity_type="database",
+                                     source="egeria-published", executor="local", metrics=proof)
+        return proof
+
     def _create_annotations(
         self,
         annotations: list,
