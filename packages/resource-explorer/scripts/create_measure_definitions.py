@@ -191,7 +191,7 @@ def _create_valid_value(client, ce_client, *, qualified_name, display_name, desc
     return guid
 
 
-def _link_member(client, set_guid: str, member_guid: str, *, is_default: bool, label: str, dry_run=False) -> None:
+def _link_member(client, set_guid: str, member_guid: str, *, is_default: bool, dry_run=False) -> None:
     if dry_run or not set_guid or not member_guid:
         print(f"  [dry-run] would link member guid={member_guid} -> set guid={set_guid}")
         return
@@ -199,9 +199,9 @@ def _link_member(client, set_guid: str, member_guid: str, *, is_default: bool, l
         "class": "NewRelationshipRequestBody",
         "properties": {
             "class": "ValidValueMemberProperties",
+            # ValidValueMemberProperties declares isDefaultValue and ordinal (and the relationship's own fields), not
+            # label or description: strict property validation (Egeria 6.4) rejects them.
             "isDefaultValue": is_default,
-            "label": label,
-            "description": "",
         },
     }
     client.link_valid_value_definition(set_guid, member_guid, body)
@@ -322,7 +322,7 @@ def main() -> None:
             try:
                 _link_member(
                     client, set_guid, member_guid,
-                    is_default=member["is_default"], label=member["display_name"],
+                    is_default=member["is_default"],
                     dry_run=args.dry_run,
                 )
             except Exception as exc:

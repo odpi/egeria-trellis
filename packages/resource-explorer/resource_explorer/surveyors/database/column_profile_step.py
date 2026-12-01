@@ -380,6 +380,7 @@ def _reference_data_annotations(match: ColumnMatch) -> list:
             item_key=match.column_path,
             label=match.verdict,
             related_entity_name=match.matched_qualified_name,
+            related_entity_guid=match.matched_guid,
             relationship_type_name=(
                 "ValidValuesAssignment"
                 if match.verdict in (MATCH_MATCHED, MATCH_PARTIAL)

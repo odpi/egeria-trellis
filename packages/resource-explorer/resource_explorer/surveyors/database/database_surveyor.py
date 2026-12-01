@@ -2405,6 +2405,8 @@ class DatabaseSurveyor:
                         summary=f"View '{qualified_name}' reads from source table '{dep}'",
                         analysis_step="SQLViewAnalysis",
                         confidence=100,
+                        # A source table named in the view's SQL: RE holds its name, not an Egeria GUID, so no
+                        # related_entity_guid is set (nothing is sent in Egeria's GUID field, and nothing is made up).
                         related_entity_name=dep,
                         relationship_type_name="LineageMapping",
                         explanation="Design lineage link mapping table dependency extracted from view SQL.",
