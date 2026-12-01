@@ -313,6 +313,14 @@ export const putFilesystemReviewVerdict = (slug, kind, key, verdict) =>
 /** Publish confirmed data-class matches to Egeria; answers `{ sent, added, nothing_new, words }`. */
 export const publishFilesystemDataClasses = (slug) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/review/publish-data-classes`);
+/** DVA: a database's data-class matches with each signed verdict and what Egeria holds for it. RE's own rows. */
+export const getDatabaseReview = (slug) => get(`/api/databases/${encodeURIComponent(slug)}/review`);
+/** One signed verdict (`confirm` | `reject`) on one database data-class match. Nothing goes to Egeria. */
+export const putDatabaseReviewVerdict = (slug, key, verdict) =>
+  put(`/api/databases/${encodeURIComponent(slug)}/review/verdict`, { kind: 'db_data_class', key, verdict });
+/** Send: confirmed matches become VALIDATED DataValueAssignments, sent-then-rejected ones DEPRECATED. */
+export const sendDatabaseDataClasses = (slug) =>
+  post(`/api/databases/${encodeURIComponent(slug)}/review/send-data-classes`);
 /** TR-87: a person's "Request action" on one file-system finding of one step run; its own endpoint, never the publish
  *  choice's. Answers `{ nothing_new, annotation_guid, report_guid, words }`. */
 export const requestFilesystemFindingAction = (slug, step, finding, run_id) =>

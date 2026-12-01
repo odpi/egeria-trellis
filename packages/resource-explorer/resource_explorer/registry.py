@@ -17638,7 +17638,9 @@ class ProjectRegistry:
     OTHER_CHOICE_KINDS: ClassVar[dict[str, tuple[str, ...]]] = {
         "measure": ("publish", "keep"),
         "fs_folder_description": ("confirm", "reject"),
-        "fs_data_class": ("confirm", "reject")}
+        "fs_data_class": ("confirm", "reject"),
+        # DVA: a person's verdict on a database column's data-class match (db_review.py). Sent to Egeria only on Send.
+        "db_data_class": ("confirm", "reject")}
 
     def append_resource_scope_event(self, resource_type: str, slug: str, *, locator: str, kind: str,
                                     choice: str = "", action: str = "set", source: str = "person",
