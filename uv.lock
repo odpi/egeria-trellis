@@ -2139,7 +2139,7 @@ requires-dist = [
     { name = "psycopg2-binary", specifier = ">=2.9.9" },
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "pydantic-settings", specifier = ">=2.0.0" },
-    { name = "pyegeria", specifier = ">=6.3.0" },
+    { name = "pyegeria", specifier = ">=6.3.5" },
     { name = "pygments", specifier = ">=2.17.0" },
     { name = "pygount", specifier = ">=1.6.1" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },
@@ -7457,7 +7457,7 @@ wheels = [
 
 [[package]]
 name = "pyegeria"
-version = "6.3.2"
+version = "6.3.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "altair" },
@@ -7494,9 +7494,9 @@ dependencies = [
     { name = "validators" },
     { name = "wcwidth" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/72/1c/dd5208a1962a51feef4c5680d1ed6f02b52ab0d52afb629bfdc116db7627/pyegeria-6.3.2.tar.gz", hash = "sha256:1691606884052d83be3500f01cd1465d1436dfd91fa8e361a42999c5ecf276d0", size = 3306568, upload-time = "2026-11-22T13:04:57.049Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2d/4e/62809108a7cd153adb955b213784e191c799cb0d0d8b9c522aecf4dec802/pyegeria-6.3.5.tar.gz", hash = "sha256:775438da52d5b60fec6ec328eb99a0a9f2612ea3acbed5ee8a2998807cb3ca75", size = 3375631, upload-time = "2026-12-01T17:25:42.169Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e7/fd/0a7f54f955d5ea0b43be7b8517384ac3537b969e6293c68d31f21e47cef9/pyegeria-6.3.2-py3-none-any.whl", hash = "sha256:43aa428f98bec050f32104514d41509d13e1b44b7f87f72f8982a4622130f7da", size = 3706498, upload-time = "2026-11-22T13:04:54.873Z" },
+    { url = "https://files.pythonhosted.org/packages/b9/30/e072b908e05346d008b54b04b88796b7803e2f22ba6b7a8bc9b935e5969a/pyegeria-6.3.5-py3-none-any.whl", hash = "sha256:31af1be86b8103d94e2b0a4dea03b075cc078fcfd87d4ad788ac1563b8d5b54c", size = 3659751, upload-time = "2026-12-01T17:25:39.904Z" },
 ]
 
 [[package]]
@@ -8616,7 +8616,7 @@ requires-dist = [
     { name = "pyarrow", specifier = ">=23.0.1" },
     { name = "pydantic", specifier = ">=2.10.0" },
     { name = "pydantic-settings", specifier = ">=2.7.0" },
-    { name = "pyegeria", specifier = ">=6.3.2" },
+    { name = "pyegeria", specifier = ">=6.3.5" },
     { name = "pygithub", specifier = ">=2.5.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.24.0" },
@@ -10186,7 +10186,7 @@ requires-dist = [
     { name = "nbformat", marker = "extra == 'dev'" },
     { name = "papermill", marker = "extra == 'dev'" },
     { name = "psycopg2-binary", marker = "extra == 'postgres'" },
-    { name = "pyegeria", specifier = ">=6.2.32" },
+    { name = "pyegeria", specifier = ">=6.3.5" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3.0" },
     { name = "python-dotenv", marker = "extra == 'dotenv'" },
     { name = "resource-explorer", marker = "extra == 're'", editable = "packages/resource-explorer" },
@@ -10261,7 +10261,7 @@ egeria = [
 
 [package.metadata]
 requires-dist = [
-    { name = "pyegeria", marker = "extra == 'egeria'", specifier = ">=6.3.0" },
+    { name = "pyegeria", marker = "extra == 'egeria'", specifier = ">=6.3.5" },
     { name = "pyjwt", specifier = ">=2.8.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0.0" },
@@ -10535,7 +10535,7 @@ requires-dist = [
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27.0" },
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "pydantic-settings", specifier = ">=2.0.0" },
-    { name = "pyegeria", specifier = ">=6.3.0" },
+    { name = "pyegeria", specifier = ">=6.3.5" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3.0" },
     { name = "trellis-auth", extras = ["egeria"], editable = "packages/trellis-auth" },
     { name = "trellis-ui", editable = "packages/trellis-ui" },
