@@ -32,6 +32,19 @@ Composition (code-repo-conventions + docs-site), V3: suggested when the code cue
 the root or below. A site config without the code cue gives docs-site alone (no composition). It is placed first unless workspace-repo, which
 already composes both, scores at least the higher of the two parts (clarification C2). Accepted false-positive mode: a code repository whose only
 site config is a test fixture is composed.
+  F-c (D-LS-5)  the composition is emitted as `suggested_composition`; `composition` is an identical alias, DEPRECATED, kept for one
+      version. The order of `top` is v0.2's (the composition first, then the profiles by score), except that SC-W puts workspace-repo first.
+
+Workspace structure W (D-LS-5), names only, from workspace-repo's own structural_rules; reported in workspace-repo's signals as `structure`,
+NEVER part of any score. Each first-level, non-hidden folder takes the first class that fits:
+  P  a build manifest (BUILD_MANIFESTS) directly at its top      C  >= W_CODE_SHARE of its files are source files (SOURCE_EXTS)
+  D  a compose file (S-compose-deployment name_regex, by NAME only) at depth <= W_COMPOSE_DEPTH inside it
+  N  >= S-notebooks min .ipynb files      M  >= min files, >= share of them S-mostly-docs extensions
+  S  >= min files, >= share of them S-mostly-data extensions, and no source file
+With each class's share of the non-hidden files inside first-level folders: W = 0 when share(D, N) = 0, else max(0, share(D, N, M, S) - share(P, C)).
+  SC-W  When W >= TAU_W, workspace-repo is ranked first, above any composition. No A1 conjunct.
+  Known limits (D-LS-5): a deployment folder with >= 25% vendored source reads as C; W counts FILES, so a folder of very many generated files
+  (notebook output images, say) dominates it.
 
 Cost: one streaming pass. Above MAX_FULL paths the grammar share is computed on a deterministic stride sample of the directories (said in the
 output); manifests and cues always use every path.
@@ -62,6 +75,12 @@ COMPOSER = "workspace-repo"
 SITE_CONFIGS = ("mkdocs.yml", "mkdocs.yaml", "docusaurus.config.js", "docusaurus.config.ts", "docusaurus.config.mjs", "docusaurus.config.cjs")
 COMPOSE_GLOBS = ("docker-compose*.yml", "docker-compose*.yaml", "compose*.yml", "compose*.yaml")
 SOURCE_EXTS = (".py", ".java", ".kt", ".scala", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs", ".c", ".cc", ".cpp", ".h", ".rb", ".php", ".cs", ".swift")
+# D-LS-5: the workspace-structure signal W and its precedence (SC-W)
+TAU_W = 0.20
+W_CODE_SHARE = 0.25
+W_COMPOSE_DEPTH = 2
+BUILD_MANIFESTS = frozenset({"pyproject.toml", "setup.py", "package.json", "pom.xml", "build.gradle", "build.gradle.kts", "Cargo.toml", "go.mod"})
+HIDDEN_SEGMENTS = ("node_modules",)            # and every segment that starts with "."
 
 
 # ---- the tree, in one pass --------------------------------------------------------------------------------------------------------------------
@@ -230,6 +249,72 @@ def s_applies(profile, tree, code_names) -> tuple:
     return 0.5, f"applies to {a}"
 
 
+def _structure_rules(profile) -> dict | None:
+    """The thresholds W reads from the profile's own structural_rules, by op (None when the profile has none of them)."""
+    import re                                     # local: the module's import block is left as step 0 has it
+    ops = {}
+    for r in getattr(profile, "structural", ()):
+        ops.setdefault(r["op"], []).append(r)
+    compose = ops.get("compose-deployment", [])
+    notebooks = ops.get("notebook-folder", [])
+    folders = ops.get("mostly-extension-folder", [])
+    docs = [r for r in folders if not r.get("no_code")]
+    data = [r for r in folders if r.get("no_code")]
+    if not (compose and notebooks and docs and data):
+        return None
+    return {"compose": [re.compile(x) for x in compose[0].get("name_regex", [])], "notebooks_min": notebooks[0]["min"],
+            "docs": (docs[0]["min"], docs[0]["share"], tuple(docs[0]["extensions"])),
+            "data": (data[0]["min"], data[0]["share"], tuple(data[0]["extensions"]))}
+
+
+def _hidden(path: str) -> bool:
+    return any(s.startswith(".") or s in HIDDEN_SEGMENTS for s in path.split("/"))
+
+
+def s_structure(rules: dict, tree) -> tuple:
+    """W (D-LS-5): the share of the files inside first-level folders that sit in workspace parts, less the share in package and code folders."""
+    by_top: dict = {}
+    for name, ds in tree.names.items():
+        for d in ds:
+            if d == "":
+                continue
+            p = f"{d}/{name}"
+            if _hidden(p):
+                continue
+            top, _, rest = p.partition("/")
+            by_top.setdefault(top, []).append((rest, name))
+    n = sum(len(v) for v in by_top.values())
+    share = dict.fromkeys("PCDNMS", 0)
+    folders = dict.fromkeys("PCDNMS", 0)
+    for top, files in sorted(by_top.items()):
+        names = [nm for _, nm in files]
+        k = len(names)
+        src = sum(1 for nm in names if nm.endswith(SOURCE_EXTS))
+        if any("/" not in rest and nm in BUILD_MANIFESTS for rest, nm in files):
+            c = "P"
+        elif src >= W_CODE_SHARE * k:
+            c = "C"
+        elif any(rest.count("/") <= W_COMPOSE_DEPTH and any(rx.match(nm) for rx in rules["compose"]) for rest, nm in files):
+            c = "D"
+        elif sum(1 for nm in names if nm.endswith(".ipynb")) >= rules["notebooks_min"]:
+            c = "N"
+        elif k >= rules["docs"][0] and sum(1 for nm in names if nm.endswith(rules["docs"][2])) >= rules["docs"][1] * k:
+            c = "M"
+        elif k >= rules["data"][0] and src == 0 and sum(1 for nm in names if nm.endswith(rules["data"][2])) >= rules["data"][1] * k:
+            c = "S"
+        else:
+            continue
+        share[c] += k
+        folders[c] += 1
+    sh = {c: (v / n if n else 0.0) for c, v in share.items()}
+    if sh["D"] + sh["N"] == 0:
+        w = 0.0
+    else:
+        w = max(0.0, sh["D"] + sh["N"] + sh["M"] + sh["S"] - sh["P"] - sh["C"])
+    detail = {"files": n, "first_level_folders": len(by_top), "folders": folders, "shares": {c: round(v, 4) for c, v in sh.items()}, "tau": TAU_W}
+    return round(w, 4), detail
+
+
 # ---- ranking ----------------------------------------------------------------------------------------------------------------------------------
 def suggest(pathlist: Path, profiles_dir: Path = DEFAULT_PROFILES, top: int = 3, profiles: list | None = None) -> dict:
     tree = Tree(read_paths(Path(pathlist)))
@@ -275,8 +360,16 @@ def suggest(pathlist: Path, profiles_dir: Path = DEFAULT_PROFILES, top: int = 3,
             reasons.append(f"grammar fit {g:.2f}: {gdet['dirs_matched']} of {gdet['dirs_checked']} directories match"
                            + ("" if gdet["required_share"] is None else f"; required items {gdet['required_share']:.2f}"))
         reasons.append(areason)
+        extra = {}
+        if pid == COMPOSER:
+            wrules = _structure_rules(p)
+            if wrules is not None:                                            # D-LS-5: reported, never scored
+                w, wdet = s_structure(wrules, tree)
+                extra = {"structure": w, "structure_detail": wdet}
+                reasons.append(f"workspace structure W {w:.2f} (precedence at {TAU_W}): "
+                               + ", ".join(f"{c} {wdet['shares'][c]:.2f}" for c in "DNMSPC"))
         rows.append({"profile_id": pid, "version": p.version, "score": score,
-                     "signals": {**sig, "manifests_found": found, **({"grammar_detail": gdet} if gdet else {})}, "reasons": reasons})
+                     "signals": {**sig, "manifests_found": found, **({"grammar_detail": gdet} if gdet else {}), **extra}, "reasons": reasons})
 
     # order: score desc, id asc; then an extender moves above a parent it ties or beats; generic last unless nothing beats it
     rows.sort(key=lambda r: (-r["score"], r["profile_id"]))
@@ -301,13 +394,17 @@ def suggest(pathlist: Path, profiles_dir: Path = DEFAULT_PROFILES, top: int = 3,
             if composer is None or composer["score"] < hi:
                 composition = {"profile": f"{code},{docs}", "score": hi,
                                "reasons": [f"a code repository (code cue) with a documentation site: {', '.join(d or '.' for d in site_dirs[:3])}"]}
-    ranked = ([{"profile_id": composition["profile"], "score": composition["score"], "composition": True}] if composition else []) + \
-             [{"profile_id": r["profile_id"], "score": r["score"]} for r in rows]
+    ranked = ([composition["profile"]] if composition else []) + [r["profile_id"] for r in rows]          # v0.2's order (D-LS-5)
+    ws = byid.get(COMPOSER)
+    if ws is not None and ws["signals"].get("structure", 0.0) >= TAU_W:      # SC-W: workspace-repo first, above any composition
+        ranked.remove(COMPOSER)
+        ranked.insert(0, COMPOSER)
     return {
         "tree": {"paths": tree.n, "directories": dir_count, "sampled": False if stride == 1 else {"stride": stride, "applies_to": "grammar share"}},
         "weights": WEIGHTS, "epsilon": EPSILON,
-        "top": [x["profile_id"] for x in ranked[:top]],
-        "composition": composition,
+        "top": ranked[:top],
+        "suggested_composition": composition,
+        "composition": composition,                                           # DEPRECATED alias of suggested_composition (one version)
         "building_blocks": [{"profile_id": b, "reason": "named in another profile's extends, with no manifest item or path_grammar of its own (V1)"}
                             for b in blocks],
         "suggestions": rows,

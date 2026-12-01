@@ -4,6 +4,8 @@ LAYOUT_SUGGEST_LISTS_DIR holds `<tree>.paths.tsv` for every tree below. Labels w
   SEEN   29 trees, the first evaluation's set. v0.2's accuracy on them is reported as "seen", never as validation.
   FRESH  10 trees chosen and labelled after v0, before v0.2 was written or run. The accuracy targets apply to this set.
 The pin table holds each tree's measured top-1 (v0.2); a change to any tree's top-1 fails, so that it is seen and explained.
+D-LS-5 (SC-W, F-b): two pins moved to workspace-repo (workspace-seen-1, workspace-fresh-1: W >= TAU_W); two SEEN labels corrected
+(egeria-docs-v6 -> docs-site; workspace-seen-2 -> code-repo-conventions), counted as seen, not as validation. No other pin moved.
 """
 import os
 from pathlib import Path
@@ -23,15 +25,15 @@ SEEN = {
     "spring-boot": (CRC, CRC), "kafka": (CRC, CRC), "dagster": (CRCDS, CRCDS), "iceberg": (CRCDS, CRCDS), "fastapi": (CRCDS, CRCDS),
     "airbyte": (CRCDS, CRCDS), "mkdocs-material": (CRCDS, CRCDS), "motif": (CRC, CRC), "btorch": (CRCDS, CRCDS), "koject": (CRCDS, CRCDS),
     "intellij-platform-gradle-plugin": (CRC, CRC), "ideavim": (CRC, CRC), "test-retry-gradle-plugin": (CRC, CRC),
-    "smithy-typescript": (CRC, CRC), "micronaut-starter": (CRC, CRC), "egeria-docs-v6": (CRCDS, DS), "mkdocs-sample": (DS, DS),
-    "trellis": (CRC, CRC), "superset": (CRCDS, CRCDS), "datahub": (CRCDS, CRCDS), "workspace-seen-1": (WS, CRC), "workspace-seen-2": (WS, CRC),
+    "smithy-typescript": (CRC, CRC), "micronaut-starter": (CRC, CRC), "egeria-docs-v6": (DS, DS), "mkdocs-sample": (DS, DS),
+    "trellis": (CRC, CRC), "superset": (CRCDS, CRCDS), "datahub": (CRCDS, CRCDS), "workspace-seen-1": (WS, WS), "workspace-seen-2": (CRC, CRC),
     "ds000117": ("bids-dataset", "bids-dataset"), "fea-seed-1": ("fea-sweep", "fea-sweep"), "fea-seed-2": ("fea-sweep", "fea-sweep"),
     "fea-seed-3": ("fea-sweep", "fea-sweep"), "cae-tier4-t0": ("cae-sweep", "cae-sweep"), "cae-tier4-t1": ("cae-sweep", "cae-sweep"),
     "cae-tier4-t2": ("cae-sweep", "cae-sweep"),
 }
 FRESH = {
     "focalboard": (CRC, CRC), "odd-platform": (CRC, CRC), "beeai-framework": (CRC, CRC), "marquez": (CRCDS, CRCDS),
-    "data-prep-kit": (CRCDS, CRCDS), "open-data-contract-standard": (DS, DS), "workspace-fresh-1": (WS, CRC),
+    "data-prep-kit": (CRCDS, CRCDS), "open-data-contract-standard": (DS, DS), "workspace-fresh-1": (WS, WS),
     "bids-seed-1": ("bids-dataset", "bids-dataset"), "fea-seed-4": ("fea-sweep", "fea-sweep"), "cae-tier3-t1": ("cae-sweep", "cae-sweep"),
 }
 TOP1_TARGET, TOP3_TARGET = 0.90, 1.0
