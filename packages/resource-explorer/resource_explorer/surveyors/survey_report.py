@@ -266,6 +266,8 @@ class RelationshipAnnotation(Annotation):
     """Discovered relationship between two components."""
     annotation_type: AnnotationType = field(default=AnnotationType.RELATIONSHIP, init=False)
     related_entity_name: str = ""
+    #: The related element's GUID, when RE holds one (Egeria's own field). Empty means none is known: nothing is sent.
+    related_entity_guid: str = ""
     relationship_type_name: str = ""
 
 
@@ -498,7 +500,7 @@ ANNOTATION_TYPES_REGISTRY = [
         "type": "RelationshipAnnotation",
         "display_name": "Relationship Advice",
         "description": "Represents discovered dependencies or links between different resources (e.g. database foreign key relationships, imports, API consumers).",
-        "properties": ["related_entity_name (str)", "relationship_type_name (str)"],
+        "properties": ["related_entity_name (str)", "related_entity_guid (str)", "relationship_type_name (str)"],
         "egeria_type": "RelationshipAdviceAnnotationProperties",
         "python_class": "RelationshipAnnotation",
     },

@@ -62,7 +62,8 @@ class FakeEgeria:
         return guid
 
     def add_origin(self, guid, body):
-        self.calls.append(("origin", body["properties"]["owner"]))
+        # DigitalResourceOriginProperties declares `organization` (strict property validation), not `owner`.
+        self.calls.append(("origin", body["properties"]["organization"]))
         if self.fail == "origin":
             raise RuntimeError("Egeria refused the classification")
 

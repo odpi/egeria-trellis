@@ -129,6 +129,12 @@ CANDIDATES_KEY = "candidateClassifications"
 #: field for it (only an int `qualityScore`). Read back by egeria_reader into subtype_data under the same name.
 QUALITY_SCORES_KEY = "qualityScores"
 
+#: The key, inside a RelationshipAdviceAnnotation's `jsonProperties`, that holds the related entity's NAME. Egeria's
+#: `RelationshipAdviceAnnotationProperties` reads `relatedEntityGUID` (a GUID), and strict property validation
+#: (Egeria 6.4) rejects `relatedEntityName`; before it, Egeria dropped the name silently. Read back by egeria_reader
+#: into subtype_data under the same name.
+RELATED_ENTITY_NAME_KEY = "relatedEntityName"
+
 
 def classification_fields(ann) -> dict:
     """A ClassificationAnnotation's proposal in the only fields Egeria 6.2 keeps for it.
@@ -296,10 +302,17 @@ def build_annotation_props(ann, qualified_name: str) -> dict:
             props["schemaType"] = st
 
     elif atype == AnnotationType.RELATIONSHIP:
+        reg = getattr(ann, "related_entity_guid", "")
         ren = getattr(ann, "related_entity_name", "")
         rtn = getattr(ann, "relationship_type_name", "")
+        # The GUID goes in Egeria's own field, only when RE holds one: it never sends a name there, or a made-up value.
+        if reg:
+            props["relatedEntityGUID"] = reg
+        # The name rides in jsonProperties (as a QualityAnnotation's scores do), alongside whatever the producer put there.
         if ren:
-            props["relatedEntityName"] = ren
+            carried = dict(ann.json_properties or {})
+            carried[RELATED_ENTITY_NAME_KEY] = ren
+            props["jsonProperties"] = json.dumps(carried)
         if rtn:
             props["relationshipTypeName"] = rtn
 

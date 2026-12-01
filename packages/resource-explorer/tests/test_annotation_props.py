@@ -12,6 +12,8 @@ output from it. A future divergence fails here rather than in production.
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from resource_explorer.surveyors.annotation_props import build_annotation_props, to_string_map
@@ -86,7 +88,10 @@ class TestSharedMapping:
         dispatch and its class map, so relationship advice was unpublishable."""
         props = build_annotation_props(ALL_ANNOTATIONS[-1], "QN")
         assert props["class"] == "RelationshipAdviceAnnotationProperties"
-        assert props["relatedEntityName"] == "E"
+        # Strict property validation: no relatedEntityName field; the name rides in jsonProperties, and no GUID is sent
+        # for an annotation that holds none.
+        assert "relatedEntityName" not in props and "relatedEntityGUID" not in props
+        assert json.loads(props["jsonProperties"]) == {"relatedEntityName": "E"}
         assert props["relationshipTypeName"] == "T"
 
     def test_resource_measure_uses_resourceProperties_not_valueProperties(self):

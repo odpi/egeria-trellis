@@ -219,6 +219,7 @@ def _parse_annotation(header: dict, props: dict) -> dict:
         "schemaName",
         "schemaType",
         "relatedEntityName",
+        "relatedEntityGUID",
         "relationshipTypeName",
     ):
         val = props.get(field)
@@ -233,6 +234,15 @@ def _parse_annotation(header: dict, props: dict) -> dict:
         carried = json_props.get(QUALITY_SCORES_KEY)
         if isinstance(carried, dict):
             subtype_data["qualityScores"] = carried
+
+    # A RelationshipAdviceAnnotation's related entity NAME rides in jsonProperties (Egeria's bean reads a GUID, and strict
+    # property validation rejects a name field); readers of the old native key find it where they always looked.
+    if "relatedEntityName" not in subtype_data and isinstance(json_props, dict):
+        from resource_explorer.surveyors.annotation_props import RELATED_ENTITY_NAME_KEY
+
+        carried_name = json_props.get(RELATED_ENTITY_NAME_KEY)
+        if isinstance(carried_name, str) and carried_name:
+            subtype_data["relatedEntityName"] = carried_name
 
     # A proposal published in Egeria's own fields reads back as the candidates it is, for readers of the old key:
     # the whole ordered list from `properties` when it proposed several, else its one `classificationName`
