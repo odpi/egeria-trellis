@@ -1,0 +1,78 @@
+# trellis-layout's tests: no network, no Egeria, no database. Its dependency closure is PyYAML only, so this installs
+# only that, from the workspace lock, rather than every member. Modelled on studio.yml.
+name: trellis-layout
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - "packages/trellis-layout/**"
+      - ".github/workflows/trellis-layout.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  trellis-layout-tests:
+    name: trellis-layout-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Decide whether this change needs the trellis-layout suite
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "$EVENT: the suite always runs"; exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "$BASE"
+          python3 .github/scripts/changed_paths.py --base "$BASE" --head HEAD --include \
+              "packages/trellis-layout/**" \
+              "pyproject.toml" \
+              "uv.lock" \
+              ".github/workflows/trellis-layout.yml" \
+              ".github/scripts/changed_paths.py"
+
+      - name: Install uv
+        if: steps.scope.outputs.run == 'true'
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        if: steps.scope.outputs.run == 'true'
+        run: uv python install 3.13
+
+      - name: Install trellis-layout and its closure from the lock
+        if: steps.scope.outputs.run == 'true'
+        # From the workspace root. --package scopes the install to trellis-layout's closure (CI's own throwaway venv;
+        # never on a developer tree, where a bare `uv sync --package` drops the other members).
+        run: uv sync --package trellis-layout --extra dev
+
+      - name: The tree matches PROVENANCE.md (byte-identical to upstream except the files marked modified)
+        if: steps.scope.outputs.run == 'true'
+        run: uv run --no-sync python packages/trellis-layout/scripts/verify_provenance.py
+
+      - name: The upstream suite, unchanged, from trellis_layout/
+        if: steps.scope.outputs.run == 'true'
+        working-directory: packages/trellis-layout/trellis_layout
+        # The two ignored files test notebooks that live upstream (odpi/egeria-workspaces coco-workbooks/), which this
+        # repository does not hold; they are kept byte-identical and run upstream. 56 tests SKIP here by design, as they do
+        # upstream: each needs a path list kept outside the repository, named by an environment variable that CI does
+        # not set (LAYOUT_SUGGEST_LISTS_DIR 40, LAYOUT_CAE_TESTBED_DIR 7, LAYOUT_TUNE_PATHS_DIR 8,
+        # LAYOUT_EGERIA_V6_PATHS 1). -rs lists each with its reason.
+        run: >-
+          uv run --no-sync pytest -q --no-header -rs -p no:cacheprovider
+          --ignore=tests/test_notebook04a.py --ignore=tests/test_notebook05.py
+
+      - name: The package's own tests
+        if: steps.scope.outputs.run == 'true'
+        working-directory: packages/trellis-layout
+        run: uv run --no-sync pytest tests_pkg -q --no-header -rs -p no:cacheprovider

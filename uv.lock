@@ -26,6 +26,7 @@ members = [
     "trellis-auth",
     "trellis-context",
     "trellis-feedback",
+    "trellis-layout",
     "trellis-llm",
     "trellis-microflow",
     "trellis-querycache",
@@ -10319,6 +10320,26 @@ requires-dist = [
 provides-extras = ["api", "dev"]
 
 [[package]]
+name = "trellis-layout"
+version = "0.1.0"
+source = { editable = "packages/trellis-layout" }
+dependencies = [
+    { name = "pyyaml" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
+    { name = "pyyaml", specifier = ">=6.0.2" },
+]
+provides-extras = ["dev"]
+
+[[package]]
 name = "trellis-llm"
 version = "0.1.0"
 source = { editable = "packages/trellis-llm" }
@@ -10574,6 +10595,7 @@ dev = [
     { name = "trellis-auth" },
     { name = "trellis-context" },
     { name = "trellis-feedback", extra = ["dev"] },
+    { name = "trellis-layout", extra = ["dev"] },
     { name = "trellis-llm" },
     { name = "trellis-microflow" },
     { name = "trellis-querycache" },
@@ -10604,6 +10626,7 @@ dev = [
     { name = "trellis-auth", editable = "packages/trellis-auth" },
     { name = "trellis-context", editable = "packages/trellis-context" },
     { name = "trellis-feedback", extras = ["dev"], editable = "packages/trellis-feedback" },
+    { name = "trellis-layout", extras = ["dev"], editable = "packages/trellis-layout" },
     { name = "trellis-llm", editable = "packages/trellis-llm" },
     { name = "trellis-microflow", editable = "packages/trellis-microflow" },
     { name = "trellis-querycache", editable = "packages/trellis-querycache" },
