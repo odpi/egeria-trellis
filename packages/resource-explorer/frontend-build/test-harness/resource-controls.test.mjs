@@ -203,7 +203,7 @@ test('no resource selected: the name is a disabled button with no menu', async (
 /* ── 2. Remove: the panel under the bar ──────────────────────────────────── */
 
 const ROUTE = { repo: ['DELETE', '/api/projects/alpha'], db: ['DELETE', '/api/databases/alpha'], filesystem: ['DELETE', '/api/filesystems/alpha/'] };
-const NOUN = { repo: 'repo', db: 'database', filesystem: 'file system' };
+const NOUN = { repo: 'repository', db: 'database', filesystem: 'file system' };
 
 for (const kind of ['repo', 'db', 'filesystem']) {
   test(`Remove (${kind}): a panel directly under the top bar, the commit button names the object and is the only accent`, async () => {
@@ -465,7 +465,7 @@ test('the bar\'s remove button counts what is ticked: "Remove 1 database…" wit
   assert.equal(hasAccent($(d, '[data-act="sel-remove"]')), false, 'not primary');
 });
 
-for (const [kind, three, one] of [['db', 'Remove 3 databases', 'Remove 1 database'], ['repo', 'Remove 3 repos', 'Remove 1 repo'], ['filesystem', 'Remove 3 file systems', 'Remove 1 file system']]) {
+for (const [kind, three, one] of [['db', 'Remove 3 databases', 'Remove 1 database'], ['repo', 'Remove 3 repositories', 'Remove 1 repository'], ['filesystem', 'Remove 3 file systems', 'Remove 1 file system']]) {
   test(`the bulk confirmation (${kind}) uses the per-kind sentence and reads "${three}"; commit is the only accent`, async () => {
     const ctx = await setUp(kind);
     const d = ctx.document;

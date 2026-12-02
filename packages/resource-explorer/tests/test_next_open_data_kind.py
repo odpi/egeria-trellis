@@ -10,7 +10,7 @@ KIND = (NEXT / "open-data-kind.js").read_text(encoding="utf-8")
 
 
 def test_the_kind_is_a_chip_a_url_value_and_a_lazy_list():
-    assert "{ id: 'open_data', label: 'Open data' }" in APP
+    assert "{ id: 'open_data', label: kindTitle('open_data') }" in APP
     assert "const RESOURCE_KINDS = ['repo', 'db', 'filesystem', 'open_data'];" in APP
     assert "type === 'open_data' && !state.openDataLoaded" in APP
     assert "state.resourceType === 'open_data' ? state.openData" in APP

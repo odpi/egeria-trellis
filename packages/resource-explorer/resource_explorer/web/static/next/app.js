@@ -138,6 +138,7 @@ import { openFindReposDialog } from '/static/next/discovery-import.js';
 import { openFindDbServersDialog } from '/static/next/db-server-discovery.js';
 import { openRegisterFileSystemDialog } from '/static/next/fs-register.js';
 import { openDataRowsHtml, renderOpenDataPane, fetchOpenData, openFindOpenDataDialog } from '/static/next/open-data-kind.js';
+import { kindNoun as kindWord, kindTitle } from '/static/next/kind-names.js';
 import { openFindByPassagesDialog } from '/static/next/fs-passage-finder.js';
 import { mountFolderSurvey, reloadWhenFolderSurveySettles } from '/static/next/fs-survey.js';
 // Chat (PLAN-FINISH-REPOS.md item 9) — chrome-level, like worklist.js/rfa.js:
@@ -2236,10 +2237,10 @@ function selectedCredentialUnreadable() {
 export function renderSidebar() {
   const el = $('sidebar');
   const types = [
-    { id: 'repo', label: 'Repos' },
-    { id: 'db', label: 'DBs' },
-    { id: 'filesystem', label: 'FS' },
-    { id: 'open_data', label: 'Open data' },
+    { id: 'repo', label: kindTitle('repo') },
+    { id: 'db', label: kindTitle('db') },
+    { id: 'filesystem', label: kindTitle('filesystem') },
+    { id: 'open_data', label: kindTitle('open_data') },
   ];
 
   const chip = (active, extra = '') =>
@@ -2331,8 +2332,7 @@ export function renderSidebar() {
     ${investigationBarHtml()}
     ${workListsSidebarHtml()}
 
-    <input id="resource-filter" placeholder="Filter ${
-      state.resourceType === 'repo' ? 'repos' : state.resourceType === 'db' ? 'databases' : 'filesystems'}…" value="${esc(state.filter)}"
+    <input id="resource-filter" placeholder="Filter ${kindWord(state.resourceType, 2)}…" value="${esc(state.filter)}"
       class="mb-s2 w-full rounded-sm border border-chrome-line bg-transparent px-[9px] py-[5px]
              text-chip text-chrome-ink placeholder:text-chrome-muted">
 
@@ -2347,7 +2347,7 @@ export function renderSidebar() {
 
     <div class="mb-[3px] text-caps uppercase tracking-caps text-chrome-muted"
       title="This page counts every registered repo, not only the investigation's working set">
-      Disposition · ${state.resourceType === 'repo' ? 'all registered repos' : state.resourceType === 'db' ? 'databases' : 'filesystems'}
+      Disposition · ${state.resourceType === 'repo' ? 'all registered ' : ''}${kindWord(state.resourceType, 2)}
     </div>
     <div class="mb-s2 flex flex-wrap gap-[5px] text-caps">
       <button data-facet="all" class="${chip(state.dispositionFacet === 'all')}">all</button>
@@ -2519,14 +2519,8 @@ export async function refreshGroupsAndSidebar() {
 
 /** What a kind is called on screen, singular and plural (REPLY-DESIGNER-
  *  RESOURCE-CONTROLS-PLACEMENT.md §4/§6). "File system", never "file share". */
-const KIND_NOUN = {
-  repo: ['repo', 'repos'],
-  database: ['database', 'databases'],
-  filesystem: ['file system', 'file systems'],
-};
 function kindNoun(entityType, n = 1) {
-  const [one, many] = KIND_NOUN[entityType] || KIND_NOUN.repo;
-  return n === 1 ? one : many;
+  return kindWord(['repo', 'database', 'filesystem'].includes(entityType) ? entityType : 'repo', n);
 }
 
 /** Select-bar scope wording (REPLY-DESIGNER-RESOURCE-CONTROLS-PLACEMENT.md §5,
@@ -9017,10 +9011,9 @@ export function renderKindChooser() {
       host.id = 'kind-chooser';
       content.parentNode.insertBefore(host, content);
     }
-    const names = { repo: 'repositories', db: 'databases', filesystem: 'file systems' };
     host.setAttribute('data-unknown-type', '');
     host.className = 'mb-s2 text-chip text-ink-muted';
-    host.textContent = `◐ "${state.unknownType}" is not a kind of resource (${RESOURCE_KINDS.join(', ')}), so it was ignored; showing ${names[state.resourceType] || state.resourceType}.`;
+    host.textContent = `◐ "${state.unknownType}" is not a kind of resource (${RESOURCE_KINDS.join(', ')}), so it was ignored; showing ${kindWord(state.resourceType, 2)}.`;
     return;
   }
   if (!others.length || !content) { host?.remove(); return; }
@@ -9029,12 +9022,11 @@ export function renderKindChooser() {
     host.id = 'kind-chooser';
     content.parentNode.insertBefore(host, content);
   }
-  const label = { repo: 'repository', db: 'database', filesystem: 'file system', open_data: 'dataset' };
   host.removeAttribute('data-unknown-type');
   host.setAttribute('data-kind-chooser', '');
   host.className = 'mb-s2 text-chip text-ink-muted';
   host.innerHTML = `<span class="font-glyph" aria-hidden="true">◐</span> ${esc(state.selectedSlug)} is also a ${
-    others.map((k, i) => `${i ? ', ' : ''}<button type="button" data-open-kind="${esc(k)}" class="cursor-pointer border-0 bg-transparent p-0 text-accent-ink underline">${esc(label[k] || k)}</button>`).join('')}`;
+    others.map((k, i) => `${i ? ', ' : ''}<button type="button" data-open-kind="${esc(k)}" class="cursor-pointer border-0 bg-transparent p-0 text-accent-ink underline">${esc(kindWord(k))}</button>`).join('')}`;
   host.querySelectorAll('[data-open-kind]').forEach((b) => b.addEventListener('click', async () => {
     const kind = b.dataset.openKind;
     state.otherKinds = [];
