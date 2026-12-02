@@ -323,13 +323,15 @@ def test_an_existing_proposed_assignment_is_updated_to_validated_with_the_pinned
 
 
 def test_the_u1_body_is_what_pyegeria_puts_on_the_wire():
-    """pyegeria 6.3.2 validates the dict into its UpdatePropertiesRequestBody and dumps it: `properties` passes through
-    untouched and `replaceProperties: false` is added (Egeria ignores it; its default mergeUpdate merges)."""
+    """pyegeria 6.3.7 validates the dict into its UpdatePropertiesRequestBody and dumps it: `properties` passes through
+    untouched, `replaceProperties` is never sent, and `mergeUpdate` is not sent while unset, so Egeria's default
+    (mergeUpdate true) merges: the other properties of the assignment are kept."""
     from pyegeria.models import UpdatePropertiesRequestBody
 
     wire = UpdatePropertiesRequestBody.model_validate(dva.status_update_body("DEPRECATED")).model_dump(
         by_alias=True, exclude_none=True)
-    assert wire["class"] == "UpdatePropertiesRequestBody" and wire["replaceProperties"] is False
+    assert wire["class"] == "UpdatePropertiesRequestBody"
+    assert "replaceProperties" not in wire and "mergeUpdate" not in wire
     assert wire["properties"] == dva.status_update_body("DEPRECATED")["properties"]
 
 

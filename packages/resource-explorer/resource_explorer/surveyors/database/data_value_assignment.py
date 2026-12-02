@@ -13,7 +13,7 @@ never does. Every call here is pyegeria 6.3.2's:
   the declared fields this module sends;
 * update (the Architect's U1): `MetadataExpert.update_related_elements_properties(relationship_guid, body)` with an
   `ElementProperties` holding `assignmentStatus` only, as an `EnumTypePropertyValue` (STOP-1 addendum 1). This path is
-  NOT strict (`ignoreUnknown`), and pyegeria cannot send `mergeUpdate` (Egeria's default, true, merges), so
+  NOT strict (`ignoreUnknown`), and this body leaves `mergeUpdate` unset (Egeria's default, true, merges), so
 * the read-back after EVERY create and update is the guard: `MetadataExpert.get_relationship_by_guid` must show the
   type, both ends and every property, equal. A mismatch is a FAILURE: no retry, no detach and re-link.
 * the existing assignments: `egeria_link_once.existing_links` (the column at end 1), paged to the end; a list that
@@ -85,8 +85,9 @@ def link_body(properties: dict) -> dict:
 
 
 def status_update_body(status: str) -> dict:
-    """U1 (STOP-1 addendum 1): `assignmentStatus` only, as Egeria's typed enum value. pyegeria adds
-    `replaceProperties: false`, which Egeria ignores; its default `mergeUpdate` keeps the other properties."""
+    """U1 (STOP-1 addendum 1): `assignmentStatus` only, as Egeria's typed enum value. pyegeria 6.3.7 sends
+    neither `replaceProperties` nor, as it is unset here, `mergeUpdate`; Egeria's default merge keeps the
+    other properties."""
     return {"class": "UpdatePropertiesRequestBody",
             "properties": {"class": "ElementProperties",
                            "propertyValueMap": {"assignmentStatus": {"class": "EnumTypePropertyValue",
