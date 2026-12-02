@@ -126,11 +126,9 @@ def library_rows(value: dict) -> dict:
 
 def library_steps(resource_type: str) -> dict:
     """{analysis id: library step key} for every catalogue entry of this type a library step provides."""
-    from resource_explorer.surveyors.analysis_catalog_reader import _load
+    from resource_explorer.surveyors.analysis_catalog_reader import _load, publishable
 
-    from resource_explorer.surveyors.analysis_catalog_reader import visible
-
-    return {e.id: (e.provided_by or {}).get("step") or e.id for e in visible(_load().get(resource_type, [])) if e.provided_by}
+    return {e.id: (e.provided_by or {}).get("step") or e.id for e in publishable(_load().get(resource_type, [])) if e.provided_by}
 
 
 def measure_records(registry, entity_type: str, slug: str, step: str, dec, analysis_id: str) -> dict:

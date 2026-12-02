@@ -124,8 +124,8 @@ def test_without_the_packages_the_catalogued_steps_say_not_installed(registry, t
     survey_step_host.refresh("filesystem")
     _register(registry, tmp_path)
     steps = {s["step"]: s for s in derived_view(registry, "tree")["steps"]}
-    # fs_layout_conformance is held off the card until F1 step 2 stage B (analysis_catalog_reader.HELD_UNTIL_STAGE_B)
-    assert set(steps) == set(FS_STEPS) - {"fs_layout_conformance"}
+    # fs_layout_conformance is listed on the card since F1 step 2 stage B
+    assert set(steps) == set(FS_STEPS)
     if not survey_step_host.attached_user_steps("filesystem") - set(survey_step_host.missing_library_steps("filesystem")):
         assert all(not s["installed"] and "step not installed here" in s["missing_reason"] for s in steps.values())
 

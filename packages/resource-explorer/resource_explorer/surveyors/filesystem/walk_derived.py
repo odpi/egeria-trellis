@@ -31,7 +31,8 @@ PRICE_FOLDERS = 3
 
 
 #: Steps whose stored result names files, so it stays in Resource Explorer: never put into the survey report, held or
-#: not (the others are counts only). {step: why}. Held back by this and not by `HELD_UNTIL_STAGE_B`, which stage B removes.
+#: not (the others are counts only). {step: why}. Also read by `analysis_catalog_reader.publishable`, so the publish table and
+#: the declared context leave these steps out while their own page lists them.
 NEVER_PUBLISHED: dict[str, str] = {
     "fs_layout_conformance": "its example paths stay in Resource Explorer: they are not published",
 }

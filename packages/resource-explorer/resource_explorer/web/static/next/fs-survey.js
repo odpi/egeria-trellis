@@ -29,7 +29,8 @@
 import { esc, state } from '/static/next/app.js';
 import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystemReach, runWalkExtensions,
   runFileProfiles, readFileProfilesFromEgeria, publishFileProfiles, publishChosenMeasures, runFilesystemAnalysis, runNarrativeDocs, runClassMatch,
-  pollActivity, activityFailure, failureText } from '/static/re-api.js';
+  pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, putFilesystemLayoutProfiles } from '/static/re-api.js';
+import { LAYOUT_STEP, LAYOUT_WORDS, layoutStepOf, layoutAnswer, layoutRows, layoutBodyHtml, wireLayoutPicks } from '/static/next/fs-layout-profiles.js';
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
 import { fmtBytesDecimal as fmtBytes } from '/static/next/stages/native-report.js';
 import { whenMs } from '/static/next/format.js';
@@ -635,16 +636,17 @@ function classRows(cm) {
 export function sectionRows(view) {
   const v = view || {};
   return { files: filesRows(v), measures: measuresRows(v.extensions), profiles: profilesRows(v.file_profiles),
-    classes: classRows(v.class_match), derived: derivedRows(v.derived) };
+    classes: classRows(v.class_match), derived: derivedRows(v.derived),
+    layout: layoutRows(v.layout_profiles, layoutStepOf(v.derived)) };
 }
-export const SECTION_KEYS = ['files', 'measures', 'profiles', 'classes', 'derived'];
+export const SECTION_KEYS = ['files', 'measures', 'profiles', 'classes', 'layout', 'derived'];
 /** The section a press fills, opened once for the paint after it (no preference written). */
 export const PRESS_FILLS = { survey: 'files', measure: 'measures', profile: 'profiles', 'read-egeria': 'profiles',
-  'match-classes': 'classes', derive: 'derived' };
+  'match-classes': 'classes', derive: 'derived', 'layout-save': 'layout', 'layout-check': 'layout' };
 
 /** The whole card. `busy` is 'survey' | 'check' | 'publish' | 'measure' | 'publish-measures' | 'profile' | 'read-egeria' |
  *  'publish-profiles' | 'derive' | 'read-narratives' | 'match-classes' | ''. */
-export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '' } = {}) {
+export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '', layout = null } = {}) {
   const W = FOLDER_SURVEY_WORDS;
   const reach = (view && view.reach) || {};
   const canSurvey = !!reach.surveyor;     // a state that names who leads (Egeria expected or verified; RE-led)
@@ -705,8 +707,20 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
     ${narrativeDocsHtml(view && view.narrative_docs)}
     ${fileProfilesHtml(view && view.file_profiles, fold('profiles'), read)}
     ${classMatchHtml(view && view.class_match, fold('classes'))}
+    ${layoutSectionHtml(view, fold('layout'), layout)}
     ${derivedHtml(view && view.derived, fold('derived'))}
   </div>`;
+}
+
+/** F1 step 2 stage B: the "Layout profiles" section, above "Derived from the walk". `layout` = { draft, error, busy } (the
+ *  mount's own state); the profiles and the saved choice are `view.layout_profiles` (null when they could not be read). */
+function layoutSectionHtml(view, fold, layout) {
+  if (!view) return '';
+  const step = layoutStepOf(view.derived);
+  const data = view.layout_profiles || null;
+  const ui = { data, error: (layout && layout.error) || view.layout_profiles_error || '', draft: (layout && layout.draft) || new Set((data && data.chosen) || []),
+    signedIn: !!whoAmI(), busy: (layout && layout.busy) || '', step, walkKept: derivable(view).includes(LAYOUT_STEP) };
+  return sectionHtml('layout', fold.open, LAYOUT_WORDS.heading, layoutAnswer(data, step), 'data-fs-layout-section', layoutBodyHtml(ui));
 }
 
 const whoAmI = () => (state.me && (state.me.user_id || state.me.username || state.me.egeria_user)) || '';
@@ -729,6 +743,8 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
   let keptNote = '';                               // D10: "Check again" left a settled survey standing; said until the next press
   let readNote = null;                             // the last read-back of Egeria's CSV reports ({ waiting, failed })
   let publishNote = '';                            // C3: "already published · nothing new to send", until the next press
+  let layoutDraft = null;                          // F1 stage B: the profiles ticked now (a Set); null = the saved choice
+  let layoutError = '';                            // the last Save or Check layout press's own sentence
   const me = whoAmI();
   // Which sections start open: the press that just filled one, else the person's choice for this resource, else rows.
   const openMap = () => {
@@ -743,8 +759,14 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
   });
   const paint = (busy = '') => {
     const open = openMap();
-    host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote });
+    host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote,
+      layout: { draft: layoutDraft, error: layoutError, busy: busy && busy.startsWith('layout-') ? busy : '' } });
     host.querySelectorAll('[data-fs-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsAct)));
+    if (view && view.layout_profiles) {
+      layoutDraft = layoutDraft || new Set(view.layout_profiles.chosen || []);
+      wireLayoutPicks(host, { data: view.layout_profiles, draft: layoutDraft, signedIn: !!whoAmI(), step: layoutStepOf(view.derived),
+        walkKept: derivable(view).includes(LAYOUT_STEP) });
+    }
     enhanceOpen();
     host.querySelectorAll('details[data-fs-section]').forEach((d) => {
       let was = d.open;                                // a toggle the page made (the open it was drawn with) writes nothing
@@ -760,9 +782,17 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
   // that follows a failed press (which used to wipe every press's failure before it was painted).
   const read = async () => {
     try { view = await getFolderSurvey(slug); } catch (e) { error = `could not read the folder survey: ${e.message}`; }
+    // F1 stage B: the layout profiles and the saved choice are RE's own rows. A failed read is said in the section, never an
+    // empty list; it never takes the rest of the card with it.
+    if (view) {
+      try { view.layout_profiles = await getFilesystemLayoutProfiles(slug); view.layout_profiles_error = ''; } catch (e) {
+        view.layout_profiles = null; view.layout_profiles_error = e.message || String(e);
+      }
+    }
   };
   const press = async (act) => {
     error = '';
+    layoutError = '';
     filled = '';
     keptNote = '';
     publishNote = '';
@@ -788,6 +818,20 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
       else if (act === 'publish-profiles') await publishFileProfiles(slug);
       else if (act === 'read-narratives') await runNarrativeDocs(slug);
       else if (act === 'match-classes') await runClassMatch(slug);
+      else if (act === 'layout-save') {
+        // The draft replaces the saved set; the server refuses an unknown id (with the list) and a missing permission.
+        try {
+          await putFilesystemLayoutProfiles(slug, [...(layoutDraft || [])]);
+          layoutDraft = null;                      // re-seeded from what was saved
+        } catch (e) { layoutError = e.message || String(e); }
+      }
+      else if (act === 'layout-check') {
+        try {
+          const started = await runFilesystemAnalysis(slug, LAYOUT_STEP);
+          const f = activityFailure(await pollActivity(started.activity_id, { intervalMs: 500 }));
+          if (f) layoutError = `${LAYOUT_STEP}: ${failureText(f)}`;
+        } catch (e) { layoutError = e.message || String(e); }
+      }
       else if (act === 'derive') {
         // Each step is queued and polled to its end; a failed one is said with its own reason, the others still run.
         const failed = [];
