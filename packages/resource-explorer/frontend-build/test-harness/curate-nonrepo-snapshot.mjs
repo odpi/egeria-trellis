@@ -12,7 +12,9 @@ import { makeDomEnvironment, ensureLoaderRegistered } from './dom-harness.mjs';
 
 const wait = (ms = 250) => new Promise((r) => setTimeout(r, ms));
 
-export async function snapshotNonRepoCurate(kind) {
+/** `gateOff`: draw the kind with its Curate tabs gate off (the pane a kind keeps while the gate does not list it). A file
+ *  system is on the gate since Brief S3, so the old pane is only reachable this way; the gate is put back after. */
+export async function snapshotNonRepoCurate(kind, { gateOff = false } = {}) {
   const { document, window } = makeDomEnvironment();
   globalThis.fetch = async (url) => {
     const u = String(url);
@@ -35,10 +37,17 @@ export async function snapshotNonRepoCurate(kind) {
   for (const id of ['content', 'intent-nav', 'rail-evidence', 'perspective-row', 'app-grid']) {
     const d = document.createElement('div'); d.id = id; document.body.appendChild(d);
   }
-  app.renderIntentNav();
-  document.querySelector('#intent-nav button[data-stage="curate"]').click();
-  await wait(500);
-  const rail = app.subTabsHtml();
-  const content = document.getElementById('content').innerHTML;
-  return { rail, content };
+  const tabs = await import('/static/next/stages/stage-tabs.js');
+  const gateWas = [...tabs.STAGE_TABS_KINDS.curate];
+  if (gateOff) tabs.setStageTabsKinds('curate', gateWas.filter((k) => k !== kind));
+  try {
+    app.renderIntentNav();
+    document.querySelector('#intent-nav button[data-stage="curate"]').click();
+    await wait(500);
+    const rail = app.subTabsHtml();
+    const content = document.getElementById('content').innerHTML;
+    return { rail, content };
+  } finally {
+    tabs.setStageTabsKinds('curate', gateWas);
+  }
 }

@@ -97,7 +97,7 @@ configureLook({ recordUrl: '/api/activity/look-change', feedback: true });
 import { coverageHtml } from '/static/next/stages/curate-coverage.js';
 // Stage-specific leading tabs (Brief S0, dormant): the gate and ids are a leaf module, the label counts and the
 // running-commit line need `state`.
-import { STAGE_TAB_ENTRIES, STAGE_TAB_IDS, isStageTabId, stageTabsOn } from '/static/next/stages/stage-tabs.js';
+import { STAGE_TAB_ENTRIES, STAGE_TAB_IDS, isStageTabId, stageTabsOn, stageTabIds } from '/static/next/stages/stage-tabs.js';
 import { tabCountsHtml, commitLineHtml, bindCommitLine } from '/static/next/stages/curate-tabs.js';
 import { inventoryHeaderText, nodeSourceLine, credentialLineText } from '/static/next/stages/scope-sources.js';
 import { surveySourceWord, threeNumberLine, fkTarget } from '/static/next/stages/db-report.js';
@@ -3373,7 +3373,7 @@ export function openCurate({ tab, section } = {}) {
   const inPlace = curatePanelsMounted();
   state.stage = 'curate';
   state.subTab = stageTabsOn('curate', state.resourceType)
-    ? (STAGE_TAB_IDS.curate.includes(tab) ? tab : STAGE_TAB_IDS.curate[0])
+    ? (stageTabIds('curate', state.resourceType).includes(tab) ? tab : STAGE_TAB_IDS.curate[0])
     : 'questions';
   if (inPlace && STAGE_TAB_IDS.curate.includes(state.subTab)) {
     switchCurateTab(state.subTab);
@@ -4258,8 +4258,10 @@ export function removeConfirmationHtml(entityType, target) {
 export function visibleSubTabs() {
   return SUB_TABS.filter((t) => !t.resourceTypes || t.resourceTypes.includes(state.resourceType))
     .filter((t) => !t.stages || t.stages.includes(state.stage))
-    // A leading tab is also gated on the resource kind (stage-tabs.js STAGE_TABS_KINDS; empty = dormant).
-    .filter((t) => !t.stageTab || stageTabsOn(state.stage, state.resourceType));
+    // A leading tab is also gated on the resource kind (stage-tabs.js STAGE_TABS_KINDS; empty = dormant), and a tab
+    // that names its `kinds` shows for those only (a file system has no Contents tab).
+    .filter((t) => !t.stageTab || stageTabsOn(state.stage, state.resourceType))
+    .filter((t) => !t.kinds || t.kinds.includes(state.resourceType));
 }
 
 /** The ONE place a stage's default sub-tab is decided (it replaces four "enrichment ? context : questions"
@@ -4280,7 +4282,8 @@ export function isStageTabActive(id) {
  *  { view, plan } as they load; until then every count says "reading", never 0. */
 function stageTabCountCtx() {
   const c = (state.curate && state.curate.counts) || {};
-  return { kind: state.resourceType, view: c.view || null, plan: c.plan || null, planFailed: !!c.planFailed, viewFailed: !!c.viewFailed };
+  return { kind: state.resourceType, view: c.view || null, plan: c.plan || null, planFailed: !!c.planFailed, viewFailed: !!c.viewFailed,
+    review: c.review || null, reviewFailed: !!c.reviewFailed };
 }
 
 /** A known sub-tab that is absent from the current strip (Context outside
@@ -5593,7 +5596,7 @@ function primeRepoHeaderReads(slug) {
 async function loadStageTabPane() {
   const el = $('content');
   const slug = state.selectedSlug;
-  if (state.stage === 'curate' && slug && (state.resourceType === 'repo' || state.resourceType === 'db')) {
+  if (state.stage === 'curate' && slug && (state.resourceType === 'repo' || state.resourceType === 'db' || state.resourceType === 'filesystem')) {
     primeRepoHeaderReads(slug);
     el.innerHTML = `<div data-rail-host>${subTabsHtml()}</div>
       <div id="resource-header">${resourceHeaderHtml(slug)}</div>
@@ -9329,8 +9332,7 @@ async function loadPane() {
   // Curate uses none of the checklist reads below, so it starts NOW and does not wait behind them
   // (getQuestions, getContext and the unfiltered getQuestions run in series and cost seconds). The
   // other stages are unchanged: they need `checklist` and render after it.
-  // A repository's or a database's Curate draws on its own tabs (loadStageTabPane); the Questions tab is then the shared one.
-  // A file system still draws Curate in this frame.
+  // A repository's, a database's or a file system's Curate draws on its own tabs (loadStageTabPane); the Questions tab is then the shared one.
   const curateInFrame = state.stage === 'curate' && !stageTabsOn('curate', state.resourceType);
   let curateStarted = false;
   if (curateInFrame) {
