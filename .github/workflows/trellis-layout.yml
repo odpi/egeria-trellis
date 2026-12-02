@@ -64,9 +64,9 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         working-directory: packages/trellis-layout/trellis_layout
         # The two ignored files test notebooks that live upstream (odpi/egeria-workspaces coco-workbooks/), which this
-        # repository does not hold; they are kept byte-identical and run upstream. 56 tests SKIP here by design, as they do
+        # repository does not hold; they are kept byte-identical and run upstream. 63 tests SKIP here by design, as they do
         # upstream: each needs a path list kept outside the repository, named by an environment variable that CI does
-        # not set (LAYOUT_SUGGEST_LISTS_DIR 40, LAYOUT_CAE_TESTBED_DIR 7, LAYOUT_TUNE_PATHS_DIR 8,
+        # not set (LAYOUT_SUGGEST_LISTS_DIR 40, LAYOUT_CAE_TESTBED_DIR 14, LAYOUT_TUNE_PATHS_DIR 8,
         # LAYOUT_EGERIA_V6_PATHS 1). -rs lists each with its reason.
         run: >-
           uv run --no-sync pytest -q --no-header -rs -p no:cacheprovider

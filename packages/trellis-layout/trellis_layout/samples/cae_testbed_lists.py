@@ -2,11 +2,16 @@
 describes the layout it produces).
 
     python samples/cae_testbed_lists.py STORE OUTDIR
+    python samples/cae_testbed_lists.py --lakehouse STORE OUTDIR
 
 For each staged tier present in STORE (tier3-failures-drift, tier4-full-messy), at the stage its live tree `current/` is at (eval/<tag>_current_stage.json):
 writes OUTDIR/<tag>_<stage>.paths.tsv, the files below current/managed-sweeps/bucharest-tablet-compaction (names and sizes only, the recognizer's
 listpaths walk), and copies eval/ground_truth_<tag>_<stage>.json beside it. Run it once per stage, advancing the store between runs with the
 testbed's own `cae-advance --to t1|t2`. No file is opened except the testbed's stage marker and ground-truth JSON (copied, not interpreted here).
+
+With --lakehouse, the inputs of tests/test_lakehouse_oracle.py instead: for tier2 (not staged) and for tier3 and tier4 at their current stage,
+OUTDIR/<tag>[_<stage>].lakehouse.paths.tsv lists the files below the lakehouse root that the tier's ground truth names (its `lakehouse.root`; the
+ground truth is read for that one field), names and sizes only, and the ground-truth JSON is copied beside it.
 """
 import json
 import shutil
@@ -18,13 +23,42 @@ import listpaths  # noqa: E402
 
 TIERS = {"tier3-failures-drift": "tier3", "tier4-full-messy": "tier4"}
 SCAN = "current/managed-sweeps/bucharest-tablet-compaction"
+LAKEHOUSE_TAGS = ("tier2", "tier3", "tier4")
+
+
+def write_list(rows, dst: Path) -> None:
+    with open(dst, "w", encoding="utf-8", newline="\n") as fh:
+        for path, size in rows:
+            fh.write(f"{path}\t{size}\n")
+
+
+def lakehouse(store: Path, out: Path) -> None:
+    for tag in LAKEHOUSE_TAGS:
+        marker = store / "eval" / f"{tag}_current_stage.json"
+        name = f"{tag}_{json.loads(marker.read_text(encoding='utf-8'))['stage']}" if marker.is_file() else tag
+        gt = store / "eval" / f"ground_truth_{name}.json"
+        if not gt.is_file():
+            continue
+        root = json.loads(gt.read_text(encoding="utf-8")).get("lakehouse", {}).get("root")
+        if not root:
+            continue
+        rows = sorted(listpaths.walk(store / root))
+        dst = out / f"{name}.lakehouse.paths.tsv"
+        write_list(rows, dst)
+        shutil.copyfile(gt, out / gt.name)
+        print(f"{name} lakehouse: {len(rows)} files -> {dst}")
 
 
 def main(argv):
+    lake = "--lakehouse" in argv[1:]
+    argv = [a for a in argv if a != "--lakehouse"]
     if len(argv) != 3:
         sys.exit(__doc__)
     store, out = Path(argv[1]), Path(argv[2])
     out.mkdir(parents=True, exist_ok=True)
+    if lake:
+        lakehouse(store, out)
+        return
     for tier, tag in TIERS.items():
         marker = store / "eval" / f"{tag}_current_stage.json"
         if not marker.is_file():
@@ -32,9 +66,7 @@ def main(argv):
         stage = json.loads(marker.read_text(encoding="utf-8"))["stage"]
         rows = sorted(listpaths.walk(store / tier / SCAN))
         dst = out / f"{tag}_{stage}.paths.tsv"
-        with open(dst, "w", encoding="utf-8", newline="\n") as fh:
-            for path, size in rows:
-                fh.write(f"{path}\t{size}\n")
+        write_list(rows, dst)
         shutil.copyfile(store / "eval" / f"ground_truth_{tag}_{stage}.json", out / f"ground_truth_{tag}_{stage}.json")
         print(f"{tag} {stage}: {len(rows)} files -> {dst}")
 

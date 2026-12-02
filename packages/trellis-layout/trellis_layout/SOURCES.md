@@ -40,3 +40,12 @@ Nothing here is copied from a repository: profiles are written from conventions,
   only file-name conventions are modelled. Abaqus (proprietary) is named only as the origin of the `.inp` keyword style; nothing of it is
   modelled beyond the shared extension. Every generated file is a one-line placeholder: no solver code, input deck, mesh, result, example,
   tutorial tree or documentation text is copied, and no tool is shipped, installed or run.
+- D-LP-3, the `lakehouse-partitions` profile (added in trellis): `profiles/lakehouse-partitions.yaml` 0.1.0 models folder-NAME conventions only,
+  which are facts: Hive-style `key=value` partition folders and Hive's null partition value `__HIVE_DEFAULT_PARTITION__` (Apache Hive,
+  https://hive.apache.org/), the transaction-log folder `_delta_log/` of a Delta Lake table (Delta Lake, https://delta.io/), the `metadata/`
+  and `data/` folders of an Apache Iceberg table (Apache Iceberg, https://iceberg.apache.org/) and the `_SUCCESS` job marker. These projects
+  are named only: no specification text, table, log, manifest, schema or example is copied, and no tool is shipped, installed or run.
+  `samples/lakehouse_gen.py` writes synthetic names-and-sizes lists (seeded, integer-only, every name made up); `samples/lakehouse_sample.paths.tsv`
+  is its output at seed 1. Tuned on those lists and on names-and-sizes lists of the lakehouse folders a CAE testbed generator (not published)
+  writes (tiers 2 to 4, medium, stages t0 to t2), made by `samples/cae_testbed_lists.py --lakehouse` and kept outside this repository; only
+  the data-dependent `tests/test_lakehouse_oracle.py` reads them, with the testbed's ground truth, and it skips without them.

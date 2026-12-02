@@ -36,9 +36,10 @@ def test_shipped_dir_is_the_bundled_profiles():
     assert layout_profile.SHIPPED_DIR.is_dir()
 
 
-def test_eleven_profiles_are_bundled():
-    # profiles/ holds the 11 built-in profiles; profiles/samples/ holds an example user overlay, which is not one.
-    assert len(BUNDLED) == 11, BUNDLED
+def test_twelve_profiles_are_bundled():
+    # profiles/ holds the 12 built-in profiles (11 copied, lakehouse-partitions new in trellis, D-LP-3); profiles/samples/ holds an example
+    # user overlay, which is not one.
+    assert len(BUNDLED) == 12, BUNDLED
 
 
 @pytest.mark.parametrize("profile_id", BUNDLED)
