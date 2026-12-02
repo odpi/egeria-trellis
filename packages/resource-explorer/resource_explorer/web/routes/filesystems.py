@@ -1316,6 +1316,49 @@ def _local_rfa_row_exists(registry: ProjectRegistry, slug: str, key: str) -> boo
     return registry.rfa_row_exists_for_finding_key(slug, key)
 
 
+# ── The layout profiles a file system's owner chose (F1 step 2, stage A) ───────────────────────────────────────────
+
+class LayoutProfilesBody(BaseModel):
+    profile_ids: list[str]
+
+
+@router.get("/{slug}/layout-profiles")
+def get_filesystem_layout_profiles(slug: str) -> dict:
+    """The profiles available (from trellis-layout) and the ones chosen for this file system. RE's own rows: no Egeria call."""
+    from resource_explorer import layout_profile_choice as lpc
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return {"slug": slug, "chosen": lpc.chosen(registry, slug), "available": lpc.available_profiles(),
+            "changed_at": lpc.last_change(registry, slug)}
+
+
+@router.put("/{slug}/layout-profiles")
+def put_filesystem_layout_profiles(slug: str, body: LayoutProfilesBody, request: Request) -> dict:
+    """Replace the chosen set (an empty list clears it). Signed out is 401, then an unknown file system 404, then no write
+    permission 403, then the ids are validated against the shipped list as it is now: an unknown id (or a composed one) is
+    a 400 that lists every available id, and nothing is stored. Nothing leaves Resource Explorer."""
+    from resource_explorer import layout_profile_choice as lpc
+    from resource_explorer.web.routes.catalogue_scope import _require_author
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    author = _require_author(request, "choose layout profiles")
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "decision")
+    try:
+        saved = lpc.save(registry, slug, body.profile_ids, author=author)
+    except lpc.ChoiceRefused as exc:
+        if exc.kind == "unknown_profile_ids":
+            raise HTTPException(status_code=400, detail={
+                "error": "unknown_profile_ids", "message": str(exc), "unknown": exc.unknown,
+                "available": [p["id"] for p in lpc.available_profiles()]}) from exc
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"slug": slug, **saved}
+
+
 @router.post("/{slug}/findings/request-action")
 @_logged_press("Request action", publish=True, outcome=lambda r: _request_action_words(r))
 def request_action_for_finding(slug: str, body: FindingRequestBody) -> dict:

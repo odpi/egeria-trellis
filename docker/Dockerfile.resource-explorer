@@ -53,6 +53,7 @@ COPY packages/trellis-ui/pyproject.toml packages/trellis-ui/pyproject.toml
 COPY packages/trellis-accel/pyproject.toml packages/trellis-accel/pyproject.toml
 COPY packages/trellis-feedback/pyproject.toml packages/trellis-feedback/pyproject.toml
 COPY packages/trellis-analytics/pyproject.toml packages/trellis-analytics/pyproject.toml
+COPY packages/trellis-layout/pyproject.toml packages/trellis-layout/pyproject.toml
 
 # Dependency layer, cache-mounted. Deliberately no torch swap here yet —
 # see the swap step below the source COPY for why it has to happen AFTER
@@ -73,6 +74,7 @@ COPY packages/trellis-ui packages/trellis-ui
 COPY packages/trellis-accel packages/trellis-accel
 COPY packages/trellis-feedback packages/trellis-feedback
 COPY packages/trellis-analytics packages/trellis-analytics
+COPY packages/trellis-layout packages/trellis-layout
 
 # resource-explorer AND every reference step under trellis-analytics/examples/steps (2026-11-13). A bare
 # `--package resource-explorer` re-resolves the venv down to that one package and leaves the library steps
@@ -182,6 +184,7 @@ COPY --chown=trellis:trellis packages/trellis-ui packages/trellis-ui
 COPY --chown=trellis:trellis packages/trellis-accel packages/trellis-accel
 COPY --chown=trellis:trellis packages/trellis-feedback packages/trellis-feedback
 COPY --chown=trellis:trellis packages/trellis-analytics packages/trellis-analytics
+COPY --chown=trellis:trellis packages/trellis-layout packages/trellis-layout
 COPY --chown=trellis:trellis docker/entrypoint-resource-explorer.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 

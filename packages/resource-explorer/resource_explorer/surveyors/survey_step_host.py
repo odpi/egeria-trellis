@@ -587,6 +587,10 @@ class SurveyStepHost:
         run = runner_kwargs.get("scan_surveyed_at") or now_utc_iso()
 
         def store(annotations) -> int:
+            if step == "fs_layout_conformance":
+                from resource_explorer import layout_conformance_host
+
+                layout_conformance_host.apply(annotations, entity)       # the reach and the secret-name rule (F1 step 2)
             # One stored set per measure: the step's own under its name, each further declared measure under
             # `<step>:<measure>`, so a reader of the step's results never sees another measure's rows as its own.
             measured_at = annotations[0].envelope.measured_at if annotations else run

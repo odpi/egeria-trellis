@@ -230,7 +230,9 @@ class TestAnOrphanAnalysisWarns:
         orphans = {w.split()[1] for w in said if "named by no question" in w}
         # semantic_suggestions: a GAP note may not name a registered id, so Q-0087 cannot name it. The four
         # library steps are no longer orphans: their declarations name the questions they answer.
-        assert orphans == {"semantic_suggestions"}, orphans
+        # fs_layout_conformance (F1 step 2) names no question yet: the question catalog is the owner's, so it is a known
+        # orphan until the owner registers one for it.
+        assert orphans == {"semantic_suggestions", "fs_layout_conformance"}, orphans
 
 
 # ---------------------------------------------------------------- rule 5: retired and merged rows

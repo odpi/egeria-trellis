@@ -1,0 +1,15 @@
+# One plain line per shipped layout profile, for the register panel's profile list. The profile files carry no description
+# of their own, and trellis-layout is not edited from here. A profile with no line here is listed with a derived line
+# (see layout_profile_choice.words_for), never a blank. Each line is taken from what the profile itself says it is for.
+bids-dataset: "A Brain Imaging Data Structure (BIDS) dataset, checked against a declared subset of the BIDS specification."
+cae-sweep: "A computer-aided engineering design-of-experiments campaign: campaign folders, a baseline and one folder per design point."
+code-repo: "A source code repository: components found from their manifests, with build output and vendored code set aside."
+code-repo-conventions: "A source code repository, with components found by the conventional names and shapes of docs, config, scripts, docker and tests."
+docs-site: "A documentation site or documentation folder: the site, its content folder and its build output."
+egeria-workspace: "A workspace that holds many repositories and their working copies and runtime data."
+fea-sweep: "A finite-element parametric sweep: a study folder with one case folder per parameter set."
+lakehouse-partitions: "The folder layout of lakehouse tables (Hive-style partitions, Delta Lake and Apache Iceberg): one folder per table, with its partition folders checked."
+generic-relevance: "Any tree: sets aside build output, vendored code and runtime files, and says what is left unclassified."
+workspace-repo: "A repository whose parts are deployments, notebooks, templates and documents rather than packages."
+workspace-runtime-data: "The data that running services wrote inside a workspace of repositories, set aside as runtime output."
+worktree-copies: "The working copies of other trees that pile up beside the real ones in a workspace of repositories."

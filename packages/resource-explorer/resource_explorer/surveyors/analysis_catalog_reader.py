@@ -506,6 +506,25 @@ def _egeria_merge_entries(resource_type: str) -> list[dict]:
     return entries
 
 
+#: Catalog entries that are built and run by their API but not yet offered on any page or listing (F1 step 2: stage A
+#: is the engine, the page that shows it is stage B). THE ONE MARKER: stage B removes the entry from this dict and
+#: nothing else. The entry stays in `_load()`, so `survey_step_host.attach` still attaches the step and the run route
+#: still runs it; the listings that pages are built from (`get_analyses`, the derived-steps card, the publish table and
+#: the declared context) leave it out through `visible`.
+HELD_UNTIL_STAGE_B: dict[str, str] = {
+    "fs_layout_conformance": "its page (the Layout profiles control and the result view) is F1 step 2 stage B",
+}
+
+
+def is_held(analysis_id: str) -> bool:
+    return analysis_id in HELD_UNTIL_STAGE_B
+
+
+def visible(entries):
+    """`entries` (catalog entries or their dicts) without the held ones."""
+    return [e for e in entries if not is_held(e["id"] if isinstance(e, dict) else e.id)]
+
+
 def get_analyses(
     resource_type: str,
     intent: str | None = None,
@@ -522,7 +541,7 @@ def get_analyses(
     _egeria_merge_entries). Set False to get local-catalog-only results
     (e.g. for the scheduler, which should never depend on a live Egeria
     call to determine what's due to run)."""
-    local = [e.to_dict() for e in _load().get(resource_type, [])]
+    local = [e.to_dict() for e in visible(_load().get(resource_type, []))]
     live = _egeria_merge_entries(resource_type) if include_egeria_live else []
     analyses = local + live
 
