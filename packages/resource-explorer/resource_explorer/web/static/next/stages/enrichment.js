@@ -24,6 +24,7 @@ import { personRowLineHtml } from '/static/next/row-anatomy.js';
 import { glyphSpan } from '/static/next/glyphs.js';
 import { observationState, sameFact } from '/static/next/observation-state.js';
 import { RETENTION_BASES, resolveRetention } from '/static/next/retention-basis.js';
+import { kindNoun as kindWord } from '/static/next/kind-names.js';
 import { purposesNow, loadPurposes, isListed, notInListCueHtml, purposeSourceHtml } from '/static/next/purposes.js';
 
 /* ── Enrichment: testimony, not paperwork ──────────────────────────────────
@@ -394,8 +395,11 @@ export async function fetchEnrichmentEvidence(slug) {
   }
 }
 
-const KIND_NOUN = { repo: 'repositories', database: 'databases', filesystem: 'filesystems' };
-function kindNoun() { return KIND_NOUN[apiEntityType(state.resourceType)] || 'this kind of resource'; }
+const ENRICHMENT_KINDS = ['repo', 'database', 'filesystem'];
+function kindNoun() {
+  const kind = apiEntityType(state.resourceType);
+  return ENRICHMENT_KINDS.includes(kind) ? kindWord(kind, 2) : 'this kind of resource';
+}
 
 /** The rail's honest "loading" frame, written the moment Context starts
  *  reading a DIFFERENT resource than the one the rail last showed, so the

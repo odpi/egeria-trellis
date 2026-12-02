@@ -267,8 +267,7 @@ export async function openActivityPanel({ focusId = '' } = {}) {
         <div>
           <div class="font-heading text-name text-ink">Activity</div>
           <div class="mt-[2px] text-caveat text-ink-muted">Every scouting, survey,
-            publish and RFA operation this instance has recorded, read from the
-            same log the current UI's Activity tab shows.</div>
+            publish and RFA operation this instance has recorded.</div>
         </div>
         <button type="button" data-act="close" class="text-ink-muted hover:text-ink" aria-label="Close">×</button>
       </div>

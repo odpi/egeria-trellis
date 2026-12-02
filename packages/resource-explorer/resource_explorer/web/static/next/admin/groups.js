@@ -34,6 +34,7 @@
  */
 import { state, esc, refreshGroupsAndSidebar } from '/static/next/app.js';
 import { inPageConfirm, inPageNotice } from '/static/next/confirm-dialog.js';
+import { kindTitle } from '/static/next/kind-names.js';
 import {
   listGroups, groupSuggestions, createGroup, deleteGroup, assignGroup,
   listProjects, listDatabases, listFilesystems,
@@ -86,9 +87,8 @@ function suggestionRowHtml(s, i) {
 function resourceOptionsHtml() {
   const byKind = { repo: [], database: [], filesystem: [] };
   for (const r of _resources) byKind[r.kind]?.push(r);
-  const label = { repo: 'Repos', database: 'Databases', filesystem: 'Filesystems' };
   return ['repo', 'database', 'filesystem'].filter((k) => byKind[k].length).map((k) => `
-    <optgroup label="${esc(label[k])}">
+    <optgroup label="${esc(kindTitle(k))}">
       ${byKind[k].map((r) => `<option value="${esc(k)}:${esc(r.slug)}">${esc(r.display_name || r.slug)}${
         r.group_slug ? ` (in ${esc(_groupDisplayName(r.group_slug))})` : ''}</option>`).join('')}
     </optgroup>`).join('');

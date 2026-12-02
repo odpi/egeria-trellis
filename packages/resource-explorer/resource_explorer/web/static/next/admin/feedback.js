@@ -79,7 +79,7 @@ function tokenGateHtml() {
         class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[3px] text-caveat text-accent-ink">Connect</button>
     </div>
     <p class="mt-s2 max-w-[60ch] text-provenance text-ink-muted">Held in sessionStorage for this
-      tab only, and shared with <code>/admin/feedback</code> and the current UI's Admin → Feedback.</p>`;
+      tab only, and shared with <code>/admin/feedback</code> and Admin → Feedback.</p>`;
 }
 
 function chip(label, key, value) {

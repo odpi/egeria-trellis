@@ -46,7 +46,7 @@ class TestStageIsFrameNotAStage:
 
     def test_stages_array_still_marks_investigation_as_frame(self):
         app = _app_src()
-        assert "{ id: 'investigation', label: 'Investigation', class: 'frame' }" in app
+        assert "{ id: 'investigation', label: 'Investigation', class: 'frame'," in app
 
     def test_load_pane_dispatches_to_the_real_renderer(self):
         app = _app_src()
