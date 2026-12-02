@@ -2346,7 +2346,7 @@ export function renderSidebar() {
     </div>
 
     <div class="mb-[3px] text-caps uppercase tracking-caps text-chrome-muted"
-      title="The current UI counts these over the investigation's working set instead; this page counts every registered repo, so the two do not match">
+      title="This page counts every registered repo, not only the investigation's working set">
       Disposition · ${state.resourceType === 'repo' ? 'all registered repos' : state.resourceType === 'db' ? 'databases' : 'filesystems'}
     </div>
     <div class="mb-s2 flex flex-wrap gap-[5px] text-caps">
@@ -10713,7 +10713,7 @@ async function rerun(entry, i, { background = false, skipPlanCheck = false, forc
     const msg = err.name === 'PollTimeout'
       // Stopped watching is NOT failed. Saying "failed" here would report a
       // fact about this browser as a fact about the run.
-      ? `Still running after five minutes — the page stopped watching. The run itself has not failed; check Activity in the current UI.`
+      ? `Still running after five minutes — the page stopped watching. The run itself has not failed; check Activity.`
       : `The run could not be started: ${err.message}`;
     state.answers.set(entry.question, { __error: msg });
     replaceRow(entry, i, state.answers.get(entry.question));

@@ -833,14 +833,14 @@ export async function renderClassicNotes(el, slug, entityType, status = '') {
   try { notes = await getCurateNotes(entityType, slug); }
   catch (err) {
     if (stale(el, slug)) return;
-    el.innerHTML = `<div class="text-caveat text-state-warn">Curator notes from Classic could not be read: ${esc(err.message)}</div>`;
+    el.innerHTML = `<div class="text-caveat text-state-warn">Earlier curator notes could not be read: ${esc(err.message)}</div>`;
     return;
   }
   if (stale(el, slug)) return;
   if (!notes.length) { el.innerHTML = status ? `<div class="text-provenance text-ink-muted">${esc(status)}</div>` : ''; return; }
   const me = whoAmI();
   const unsigned = notes.filter((n) => !n.authored).length;
-  el.innerHTML = `<div class="mb-s1 text-caps uppercase tracking-caps text-ink-muted">Curator notes from Classic · <span class="tnum">${notes.length}</span> · ${
+  el.innerHTML = `<div class="mb-s1 text-caps uppercase tracking-caps text-ink-muted">Earlier curator notes · <span class="tnum">${notes.length}</span> · ${
     unsigned === notes.length ? 'unsigned' : `<span class="tnum">${unsigned}</span> unsigned`}</div>
     ${newestFirst(notes).map((n) => `<div data-curate-classic-note="${esc(n.id)}" class="border-t border-rule py-s1">
       <div class="text-caveat text-ink">${tnum(esc(n.note))}</div>
