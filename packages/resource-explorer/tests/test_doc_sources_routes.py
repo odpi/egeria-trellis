@@ -8,6 +8,7 @@ with no network and no real Egeria platform.
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -337,7 +338,7 @@ class TestEgeriaPublishStateFix:
                              lambda url: _fake_probe())
         monkeypatch.setattr("resource_explorer.web.routes.doc_sources.read_back_doc_sources",
                              lambda *a, **kw: [])
-        monkeypatch.setattr("resource_explorer.web.routes.doc_sources.threading.Thread", _SyncThread)
+        monkeypatch.setattr("resource_explorer.web.routes.doc_sources.threading", SimpleNamespace(Thread=_SyncThread))
         registry.set_database_egeria_guid("adventureworks", "asset-guid-1")
         added = client.post("/api/doc-sources/database/adventureworks",
                              json={"url": "https://x"}).json()
@@ -461,7 +462,7 @@ class TestImmediateOutboxAttempt:
     def test_add_on_an_already_published_resource_attempts_a_scoped_drain_of_exactly_that_row(
         self, client, monkeypatch, registry,
     ):
-        monkeypatch.setattr("resource_explorer.web.routes.doc_sources.threading.Thread", _SyncThread)
+        monkeypatch.setattr("resource_explorer.web.routes.doc_sources.threading", SimpleNamespace(Thread=_SyncThread))
         monkeypatch.setattr("resource_explorer.web.routes.doc_sources.run_probe",
                              lambda url: _fake_probe())
         monkeypatch.setattr("resource_explorer.web.routes.doc_sources.read_back_doc_sources",
@@ -492,7 +493,7 @@ class TestImmediateOutboxAttempt:
     def test_remove_of_a_catalogued_source_attempts_a_scoped_drain_of_the_unpublish_row(
         self, client, monkeypatch, registry,
     ):
-        monkeypatch.setattr("resource_explorer.web.routes.doc_sources.threading.Thread", _SyncThread)
+        monkeypatch.setattr("resource_explorer.web.routes.doc_sources.threading", SimpleNamespace(Thread=_SyncThread))
         monkeypatch.setattr("resource_explorer.web.routes.doc_sources.run_probe",
                              lambda url: _fake_probe())
         monkeypatch.setattr("resource_explorer.web.routes.doc_sources.read_back_doc_sources",
@@ -528,7 +529,7 @@ class TestImmediateOutboxAttempt:
         # already enqueued before the attempt ran), and the row must be left
         # exactly where the normal 15-minute scheduler drain would find and
         # retry it — not surfaced as an error on this request.
-        monkeypatch.setattr("resource_explorer.web.routes.doc_sources.threading.Thread", _SyncThread)
+        monkeypatch.setattr("resource_explorer.web.routes.doc_sources.threading", SimpleNamespace(Thread=_SyncThread))
         monkeypatch.setattr("resource_explorer.web.routes.doc_sources.run_probe",
                              lambda url: _fake_probe())
         monkeypatch.setattr("resource_explorer.web.routes.doc_sources.read_back_doc_sources",
@@ -664,7 +665,7 @@ class TestAdoptionRaceReadBack:
     def test_a_get_landing_mid_unpublish_does_not_adopt_the_reference_being_deleted(
         self, client, monkeypatch, registry,
     ):
-        monkeypatch.setattr("resource_explorer.web.routes.doc_sources.threading.Thread", _NeverStartsThread)
+        monkeypatch.setattr("resource_explorer.web.routes.doc_sources.threading", SimpleNamespace(Thread=_NeverStartsThread))
         monkeypatch.setattr("resource_explorer.web.routes.doc_sources.run_probe",
                              lambda url: _fake_probe())
         registry.set_database_egeria_guid("adventureworks", "asset-guid-1")
