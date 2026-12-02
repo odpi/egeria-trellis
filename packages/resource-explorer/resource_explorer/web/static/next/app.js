@@ -358,8 +358,8 @@ export const state = {
  *
  *  `built` is about /next, not about the product. */
 const STAGES = [
-  { id: 'investigation', label: 'Investigation', class: 'frame' },
-  { id: 'scouting',      label: 'Scouting',      class: 'run', built: true },
+  { id: 'investigation', label: 'Investigation', class: 'frame', sub: 'Why this work exists, and which resources it covers' },
+  { id: 'scouting',      label: 'Scouting',      class: 'run', built: true, sub: 'A first look at what a resource is, who owns it and how big it is' },
   // Discovery, Assessment and Analysis were marked "not built" here.
   // ITEM-11-DISCOVERY-ASSESSMENT-ANALYSIS-IMPLEMENTED.md verified all three
   // have real catalogued questions (question_catalog.yaml: 10 Discovery, 15
@@ -377,22 +377,22 @@ const STAGES = [
   // Analysis's "Sub-Resources" sub-view is still NOT ported -- named as a
   // deliberate deferral in ITEM-11-DISCOVERY-ASSESSMENT-ANALYSIS-IMPLEMENTED.md,
   // not silently dropped.
-  { id: 'discovery',     label: 'Discovery',     class: 'run', built: true },
-  { id: 'assessment',    label: 'Assessment',    class: 'run', built: true },
-  { id: 'analysis',      label: 'Analysis',      class: 'run', built: true },
+  { id: 'discovery',     label: 'Discovery',     class: 'run', built: true, sub: 'What is already known about it, and whether it is worth a full survey' },
+  { id: 'assessment',    label: 'Assessment',    class: 'run', built: true, sub: 'How mature, well kept and ready to use it is' },
+  { id: 'analysis',      label: 'Analysis',      class: 'run', built: true, sub: 'Dependencies, deployment, upgrades and known security issues' },
   // Enrichment was marked "not built" here. ITEM-1-ENRICHMENT-IMPLEMENTED.md
   // verified the judgement/observation fields, the save-and-revisit round
   // trip, and the evidence-moved perishability flag all work; the catalog
   // has 7 human-supplied questions tagged this phase, so the generic
   // Questions engine (loadPane()) reaches renderEnrichment() without a
   // special case, the same as any other built stage.
-  { id: 'enrichment',    label: 'Enrichment', class: 'run', built: true },
+  { id: 'enrichment',    label: 'Enrichment', class: 'run', built: true, sub: 'What people supply: cost, skills and fit with your estate' },
   // Understanding was marked "not built" here. It renders charts now — see
   // loadChartsPane(); the catalog rows it lacks were never what fed it.
   // RULING-NAV-GROUPING.md §1: Understanding LEAVES the run — it is a
   // surface the user configures (eventually, per-user dashboards), not an
   // operation on a corpus, so it is cross-cutting rather than stage 6 of 6.
-  { id: 'understanding', label: 'Understanding', class: 'cross-cutting', built: true },
+  { id: 'understanding', label: 'Understanding', class: 'cross-cutting', built: true, sub: 'Charts, and how a resource changes between runs' },
   // Curate was marked "not built" here. ITEM-3-CURATE-IMPLEMENTED.md
   // verified the component-tree review, the catalogue-depth offer, and now
   // multi-branch selection and the blueprint list all work end to end — the
@@ -401,7 +401,7 @@ const STAGES = [
   // its own renderCurate, see loadPane()'s explicit `state.stage === 'curate'`
   // branch), but the nav's dashed/clickable choice reads this flag exactly
   // the same as a Questions-engine stage would.
-  { id: 'curate',        label: 'Curate',        class: 'run', built: true },
+  { id: 'curate',        label: 'Curate',        class: 'run', built: true, sub: 'Choose what goes to Egeria, then publish' },
   // Automate is a real, deliberately partial port (PLAN-FINISH-REPOS.md
   // item 4): renderAutomate() (next/stages/automate.js) shows and toggles
   // real subscriptions and the real global Schedules overview. Creating a
@@ -413,7 +413,7 @@ const STAGES = [
   // header comment for the detail). Cross-cutting alongside Understanding
   // (RULING-NAV-GROUPING.md §2): it makes the run repeat rather than being
   // a step within it.
-  { id: 'automate',      label: 'Automate',      class: 'cross-cutting', built: true },
+  { id: 'automate',      label: 'Automate',      class: 'cross-cutting', built: true, sub: 'Subscriptions and schedules' },
 ];
 
 /** The run's own order, 1-6 — derived from `STAGES`, never a second literal
@@ -1019,6 +1019,15 @@ const NAV_MIDDOT = '<span class="px-1 text-chrome-muted" aria-hidden="true">·</
  *  only. Same visibility treatment as the middot above. */
 const NAV_CHEVRON = '<span class="px-1 text-chrome-muted" aria-hidden="true">›</span>';
 
+/** The one-line plain-language subtitle of a nav item (`sub` on its STAGES entry, or the Work lists line).
+ *  It is a title tooltip AND an accessible description: a visually hidden sibling span the button points at with
+ *  aria-describedby, so keyboard and screen-reader users get it without hover. The span sits OUTSIDE the button, so
+ *  the button's accessible name and text stay the stage's own label. No layout change. */
+const NAV_SUB_HIDDEN = 'position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap';
+const WORKLISTS_SUB = 'Saved lists of resources to survey and compare together';
+const navSubAttrs = (id, sub) => (sub ? ` title="${esc(sub)}" aria-describedby="nav-sub-${id}"` : '');
+const navSubHtml = (id, sub) => (sub ? `<span id="nav-sub-${id}" style="${NAV_SUB_HIDDEN}">${esc(sub)}</span>` : '');
+
 /** One nav item's markup. `number` is passed only for `run`-class stages —
  *  it is what puts "1 " ahead of "Scouting", never a second, independently
  *  maintained ordering. */
@@ -1026,8 +1035,8 @@ function navItemHtml(s, { number } = {}) {
   const active = s.id === state.stage;
   const label = `${number ? `${number} ` : ''}${esc(s.label)}`;
   if (s.class === 'frame') {
-    return `<button data-stage="${s.id}" class="cursor-pointer bg-transparent px-3 py-[9px] font-heading
-      text-accent-on-dark ${active ? 'border-b-2 border-accent' : 'border-b-2 border-transparent'}">${label}</button>`;
+    return `<button data-stage="${s.id}"${navSubAttrs(s.id, s.sub)} class="cursor-pointer bg-transparent px-3 py-[9px] font-heading
+      text-accent-on-dark ${active ? 'border-b-2 border-accent' : 'border-b-2 border-transparent'}">${label}</button>${navSubHtml(s.id, s.sub)}`;
   }
   if (!s.built) {
     // Marked, not dimmed: chrome-muted is a 6.7:1 role, not a fade.
@@ -1039,9 +1048,9 @@ function navItemHtml(s, { number } = {}) {
     return `<span${deferredAttrs(false, { title: 'Not implemented — zero rows in the analysis catalog and the activity log' })}
       class="whitespace-nowrap px-3 pb-[1px] pt-[9px] text-chrome-muted">${label}</span>`;
   }
-  return `<button data-stage="${s.id}" class="cursor-pointer bg-transparent px-3 py-[9px]
+  return `<button data-stage="${s.id}"${navSubAttrs(s.id, s.sub)} class="cursor-pointer bg-transparent px-3 py-[9px]
     ${active ? 'border-b-2 border-accent text-chrome-ink' : 'border-b-2 border-transparent text-chrome-muted hover:text-chrome-ink'}"
-    >${label}</button>`;
+    >${label}</button>${navSubHtml(s.id, s.sub)}`;
 }
 
 export function renderIntentNav() {
@@ -1261,12 +1270,12 @@ function renderWorkListNav() {
   // meanings. The index is "show me the sets"; the return is "put me back in
   // the one I was reading". Collapsing them cost a click on the path people
   // actually take, which is matrix -> a question -> back.
-  el.innerHTML = `<button data-act="worklists"
-      title="${open ? 'Go back to the list of work lists' : 'Compare a set of resources as rows x questions'}"
+  el.innerHTML = `<button data-act="worklists"${open ? '' : ' aria-describedby="nav-sub-worklists"'}
+      title="${open ? 'Go back to the list of work lists' : WORKLISTS_SUB}"
       class="cursor-pointer whitespace-nowrap bg-transparent px-3 py-[9px] ${
         active ? 'border-b-2 border-accent text-accent-on-dark'
                : 'border-b-2 border-transparent text-chrome-muted hover:text-chrome-ink'}"
-      >▦ ${open ? esc(open.display_name) : `Work lists${n ? ` <span class="tnum">${n}</span>` : ''}`}</button>
+      >▦ ${open ? esc(open.display_name) : `Work lists${n ? ` <span class="tnum">${n}</span>` : ''}`}</button>${open ? '' : navSubHtml('worklists', WORKLISTS_SUB)}
     ${last ? `<button data-act="back-to-matrix"
       title="Back to the matrix you were reading"
       class="cursor-pointer whitespace-nowrap bg-transparent px-2 py-[9px] text-chrome-muted hover:text-chrome-ink"
