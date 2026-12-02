@@ -335,6 +335,12 @@ export const publishFileProfiles = (slug) =>
  *  fs_activity, fs_permissions, fs_layout_signals). Queued: answers `{ status: 'started', activity_id, run_id }`; poll the activity. */
 export const runFilesystemAnalysis = (slug, analysisId) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/analyses/${encodeURIComponent(analysisId)}/run`);
+/** F1 step 2 stage B: the layout profiles a file system can use and the ones its owner chose:
+ *  `{ slug, chosen: [id], available: [{ id, version, status, applies_to, declares_conformance, words }], changed_at }`. */
+export const getFilesystemLayoutProfiles = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-profiles`);
+/** Replace the chosen set (an empty list clears it): `{ slug, chosen, added, removed }`. */
+export const putFilesystemLayoutProfiles = (slug, profileIds) =>
+  put(`/api/filesystems/${encodeURIComponent(slug)}/layout-profiles`, { profile_ids: profileIds });
 /** Files build step 7: read the narrative files the newest walk found, in full, into RE's search index (F11's long form). */
 export const runNarrativeDocs = (slug) => post(`/api/filesystems/${encodeURIComponent(slug)}/narrative-docs`);
 /** The Resource Locator's passage search: file systems whose pressed narrative files say something about `q`. */

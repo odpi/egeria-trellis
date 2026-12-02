@@ -506,14 +506,12 @@ def _egeria_merge_entries(resource_type: str) -> list[dict]:
     return entries
 
 
-#: Catalog entries that are built and run by their API but not yet offered on any page or listing (F1 step 2: stage A
-#: is the engine, the page that shows it is stage B). THE ONE MARKER: stage B removes the entry from this dict and
-#: nothing else. The entry stays in `_load()`, so `survey_step_host.attach` still attaches the step and the run route
-#: still runs it; the listings that pages are built from (`get_analyses`, the derived-steps card, the publish table and
-#: the declared context) leave it out through `visible`.
-HELD_UNTIL_STAGE_B: dict[str, str] = {
-    "fs_layout_conformance": "its page (the Layout profiles control and the result view) is F1 step 2 stage B",
-}
+#: Catalog entries that are built and run by their API but not yet offered on any page or listing. THE ONE MARKER for a
+#: hold: an entry in this dict stays in `_load()` (so `survey_step_host.attach` still attaches the step and the run route
+#: still runs it) but the listings that pages are built from (`get_analyses`, the derived-steps card) leave it out
+#: through `visible`. Empty since F1 step 2 stage B shows the layout-conformance step. A step whose result names files is
+#: NOT held here: it is listed on its page and kept out of every publishing surface by `publishable` below.
+HELD_UNTIL_STAGE_B: dict[str, str] = {}
 
 
 def is_held(analysis_id: str) -> bool:
@@ -523,6 +521,20 @@ def is_held(analysis_id: str) -> bool:
 def visible(entries):
     """`entries` (catalog entries or their dicts) without the held ones."""
     return [e for e in entries if not is_held(e["id"] if isinstance(e, dict) else e.id)]
+
+
+def publishable(entries):
+    """`entries` (catalog entries or their dicts) that a PUBLISHING surface may offer: the visible ones, without a step in
+    `walk_derived.NEVER_PUBLISHED` (a result that names files stays in Resource Explorer: it is listed on its page but is
+    never a row of the publish table or a declared context). One place, used by both callers."""
+    from resource_explorer.surveyors.filesystem.walk_derived import NEVER_PUBLISHED
+
+    def never(e) -> bool:
+        eid = e["id"] if isinstance(e, dict) else e.id
+        provided = (e.get("provided_by") if isinstance(e, dict) else e.provided_by) or {}
+        return eid in NEVER_PUBLISHED or (provided.get("step") or eid) in NEVER_PUBLISHED
+
+    return [e for e in visible(entries) if not never(e)]
 
 
 def get_analyses(

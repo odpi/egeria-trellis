@@ -223,20 +223,37 @@ def test_the_step_read_allow_list_is_exactly_what_it_was():
                                 "schema_inventory")
 
 
-# ── the hold: built and runnable, on no page ──────────────────────────────────────────────────────────────────
+# ── stage B: listed on its page, kept out of every publishing surface ─────────────────────────────────────────
 
-def test_the_one_named_marker_holds_the_step_off_every_listing_but_not_off_the_machinery():
+def test_the_step_is_listed_on_its_page_and_left_out_of_the_publishing_surfaces():
+    """Stage B un-holds the listings; `publishable` (keyed on NEVER_PUBLISHED) keeps the publish table and the declared
+    context from offering a result that names files. A step not in NEVER_PUBLISHED is unaffected by either."""
     from resource_explorer import declared_context, publish_table
     from resource_explorer.surveyors import analysis_catalog_reader as acr
     from resource_explorer.surveyors.filesystem import walk_derived
 
-    assert STEP in acr.HELD_UNTIL_STAGE_B and acr.is_held(STEP) and not acr.is_held("fs_activity")
+    assert not acr.is_held(STEP) and STEP not in acr.HELD_UNTIL_STAGE_B
     assert any(e.id == STEP for e in acr._load()["filesystem"]), "the entry stays: attach and the run route need it"
-    assert STEP not in {a["id"] for a in acr.get_analyses("filesystem", include_egeria_live=False)}
-    assert STEP not in {e.id for e in walk_derived._catalogued_steps()}
-    assert STEP in {e.id for e in walk_derived._catalogued_steps(include_held=True)}
+    assert STEP in {a["id"] for a in acr.get_analyses("filesystem", include_egeria_live=False)}
+    assert STEP in {e.id for e in walk_derived._catalogued_steps()}
+    assert STEP in walk_derived.NEVER_PUBLISHED
     assert STEP not in {e.id for e in publish_table._entries("filesystem")}
     assert STEP not in declared_context.library_steps("filesystem")
+    # a step that is not in NEVER_PUBLISHED stays on every surface
+    assert "fs_activity" not in walk_derived.NEVER_PUBLISHED
+    assert "fs_activity" in {e.id for e in publish_table._entries("filesystem")}
+    assert "fs_activity" in declared_context.library_steps("filesystem")
+
+
+def test_publishable_filters_entries_and_their_dicts_by_the_never_published_table():
+    from resource_explorer.surveyors import analysis_catalog_reader as acr
+
+    entries = acr._load()["filesystem"]
+    assert STEP in {e.id for e in entries}
+    assert STEP not in {e.id for e in acr.publishable(entries)}
+    dicts = [{"id": STEP, "provided_by": {"step": STEP}}, {"id": "fs_activity", "provided_by": {"step": "fs_activity"}},
+             {"id": "renamed", "provided_by": {"step": STEP}}]
+    assert [d["id"] for d in acr.publishable(dicts)] == ["fs_activity"]
 
 
 def test_the_run_route_still_resolves_the_held_step():
@@ -247,10 +264,10 @@ def test_the_run_route_still_resolves_the_held_step():
     assert filesystem_library_step_key(STEP) == STEP
 
 
-def test_the_derived_view_of_a_file_system_does_not_list_the_held_step(registry):
+def test_the_derived_view_of_a_file_system_lists_the_step(registry):
     from resource_explorer.surveyors.filesystem import walk_derived
 
-    assert STEP not in {s["step"] for s in walk_derived.derived_view(registry, SLUG)["steps"]}
+    assert STEP in {s["step"] for s in walk_derived.derived_view(registry, SLUG)["steps"]}
 
 
 # ── end to end through RE's own host: stored, stamped, never published ────────────────────────────────────────

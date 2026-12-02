@@ -256,11 +256,9 @@ def confidence_words(conf) -> dict:
 # ── the rows ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def _entries(entity_type: str) -> list:
-    from resource_explorer.surveyors.analysis_catalog_reader import _load
+    from resource_explorer.surveyors.analysis_catalog_reader import _load, publishable
 
-    from resource_explorer.surveyors.analysis_catalog_reader import visible
-
-    return [e for e in visible(_load().get(entity_type, [])) if e.declaration is not None]
+    return [e for e in publishable(_load().get(entity_type, [])) if e.declaration is not None]
 
 
 def _fact(layer, slug: str, analysis_id: str) -> dict:
