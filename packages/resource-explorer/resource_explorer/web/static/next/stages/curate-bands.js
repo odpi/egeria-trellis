@@ -303,11 +303,17 @@ export async function renderFilesystemReview(el, slug) {
   if (!el) return;
   const signedIn = !!whoAmI();
   let review = null;
+  // Announced after every read and every verdict, so the Structure tab's label follows the review it shows.
+  const announce = (failed = false) => el.ownerDocument.dispatchEvent(new CustomEvent('re:fs-review', { detail: { slug, review: failed ? null : review, failed } }));
   try { review = await getFilesystemReview(slug); } catch (err) {
-    if (!stale(el, slug)) el.innerHTML = `<div data-curate-work="filesystem" class="text-caveat text-state-warn">The proposals could not be read: ${esc(err.message || 'unreadable')}</div>`;
+    if (!stale(el, slug)) {
+      el.innerHTML = `<div data-curate-work="filesystem" class="text-caveat text-state-warn">The proposals could not be read: ${esc(err.message || 'unreadable')}</div>`;
+      announce(true);
+    }
     return;
   }
   if (stale(el, slug)) return;
+  announce();
   const shownBy = Object.fromEntries(REVIEW_LISTS.map((l) => [l.key, { n: REVIEW_PAGE, g: REVIEW_PAGE }]));
   // A verdict patches its row(s), the counts line and (for a data class) the send area; the band is not redrawn
   const wireVerdict = (b) => b.addEventListener('click', async () => {
@@ -319,6 +325,7 @@ export async function renderFilesystemReview(el, slug) {
       const delta = await putFilesystemReviewVerdict(slug, list.kind, b.dataset.reviewKey, b.dataset.reviewVerdict);
       if (!el.isConnected) return;
       review = patchReview(review, list.key, delta);
+      announce();
       const listEl = el.querySelector(`[data-review-list="${list.key}"]`);
       [...listEl.querySelectorAll('[data-review-item]')].filter((r) => r.dataset.reviewItem === delta.item.key).forEach((r) => {
         const tpl = document.createElement('template');

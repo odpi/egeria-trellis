@@ -357,7 +357,7 @@ test('a reload while a commit is running: the line comes from the cheap latest-c
 const FIXTURE = JSON.parse(readFileSync(new URL('./curate-nonrepo.fixture.json', import.meta.url), 'utf8'));
 for (const kind of ['filesystem']) {
   test(`${kind}: Curate draws what main drew plus the declared measures' publish table (gate off for the kind)`, async () => {
-    const out = await snapshotNonRepoCurate(kind);
+    const out = await snapshotNonRepoCurate(kind, { gateOff: true });   // a file system is on the gate (Brief S3): the old pane is the gate-off one
     assert.equal(out.rail, FIXTURE[kind].rail, 'the rail');
     assert.equal(out.content, FIXTURE[kind].content, 'the pane');
     assert.ok(!/data-curate-tab-panel|data-subtab-rail|curate_describe/.test(out.content + out.rail));
