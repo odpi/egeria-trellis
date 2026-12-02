@@ -9,12 +9,20 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from fs_layout_conformance import step as S
+# The step is a workspace package that RE does not depend on (a host loads steps), and the test job installs no step, so
+# its source root is put on sys.path here: importable, not installed, and not discoverable as an entry point.
+_STEP_SRC = (Path(__file__).resolve().parents[2] / "trellis-analytics" / "examples" / "steps" / "fs_layout_conformance" / "src")
+if str(_STEP_SRC) not in sys.path:
+    sys.path.insert(0, str(_STEP_SRC))
+
+from fs_layout_conformance import step as S  # noqa: E402
 from resource_explorer import layout_conformance_host as host
 
 SLUG = "lab"
