@@ -11,6 +11,7 @@ moto = pytest.importorskip("moto")
 
 from resource_explorer import reach_mechanisms as rm  # noqa: E402
 from resource_explorer.reach_mechanisms import s3 as s3m  # noqa: E402
+from tests.library_step_install import install_steps  # noqa: E402,F401 - the fixture: the step is put on sys.path for this test, not left to whichever test imported it first
 
 BUCKET = "datalake"
 KEY_ID = "AKIATESTKEY0000W7QX"
@@ -291,7 +292,8 @@ def test_the_walk_obeys_the_depth_and_entry_caps(aws):
     assert few["total_files"] <= 2
 
 
-def test_fs_permissions_says_objects_carry_no_posix_permissions():
+def test_fs_permissions_says_objects_carry_no_posix_permissions(install_steps):
+    install_steps("fs_permissions")
     from fs_permissions import step
 
     class _Ods:

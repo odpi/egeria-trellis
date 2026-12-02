@@ -6,6 +6,7 @@ import pytest
 from resource_explorer.facts import Fact, FactLayer
 from resource_explorer.surveyors.database import db_derived
 from resource_explorer.surveyors.result_status import NEVER_RUN, NO_READER
+from tests.library_step_install import install_steps  # noqa: F401 - the fixture: the step is put on sys.path for this test, not left to whichever test imported it first
 
 
 # --- W54: an unrun row's answer line is one sentence, whatever its facts' states -----------------------------------
@@ -223,7 +224,8 @@ def test_w45_short_and_full_host_names_are_one_machine(monkeypatch):
 
 # --- W46: an S3 walk's access line says object storage keeps no access time, not that the walk predates them -----
 
-def test_w46_fs_activity_on_an_object_store():
+def test_w46_fs_activity_on_an_object_store(install_steps):
+    install_steps("fs_activity")
     from fs_activity import step
 
     from resource_explorer import reach_mechanisms as rm
