@@ -37,6 +37,7 @@ trellis-step-database-staleness = { workspace = true }
 trellis-step-fs-activity = { workspace = true }
 trellis-step-fs-change-rates = { workspace = true }
 trellis-step-fs-duplicates = { workspace = true }
+trellis-step-fs-layout-conformance = { workspace = true }
 trellis-step-fs-layout-signals = { workspace = true }
 trellis-step-fs-permissions = { workspace = true }
 trellis-step-hub-tables = { workspace = true }
@@ -69,6 +70,7 @@ dev = [
     "trellis-step-fs-activity",
     "trellis-step-fs-change-rates",
     "trellis-step-fs-duplicates",
+    "trellis-step-fs-layout-conformance",
     "trellis-step-fs-layout-signals",
     "trellis-step-fs-permissions",
     "trellis-step-hub-tables",

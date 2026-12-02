@@ -3793,6 +3793,76 @@ filesystem_analyses:
       answers:
       - Q-0106
       scope: resource
+  - id: fs_layout_conformance
+    name: File System Layout Conformance
+    description: 'Whether the file system''s names follow the layout profiles its owner chose, from the
+      names and sizes on Resource Explorer''s newest walk: per profile, how many checked items conform,
+      which rules found something, and a few example paths. A profile that declares no conformance rules
+      is recognised only, never scored. Opens no file and publishes no name. With no profile chosen, or
+      no walk, it is shown as "not measured", never as conforming.'
+    resource_types:
+    - filesystem
+    intent: discovery
+    perspectives:
+    - Data Expert
+    - Steward
+    - Architecture
+    annotation_types:
+    - ResourceProfileAnnotation
+    source: local
+    run_time: fast
+    availability: queued
+    action: survey
+    target_shape: whole_resource_only
+    recommended: false
+    egeria_registration:
+      candidate: true
+      native_process_ref: null
+    provided_by:
+      package: trellis-step-fs-layout-conformance
+      entry_point: fs_layout_conformance
+      step: fs_layout_conformance
+      version: 0.1.0
+      kind: step
+      source: ods
+      credential_tier: none
+      questions: []
+      purposes:
+      - Select
+      - Explore
+    declaration:
+      result_kind: measure
+      measures:
+      - name: fs_layout_conformance
+        unit: chosen profiles checked
+        as_of: asOf
+        value_field: Profiles Checked
+        annotation:
+          type: ResourceProfileAnnotation
+      absence:
+        not_measured: 'Not measured: no layout profile is chosen for this file system, or no walk has kept
+          per-file rows, so nothing could be checked.'
+        not_permitted: 'Not permitted: the walk could not list these folders, so their names are not held.'
+        not_applicable: 'Not applicable: layout conformance is measured for file systems only.'
+        nothing_found: 'Measured: the newest walk holds no files, so there is nothing to check.'
+      extents:
+      - name: layout_conformance
+        fields:
+        - scope
+        - Profiles Chosen
+        - Profiles Checked
+        - Findings
+        - Profiles
+        - asOf
+        rows: 1
+        order: the chosen profiles, in id order
+        truncation: '{shown} of {total} results shown'
+        token_cost: 400
+        citation: '{analysis} · {scope} · as of {as_of}'
+      confidence:
+        form: measured
+      answers: []
+      scope: resource
   - id: fs_layout_signals
     name: File System Layout Signals
     description: 'Whether the file system holds a recognisable structure (a project, a dataset layout, an

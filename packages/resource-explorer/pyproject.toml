@@ -50,6 +50,9 @@ dependencies = [
     # One device choice (GPU / Apple GPU / CPU) and the start-up hardware report -- packages/trellis-accel,
     # docs/hardware-acceleration-proposal.md. No dependencies of its own; never pulls a PyTorch build.
     "trellis-accel",
+    # The layout profiles and the recognizer that checks a file system's names against the profile its owner chose
+    # (the profile list and the choice's validation) -- packages/trellis-layout. A root sources entry makes it available.
+    "trellis-layout",
     # The Analytic Library: Curate's By-analysis tab calls
     # trellis_analytics.routines.curation_coverage (brief 2b). Since LS2 it is its own
     # distribution (odpi/egeria-trellis-analytics); the readers it asks for are RE's, in

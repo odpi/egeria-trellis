@@ -30,10 +30,18 @@ log = logging.getLogger(__name__)
 PRICE_FOLDERS = 3
 
 
-def _catalogued_steps() -> list:
-    from resource_explorer.surveyors.analysis_catalog_reader import _load
+#: Steps whose stored result names files, so it stays in Resource Explorer: never put into the survey report, held or
+#: not (the others are counts only). {step: why}. Held back by this and not by `HELD_UNTIL_STAGE_B`, which stage B removes.
+NEVER_PUBLISHED: dict[str, str] = {
+    "fs_layout_conformance": "its example paths stay in Resource Explorer: they are not published",
+}
 
-    return [e for e in _load().get("filesystem", []) if e.provided_by]
+
+def _catalogued_steps(include_held: bool = False) -> list:
+    from resource_explorer.surveyors.analysis_catalog_reader import _load, visible
+
+    entries = _load().get("filesystem", [])
+    return [e for e in (entries if include_held else visible(entries)) if e.provided_by]
 
 
 def derived_view(registry, slug: str) -> dict:
@@ -217,7 +225,7 @@ def report_annotations(registry, slug: str, walk_run: str) -> dict:
                                                            ResourceProfileAnnotation)
 
     try:
-        entries = _catalogued_steps()
+        entries = _catalogued_steps(include_held=True)
     except Exception as exc:  # noqa: BLE001 -- unknown, never "none stored"
         log.warning("%s: the derived steps could not be listed", slug, exc_info=True)
         return {"state": "not_read", "reason": str(exc)[:300], "annotations": [], "sent": [], "not_sent": []}
@@ -242,7 +250,9 @@ def report_annotations(registry, slug: str, walk_run: str) -> dict:
                 row = {"analysis_id": entry.id, "step": step, "measure": m.name, "type": ann_type,
                        "scope": r.get("scope") or "", "as_of": str(props.get("asOf") or "")}
                 why = ""
-                if ann_type not in REPORT_ANNOTATION_TYPES:
+                if step in NEVER_PUBLISHED:
+                    why = NEVER_PUBLISHED[step]
+                elif ann_type not in REPORT_ANNOTATION_TYPES:
                     why = f"{ann_type} is not a type the file-system survey report carries"
                 elif state not in REPORT_STATES:
                     why = f"not measured ({state.replace('_', ' ') or 'no state recorded'}): nothing to publish"

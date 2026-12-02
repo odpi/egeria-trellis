@@ -35,6 +35,7 @@ members = [
     "trellis-step-fs-activity",
     "trellis-step-fs-change-rates",
     "trellis-step-fs-duplicates",
+    "trellis-step-fs-layout-conformance",
     "trellis-step-fs-layout-signals",
     "trellis-step-fs-permissions",
     "trellis-step-hub-tables",
@@ -8544,6 +8545,7 @@ dependencies = [
     { name = "trellis-auth" },
     { name = "trellis-context" },
     { name = "trellis-feedback" },
+    { name = "trellis-layout" },
     { name = "trellis-microflow" },
     { name = "trellis-querycache" },
     { name = "trellis-ui" },
@@ -8645,6 +8647,7 @@ requires-dist = [
     { name = "trellis-auth", editable = "packages/trellis-auth" },
     { name = "trellis-context", editable = "packages/trellis-context" },
     { name = "trellis-feedback", editable = "packages/trellis-feedback" },
+    { name = "trellis-layout", editable = "packages/trellis-layout" },
     { name = "trellis-microflow", editable = "packages/trellis-microflow" },
     { name = "trellis-querycache", editable = "packages/trellis-querycache" },
     { name = "trellis-ui", editable = "packages/trellis-ui" },
@@ -10460,6 +10463,20 @@ dependencies = [
 requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.6" }]
 
 [[package]]
+name = "trellis-step-fs-layout-conformance"
+source = { editable = "packages/trellis-analytics/examples/steps/fs_layout_conformance" }
+dependencies = [
+    { name = "egeria-trellis-analytics" },
+    { name = "trellis-layout" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "egeria-trellis-analytics", specifier = ">=0.4,<0.6" },
+    { name = "trellis-layout" },
+]
+
+[[package]]
 name = "trellis-step-fs-layout-signals"
 source = { editable = "packages/trellis-analytics/examples/steps/fs_layout_signals" }
 dependencies = [
@@ -10604,6 +10621,7 @@ dev = [
     { name = "trellis-step-fs-activity" },
     { name = "trellis-step-fs-change-rates" },
     { name = "trellis-step-fs-duplicates" },
+    { name = "trellis-step-fs-layout-conformance" },
     { name = "trellis-step-fs-layout-signals" },
     { name = "trellis-step-fs-permissions" },
     { name = "trellis-step-hub-tables" },
@@ -10635,6 +10653,7 @@ dev = [
     { name = "trellis-step-fs-activity", editable = "packages/trellis-analytics/examples/steps/fs_activity" },
     { name = "trellis-step-fs-change-rates", editable = "packages/trellis-analytics/examples/steps/fs_change_rates" },
     { name = "trellis-step-fs-duplicates", editable = "packages/trellis-analytics/examples/steps/fs_duplicates" },
+    { name = "trellis-step-fs-layout-conformance", editable = "packages/trellis-analytics/examples/steps/fs_layout_conformance" },
     { name = "trellis-step-fs-layout-signals", editable = "packages/trellis-analytics/examples/steps/fs_layout_signals" },
     { name = "trellis-step-fs-permissions", editable = "packages/trellis-analytics/examples/steps/fs_permissions" },
     { name = "trellis-step-hub-tables", editable = "packages/trellis-analytics/examples/steps/hub_tables" },

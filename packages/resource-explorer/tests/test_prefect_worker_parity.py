@@ -311,7 +311,7 @@ def test_the_role_refuses_without_a_commit(tmp_path):
 def test_the_role_refuses_when_a_step_is_missing(tmp_path):
     r, calls = _run_role(tmp_path, sha=OWN, steps_line=(
         "library steps · Egeria host: change_rates (1 missing: hub_tables) · Files host: none installed "
-        "(5 missing: fs_activity, fs_change_rates, fs_duplicates, fs_layout_signals, fs_permissions)"))
+        "(6 missing: fs_activity, fs_change_rates, fs_duplicates, fs_layout_conformance, fs_layout_signals, fs_permissions)"))
     assert r.returncode == 1 and "library steps are missing" in r.stderr and calls == ""
 
 
