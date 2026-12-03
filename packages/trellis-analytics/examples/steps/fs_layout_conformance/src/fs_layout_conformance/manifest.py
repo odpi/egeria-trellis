@@ -10,8 +10,8 @@ MANIFEST = StepManifest(
     display_name="File System Layout Conformance",
     function="fs_layout_conformance.step.run",
     description=("Whether the file system's names follow the layout profiles its owner chose, from the names and sizes "
-                 "on Resource Explorer's newest walk: per profile, how many checked items conform, which rules found "
-                 "something, and a few example paths. A profile that declares no conformance rules is recognised "
+                 "on Resource Explorer's newest walk: per profile, how many checked items conform, which checks found "
+                 "something, and a few example paths. A profile that declares no conformance checks is recognised "
                  "only, never scored. Opens no file and publishes no name. With no profile chosen, or no walk, it is "
                  "shown as \"not measured\", never as conforming."),
     returns="a ResourceProfileAnnotation of the conformance per chosen profile, with its envelope",

@@ -25,6 +25,15 @@ from resource_explorer.survey_time import now_utc_iso
 log = logging.getLogger(__name__)
 
 
+def _loggable_data_extensions() -> frozenset[str]:
+    """The profiling panel's own extension set (data_profiler's data extensions plus .json): logged here so the
+    walk's log line counts the same files the panel is about to profile. Lazy import avoids a module cycle
+    (file_profiles imports data_profiler itself for the same reason)."""
+    from resource_explorer.surveyors.filesystem.file_profiles import data_extensions
+
+    return frozenset(data_extensions())
+
+
 def build_rfa_annotations(survey_data: dict) -> list[dict]:
     """Build activity-log RequestForAction annotation dicts from a survey_data
     dict's inaccessible/unclassified/profiling-failure fields.
@@ -155,6 +164,8 @@ class LocalFileSystemSurveyor:
         inventory: list[dict] = []
         total_files = 0
         total_data_files = 0
+        total_loggable_data_files = 0   # logged only; see the walk loop below
+        loggable_data_extensions = _loggable_data_extensions()   # computed once; the walk loop only checks membership
         total_size_bytes = 0
         formats_summary: dict[str, dict[str, Any]] = {}
         hidden_count = symlink_count = executable_count = writable_count = readable_count = 0
@@ -246,6 +257,11 @@ class LocalFileSystemSurveyor:
                 formats_summary[fmt]["count"] += 1
                 formats_summary[fmt]["total_size_bytes"] += size_bytes
 
+            # Logged only (never stored): the profiling panel's own extension set, which also counts .json. Kept
+            # separate from total_data_files so that field's name, value and meaning never change here.
+            if ext in loggable_data_extensions:
+                total_loggable_data_files += 1
+
             inventory.append(file_info)
 
         paths = [f["file_path"] for f in inventory]
@@ -333,7 +349,7 @@ class LocalFileSystemSurveyor:
             survey_data["walk_hash_budget"] = hash_budget.as_dict()
         log.info(
             f"Filesystem structure scan complete for {self.filesystem.slug}: {total_files} files "
-            f"({total_data_files} data files, {len(inaccessible_files)} inaccessible), "
+            f"({total_loggable_data_files} data files (tabular and JSON), {len(inaccessible_files)} inaccessible), "
             f"total size: {survey_data['total_size']}"
         )
         return survey_data

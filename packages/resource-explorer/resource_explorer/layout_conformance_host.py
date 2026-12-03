@@ -21,7 +21,7 @@ from resource_explorer.surveyors.filesystem.walk_extensions import looks_secret
 #: The one step this applies to.
 STEP = "fs_layout_conformance"
 WITHHELD = "(a file with a secret-looking name)"
-UNAFFECTED = "name and depth rules are unaffected by reach"
+UNAFFECTED = "name and depth checks are unaffected by reach"
 
 
 def reach_stamp(fs) -> dict[str, str]:

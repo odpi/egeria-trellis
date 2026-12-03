@@ -7,7 +7,7 @@
  *
  * Pure rendering plus one small wiring helper. The card (fs-survey.js) owns the section frame, the presses and the reads;
  * this module owns the words. Never a silent zero or a silent pass: every absence is said in the step's own words, a
- * profile that declares no conformance rules is "recognised only" (never conformant, never a score), and a result the
+ * profile that declares no conformance checks is "recognised only" (never conformant, never a score), and a result the
  * card cannot read says so instead of drawing nothing. */
 
 import { esc } from '/static/next/app.js';
