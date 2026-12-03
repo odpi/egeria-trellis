@@ -29,7 +29,9 @@
 import { esc, state } from '/static/next/app.js';
 import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystemReach, runWalkExtensions,
   runFileProfiles, readFileProfilesFromEgeria, publishFileProfiles, publishChosenMeasures, runFilesystemAnalysis, runNarrativeDocs, runClassMatch,
-  pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, putFilesystemLayoutProfiles } from '/static/re-api.js';
+  pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, putFilesystemLayoutProfiles,
+  queueFilesystemPress } from '/static/re-api.js';
+import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, findRunningPress } from '/static/next/fs-press-queue.js';
 import { LAYOUT_STEP, LAYOUT_WORDS, layoutStepOf, layoutAnswer, layoutRows, layoutBodyHtml, wireLayoutPicks } from '/static/next/fs-layout-profiles.js';
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
 import { fmtBytesDecimal as fmtBytes } from '/static/next/stages/native-report.js';
@@ -646,7 +648,7 @@ export const PRESS_FILLS = { survey: 'files', measure: 'measures', profile: 'pro
 
 /** The whole card. `busy` is 'survey' | 'check' | 'publish' | 'measure' | 'publish-measures' | 'profile' | 'read-egeria' |
  *  'publish-profiles' | 'derive' | 'read-narratives' | 'match-classes' | ''. */
-export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '', layout = null } = {}) {
+export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '', layout = null, queuedLine = '' } = {}) {
   const W = FOLDER_SURVEY_WORDS;
   const reach = (view && view.reach) || {};
   const canSurvey = !!reach.surveyor;     // a state that names who leads (Egeria expected or verified; RE-led)
@@ -698,6 +700,7 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
       ${view && view.narrative_docs && view.narrative_docs.price && view.narrative_docs.price.files ? btn('read-narratives', busy === 'read-narratives' ? W.narrativeReading : W.narrativePress, !busy, W.narrativePressHelp) : ''}
       ${view && view.class_match && view.class_match.price && view.class_match.price.columns ? btn('match-classes', busy === 'match-classes' ? W.classMatching : W.classPress, !busy, W.classPressHelp) : ''}
     </div>
+    ${pressLineHtml(queuedLine, esc)}
     ${surveyWhy ? `<div data-fs-survey-why class="mt-[2px] text-provenance text-ink-muted">${esc(surveyWhy)}</div>` : ''}${lab ? `<div data-fs-lab class="mt-[2px] text-provenance text-accent-ink">${esc(LAB_PRESS_HELP)} · publishing is off</div>` : ''}
     ${priceLineHtml(view && view.price)}
     ${besideEgeria && view && view.measure_price ? `<div data-fs-measure-price class="mt-[2px] text-caveat text-ink-muted">${esc(view.measure_price.words || W.notPriced)}</div>` : ''}
@@ -745,6 +748,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
   let publishNote = '';                            // C3: "already published · nothing new to send", until the next press
   let layoutDraft = null;                          // F1 stage B: the profiles ticked now (a Set); null = the saved choice
   let layoutError = '';                            // the last Save or Check layout press's own sentence
+  let queuedLine = '';                             // TR-71: the one line of a queued press (its own words), until the next press
   const me = whoAmI();
   // Which sections start open: the press that just filled one, else the person's choice for this resource, else rows.
   const openMap = () => {
@@ -759,7 +763,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
   });
   const paint = (busy = '') => {
     const open = openMap();
-    host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote,
+    host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote, queuedLine,
       layout: { draft: layoutDraft, error: layoutError, busy: busy && busy.startsWith('layout-') ? busy : '' } });
     host.querySelectorAll('[data-fs-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsAct)));
     if (view && view.layout_profiles) {
@@ -790,9 +794,24 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
       }
     }
   };
+  // TR-71: the slow presses are queued; the card follows the run's own activity row and shows its words on one line. A press that
+  // could not be queued here answers as it always did (no activity id) and the card behaves as before.
+  const follow = async (activityId, act) => {
+    const { entry, unclaimed } = await followPress(activityId, { onTick: (e) => { queuedLine = pressLineOf(e); paint(act); } });
+    if (unclaimed) { queuedLine = `${pressLineOf(entry)} · ${QUEUE_WORDS.unclaimed}`; error = QUEUE_WORDS.unclaimed; return; }
+    queuedLine = pressLineOf(entry);
+    const f = activityFailure(entry);
+    if (f) error = failureText(f);
+  };
+  const queueIt = async (act, body = {}) => {
+    const out = await queueFilesystemPress(slug, act, body);
+    if (out && out.status === 'started' && out.activity_id) await follow(out.activity_id, act);
+    return out;
+  };
   const press = async (act) => {
     error = '';
     layoutError = '';
+    queuedLine = '';
     filled = '';
     keptNote = '';
     publishNote = '';
@@ -803,21 +822,21 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
         keptNote = out && out.kept ? FOLDER_SURVEY_WORDS.keptLine(out.checked_date) : '';
       }
       else if (act === 'attach') await attachFilesystemRoot(slug);
-      else if (act === 'survey') await runFolderSurvey(slug, { publish: false });
+      else if (act === 'survey') await queueIt(act, { publish: false });
       else if (act === 'publish' || act === 'publish-measures') {
         // ONE function sends the chosen measures: the same call Curate's "Publish chosen measures" makes.
         const out = await publishChosenMeasures(slug, view && view.reach && view.reach.surveyor);
         publishNote = out && out.nothing_new ? (out.words || '') : '';
       }
-      else if (act === 'measure') await runWalkExtensions(slug, { publish: false });
-      else if (act === 'profile') await runFileProfiles(slug);
+      else if (act === 'measure') await queueIt(act, { publish: false });
+      else if (act === 'profile') await queueIt(act);
       else if (act === 'read-egeria') {
         const out = await readFileProfilesFromEgeria(slug);
         readNote = out ? { waiting: out.waiting, failed: out.failed } : null;      // the response is no longer dropped
       }
       else if (act === 'publish-profiles') await publishFileProfiles(slug);
-      else if (act === 'read-narratives') await runNarrativeDocs(slug);
-      else if (act === 'match-classes') await runClassMatch(slug);
+      else if (act === 'read-narratives') await queueIt(act);
+      else if (act === 'match-classes') await queueIt(act);
       else if (act === 'layout-save') {
         // The draft replaces the saved set; the server refuses an unknown id (with the list) and a missing permission.
         try {
@@ -856,6 +875,22 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
   host.innerHTML = folderSurveyReadingHtml();
   await read();
   paint('');
+  // TR-71: the person left a queued press running and came back: find it from its own activity row and follow it again.
+  (async () => {
+    try {
+      const running = await findRunningPress(slug);
+      if (!running) return;
+      const act = pressIdOf(running);
+      queuedLine = pressLineOf(running);
+      paint(act);
+      await follow(running.id, act);
+      await read();
+      filled = PRESS_FILLS[act] || '';
+      paint('');
+      filled = '';
+      onChange(act, { failed: !!error });
+    } catch { /* nothing running, or the read failed: the card is as drawn */ }
+  })();
   return () => paint('');
 }
 

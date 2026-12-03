@@ -219,6 +219,13 @@ def _handle_filesystem_analysis_run(target: dict, result_ref: str) -> RunOutcome
     return RunOutcome(state="succeeded" if result.status == "ok" else "failed", error=result.error or "")
 
 
+def _handle_filesystem_press_run(target: dict, result_ref: str) -> RunOutcome:
+    """One queued file system press (TR-71 T71-1): the press route's own function, as the requester, on the row it was handed."""
+    from resource_explorer import filesystem_press
+
+    return filesystem_press.run(target, result_ref)
+
+
 def _handle_open_data_analysis_run(target: dict, result_ref: str) -> RunOutcome:
     """One analysis of one open data dataset (TR-54 B1): the open-data twin of `_handle_filesystem_analysis_run`. Stored,
     never published, and it executes as the person who pressed (the queue's `requested_by`)."""
@@ -469,6 +476,7 @@ HANDLERS: dict[str, Callable[[dict, str], RunOutcome]] = {
     "analysis_run": _handle_analysis_run,
     "database_analysis_run": _handle_database_analysis_run,
     "filesystem_analysis_run": _handle_filesystem_analysis_run,
+    "filesystem_press_run": _handle_filesystem_press_run,
     "open_data_analysis_run": _handle_open_data_analysis_run,
     "stage_batch": _handle_stage_batch,
     "scouting_scan": _handle_scouting_scan,
@@ -548,7 +556,7 @@ class _Heartbeat:
 #: (`materialize_components` is a run kind with a handler but nothing enqueues it today, so it is
 #: not listed; whoever starts queueing it adds it here.)
 PERSON_ACTION_KINDS = frozenset({"publish_architecture", "curate_commit", "catalogue_commit", "first_index",
-                                 "reindex"})
+                                 "reindex", "filesystem_press_run"})
 
 NO_REQUESTER_SENTENCE = ("this action was queued with no requester recorded; RE does not write to "
                          "Egeria on a person's behalf without saying whose")
@@ -902,6 +910,9 @@ class QueueRunner:
         self._thread.start()
         log.info("run-queue loop started: poll=%ss identity=%s kinds=%s",
                  self.poll_interval, worker_identity(), self.kinds or "all")
+        # TR-71 rollout check, read-only: whether THIS process takes the file system press kind (Profile and Match data classes
+        # are queued only where it does).
+        log.info("run-queue consumes filesystem_press_run here: %s", self.kinds is None or "filesystem_press_run" in self.kinds)
 
     def stop(self) -> None:
         self._stop.set()

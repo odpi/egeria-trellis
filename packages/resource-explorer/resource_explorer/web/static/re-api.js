@@ -343,6 +343,12 @@ export const putFilesystemLayoutProfiles = (slug, profileIds) =>
   put(`/api/filesystems/${encodeURIComponent(slug)}/layout-profiles`, { profile_ids: profileIds });
 /** Files build step 7: read the narrative files the newest walk found, in full, into RE's search index (F11's long form). */
 export const runNarrativeDocs = (slug) => post(`/api/filesystems/${encodeURIComponent(slug)}/narrative-docs`);
+/** TR-71: queue one of a file system's slow presses (`survey`, `measure`, `profile`, `match-classes`, `read-narratives`). Answers
+ *  `{ status: 'started', activity_id, run_id, press }` when it was queued; where it cannot be queued here (an Egeria-led survey,
+ *  or a press that needs the person's Egeria session this process cannot hold) the press's ordinary synchronous answer. */
+export const queueFilesystemPress = (slug, press, body = {}) => post(
+  `/api/filesystems/${encodeURIComponent(slug)}/${{ survey: 'folder-survey', measure: 'walk-extensions', profile: 'file-profiles',
+    'match-classes': 'class-match', 'read-narratives': 'narrative-docs' }[press]}`, { ...body, queued: true });
 /** The Resource Locator's passage search: file systems whose pressed narrative files say something about `q`. */
 export const findFilesystemsByPassages = (q) => get(`/api/filesystems/by-passages?q=${encodeURIComponent(q)}`);
 /** Files build step 8: data_class_match over the file profiles (F7). Every match a proposal; nothing published. */
@@ -1876,7 +1882,7 @@ export const getActivityEntry = (entryId) =>
  *  {entityType, intent, operation, status, since}. Empty values are left off the query. */
 export const listActivity = (limit = 50, filters = {}) => {
   const qs = new URLSearchParams({ limit: String(limit) });
-  const map = { entityType: 'entity_type', intent: 'intent', operation: 'operation', status: 'status', since: 'since' };
+  const map = { entityType: 'entity_type', entitySlug: 'entity_slug', intent: 'intent', operation: 'operation', status: 'status', since: 'since' };
   for (const [k, q] of Object.entries(map)) if (filters[k]) qs.set(q, filters[k]);
   return get(`/api/activity/?${qs}`);
 };

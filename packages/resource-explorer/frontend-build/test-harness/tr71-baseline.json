@@ -1,0 +1,91 @@
+{
+ "note": "T71-0 baseline of the file-system Survey card, all sections collapsed, synthetic views; rewritten with TR71_RECORD=1",
+ "stages": [
+  {
+   "stage": "registered",
+   "controls": 4,
+   "presses_offered": [
+    "check"
+   ],
+   "numbers": 0,
+   "next_press": "check"
+  },
+  {
+   "stage": "reach checked",
+   "controls": 4,
+   "presses_offered": [
+    "check",
+    "survey"
+   ],
+   "numbers": 3,
+   "next_press": "survey"
+  },
+  {
+   "stage": "walked",
+   "controls": 7,
+   "presses_offered": [
+    "check",
+    "survey",
+    "publish",
+    "profile"
+   ],
+   "numbers": 18,
+   "next_press": "profile"
+  },
+  {
+   "stage": "profiled",
+   "controls": 12,
+   "presses_offered": [
+    "check",
+    "survey",
+    "publish",
+    "profile",
+    "publish-profiles",
+    "derive",
+    "match-classes"
+   ],
+   "numbers": 28,
+   "next_press": "match-classes"
+  },
+  {
+   "stage": "classes matched",
+   "controls": 13,
+   "presses_offered": [
+    "check",
+    "survey",
+    "publish",
+    "profile",
+    "publish-profiles",
+    "derive",
+    "match-classes"
+   ],
+   "numbers": 33,
+   "next_press": "derive"
+  },
+  {
+   "stage": "derived results shown",
+   "controls": 13,
+   "presses_offered": [
+    "check",
+    "survey",
+    "publish",
+    "profile",
+    "publish-profiles",
+    "derive",
+    "match-classes"
+   ],
+   "numbers": 36,
+   "next_press": null
+  }
+ ],
+ "presses_from_registered_to_derived": 5,
+ "press_order": [
+  "check",
+  "survey",
+  "profile",
+  "match-classes",
+  "derive"
+ ],
+ "first_stage_with_a_number": "reach checked",
+ "controls_before_first_number": 4
+}

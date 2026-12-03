@@ -5960,6 +5960,9 @@ class ProjectRegistry:
         "database_analysis_run",
         # One file system Analytic Library step (Files build step 6), run by run_queue._handle_filesystem_analysis_run.
         "filesystem_analysis_run",
+        # One slow file system press (Survey, Measure beside, Read narrative files, Profile data files, Match data classes), TR-71 T71-1: run
+        # by run_queue._handle_filesystem_press_run (filesystem_press.py). Only when the press body says `queued`.
+        "filesystem_press_run",
         # One analysis of one open data dataset (TR-54 B1), run by run_queue._handle_open_data_analysis_run. Stored, never published.
         "open_data_analysis_run",
         "survey_definition_run",
