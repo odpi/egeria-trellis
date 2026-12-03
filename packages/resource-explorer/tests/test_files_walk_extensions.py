@@ -627,7 +627,7 @@ def test_beside_egeria_is_refused_where_resource_explorer_leads_and_where_nobody
 def test_the_walk_extensions_request_model_is_what_the_screen_posts():
     from resource_explorer.web.routes.filesystems import WalkExtensionsRequest
 
-    assert set(WalkExtensionsRequest.model_fields) == {"publish"}
+    assert set(WalkExtensionsRequest.model_fields) == {"publish", "queued"}      # TR-71: `queued` is optional and false by default
 
 
 # ── 9. fix round 1: links, FIFOs and races are never read; the hashing budget; publish guards ─────────────────────────

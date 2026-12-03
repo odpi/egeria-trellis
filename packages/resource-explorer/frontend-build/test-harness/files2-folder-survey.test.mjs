@@ -180,7 +180,7 @@ test('a press posts to the folder-survey route and the card repaints from the re
   await tick(80);
   const post = calls.find((c) => c.method === 'POST' && /\/folder-survey$/.test(c.url));
   assert.ok(post, 'POST /api/filesystems/walkme/folder-survey');
-  assert.deepEqual(post.body, { publish: false });
+  assert.deepEqual(post.body, { publish: false, queued: true });
   assert.match(text(host), /surveyed by Resource Explorer · 2026-10-20/, 'repainted from the re-read view');
   assert.deepEqual(changed, ['survey']);
 });
