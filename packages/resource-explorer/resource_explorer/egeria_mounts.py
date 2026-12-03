@@ -9,7 +9,8 @@ is topped up from two read-only sources for any host prefix the configuration di
     3. read from the quickstart compose file            the `egeria-main` service's `volumes:` (host side relative to
                                                         the compose file's directory)
 
-With none of them the map is EMPTY and every file system says "Egeria's mounts unknown on this deployment"; nothing is
+With `EgeriaConfig.mount_map_only` set, the map is the configured pairs only: docker is not run and the compose file is
+not read. With none of them the map is EMPTY and every file system says "Egeria's mounts unknown on this deployment"; nothing is
 guessed. Each pair keeps its source and the date it was read, so Admin can show them and a recorded probe row can name
 the prefix it relied on.
 """
@@ -162,9 +163,12 @@ def _lexical(path: Path) -> str:
 
 def build_mount_map(*, configured: str = "", compose_setting: str = "",
                     inspect: Callable[..., list[dict]] | None = None,
-                    today: str | None = None) -> list[MountPair]:
+                    today: str | None = None, configured_only: bool = False) -> list[MountPair]:
     """Assemble the map: configured pairs, then docker inspect, then the compose file, each only for a host prefix no
-    earlier source set. Never raises for a source that cannot be read (that source contributes nothing)."""
+    earlier source set. Never raises for a source that cannot be read (that source contributes nothing).
+
+    `configured_only`: the configured pairs and nothing else. No `docker inspect` is run and no compose file is looked
+    for or read; with no configured pairs the map is empty."""
     day = today or datetime.now(timezone.utc).date().isoformat()
     pairs: dict[str, MountPair] = {}
 
@@ -174,6 +178,9 @@ def build_mount_map(*, configured: str = "", compose_setting: str = "",
 
     for host, container in parse_configured(configured):
         add(host, container, SOURCE_CONFIGURED)
+    if configured_only:
+        log.info("mount map: configured only; docker and the quickstart compose file are not read")
+        return list(pairs.values())
     try:
         for m in (inspect or docker_inspect_mounts)(PLATFORM_CONTAINER):
             src, dst = _norm(str(m.get("Source") or "")), _norm(str(m.get("Destination") or ""))
@@ -195,14 +202,17 @@ _MAP: list[MountPair] | None = None
 
 
 def load_at_start() -> list[MountPair]:
-    """Build the process's map from the configuration and the two read-only sources. Called at web start; also the
-    lazy first-use path, so a process that never ran the start hook still has a map."""
+    """Build the process's map from the configuration and the two read-only sources (the configuration alone when
+    `mount_map_only` is set). Called at web start; also the lazy first-use path, so a process that never ran the start
+    hook still has a map."""
     global _MAP
     from resource_explorer.config import get_config
 
     cfg = get_config().egeria
-    _MAP = build_mount_map(configured=cfg.mount_map, compose_setting=cfg.quickstart_compose_file)
-    log.info("Egeria mount map: %d pair(s) (%s)", len(_MAP),
+    only = bool(cfg.mount_map_only)
+    _MAP = build_mount_map(configured=cfg.mount_map, compose_setting=cfg.quickstart_compose_file,
+                           configured_only=only)
+    log.info("Egeria mount map%s: %d pair(s) (%s)", " (configured only)" if only else "", len(_MAP),
              ", ".join(sorted({p.source for p in _MAP})) or "empty: Egeria's mounts unknown on this deployment")
     return _MAP
 
