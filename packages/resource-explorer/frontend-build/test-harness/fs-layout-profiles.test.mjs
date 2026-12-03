@@ -41,7 +41,7 @@ const badBlock = () => ({ profile_id: 'beta-dataset', version: '1.0', state: 'un
 
 const RESULT = (over = {}) => ({ measure: 'fs_layout_conformance', scope: 'lab', state: 'measured', state_words: 'measured', summary: 'alpha-sweep 1.2: 75% conformant', reason: '',
   values: { asOf: '2026-12-02T14:00:00', 'Files Walked': 120, 'Walk Capped': 'no', 'Profiles Chosen': 1, 'Profiles Checked': 1, Findings: 5,
-    Profiles: JSON.stringify([checkedBlock()]), 'Rules Note': 'name and depth rules are unaffected by reach', 'Reach Words': '' }, ...over });
+    Profiles: JSON.stringify([checkedBlock()]), 'Rules Note': 'name and depth checks are unaffected by reach', 'Reach Words': '' }, ...over });
 const STEP = (over = {}) => ({ analysis_id: STEP_ID, step: STEP_ID, name: 'File System Layout Conformance', description: '', intent: 'discovery',
   installed: true, missing_reason: '', run: '2026-12-02T14:30:00', results: [RESULT()], ...over });
 const EXT = { rows: { kept: true, files: 120 }, led_by: 're' };
@@ -211,14 +211,14 @@ test('a scored profile: headline, counts, the rules that fired with their exampl
   assert.match(text(b), /content fields not checked: no file content is read/);
   assert.match(text(r), /from the walk of 2026-12-02 · 120 files walked/);
   assert.match(text(r), /names and sizes only · no file opened · nothing published/);
-  assert.match(text(r), /name and depth rules are unaffected by reach/);
+  assert.match(text(r), /name and depth checks are unaffected by reach/);
 });
 
 test('a profile that declares no rules is recognised only: no score, never conformant', async () => {
   const profiles = JSON.stringify([recBlock()]);
   const { host } = await setUp({ layouts: [DATA(['gamma-repo'])],
     views: [VIEW({ steps: [STEP({ results: [RESULT({ state: 'not_established', state_words: 'not established', summary: 'not measured · recognised only: gamma-repo 1.0: recognised only',
-      reason: 'the chosen profiles declare no conformance rules', values: { asOf: '2026-12-02T14:00:00', 'Files Walked': 120, 'Walk Capped': 'no', Profiles: profiles } })] })] })] });
+      reason: 'the chosen profiles declare no conformance checks', values: { asOf: '2026-12-02T14:00:00', 'Files Walked': 120, 'Walk Capped': 'no', Profiles: profiles } })] })] })] });
   const b = open(host).querySelector('[data-fs-layout-block="gamma-repo"]');
   assert.equal(b.dataset.fsLayoutState, 'recognised_only');
   assert.match(text(b), /recognised only · this profile sets no conformance checks/);
@@ -260,7 +260,7 @@ test('every absence is said in the step\'s own words, never as an empty result',
 test('a capped walk says so; a copy or mount says so; a stored result that cannot be read says so', async () => {
   const capped = await setUp({ layouts: [DATA(['alpha-sweep'])],
     views: [VIEW({ steps: [STEP({ results: [RESULT({ values: { asOf: '2026-12-02T14:00:00', 'Files Walked': 50, 'Walk Capped': 'yes',
-      'Reach Words': 'a copy, not the original, taken 2026-12-01; name and depth rules are unaffected by reach', Profiles: JSON.stringify([checkedBlock()]) } })] })] })] });
+      'Reach Words': 'a copy, not the original, taken 2026-12-01; name and depth checks are unaffected by reach', Profiles: JSON.stringify([checkedBlock()]) } })] })] })] });
   const r = open(capped.host).querySelector('[data-fs-layout-result]');
   assert.match(text(r), /the walk was capped, so this is the walked part only/);
   assert.match(text(r), /a copy, not the original, taken 2026-12-01/);

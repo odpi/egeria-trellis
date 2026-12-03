@@ -50,7 +50,7 @@ WORK_DIR_ENV = "RE_LAYOUT_WORK_DIR"
 
 BASIS = ("the names and sizes on the walk's per-file rows, checked against the chosen layout profiles' own rules "
          "(trellis-layout); no file is opened and no content is read")
-NAME_AND_DEPTH_WORDS = "name and depth rules are unaffected by reach"
+NAME_AND_DEPTH_WORDS = "name and depth checks are unaffected by reach"
 
 
 def _absent(scope: str, reason: str, words: str) -> dict:
@@ -164,7 +164,7 @@ def _summary(blocks: list[dict]) -> str:
         if b["state"] == "checked":
             parts.append(f"{pid}: {b['headline']}")
         elif b["state"] == "recognised_only":
-            parts.append(f"{pid}: recognised only (declares no conformance rules)")
+            parts.append(f"{pid}: recognised only (declares no conformance checks)")
         else:
             parts.append(f"{pid}: unreadable")
     return " · ".join(parts)
@@ -218,6 +218,6 @@ def run(inputs) -> list[dict]:
     if not checked:
         # Only recognition-only profiles were chosen: said as such, never as conformant, never with a score.
         return [{"scope": slug, "state": "not_established", "value": value,
-                 "reason": "the chosen profiles declare no conformance rules",
+                 "reason": "the chosen profiles declare no conformance checks",
                  "summary": "not measured · recognised only: " + _summary(blocks) + caveat}]
     return [{"scope": slug, "state": "measured", "value": value, "summary": _summary(blocks) + caveat}]

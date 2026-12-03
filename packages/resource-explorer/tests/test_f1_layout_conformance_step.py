@@ -152,7 +152,7 @@ def test_only_recognition_profiles_chosen_is_not_measured_and_says_recognised_on
     assert r["state"] == "not_established"
     assert r["summary"].startswith("not measured · recognised only")
     low = r["summary"].lower()
-    assert "conformant" not in low.replace("declares no conformance rules", "") and "%" not in low
+    assert "conformant" not in low.replace("declares no conformance checks", "") and "%" not in low
     (b,) = _profiles(r)
     assert b["declares_conformance"] is False and b["state"] == "recognised_only"
     assert "score" not in b and "findings_total" not in b and "headline" not in b
@@ -272,6 +272,12 @@ def test_a_run_sweeps_a_stale_folder_a_killed_worker_left(work_dir):
 
 def _fs(**kw):
     return SimpleNamespace(**{"reach_mode": "", "reach_host": "", "mount_kind": "", "copied_at": "", "copy_source": "", **kw})
+
+
+def test_the_hosts_unaffected_words_match_the_steps_rules_note_exactly():
+    """host.UNAFFECTED and step.NAME_AND_DEPTH_WORDS are two independent constants that must say the same thing
+    (the host's reach sentence and the step's own Rules Note), so they cannot drift apart again."""
+    assert host.UNAFFECTED == S.NAME_AND_DEPTH_WORDS
 
 
 def test_a_copy_says_it_is_a_copy_and_that_name_rules_are_unaffected():
