@@ -317,14 +317,25 @@ def build_annotation_props(ann, qualified_name: str) -> dict:
             props["relationshipTypeName"] = rtn
 
     elif atype == AnnotationType.RESOURCE_PHYSICAL_STATUS:
-        # No native typed field is registered for this subtype's payload yet
-        # (see ResourcePhysicalStatusAnnotation's docstring — its real fixed
-        # fields describe a filesystem resource, not this finding), so the
-        # bag travels as additionalProperties, same as any other
-        # not-yet-natively-typed field on a registered subtype.
-        pp = getattr(ann, "physical_properties", {})
-        if pp:
-            props["additionalProperties"] = to_string_map(pp)
+        # Egeria's own fields where the producer has them (a file system's activity): the two DATE fields as epoch
+        # milliseconds and `resourceProperties` (map<string,string>). Each only when set, so `db_resilience`, which
+        # sets none of them, is byte-identical on the wire. Its bag (`physical_properties`) has no field of the type's
+        # own and travels as additionalProperties, after any envelope the producer set. `size` is never sent (an INT
+        # in Egeria's typedef; ResourcePhysicalStatusAnnotation's docstring).
+        for field_name, wire in (("resource_update_time", "resourceUpdateTime"),
+                                 ("resource_last_accessed_time", "resourceLastAccessedTime")):
+            when = getattr(ann, field_name, None)
+            if when is not None:
+                if isinstance(when, bool) or not isinstance(when, int):
+                    raise TypeError(f"ResourcePhysicalStatusAnnotation.{field_name} must be epoch milliseconds (an int) "
+                                    f"or None, got {when!r}")
+                props[wire] = when
+        rp = getattr(ann, "resource_properties", None) or {}
+        if rp:
+            props["resourceProperties"] = to_string_map(rp)
+        ap = {**(getattr(ann, "additional_properties", None) or {}), **(getattr(ann, "physical_properties", None) or {})}
+        if ap:
+            props["additionalProperties"] = to_string_map(ap)
 
     elif atype == AnnotationType.DATA_GRAIN:
         # Native typed fields — the names are known from the Egeria Java
@@ -375,13 +386,20 @@ def build_annotation_props(ann, qualified_name: str) -> dict:
             props["additionalProperties"] = to_string_map(ap)
 
     elif atype == AnnotationType.FINGERPRINT:
-        # The native field names for this subtype are NOT known in this
-        # environment (see FingerprintAnnotation's docstring), so the payload
-        # travels as additionalProperties rather than being guessed into
-        # typed fields that would silently land nowhere.
-        fp = getattr(ann, "fingerprint_properties", {})
-        if fp:
-            props["additionalProperties"] = to_string_map(fp)
+        # Egeria's own fields (FingerprintAnnotationProperties: `fingerprint`, `fingerprintAlgorithm`) where the
+        # producer has them, a file's content hash; only when set. `hash` (a Java long) is never sent. A schema
+        # fingerprint's bag (`fingerprint_properties`) has no field of the type's own and travels as
+        # additionalProperties, after any envelope the producer set: `db_derived`, which sets neither the typed fields
+        # nor an envelope, is byte-identical on the wire.
+        value = getattr(ann, "fingerprint", "")
+        if value:
+            props["fingerprint"] = str(value)
+        algorithm = getattr(ann, "fingerprint_algorithm", "")
+        if algorithm:
+            props["fingerprintAlgorithm"] = str(algorithm)
+        ap = {**(getattr(ann, "additional_properties", None) or {}), **(getattr(ann, "fingerprint_properties", None) or {})}
+        if ap:
+            props["additionalProperties"] = to_string_map(ap)
 
     return props
 

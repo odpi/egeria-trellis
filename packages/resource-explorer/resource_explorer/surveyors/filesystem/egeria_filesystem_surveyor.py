@@ -798,6 +798,114 @@ class EgeriaFileSystemSurveyor:
                                      source="egeria-published", executor="local", metrics=proof)
         return proof
 
+    def publish_fingerprints(self, fs_entity: FileSystemEntity, registry: ProjectRegistry | None = None, *,
+                             limit: int | None = None) -> dict:
+        """The newest walk's content hashes as Egeria FingerprintAnnotations (`fingerprint`, `fingerprintAlgorithm`
+        "SHA-256"), each attached to its file's DataFile element (`AssociatedAnnotation`), under RE's own SurveyReport
+        for the walk, `SurveyReport::FileSystem::<slug>::fingerprints::<walk>`, "surveyed by Resource Explorer".
+
+        What is sent is `walk_fingerprints.candidates` (never an object store's checksum, never a hash older than its
+        file, data files only) whose DataFile element Egeria holds, looked up by the file's path as the data-file
+        catalog writes it. No path, name or folder goes into Egeria: the annotation's name is the check and the
+        DataFile's GUID, and its link says which file. A file with no DataFile element is counted, not sent.
+
+        Resumable: the report is read by its qualifiedName first and reused, the annotations it holds are read once and
+        not created again, and at most `limit` (`walk_fingerprints.MAX_PER_PRESS`) are created per press, in path order;
+        the next press continues. Every annotation the report holds is linked once (`link_once`), so a press that was
+        interrupted between a create and its link links it next time."""
+        _refuse_if_lab(fs_entity, "fingerprints", registry)
+        from resource_explorer.egeria_link_once import ALREADY_LINKED, COULD_NOT_CHECK, LINKED, link_once
+        from resource_explorer.egeria_linkage import guard_linkage
+        from resource_explorer.private_publish import refuse_unsupported_private
+        from resource_explorer.surveyors.database.egeria_reference_catalog import build_associated_annotation_body
+        from resource_explorer.surveyors.filesystem import walk_fingerprints as wf
+        from resource_explorer.surveyors.survey_report import FingerprintAnnotation
+
+        limit = wf.MAX_PER_PRESS if limit is None else int(limit)
+        fs_name = fs_entity.display_name or fs_entity.slug
+        refuse_unsupported_private(registry, "filesystem", fs_entity.slug, name=fs_name)
+        picked = wf.candidates(registry, fs_entity.slug)
+        with guard_linkage(registry, "filesystem", fs_entity.slug, fs_name, fs_entity.egeria_asset_guid or ""):
+            self.connect()
+            fs_guid = fs_entity.egeria_asset_guid
+            if not fs_guid:
+                raise EgeriaFileSystemSurveyorError(
+                    f"FileSystem '{fs_name}' is not yet published to Egeria — there is no asset to attach the report to.")
+            run_id = picked["run_id"]
+            canonical_mount = (fs_entity.canonical_mount_point or fs_entity.local_mount_point).rstrip("/")
+            not_sent: dict[str, int] = dict(picked["refused"])
+            found: list[tuple[dict, str]] = []
+            for f in picked["files"]:
+                try:
+                    data_file = self._find_element_guid(f"{canonical_mount}/{f['path']}", type_name=self.DATA_FILE_TYPE)
+                except EgeriaFileSystemSurveyorError:
+                    not_sent[wf.NOT_CHECKED] = not_sent.get(wf.NOT_CHECKED, 0) + 1
+                    continue
+                if not data_file:
+                    not_sent[wf.NO_DATA_FILE] = not_sent.get(wf.NO_DATA_FILE, 0) + 1
+                    continue
+                found.append((f, data_file))
+            annotations = [FingerprintAnnotation(
+                summary="SHA-256 fingerprint of a data file's content", analysis_step="content_hash",
+                annotation_type_name="Content Fingerprint", confidence=100, check_name="content_hash",
+                item_key=data_file, fingerprint=f["fingerprint"], fingerprint_algorithm=wf.ALGORITHM,
+                explanation=wf.BASIS,
+                additional_properties={"surveyor": "Resource Explorer", "derivedFromWalk": run_id, "hashAsOf": run_id})
+                for f, data_file in found]
+            when = f"fingerprints::{run_id}"
+            qualified_name = f"SurveyReport::FileSystem::{fs_entity.slug}::{when}"
+            report_guid = (self._find_element_guid(qualified_name, type_name="SurveyReport", qualified_name=True)
+                           if annotations else "")
+            reused = bool(report_guid)
+            if annotations and not reused:
+                report_guid = self._asset_maker.create_asset(body={
+                    "class": "NewElementRequestBody", "parentGUID": fs_guid, "parentRelationshipTypeName": "ReportSubject",
+                    "properties": {
+                        "class": "AssetProperties", "typeName": "SurveyReport", "qualifiedName": qualified_name,
+                        "displayName": f"Content fingerprints: {fs_name}",
+                        "description": (f"SHA-256 fingerprints of {fs_name}'s cataloged data files from the walk of "
+                                        f"{run_id} · surveyed by Resource Explorer"),
+                        "additionalProperties": {"step": "file_fingerprints", "surveyor": "Resource Explorer",
+                                                 "derivedFromWalk": run_id}}})
+            held = self._held_annotation_names(report_guid) if (annotations and reused) else {}
+            names = self._annotation_names(annotations, fs_entity.slug, when)
+            todo = [i for i, n in enumerate(names) if held is None or n not in held]
+            if len(todo) > limit:
+                not_sent[wf.OVER_CAP] = len(todo) - limit
+                todo = todo[:limit]
+            made = self._create_annotations([annotations[i] for i in todo], report_guid, fs_entity.slug, when) if todo else []
+            guid_of = {i: (held or {}).get(n, "") for i, n in enumerate(names)}
+            for k, i in enumerate(todo):
+                guid_of[i] = (made[k] or "") if isinstance(made, list) and k < len(made) else ""
+            links = {"linked": 0, "already_linked": 0, "not_checked": 0, "failed": 0}
+            if any(guid_of.values()):
+                expert = self._metadata_expert_client()
+                body = build_associated_annotation_body(label="content fingerprint",
+                                                        description="SHA-256 fingerprint of this data file's content")
+                for i, (_, data_file) in enumerate(found):
+                    if not guid_of.get(i):
+                        continue
+                    outcome = link_once(
+                        expert, relationship_type="AssociatedAnnotation", read_guid=guid_of[i], read_end=2,
+                        far_guid=data_file, what="from a data file to its content fingerprint",
+                        create=lambda a=guid_of[i], c=data_file: self._discovery.link_annotation_to_described_element(
+                            a, c, body=body))
+                    links[{LINKED: "linked", ALREADY_LINKED: "already_linked",
+                           COULD_NOT_CHECK: "not_checked"}.get(outcome.outcome, "failed")] += 1
+            added = _published_count(made) or 0
+            proof = {"run_id": run_id, "state": picked["state"], "report_guid": report_guid, "report_reused": reused,
+                     "hashed_data_files": len(picked["files"]), "sent": len(found), "added": added,
+                     "already_in_egeria": len(annotations) - len(todo) - not_sent.get(wf.OVER_CAP, 0),
+                     "nothing_new": bool(annotations) and not todo,
+                     "annotations_in_egeria": sum(1 for g in guid_of.values() if g), "links": links,
+                     "not_sent": not_sent, "not_sent_paths": picked["refused_paths"],
+                     "at": datetime.utcnow().isoformat()}
+            proof["words"] = wf.words(proof)
+        if registry and run_id:
+            registry.record_step_run(fs_entity.slug, "file_fingerprints_publish", run_id, entity_type="filesystem",
+                                     source="egeria-published", executor="local", metrics=proof)
+        return proof
+
     def publish_confirmed_data_classes(self, fs_entity: FileSystemEntity, run_id: str, confirmed: list[dict],
                                        registry: ProjectRegistry | None = None) -> dict:
         """C3 item 5, PROPOSED SHAPE (the Architect rules on it before any live use): each data-class match a person

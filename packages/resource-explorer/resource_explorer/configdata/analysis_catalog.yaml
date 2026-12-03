@@ -3572,7 +3572,7 @@ filesystem_analyses:
     - Financial
     - Owner
     annotation_types:
-    - ResourceProfileAnnotation
+    - ResourcePhysicalStatusAnnotation
     source: local
     run_time: fast
     availability: queued
@@ -3586,7 +3586,7 @@ filesystem_analyses:
       package: trellis-step-fs-activity
       entry_point: fs_activity
       step: fs_activity
-      version: 0.1.0
+      version: 0.2.0
       kind: step
       source: ods
       credential_tier: none
@@ -3603,13 +3603,29 @@ filesystem_analyses:
         as_of: asOf
         value_field: Cold Files
         annotation:
-          type: ResourceProfileAnnotation
+          type: ResourcePhysicalStatusAnnotation
+          properties:
+            Cold Files: Cold Files
+            Cold Bytes: Cold Bytes
+            Warm Files: Warm Files
+            Hot Files: Hot Files
+            Files Walked: Files Walked
+            Bytes Walked: Bytes Walked
+            Newest Modified: resourceUpdateTime
       - name: fs_access_activity
         unit: files not read for more than {Cold Days} days (cold)
         as_of: asOf
         value_field: Cold Files
         annotation:
-          type: ResourceProfileAnnotation
+          type: ResourcePhysicalStatusAnnotation
+          properties:
+            Cold Files: Cold Files
+            Cold Bytes: Cold Bytes
+            Warm Files: Warm Files
+            Hot Files: Hot Files
+            Files Walked: Files Walked
+            Bytes Walked: Bytes Walked
+            Newest Access: resourceLastAccessedTime
       absence:
         not_measured: 'Not measured: no walk has kept per-file rows, or (for reads) access times were not
           recorded on the walk or the mount does not update them, so which files are read cannot be told.'
@@ -3628,6 +3644,9 @@ filesystem_analyses:
         - Hot Days
         - Cold Days
         - Access Possibly Resource Explorer's Own Read
+        - Newest Modified
+        - Newest Access
+        - Bytes Walked
         - asOf
         rows: 2
         order: by modification, then by access

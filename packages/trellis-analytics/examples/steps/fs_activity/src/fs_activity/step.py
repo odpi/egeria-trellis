@@ -5,9 +5,11 @@ time this runs, so the same walk always gives the same answer. Two results, each
 naming no file:
 
 - `fs_activity` (the step's own measure): files and bytes by time since last MODIFIED: hot (within `hot_days`),
-  warm, and cold (more than `cold_days`);
+  warm, and cold (more than `cold_days`), and the newest modified time ("Newest Modified");
 - `fs_access_activity`: the same by time since last READ, where the walk recorded access times and the mount
-  updates them.
+  updates them, and the newest read counted ("Newest Access": a read that may be Resource Explorer's own is not).
+
+Both carry the walk's files and bytes ("Files Walked", "Bytes Walked").
 
 Never a silent zero, and "can't tell" said when it is so:
 - no walk: ``not_established``;
@@ -75,6 +77,16 @@ def _bands(ages: list[tuple[float, int]], hot: int, cold: int) -> dict:
     return out
 
 
+def _newest(values) -> str:
+    """The newest of the times that can be read, as the walk stored it; '' when none can."""
+    best, text = None, ""
+    for value in values:
+        t = _parse(value)
+        if t is not None and (best is None or t > best):
+            best, text = t, str(value)
+    return text
+
+
 def _stamp(value) -> str:
     """The page's one time form for words, "MM-DD HH:MM" (W28; as curation_coverage's); the raw value when it cannot
     be read. `asOf` in the value stays raw."""
@@ -101,7 +113,8 @@ def run(inputs) -> list[dict]:
         t = _parse(text)
         return max(0.0, (at - t).total_seconds() / 86400.0) if t else None
 
-    common = {"asOf": walk["run_id"], "Hot Days": hot, "Cold Days": cold, "Files Walked": len(rows)}
+    common = {"asOf": walk["run_id"], "Hot Days": hot, "Cold Days": cold, "Files Walked": len(rows),
+              "Bytes Walked": sum(int(r.get("size_bytes") or 0) for r in rows)}
     mod = [(a, int(r.get("size_bytes") or 0)) for r in rows if (a := age(r.get("modified_at"))) is not None]
     no_mtime = len(rows) - len(mod)
     out = []
@@ -111,7 +124,8 @@ def run(inputs) -> list[dict]:
     elif not mod:
         out.append(_absent(slug, f"no file on the walk of {_stamp(walk['run_id'])} has a modified time", "no modified times"))
     else:
-        v = {**common, **_bands(mod, hot, cold), "Files Without A Modified Time": no_mtime, "basis": MODIFY_BASIS}
+        v = {**common, **_bands(mod, hot, cold), "Files Without A Modified Time": no_mtime,
+             "Newest Modified": _newest(r.get("modified_at") for r in rows), "basis": MODIFY_BASIS}
         out.append({"scope": slug, "state": "measured", "value": v,
                     "summary": (f"{_n(v['Hot Files'], 'file')} modified within {hot} days; {v['Cold Files']:,} not "
                                 f"modified for over {cold} days ({v['Cold Bytes']:,} bytes) "
@@ -186,6 +200,10 @@ def _access(slug, walk, previous, rows, age, hot, cold, common, inputs) -> dict:
              if r["file_path"] not in ours and (a := age(r.get("accessed_at"))) is not None]
     v = {**common, **_bands(pairs, hot, cold), "Files Without An Access Time": len(rows) - len(timed),
          "Access Possibly Resource Explorer's Own Read": len(ours), "basis": ACCESS_BASIS}
+    newest = _newest(r.get("accessed_at") for r in timed if r["file_path"] not in ours)
+    if newest:
+        # The newest read counted: one that may be Resource Explorer's own is not a read of anyone's.
+        v["Newest Access"] = newest
     caveat = (f"; {len(ours):,} last read possibly by Resource Explorer's own reads (its walk, profiles, narrative files or data-class matches), not counted" if ours else "")
     if own_unread:
         # not "no own reads": the read failed, so profile, narrative and data-class reads are not separated here
