@@ -549,7 +549,8 @@ PARQUET_MAGIC = b"PAR1"
 PARQUET_TAIL_BYTES = 64 * 1024
 NOT_PARQUET_WORDS = "not a Parquet file after all · its first or last four bytes are not PAR1"
 DELTA_LOG = "_delta_log"
-DELTA_NOTE = "parts profiled as found; the Delta log was not read, so retired parts may be included"
+DELTA_NOTE = ("parts profiled as found, so a part a later commit retired is profiled too; Layout Signals says which "
+              "parts the Delta log holds now")
 
 
 def parquet_note(groups_read: int, groups: int) -> str:
@@ -1329,9 +1330,52 @@ def _run(fs_entity, registry, walk: dict, files: list[dict], run_id: str, *, por
         **({"delta_tables": len(delta_tables), "delta_note": DELTA_NOTE} if delta_tables else {}),
         "rows": stored["rows"], "pruned_runs": stored["pruned_runs"],
     }
+    # The replayed Delta logs are kept with the run only: Layout Signals reads them (OdsReader.filesystem_delta_logs),
+    # and the summary this returns (the Run press's answer, the survey executor's result) does not carry them.
+    kept = {**metrics, **({"delta_logs": delta_logs(registry, slug, walk["run_id"], root, mechanism, reachable)}
+                          if delta_tables else {})}
     registry.record_step_run(slug, STEP_KEY, run_id, entity_type="filesystem", source="file-profiles",
-                             executor="local", metrics=metrics)
+                             executor="local", metrics=kept)
     return {"run_id": run_id, **metrics}
+
+
+#: Above this many Delta tables in one walk, the run keeps the totals and the reason counts only, not each table's.
+MAX_DELTA_TABLES_KEPT = 500
+
+
+def delta_logs(registry, slug: str, walk_run_id: str, root: Path, mechanism, reachable: bool) -> dict:
+    """Replay every Delta table's commit log in the walk (`delta_log.replay_all`) and return what the run keeps: totals,
+    reason counts and, up to MAX_DELTA_TABLES_KEPT tables, each table's counts keyed by its folder. Counts and reasons
+    only: no part path. Commits are read through the run's own reach (the mount, or the remote mechanism)."""
+    from resource_explorer.surveyors.filesystem import delta_log as dl
+    from resource_explorer.surveyors.filesystem import walk_extensions as we
+
+    paths = [r["file_path"] for r in registry.list_filesystem_walk_files(slug, walk_run_id)]
+
+    def read(rel: str) -> bytes | None:
+        if not reachable:
+            return None
+        try:
+            if mechanism is not None:
+                return mechanism.read(rel, dl.MAX_LOG_BYTES + 1)
+            return we.read_plain_file(root / rel, dl.MAX_LOG_BYTES + 1)
+        except Exception:  # noqa: BLE001 -- said as "unreadable" for this table, never a silent count
+            log.warning("%s: a Delta commit could not be read", slug, exc_info=True)
+            return None
+
+    tables = dl.replay_all(paths, read)
+    totals = {k: sum(r[k] for r in tables.values()) for k in ("live", "retired", "outside", "uncommitted", "as_found")}
+    reasons: dict[str, int] = {}
+    for r in tables.values():
+        if not r["read"]:
+            reasons[r["reason"]] = reasons.get(r["reason"], 0) + 1
+    out = {"walk_run_id": walk_run_id, "tables": len(tables), "tables_read": sum(r["read"] for r in tables.values()),
+           "totals": totals, "reasons": reasons}
+    if len(tables) <= MAX_DELTA_TABLES_KEPT:
+        out["per_table"] = tables
+    else:
+        out["per_table_kept"] = False
+    return out
 
 
 def _in_delta_log(rel: str) -> bool:

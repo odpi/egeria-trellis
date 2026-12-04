@@ -156,7 +156,7 @@ def test_a_remote_csv_is_read_once_up_to_the_limit(s3):
 
 # ── the run over a Delta layout on S3 ───────────────────────────────────────────────────────────────────────────
 
-def test_a_delta_layout_on_s3_profiles_its_parts_and_says_the_log_was_not_read(s3, tmp_path, monkeypatch):
+def test_a_delta_layout_on_s3_profiles_its_parts_and_replays_the_log(s3, tmp_path, monkeypatch):
     from resource_explorer import omsecrets_store
     from resource_explorer.reach_mechanisms import s3 as s3m
     from resource_explorer.registry import FileSystemEntity, ProjectRegistry
@@ -194,3 +194,10 @@ def test_a_delta_layout_on_s3_profiles_its_parts_and_says_the_log_was_not_read(s
                                                                                          "seen", "flag"}
     assert view["run"]["delta_note"] == fp.DELTA_NOTE
     assert SECRET not in str(out) and SECRET not in str(view)
+    # The run replayed the log through the same reach, and kept the counts with its own record only: the summary it
+    # returns (the Run press's answer) and the view do not carry them.
+    assert "delta_logs" not in out and "delta_logs" not in str(view)
+    logs = fp.run_record(reg, "dl", out["run_id"])["metrics"]["delta_logs"]
+    assert logs["walk_run_id"] == sd["surveyed_at"] and logs["tables"] == 1 and logs["tables_read"] == 1
+    assert logs["totals"] == {"live": 1, "retired": 0, "outside": 0, "uncommitted": 1, "as_found": 2}
+    assert logs["reasons"] == {} and set(logs["per_table"]) == {"sales"}
