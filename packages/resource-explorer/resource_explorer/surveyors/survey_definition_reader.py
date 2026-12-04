@@ -21,7 +21,6 @@ interpreted here; interpretation is the executor's job.
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -31,7 +30,6 @@ log = logging.getLogger(__name__)
 
 _DEFAULT_PLATFORM_URL = "https://localhost:9443"
 _DEFAULT_VIEW_SERVER = "qs-view-server"
-_DEFAULT_USER = "erinoverview"
 
 # ── D2/D3 (docs/survey-question-context-plan.md): short-TTL, module-level
 # caches — SurveyDefinitionReader is constructed fresh per HTTP request
@@ -337,7 +335,8 @@ class SurveyDefinitionReader:
     ) -> None:
         self.platform_url = platform_url or egeria_platform_url()
         self.view_server = view_server or egeria_view_server()
-        self.user_id = user_id or os.getenv("EGERIA_USER", _DEFAULT_USER)
+        # Not used to sign in: who acts is the signed-in person or a declared RE job.
+        self.user_id = user_id or ""
         # Not used to authenticate (Brief I): who acts is `self.principal()`, via the factory.
         self.user_password = user_password or ""
         self._identity = identity

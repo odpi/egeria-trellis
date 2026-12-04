@@ -187,15 +187,15 @@ def Caller() -> EgeriaIdentity:  # noqa: N802 - named as the brief names it
 
 
 SOURCE_ENV = "env"
-SOURCE_DEFAULT = "default"          # RE_DAEMON_USER_ID unset: the code default from config.py
+SOURCE_DEFAULT = "default"          # the id was not set by name; config.py has no default for it
 
 _source_lock = threading.Lock()
 _source_logged = False
 
 
 def _daemon_source(egeria) -> str:
-    """`env` when RE_DAEMON_USER_ID (or the deprecated EGERIA_USER_ID) was set (environment or .env file), `default` when the value is
-    config.py's code default (pydantic's `model_fields_set` says which)."""
+    """`env` when RE_DAEMON_USER_ID (or the deprecated EGERIA_USER_ID) was set (environment or .env file), `default` when the value
+    was not set by name (pydantic's `model_fields_set` says which). config.py has no default for the id: unset refuses."""
     fields_set = getattr(egeria, "model_fields_set", None)
     if fields_set is None:
         return SOURCE_ENV
@@ -205,8 +205,8 @@ def _daemon_source(egeria) -> str:
 def daemon_identity_source_line(user_id: str, source: str = SOURCE_ENV) -> str:
     """The one line naming where the daemon identity came from. The userId only, never a password."""
     if source == SOURCE_DEFAULT:
-        return (f"daemon identity: {user_id!r} from the code default (RE_DAEMON_USER_ID unset) — a "
-                "person's persona as RE's daemon; set RE_DAEMON_USER_ID to RE's own account")
+        return (f"daemon identity: {user_id!r} not set by name (RE_DAEMON_USER_ID); "
+                "set RE_DAEMON_USER_ID to RE's own account")
     return (f"daemon identity: {user_id!r} from .env (RE_DAEMON_USER_ID) — development bootstrap; "
             "not for a shipped product")
 
@@ -221,7 +221,7 @@ def _daemon_credential() -> tuple[str, str]:
     open decision; it replaces THIS function and no caller changes.
 
     Logs `daemon_identity_source_line` once per process: INFO when RE_DAEMON_USER_ID is set, WARNING
-    when it is unset and the code default (a person's persona) is the daemon. Never a value."""
+    when the id was not set by name. An unset id raises `NoServiceAccount`: there is no default. Never a value."""
     global _source_logged
     from resource_explorer.config import get_config
 

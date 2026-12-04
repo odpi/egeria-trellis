@@ -30,6 +30,9 @@ coordinate-shared-writes convention).
 """
 from __future__ import annotations
 
+import argparse
+import getpass
+import os
 import sys
 import time
 
@@ -37,8 +40,6 @@ from pyegeria.omvs.solution_architect import SolutionArchitect
 
 PLATFORM_URL = "https://localhost:9443"
 VIEW_SERVER = "qs-view-server"
-USER = "erinoverview"
-PASSWORD = "secret"
 
 _TAG = f"wire-multi-link-probe-{int(time.time())}"
 
@@ -57,9 +58,15 @@ def _component_body(name: str) -> dict:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--user-id", required=True, help="the Egeria user to act as (no default)")
+    args = parser.parse_args()
+    # The password: RE_DR_EGERIA_PASSWORD when set, else asked for. Never a default.
+    password = (os.environ.get("RE_DR_EGERIA_PASSWORD")
+                or getpass.getpass(f"Egeria password for {args.user_id}: "))
     print(f"[probe] tag = {_TAG}")
-    sa = SolutionArchitect(VIEW_SERVER, PLATFORM_URL, USER, PASSWORD)
-    sa.create_egeria_bearer_token(USER, PASSWORD)
+    sa = SolutionArchitect(VIEW_SERVER, PLATFORM_URL, args.user_id, password)
+    sa.create_egeria_bearer_token(args.user_id, password)
 
     comp_a_guid = comp_b_guid = None
     try:
