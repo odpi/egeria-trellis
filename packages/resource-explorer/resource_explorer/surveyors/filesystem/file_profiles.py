@@ -236,7 +236,8 @@ def guid_by_exact_path_name(expert, path_name: str, *, type_name: str) -> str | 
     One hit = its GUID; None ONLY on Egeria's explicit "No elements found"; two or more = `PathNameAmbiguous`; an
     exception, no answer, an empty list, a full page or an answer of another shape RAISES (a failed read is never
     "absent": absent licenses a create). `expert` is a `MetadataExpert`."""
-    from resource_explorer.egeria_lookup import _GUID, _guid_of, _is_miss, _type_names
+    from resource_explorer.egeria_ids import is_guid_reference
+    from resource_explorer.egeria_lookup import _guid_of, _is_miss, _type_names
 
     page = 2
     body = {"class": "SearchStringRequestBody", "searchString": path_name, "startsWith": True, "endsWith": True,
@@ -255,7 +256,7 @@ def guid_by_exact_path_name(expert, path_name: str, *, type_name: str) -> str | 
         if not isinstance(element, dict):
             raise RuntimeError(f"an element in the pathName answer for {path_name!r} is not an element")
         guid = _guid_of(element)
-        if not _GUID.match(guid):
+        if not is_guid_reference(guid):
             raise RuntimeError(f"the pathName search for {path_name!r} answered an element with no GUID")
         if type_name not in _type_names(element):
             raise RuntimeError(f"element {guid} in the {type_name} answer for {path_name!r} is of another type")
@@ -732,10 +733,10 @@ def pyegeria_port_class():
             Explorer holds for it (`fs_entity.egeria_asset_guid`, set when the root folder was attached), out of that
             element's qualifiedName (`file_system_name_from_root`). Raises `FileSystemNameUnknown` (with why) when there
             is no GUID, the read-back does not match a FileFolder, or the qualifiedName does not carry the name."""
-            from resource_explorer.egeria_absence import _is_guid
+            from resource_explorer.egeria_ids import is_guid_reference
 
             guid = (fs_entity.egeria_asset_guid or "").strip()
-            if not _is_guid(guid):
+            if not is_guid_reference(guid):
                 raise FileSystemNameUnknown("its root folder is not attached in Egeria")
             self._enter()
             read = self._surveyor_for(fs_entity)._read_back_by_guid(guid, expect_type=ROOT_FOLDER_TYPE)
@@ -755,7 +756,7 @@ def pyegeria_port_class():
             Data File template only when BOTH say Egeria's explicit "not found" (a read that could not be made, or an
             ambiguous one, raises: nothing is created). The create uses the same file system name and path, so a re-run
             finds what this one made."""
-            from resource_explorer.egeria_absence import _is_guid
+            from resource_explorer.egeria_ids import is_guid_reference
 
             if not str(file_system_name or "").strip():
                 raise FileSystemNameUnknown("no file system name was given")
@@ -771,7 +772,7 @@ def pyegeria_port_class():
             name = rel_path.rpartition("/")[2]
             made = s._create_data_file_asset({"file_path": rel_path, "file_name": name, "format": "CSV"},
                                              canonical_path, file_system_name, fallback=False)
-            if not _is_guid(made):
+            if not is_guid_reference(made):
                 raise RuntimeError(f"Egeria did not return an element GUID for {qn} (it answered {made!r:.60})")
             return made
 

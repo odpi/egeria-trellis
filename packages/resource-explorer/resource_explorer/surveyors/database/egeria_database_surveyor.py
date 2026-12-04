@@ -1007,11 +1007,6 @@ class EgeriaDatabaseSurveyor:
             self._automated_curation._async_initiate_survey(survey_qualified_name, target_guid)
         )
 
-    _UUID_RE = __import__('re').compile(
-        r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
-        __import__('re').IGNORECASE,
-    )
-
     def _find_element_guid(self, name: str) -> str:
         """Return the GUID of an existing Egeria element by display/qualified name, or '' if not found.
 

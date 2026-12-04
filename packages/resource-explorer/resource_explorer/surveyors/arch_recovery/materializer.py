@@ -44,6 +44,7 @@ import re
 from typing import TYPE_CHECKING
 
 from resource_explorer.egeria_timing import time_egeria_call
+from resource_explorer.egeria_ids import is_guid_reference
 from resource_explorer.config import egeria_platform_url, egeria_view_server  # noqa: E402,F401
 
 if TYPE_CHECKING:
@@ -59,9 +60,6 @@ _DEFAULT_VIEW_SERVER = "qs-view-server"
 _DEFAULT_USER = "erinoverview"
 _DEFAULT_TIMEOUT = 30
 
-_UUID_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
-)
 
 
 class MaterializationError(RuntimeError):
@@ -328,7 +326,7 @@ class ComponentMaterializer:
                 guid = self._solution_architect.create_solution_component(body)
         except Exception as exc:
             raise MaterializationError(f"Egeria rejected the new SolutionComponent: {exc}") from exc
-        if not guid or not _UUID_RE.match(guid):
+        if not guid or not is_guid_reference(guid):
             raise MaterializationError(f"Egeria returned no usable GUID for the new SolutionComponent (got {guid!r})")
 
         # Ownership + the **draft** zone, like every other element RE creates.

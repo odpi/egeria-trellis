@@ -52,6 +52,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from resource_explorer.egeria_ids import is_guid_reference
+
 log = logging.getLogger(__name__)
 
 OPERATION = "dr_egeria"
@@ -80,7 +82,6 @@ LINK_STEP = "Link Supported Governance Service"
 #: The ONLY pyegeria steps, in the order they must run.
 PYEGERIA_STEPS = (ENGINE_STEP, SERVICE_STEP, LINK_STEP)
 
-_GUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 #: pyegeria's two "nothing there" answers (pyegeria.core._globals NO_ELEMENT_FOUND / NO_ELEMENTS_FOUND).
 _ABSENT = frozenset({"no element found", "no elements found"})
 _LINK_READ_PAGE = 100
@@ -502,7 +503,7 @@ class _Steps:
         if qualified_name in self.guids:
             return self.guids[qualified_name]
         answer = self._expert().get_metadata_guid_by_unique_name(qualified_name)
-        if isinstance(answer, str) and _GUID_RE.match(answer.strip()):
+        if is_guid_reference(answer):
             self.guids[qualified_name] = answer.strip()
             return self.guids[qualified_name]
         if isinstance(answer, str) and answer.strip().casefold() in _ABSENT:
@@ -511,7 +512,7 @@ class _Steps:
                          f"{' '.join(str(answer).split())[:160]!r}; nothing was created")
 
     def _created(self, qualified_name: str, answer: Any, what: str) -> str:
-        if isinstance(answer, str) and _GUID_RE.match(answer.strip()):
+        if is_guid_reference(answer):
             self.guids[qualified_name] = answer.strip()
             return answer.strip()
         raise StepFailed(f"Egeria answered the {what} create with {' '.join(str(answer).split())[:160]!r}, "
@@ -556,7 +557,7 @@ class _Steps:
                 "properties": {"class": "SupportedGovernanceServiceProperties", "requestType": request_type,
                                "serviceRequestType": service_request_type}}
         answer = self._maker().link_supported_governance_service(engine, service, body)
-        if isinstance(answer, str) and _GUID_RE.match(answer.strip()):
+        if is_guid_reference(answer):
             return planned.item(OK, outcome="created", guid=answer.strip())
         # No GUID back: only a read that finds the link says it is there.
         try:

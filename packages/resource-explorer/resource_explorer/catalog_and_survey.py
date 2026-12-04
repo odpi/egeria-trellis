@@ -56,6 +56,7 @@ from resource_explorer import native_survey_run as nsr
 from resource_explorer.catalogue_gateway import (
     GatewayError, PyegeriaCatalogueGateway, Relationship, database_qualified_name,
     parse_element_answer, server_name_for, server_qualified_name)
+from resource_explorer.egeria_ids import TYPE_PREFIX_PATTERN, UUID_PATTERN
 from resource_explorer.surveyors.technology_type_processes import (
     KIND_CATALOG_AND_SURVEY, KIND_SURVEY_EXISTING, NativeProcess, get_native_processes,
     get_wiring, server_has_separate_element)
@@ -1133,7 +1134,7 @@ def register_control(registry, entity, derived: dict, in_flight: bool, wiring: s
 # ── the databases a server survey found ─────────────────────────────────────
 
 DATABASE_ANNOTATION_TYPE = "Capture Database Measurements"
-_QN_NAME = re.compile(r"^Annotation::[^:]*::(?P<name>.+)::[0-9a-fA-F-]{36}$")
+_QN_NAME = re.compile(rf"^Annotation::[^:]*::(?P<name>.+)::(?:{TYPE_PREFIX_PATTERN})?{UUID_PATTERN}$", re.IGNORECASE)
 
 
 def discovered_database_names(annotations: list[dict]) -> list[str]:

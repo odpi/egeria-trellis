@@ -166,17 +166,6 @@ def lookup_exception_is_absent(exc: BaseException) -> bool:
     return is_absent(exc) == ABSENT
 
 
-_GUID_SHAPE = None
-
-
-def _is_guid(text) -> bool:
-    global _GUID_SHAPE
-    if _GUID_SHAPE is None:
-        import re
-        _GUID_SHAPE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
-    return isinstance(text, str) and bool(_GUID_SHAPE.match(text.strip()))
-
-
 def _guid_in(item) -> str:
     if isinstance(item, str):
         return item.strip()
@@ -196,7 +185,9 @@ def guid_from_answer(answer, name: str, error: type = RuntimeError) -> str:
     """
     first = answer[0] if isinstance(answer, list) and answer else answer
     candidate = _guid_in(first)
-    if _is_guid(candidate):
+    from resource_explorer.egeria_ids import is_guid_reference
+
+    if is_guid_reference(candidate):
         return candidate
     if isinstance(answer, str) and is_absent(answer) == ABSENT:
         return ""
