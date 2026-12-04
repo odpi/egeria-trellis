@@ -509,6 +509,11 @@ All query metrics are stored locally in `data/metrics.db` regardless of MLflow s
 New to Trellis entirely? Start at the [workspace quickstart](../../QUICKSTART.md), which gets
 both apps running without needing an Egeria server.
 
+### Guides
+
+- [Configuration guide](docs/configuration-guide.md): install, settings, identities, health and logs
+- [User guide](docs/user-guide.md): signing in, asking questions, reports, plans and dashboards
+
 ### Getting started
 
 - [Quick Start](docs/user-docs/QUICK_START.md) — this app specifically, in five minutes

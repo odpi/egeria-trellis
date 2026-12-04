@@ -45,9 +45,9 @@ and copy each package's `.env.example` to `.env`. Then, in `packages/egeria-advi
 
 | Setting | What it is |
 |---|---|
-| `EA_DAEMON_USER_ID` / `EA_DAEMON_USER_PASSWORD` | EA's **own** Egeria service account, never a person. EA uses it for its background report-spec sync and for anonymous reads. On the Egeria QuickStart it is `egeriaadvisornpa`, with its password from the QuickStart's user directory. Unset: those paths refuse in words. (Before TR-34 this was `EGERIA_USER` / `EGERIA_PASSWORD`, still read with a startup warning until after 6.3.) |
+| `EA_DAEMON_USER_ID` / `EA_DAEMON_USER_PASSWORD` | EA's **own** Egeria service account, never a person. EA uses it for its background report-spec sync and for anonymous reads. On the Egeria QuickStart it is `egeriaadvisornpa`, with its password from the QuickStart's user directory. Unset: those paths refuse in words. (Previously this was `EGERIA_USER` / `EGERIA_PASSWORD`, still read with a startup warning until after 6.3.) |
 | `PGVECTOR_PASSWORD` | The `egeria_advisor` Postgres role's password. Required, with no default. |
-| `EGERIA_VIEW_SERVER_URL` / `EGERIA_VIEW_SERVER` | Only if your Egeria isn't the local default (`https://localhost:9443`, `view-server`). |
+| `EGERIA_VIEW_SERVER_URL` / `EGERIA_VIEW_SERVER` | Only if your Egeria isn't the local default (`https://localhost:9443`, `qs-view-server`). |
 
 Don't set `EGERIA_USER` / `EGERIA_USER_PASSWORD` for the EA server: those are pyegeria's names for running its tools
 as yourself in a shell, and EA warns at startup if it sees them.
