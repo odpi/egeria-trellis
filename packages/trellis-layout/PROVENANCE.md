@@ -20,12 +20,13 @@ Every file under `trellis_layout/` except `__init__.py` is a copy of a file unde
 
 ## Changes in trellis
 
-6 file(s) differ from upstream, marked "modified in trellis" below with both sha256 values, and 6 file(s) are new in trellis (no upstream), marked "new in trellis". Every other file is byte-identical to upstream.
+7 file(s) differ from upstream, marked "modified in trellis" below with both sha256 values, and 6 file(s) are new in trellis (no upstream), marked "new in trellis". Every other file is byte-identical to upstream.
 
 - `recognizer/suggest.py`: lines 47-48 imported `recognizer` as a top-level package, which works only with `trellis_layout/` itself on `sys.path`; they now import relatively, with the script fallback the other recognizer modules use, so `trellis_layout.recognizer.suggest` imports by the package name. No other line changed in that step.
 - D-LS-5: suggester follow-ups. `recognizer/suggest.py` gains a workspace-structure signal (reported, not scored), a `suggested_composition` field with `composition` kept as a deprecated alias, and the ranking order is unchanged; `tests/test_suggest.py` gains tests for the new signal and field; `tests/test_suggest_eval.py`'s expected top-1 for four seen trees was updated to match, with its docstring. `recognizer/suggest.py` carries both changes: the import change above, then this one.
 - D-LP-3: the `lakehouse-partitions` profile 0.1.0 (proposed) is new in trellis, with its sample generator `samples/lakehouse_gen.py`, the committed sample list `samples/lakehouse_sample.paths.tsv` (seed 1) and three tests (`tests/test_lakehouse_profile.py`, `tests/test_lakehouse_gen.py`, and the data-dependent `tests/test_lakehouse_oracle.py`, which skips without `LAYOUT_CAE_TESTBED_DIR`). `samples/cae_testbed_lists.py` gains `--lakehouse`, which writes that test's path lists from a generated CAE testbed store; `SOURCES.md` gains the profile's sources.
 - D-LP-3: `tests/test_cae_sweep_oracle.py`'s tier-3 test now asks for its path list (which skips when it was not made) before it reads the ground truth, so the oracle tests skip, rather than fail, when `LAYOUT_CAE_TESTBED_DIR` names a folder without the lists.
+- `recognizer/recognize.py`: `finding_id` normalises the path to Unicode NFC before hashing it, so findings keep one id across hosts (macOS can return decomposed names where Linux returns composed ones). The path a finding reports is unchanged; ASCII paths keep their ids. No other line changed.
 
 ## Files
 
@@ -65,7 +66,7 @@ beyond these rows and `__init__.py`. New public profiles are added here, not ups
 | `recognizer/layout_profile.py` | `6a181aefa42fc7e1bc46c64f5d69f7a75d3b9d51` | `19e724d690f6271661cabcdbb6ccaa17440ca6e5ac2e0380f46d5659857a3b23` | `19e724d690f6271661cabcdbb6ccaa17440ca6e5ac2e0380f46d5659857a3b23` | copied |
 | `recognizer/listpaths.py` | `dfa6e84a9e3a04182c094f38a261b4a0dfe3596a` | `88a3dad1b02fd04578a9019a477d2cc98ddd86825d194aa8191da83aa332363b` | `88a3dad1b02fd04578a9019a477d2cc98ddd86825d194aa8191da83aa332363b` | copied |
 | `recognizer/manifests.py` | `805c40d4444337dc77d4a3e39d14ff7949286966` | `6fd8f0e28a8e63e9db5a537a015f013757eeeb7ab45f2cbab78e8132a7912889` | `6fd8f0e28a8e63e9db5a537a015f013757eeeb7ab45f2cbab78e8132a7912889` | copied |
-| `recognizer/recognize.py` | `9101d344c67f9ab2fdd41735140b23825659a3b0` | `c5eacbba5d990d990cf21c9302d1df4d03f2d62f8bb8299d289b775876492ab3` | `c5eacbba5d990d990cf21c9302d1df4d03f2d62f8bb8299d289b775876492ab3` | copied |
+| `recognizer/recognize.py` | `9101d344c67f9ab2fdd41735140b23825659a3b0` | `c5eacbba5d990d990cf21c9302d1df4d03f2d62f8bb8299d289b775876492ab3` | `85fe470314ac3eb13d7aa624a4405c550c757a9ed84c4d0dd4a9f397295d4658` | modified in trellis |
 | `recognizer/suggest.py` | `52846f989b0a4bb46622a52696866675f2b3b807` | `17c635a2cc66e1def380e55d5ae8245be51dcb32ddf7d347c6f6da0fb4f55de0` | `c21f71395e05a3dbff7ae3861b116dd889c6fb22e41e6ed694768dc42ef07546` | modified in trellis |
 | `samples/bids_gen.py` | `e95d6563d3f3cde322ec2b551bd4ab49a9aa5788` | `1ecee37f8c5df63d0fb75f7472835212e10b91473c0e92c6dc5f4935cc06c0c8` | `1ecee37f8c5df63d0fb75f7472835212e10b91473c0e92c6dc5f4935cc06c0c8` | copied |
 | `samples/cae_sweep_fixture.paths.tsv` | `30508fff67aa5375d4819311ec5957adbefcc357` | `8047c7625bfa98faa5e6d722d9384196f98d2da8e96f9509b149204c417f170f` | `8047c7625bfa98faa5e6d722d9384196f98d2da8e96f9509b149204c417f170f` | copied |
