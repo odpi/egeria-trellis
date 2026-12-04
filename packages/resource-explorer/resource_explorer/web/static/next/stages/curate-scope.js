@@ -29,6 +29,7 @@ import {
   postCatalogueCommit, getCatalogueCommitRecord, getCatalogueLatestCommit, postCatalogueReadBack, postCatalogueReanchor,
 } from '/static/re-api.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
+import { shortGuid } from '/static/next/guid-label.js';
 import { state, esc } from '/static/next/app.js';
 import { contentsChosen, contentsUndecided } from '/static/next/stages/curate-counts.js';
 import { setCommitLine, commitLineFromRecord } from '/static/next/stages/curate-tabs.js';
@@ -450,7 +451,7 @@ export function reanchorButtonHtml(db, me, endpoint = {}) {
 /** The confirm's words, from the button's own data: the count, the type read, the result, the undo. */
 export function reanchorConfirmText(btn) {
   const d = btn.dataset;
-  return `Add ${d.linkType} from ${String(d.reGuid).slice(0, 8)} to each of the pack's ${d.toAdd} schemas.\n`
+  return `Add ${d.linkType} from ${shortGuid(d.reGuid)} to each of the pack's ${d.toAdd} schemas.\n`
     + `Only adding: the pack's elements are not changed and nothing is deleted.\n`
     + `After the press: ${d.membersAfter} members.\n`
     + 'Every relationship added is listed by its GUID, so each can be removed on its own.';
@@ -461,7 +462,7 @@ export function reanchorPlanHtml(endpoint, me = '') {
   if (endpoint.error) return `<div data-scope-endpoint-plan="unread" class="mb-s1 text-caveat text-ink-muted">this endpoint: ${esc(endpoint.words)}</div>`;
   const plan = endpoint.plan;
   if (!plan) return '';
-  const short = (g) => (g ? `<span class="font-mono">${esc(String(g).slice(0, 8))}</span>` : '—');
+  const short = (g) => (g ? `<span class="font-mono">${esc(shortGuid(g))}</span>` : '—');
   const hangs = (h) => {
     const a = h.annotations === null || h.annotations === undefined ? 'annotations not read' : `${h.annotations} annotation${h.annotations === 1 ? '' : 's'} naming it`;
     return `${a} · ${h.rules} published rule${h.rules === 1 ? '' : 's'} · catalog target ${h.catalog_target ? short(h.catalog_target) : 'none'}`;
