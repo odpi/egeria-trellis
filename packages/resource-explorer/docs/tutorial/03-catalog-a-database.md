@@ -30,9 +30,9 @@ The publish table, the **Publish** press and what it sends are described in [the
 
 ## 4. Declared measures: what publishes and what does not
 
-On a database where a library step has run, the Describe tab carries a "PUBLISH · DECLARED MEASURES" table. This one is the throwaway `laz_local_re_reproof_postreset_1025`; its table takes about 40 seconds to answer, so wait for it.
+On a database where a library step has run, the Describe tab carries a "PUBLISH · DECLARED MEASURES" table. This one is a test database; its table takes about 40 seconds to answer, so wait for it.
 
-![The declared-measures table on the throwaway, scrolled to the right. The row "never_analyzed_tables · tables", 4 tables, 2026-10-25 01:36, measured, resource, ResourceMeasureAnnotation, has a Publish button and a "Keep in RE" button, the words "will publish · peterprofile · 2026-10-29 14:32 · sent by every commit until Keep in RE", and a green "✓ published · read back 2026-10-29 14:34". Rows above and below read "not chosen · stays in RE" and "○ local · not published".](images/03-database/03-declared-measures-re-row.webp)
+![The declared-measures table on the test database, scrolled to the right. The row "never_analyzed_tables · tables", 4 tables, 2026-10-25 01:36, measured, resource, ResourceMeasureAnnotation, has a Publish button and a "Keep in RE" button, the words "will publish · peterprofile · 2026-10-29 14:32 · sent by every commit until Keep in RE", and a green "✓ published · read back 2026-10-29 14:34". Rows above and below read "not chosen · stays in RE" and "○ local · not published".](images/03-database/03-declared-measures-re-row.webp)
 
 *RE's own row, never_analyzed_tables: "will publish · peterprofile · 2026-10-29 14:32 · sent by every commit until Keep in RE" and "✓ published · read back 2026-10-29 14:34". The other rows read "not chosen · stays in RE" and "○ local · not published".*
 
