@@ -25,6 +25,7 @@ import hashlib
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 try:
@@ -57,11 +58,13 @@ DEFAULT_PROFILES = Path(__file__).resolve().parent.parent / "profiles"
 def finding_id(profile: Profile, rule_id: str, path: str, origin: str | None = None) -> str:
     """Stable across surveys: the DEFINING profile (J6, D-J3: the profile whose file defines the rule, `origin`; an in-place replacement defines it anew),
     that profile's MAJOR version, the rule and the repo-relative path. No time, run id or tree sha, and no composed profile id: the same rule on the same path
-    keeps its id whichever profile or composition ran it. Without `origin` the run's profile is used (the pre-J6 id)."""
+    keeps its id whichever profile or composition ran it. Without `origin` the run's profile is used (the pre-J6 id).
+    The path is hashed in Unicode NFC, so a path keeps one id on every host (macOS can return decomposed names); the finding still reports the path as found."""
     if origin is None:
         pid, major = profile.profile_id, profile.major
     else:
         pid, major = origin, dict(profile.composed_of).get(origin, profile.version).split(".")[0]
+    path = unicodedata.normalize("NFC", path)
     return hashlib.sha256(f"{pid}@{major}|{rule_id}|{path}".encode("utf-8")).hexdigest()[:16]
 
 
