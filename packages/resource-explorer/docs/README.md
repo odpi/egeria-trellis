@@ -1,6 +1,6 @@
 # Resource Explorer documentation
 
-70 documents, grouped by what they *are* rather than what they are about — the
+71 documents, grouped by what they *are* rather than what they are about — the
 distinction that matters when deciding whether one is still live.
 
 **Generated from each document's own `**Status:**` line**, not from a
@@ -18,7 +18,7 @@ where their work stands on main: [design-notes/README.md](design-notes/README.md
 
 - the [user guide](user-guide.md), for what each screen does and how to use it;
 - the [tutorial](tutorial/README.md), which follows one story from sign-in to publishing;
-- the [admin guide](admin-guide.md), for installing, configuring and operating it;
+- the [configuration guide](configuration-guide.md), for installing, configuring and operating it, with every setting;
 - [Deploying, configuring and running Trellis with the Egeria QuickStart](../../../docs/deploying-trellis-with-quickstart.md), for running it beside an Egeria QuickStart.
 
 **Start here if you add your own analysis:** the [tutorial](../../trellis-analytics/docs/TUTORIAL-ADD-AN-ANALYTIC-STEP-2026-10-30.md), then the reference, [extending-with-analyses.md](extending-with-analyses.md).
@@ -38,8 +38,6 @@ Decisions and models. Cited from source where a comment cannot restate them.
 
 - **[a2a.md](a2a.md)** — 2026-11-22  
   live. The A2A server surface (one service, routed by path)
-- **[admin-guide.md](admin-guide.md)** — 2026-12-04  
-  live. Operator guide; the best-maintained user-facing document
 - **[architecture-recovery-extraction-design.md](architecture-recovery-extraction-design.md)** — 2026-09-03  
   design reference. Part of the architecture-recovery design — split out 2026-09-03
 - **[architecture-recovery-in-practice.md](architecture-recovery-in-practice.md)** — 2026-09-02  
@@ -50,6 +48,8 @@ Decisions and models. Cited from source where a comment cannot restate them.
   not scheduled
 - **[BUILDER-BRIEF-CHECKLIST.md](BUILDER-BRIEF-CHECKLIST.md)** — 2026-10-14  
   live. Short checklist for every builder brief
+- **[configuration-guide.md](configuration-guide.md)** — 2026-12-04  
+  live. Operator guide; the best-maintained user-facing document
 - **[cross-resource-test-protocols.md](cross-resource-test-protocols.md)** — 2026-10-17  
   Ready for manual and automated verification
 - **[ddl-analysis-table-rows.md](ddl-analysis-table-rows.md)** — 2026-11-03  
@@ -179,6 +179,7 @@ The work is done and these are NOT archive candidates: source comments point her
 
 Includes the user-facing guides. Anything here without a Status line is a candidate for gaining one.
 
+- **[admin-guide.md](admin-guide.md)** — 2026-12-04
 - **[open-data-adapters.md](open-data-adapters.md)** — 2026-11-03
 - **[schema-apply.md](schema-apply.md)** — 2026-11-21
 - **[tr115-external-schema-plan.md](tr115-external-schema-plan.md)** — 2026-11-22

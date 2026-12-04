@@ -19,7 +19,7 @@ credential is chosen for a run, and what the user is told.
 databases first, filesystems and portals where the same shape applies. Access
 *to Resource Explorer itself* (sign-in through Egeria, session tokens,
 governance zones for what RE publishes) is unchanged and documented in
-`admin-guide.md` under *Authentication* and *Governance zones*.
+`configuration-guide.md` under *Authentication* and *Governance zones*.
 
 ---
 
@@ -321,7 +321,7 @@ action to the resource owner naming the exact grant, engine-specific:
 
 ## 8 · Resource Explorer's own identities
 
-Unchanged by this model and documented in `admin-guide.md`: users sign in
+Unchanged by this model and documented in `configuration-guide.md`: users sign in
 with an Egeria user id and password, exchanged once for a bearer token and
 never stored; RE publishes into a draft governance zone and promotes on
 curate-accept; the service account in `.env` is what RE uses toward Egeria.
@@ -339,7 +339,7 @@ caller's account, and applies `OpenMetadataAccessSecurityConnector
 zone_access.py`, which cites the connector's source lines). Anything RE cannot
 read denies, with the reason. A Portal `curator` or `admin` role claim is an
 interim override until Egeria role appointments are read. The rule, the
-per-item Publish behaviour and the words on screen are in `admin-guide.md`,
+per-item Publish behaviour and the words on screen are in `configuration-guide.md`,
 "Who may curate and publish".
 
 **Every resource write asks the same question (Brief Z2, 2026-10-10).** The

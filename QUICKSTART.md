@@ -305,6 +305,6 @@ run does not by itself prove your database is wired up. The honest check is step
 | Understand the repo layout and constraints | [README.md](README.md) |
 | Work on Resource Explorer | [packages/resource-explorer/README.md](packages/resource-explorer/README.md), then its `CLAUDE.md` |
 | Work on Egeria Advisor | [packages/egeria-advisor/README.md](packages/egeria-advisor/README.md), then its `CLAUDE.md` |
-| Use Resource Explorer's UI in earnest | [user-guide.md](packages/resource-explorer/docs/user-guide.md) and [admin-guide.md](packages/resource-explorer/docs/admin-guide.md) |
+| Use Resource Explorer's UI in earnest | [user-guide.md](packages/resource-explorer/docs/user-guide.md) and [configuration-guide.md](packages/resource-explorer/docs/configuration-guide.md) |
 | Know what is being worked on | [packages/resource-explorer/docs/Backlog.md](packages/resource-explorer/docs/Backlog.md) |
 | Add a shared library | [README.md](README.md) — "Notes for contributors" |
