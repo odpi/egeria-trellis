@@ -27,6 +27,7 @@
  * from which button was pressed. A number the survey did not carry is "–", never 0.
  */
 import { esc, state } from '/static/next/app.js';
+import { shortGuid } from '/static/next/guid-label.js';
 import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystemReach, runWalkExtensions,
   runFileProfiles, readFileProfilesFromEgeria, publishFileProfiles, publishChosenMeasures, runFilesystemAnalysis, runNarrativeDocs, runClassMatch,
   pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, putFilesystemLayoutProfiles,
@@ -68,7 +69,7 @@ export const FOLDER_SURVEY_WORDS = {
   surveyedBy: (who, date) => `surveyed by ${who}${date ? ` · ${date}` : ''}`,
   capped: (why) => `capped${why ? ` (${why})` : ''} · not the whole tree`,
   complete: 'walked to the end of every folder it entered',
-  published: (guid, landed) => `published${landed ? ` · ${landed}` : ''}${guid ? ` · report ${String(guid).slice(0, 8)}` : ''}`,
+  published: (guid, landed) => `published${landed ? ` · ${landed}` : ''}${guid ? ` · report ${shortGuid(guid)}` : ''}`,
   notPublished: 'kept here · not published to Egeria',
   notPublishedWhy: (why) => `not published · ${why}`,
   pathChecked: (p) => `path checked: ${p}`,
@@ -135,7 +136,7 @@ export const FOLDER_SURVEY_WORDS = {
   derivedAt: (date) => `derived${date ? ` · ${date}` : ''}`,
   notPriced: 'not priced',
   derivedKept: "kept here · sent to Egeria in the walk's own survey report when that walk is published",
-  derivedPublished: (guid) => `in Egeria · report ${String(guid || '').slice(0, 8)}`,
+  derivedPublished: (guid) => `in Egeria · report ${shortGuid(guid || '')}`,
   // Files build step 7: the narrative files read in full (F11's long form).
   narrativeHeading: 'Narrative files, read in full',
   narrativePress: 'Read narrative files',

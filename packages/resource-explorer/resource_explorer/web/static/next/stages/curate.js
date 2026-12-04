@@ -11,6 +11,7 @@
  */
 import { ago, publishedEarlierSentence, PUBLISHED_EARLIER_WORD } from '/static/next/format.js';
 import { stateEntry } from '/static/next/glyphs.js';
+import { shortGuid } from '/static/next/guid-label.js';
 import { openDialog, closeCellDetail } from '/static/next/worklist.js';
 import {
   getComponentFinder, getBulkFacts, getCuratePlan, curateCommit, getCuration, pollActivity,
@@ -404,7 +405,7 @@ export function curateWritesHtml(plan, picks, subCount, containers = 0) {
   lines.push(`<span class="tnum">${w.survey_reports_linked || 0}</span> survey report${w.survey_reports_linked === 1 ? '' : 's'} already linked, not copied${
     w.last_published_at ? ` · last <span class="tnum">${esc(ago(w.last_published_at))}</span>${
       w.published_state === 'published_earlier' ? ` · <span title="${esc(publishedEarlierSentence(w))}">${esc(PUBLISHED_EARLIER_WORD)}</span>` : ''}` : ''}${
-    w.catalogued ? ` · <span class="font-mono">${esc(String(w.asset_guid).slice(0, 8))}…</span> is the asset` : ' · no asset yet'}`);
+    w.catalogued ? ` · <span class="font-mono">${esc(shortGuid(w.asset_guid))}…</span> is the asset` : ' · no asset yet'}`);
   return lines.map((l) => `<div class="text-caveat text-ink">${l}</div>`).join('');
 }
 
@@ -1878,7 +1879,7 @@ export function blueprintRowHtml(bp) {
     </div>
     ${accepted
       ? (bp.materialized
-          ? `<div class="mt-[2px] text-caveat text-ink" data-in-egeria="yes">${stateCue('measured', 'in Egeria')} Solution Blueprint · <span class="font-mono">${esc((bp.materialized.guid || '').slice(0, 8))}…</span></div>
+          ? `<div class="mt-[2px] text-caveat text-ink" data-in-egeria="yes">${stateCue('measured', 'in Egeria')} Solution Blueprint · <span class="font-mono">${esc(shortGuid(bp.materialized.guid || ''))}…</span></div>
              ${membershipHonestyLine(bp)}`
           : `<div class="mt-[2px] text-caveat" data-in-egeria="no">${stateCue('unrun', 'accepted · not in Egeria yet', 'Accepting is a decision. Nothing is written to Egeria until Publish is pressed.')}</div>`)
       : rejected

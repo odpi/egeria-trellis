@@ -3,6 +3,7 @@
  * the resource-removal files the source scan guards. */
 import { deleteWorkList } from '/static/re-api.js';
 import { inPageConfirm, inPageNotice } from '/static/next/confirm-dialog.js';
+import { shortGuid } from '/static/next/guid-label.js';
 
 export function deleteListButtonHtml() {
   return `<button data-act="delete-list" class="cursor-pointer bg-transparent text-state-warn underline"
@@ -14,7 +15,7 @@ export function deleteListButtonHtml() {
 export function deleteConfirmMessage(wl, n) {
   const noun = { database: 'databases', filesystem: 'file systems', repo: 'repositories' }[wl.entity_type] || 'members';
   const egeria = wl.egeria_guid
-    ? `The Egeria Collection it published stays in Egeria (${String(wl.egeria_guid).slice(0, 8)}).`
+    ? `The Egeria Collection it published stays in Egeria (${shortGuid(wl.egeria_guid)}).`
     : 'It was never published to Egeria.';
   return `Removes '${wl.display_name || wl.slug}' from Resource Explorer. Its ${n} ${noun} stay registered. ${egeria} This cannot be undone.`;
 }
