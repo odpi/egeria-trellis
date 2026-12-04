@@ -6,7 +6,7 @@
 `packages/resource-explorer`:
 
     resource_explorer.__file__ =
-    /Users/dwolfson/localGit/egeria-v6/trellis-re-resync-heal/packages/resource-explorer/resource_explorer/__init__.py
+    ~/localGit/egeria-v6/trellis-re-resync-heal/packages/resource-explorer/resource_explorer/__init__.py
 
 Signing verified with a real `git commit -s -S` (`%G?` = G), then dropped.
 

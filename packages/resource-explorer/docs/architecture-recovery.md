@@ -21,7 +21,7 @@ produces *design* metadata (Egeria Area 7) rather than measurements.
 
 
 > **Note on source tree.** The Egeria-side grounding in §3 (types, enums, pyegeria client methods) was
-> verified against `/Users/dwolfson/localGit/egeria-v6/egeria` and `egeria-python` and is unaffected by
+> verified against `~/localGit/egeria-v6/egeria` and `egeria-python` and is unaffected by
 > the repo migration. **RE-side references — gap numbers, file paths, line numbers — were derived from
 > the pre-migration standalone `resource-explorer` repo and inherit the staleness documented in
 > `survey-model.md`.** Re-verify anything RE-specific against
@@ -98,7 +98,7 @@ That second effect is the stronger business case.
 
 ## 3. Grounding — verified facts about the target types
 
-All verified against the local Egeria checkout (`/Users/dwolfson/localGit/egeria-v6/egeria`) and
+All verified against the local Egeria checkout (`~/localGit/egeria-v6/egeria`) and
 `egeria-python`, not from documentation alone.
 
 ### 3.1 `SolutionComponentType` is a small closed vocabulary

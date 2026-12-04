@@ -6,7 +6,7 @@
 Egeria**, by instruction. Every live question is listed under "Not verified without live Egeria".
 
 Verified import path: `uv run python -c "import resource_explorer; print(resource_explorer.__file__)"` printed
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-slice-b/packages/resource-explorer/resource_explorer/__init__.py`,
+`~/localGit/egeria-v6/trellis-re-slice-b/packages/resource-explorer/resource_explorer/__init__.py`,
 inside the builder's own worktree. Tests ran with `PGVECTOR_PORT=1` and temp SQLite registries (asserted in the fixtures).
 
 **Decision (project owner, 2026-10-05):** "Go with the schema-kind door." One SCHEMA-kind catalog target per chosen

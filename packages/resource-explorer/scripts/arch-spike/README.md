@@ -826,7 +826,7 @@ follow for Phase 1:
 **45. The port reproduces the spike exactly on the trellis target — component set, counts, and
 file-partition all match.** Ran `ArchDetectSurveyor`/`ArchCouplingSurveyor` (`resource_explorer/
 surveyors/sub_surveyors/arch_recovery_{detect,coupling}.py`, commit `45b8be3`) directly against
-`/Users/dwolfson/localGit/egeria-v6/trellis` with an isolated throwaway SQLite registry, read the
+`~/localGit/egeria-v6/trellis` with an isolated throwaway SQLite registry, read the
 result back out of `project_analysis_findings`/`project_analysis_metrics` (the real
 `persist_ir()`/registry path, not a re-implementation), and fed it into `score.py` via a small
 loader shim (`load_ir` monkeypatch — no changes to `score.py` itself).
@@ -849,7 +849,7 @@ IR-level merge, does **not** apply the spike's +10-confidence-per-agreement boos
 
 **46. The port has a severe, previously-unknown regression on the deployment perspective —
 T1 recall drops from 18/27 (67%) to 2/27 (7%) — and it is NOT the known merge difference.**
-Same method against `/Users/dwolfson/localGit/egeria-v6/egeria-workspaces-fs`:
+Same method against `~/localGit/egeria-v6/egeria-workspaces-fs`:
 
 | | spike (`ir/egeria-workspaces.json`) | port |
 |---|---|---|

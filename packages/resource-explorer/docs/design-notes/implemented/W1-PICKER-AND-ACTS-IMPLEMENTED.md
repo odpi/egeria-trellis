@@ -4,7 +4,7 @@ Source: `REPLY-DESIGNER-WORK-LISTS-VS-INVESTIGATIONS.md` §2 (picker) and §4 (s
 bar, report and member-list acts). Built on origin/main 346770d4.
 
 Environment proof: `resource_explorer.__file__` =
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-w1-picker/packages/resource-explorer/resource_explorer/__init__.py`
+`~/localGit/egeria-v6/trellis-re-w1-picker/packages/resource-explorer/resource_explorer/__init__.py`
 (inside the builder's own worktree).
 
 ## What changed

@@ -4,7 +4,7 @@ Implemented 2026-10-01 on `re/run-failure-surfaced`.
 
 Environment proof (before any test):
 `resource_explorer/__init__.py` resolved to
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-run-failure-surfaced/packages/resource-explorer/resource_explorer/__init__.py`.
+`~/localGit/egeria-v6/trellis-re-run-failure-surfaced/packages/resource-explorer/resource_explorer/__init__.py`.
 
 ## Defect
 

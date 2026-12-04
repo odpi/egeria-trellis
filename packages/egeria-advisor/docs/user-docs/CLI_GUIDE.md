@@ -11,7 +11,7 @@ The Egeria Advisor CLI provides an easy-to-use command-line interface for queryi
 ### 1. Install CLI Dependencies
 
 ```bash
-cd /home/dwolfson/localGit/egeria-v6/egeria-advisor
+cd ~/localGit/egeria-v6/egeria-advisor
 source .venv/bin/activate
 
 # Install with CLI dependencies

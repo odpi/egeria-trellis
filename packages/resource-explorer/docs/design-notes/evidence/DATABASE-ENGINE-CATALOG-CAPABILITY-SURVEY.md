@@ -50,7 +50,7 @@ there). Those six engines are **not** part of this pass — researching them
 to the same standard as the six below is a separate, similarly-sized task.
 This survey answers the Egeria-native-survey-service question for the six
 engines actually in scope (§5 of each section below) and confirms via the
-Egeria source tree (`/Users/dwolfson/localGit/egeria-v6/egeria/open-
+Egeria source tree (`~/localGit/egeria-v6/egeria/open-
 metadata-implementation/adapters/open-connectors/data-manager-connectors/`)
 that connector directories exist today only for `postgres-server-connectors`,
 `oracle-server-connectors`, `mssql-server-connectors`, `duckdb-connectors`,

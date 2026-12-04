@@ -72,8 +72,8 @@ The screen does not mark which survey is the overview. Use this table:
 | Stage | Repository | Database | File system |
 |---|---|---|---|
 | Scouting | "Scouting Survey" (9 steps) | "Database Scouting Scan" (3 steps) | The "Folder survey" card: its **Survey** button |
-| Discovery | "Repo Discovery Survey" (9 steps) | none yet (gap G23) | The same "Folder survey" card |
-| Assessment | "Assessment Survey" (14 steps) | none shown on this stage yet (gap G23) | The same "Folder survey" card |
+| Discovery | "Repo Discovery Survey" (9 steps) | none yet | The same "Folder survey" card |
+| Assessment | "Assessment Survey" (14 steps) | none shown on this stage yet | The same "Folder survey" card |
 | Analysis | "Analysis Survey" (11 steps) | "Database Analysis Survey" (8 steps) | The same "Folder survey" card |
 
 A file system has one "Folder survey" card, the same on every stage. Hover over any of its buttons to see what it
@@ -83,7 +83,7 @@ reads, what it stores and what it publishes. Part 5 uses it.
 
 1. **Open a database that has already been surveyed, then click 1 Scouting.**
 
-   Click **DBs** in the sidebar, then a database that the Getting Started tutorial surveyed. The screenshots show the
+   Click **DBs** in the sidebar, then a database that has already been surveyed. The screenshots show the
    Quickstart's `coco_pharma` database, which the screen calls "coco_pharma @ local-docker". The `coco_pharma` you
    registered in part 3 (`coco_pharma_trial` in the screenshots) has nothing to show yet; part 5 surveys it.
 
@@ -146,7 +146,7 @@ reads, what it stores and what it publishes. Part 5 uses it.
 ## What can go wrong
 
 - **A slow pane.** Some stages show "still loading" in the count line for many seconds, without saying what they are
-  waiting for (gap G10). Wait until "still loading" goes before you read the counts.
+  waiting for. Wait until "still loading" goes before you read the counts.
 - **Your new data source shows nothing.** A data source you registered in part 3 has no answers until it is
   surveyed. Most of its questions show ○. That is expected; part 5 runs its first survey.
 

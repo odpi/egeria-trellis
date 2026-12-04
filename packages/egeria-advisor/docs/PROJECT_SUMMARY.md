@@ -1,7 +1,7 @@
 # Egeria Advisor — Project Summary: Phases, Capabilities, Lessons Learned
 
 **Last updated:** 2026-07-11  
-**Repository:** `/home/dwolfson/localGit/egeria-v6/egeria-advisor`  
+**Repository:** `~/localGit/egeria-v6/egeria-advisor`  
 **GitHub:** `https://github.com/dwolfson/egeria-advisor`
 
 ---
@@ -1012,7 +1012,7 @@ every class-containing file, on every ingestion run to date.
   `sample-data/templates/` — was last ingested 2026-07-01, so it reflected
   the pre-refresh state.
 - `config/advisor.yaml`'s `data_sources.egeria_python_path` was a leftover
-  macOS path (`/Users/dwolfson/...`) that doesn't exist on this machine —
+  macOS path (`~/...`) that doesn't exist on this machine —
   dead config, silently bypassed by working fallback paths in
   `advisor/config.py`, but first in the resolution order.
 
@@ -1320,7 +1320,7 @@ system/user prompts to explicitly require the full signature and full docstring 
 
 **5. File paths in answers were absolute, not repo-relative.** `get_class_for_method`,
 `get_class_info`, and `list_classes` all returned the indexed file's full local disk path
-(`/home/dwolfson/localGit/.../data/repos/egeria-python/pyegeria/omvs/automated_curation.py`)
+(`~/localGit/.../data/repos/egeria-python/pyegeria/omvs/automated_curation.py`)
 — meaningless to anyone without this exact machine's directory layout, and `list_classes`'
 existing ad-hoc path-shortening (marker-matching on `/pyegeria/` or `/egeria_java/`) silently
 never fired for Java, since the real Java repo path has no `/egeria_java/` segment (that's

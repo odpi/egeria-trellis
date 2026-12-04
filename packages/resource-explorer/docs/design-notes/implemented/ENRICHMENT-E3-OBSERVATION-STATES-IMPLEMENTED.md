@@ -7,10 +7,10 @@ and what the gate still needs a person for.
 
 ## Environment provenance
 
-- Worktree: `/Users/dwolfson/localGit/egeria-v6/trellis-re-enrichment-e3`, branch `re/enrichment-e3-observation-states`, off origin/main 5f152c74.
+- Worktree: `~/localGit/egeria-v6/trellis-re-enrichment-e3`, branch `re/enrichment-e3-observation-states`, off origin/main 5f152c74.
 - `uv sync --all-packages --extra dev` run in the worktree.
 - `python -c "import resource_explorer; print(resource_explorer.__file__)"` printed
-  `/Users/dwolfson/localGit/egeria-v6/trellis-re-enrichment-e3/packages/resource-explorer/resource_explorer/__init__.py`
+  `~/localGit/egeria-v6/trellis-re-enrichment-e3/packages/resource-explorer/resource_explorer/__init__.py`
   (inside this worktree, not main's checkout), before any test run.
 - Signed commit check: a `git commit -s -S` test commit verified `G`; every commit since is `-s -S`.
 - Harness runs use Node 20 (`nvm use 20`); the default node 18 fails all harness tests at load.

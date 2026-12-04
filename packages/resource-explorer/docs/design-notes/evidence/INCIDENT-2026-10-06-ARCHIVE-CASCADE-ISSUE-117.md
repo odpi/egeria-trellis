@@ -45,7 +45,7 @@ database had no sibling schemas, but that is an inference, not checked.
 
 ## Source and build
 
-Source read: `/Users/dwolfson/localGit/egeria-v6/egeria`, `origin/main` (`git describe`: V5.1-1452-gaf400039c2).
+Source read: `~/localGit/egeria-v6/egeria`, `origin/main` (`git describe`: V5.1-1452-gaf400039c2).
 Both files are under `open-metadata-implementation/common-services/`:
 
 - `generic-handlers/src/main/java/org/odpi/openmetadata/commonservices/generichandlers/OpenMetadataAPIGenericHandler.java`

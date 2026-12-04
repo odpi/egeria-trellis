@@ -64,7 +64,7 @@ Both MCP server entries in `advisor/configdata/mcp_servers.json` — a file chec
 not a per-machine `.env` — hardcode absolute Mac paths:
 
 ```
-"command": "/Users/dwolfson/localGit/egeria-python/.venv/bin/python"
+"command": "~/localGit/egeria-python/.venv/bin/python"
 ```
 
 `pyegeria`'s entry survives on other machines by accident: `advisor/mcp_config.py`'s
@@ -73,11 +73,11 @@ interpreter when `pyegeria` is importable there, silently overriding the JSON. `
 equivalent fallback and fails outright:
 
 ```
-Failed to connect to MCP server dr-egeria: [Errno 2] No such file or directory: '/Users/dwolfson/localGit/egeria-python/.venv/bin/python'
+Failed to connect to MCP server dr-egeria: [Errno 2] No such file or directory: '~/localGit/egeria-python/.venv/bin/python'
 ```
 
 Confirmed live on a Linux checkout where the equivalent real paths exist under
-`/home/dwolfson/localGit/egeria-v6/egeria-python/.venv/bin/python` and
+`~/localGit/egeria-v6/egeria-python/.venv/bin/python` and
 `.../egeria-v6/egeria-workspaces/compose-configs/egeria-quickstart/PyegeriaWebHandler/mcp_server.py`
 — the JSON's `-fs`-suffixed workspace name (`egeria-workspaces-fs`) doesn't even match this
 machine's checkout name (`egeria-workspaces`), so this isn't just an OS path-separator
@@ -97,7 +97,7 @@ touched here — relayed cross-session):**
 
 - **Both hardcoded fields matter, not just `command`.** `args` also points at
   egeria-workspaces' `PyegeriaWebHandler/mcp_server.py`, and the `env` block carries
-  `EGERIA_ROOT_PATH` under `/Users/dwolfson/` plus `EGERIA_VIEW_SERVER_URL=https://localhost:9443`
+  `EGERIA_ROOT_PATH` under `~/` plus `EGERIA_VIEW_SERVER_URL=https://localhost:9443`
   — wrong inside a container regardless of any path fix, since `localhost` there means the
   container itself, not the host running Egeria.
 - **A config-only fix cannot work in the demo/container profile at all.** Verified inside
@@ -123,7 +123,7 @@ touched here — relayed cross-session):**
   every time. `pyegeria` still resolves and connects, MCP agent still pre-warms, EA healthy,
   Portal advisor tile green. (That box has the non-`-fs` sibling checkout this entry's "different
   checkout layout" note called out — `_workspaces_checkout()` resolves to
-  `/home/dwolfson/localGit/v6.1/egeria-workspaces` there.)
+  `~/localGit/v6.1/egeria-workspaces` there.)
 - `fix/ea-image-carries-repo-config` (`501ce84`) — a second, quieter half of the same problem,
   found while testing the first: the 2026-09-06 `config/` → repo-root move (landed on `main` as
   part of the reorg pulled into this checkout) left the EA Docker image not copying the new

@@ -6,7 +6,7 @@ Branch `re/findings-supersession`, tip `2103ea95` before this note.
 ## Environment proof (before any test run)
 
 `uv run python -c "import resource_explorer; print(resource_explorer.__file__)"` printed
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-findings-supersession/packages/resource-explorer/resource_explorer/__init__.py`.
+`~/localGit/egeria-v6/trellis-re-findings-supersession/packages/resource-explorer/resource_explorer/__init__.py`.
 Tests ran with `PGVECTOR_PORT=1` and a temp SQLite registry; nothing touched the shared Postgres or any other service.
 
 ## What was wrong

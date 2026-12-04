@@ -7,7 +7,7 @@ Branch `re/frame-stages-dispatch-order`, off origin/main 01965c5e (includes E1/E
 `uv sync --all-packages --extra dev` in the worktree, then:
 
     resource_explorer.__file__ =
-    /Users/dwolfson/localGit/egeria-v6/trellis-re-frame-dispatch/packages/resource-explorer/resource_explorer/__init__.py
+    ~/localGit/egeria-v6/trellis-re-frame-dispatch/packages/resource-explorer/resource_explorer/__init__.py
 
 It resolves INTO this worktree, not the shared checkout.
 

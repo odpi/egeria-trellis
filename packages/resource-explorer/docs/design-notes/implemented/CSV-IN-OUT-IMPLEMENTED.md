@@ -5,7 +5,7 @@ Slice 2 of REPLY-DESIGNER-DISCOVERY-SOURCES-ALL-KINDS.md (sections 3, 4, 5 and
 Branch `re/csv-in-out`, off origin/main b31530f7.
 
 Resolved checkout for every test run:
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-csv-in-out/packages/resource-explorer/resource_explorer/__init__.py`
+`~/localGit/egeria-v6/trellis-re-csv-in-out/packages/resource-explorer/resource_explorer/__init__.py`
 (`uv run python -c "import resource_explorer; print(resource_explorer.__file__)"`).
 
 ## The column contract (`batch_io.py`)

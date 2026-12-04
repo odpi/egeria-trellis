@@ -8,7 +8,7 @@ Branch `re/false-zero-publish-hotfix`, cut from main 46653b28.
 
 ```
 $ uv run python -c "import resource_explorer; print(resource_explorer.__file__)"
-/Users/dwolfson/localGit/egeria-v6/trellis-re-false-zero-publish/packages/resource-explorer/resource_explorer/__init__.py
+~/localGit/egeria-v6/trellis-re-false-zero-publish/packages/resource-explorer/resource_explorer/__init__.py
 ```
 
 That path is INSIDE this worktree (`trellis-re-false-zero-publish`), not main's

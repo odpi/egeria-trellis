@@ -23,7 +23,7 @@ There are two ways to reach it:
   every day, so work from one day is gone the next. It is sometimes a little behind the latest code, so a screen may
   differ slightly from a screenshot.
 - **Your own Egeria Workspaces**, from the egeria-workspaces repository. You install and configure
-  [Resource Explorer](glossary.md#resource-explorer) in a separate step. The Getting Started tutorial covers both.
+  [Resource Explorer](glossary.md#resource-explorer) in a separate step. The [deployment guide](../../../../docs/deploying-trellis-with-quickstart.md) covers both.
 
 ## The story you follow
 
@@ -182,7 +182,7 @@ change from release to release. Some things are marked as not built yet. Your fe
 The whole tutorial takes about two and a half hours, in parts of 10 to 25 minutes. Each part ends at a natural place
 to stop. A sign-in lasts about an hour, so you will be asked to sign in again at least once.
 
-**Not covered here.** Installing and configuring Resource Explorer is in the Getting Started tutorial. Automate,
+**Not covered here.** Installing and configuring Resource Explorer is in the [deployment guide](../../../../docs/deploying-trellis-with-quickstart.md). Automate,
 adding your own analyses, questions or surveys, and Admin are in the Advanced tutorial. So is the command line. Part 13
 points to each.
 

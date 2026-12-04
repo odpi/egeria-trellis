@@ -2,11 +2,11 @@
 
 ## Environment confirmation (recorded before any test run)
 
-Worktree `/Users/dwolfson/localGit/egeria-v6/trellis-re-native-on-enrichment`, after
+Worktree `~/localGit/egeria-v6/trellis-re-native-on-enrichment`, after
 `uv sync --all-packages --extra dev`:
 
     resource_explorer.__file__ =
-    /Users/dwolfson/localGit/egeria-v6/trellis-re-native-on-enrichment/packages/resource-explorer/resource_explorer/__init__.py
+    ~/localGit/egeria-v6/trellis-re-native-on-enrichment/packages/resource-explorer/resource_explorer/__init__.py
 
 It resolves into this worktree.
 

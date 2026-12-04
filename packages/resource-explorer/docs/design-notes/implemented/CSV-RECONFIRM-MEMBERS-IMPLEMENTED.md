@@ -5,7 +5,7 @@ Found by the owner's gate walk of CSV in/out (PR #441): re-importing the same fi
 and confirming reset the rationale and state of members the owner had since edited.
 
 Environment proof: `resource_explorer.__file__` printed
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-csv-reconfirm/packages/resource-explorer/resource_explorer/__init__.py`.
+`~/localGit/egeria-v6/trellis-re-csv-reconfirm/packages/resource-explorer/resource_explorer/__init__.py`.
 
 ## What changed
 - `batch_io.preview_file(..., investigation="")`: reads the investigation's real member rows

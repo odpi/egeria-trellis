@@ -1,7 +1,7 @@
 # Database/filesystem asset self-heal — implemented (2026-10-03)
 
 Environment proof: `resource_explorer.__file__` =
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-dbfs-selfheal/packages/resource-explorer/resource_explorer/__init__.py` (worktree `trellis-re-dbfs-selfheal`, branch `re/db-fs-asset-selfheal`).
+`~/localGit/egeria-v6/trellis-re-dbfs-selfheal/packages/resource-explorer/resource_explorer/__init__.py` (worktree `trellis-re-dbfs-selfheal`, branch `re/db-fs-asset-selfheal`).
 
 ## Defect
 After an Egeria reset, two databases kept `egeria_asset_guid` values Egeria no longer held and

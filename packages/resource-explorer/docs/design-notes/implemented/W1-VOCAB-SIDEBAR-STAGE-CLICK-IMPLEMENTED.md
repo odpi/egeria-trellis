@@ -3,7 +3,7 @@
 Slice W1-C of `REPLY-DESIGNER-WORK-LISTS-VS-INVESTIGATIONS.md` (§1 and §5).
 
 Environment proof: `uv run python -c "import resource_explorer; print(resource_explorer.__file__)"` printed
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-w1-vocab/packages/resource-explorer/resource_explorer/__init__.py`.
+`~/localGit/egeria-v6/trellis-re-w1-vocab/packages/resource-explorer/resource_explorer/__init__.py`.
 Built on origin/main 346770d4. Branch `re/w1-vocab-sidebar-stage-click`.
 
 ## What changed

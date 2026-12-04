@@ -4,7 +4,7 @@ Source: REPLY-DESIGNER-CURATE-AND-UNDERSTANDING-ALL-KINDS.md §1-2 and the slice
 
 Branch `re/curate-ui-databases`, based on `origin/re/curate-authors` (cdc4b9a9), which was NOT yet an ancestor of `origin/main` when this was built. This branch therefore carries the curate-authors backend commit; retarget the PR onto main once re/curate-authors merges (if main has moved to include it by then, merge `origin/main` into this branch with a signed merge commit, do not rebase).
 
-Verified import path: `/Users/dwolfson/localGit/egeria-v6/trellis-re-curate-ui/packages/resource-explorer/resource_explorer/__init__.py`
+Verified import path: `~/localGit/egeria-v6/trellis-re-curate-ui/packages/resource-explorer/resource_explorer/__init__.py`
 
 ## What each band does
 

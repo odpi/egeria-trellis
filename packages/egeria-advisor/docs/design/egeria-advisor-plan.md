@@ -760,7 +760,7 @@ ADVISOR_LOG_LEVEL=INFO
 ### Configuration File (`config/advisor.yaml`)
 ```yaml
 data_sources:
-  egeria_python_path: /home/dwolfson/localGit/egeria-v6/egeria-python
+  egeria_python_path: ~/localGit/egeria-v6/egeria-python
   include_patterns:
     - "*.py"
     - "*.md"

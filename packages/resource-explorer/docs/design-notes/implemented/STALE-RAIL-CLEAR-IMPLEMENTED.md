@@ -5,7 +5,7 @@ Fixes `docs/Backlog.md` "Stale evidence rail outside the Context tab". Owner scr
 
 Environment check (before any test):
 `uv run python -c "import resource_explorer; print(resource_explorer.__file__)"` ->
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-stale-rail/packages/resource-explorer/resource_explorer/__init__.py`
+`~/localGit/egeria-v6/trellis-re-stale-rail/packages/resource-explorer/resource_explorer/__init__.py`
 (inside the worktree).
 
 ## Root cause

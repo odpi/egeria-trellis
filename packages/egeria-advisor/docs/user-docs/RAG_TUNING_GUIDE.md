@@ -55,7 +55,7 @@ rag:
 #### 1.3 Test Retrieval Directly
 
 ```bash
-cd /home/dwolfson/localGit/egeria-v6/egeria-advisor
+cd ~/localGit/egeria-v6/egeria-advisor
 source .venv/bin/activate
 python scripts/test_vector_search.py
 ```
@@ -205,7 +205,7 @@ EGERIA_TERMS = {
 ### Fix 1: Lower Retrieval Threshold
 
 ```bash
-cd /home/dwolfson/localGit/egeria-v6/egeria-advisor
+cd ~/localGit/egeria-v6/egeria-advisor
 nano config/advisor.yaml
 ```
 

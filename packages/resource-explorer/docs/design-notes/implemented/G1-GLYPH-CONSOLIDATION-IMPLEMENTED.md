@@ -214,7 +214,7 @@ After that fix, **592 passed, 0 failed**.
 
 ### 3.2 · Served and visually checked
 
-Served on **port 8813** from this worktree (`/Users/dwolfson/localGit/egeria-v6/
+Served on **port 8813** from this worktree (`~/localGit/egeria-v6/
 trellis-g1-glyphs`, NOT the shared checkout — a new `.claude/launch.json` entry
 was added at the user level, `~/.claude/launch.json`, following the pattern the
 other concurrent worktree sessions already use there). Opened with a real browser

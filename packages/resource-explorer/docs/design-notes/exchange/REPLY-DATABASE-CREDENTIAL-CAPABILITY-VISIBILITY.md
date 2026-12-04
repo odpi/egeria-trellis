@@ -3,7 +3,7 @@
 **Replying to:** `ASK-DATABASE-CREDENTIAL-CAPABILITY-VISIBILITY.md` (#251).
 **From:** the design session, 2026-09-24, at the project owner's request.
 **Read against:** `main` at `00f3b615`; Egeria Java source at
-`/Users/dwolfson/localGit/egeria-v6/egeria` (matches the running platform
+`~/localGit/egeria-v6/egeria` (matches the running platform
 version, per `PROBES-2026-09-21.md`).
 **Status:** an opinion for the project owner to turn into a ruling. Piece 1
 of the ask (the visibility probe and banner) does not wait on any of it.

@@ -2,7 +2,7 @@
 
 Source: CLASSIC-VS-NEXT-PARITY-2026-09-30.md s.7c (C-02..C-04, R-42).
 
-Verified import path: `/Users/dwolfson/localGit/egeria-v6/trellis-re-false-capability-claims/packages/resource-explorer/resource_explorer/__init__.py`
+Verified import path: `~/localGit/egeria-v6/trellis-re-false-capability-claims/packages/resource-explorer/resource_explorer/__init__.py`
 
 ## Claim 1: `stages/curate.js` `nonRepoCurateHtml`
 - Before: "tags, feedback and curator notes ... are reachable from the resource header regardless of type".

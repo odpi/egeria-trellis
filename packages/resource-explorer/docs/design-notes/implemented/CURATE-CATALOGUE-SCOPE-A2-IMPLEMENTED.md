@@ -5,7 +5,7 @@ showed on its first real use (`localhost_docker_coco_pharma`). Still **no Egeria
 registry table, and nothing here queries Postgres or Egeria: stored rows only.
 
 Environment proof: `uv run python -c "import resource_explorer; print(resource_explorer.__file__)"` printed
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-scope-a2/packages/resource-explorer/resource_explorer/__init__.py`.
+`~/localGit/egeria-v6/trellis-re-scope-a2/packages/resource-explorer/resource_explorer/__init__.py`.
 
 ## What the first look found, and what changed
 

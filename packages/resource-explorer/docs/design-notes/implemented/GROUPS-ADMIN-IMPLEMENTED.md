@@ -92,7 +92,7 @@ suggestions half; no display work was silently picked up or left undone.
   this pane.
 - **Not verified against a live signed-in session.** The shared dev server
   at `localhost:8810` serves from the main checkout
-  (`/Users/dwolfson/localGit/egeria-v6/trellis`), not this worktree — per
+  (`~/localGit/egeria-v6/trellis`), not this worktree — per
   `CLAUDE.md`'s own warning, pushing to a branch doesn't move what that
   server runs, so a browser click-through there would have shown the old
   deferred-tab code, not this pane. Confirmed this directly (diffed

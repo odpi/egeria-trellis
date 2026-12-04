@@ -1,7 +1,7 @@
 # DB remove button — implemented (parity D-10 / F-03)
 
 Environment line: `uv run python -c "import resource_explorer; print(resource_explorer.__file__)"` printed
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-db-remove-button/packages/resource-explorer/resource_explorer/__init__.py`.
+`~/localGit/egeria-v6/trellis-re-db-remove-button/packages/resource-explorer/resource_explorer/__init__.py`.
 
 ## What changed (`web/static/next/app.js`)
 - `bindResourceHeader()` remove handler now calls `removeEntity(apiEntityType(state.resourceType), slug)`

@@ -6,7 +6,7 @@
 branching) — G1's `web/static/next/glyphs.js` `STATES` table is imported here,
 not reinvented.
 **Branch:** `re/g2-questions-headline-slot`, worktree
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-g2-headline` (outside the shared
+`~/localGit/egeria-v6/trellis-re-g2-headline` (outside the shared
 checkout, per the repo's git-hygiene rules).
 **PR:** none opened — dispatch is explicit that no PRs go out tonight; the
 architecture session batches them.

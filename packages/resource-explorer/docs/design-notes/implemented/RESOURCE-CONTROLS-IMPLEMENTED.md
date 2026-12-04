@@ -4,7 +4,7 @@ Implements `REPLY-DESIGNER-RESOURCE-CONTROLS-PLACEMENT.md` (wireframe `ResourceC
 origin/re/design-resource-controls @ dcd9609e). Base: origin/main cf52f4a9.
 
 Environment line (before any test): `uv run python -c "import resource_explorer; print(resource_explorer.__file__)"` printed
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-resource-controls/packages/resource-explorer/resource_explorer/__init__.py`.
+`~/localGit/egeria-v6/trellis-re-resource-controls/packages/resource-explorer/resource_explorer/__init__.py`.
 
 ## What changed, per control
 

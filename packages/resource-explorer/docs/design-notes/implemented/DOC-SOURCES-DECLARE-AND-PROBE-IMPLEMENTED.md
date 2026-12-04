@@ -6,7 +6,7 @@ read-only probe with its states, the ExternalReference on publish"). Slices 2 ("
 **not built here** — out of scope by the brief itself, left for separate future dispatches.
 
 **Branch:** `re/doc-sources-declare-and-probe`, built in an isolated worktree
-(`/Users/dwolfson/localGit/egeria-v6/trellis-re-doc-sources-slice1`), never in the shared checkout.
+(`~/localGit/egeria-v6/trellis-re-doc-sources-slice1`), never in the shared checkout.
 
 **Brief status at start:** `origin/main` (`a90ce17c`, PR #346 merged) did **not** yet carry
 `docs/design-notes/exchange/BRIEF-DATABASE-DOCUMENTATION-SOURCES.md` — PRs #344/#345/#347 referenced in the

@@ -27,7 +27,7 @@ open.
    owner's ten points, each with the files it owns, its dependencies and a done
    test. Order is yours; the dependencies are not.
 2. **Worktrees.** Four exist on `origin/main` under
-   `/Users/dwolfson/localGit/egeria-v6/trellis/.claude/worktrees/` —
+   `~/localGit/egeria-v6/trellis/.claude/worktrees/` —
    `wt-honest`, `wt-design`, `wt-classic`, `wt-admin`. One session per worktree.
    New stream: `git worktree add .claude/worktrees/wt-<name> -b re/<name> origin/main`.
    Keep them there — the previous ones lived under `/private/tmp/…/scratchpad/`
