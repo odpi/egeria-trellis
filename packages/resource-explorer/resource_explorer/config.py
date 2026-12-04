@@ -160,7 +160,7 @@ class PgVectorConfig(BaseSettings):
 # context_compile.MAX_EVIDENCE_SECTIONS). Override with
 # EXPLORER_COMPILE_EVIDENCE_BUDGET_CHARS / EXPLORER_COMPILE_MAX_SECTIONS;
 # 0 for the section cap means no cap. Anyone lowering `num_ctx` should lower
-# the budget with it (docs/admin-guide.md).
+# the budget with it (docs/configuration-guide.md).
 DEFAULT_MODEL_TIER = "dev"
 
 TIER_PRESETS: dict[str, dict[str, Any]] = {

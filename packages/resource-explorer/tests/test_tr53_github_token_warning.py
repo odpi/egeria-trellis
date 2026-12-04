@@ -128,7 +128,7 @@ def _near_token(path: str, first_only: bool = True) -> str:
 
 
 @pytest.mark.parametrize("path", ["QUICKSTART.md", "docs/deploying-trellis-with-quickstart.md",
-                                  "packages/resource-explorer/docs/admin-guide.md"])
+                                  "packages/resource-explorer/docs/configuration-guide.md"])
 def test_the_docs_say_what_happens_without_a_token(path):
     near = _near_token(path)
     assert "60" in near, f"{path}: does not say GitHub allows 60 requests an hour without a token"

@@ -53,7 +53,7 @@ What RE does with a declared step today:
 
 **Limits on main today:**
 
-- **Steps attach to databases only.** File systems and repositories are not offered yet.
+- **Steps attach to databases and file systems.** Repositories are not offered yet.
 - **A step reads, and does nothing else.** It reads through typed, read-only methods. It gets no SQL,
   no password and no Egeria identity, and RE does not yet open a connection to the database for it.
 - **Declare a `result_kind`, but expect no special rendering from it yet.** Understanding has no

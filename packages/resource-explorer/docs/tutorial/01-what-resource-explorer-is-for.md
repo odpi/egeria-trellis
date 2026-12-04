@@ -153,7 +153,10 @@ can answer, it says which survey would. Part 8 shows how.
 
 ## Three promises the screen keeps
 
-- Nothing reaches Egeria until you press **Publish**.
+- Nothing you decide reaches Egeria until a person presses **Publish**. A survey run on a resource linked to a
+  project in Egeria publishes its results when it finishes, and the run dialog says so before you confirm. A
+  scheduled run does the same, writing as Resource Explorer's service account on behalf of the person who set the
+  schedule, who must be allowed to publish the resource.
 - "Nothing found" and "not looked at yet" are always shown differently. One means somebody measured and there was
   nothing. The other means nobody has looked.
 - Every answer can show where it came from.
