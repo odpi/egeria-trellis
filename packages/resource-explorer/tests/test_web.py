@@ -1338,8 +1338,6 @@ class TestEgeriaRules:
         with mock.patch.dict(os.environ, {
             "EGERIA_PLATFORM_URL": "http://localhost:9443",
             "EGERIA_VIEW_SERVER": "view-server",
-            "EGERIA_USER": "steward",
-            "EGERIA_USER_PASSWORD": "steward"
         }):
             with mock.patch("pyegeria.omvs.reference_data.ReferenceDataManager") as MockRD, \
                  mock.patch("pyegeria.omvs.metadata_expert.MetadataExpert") as MockDD:

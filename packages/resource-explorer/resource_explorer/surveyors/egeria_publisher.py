@@ -61,7 +61,6 @@ GITHUB_PLATFORM_DEPLOYED_IMPLEMENTATION_TYPE = "GitHub"
 # ── Egeria connection defaults (standard pyegeria env vars) ──────────────────
 _DEFAULT_PLATFORM_URL = "https://localhost:9443"
 _DEFAULT_VIEW_SERVER = "qs-view-server"
-_DEFAULT_USER = "erinoverview"
 _DEFAULT_TIMEOUT = 30
 
 
@@ -205,7 +204,8 @@ class EgeriaPublisher:
         self._identity = identity
         self.platform_url = platform_url or egeria_platform_url()
         self.view_server = view_server or egeria_view_server()
-        self.user_id = user_id or os.getenv("EGERIA_USER", _DEFAULT_USER)
+        # Not used to sign in: who acts is the signed-in person or a declared RE job.
+        self.user_id = user_id or ""
         # Not used to authenticate: who acts is the factory's business (Brief I). Kept as an
         # attribute only because callers still pass it; never read from the environment.
         self.user_password = user_password or ""

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import asyncio
 from datetime import datetime, timezone
 from pathlib import Path
@@ -68,7 +67,8 @@ class EgeriaFileSystemSurveyor:
     ) -> None:
         self.platform_url = platform_url or egeria_platform_url()
         self.view_server = view_server or egeria_view_server()
-        self.user_id = user_id or os.getenv("EGERIA_USER", "erinoverview")
+        # Not used to sign in: who acts is the signed-in person or a declared RE job.
+        self.user_id = user_id or ""
         self.user_password = user_password or ""   # not used to authenticate (Brief I)
         self._identity = identity
         self._automated_curation = None
