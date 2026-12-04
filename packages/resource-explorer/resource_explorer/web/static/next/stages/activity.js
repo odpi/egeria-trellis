@@ -63,14 +63,18 @@ const STATUS_TONE = {
 };
 const STATUS_GLYPH = { ok: '✓', success: '✓', error: '✗', failed: '✗', running: '◔', queued: '◔', pending: '⏳' };
 
-const GUID_RX = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi;
+// A GUID, optionally led by one Egeria type name ("FileFolder-<uuid>"), the same shape the server accepts
+// (resource_explorer/egeria_ids.py). The type name may not continue a word joined by a hyphen or an
+// underscore ("run-extract-<uuid>" keeps only the uuid), so a bare GUID is found exactly as before.
+const GUID_RX = /((?<![\w-])[A-Za-z][A-Za-z0-9]*-)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi;
 
 /** Same short-GUID-with-copy convenience classic's activity log offers,
- *  applied AFTER esc() so it operates on already-safe text. */
+ *  applied AFTER esc() so it operates on already-safe text. The copy is the
+ *  whole GUID as written, type name included; the label keeps the type name. */
 function hiGuid(escapedText) {
-  return escapedText.replace(GUID_RX, (m) =>
+  return escapedText.replace(GUID_RX, (m, prefix = '', uuid) =>
     `<span class="cursor-pointer font-mono text-provenance text-ink-muted hover:text-ink"
-      title="${m} — click to copy" data-copy-guid="${m}">${m.slice(0, 8)}…</span>`);
+      title="${m} — click to copy" data-copy-guid="${m}">${prefix}${uuid.slice(0, 8)}…</span>`);
 }
 
 /** Local, per-open state — not persisted, not shared with app.js's `state`.
