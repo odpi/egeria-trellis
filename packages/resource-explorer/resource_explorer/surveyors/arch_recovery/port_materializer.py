@@ -51,6 +51,7 @@ import os
 import re
 from typing import TYPE_CHECKING
 from resource_explorer.config import egeria_platform_url, egeria_view_server  # noqa: E402,F401
+from resource_explorer.egeria_ids import is_guid_reference
 
 if TYPE_CHECKING:
     from resource_explorer.registry import ProjectRegistry
@@ -65,9 +66,6 @@ _DEFAULT_VIEW_SERVER = "qs-view-server"
 _DEFAULT_USER = "erinoverview"
 _DEFAULT_TIMEOUT = 30
 
-_UUID_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
-)
 
 # The REAL registered enum for SolutionPort.direction — confirmed live via
 # ValidMetadataManager.get_typedef_by_name("SolutionPort")'s
@@ -170,8 +168,8 @@ class PortMaterializer:
         result = self._metadata_expert.get_metadata_guid_by_unique_name(qualified_name)
         if isinstance(result, list) and result:
             candidate = result[0] if isinstance(result[0], str) else result[0].get("guid", "")
-            return candidate if _UUID_RE.match(candidate or "") else ""
-        if isinstance(result, str) and _UUID_RE.match(result):
+            return candidate if is_guid_reference(candidate) else ""
+        if is_guid_reference(result):
             return result
         return ""
 
@@ -258,7 +256,7 @@ class PortMaterializer:
             raise PortMaterializationError(
                 f"Egeria rejected the new SolutionPort: {exc}"
             ) from exc
-        if not guid or not _UUID_RE.match(guid):
+        if not guid or not is_guid_reference(guid):
             raise PortMaterializationError(
                 f"Egeria returned no usable GUID for the new SolutionPort (got {guid!r})"
             )

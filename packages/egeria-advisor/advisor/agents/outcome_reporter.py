@@ -304,8 +304,11 @@ class OutcomeReporter:
     _FAILURE_WORDS = frozenset(("error", "exception", "failed", "failure", "traceback", "✗", "cannot", "not found"))
     # GUIDs returned by Egeria look like 8-4-4-4-12 hex
     _GUID_RE = re.compile(r'\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b', re.IGNORECASE)
-    # Extract GUID from processor message: "Executed Verb Object (GUID: <guid>)"
-    _GUID_IN_MSG_RE = re.compile(r'\(GUID:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)', re.IGNORECASE)
+    # Extract GUID from processor message: "Executed Verb Object (GUID: <guid>)". Egeria may give the GUID after
+    # one type name and a hyphen ("FileFolder-<uuid>"); the prefix is part of the GUID and is kept.
+    _GUID_IN_MSG_RE = re.compile(
+        r'\(GUID:\s*((?:[A-Za-z][A-Za-z0-9]*-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)',
+        re.IGNORECASE)
 
     def _count_commands(self, plan_content: str) -> int:
         """Count H2 command headers in the Command Sequence section of a plan."""

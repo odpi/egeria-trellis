@@ -143,7 +143,7 @@ class EgeriaFileSystemSurveyor:
         create it from the "File System Directory" template. The one place this is done: `catalog_and_survey`
         and `attach_root_folder` both call it. Returns `(guid, created)`; `created` is True only when this call
         made the element."""
-        from resource_explorer.egeria_absence import _is_guid
+        from resource_explorer.egeria_ids import is_guid_reference
 
         local_mount = fs_entity.local_mount_point.rstrip("/")
         canonical_mount = (fs_entity.canonical_mount_point or local_mount).rstrip("/")
@@ -168,7 +168,7 @@ class EgeriaFileSystemSurveyor:
                 raise EgeriaFileSystemSurveyorError(
                     f"Could not create FileSystem root folder element for {canonical_mount}: {exc}"
                 ) from exc
-            if not _is_guid(fs_guid):
+            if not is_guid_reference(fs_guid):
                 # pyegeria can return the string "None" for a create that made nothing: never cache that.
                 raise EgeriaFileSystemSurveyorError(
                     f"Egeria did not return an element GUID for the root folder of {canonical_mount} "
@@ -191,7 +191,7 @@ class EgeriaFileSystemSurveyor:
         exception, so the caller records what was observed.
         """
         _refuse_if_lab(fs_entity, "attach root folder", registry)
-        from resource_explorer.egeria_absence import _is_guid
+        from resource_explorer.egeria_ids import is_guid_reference
         from resource_explorer.private_publish import refuse_unsupported_private
 
         refuse_unsupported_private(registry, "filesystem", fs_entity.slug,
@@ -200,7 +200,7 @@ class EgeriaFileSystemSurveyor:
 
         cached = (fs_entity.egeria_asset_guid or "").strip()
         created = False
-        if cached and _is_guid(cached):
+        if cached and is_guid_reference(cached):
             guid = cached
             read = self._read_back_by_guid(guid, expect_type=self.ROOT_FOLDER_TYPE)
             if not read["matched"] and read.get("unknown_guid"):
