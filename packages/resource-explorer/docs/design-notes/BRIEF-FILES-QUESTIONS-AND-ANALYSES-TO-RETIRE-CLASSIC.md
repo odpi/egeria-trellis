@@ -262,7 +262,7 @@ Only what the parity rows name, in the Publish-ruling shape:
 
 ## 5. Gate, by use
 
-**Path (owner, 2026-10-20): `/Users/dwolfson/localGit/egeria-v6`**, the
+**Path (owner, 2026-10-20): `~/localGit/egeria-v6`**, the
 live checkout of every repository, worktree and runtime volume. Three
 cautions follow from that, and the step-1 brief carries them with a test:
 

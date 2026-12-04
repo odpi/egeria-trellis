@@ -8,7 +8,7 @@ flagged as background task `task_3ce22015`.
 
 **Branch:** `re/column-profile-savepoint-fix`, off `origin/main` (`9bda025d`,
 confirmed unmoved at dispatch). Built in an isolated worktree
-(`/Users/dwolfson/localGit/egeria-v6/worktrees/column-profile-fix`), not
+(`~/localGit/egeria-v6/worktrees/column-profile-fix`), not
 stacked on the §E branch, per the coordinator's instructions.
 
 **PR:** not opened by this session — reported to the coordinator, no PR

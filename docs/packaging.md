@@ -296,7 +296,7 @@ EA's own backlog):**
   create a writable `data/` under `/app` (a `VOLUME`, or a `mkdir` in the Dockerfile) or point EA's
   data-dir setting elsewhere before relying on pgvector-backed collections.
 - `Failed to connect to MCP server dr-egeria/pyegeria: [Errno 2] No such file or directory:
-  '/Users/dwolfson/localGit/egeria-python/.venv/bin/python'` — EA's MCP server config
+  '~/localGit/egeria-python/.venv/bin/python'` — EA's MCP server config
   (`config/mcp_servers.json`) hardcodes a host-specific dev path to a sibling `egeria-python`
   checkout's venv interpreter, which obviously doesn't exist inside this image. EA's MCP tool
   surface (its own LLM-client-facing tools, not the A2A role) is therefore not usable from this

@@ -1,7 +1,7 @@
 # Select-bar scope wording: implemented (2026-10-03)
 
 Environment proof: `resource_explorer.__file__` =
-/Users/dwolfson/localGit/egeria-v6/trellis-re-scope-wording/packages/resource-explorer/resource_explorer/__init__.py
+~/localGit/egeria-v6/trellis-re-scope-wording/packages/resource-explorer/resource_explorer/__init__.py
 
 ## What changed (app.js `selectActionsHtml`, new `SCOPE_WORDING` constant)
 - Investigation current: "＋ add to <name>" / "− remove from <name>"; name cut at 24

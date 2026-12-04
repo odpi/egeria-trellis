@@ -134,7 +134,7 @@ Absent that, **rules 1 and 2 are the only controls that actually operate.** Trea
 **If you do work in a worktree, fast-forward this checkout when you are done.**
 
 A worktree is real isolation, and that is exactly the problem: **the running app serves from THIS
-checkout** (`/Users/dwolfson/localGit/Egeria V6/trellis` — `resource-explorer web --reload`, port
+checkout** (`~/localGit/Egeria V6/trellis` — `resource-explorer web --reload`, port
 8810), not from yours. Pushing to `origin/main` does not move it. Nothing pulls it. The path has a
 space in it, so quote it. If it ever moves, `git worktree list` from any trellis worktree shows the
 main checkout on its first line.
@@ -148,9 +148,9 @@ delivery was not.
 So the last step of a change is not the push:
 
 ```
-git -C "/Users/dwolfson/localGit/Egeria V6/trellis" fetch origin
-git -C "/Users/dwolfson/localGit/Egeria V6/trellis" status --porcelain   # someone else mid-write?
-git -C "/Users/dwolfson/localGit/Egeria V6/trellis" merge --ff-only origin/main
+git -C "~/localGit/Egeria V6/trellis" fetch origin
+git -C "~/localGit/Egeria V6/trellis" status --porcelain   # someone else mid-write?
+git -C "~/localGit/Egeria V6/trellis" merge --ff-only origin/main
 ```
 
 `--ff-only` is doing more work than it looks. **It refuses rather than clobbers**, on both counts:

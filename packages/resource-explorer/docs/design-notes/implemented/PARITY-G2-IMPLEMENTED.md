@@ -4,7 +4,7 @@ Branch `re/parity-g2-db-registration-credentials`. Brief: `BRIEF-PARITY-G1-G3-TO
 Inventory ids close as below (DONE / retired / done-by-design), so the next inventory run reads them.
 
 Import check (must resolve into the worktree):
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-parity-g2/packages/resource-explorer/resource_explorer/__init__.py`
+`~/localGit/egeria-v6/trellis-re-parity-g2/packages/resource-explorer/resource_explorer/__init__.py`
 
 ## Credential safety, the first rule
 

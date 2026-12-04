@@ -257,7 +257,7 @@ Example analyses for PostgreSQL databases:
 These should be surfaceable in the context-gathering forms and in the survey report display.
 
 References:
-- egeria-advisor intent/routing patterns: `/Users/dwolfson/localGit/egeria-v6/egeria-advisor/advisor/llm_intent_classifier.py`, `query_processor.py`
+- egeria-advisor intent/routing patterns: `~/localGit/egeria-v6/egeria-advisor/advisor/llm_intent_classifier.py`, `query_processor.py`
 - https://egeria-project.org/concepts/data-lens
 - https://egeria-project.org/types/6/0626-Data-Grain-Discovery
 

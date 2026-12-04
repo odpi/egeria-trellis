@@ -5,7 +5,7 @@ the attach target is never seen) made RE create duplicate catalog targets, which
 appears here. Times are CDT (UTC-5) unless marked Z; Egeria's log is Z.
 
 ## Header
-- RE: `origin/main` **e46f146f** (PR #492 merged), worktree `/Users/dwolfson/localGit/egeria-v6/trellis-re-rehearsal2`, branch `re/combined-rehearsal-evidence`.
+- RE: `origin/main` **e46f146f** (PR #492 merged), worktree `~/localGit/egeria-v6/trellis-re-rehearsal2`, branch `re/combined-rehearsal-evidence`.
   `resource_explorer.__file__` and pyegeria both resolved inside that worktree's `.venv`.
 - Egeria: container `quickstart-egeria-main`, image `egeria-quickstart-platform:local` (id `d1c48ab6eaa0`, created 2026-10-05T14:19:48Z), started
   2026-10-05T14:39:08Z, **unchanged at the end of the run** (checked at 20:28 and after teardown). View server `qs-view-server`, daemon `qs-integration-daemon`.

@@ -2,7 +2,7 @@
 
 ## Environment confirmation
 `uv sync --all-packages --extra dev` run in worktree; resource_explorer resolves to:
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-repo-only-routes/packages/resource-explorer/resource_explorer/__init__.py`
+`~/localGit/egeria-v6/trellis-re-repo-only-routes/packages/resource-explorer/resource_explorer/__init__.py`
 (inside worktree trellis-re-repo-only-routes)
 
 ## What changed

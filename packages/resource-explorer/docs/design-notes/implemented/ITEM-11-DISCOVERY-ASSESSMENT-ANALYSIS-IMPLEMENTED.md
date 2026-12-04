@@ -215,7 +215,7 @@ analysis-stages` (`git push origin HEAD:re/discovery-assessment-analysis-
 stages`) so the remote branch — which is what the coordinator's PR will
 actually be opened from — carries the same file content `wt-das` would have
 produced. No git operation of any kind was run against `wt-das`,
-`/Users/dwolfson/localGit/egeria-v6/trellis`, or any other worktree from
+`~/localGit/egeria-v6/trellis`, or any other worktree from
 this session.
 
 ## What's still open

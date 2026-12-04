@@ -6,7 +6,7 @@ Slice B (the commit that compiles the scope into Egeria's cataloguer lists, and 
 Publish button for databases) is not started.
 
 Environment proof: `uv run python -c "import resource_explorer; print(resource_explorer.__file__)"`
-printed `/Users/dwolfson/localGit/egeria-v6/trellis-re-scope-a/packages/resource-explorer/resource_explorer/__init__.py`,
+printed `~/localGit/egeria-v6/trellis-re-scope-a/packages/resource-explorer/resource_explorer/__init__.py`,
 a path inside the builder's own worktree.
 
 **Decision (project owner, 2026-10-04):** the scope is a declared, signed, dated choice stored in RE,

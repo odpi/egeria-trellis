@@ -2,7 +2,7 @@
 
 Source: REPLY-DESIGNER-CURATE-AND-UNDERSTANDING-ALL-KINDS.md, "Two things to fix before anything is drawn" item 1, plus owner rulings of 2026-10-01 (journal-style notes are append-only; Egeria publish later, not now).
 
-Verified import path: `/Users/dwolfson/localGit/egeria-v6/trellis-re-curate-authors/packages/resource-explorer/resource_explorer/__init__.py`
+Verified import path: `~/localGit/egeria-v6/trellis-re-curate-authors/packages/resource-explorer/resource_explorer/__init__.py`
 
 ## What changed
 - `registry.py`: `author TEXT DEFAULT NULL` on `resource_tags`, `resource_feedback`, `resource_curator_notes` via `_add_author_column` (read the column list in the same transaction, ALTER only if absent; same SQL on both dialects). Writers take `author=` (None writes a legacy unsigned row). Readers normalise every row (see contract).

@@ -69,7 +69,7 @@ the user reads".
   Prefect was off, and the owner had to sign in separately. The launch command
   now loads main's file explicitly:
   `cd <worktree> && uv run --package resource-explorer dotenv -f
-  /Users/dwolfson/localGit/egeria-v6/trellis/packages/resource-explorer/.env
+  ~/localGit/egeria-v6/trellis/packages/resource-explorer/.env
   run -- resource-explorer web --port 8813`. One reused gate worktree,
   `.claude/worktrees/wt-relgraph`, is checked out detached at each verified
   tip. Its name is historical and says nothing about what is checked out.

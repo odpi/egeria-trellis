@@ -3,7 +3,7 @@
 **Scope:** small, well-specified wording fix logged in `Backlog.md` 2026-09-27 (owner found it
 checking 8810), dispatched 2026-09-29. Branch `re/definition-row-rerun-wording`, off
 `origin/main` (`8c6f1845`). Built in an isolated worktree
-(`/Users/dwolfson/localGit/egeria-v6/trellis-re-rerun-wording`), never in the shared checkout.
+(`~/localGit/egeria-v6/trellis-re-rerun-wording`), never in the shared checkout.
 
 ## The bug
 

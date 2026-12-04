@@ -32,7 +32,7 @@ Open the database. It reads never surveyed, and not published to Egeria.
 Most of its questions show the mark for not run. Nobody has looked yet.
 The next episodes change that.
 
-[SLIDE: the Add a file system form — to be captured after the server path is changed; see gap G25]
+[SLIDE: the Add a file system form — to be captured after the server path is changed]
 
 Next, the drop folder. Click FS, then Add a file system.
 Give it a slug, loading bay, and the folder's path on this server. Resource Explorer checks that it can read it.
@@ -69,4 +69,4 @@ Next, Peter decides where to spend the time before the next drop.
 screenshots are not read aloud; say "coco pharma" and "loading bay".
 
 **Slides still to make:** the title and closing slides, and the Add a file system slide, which waits on a capture
-whose server path names no real account (gap G25).
+whose server path names no real account.

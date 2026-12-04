@@ -7,7 +7,7 @@ UNDERSTANDING-DB-CHARTS-IMPLEMENTED.md. Branch `re/understanding-ui-databases`, 
 `origin/main` when this was built.
 
 `resource_explorer` resolved to the worktree before any test:
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-understanding-ui/packages/resource-explorer/resource_explorer/__init__.py`.
+`~/localGit/egeria-v6/trellis-re-understanding-ui/packages/resource-explorer/resource_explorer/__init__.py`.
 Node 20.11.0. pytest ran with `PGVECTOR_PORT=1` and `REGISTRY_DATABASE_URL` at a temp SQLite
 file; the shared Postgres was never contacted, nothing was written to Egeria.
 

@@ -6,7 +6,7 @@ immediately after writing it, per the brief approved 2026-09-28. Design session 
 established source-level pattern, plus a real live check on a scratch port.
 
 **Branch:** `re/engine-note-persist`, off `origin/main` (`793e893b`). Built in an isolated
-worktree (`/Users/dwolfson/localGit/egeria-v6/trellis-re-engine-note-persist`), never in the
+worktree (`~/localGit/egeria-v6/trellis-re-engine-note-persist`), never in the
 shared checkout.
 
 **PR:** not opened by this session — the PR/CI session batches these.

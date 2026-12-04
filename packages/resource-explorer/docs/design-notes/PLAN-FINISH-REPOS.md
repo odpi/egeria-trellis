@@ -24,7 +24,7 @@ so it survives. Four are created and sitting on `origin/main`:
 
 | worktree | branch | absolute path on this machine |
 |---|---|---|
-| `wt-honest` | `re/honest-stages` | `/Users/dwolfson/localGit/egeria-v6/trellis/.claude/worktrees/wt-honest` |
+| `wt-honest` | `re/honest-stages` | `~/localGit/egeria-v6/trellis/.claude/worktrees/wt-honest` |
 | `wt-design` | `re/design-notes` | `…/.claude/worktrees/wt-design` |
 | `wt-classic` | `re/classic-honesty` | `…/.claude/worktrees/wt-classic` |
 | `wt-admin` | `re/admin-surface` | `…/.claude/worktrees/wt-admin` |

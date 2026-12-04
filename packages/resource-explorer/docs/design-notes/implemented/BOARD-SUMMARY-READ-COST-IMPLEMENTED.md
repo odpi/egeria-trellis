@@ -7,7 +7,7 @@ READ COST. This change fixes the read cost itself, plus a design-added safety
 net for the case where a board still doesn't settle in time.
 
 **Branch:** `re/board-summary-read-cost`, built in an isolated worktree
-(`/Users/dwolfson/localGit/egeria-v6/trellis-re-board-read-cost`), never in the
+(`~/localGit/egeria-v6/trellis-re-board-read-cost`), never in the
 shared checkout. Based on `origin/re/by-analysis-progressive-and-graph` (which
 this task's `board_id`-scoped `build_survey_results` depends on directly and
 was not yet merged when this branch started) merged with `origin/main`

@@ -2,7 +2,7 @@
 
 **Status:** live. Operator guide; the best-maintained user-facing document.
 
-**Last revised:** 2026-10-14
+**Last revised:** 2026-12-04
 
 This guide covers installation, configuration, Egeria integration, scheduled analyses, and troubleshooting.
 
@@ -17,7 +17,7 @@ This guide covers installation, configuration, Egeria integration, scheduled ana
 | PostgreSQL/pgvector | pg17 | RE's own vector store + registry — required for RAG; shared with Egeria Advisor's `egeria_advisor` database in a Trellis checkout, or a standalone instance for a from-scratch environment |
 | SQLite | 3.35+ | ships with Python; optional fallback for the registry only, via `REGISTRY_DATABASE_URL` |
 | Ollama | any | default LLM backend; can use OpenAI/Anthropic instead |
-| Egeria | 5.x | required for catalog/survey; optional for RAG-only use |
+| Egeria | 6.3 or later | required: surveys and the catalog use it, and signing in needs it because Egeria is the identity provider |
 | PostgreSQL (target databases) | 12+ | only needed for surveying *external* databases via the database surveyor — unrelated to RE's own storage backend above |
 | `ast-grep-cli` | ≥0.45.1 | **not** a system prerequisite — a `uv sync` dependency, same as any Python package. It's wheel-distributed with prebuilt binaries for macOS arm64/x86_64, manylinux aarch64/x86_64, and Windows, so `uv sync` provisions the binary and `uv.lock` pins its version; there's nothing to `brew install`. Backs Architecture Recovery's code-marker detection (see below). |
 
@@ -26,12 +26,12 @@ This guide covers installation, configuration, Egeria integration, scheduled ana
 ## Installation
 
 ```bash
-git clone https://github.com/PDR-Associates/resource-explorer
-cd resource-explorer
-uv sync
-uv sync --extra dev --extra phoenix   # dev tools + Arize Phoenix tracing
+git clone https://github.com/odpi/egeria-trellis.git
+cd egeria-trellis
+uv sync   # from the workspace root: every package, into one shared .venv
+uv sync --all-packages --extra dev --extra phoenix   # adds Arize Phoenix tracing; RE runs without it
 
-cp .env.example .env
+cp packages/resource-explorer/.env.example packages/resource-explorer/.env
 # Edit .env — see Configuration section below
 ```
 
@@ -127,13 +127,13 @@ are described in [deploying-trellis-with-quickstart.md §5.1](../../../docs/depl
 ```bash
 # Defaults already point at the shared egeria_advisor Postgres instance
 # (localhost:5442, database egeria_advisor, schema resource_explorer), but
-# PGVECTOR_PASSWORD must be set: there is no built-in password (TR-12), and RE
+# PGVECTOR_PASSWORD must be set: there is no built-in password, and RE
 # refuses to start naming it. Override the rest for a from-scratch environment:
 PGVECTOR_HOST=localhost
 PGVECTOR_PORT=5442
 PGVECTOR_DBNAME=egeria_advisor
 PGVECTOR_USER=egeria_advisor
-PGVECTOR_PASSWORD=<the shared Postgres password>   # REQUIRED: no built-in default (TR-12)
+PGVECTOR_PASSWORD=<the shared Postgres password>   # REQUIRED: no built-in default
 
 # Registry defaults to the same Postgres instance/database, own schema. To
 # fall back to local SQLite instead:
@@ -196,7 +196,7 @@ background work runs as RE's daemon identity, with the requester recorded.
   under the allowed-platforms rule above. Values stored before 2026-10-09 remain in the registry's
   columns until the owner decides how to clear them.
 
-### RE's daemon account (Brief L)
+### RE's daemon account
 
 Background and queued work runs as RE's own Egeria account, `resourceexplorernpa`: a DIGITAL
 account in Egeria's platform user directory, in its `governanceEngine` and `omagServer` lists
@@ -222,7 +222,7 @@ account; RE holds only the credential it presents.
 - **Where to see it.** The connection popover's "Background work as" row and `GET
   /api/egeria/whoami` (`daemon: {user_id, source}`).
 
-### RE in Egeria's actor graph (7h)
+### RE in Egeria's actor graph
 
 - **At startup** (the worker's one-shot bootstrap, as the daemon) RE ensures the ITProfile
   `ITProfile::ResourceExplorer`, a UserIdentity `UserIdentity::<RE_DAEMON_USER_ID>` and their
@@ -397,7 +397,7 @@ on the resource's own element. The schema and table elements a commit writes are
 as a whole (HTTP 403 with the reason). Verdicts are checked before anything is recorded, so a refused branch
 batch records nothing. The reason appears on refused rows only.
 
-### Tags and groups in Egeria (Brief T)
+### Tags and groups in Egeria
 
 **Decision (project owner, 2026-10-10):** "tags should be public", "Use Folio", "Yes, removing a tag removes it in
 Egeria". `resource_explorer/curation_egeria.py` owns the mapping; every write goes through the outbox.
@@ -411,7 +411,7 @@ Egeria". `resource_explorer/curation_egeria.py` owns the mapping; every write go
 
 - **RE never deletes an InformalTag or a Folio.** Those are element deletes under the ISSUE-117 block; the owner
   deletes them by hand. A group delete answers with the Folio's qualifiedName and "left in Egeria".
-- **Sent with the page's Publish (Brief F, 2026-10-11):** a tag or group change is saved in RE and checked for
+- **Sent with the page's Publish (2026-10-11):** a tag or group change is saved in RE and checked for
   access when it is made; nothing is sent until the resource's Publish (repository, database or file system), which
   sends it as the presser. The Findable band has no send control; `POST /api/curate/egeria-sync` only takes a
   person's `retry` of one dead row (409 otherwise).
@@ -447,7 +447,7 @@ Egeria". `resource_explorer/curation_egeria.py` owns the mapping; every write go
 - **Public:** Egeria 6's InformalTag has no public/private flag; "private" is only a filter on the creator. RE's
   tags are public because RE reuses a tag by name instead of creating one per person.
 
-### Ratings and notes in Egeria (Brief F)
+### Ratings and notes in Egeria
 
 **Decision (project owner, 2026-10-11):** "It goes under the user who is logged in and entering the ratings etc. It
 is also possible for another user to login and evaluate the same resource and put in different feedback." /
@@ -470,7 +470,7 @@ public/private choice is backlog. `resource_explorer/feedback_egeria.py` owns th
   unreachable leaves "Egeria could not be reached; nothing was sent". The person's next Publish queues a new row.
 - **Never an update or a delete.** RE never calls update/remove for a Note, a NoteLog or a Rating, and never
   deletes an InformalTag, Folio, Rating or Note element: those are the owner's, by hand.
-- **Access.** Brief Z's curation check with the operations Egeria checks for feedback, judged on the asset as the
+- **Access.** The curation check with the operations Egeria checks for feedback, judged on the asset as the
   anchor with the person as maintainer (egeria af400039c2): a new Rating, NoteLog or Note is an anchored member
   (`validateUserForAnchorMemberCreate`, CREATE, OpenMetadataAccessSecurityConnector.java:1965-1990, called from
   OpenMetadataAPIAnchorHandler.java:357; the parent link is unchecked, MetadataElementHandler.java:2229-2313); an
@@ -556,7 +556,7 @@ docker ps --filter name=egeria-shared-postgres
 ### Standalone pgvector (from-scratch environment, Docker)
 
 ```bash
-export PGVECTOR_PASSWORD="$(openssl rand -hex 24)"   # no default (TR-12); RE's .env needs the same value
+export PGVECTOR_PASSWORD="$(openssl rand -hex 24)"   # no default; RE's .env needs the same value
 POSTGRES_PASSWORD="$PGVECTOR_PASSWORD" docker run -d --name resource-explorer-pgvector -p 5442:5432 \
   -e POSTGRES_DB=egeria_advisor -e POSTGRES_USER=egeria_advisor -e POSTGRES_PASSWORD \
   pgvector/pgvector:pg17
@@ -583,6 +583,12 @@ mlflow server --port 5025
 ```bash
 python -m phoenix.server.main    # starts on :6006
 ```
+
+---
+
+## Running with Egeria Workspaces (containers)
+
+To run Resource Explorer in containers beside an Egeria Workspaces QuickStart, rather than as a host process, follow §2 of [Deploying, configuring and running Trellis with the Egeria QuickStart](../../../docs/deploying-trellis-with-quickstart.md). It covers the images, the environment, bring-up, the Portal tiles and how to check that it works.
 
 ---
 
@@ -776,7 +782,7 @@ host does. Design: [`design-notes/DESIGN-RE-ENGINE-HOST-BY-EQUIVALENCE.md`](desi
   service account. The user who asked for the action is recorded on the run row as a name and is never used as
   a credential.
 - **Private work is left alone.** An action whose target is a database in somebody's creator-only investigation is
-  left **unclaimed** (F56: the investigation's `visibility` decides, not its kind — a shared Personal project's
+  left **unclaimed** (the investigation's `visibility` decides, not its kind — a shared Personal project's
   resources are claimed, a creator-only Study's are not). The engine host is unattended, so private work never runs as the service account; its
   owner runs it from RE while signed in.
 - **What it claims.** Only actions that are approved, not yet claimed, and for a request type RE declares. An
@@ -787,20 +793,20 @@ host does. Design: [`design-notes/DESIGN-RE-ENGINE-HOST-BY-EQUIVALENCE.md`](desi
   them; regenerate. Make sure no Java engine host lists `ResourceExplorerSurvey`, or it will race RE for every
   claim. An Egeria reset wipes the declaration. There are three ways to put it back:
   - **Admin › Repair › "Declare RE's survey engine in Egeria".** The row shows the engine's state — with the engine
-    present, "declared in this Egeria · N of 8 documents applied · checked …" (W67: the count comes from the same
+    present, "declared in this Egeria · N of 8 documents applied · checked …" (the count comes from the same
     run-row read as the press's words, without a press; an unreadable history reads "documents applied: not
     known", never 0) — the self-heal setting and the price: the documents, the elements they create, who they apply
     as (RE's service account, `RE_DAEMON_USER_ID`), and how long the last run took. When N < 8 the press is offered as
-    "Complete the declaration" (F55). The press asks in the page, then runs the batch once through the same lock as
+    "Complete the declaration". The press asks in the page, then runs the batch once through the same lock as
     the heal. It is refused with "a bootstrap heal is already running" while one runs. It is refused without a
     write if the engine is already declared and every document is verified present in Egeria ("already declared ·
     content applied on <date> · verified present · 8 of 8 documents applied") or if Egeria cannot be checked ("… ·
     NOT verified · …"). It works whatever `RE_ENGINE_HOST_HEAL` says. The price line ends "automatic heal: on | off
     (RE_ENGINE_HOST_HEAL)".
-  - **The automatic heal, on by default** (owner decision D-A, RE-HEAL-LEDGER-TRUST 2026-11-07; it was opt-in
+  - **The automatic heal, on by default** (owner decision, 2026-11-07; it was opt-in
     until then). The start-up check and the 10-minute loop run the batch on their own when they find the engine
     missing. Only an explicit `RE_ENGINE_HOST_HEAL=false` (or 0/no/off) turns that off, for a deployment whose Egeria
-    must not host RE's engine (Q-M4); they then only read whether it is there, and the survey-definition batches
+    must not host RE's engine; they then only read whether it is there, and the survey-definition batches
     that require the engine are reported `blocked_by: engine-host` and not run.
   - **By hand**, one document at a time: `resource-explorer dr-egeria run engine-host/<doc>.md --as <user>`.
     These documents belong to a non-idempotent batch, so the runner needs `--force` for them.
@@ -808,7 +814,7 @@ host does. Design: [`design-notes/DESIGN-RE-ENGINE-HOST-BY-EQUIVALENCE.md`](desi
   engine missing inside the heal lock. That check is made once, at the start of the pass, and covers every document
   of it. Each document's activity row records which earlier runs it set aside. A run in progress of any document
   refuses the whole pass before it starts. A pass that stops part way leaves the engine present. The press then
-  **completes the batch** (F55, 2026-11-04, revised by RE-HEAL-LEDGER-TRUST 2026-11-07): with the engine present it
+  **completes the batch** (2026-11-04, revised 2026-11-07): with the engine present it
   verifies EVERY document against Egeria, whatever the run history says, by its own created elements (the
   document's `Create …` qualified names). All present: skipped, "verified present". All absent: run, in order — with
   "ledger says <doc> applied on <date> but <qn> is absent: re-applying" when a run row claimed otherwise (after the
@@ -830,7 +836,7 @@ host does. Design: [`design-notes/DESIGN-RE-ENGINE-HOST-BY-EQUIVALENCE.md`](desi
 - **After an Egeria reset**, press "Declare RE's survey engine in Egeria" FIRST if the automatic pass has not run
   yet, then the survey-definition heals: the survey-definition batches declare `"requires": ["engine-host"]`
   because their steps link to the engine, and they are blocked until it is present.
-- **The declaration is checked per action type, not only per engine** (F55, the W64 residual). The engine host looks
+- **The declaration is checked per action type, not only per engine**. The engine host looks
   up each declared `ResourceExplorerSurvey::<request type>` by qualified name on its first sweep and then every
   twelfth (about once a minute); a card whose type is absent while the engine is present reads "not declared in this
   Egeria: the engine is, but its 're-change-rates' action type is not (engine-host document library/change_rates.md)
@@ -845,7 +851,7 @@ host does. Design: [`design-notes/DESIGN-RE-ENGINE-HOST-BY-EQUIVALENCE.md`](desi
   the engine (Admin › Repair › Declare…) and RE's engine host is on". The line clears and the cards offer Run once
   the engine is seen: within 5 s with the engine host on, at the next 10-minute check otherwise.
 - **Creator-only resources never offer an Egeria-dispatched RE survey.** A resource in a creator-only investigation
-  (F56: the investigation's visibility decides, not its kind; PersonalProject and Experiment start creator-only)
+  (the investigation's visibility decides, not its kind; PersonalProject and Experiment start creator-only)
   shows no "Run in Egeria" on any RE-engine card, the mixed process included. The engine host never claims engine
   actions on creator-only resources, so such an action would wait forever. The card says "not offered: this <kind> is
   in a creator-only investigation … · Resource Explorer's own Run on the card runs it here instead". It names the investigation only to someone who may see it. The API refuses the same press with the same
@@ -929,7 +935,7 @@ use is in `egeria-operations.md` §2.0 step 3.
 | `FEEDBACK_ADMIN_USERS` | Egeria user ids who count as admin: comma-separated (`alice,bob`), a JSON list (`["alice","bob"]`), a single name, or empty for none. Whitespace is trimmed. A value that cannot be read logs one warning at startup and counts as empty (no admins); it never stops the server. Required for the Dr.Egeria runner route. |
 | `FEEDBACK_ADMIN_TOKEN` | A shared secret an admin pastes once in Admin → Feedback (sent as `X-Admin-Token`). Counts as admin for the gates in "Admin gating", but not for the Dr.Egeria runner route. |
 | `RE_ENGINE_HOST_ENABLED` | Turns the engine host on (see above). Default off. |
-| `RE_ENGINE_HOST_HEAL` | Lets the bootstrap re-declare RE's survey engine on its own when it is missing (the `engine-host` batch). **Default on** since 2026-11-07 (owner D-A); set false for a deployment whose Egeria must not host RE's engine (Q-M4): the engine is then re-declared only by Admin › Repair › "Declare RE's survey engine in Egeria", and the survey-definition batches that require it are reported blocked. |
+| `RE_ENGINE_HOST_HEAL` | Lets the bootstrap re-declare RE's survey engine on its own when it is missing (the `engine-host` batch). **Default on** since 2026-11-07 (owner decision); set false for a deployment whose Egeria must not host RE's engine: the engine is then re-declared only by Admin › Repair › "Declare RE's survey engine in Egeria", and the survey-definition batches that require it are reported blocked. |
 | `RE_DR_EGERIA_DOCS_DIR` | Moves the folder the Dr.Egeria runner reads documents from. |
 | `EXPLORER_DRAFT_ZONE`, `EXPLORER_PUBLISH_ZONES` | Optional zones RE stamps; see "Governance zones". |
 

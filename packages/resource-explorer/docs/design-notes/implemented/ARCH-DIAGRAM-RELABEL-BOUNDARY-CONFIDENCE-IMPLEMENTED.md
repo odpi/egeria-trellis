@@ -4,7 +4,7 @@
 
 `uv sync --all-packages --extra dev`, then:
 
-    resource_explorer.__file__ = /Users/dwolfson/localGit/egeria-v6/trellis-re-arch-relabel/packages/resource-explorer/resource_explorer/__init__.py
+    resource_explorer.__file__ = ~/localGit/egeria-v6/trellis-re-arch-relabel/packages/resource-explorer/resource_explorer/__init__.py
 
 Signing probe commit verified `G`, then dropped.
 

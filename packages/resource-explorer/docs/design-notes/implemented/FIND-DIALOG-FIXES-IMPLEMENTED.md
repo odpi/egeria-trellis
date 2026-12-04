@@ -2,7 +2,7 @@
 
 Found by the owner on the 8813 gate and confirmed from the server log. Branch
 `re/find-dialog-fixes`, off origin/main 2d44c2f9. Resolved checkout for every run:
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-find-fixes/packages/resource-explorer/resource_explorer/__init__.py`.
+`~/localGit/egeria-v6/trellis-re-find-fixes/packages/resource-explorer/resource_explorer/__init__.py`.
 
 ## A. Stale "Sign in to load the saved sources."
 

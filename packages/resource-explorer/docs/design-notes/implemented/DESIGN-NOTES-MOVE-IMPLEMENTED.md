@@ -11,7 +11,7 @@ Environment proof (run in the new worktree before any test):
 ```
 $ uv sync --all-packages --all-groups
 $ python -c "import resource_explorer; print(resource_explorer.__file__)"
-/Users/dwolfson/localGit/egeria-v6/trellis-re-design-notes-move/packages/resource-explorer/resource_explorer/__init__.py
+~/localGit/egeria-v6/trellis-re-design-notes-move/packages/resource-explorer/resource_explorer/__init__.py
 ```
 
 ## The layout

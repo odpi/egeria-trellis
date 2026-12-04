@@ -17,7 +17,7 @@ in rounds 1-3 directly targeted this path.
 
 - Fresh worktree off `origin/main` (HEAD `8c6f1845`, "Merge pull request #356 from
   dwolfson/re/glyph-state-tone-color-fix"), at
-  `/Users/dwolfson/localGit/egeria-v6/trellis-re-questions-timing`.
+  `~/localGit/egeria-v6/trellis-re-questions-timing`.
 - `uv sync --all-packages --extra dev` in `packages/resource-explorer`.
 - Scratch `resource-explorer web` process on **port 8815** (never 8810/8813 — those are the
   owner's dev server and PR/CI's gate server respectively), with `TRELLIS_ANONYMOUS_READ=true`

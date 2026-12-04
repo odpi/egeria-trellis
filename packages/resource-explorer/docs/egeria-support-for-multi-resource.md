@@ -4,10 +4,10 @@
 `docs/multi-resource-questions-design.md`. Nothing here is built or filed.
 
 **Method.** Each item below was checked on 2026-09-20 against three sources,
-read-only: the Egeria Java checkout (`/Users/dwolfson/localGit/egeria-v6/egeria`,
+read-only: the Egeria Java checkout (`~/localGit/egeria-v6/egeria`,
 types in `OpenMetadataType.java`, property classes, view-service REST
 resources, content packs and connectors), the pyegeria checkout
-(`/Users/dwolfson/localGit/egeria-python`, `pyegeria/omvs/*`, the Dr.Egeria
+(`~/localGit/egeria-python`, `pyegeria/omvs/*`, the Dr.Egeria
 compact command specs under `md_processing/data/compact_commands/`, the
 functional tests) and `PYEGERIA_ISSUES.md`. Every claim carries a path so it
 can be re-checked; nothing was executed against a live platform. §9 is the

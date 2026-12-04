@@ -476,11 +476,11 @@ docs/
 
 ```bash
 # Clone egeria-python (data source)
-cd /home/dwolfson/localGit/egeria-v6
+cd ~/localGit/egeria-v6
 # Already exists at: egeria-python/
 
 # Create new advisor repository
-cd /home/dwolfson/localGit/egeria-v6
+cd ~/localGit/egeria-v6
 mkdir egeria-advisor
 cd egeria-advisor
 
@@ -513,7 +513,7 @@ EGERIA_VIEW_SERVER=view-server
 OPENAI_API_KEY=your-key-here
 
 # Advisor
-ADVISOR_DATA_PATH=/home/dwolfson/localGit/egeria-v6/egeria-python
+ADVISOR_DATA_PATH=~/localGit/egeria-v6/egeria-python
 ```
 
 ---

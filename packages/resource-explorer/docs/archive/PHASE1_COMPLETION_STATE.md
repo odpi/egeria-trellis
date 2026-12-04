@@ -180,9 +180,9 @@ Survey Orchestrator
 
 ### Egeria Resources
 - PostgreSQL Content Pack: `PostgresContentPack.omarchive`
-- Notebook: `/home/dwolfson/localGit/egeria-v6/egeria-workspaces/workbooks/cataloguing-and-surveys/postgres/survey-and-catalog-postgres.ipynb`
-- AutomatedCuration OMVS: `/home/dwolfson/localGit/egeria-v6/egeria-python/pyegeria/omvs/automated_curation.py`
-- DataDiscovery OMVS: `/home/dwolfson/localGit/egeria-v6/egeria-python/pyegeria/omvs/data_discovery.py`
+- Notebook: `~/localGit/egeria-v6/egeria-workspaces/workbooks/cataloguing-and-surveys/postgres/survey-and-catalog-postgres.ipynb`
+- AutomatedCuration OMVS: `~/localGit/egeria-v6/egeria-python/pyegeria/omvs/automated_curation.py`
+- DataDiscovery OMVS: `~/localGit/egeria-v6/egeria-python/pyegeria/omvs/data_discovery.py`
 
 ### Project Explorer Resources
 - Base Surveyor: `explorer/surveyors/base_surveyor.py`

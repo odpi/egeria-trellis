@@ -4,7 +4,7 @@
 Evidence-rail block (`data-act="evidence-graphviz-schema"`) just merged as part of
 `re/relationship-graph-rendering` (PR #339).
 **Branch:** `re/relationship-graph-dropdown-affordance`, off `origin/main` `100e131a`, built in a
-separate worktree (`/Users/dwolfson/localGit/egeria-v6/trellis-re-graph-dropdown-affordance`).
+separate worktree (`~/localGit/egeria-v6/trellis-re-graph-dropdown-affordance`).
 **Coordination:** confirmed no overlap with the "Resource Explorer expansion architecture" session
 before editing — the relationship-graph block was already on main (not, as first reported, only on
 the unmerged feature branch). That session also flagged that a By-analysis rebuild agent

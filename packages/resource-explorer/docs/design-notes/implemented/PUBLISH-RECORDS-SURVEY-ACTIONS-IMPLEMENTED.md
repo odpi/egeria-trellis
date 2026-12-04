@@ -1,7 +1,7 @@
 # Publish records the surveys it starts (implemented)
 
 Environment proof: `uv run python -c "import resource_explorer; print(resource_explorer.__file__)"` printed
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-publish-survey-proof/packages/resource-explorer/resource_explorer/__init__.py`.
+`~/localGit/egeria-v6/trellis-re-publish-survey-proof/packages/resource-explorer/resource_explorer/__init__.py`.
 
 ## Defect
 `EgeriaDatabaseSurveyor._catalog_and_survey` (Publish / "Catalog & Survey in Egeria") initiated a server and a

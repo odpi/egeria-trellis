@@ -10,7 +10,7 @@ twenty minutes. Steps 1 to 5 only read. Step 6 runs one analysis, which keeps it
 sends nothing to Egeria.
 
 *Screens read on 2026-11-03.* The screenshots show `coco_pharma_trial`, as in parts 3 and 5. Use `coco_pharma` on
-yours. The sidebar lists work lists that a new Quickstart does not have; ignore them (gap G25). Before these
+yours. The sidebar lists work lists that a new Quickstart does not have; ignore them. Before these
 screenshots were taken, a Database Quality Survey had also been run on this database, so three rows on Analysis
 (what the columns contain, and the two "Which data-quality checks…" rows) show results that yours will not.
 
@@ -40,7 +40,7 @@ screenshots were taken, a Database Quality Survey had also been run on this data
 
    The answer names the closest of the databases Resource Explorer has surveyed: "localhost_docker_coco_pharma
    (likely_copy, column-signature Jaccard 1.00, containment 1.00)". That is the Quickstart's own `coco_pharma`, the
-   one the Getting Started tutorial surveyed. Every column signature matches. So the trial database is not in the
+   one already surveyed on that server. Every column signature matches. So the trial database is not in the
    catalog yet, but it looks like a copy of one that Resource Explorer already knows. On the Quickstart it is more
    than a copy: in part 3 you registered the same database a second time.
 
@@ -62,7 +62,7 @@ screenshots were taken, a Database Quality Survey had also been run on this data
      54 of 263 base tables have no comment; 32 of 1916 columns do."
    - "How well-modelled is this database": the same figures. Both come from one analysis, Schema Conventions, which
      reports keys and comments in a single sentence; the documentation question reads the comment counts, and the
-     primary-key count rides along (gap G34).
+     primary-key count rides along.
    - "Is this database maintained and healthy": "34,207 writes and 2,989,434 reads since statistics collection
      began (never reset)."
    - "Is this database resilient": "primary; no replicas; WAL archiving off; no backup tool detected."
@@ -73,7 +73,7 @@ screenshots were taken, a Database Quality Survey had also been run on this data
 
    The stage has no survey of its own to run. Its **Survey & analyses** tab lists Egeria's own surveys and, under
    "OTHER STAGES", the other stages' overviews. The database's "Database Assessment Survey" is offered on the
-   Analysis stage instead (gap G23).
+   Analysis stage instead.
 
 5. **Click 4 Analysis, and find a row that nobody has looked at yet.**
 
@@ -84,7 +84,7 @@ screenshots were taken, a Database Quality Survey had also been run on this data
    The count line reads "4 of 17 answered · Analysis". Find "Which columns hold semi-structured data…". It shows ○
    and "Nothing has been measured for this yet." The next words name what would answer it: "Run:
    postgres_nested_columns." Two rows above it say the same thing in other words: "Not yet run. Run:
-   postgres_column_profile." (gap G32).
+   postgres_column_profile."
 
    ○ is not ∅. ∅ in step 1 was an answer. ○ means nobody has looked yet.
 
@@ -93,8 +93,7 @@ screenshots were taken, a Database Quality Survey had also been run on this data
    On **Questions**, find "Are this database's planner statistics current?". Its answer is there: "Of 263 tables:
    215 never analyzed, 0 past autovacuum's analyze threshold, 48 current." But the line under it says
    "statistics_freshness has not run, so this answer is partial". Part 5's "Is this database alive" answer said the
-   same. The row already shows ✓ although the answer is partial: read the words, not only the mark (gap
-   G13).
+   same. The row already shows ✓ although the answer is partial: read the words, not only the mark.
 
    You could run the whole "Database Analysis Survey": "8 steps · none fetch · runs 13 analyses". You need only
    one of them. Click **Survey & analyses**. Under "ANALYSES", each analysis has its own card. Find **Table
@@ -120,8 +119,8 @@ screenshots were taken, a Database Quality Survey had also been run on this data
 
    The line saying the answer was partial has gone. In its place: "statistics_freshness · measured · 215 tables
    never analyzed or stale of 266 tables (81% of the tables) · run just now". The 215 is the never-analyzed count
-   again, out of all 266 tables measured. The screenshot was taken before the line named what it counts, so it reads
-   "215 of 266 tables (81%)" (gap G33, now fixed). The "Is this database alive" row on Scouting has changed in the
+   again, out of all 266 tables measured. The screen names what it counts, as quoted above; the screenshot is older and
+   reads "215 of 266 tables (81%)". The "Is this database alive" row on Scouting has changed in the
    same way, because both rows use this analysis.
 
    That is the funnel inside a stage: one cheap analysis, run where an answer needed it, instead of a survey of
@@ -135,11 +134,11 @@ screenshots were taken, a Database Quality Survey had also been run on this data
 
 ## What can go wrong
 
-- **A slow pane.** A stage can show "still loading" in its count line for many seconds (gap G10). Wait until it
+- **A slow pane.** A stage can show "still loading" in its count line for many seconds. Wait until it
   goes before you read the counts.
 - **The "LAST SURVEY" tile names the wrong survey.** On **Survey & analyses**, the tile reads "Database Assessment
   Survey" on the Analysis stage, though that survey has not run; on Assessment it reads "Database Scouting Scan" for
-  the same run (gap G31). Read the question rows' source lines instead: they say what ran, and when.
+  the same run. Read the question rows' source lines instead: they say what ran, and when.
 - **An analysis needs a broader account.** Some analyses read rows, not only the catalog. If the account you
   registered cannot read a table, the answer says so, as the Scouting answers did in part 5.
 

@@ -5,7 +5,7 @@ wireframes/FindAndImport.dc.html). Branch `re/find-databases-dialog`, off
 origin/main aa7169da.
 
 Resolved checkout for every test run:
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-find-databases/packages/resource-explorer/resource_explorer/__init__.py`
+`~/localGit/egeria-v6/trellis-re-find-databases/packages/resource-explorer/resource_explorer/__init__.py`
 (`uv run python -c "import resource_explorer; print(resource_explorer.__file__)"`).
 
 ## What each tab does

@@ -39,7 +39,7 @@ Based on the latest documentation and code inspections, here is where each major
 
 ## 3. Backlog Deep Dive
 
-The active backlog in [Backlog.md](file:///Users/dwolfson/localGit/egeria-v6/resource-explorer/docs/Backlog.md) outlines several strategic enhancements. They are summarized below by area:
+The active backlog in [Backlog.md](file:///home/user/localGit/egeria-v6/resource-explorer/docs/Backlog.md) outlines several strategic enhancements. They are summarized below by area:
 
 ### A. Actionable RFAs (Egeria ToDos)
 * **Goal:** Convert descriptive `RequestForActionAnnotation` annotations into real Egeria `ToDo` items.
@@ -67,7 +67,7 @@ The active backlog in [Backlog.md](file:///Users/dwolfson/localGit/egeria-v6/res
 
 ## 4. Upstream (Egeria/pyegeria) Issues & Workarounds
 
-RE maintains a dedicated tracker for bugs encountered in Egeria and the `pyegeria` Python SDK in [egeria-pyegeria-issues.md](file:///Users/dwolfson/localGit/egeria-v6/resource-explorer/docs/egeria-pyegeria-issues.md). Workarounds have been implemented in RE's codebase where appropriate:
+RE maintains a dedicated tracker for bugs encountered in Egeria and the `pyegeria` Python SDK in [egeria-pyegeria-issues.md](file:///home/user/localGit/egeria-v6/resource-explorer/docs/egeria-pyegeria-issues.md). Workarounds have been implemented in RE's codebase where appropriate:
 
 ### E1: Postgres Repository Connector 500 error
 * **Bug:** Saving folder classifications via template `createMetadataElementFromTemplate` fails in the qs-metadata-store due to a missing `metadata_collection_guid` column value.

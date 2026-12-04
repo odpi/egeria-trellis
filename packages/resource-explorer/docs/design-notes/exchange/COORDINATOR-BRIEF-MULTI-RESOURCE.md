@@ -27,7 +27,7 @@ guess.
   dev environment. Probes and materialiser tests may write there; use
   scratch-named elements and clean up.
 - **Do not fix pyegeria in place.** Log in
-  `/Users/dwolfson/localGit/egeria-python/PYEGERIA_ISSUES.md` and wait for
+  `~/localGit/egeria-python/PYEGERIA_ISSUES.md` and wait for
   the owner's approval. Two items are already identified
   (`egeria-support-for-multi-resource.md §8.1`, §4).
 
