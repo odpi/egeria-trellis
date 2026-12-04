@@ -12,8 +12,11 @@ Five structures, each recognised from its own signals (`RULES` below, said in th
   or a data dictionary, codebook, schema or layout file;
 - **an archive**: archive files (.zip, .tar, .gz, .7z ...);
 - **backups**: backup-named files (.bak, .old, .orig, `name~`, database dumps) or files under a backup-named folder;
-- **a Delta Lake table**: a folder holding a `_delta_log/` folder with at least one JSON commit file. Its Parquet parts
-  are counted as found: the transaction log is not read, so parts a later commit retired are counted too.
+- **a Delta Lake table**: a folder holding a `_delta_log/` folder with at least one JSON commit file. Its parts are the
+  ones its commit log holds now, and the ones a later commit retired are counted apart, from the replay the newest
+  file-profile run of THIS walk stored (that run opened the commit files; this step opens none). With no such run, or
+  for a table whose log could not be replayed, its Parquet parts are counted as found and the reason is said. Files
+  under `_delta_log/` and `_change_data/` are never parts.
 
 Never a silent zero:
 - no walk: ``not_established`` (a walk that kept no rows is not a run the reader can see, so it reads the same);
@@ -28,8 +31,9 @@ from pathlib import PurePosixPath
 
 BASIS = ("the names on the walk's per-file rows matched against fixed patterns (project manifests, dated and "
          "partition folders, dictionary and schema names, archive and backup suffixes and folders, Delta Lake "
-         "_delta_log folders) and the walk's own "
-         "count of the .git directories it did not enter; no file is opened")
+         "_delta_log folders), the walk's own "
+         "count of the .git directories it did not enter, and the Delta commit-log counts the newest file-profile run "
+         "of this walk stored; no file is opened")
 
 PROJECT_MANIFESTS = frozenset({
     "pyproject.toml", "setup.py", "setup.cfg", "package.json", "pom.xml", "build.gradle", "build.gradle.kts",
@@ -50,11 +54,19 @@ BACKUP_SUFFIXES = (".bak", ".backup", ".bk", ".old", ".orig", ".dump")
 BACKUP_FOLDERS = frozenset({"backup", "backups", "bak", "bkp", "snapshot", "snapshots"})
 #: The folder a Delta Lake table keeps its transaction log in; a table is the folder that holds it.
 DELTA_LOG = "_delta_log"
+#: A Delta table's change-data folder: its files are not parts of the table.
+CHANGE_DATA = "_change_data"
+#: Above this many tables the file-profile run keeps the totals only (file_profiles.MAX_DELTA_TABLES_KEPT).
+MAX_TABLES_KEPT = 500
+#: Said when no file-profile run of this walk replayed the logs.
+NO_REPLAY = "no file-profile run of this walk has read it"
 #: What makes each structure recognised, said in the result.
 RULES = ("project: a project manifest or a .git directory; dataset layout: two or more dated or partition folders, "
          "or a dictionary, codebook, schema or layout file; archive: an archive file; backups: a backup-named file or "
          "a file under a backup-named folder; Delta Lake table: a _delta_log folder holding a JSON commit file "
-         "(its Parquet parts counted as found, the log not read)")
+         "(its parts as its commit log holds them, from the JSON commits in version order, no checkpoint read, at most "
+         "64 MiB of commits per table; parts a later commit retired counted apart; a log not read keeps the Parquet "
+         "parts as found, with why; files under _delta_log and _change_data are not parts)")
 
 
 def _absent(scope: str, reason: str, words: str) -> dict:
@@ -128,9 +140,14 @@ def signals(rows: list[dict]) -> dict:
             delta_tables.add(str(path.parent.parent))
         if low.endswith(".parquet"):
             parquet_by_folder[folder] = parquet_by_folder.get(folder, 0) + 1
-    # A part is a table's when it sits in the table's folder or under it (partition folders).
-    delta_parts = sum(n for f, n in parquet_by_folder.items()
-                      if any(f == t or t == "." or f.startswith(t + "/") for t in delta_tables))
+    # A part is a table's when it sits in the table's folder or under it (partition folders), but not in its log or
+    # its change data.
+    def _part_folder(f: str) -> bool:
+        if DELTA_LOG in PurePosixPath(f).parts or CHANGE_DATA in PurePosixPath(f).parts:
+            return False
+        return any(f == t or t == "." or f.startswith(t + "/") for t in delta_tables)
+
+    delta_parts = sum(n for f, n in parquet_by_folder.items() if _part_folder(f))
     return {"Project Manifests": manifests, "Folders With A Project Manifest": len(manifest_folders),
             "Folders With A README": len(readme_folders), "Dated Folders": len(dated),
             "Partition Folders": len(partitions), "Data Dictionary Or Schema Files": dictionaries,
@@ -139,7 +156,31 @@ def signals(rows: list[dict]) -> dict:
             "Delta Lake Tables": len(delta_tables), "Delta Lake Parquet Parts": delta_parts}
 
 
-def recognised(counts: dict, git: int | None) -> list[str]:
+def _delta_words(counts: dict, logs: dict | None) -> str:
+    """The Delta Lake table's words: the parts its log holds, retired apart, and every reason a log was not read."""
+    tables = _plural(counts["Delta Lake Tables"], "table")
+    if logs is None:
+        return (f"{tables}, {_plural(counts['Delta Lake Parquet Parts'], 'Parquet part')} as found · log not read: "
+                f"{NO_REPLAY}")
+    t = logs["totals"]
+    if not logs["tables_read"]:
+        words = [f"{tables}, {_plural(t['live'], 'Parquet part')} as found"]
+    else:
+        words = [f"{tables}, {_plural(t['live'], 'part')} in the table",
+                 f"{_plural(t['retired'], 'part')} no longer in the table"]
+        if t["outside"]:
+            words.append(f"{_plural(t['outside'], 'part')} outside the table folder")
+        if t["uncommitted"]:
+            words.append(f"{_plural(t['uncommitted'], 'Parquet file')} under the table {'is' if t['uncommitted'] == 1 else 'are'} "
+                         "in no commit")
+    for reason, n in sorted(logs["reasons"].items()):
+        words.append(f"log not read for {n} of {_plural(logs['tables'], 'table')}: {reason}")
+    if not logs.get("per_table_kept", True):
+        words.append(f"totals only: over {MAX_TABLES_KEPT} tables, so no table's own counts were kept")
+    return " · ".join(words)
+
+
+def recognised(counts: dict, git: int | None, logs: dict | None = None) -> list[str]:
     """The structures the counts recognise, each with the words that say why, in a fixed order."""
     out = []
     if counts["Project Manifests"] or git:
@@ -162,9 +203,7 @@ def recognised(counts: dict, git: int | None) -> list[str]:
     if counts["Backup Files"]:
         out.append(f"backups ({_plural(counts['Backup Files'], 'file')}, {_bytes(counts['Backup Bytes'])})")
     if counts.get("Delta Lake Tables"):
-        out.append(f"a Delta Lake table ({_plural(counts['Delta Lake Tables'], 'table')}, "
-                   f"{_plural(counts['Delta Lake Parquet Parts'], 'Parquet part')} as found · the Delta log was not "
-                   "read, so retired parts may be included)")
+        out.append(f"a Delta Lake table ({_delta_words(counts, logs)})")
     return out
 
 
@@ -182,7 +221,14 @@ def run(inputs) -> list[dict]:
     not_walked = inputs.ods.filesystem_walk_not_walked(slug, walk["run_id"])
     git = None if not_walked is None else int(not_walked.get(".git", 0))
     counts = signals(rows)
-    kinds = recognised(counts, git)
+    logs = None
+    if counts["Delta Lake Tables"]:
+        reader = getattr(inputs.ods, "filesystem_delta_logs", None)
+        logs = reader(slug, walk["run_id"]) if reader is not None else None
+        if logs is not None:
+            counts["Delta Lake Parquet Parts"] = logs["totals"]["live"]
+            counts["Delta Lake Retired Parts"] = logs["totals"]["retired"]
+    kinds = recognised(counts, git, logs)
     capped = walk.get("capped")
     value = {"asOf": walk["run_id"], "Files Walked": len(rows), **counts,
              "Recognised Structures": len(kinds),

@@ -198,8 +198,10 @@ def test_a_delta_log_folder_recognises_a_delta_lake_table_and_says_the_log_was_n
     assert state(a) == "measured"
     assert v["Delta Lake Tables"] == "1" and v["Delta Lake Parquet Parts"] == "2"
     assert v["Recognised As"] == "a Delta Lake table"
-    assert ("a Delta Lake table (1 table, 2 Parquet parts as found · the Delta log was not read, so retired parts may "
-            "be included)") in a.summary
+    # No file-profile run of this walk has replayed the log: the parts are as found, and the reason is said.
+    assert ("a Delta Lake table (1 table, 2 Parquet parts as found · log not read: no file-profile run of this walk "
+            "has read it)") in a.summary
+    assert "Delta Lake Retired Parts" not in v
     assert "demo/sales" not in json.dumps({"s": a.summary, "v": a.resource_properties})   # no path is published
 
 
@@ -209,3 +211,90 @@ def test_parquet_files_alone_are_not_a_delta_table(layout_installed, fs_registry
     a = run(url)
     assert state(a) == "nothing_found" and props(a)["Delta Lake Tables"] == "0"
     assert "no Delta Lake _delta_log folder" in a.summary
+
+
+# ── the Delta log as the file-profile run of this walk replayed it ───────────────────────────────────────────────────
+
+DELTA_ROWS = [row("demo/sales/_delta_log/00000000000000000000.json"), row("demo/sales/_delta_log/00000000000000000001.json"),
+              row("demo/sales/_delta_log/00000000000000000002.json"),
+              row("demo/sales/a.parquet"), row("demo/sales/b.parquet"), row("demo/sales/c.parquet"),
+              row("demo/sales/d.parquet")]
+
+
+def profile_run(reg, walk_run_id, logs, *, at="2026-11-02T10:00:00"):
+    """A file-profile run's own record, as file_profiles keeps it (counts and reasons; the per-table keys are folders)."""
+    reg.record_step_run("tree", "file_profiles", at, entity_type="filesystem", source="file-profiles", executor="local",
+                        metrics={"walk_run_id": walk_run_id, "delta_logs": {"walk_run_id": walk_run_id, **logs}})
+
+
+def replayed(live=3, retired=1, outside=0, uncommitted=0, as_found=4, tables=1, read=1, reasons=None):
+    return {"tables": tables, "tables_read": read, "reasons": reasons or {},
+            "totals": {"live": live, "retired": retired, "outside": outside, "uncommitted": uncommitted,
+                       "as_found": as_found},
+            "per_table": {"demo/sales": {"read": True, "reason": "", "live": live, "retired": retired}}}
+
+
+def test_the_replayed_log_gives_live_and_retired_parts(layout_installed, fs_registry):
+    reg, url = fs_registry
+    walk(reg, "2026-11-02T09:00:00", DELTA_ROWS, not_walked={})
+    profile_run(reg, "2026-11-02T09:00:00", replayed())
+    a = run(url)
+    v = a.resource_properties
+    assert v["Delta Lake Parquet Parts"] == "3" and v["Delta Lake Retired Parts"] == "1"
+    assert "a Delta Lake table (1 table, 3 parts in the table · 1 part no longer in the table)" in a.summary
+    assert "demo/sales" not in json.dumps({"s": a.summary, "v": v})
+
+
+def test_a_replay_of_another_walk_is_not_used(layout_installed, fs_registry):
+    reg, url = fs_registry
+    walk(reg, "2026-11-02T09:00:00", DELTA_ROWS, not_walked={})
+    profile_run(reg, "2026-11-01T09:00:00", replayed(live=1, retired=9))        # an older walk's replay
+    a = run(url)
+    assert a.resource_properties["Delta Lake Parquet Parts"] == "4"
+    assert "log not read: no file-profile run of this walk has read it" in a.summary
+
+
+def test_the_newest_replay_of_this_walk_is_used(layout_installed, fs_registry):
+    reg, url = fs_registry
+    walk(reg, "2026-11-02T09:00:00", DELTA_ROWS, not_walked={})
+    profile_run(reg, "2026-11-02T09:00:00", replayed(live=9), at="2026-11-02T10:00:00")
+    profile_run(reg, "2026-11-02T09:00:00", replayed(live=3), at="2026-11-02T11:00:00")
+    assert run(url).resource_properties["Delta Lake Parquet Parts"] == "3"
+
+
+def test_outside_uncommitted_and_unread_tables_are_said(layout_installed, fs_registry):
+    reg, url = fs_registry
+    walk(reg, "2026-11-02T09:00:00", DELTA_ROWS, not_walked={})
+    profile_run(reg, "2026-11-02T09:00:00", replayed(live=5, retired=1, outside=2, uncommitted=1, tables=3, read=2,
+                                                      reasons={"needs a checkpoint": 1}))
+    s = run(url).summary
+    assert "2 parts outside the table folder" in s
+    assert "1 Parquet file under the table is in no commit" in s
+    assert "log not read for 1 of 3 tables: needs a checkpoint" in s
+
+
+def test_a_log_not_read_keeps_the_count_as_found_and_says_why(layout_installed, fs_registry):
+    reg, url = fs_registry
+    walk(reg, "2026-11-02T09:00:00", DELTA_ROWS, not_walked={})
+    profile_run(reg, "2026-11-02T09:00:00", replayed(live=4, retired=0, read=0, reasons={"malformed commit 1": 1}))
+    a = run(url)
+    assert a.resource_properties["Delta Lake Parquet Parts"] == "4"
+    assert "4 Parquet parts as found · log not read for 1 of 1 table: malformed commit 1" in a.summary
+
+
+def test_change_data_and_log_files_are_not_parts(layout_installed, fs_registry):
+    # A correction: the count used to include Parquet under _change_data/ and the log's checkpoints.
+    reg, url = fs_registry
+    rows = DELTA_ROWS + [row("demo/sales/_change_data/cdc-0.parquet"),
+                         row("demo/sales/_delta_log/00000000000000000010.checkpoint.parquet")]
+    walk(reg, "2026-11-02T09:00:00", rows, not_walked={})
+    assert run(url).resource_properties["Delta Lake Parquet Parts"] == "4"
+
+
+def test_over_the_table_cap_the_summary_says_totals_only(layout_installed, fs_registry):
+    reg, url = fs_registry
+    walk(reg, "2026-11-02T09:00:00", DELTA_ROWS, not_walked={})
+    logs = replayed()
+    del logs["per_table"]
+    profile_run(reg, "2026-11-02T09:00:00", {**logs, "per_table_kept": False})
+    assert "totals only: over 500 tables, so no table's own counts were kept" in run(url).summary

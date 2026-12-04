@@ -220,7 +220,7 @@ def test_the_step_read_allow_list_is_exactly_what_it_was():
     assert STEP_ODS_METHODS == ("row_count_snapshots", "commit_proofs", "catalogue_scope_events", "resource_scope_events",
                                 "outbox_status_counts", "table_activity_snapshots", "table_keys", "filesystem_walk_runs", "filesystem_walk_files",
                                 "filesystem_hash_matches", "filesystem_own_reads", "filesystem_walk_not_walked",
-                                "schema_inventory")
+                                "filesystem_delta_logs", "schema_inventory")
 
 
 # ── stage B: listed on its page, kept out of every publishing surface ─────────────────────────────────────────

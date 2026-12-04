@@ -2168,14 +2168,14 @@ provides-extras = ["dev", "dashboard", "gpu", "onnx-tools", "phoenix"]
 
 [[package]]
 name = "egeria-trellis-analytics"
-version = "0.5.0"
+version = "0.6.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pyegeria" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/08/f6/f4141fdf7635af3bdf37b56cac21ace7d0ffb8919c5ac9873c1ca6e22318/egeria_trellis_analytics-0.5.0.tar.gz", hash = "sha256:9334366b09b70aea36167c1454b502a5907d61b764edd4f5b185729e7a9fc08b", size = 121878, upload-time = "2026-11-22T18:48:01.915Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/62/64/c1dbc88afc5490cd9a97460aefdb9cb8d9f947a703e22f0f273d23d91036/egeria_trellis_analytics-0.6.1.tar.gz", hash = "sha256:abec3b684ea4fa13eb818bfa8ca145a12b64678063d4062e49813b93e41e0e69", size = 124652, upload-time = "2026-12-04T16:32:53.861Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ad/c2/e8b2afa969bce39c661c6d222f20f6fe3c8e04f41db30f1ace3a4bc2df04/egeria_trellis_analytics-0.5.0-py3-none-any.whl", hash = "sha256:2e65aefb9dc11d0194b9b22c5ad9a3379b7dd3e3f42525acd4b20f99fa0c4721", size = 94802, upload-time = "2026-11-22T18:48:00.859Z" },
+    { url = "https://files.pythonhosted.org/packages/d9/ba/04382f925a9a97cf87e0688a4fd26f2d9133d561d8805bd35331f7e08436/egeria_trellis_analytics-0.6.1-py3-none-any.whl", hash = "sha256:0b2fbf26d3646ed1a17be77427e4dccf91e8f93689472f9921837d355eb8557e", size = 95738, upload-time = "2026-12-04T16:32:51.367Z" },
 ]
 
 [[package]]
@@ -8593,7 +8593,7 @@ requires-dist = [
     { name = "certifi", specifier = ">=2026.10.18" },
     { name = "cryptography", specifier = ">=43.0.0" },
     { name = "docling", specifier = ">=2.150.0" },
-    { name = "egeria-trellis-analytics", specifier = ">=0.5,<0.6" },
+    { name = "egeria-trellis-analytics", specifier = ">=0.6.1,<0.7" },
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "great-expectations", specifier = ">=0.18.0" },
     { name = "httpx", specifier = ">=0.27.0" },
@@ -10184,7 +10184,7 @@ re = [
 
 [package.metadata]
 requires-dist = [
-    { name = "egeria-trellis-analytics", specifier = ">=0.5,<0.6" },
+    { name = "egeria-trellis-analytics", specifier = ">=0.6.1,<0.7" },
     { name = "ipykernel", marker = "extra == 'dev'" },
     { name = "nbformat", marker = "extra == 'dev'" },
     { name = "papermill", marker = "extra == 'dev'" },
@@ -10420,7 +10420,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.6" }]
+requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.7" }]
 
 [[package]]
 name = "trellis-step-database-staleness"
@@ -10430,7 +10430,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.6" }]
+requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.7" }]
 
 [[package]]
 name = "trellis-step-fs-activity"
@@ -10440,7 +10440,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.5,<0.6" }]
+requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.5,<0.7" }]
 
 [[package]]
 name = "trellis-step-fs-change-rates"
@@ -10450,7 +10450,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.6" }]
+requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.7" }]
 
 [[package]]
 name = "trellis-step-fs-duplicates"
@@ -10460,7 +10460,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.6" }]
+requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.7" }]
 
 [[package]]
 name = "trellis-step-fs-layout-conformance"
@@ -10472,7 +10472,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "egeria-trellis-analytics", specifier = ">=0.4,<0.6" },
+    { name = "egeria-trellis-analytics", specifier = ">=0.4,<0.7" },
     { name = "trellis-layout" },
 ]
 
@@ -10484,7 +10484,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.6" }]
+requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.6.1,<0.7" }]
 
 [[package]]
 name = "trellis-step-fs-permissions"
@@ -10494,7 +10494,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.6" }]
+requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.7" }]
 
 [[package]]
 name = "trellis-step-hub-tables"
@@ -10504,7 +10504,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.6" }]
+requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.7" }]
 
 [[package]]
 name = "trellis-step-schema-comparison"
@@ -10514,7 +10514,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.6" }]
+requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.7" }]
 
 [[package]]
 name = "trellis-step-statistics-freshness"
@@ -10524,7 +10524,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.6" }]
+requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.7" }]
 
 [[package]]
 name = "trellis-studio"

@@ -293,6 +293,8 @@ STEP_ODS_METHODS = ("row_count_snapshots", "commit_proofs", "catalogue_scope_eve
                     "filesystem_own_reads",
                     # the noise directories a walk did not enter, by name (Files build step 7: fs_layout_signals)
                     "filesystem_walk_not_walked",
+                    # the Delta Lake commit-log counts the file-profile run of a walk stored (fs_layout_signals)
+                    "filesystem_delta_logs",
                     # the tables and columns of the latest column survey, with types (schema_comparison, CMP1)
                     "schema_inventory")
 
