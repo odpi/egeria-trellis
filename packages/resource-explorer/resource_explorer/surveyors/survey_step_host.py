@@ -704,6 +704,19 @@ def discover_set_steps(entity_type: str) -> dict:
             and entity_type in (m.resource_types or [])}
 
 
+#: The cost class (`AnalysisCatalogEntry.cost_class`) of each library step, kept here because `StepManifest` (the
+#: `egeria-trellis-analytics` package) has no such field. `catalog_entry` writes it into the generated entry, so the
+#: committed catalog and the generator agree; a test fails for a name here that is not an installed step (T71-3a).
+STEP_COST_CLASS: dict[str, str] = {
+    "fs_activity": "1",               # reads the stored walk rows; opens no file
+    "fs_change_rates": "1",           # reads the stored rows of two walks; opens no file
+    "fs_duplicates": "1",             # reads the stored rows and the hashes they hold; opens no file
+    "fs_layout_conformance": "1",
+    "fs_layout_signals": "1",
+    "fs_permissions": "1",
+}
+
+
 def catalog_entry(manifest, origin: dict) -> dict:
     """The analysis_catalog.yaml entry for one step manifest, in the catalog's own vocabulary. The generator
     writes exactly this; a test holds the committed file to it."""
@@ -714,6 +727,7 @@ def catalog_entry(manifest, origin: dict) -> dict:
         "description": m.description,
         "resource_types": list(m.resource_types),
         "intent": m.stage,
+        **({"cost_class": STEP_COST_CLASS[m.name]} if m.name in STEP_COST_CLASS else {}),
         "perspectives": list(m.perspectives),
         "annotation_types": m.annotation_types(),
         # RE runs it (its own engine), so `local` in this catalog's sense; where it reads is provided_by.source.

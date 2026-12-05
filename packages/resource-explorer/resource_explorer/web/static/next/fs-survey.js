@@ -77,7 +77,7 @@ export const FOLDER_SURVEY_WORDS = {
   egeriaList: "the names are in Egeria's own file · not read here",
   // Walk measures (Files build step 1): what Egeria's Folder Survey does not keep.
   measureBeside: "Measure beside Egeria's survey",
-  measureBesideHelp: "Walks the folder again for what Egeria's survey does not keep (per-file rows, owners, hashes). Stores them here; publishes nothing.",
+  measureBesideHelp: "Walks the folder again for what Egeria's survey does not keep (per-file rows, owners, narrative file heads; no content hash). Stores them here; publishes nothing.",
   measuringBeside: 'Measuring…',
   publishMeasures: 'Publish these measures to Egeria',
   // C3: chosen on Curate, not on the report yet: said on the published line, never as a list (the table has the rows).

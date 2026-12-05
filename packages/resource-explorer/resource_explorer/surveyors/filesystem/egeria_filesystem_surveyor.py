@@ -804,7 +804,7 @@ class EgeriaFileSystemSurveyor:
 
     def publish_fingerprints(self, fs_entity: FileSystemEntity, registry: ProjectRegistry | None = None, *,
                              limit: int | None = None) -> dict:
-        """The newest walk's content hashes as Egeria FingerprintAnnotations (`fingerprint`, `fingerprintAlgorithm`
+        """The content hashes of the newest walk that kept hashes (T71-3a: the default walk keeps none) as Egeria FingerprintAnnotations (`fingerprint`, `fingerprintAlgorithm`
         "SHA-256"), each attached to its file's DataFile element (`AssociatedAnnotation`), under RE's own SurveyReport
         for the walk, `SurveyReport::FileSystem::<slug>::fingerprints::<walk>`, "surveyed by Resource Explorer".
 
@@ -884,7 +884,9 @@ class EgeriaFileSystemSurveyor:
                 label="content fingerprint", description="SHA-256 fingerprint of this data file's content",
                 what="from a data file to its content fingerprint")
             added = _published_count(made) or 0
-            proof = {"run_id": run_id, "state": picked["state"], "report_guid": report_guid, "report_reused": reused,
+            proof = {"run_id": run_id, "state": picked["state"], "newest_run_id": picked.get("newest_run_id", run_id),
+                     "older_than_newest": bool(picked.get("older_than_newest")),
+                     "report_guid": report_guid, "report_reused": reused,
                      "hashed_data_files": len(picked["files"]), "sent": len(found), "added": added,
                      "already_in_egeria": len(annotations) - len(todo) - not_sent.get(wf.OVER_CAP, 0),
                      "nothing_new": bool(annotations) and not todo,

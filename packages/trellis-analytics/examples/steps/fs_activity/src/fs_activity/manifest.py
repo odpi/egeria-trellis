@@ -32,7 +32,7 @@ MANIFEST = StepManifest(
     measures=["fs_activity", "fs_access_activity"],
     # Assumed (owner to confirm): a week is hot, over a year is cold.
     parameters={"hot_days": 7, "cold_days": 365},
-    stage="analysis",
+    stage="assessment",
     perspectives=["Steward", "Financial", "Owner"],
     # Q-0107: "Which files has nobody touched for a long time, and which are hot?" (F8)
     questions=["Q-0107"],

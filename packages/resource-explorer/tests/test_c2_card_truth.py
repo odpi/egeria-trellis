@@ -222,7 +222,7 @@ def test_the_profile_family_each_writes_one_row(api, registry, tmp_path, monkeyp
     monkeypatch.setattr(cm, "view", lambda reg, slug: {})
     monkeypatch.setattr(nd, "run_narrative_docs", lambda fs, reg: {"files": 7})
     monkeypatch.setattr(nd, "view", lambda reg, slug: {"run": {"words": "reads 7 narrative files"}})
-    monkeypatch.setattr(we, "run_alongside_egeria", lambda fs, reg, egeria_report_guid="": {
+    monkeypatch.setattr(we, "run_alongside_egeria", lambda fs, reg, egeria_report_guid="", **_kw: {
         "walk_extensions": {"run_id": "2026-11-19T01:32:00", "files": 151, "capped_words": "", "rows_kept": {}},
         "surveyed_at": "2026-11-19T01:32:00", "walk_limits": {}})
     for url, what in (("/file-profiles", "Profile data files"), ("/file-profiles/read-egeria", "Read Egeria's reports"),

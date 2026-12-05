@@ -45,7 +45,7 @@ class FolderSurveyNotRunHere(RuntimeError):
     """The folder-survey step was asked where Resource Explorer's walk does not lead; the words say why."""
 
 
-def _run_filesystem_inventory(fs_entity, registry, fork=None, **_) -> dict:
+def _run_filesystem_inventory(fs_entity, registry, fork=None, content_work=None, **_) -> dict:
     """The file system's folder survey, led by whoever can read the path (Files step 2).
 
     The stored reachability state decides who leads (the probe launches nothing in Egeria):
@@ -98,13 +98,13 @@ def _run_filesystem_inventory(fs_entity, registry, fork=None, **_) -> dict:
 
         try:
             remote = RemoteFileSystemSurveyor(fs_entity, registry, reach_mechanisms.mechanism_for(fs_entity))
-            survey_data = remote.run(walk_extensions=True)
+            survey_data = remote.run(walk_extensions=True, content_work=content_work)
         except reach_mechanisms.ReachError as exc:
             raise FolderSurveyNotRunHere(f"{fork.sentence} · the walk could not list the root · {exc}") from None
         reader = remote.reader
     else:
         surveyor = LocalFileSystemSurveyor(fs_entity, registry)
-        survey_data = surveyor.run(profile_contents=False, walk_extensions=True)
+        survey_data = surveyor.run(profile_contents=False, walk_extensions=True, content_work=content_work)
     # Files build step 1: the per-file rows are kept for THIS run, the narrative files are read, and the walk_extensions
     # block (counts only for the publish) is added to the result. Before the blob is stored: rows never ride in it.
     we.attach_extensions(fs_entity, registry, survey_data, led_by=we.LED_BY_RE, reader=reader)
@@ -721,6 +721,33 @@ def _has_reach_row(registry, slug: str) -> bool:
     return _reach_fork(registry, slug) is not None
 
 
+def _narrative_heads_results(registry, slug: str) -> dict:
+    """The newest walk that READ narrative heads (T71-3a): how many files, in how many folders. {} when no walk has: the
+    default walk reads none, and a later walk that read none does not stand for one that did."""
+    from resource_explorer.surveyors.filesystem import narrative_docs
+
+    found = narrative_docs.newest_narratives(registry, slug)
+    if found is None:
+        return {}
+    run, entries = found
+    return {"run_at": run, "files_read": len(narrative_docs._files(entries)),
+            "folders_with_narrative": len({str(e.get("folder") or "") for e in entries if e.get("file")})}
+
+
+def _narrative_heads_headline(registry, slug: str) -> dict | None:
+    value = _narrative_heads_results(registry, slug)
+    if not value:
+        return None
+    n, folders = value["files_read"], value["folders_with_narrative"]
+    return {"label": (f"{n:,} narrative file head{'' if n == 1 else 's'} read in {folders:,} "
+                      f"folder{'' if folders == 1 else 's'} · the walk of {str(value['run_at'])[:10]}"),
+            "status": "measured"}
+
+
+def _has_narrative_heads(registry, slug: str) -> bool:
+    return bool(_narrative_heads_results(registry, slug))
+
+
 def _is_priced(price: dict) -> bool:
     return bool(price.get("priced") if "priced" in price else price.get("walk"))
 
@@ -767,6 +794,7 @@ FILESYSTEM_ANALYSIS_RESULTS_MAP: dict[str, tuple] = {
     "file_data_class_match": (_file_data_class_match_results, None),
     "resource_reachability": (_resource_reachability_results, None),
     "survey_price": (_survey_price_results, None),
+    "narrative_heads": (_narrative_heads_results, None),
 }
 
 #: See DATABASE_ANALYSIS_HEADLINE_MAP's docstring — same "not built yet,
@@ -778,6 +806,7 @@ FILESYSTEM_ANALYSIS_HEADLINE_MAP: dict = {
     "file_data_class_match": _file_data_class_match_headline,
     "resource_reachability": _resource_reachability_headline,
     "survey_price": _survey_price_headline,
+    "narrative_heads": _narrative_heads_headline,
 }
 
 
@@ -813,6 +842,10 @@ FILESYSTEM_ANALYSIS_KINDS: dict[str, AnalysisKind] = {
     "survey_price": AnalysisKind("survey_price", [], results=AnalysisKindResults(
         _survey_price_results, None, render="metrics", headline_reader=_survey_price_headline,
         live_read=_has_survey_price)),
+    # T71-3a: read from the newest walk that read narrative heads; no press and no run row of its own (the walk is the press).
+    "narrative_heads": AnalysisKind("narrative_heads", [], results=AnalysisKindResults(
+        _narrative_heads_results, None, render="metrics", headline_reader=_narrative_heads_headline,
+        live_read=_has_narrative_heads)),
 }
 
 from resource_explorer.surveyors import survey_step_host as _survey_step_host  # noqa: E402

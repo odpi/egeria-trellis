@@ -8,8 +8,9 @@ side of it:
 * **the columns** are the newest `file_profiles` run's column rows (Files build step 5), one file at a time;
 * **the values** are read here, from the head of each file Resource Explorer profiled, bounded by `SAMPLE_BYTES` and
   `MAX_VALUES` per column, through `file_profiles._open_plain` (no link followed, a regular file on the open descriptor).
-  A file Egeria's CSV Survey Service profiled is never opened here (the step-5 rule: Resource Explorer measures nothing
-  Egeria measured), so its columns are `not_sampled`, naming why; a file whose profile did not read (over the limit in a
+  A file Egeria's CSV Survey Service profiled is not PROFILED here (the step-5 rule: Resource Explorer measures nothing
+  Egeria measured); its head IS read, for matching only, as TR-126 ruled (`EGERIA_READ_FOR_MATCHING_WORDS`),
+  and where that read cannot be made its columns are `not_sampled`, naming why; a file whose profile did not read (over the limit in a
   whole-only format, unreadable, not permitted) has no column to match;
 * **the classes** are read from Egeria (`build_reference_clients`, as the signed-in person; read-only). When they cannot
   be read, every compared column is `no_candidates` with the reason, never "no match";

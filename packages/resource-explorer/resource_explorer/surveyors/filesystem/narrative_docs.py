@@ -121,6 +121,27 @@ def newest_narratives(registry, slug: str) -> tuple[str, list[dict]] | None:
     return run, list(row["survey_data"]["folder_narratives"])
 
 
+def files_to_read(registry, slug: str) -> tuple[str, list[dict]] | None:
+    """(walk run, the narrative files to read in full) for the price and the press. The newest walk that read the heads
+    (`newest_narratives`); where no walk did (the default walk reads none, T71-3a), the candidates found by NAME in the
+    newest walk's per-file rows: nothing is opened to find them. None when there is no walk at all."""
+    found = newest_narratives(registry, slug)
+    if found is not None:
+        return found
+    try:
+        runs = registry.list_filesystem_walk_runs(slug)
+    except Exception:  # noqa: BLE001 -- a registry without per-file rows: no walk has looked
+        return None
+    if not runs:
+        return None
+    from resource_explorer.surveyors.filesystem.walk_extensions import narrative_candidates
+
+    run = str(runs[0]["run_id"])
+    entity = registry.get_filesystem(slug) if hasattr(registry, "get_filesystem") else None
+    root_name = Path(getattr(entity, "local_mount_point", "") or "").name
+    return run, narrative_candidates(registry.list_filesystem_walk_files(slug, run), root_name)
+
+
 def _newest_narratives_reference(registry, slug: str) -> tuple[str, list[dict]] | None:
     """`newest_narratives` as it was at cfa09399 (every survey row decoded, `max` by the selection key): the guard's
     fallback and the tests' reference."""
@@ -160,7 +181,7 @@ def _bytes(n: int) -> str:
 
 def price(registry, slug: str) -> dict:
     """The price before the press: {priced, files, bytes, walk, words}. From the walk's own rows; never a guessed number."""
-    found = newest_narratives(registry, slug)
+    found = files_to_read(registry, slug)
     if found is None:
         return {"priced": False, "files": None, "bytes": None, "walk": "",
                 "words": "not priced · no walk has looked for narrative files yet"}
@@ -262,7 +283,7 @@ def run_narrative_docs(fs_entity, registry, *, store_factory: Callable[[], objec
     from resource_explorer.surveyors.filesystem.walk_extensions import looks_secret, read_plain_file
 
     slug = fs_entity.slug
-    found = newest_narratives(registry, slug)
+    found = files_to_read(registry, slug)
     if found is None:
         raise NothingToRead("No walk has looked for narrative files yet. Run the survey first.")
     run, entries = found
@@ -384,7 +405,7 @@ def view(registry, slug: str) -> dict:
     m = (rows[0].get("metrics") or {}) if rows else {}
     run = None
     if m:
-        newest = newest_narratives(registry, slug)
+        newest = files_to_read(registry, slug)
         run = {**m, "words": run_words(m),
                "stale": bool(newest and newest[0] != m.get("walk_run")),
                "stated": "each passage is stated by its file · a proposal, never a fact, until a person confirms it"}

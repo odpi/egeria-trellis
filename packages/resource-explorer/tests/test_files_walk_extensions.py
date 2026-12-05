@@ -77,7 +77,7 @@ def _walk(registry, root, *, slug="walkme", led_by="re", at=None, **kw):
     from resource_explorer.surveyors.filesystem.local_filesystem_surveyor import LocalFileSystemSurveyor
 
     fs = registry.get_filesystem(slug) or _register(registry, root, slug=slug)
-    sd = LocalFileSystemSurveyor(fs, registry, **kw).run(profile_contents=False, walk_extensions=True)
+    sd = LocalFileSystemSurveyor(fs, registry, **kw).run(profile_contents=False, walk_extensions=True, content_work=we.ContentWork(hash=True, heads=True))
     if at:
         sd["surveyed_at"] = at
     we.attach_extensions(fs, registry, sd, led_by=led_by)
@@ -143,14 +143,15 @@ def test_hash_under_the_limit_is_sha256_and_over_it_is_not_taken(registry, tmp_p
 
 def test_the_default_hash_limit_is_ten_mebibytes_and_zero_turns_hashing_off(registry, tmp_path, monkeypatch):
     monkeypatch.delenv(we.HASH_ENV, raising=False)
-    assert we.hash_limit_bytes() == 10 * 1024 * 1024 == we.HASH_MAX_BYTES_DEFAULT
+    assert we.hash_limit_bytes() == 0                                # the default walk hashes nothing (T71-3a)
+    assert we.hash_limit_bytes(we.ContentWork(hash=True)) == 10 * 1024 * 1024 == we.HASH_MAX_BYTES_DEFAULT
     monkeypatch.setenv(we.HASH_ENV, "0")
     fs, sd = _walk(registry, _tree(tmp_path))
     rows = registry.list_filesystem_walk_files("walkme", sd["surveyed_at"])
     assert {r["hash_state"] for r in rows} == {"hashing_off"} and not any(r["content_hash"] for r in rows)
     assert sd["walk_extensions"]["hashing"]["off"] is True
     monkeypatch.setenv(we.HASH_ENV, "not-a-number")
-    assert we.hash_limit_bytes() == we.HASH_MAX_BYTES_DEFAULT
+    assert we.hash_limit_bytes(we.ContentWork(hash=True)) == we.HASH_MAX_BYTES_DEFAULT
 
 
 def test_a_secret_looking_name_and_a_link_are_never_opened_or_hashed(registry, tmp_path, monkeypatch):
@@ -555,7 +556,10 @@ def test_end_to_end_the_press_walks_keeps_rows_publishes_and_reads_back(api, reg
     maker.get_asset_by_guid.assert_called_once()                    # the SurveyReport was read back
     # the report carries Egeria's folder-survey types AND one annotation per extension type; nothing else
     types = [a.annotation_type_name for a in built]
-    assert set(we.EXTENSION_NAMES) <= set(types) and len(types) == len(set(types))
+    # The press walks with the default content work (T71-3a): no narrative head is read, so the two narrative annotations are
+    # not published (zero would read as "found none"); every other extension is.
+    unread = {we.CAPTURE_FOLDER_NARRATIVES, we.PROFILE_NARRATIVE_LICENCES}
+    assert set(we.EXTENSION_NAMES) - unread <= set(types) and not unread & set(types) and len(types) == len(set(types))
     assert "Capture File Counts" in types and "Profile File Names to External Log" not in types
     props = maker.create_asset.call_args.kwargs["body"]["properties"]
     assert props["additionalProperties"]["walkExtensions"] == "true" and props["additionalProperties"]["hashAlgorithm"] == "SHA-256"
@@ -565,7 +569,7 @@ def test_end_to_end_the_press_walks_keeps_rows_publishes_and_reads_back(api, reg
     assert ext["rows"]["kept"] is True and ext["rows"]["files"] == body["total_files"] and ext["led_by"] == "re"
     assert ext["published"] is True and ext["publish"]["landed_words"] == f"{n} of {n} annotations in Egeria"
     assert ext["folders"]["deepest_folder_depth"] == 3 and ext["hashing"]["algorithm"] == "SHA-256"
-    assert ext["owners"]["distinct_owners"] == 1 and {e["file"] for e in ext["narratives"]} == {"README.md", "LICENSE", "data/payroll.txt"}
+    assert ext["owners"]["distinct_owners"] == 1 and ext["narratives"] == []   # T71-3a: the default walk reads no head
     assert ext["not_walked_by_name"] == {".git": 2, "node_modules": 1}
     # the stored rows are what "kept" means
     assert len(registry.list_filesystem_walk_files("walkme", ext["run_id"])) == body["total_files"]

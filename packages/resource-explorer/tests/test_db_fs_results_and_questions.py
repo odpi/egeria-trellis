@@ -236,7 +236,7 @@ class TestFilesystemResultsMap:
         library = survey_step_host.attached_user_steps("filesystem")
         assert set(FILESYSTEM_ANALYSIS_RESULTS_MAP) - library == {
             "filesystem_inventory", "file_profiles", "narrative_docs", "file_data_class_match",
-            "resource_reachability", "survey_price"}
+            "resource_reachability", "survey_price", "narrative_heads"}     # narrative_heads: T71-3a, read from the walk
 
     def test_empty_when_never_surveyed(self, fs_reg, slug):
         from resource_explorer.surveyors.filesystem.survey_definition_adapter import (
