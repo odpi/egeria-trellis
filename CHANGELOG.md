@@ -8,6 +8,14 @@ Egeria release they ship with. Pull requests are `#N` in this repository.
 
 ## [Unreleased]
 
+### Added
+
+#### Shared packages
+- **`trellis-artifact-tree`** 0.2.0: the code adapter reads Go, so Resource Explorer builds containment trees for
+  `go_code`. A method is a sibling of its type and is titled by its receiver (`Circle.Area`). Without RE's `[ast]`
+  extra, which brings Go's grammar, `go_code` reports `unavailable` once instead of skipping every file
+  (odpi/egeria-trellis#144).
+
 ## [6.3 Tech Preview] - 2026-11-19
 
 First recorded release, a Tech Preview released with Egeria 6.3. It covers everything merged since the October 2026 Egeria newsletter, which introduced
