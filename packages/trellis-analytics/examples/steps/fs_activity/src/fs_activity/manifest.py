@@ -6,6 +6,14 @@ from trellis_analytics.manifest import StepManifest
 
 from fs_activity import __version__
 
+def _activity_map(newest: str, date_field: str) -> dict[str, str]:
+    """Where each value goes in Egeria's ResourcePhysicalStatusAnnotation: the newest time to its DATE field, the counts
+    under their own names in `resourceProperties` (the bytes walked among them: Egeria's `size` is an INT and is not
+    used)."""
+    counts = ("Cold Files", "Cold Bytes", "Warm Files", "Hot Files", "Files Walked", "Bytes Walked")
+    return {**{c: c for c in counts}, newest: date_field}
+
+
 MANIFEST = StepManifest(
     name="fs_activity",
     display_name="File Activity",
@@ -14,11 +22,11 @@ MANIFEST = StepManifest(
                  "times: hot, warm and cold files and bytes, aged at the newest walk's own time, from the per-file "
                  "rows Resource Explorer kept. Opens no file. Where access times were not recorded on the walk or "
                  "the mount does not update them, reads are shown as \"not measured\" (can't tell), never as cold."),
-    returns="two ResourceProfileAnnotations for the file system (by modification, by access), each with its envelope",
+    returns="two ResourcePhysicalStatusAnnotations for the file system (by modification, by access), each with its envelope",
     source="ods",
     version=__version__,
     resource_types=["filesystem"],
-    annotation_type="ResourceProfileAnnotation",
+    annotation_type="ResourcePhysicalStatusAnnotation",
     credential_tier="none",
     inputs=["ods"],
     measures=["fs_activity", "fs_access_activity"],
@@ -38,10 +46,14 @@ MANIFEST = StepManifest(
         measures=[
             MeasureDeclaration(name="fs_activity", unit="files not modified for more than {Cold Days} days (cold)",
                                as_of="asOf", value_field="Cold Files",
-                               annotation=AnnotationDeclaration(type="ResourceProfileAnnotation")),
+                               annotation=AnnotationDeclaration(type="ResourcePhysicalStatusAnnotation",
+                                                                properties=_activity_map("Newest Modified",
+                                                                                         "resourceUpdateTime"))),
             MeasureDeclaration(name="fs_access_activity", unit="files not read for more than {Cold Days} days (cold)",
                                as_of="asOf", value_field="Cold Files",
-                               annotation=AnnotationDeclaration(type="ResourceProfileAnnotation"))],
+                               annotation=AnnotationDeclaration(type="ResourcePhysicalStatusAnnotation",
+                                                                properties=_activity_map("Newest Access",
+                                                                                         "resourceLastAccessedTime")))],
         absence=AbsenceSentences(
             not_measured=("Not measured: no walk has kept per-file rows, or (for reads) access times were not "
                           "recorded on the walk or the mount does not update them, so which files are read cannot "
@@ -52,7 +64,8 @@ MANIFEST = StepManifest(
         extents=[ExtentDeclaration(
             name="activity_bands",
             fields=["scope", "Hot Files", "Warm Files", "Cold Files", "Cold Bytes", "Hot Days", "Cold Days",
-                    "Access Possibly Resource Explorer's Own Read", "asOf"],
+                    "Access Possibly Resource Explorer's Own Read", "Newest Modified", "Newest Access", "Bytes Walked",
+                    "asOf"],
             rows=2, order="by modification, then by access",
             truncation="{shown} of {total} results shown", token_cost=300,
             citation="{analysis} · {scope} · as of {as_of}")],

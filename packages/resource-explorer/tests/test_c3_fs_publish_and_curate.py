@@ -189,8 +189,7 @@ def _row_from(manifest_module: str, measure_name: str, value):
             "as_of": "2026-11-19T01:00:00", "scope": "resource", "confidence": {"form": "measured"}, "writes_as": w}
 
 
-@pytest.mark.parametrize("module,measure", [("fs_activity", "fs_activity"), ("fs_activity", "fs_access_activity"),
-                                            ("fs_permissions", "fs_permissions"), ("fs_layout_signals", None)])
+@pytest.mark.parametrize("module,measure", [("fs_permissions", "fs_permissions"), ("fs_layout_signals", None)])
 def test_a_resource_profile_row_is_writable_and_built_with_its_declared_properties(module, measure, install_steps):
     import importlib
 
@@ -215,10 +214,10 @@ def test_a_resource_profile_row_is_writable_and_built_with_its_declared_properti
 
 
 def test_a_resource_profile_value_that_is_not_a_whole_number_travels_as_the_step_stated_it(install_steps):
-    install_steps("fs_activity")
-    row = _row_from("fs_activity", "fs_activity", "about 40%")
+    install_steps("fs_permissions")
+    row = _row_from("fs_permissions", "fs_permissions", "about 40%")
     ann = pt.annotation_for(row)
-    assert ann.value_count == {} and ann.additional_properties["fs_activity"] == "about 40%"
+    assert ann.value_count == {} and ann.additional_properties["fs_permissions"] == "about 40%"
 
 
 def test_a_request_for_action_row_is_still_not_written_and_says_why(install_steps):

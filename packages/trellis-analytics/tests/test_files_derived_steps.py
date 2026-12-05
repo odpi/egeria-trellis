@@ -104,7 +104,7 @@ def test_each_step_declares_in_full_for_file_systems(fs_steps_installed):
         assert m.declaration.confidence.form == "measured"
         assert all(d.unit and d.as_of for d in m.declaration.measures)
     assert found["fs_permissions"].annotation_type_for("world_readable_sensitive") == "RequestForActionAnnotation"
-    assert found["fs_activity"].annotation_types() == ["ResourceProfileAnnotation"]
+    assert found["fs_activity"].annotation_types() == ["ResourcePhysicalStatusAnnotation"]
     assert found["fs_activity"].parameters == {"hot_days": 7, "cold_days": 365}
 
 

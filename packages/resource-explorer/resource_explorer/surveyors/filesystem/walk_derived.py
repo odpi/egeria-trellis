@@ -200,7 +200,8 @@ def measure_price(registry, slug: str) -> dict:
 #: The annotation types the file-system survey report carries a derived step's result as: the three the derived steps
 #: declare (Files brief §3 item 3: follow Egeria's lead). Wider than the engine host's PUBLISHABLE_ANNOTATION_TYPES,
 #: which governs what Egeria may dispatch, not what RE's own report may carry.
-REPORT_ANNOTATION_TYPES = ("ResourceMeasureAnnotation", "ResourceProfileAnnotation", "RequestForActionAnnotation")
+REPORT_ANNOTATION_TYPES = ("ResourceMeasureAnnotation", "ResourceProfileAnnotation", "RequestForActionAnnotation",
+                           "ResourcePhysicalStatusAnnotation")
 #: The result states that are a derivation (a measured nothing included). A "not measured" result is not sent.
 REPORT_STATES = ("measured", "nothing_found")
 
@@ -211,6 +212,30 @@ def _as_count(value) -> int | None:
         return int(text) if text.lstrip("-").isdigit() else None
     except (TypeError, ValueError):
         return None
+
+
+def physical_status(values: dict, mapping: dict, envelope: dict, *, check_name: str, item_key: str, **common):
+    """A derived result as Egeria's ResourcePhysicalStatusAnnotation: a value the declared property map sends to a DATE
+    field (`resourceUpdateTime`, `resourceLastAccessedTime`) goes there as epoch milliseconds; every other whole number,
+    as a decimal string, in `resourceProperties`; the words (as-of, basis) in `additionalProperties` beside the envelope.
+    No `size`: the walk's bytes are a count in `resourceProperties`."""
+    from resource_explorer.surveyors.survey_report import (PHYSICAL_STATUS_DATES, ResourcePhysicalStatusAnnotation,
+                                                           epoch_ms)
+
+    dates: dict[str, int] = {}
+    counts: dict[str, str] = {}
+    words: dict[str, str] = {}
+    for key, value in values.items():
+        target = mapping.get(key) or key
+        if target in PHYSICAL_STATUS_DATES:
+            if (ms := epoch_ms(value)) is not None:
+                dates[PHYSICAL_STATUS_DATES[target]] = ms
+        elif (n := _as_count(value)) is not None:
+            counts[key] = str(n)
+        else:
+            words[key] = str(value)
+    return ResourcePhysicalStatusAnnotation(resource_properties=counts, additional_properties={**envelope, **words},
+                                            check_name=check_name, item_key=item_key, **dates, **common)
 
 
 def report_annotations(registry, slug: str, walk_run: str) -> dict:
@@ -278,6 +303,9 @@ def report_annotations(registry, slug: str, walk_run: str) -> dict:
                     annotations.append(ResourceProfileAnnotation(
                         value_count=counts, additional_properties={**envelope, **{k: str(v) for k, v in words.items()}},
                         check_name=check, item_key=row["scope"], **common))
+                elif ann_type == "ResourcePhysicalStatusAnnotation":
+                    annotations.append(physical_status(props, dict(m.annotation.properties or {}), envelope,
+                                                       check_name=check, item_key=row["scope"], **common))
                 elif ann_type == "RequestForActionAnnotation":
                     annotations.append(RequestForActionAnnotation(
                         action_requested=str(r.get("summary") or ""), json_properties=props,

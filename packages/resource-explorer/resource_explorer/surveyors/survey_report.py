@@ -53,9 +53,9 @@ class AnnotationType(str, Enum):
     #: Added 2026-09-21 (Phase 1 slice 9, `db_derived`). Egeria's real
     #: `FingerprintAnnotationProperties` type — "an annotation capturing
     #: digital resource fingerprint information" (`docs/egeria-integration.md`
-    #: §2's audit of the twelve unused types). Its native field names could
-    #: NOT be verified in this environment (no Egeria Java source checkout is
-    #: present, and no probe has sent one), so its payload travels as
+    #: §2's audit of the twelve unused types). Its own fields (`fingerprint`,
+    #: `fingerprintAlgorithm`, `hash`, `hashAlgorithm`) are in the V6.2 bean
+    #: table the strict tests read; a schema fingerprint still travels in
     #: `additionalProperties` — see `annotation_props.py`.
     FINGERPRINT = "FingerprintAnnotation"
     #: Added 2026-10-07 (file types as annotations ruling). Egeria's real
@@ -284,20 +284,25 @@ class ResourcePhysicalStatusAnnotation(Annotation):
     """Physical/operational state of a resource — Egeria's real
     `ResourcePhysicalStatusAnnotationProperties` type.
 
-    Its own fixed fields (`resourceCreateTime`, `resourceUpdateTime`,
-    `resourceLastAccessedTime`, `size`, `encodingType`) describe a
-    filesystem-shaped resource and do not fit `postgres_operations`'
-    `db_resilience` finding (replication role, replica lag, WAL archiving,
-    backup-tool/clustering signals) — see design doc §5.5. Rather than
-    fabricating values for fields this finding does not have, this
-    dataclass carries a generic `physical_properties` bag, published under
-    `additionalProperties` (`annotation_props.py`), the same convention
-    already used for any field not yet natively typed on the wire. A
-    future filesystem use of this type (design doc §6, Phase 2) is the one
-    expected to populate the four named fields for real.
+    Two producers, two shapes, both through `annotation_props.py`:
+
+    * `postgres_operations`' `db_resilience` finding (replication role, replica lag, WAL archiving, backup-tool and
+      clustering signals; design doc §5.5) has none of the type's own fixed fields, so it carries a generic
+      `physical_properties` bag, published under `additionalProperties`. Its bytes on the wire do not change.
+    * a file system's activity (`fs_activity`) uses the type's own fields: `resource_update_time` and
+      `resource_last_accessed_time` (Egeria DATE, sent as epoch milliseconds, `epoch_ms`), and `resource_properties`
+      (inherited from ResourceMeasureAnnotation, map<string,string>) for its counts, the total bytes among them as a
+      decimal string. Each is sent only when set.
+
+    `size` is never sent: Egeria's typedef has it as an INT, which a file system's bytes can pass. `resourceCreateTime`
+    and `encodingType` are not sent either: a walk knows no creation time and no encoding.
     """
     annotation_type: AnnotationType = field(default=AnnotationType.RESOURCE_PHYSICAL_STATUS, init=False)
     physical_properties: dict[str, Any] = field(default_factory=dict)
+    resource_properties: dict[str, Any] = field(default_factory=dict)
+    #: Egeria DATE fields, as epoch milliseconds (UTC). None: not known, and nothing is sent.
+    resource_update_time: int | None = None
+    resource_last_accessed_time: int | None = None
 
 
 @dataclass
@@ -337,22 +342,42 @@ class DataGrainAnnotation(Annotation):
 
 @dataclass
 class FingerprintAnnotation(Annotation):
-    """A structural signature of a resource, and its nearest known matches —
-    Egeria's real `FingerprintAnnotationProperties` type.
+    """A signature of a resource — Egeria's real `FingerprintAnnotationProperties` type (supertype
+    DataFieldAnnotation). Its own fields, from Egeria's bean: `fingerprint` and `fingerprintAlgorithm` (strings),
+    `hash` (a Java long) and `hashAlgorithm`.
 
-    **The native field names are not known here.** `docs/egeria-integration.md`
-    §2 confirms the type exists and quotes its description ("an annotation
-    capturing digital resource fingerprint information"), but no Egeria Java
-    source checkout is available in this environment to read its properties
-    from, and probe 5 established only that `create_annotation` ACCEPTS the
-    type — not what fields it carries. So the payload travels as
-    `additionalProperties` (the same fallback `ResourcePhysicalStatusAnnotation`
-    uses for its own unmapped bag) rather than guessing at typed field names
-    that would silently land in the wrong place. Logged to `docs/Backlog.md`
-    as a probe worth running before anything depends on the field names.
+    Two producers:
+
+    * `db_derived`'s schema fingerprint carries its digest, algorithm words and match counts in the generic
+      `fingerprint_properties` bag, published under `additionalProperties`. Its bytes on the wire do not change.
+    * a file's content hash (the walk's SHA-256) uses the type's own fields: `fingerprint` holds the hex digest and
+      `fingerprint_algorithm` says "SHA-256". `hash` is never sent: 256 bits do not fit a long.
     """
     annotation_type: AnnotationType = field(default=AnnotationType.FINGERPRINT, init=False)
     fingerprint_properties: dict[str, Any] = field(default_factory=dict)
+    fingerprint: str = ""
+    fingerprint_algorithm: str = ""
+
+
+#: ResourcePhysicalStatusAnnotation's DATE fields: Egeria's name -> the dataclass field. A declared property map that
+#: names one of these sends the value there, as epoch milliseconds (`epoch_ms`).
+PHYSICAL_STATUS_DATES = {"resourceUpdateTime": "resource_update_time",
+                         "resourceLastAccessedTime": "resource_last_accessed_time"}
+
+
+def epoch_ms(value) -> int | None:
+    """An ISO time (naive = UTC) as epoch milliseconds, the form RE sends an Egeria DATE in; None when it cannot be read."""
+    from datetime import UTC
+
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        t = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=UTC)
+    return int(t.timestamp() * 1000)
 
 
 @dataclass

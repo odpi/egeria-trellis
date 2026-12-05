@@ -75,6 +75,8 @@ READERS: dict[str, Callable] = {
     # the same envelope, scope, summary and resourceProperties, so they are read the same way.
     "ResourceProfileAnnotation": read_resource_measure_rows,
     "RequestForActionAnnotation": read_resource_measure_rows,
+    # File Activity (fs_activity) declares Egeria's ResourcePhysicalStatusAnnotation; its stored rows are the same shape.
+    "ResourcePhysicalStatusAnnotation": read_resource_measure_rows,
 }
 
 

@@ -1319,6 +1319,42 @@ def publish_filesystem_data_classes(slug: str) -> dict:
     return proof
 
 
+@router.post("/{slug}/walk-extensions/publish-fingerprints")
+@_logged_press("Publish fingerprints", publish=True,
+               outcome=lambda r: NOTHING_NEW_WORDS if r.get("nothing_new") else r.get("words", ""))
+def publish_filesystem_fingerprints(slug: str) -> dict:
+    """Publish the newest walk's SHA-256 hashes of catalogued data files, one FingerprintAnnotation each, at most
+    `walk_fingerprints.MAX_PER_PRESS` per press (`EgeriaFileSystemSurveyor.publish_fingerprints`)."""
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    registry = ProjectRegistry()
+    fs = registry.get_filesystem(slug)
+    if not fs:
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "publish")
+    _refuse_lab(fs, "fingerprints")
+    if not registry.list_filesystem_walk_runs(slug):
+        raise HTTPException(status_code=409, detail="No walk has kept per-file hashes yet. Measure the file system first.")
+    if not fs.egeria_asset_guid:
+        raise HTTPException(status_code=409, detail="publish the file system to Egeria first")
+    from resource_explorer.egeria_clients import Caller
+    from resource_explorer.egeria_clients import refusal as egeria_refusal
+    from resource_explorer.surveyors.filesystem.egeria_filesystem_surveyor import EgeriaFileSystemSurveyor
+
+    surveyor = EgeriaFileSystemSurveyor(platform_url=fs.egeria_url or None, view_server=fs.egeria_server or None,
+                                        identity=Caller())
+    try:
+        return surveyor.publish_fingerprints(fs, registry)
+    except PermissionError:
+        raise
+    except Exception as exc:  # noqa: BLE001 -- the hashes stay in Resource Explorer; the publish failure is said
+        refused = egeria_refusal(exc)
+        if refused is not None:
+            raise refused from exc
+        log.exception("Publishing the fingerprints failed for %s", slug)
+        raise HTTPException(status_code=502, detail=f"not published · {exc}")
+
+
 # ── TR-87: "Request action" on a file-system finding (a person's press; nothing files one by itself) ────────────────
 
 class FindingRequestBody(BaseModel):

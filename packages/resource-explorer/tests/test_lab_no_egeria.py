@@ -379,6 +379,7 @@ ROUTES = [
     ("post", "/api/filesystems/lake/folder-survey/publish", None, "walk"),
     ("post", "/api/filesystems/lake/walk-extensions/publish", None, "measures"),
     ("post", "/api/filesystems/lake/review/publish-data-classes", None, "data classes"),
+    ("post", "/api/filesystems/lake/walk-extensions/publish-fingerprints", None, "fingerprints"),
     ("post", "/api/filesystems/lake/findings/request-action", {"step": "fs_activity", "finding": "fs_activity"},
      "request for action"),
     ("post", "/api/filesystems/lake/file-profiles/publish", None, "file profiles"),

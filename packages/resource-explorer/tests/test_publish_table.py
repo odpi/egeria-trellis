@@ -466,11 +466,11 @@ def test_answer2_a_schema_analysis_property_map_fills_its_typed_field(registry, 
     assert ann.schema_type == "1200" and ann.json_properties["schemaType"] == "1200"
 
 
-def test_answer2_physical_status_waits_for_a_later_slice_and_says_so(registry, declared):
+def test_answer2_physical_status_is_the_later_slice_and_is_written_natively(registry, declared):
     declared["entries"] = [_entry(_declaration({"type": "ResourcePhysicalStatusAnnotation"}))]
     row = _rows(registry)["rows_sampled"]
-    assert row["writes_as"]["route"] == "native" and not row["writes_as"]["writable"]
-    assert row["why_not"] == "Resource Explorer does not write ResourcePhysicalStatusAnnotation from a declaration yet"
+    assert row["writes_as"]["route"] == "native" and row["writes_as"]["writable"]
+    assert "does not write" not in row["why_not"]
 
 
 def test_answer4_a_publish_choice_stands_across_surveys_and_the_row_says_so(registry, declared, monkeypatch):
