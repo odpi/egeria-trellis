@@ -35,6 +35,14 @@ class LanguageSpec:
     module: str                     # pip module providing the grammar
     kinds: dict[str, str]           # tree-sitter node type -> our node kind
     name_field: str = "name"
+    #: The field holding the type a method is declared ON, for a grammar that
+    #: declares methods outside their type. Go does (`func (c *Circle) Area()`),
+    #: so its methods cannot nest under their type the way a Java method nests
+    #: under its class: that would be containment the source does not state.
+    #: The type goes in the method's title instead, as Go's documentation names
+    #: a method: `Circle.Area`, and `List.Push` for `func (l *List[T]) Push`, so
+    #: a method's title starts with the title of its type's own node.
+    receiver_field: str = ""
 
 
 SPECS: dict[str, LanguageSpec] = {
@@ -60,6 +68,21 @@ SPECS: dict[str, LanguageSpec] = {
             "method_definition": "method",
         },
     ),
+    "go": LanguageSpec(
+        module="tree_sitter_go",
+        kinds={
+            # A named type is a `type_spec` (or a `type_alias`) whether it is a
+            # struct, an interface or anything else, so its kind is "type":
+            # what the declaration states. A grouped `type ( ... )` yields one
+            # node per type in it.
+            "type_spec": "type",
+            "type_alias": "type",
+            "function_declaration": "function",
+            "method_declaration": "method",
+            "method_elem": "method",        # an interface's methods nest under it
+        },
+        receiver_field="receiver",
+    ),
 }
 
 _ALIASES = {
@@ -67,12 +90,32 @@ _ALIASES = {
     "java": "java", ".java": "java", "text/x-java": "java",
     "js": "javascript", ".js": "javascript", "javascript": "javascript",
     "mjs": "javascript", ".mjs": "javascript",
+    "go": "go", ".go": "go", "golang": "go", "text/x-go": "go",
 }
+
+# What a Go receiver's type can be wrapped in: `*T`, `T[K, V]` and `(T)`. Each
+# holds the type's name as its first named child.
+_RECEIVER_WRAPPERS = frozenset({"pointer_type", "generic_type", "parenthesized_type"})
+
+
+def _receiver_type(receiver) -> str:
+    """`Circle` from a receiver of `(c *Circle)`, `(Circle)` or `(l *List[T])`.
+
+    Empty when there is no name to read, so the title falls back to the
+    method's own name rather than to a guess.
+    """
+    for param in receiver.named_children:
+        node = param.child_by_field_name("type")
+        while node is not None and node.type in _RECEIVER_WRAPPERS:
+            node = node.named_children[0] if node.named_children else None
+        if node is not None and node.type == "type_identifier":
+            return node.text.decode("utf-8", "replace")
+    return ""
 
 
 class CodeAdapter:
     """One adapter, many languages -- the containment logic is identical and
-    only the node-type table differs."""
+    only the LanguageSpec differs."""
 
     name = "code"
     fidelity = "structural"
@@ -133,6 +176,11 @@ class CodeAdapter:
             if our_kind:
                 name_node = ts_node.child_by_field_name(spec.name_field)
                 title = name_node.text.decode("utf-8", "replace") if name_node else ""
+                receiver = (ts_node.child_by_field_name(spec.receiver_field)
+                            if spec.receiver_field else None)
+                if title and receiver is not None:
+                    owner = _receiver_type(receiver)
+                    title = f"{owner}.{title}" if owner else title
                 node_id = f"{artifact_id}:c{counter[0]}"
                 counter[0] += 1
                 ordinal = ordinals.get(parent_id, 0)
