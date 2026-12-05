@@ -20,8 +20,12 @@ Three guards, each with a test:
 * the narrative step opens only its candidate files, never a secret-named one, and reads at most `NARRATIVE_READ_BYTES` of each;
 * nothing is written into the walked path.
 
-The hash limit defaults to `HASH_MAX_BYTES_DEFAULT` and is configurable with the `RE_WALK_HASH_MAX_BYTES` environment
-variable (`0` turns hashing off, said on the result as "hashing off").
+**What the walk opens is decided per run (`ContentWork`, T71-3a).** The default walk opens no file: no content hash and no
+narrative head. A caller that wants either passes `ContentWork(hash=True)` / `ContentWork(heads=True)`; an operator can
+switch either on for every default walk with `RE_WALK_HASH_MAX_BYTES` (a positive byte limit) or `RE_WALK_NARRATIVE_HEADS`
+(`1`). The walk record says which content work ran (`content_work`), so a metadata-only walk never reads as a hashed one.
+When hashing runs, its limit defaults to `HASH_MAX_BYTES_DEFAULT` (`RE_WALK_HASH_MAX_BYTES` sets it; `0` is off, said on the
+result as "hashing off").
 """
 from __future__ import annotations
 
@@ -32,6 +36,7 @@ import re
 import stat as stat_mod
 import time
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
@@ -81,8 +86,57 @@ NARRATIVE_TEXT_EXTENSIONS = {"", "md", "markdown", "rst", "txt", "text", "adoc"}
 LARGEST_FOLDERS = 10
 
 
-def hash_limit_bytes() -> int:
-    """The size limit for hashing a file, from `RE_WALK_HASH_MAX_BYTES` or the default. 0 = hashing off."""
+HEADS_ENV = "RE_WALK_NARRATIVE_HEADS"
+
+
+@dataclass(frozen=True)
+class ContentWork:
+    """Which content work one walk may do: hash files, read narrative heads. Both off is the Scouting walk (names, sizes
+    and times only; no file is opened). Passed by the caller of the walk; the environment only sets the default."""
+    hash: bool = False
+    heads: bool = False
+
+
+def default_content_work() -> ContentWork:
+    """The default walk's content work: none, unless the operator switched it on in the environment
+    (`RE_WALK_HASH_MAX_BYTES` a positive limit turns hashing on; `RE_WALK_NARRATIVE_HEADS` 1/true/yes/on turns heads on)."""
+    raw = os.environ.get(HASH_ENV, "").strip()
+    try:
+        hashing = bool(raw) and int(raw) > 0
+    except ValueError:
+        hashing = False
+    heads = os.environ.get(HEADS_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+    return ContentWork(hash=hashing, heads=heads)
+
+
+def resolve_content_work(work: "ContentWork | None") -> ContentWork:
+    return default_content_work() if work is None else work
+
+
+def content_work_record(work: ContentWork, *, limit: int, budget: dict | None, remote: bool = False) -> dict:
+    """What the walk's content work was, kept on the walk record and said in words (T71-3a): "metadata only" or
+    "with hashes" and its budget, and whether narrative heads were read."""
+    parts = []
+    if work.hash and limit > 0:
+        b = budget or {}
+        parts.append(f"with hashes (each file up to {_fmt_bytes(limit)}; at most "
+                     f"{_fmt_bytes(int(b.get('max_bytes') or HASH_BUDGET_BYTES_DEFAULT))} or "
+                     f"{int(b.get('max_seconds') or HASH_BUDGET_SECONDS_DEFAULT)} seconds in all)")
+    else:
+        parts.append("metadata only: no file opened for a hash")
+    if remote:
+        parts.append("S3: ETags from the listing; no object read")
+    parts.append(f"narrative heads read (first {_fmt_bytes(NARRATIVE_READ_BYTES)} of up to {NARRATIVE_MAX_READS:,} files)"
+                 if work.heads else "narrative heads not read")
+    return {"hashing": "with hashes" if work.hash and limit > 0 else "metadata only", "hash_limit_bytes": limit,
+            "narrative_heads": bool(work.heads), "words": " · ".join(parts)}
+
+
+def hash_limit_bytes(work: "ContentWork | None" = None) -> int:
+    """The size limit for hashing a file, from `RE_WALK_HASH_MAX_BYTES` or the default, when the walk's content work
+    includes hashing. 0 = hashing off (always, when `work` does not hash). With no `work`: the default walk's."""
+    if not resolve_content_work(work).hash:
+        return 0
     raw = os.environ.get(HASH_ENV, "").strip()
     if raw:
         try:
@@ -604,9 +658,52 @@ def folder_narratives(root: Path, rows: list[dict], *, lookup: Callable[[str, st
             "folders_with_stated_owner": len({e["folder"] for e in entries if e["stated_owner"]}),
             "folders_with_stated_source": len({e["folder"] for e in entries if e["stated_source"]}),
             "folders_with_stated_dates": len({e["folder"] for e in entries if e["stated_dates"]}),
-            "stopped_at_read_cap": stopped, "read_cap": NARRATIVE_MAX_READS,
+            "stopped_at_read_cap": stopped, "read_cap": NARRATIVE_MAX_READS, "heads_read": True,
         },
     }
+
+
+def narrative_candidates(rows: list[dict], root_name: str = "") -> list[dict]:
+    """The narrative files of a walk's per-file rows, found by NAME alone (no file is opened): the same candidates
+    `folder_narratives` would read (name-matched, not a link, under `NARRATIVE_MAX_FILE_BYTES`, at most
+    `NARRATIVE_MAX_PER_FOLDER` a folder and `NARRATIVE_MAX_READS` in all), as entries with no text. The full read of
+    narrative files (`narrative_docs`) takes these when the walk read no heads."""
+    by_folder: dict[str, list[dict]] = {}
+    for r in rows:
+        by_folder.setdefault(r["folder_path"], []).append(r)
+    out: list[dict] = []
+    for folder in sorted(by_folder):
+        files = by_folder[folder]
+        names = [r["file_path"].rpartition("/")[2] for r in files]
+        sibling_stems = {n.rpartition(".")[0].lower() for n in names if "." in n and n.rpartition(".")[2].lower() in _data_extensions()}
+        folder_name = folder.rpartition("/")[2] or root_name
+        taken = 0
+        for r in sorted(files, key=lambda x: x["file_path"]):
+            name = r["file_path"].rpartition("/")[2]
+            if not is_narrative_candidate(name, folder_name, sibling_stems):
+                continue
+            if r.get("is_symlink") or r.get("hash_state") == LINK:
+                continue
+            if taken >= NARRATIVE_MAX_PER_FOLDER:
+                break
+            if int(r.get("size_bytes") or 0) > NARRATIVE_MAX_FILE_BYTES:
+                continue
+            if len(out) >= NARRATIVE_MAX_READS:
+                return out
+            taken += 1
+            out.append({"folder": folder, "folder_depth": r["folder_depth"], "file": r["file_path"],
+                        "modified_at": r["modified_at"], "status": "proposal", "stated_by": name})
+    return out
+
+
+def heads_not_read() -> dict:
+    """The narrative step's result when the walk read no head (T71-3a): no entry, every count zero, and the summary says
+    it was not read, so a count of zero never reads as "no narrative file found"."""
+    return {"entries": [], "summary": {
+        "folders": 0, "folders_with_narrative": 0, "files_read": 0, "entries_kept": 0, "entries_found": 0,
+        "too_large_to_read": 0, "folders_with_licence": 0, "licences": {}, "folders_with_stated_owner": 0,
+        "folders_with_stated_source": 0, "folders_with_stated_dates": 0, "stopped_at_read_cap": False,
+        "read_cap": NARRATIVE_MAX_READS, "heads_read": False}}
 
 
 def classifier_lookup() -> Callable[[str, str], dict | None] | None:
@@ -742,7 +839,7 @@ def extension_specs(sd: dict) -> list[dict]:
         })
         out.append(spec(CAPTURE_CONTENT_HASHES, "measure", resource_properties=props, json_properties=dict(props)))
     nr = ext.get("narratives")
-    if nr is not None:
+    if nr is not None and nr.get("heads_read", True):      # a walk that read no head says nothing about narratives (T71-3a)
         props = strs({
             "Folders examined": nr.get("folders"), "Folders with a narrative file": nr.get("folders_with_narrative"),
             "Narrative files read": nr.get("files_read"), "Narrative files too large to read": nr.get("too_large_to_read"),
@@ -777,16 +874,22 @@ def attach_extensions(fs_entity, registry, survey_data: dict, *, led_by: str = L
     rows is recorded in the block (`rows_kept`) and does not discard the walk; what the screen says about the rows is read
     back from the registry, not from this record."""
     rows = survey_data.pop("walk_files", None)
-    limit = survey_data.pop("walk_hash_limit_bytes", hash_limit_bytes())
+    stated = survey_data.pop("walk_content_work", None)
+    work = (ContentWork(hash=bool(stated.get("hash")), heads=bool(stated.get("heads")))
+            if isinstance(stated, dict) else default_content_work())
+    limit = survey_data.pop("walk_hash_limit_bytes", hash_limit_bytes(work))
     budget = survey_data.pop("walk_hash_budget", None)
     if rows is None:
         return survey_data
     run_id = survey_data.get("surveyed_at") or ""
     root = Path(fs_entity.local_mount_point)
-    narratives = folder_narratives(root, rows, lookup=classifier_lookup(), reader=reader)
+    narratives = (folder_narratives(root, rows, lookup=classifier_lookup(), reader=reader) if work.heads
+                  else heads_not_read())
+    remote = survey_data.get("walk_hash_algorithm") == ETAG_ALGORITHM
     block = extension_block(rows, narratives, run_id=run_id, hash_limit=limit, led_by=led_by,
                             limits=survey_data.get("walk_limits"), budget=budget,
                             algorithm=survey_data.pop("walk_hash_algorithm", HASH_ALGORITHM))
+    block["content_work"] = content_work_record(work, limit=limit, budget=budget, remote=remote)
     try:
         stored = registry.add_filesystem_walk_files(fs_entity.slug, run_id, rows, led_by=led_by,
                                                     egeria_report_guid=egeria_report_guid)
@@ -799,11 +902,15 @@ def attach_extensions(fs_entity, registry, survey_data: dict, *, led_by: str = L
     if (fidelity := reach_provenance.fidelity_table(fs_entity)):
         block["fidelity"] = fidelity       # what the recorded copy or mount changes (absent when nothing is recorded)
     survey_data["walk_extensions"] = block
-    survey_data["folder_narratives"] = narratives["entries"]
+    if work.heads:
+        # Only a walk that READ the heads has `folder_narratives`: a walk that did not look must not stand as "the newest walk
+        # that looked" (`narrative_docs.newest_narratives`), nor read as "found no narrative file".
+        survey_data["folder_narratives"] = narratives["entries"]
     return survey_data
 
 
-def run_alongside_egeria(fs_entity, registry, *, egeria_report_guid: str = "") -> dict:
+def run_alongside_egeria(fs_entity, registry, *, egeria_report_guid: str = "",
+                         content_work: "ContentWork | None" = None) -> dict:
     """Resource Explorer's extensions beside an Egeria-led folder survey: the same walk, but ONLY what Egeria's Folder
     Survey does not keep is stored and published (rows, folder bulk and depth, owner and mode, hashes, narratives). The stored
     blob carries RE's own totals of this walk (`total_files`, `total_data_files`, `total_size_bytes`, `walk_limits`) but no
@@ -812,7 +919,8 @@ def run_alongside_egeria(fs_entity, registry, *, egeria_report_guid: str = "") -
     never mistakes it for the survey itself. Raises FileNotFoundError where Resource Explorer cannot read the mount."""
     from resource_explorer.surveyors.filesystem.local_filesystem_surveyor import LocalFileSystemSurveyor
 
-    sd = LocalFileSystemSurveyor(fs_entity, registry).run(profile_contents=False, walk_extensions=True)
+    sd = LocalFileSystemSurveyor(fs_entity, registry).run(profile_contents=False, walk_extensions=True,
+                                                          content_work=content_work)
     attach_extensions(fs_entity, registry, sd, led_by=LED_BY_EGERIA, egeria_report_guid=egeria_report_guid)
     out = {
         "surveyed_at": sd["surveyed_at"], "total_files": sd["total_files"], "total_data_files": sd["total_data_files"],

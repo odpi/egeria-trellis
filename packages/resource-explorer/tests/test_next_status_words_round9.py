@@ -27,9 +27,9 @@ def fs_activity_ran(tmp_path, monkeypatch):
 def test_the_run_row_uses_the_stage_the_catalog_declares(fs_activity_ran):
     registry = fs_activity_ran
     declared = next(a["intent"] for a in reader.get_analyses("filesystem", include_egeria_live=False)
-                    if a["id"] == "fs_activity")
-    assert declared != "assessment"
-    aid = log_analysis_run(registry, "filesystem", "tree", "tree", "running", "x", "fs_activity")
+                    if a["id"] == "fs_change_rates")
+    assert declared != "assessment"      # T71-3a moved fs_activity to assessment, the row's fallback; fs_change_rates is analysis
+    aid = log_analysis_run(registry, "filesystem", "tree", "tree", "running", "x", "fs_change_rates")
     assert registry.get_activity(aid)["intent"] == declared
 
 

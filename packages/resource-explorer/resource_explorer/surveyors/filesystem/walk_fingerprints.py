@@ -1,8 +1,10 @@
 """Which of a walk's content hashes may be published as Egeria FingerprintAnnotations, and which may not, and why.
 
-The walk already hashes files (`walk_extensions`: SHA-256, under a size limit and a run budget; secret-named files, links
-and multipart objects are never hashed). Nothing here hashes anything: it reads the hashes the newest walk kept
-(`filesystem_walk_files`) and sorts them.
+The walk hashes files only when asked to (`walk_extensions.ContentWork(hash=True)`: SHA-256, under a size limit and a run
+budget; secret-named files, links and multipart objects are never hashed); the default walk hashes nothing (T71-3a).
+Nothing here hashes anything: it reads the hashes the newest walk THAT KEPT HASHES kept (`filesystem_walk_files`) and
+sorts them. When that walk is older than the newest walk, the press says which walk the hashes come from, and a file
+the newest walk sees changed (its size or modified time differs) or gone is refused as stale.
 
 A hash is publishable when all of these hold:
 
@@ -38,6 +40,10 @@ NOT_DATA_FILE = "not a data file: only data files are cataloged in Egeria"
 NO_DATA_FILE = "no data-file entry in Egeria"
 NOT_CHECKED = "the data-file entry could not be looked up"
 OVER_CAP = "over this press's limit: the next press sends them"
+STALE_SINCE = "changed or gone since the walk that hashed it"
+#: Said when walks exist but none kept a content hash (the default walk keeps none).
+NO_HASH_WALK = ("no walk has kept content hashes yet: a hash pass (Assessment) takes them; "
+                "the newest walk read file names, sizes and times only")
 
 BASIS = ("the SHA-256 of the file's content, read by Resource Explorer's walk at the walk's time; the walk's stat of "
          "the file comes first, so a change between the stat and the read cannot be seen from the walk")
@@ -69,20 +75,31 @@ def _walk_algorithm(registry, slug: str, run_id: str) -> str:
 
 
 def candidates(registry, slug: str) -> dict:
-    """The newest walk's hashes, sorted: {run_id, state, files: [{path, fingerprint}], refused: {reason: count},
-    refused_paths: {reason: [path, ...]} (RE only, first 20 each)}. `state` is "no_walk" when no walk kept rows,
-    "unreadable" when the walk's time cannot be read, else "read". `files` is in path order, so a capped press and the
-    next one walk the same list."""
+    """The hashes of the newest walk THAT KEPT HASHES, sorted: {run_id (that walk), newest_run_id, older_than_newest,
+    state, files: [{path, fingerprint}], refused: {reason: count}, refused_paths: {reason: [path, ...]} (RE only, first
+    20 each)}. `state` is "no_walk" when no walk kept rows, "no_hashes" when walks exist but none kept a hash,
+    "unreadable" when the hash walk's time cannot be read, else "read". `files` is in path order, so a capped press and
+    the next one walk the same list. When the hash walk is older than the newest walk, a file whose size or modified
+    time differs in the newest walk, or that it no longer sees, is refused as `STALE_SINCE`."""
     runs = registry.list_filesystem_walk_runs(slug)
     if not runs:
-        return {"run_id": "", "state": "no_walk", "files": [], "refused": {}, "refused_paths": {}}
-    run_id = str(runs[0]["run_id"])
+        return {"run_id": "", "newest_run_id": "", "older_than_newest": False, "state": "no_walk", "files": [],
+                "refused": {}, "refused_paths": {}}
+    newest_id = str(runs[0]["run_id"])
+    kept = next((r for r in runs if int(r.get("hashed") or 0) > 0), None)
+    if kept is None:
+        return {"run_id": newest_id, "newest_run_id": newest_id, "older_than_newest": False, "state": "no_hashes",
+                "files": [], "refused": {}, "refused_paths": {}}
+    run_id = str(kept["run_id"])
+    older = run_id != newest_id
+    head = {"newest_run_id": newest_id, "older_than_newest": older}
     at = _as_time(run_id)
     if at is None:
-        return {"run_id": run_id, "state": "unreadable", "files": [], "refused": {}, "refused_paths": {}}
+        return {"run_id": run_id, **head, "state": "unreadable", "files": [], "refused": {}, "refused_paths": {}}
     walk_algorithm = _walk_algorithm(registry, slug, run_id)
     ext = _data_extensions()
     files, refused, paths = [], {}, {}
+    now_seen = ({str(r["file_path"]): r for r in registry.list_filesystem_walk_files(slug, newest_id)} if older else {})
 
     def refuse(reason: str, path: str) -> None:
         refused[reason] = refused.get(reason, 0) + 1
@@ -101,16 +118,27 @@ def candidates(registry, slug: str) -> dict:
         if modified is not None and modified > at:
             refuse(STALE, path)
             continue
+        if older:
+            seen = now_seen.get(path)
+            if seen is None or seen.get("size_bytes") != row.get("size_bytes") or \
+                    (seen.get("modified_at") or "") != (row.get("modified_at") or ""):
+                refuse(STALE_SINCE, path)
+                continue
         if PurePosixPath(path).suffix.lstrip(".").lower() not in ext:
             refuse(NOT_DATA_FILE, path)
             continue
         files.append({"path": path, "fingerprint": value})
-    return {"run_id": run_id, "state": "read", "files": files, "refused": refused, "refused_paths": paths}
+    return {"run_id": run_id, **head, "state": "read", "files": files, "refused": refused, "refused_paths": paths}
 
 
 def words(proof: dict) -> str:
     """The press's own sentence: what was added, what was already there, and every count not sent, with why."""
+    if proof.get("state") == "no_hashes":
+        return NO_HASH_WALK
     parts = []
+    if proof.get("older_than_newest"):
+        parts.append(f"hashes from the walk of {str(proof.get('run_id') or '')[:10]}; the newest walk "
+                     f"({str(proof.get('newest_run_id') or '')[:10]}) kept none")
     added, held = int(proof.get("added") or 0), int(proof.get("already_in_egeria") or 0)
     parts.append(f"{added:,} fingerprint{'' if added == 1 else 's'} added" if added else "no fingerprint added")
     if held:

@@ -260,7 +260,7 @@ def test_duplicates_no_hashes_says_why_from_the_walks_own_states(fs_steps_instal
                                               row(".env", state="hashing_off")])
     out = run(url, "fs_duplicates")
     for key in ("fs_duplicates", "fs_duplicates_elsewhere"):
-        assert state(out[key]) == "not_established" and out[key].summary == "not measured · no hashes"
+        assert state(out[key]) == "not_established" and out[key].summary == "not compared: no content hashes yet (Assessment)"
         assert "3 hashing off" in out[key].explanation
         assert "Redundant Files" not in out[key].resource_properties
 

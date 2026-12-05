@@ -131,7 +131,7 @@ def test_measure_beside_is_queued_only_where_egeria_leads_and_a_refusal_stays_sy
     fork = file_reach.ForkState(state=file_reach.EGERIA, surveyor=file_reach.SURVEYOR_EGERIA)
     monkeypatch.setattr(file_reach, "ensure_checked", lambda slug, registry: fork)
     monkeypatch.setattr("resource_explorer.folder_survey_view._egeria_candidate", lambda registry, slug: {"none": True})
-    monkeypatch.setattr(we, "run_alongside_egeria", lambda fs, registry, egeria_report_guid="": {
+    monkeypatch.setattr(we, "run_alongside_egeria", lambda fs, registry, egeria_report_guid="", **_kw: {
         "surveyed_at": "2026-12-02T10:00:00", "walk_limits": {}, "walk_extensions": {"run_id": "2026-12-02T10:00:00", "files": 7}})
     plain = client.post("/api/filesystems/one/walk-extensions", headers=headers, json={"publish": False})
     assert plain.status_code == 200 and plain.json()["files"] == 7

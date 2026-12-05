@@ -232,7 +232,8 @@ class TestAnOrphanAnalysisWarns:
         # library steps are no longer orphans: their declarations name the questions they answer.
         # fs_layout_conformance (F1 step 2) names no question yet: the question catalog is the owner's, so it is a known
         # orphan until the owner registers one for it.
-        assert orphans == {"semantic_suggestions", "fs_layout_conformance"}, orphans
+        # narrative_heads (T71-3a) is read from the walk and names no question yet, for the same reason.
+        assert orphans == {"semantic_suggestions", "fs_layout_conformance", "narrative_heads"}, orphans
 
 
 # ---------------------------------------------------------------- rule 5: retired and merged rows

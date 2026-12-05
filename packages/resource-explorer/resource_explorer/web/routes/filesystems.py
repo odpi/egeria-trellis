@@ -1187,7 +1187,8 @@ def run_filesystem_walk_extensions(slug: str, req: WalkExtensionsRequest = WalkE
     egeria = _egeria_candidate(registry, slug) or {}
     guid = egeria.get("report_guid", "") if not egeria.get("none") else ""
     try:
-        out = we.run_alongside_egeria(fs, registry, egeria_report_guid=guid)
+        # Measure beside is the Discovery press (T71-3a): it reads the narrative heads; content hashes are Assessment's.
+        out = we.run_alongside_egeria(fs, registry, egeria_report_guid=guid, content_work=we.ContentWork(heads=True))
     except FileNotFoundError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     ext = out["walk_extensions"]

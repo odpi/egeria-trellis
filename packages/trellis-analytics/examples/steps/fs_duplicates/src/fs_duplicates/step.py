@@ -30,8 +30,12 @@ _WHY = {"hashing_off": "hashing off", "over_limit": "over the hash limit", "secr
         "not_a_file": "not a plain file", "not_attempted": "not attempted"}
 
 
-def _absent(scope: str, reason: str, words: str, measure: str = "") -> dict:
-    out = {"scope": scope, "state": "not_established", "reason": reason, "summary": f"not measured · {words}"}
+#: Said when the walk did not hash because it was not asked to (the default walk, T71-3a): never "no duplicates".
+NO_HASHES_YET = "not compared: no content hashes yet (Assessment)"
+
+
+def _absent(scope: str, reason: str, words: str, measure: str = "", *, summary: str = "") -> dict:
+    out = {"scope": scope, "state": "not_established", "reason": reason, "summary": summary or f"not measured · {words}"}
     return {**out, "measure": measure} if measure else out
 
 
@@ -57,7 +61,8 @@ def run(inputs) -> list[dict]:
     if not hashed:
         why = (f"no file was hashed on the walk of {walk['run_id']}"
                + (f" ({_not_hashed_words(states)})" if rows else ": the walk found no files"))
-        return [_absent(slug, why, "no hashes"), _absent(slug, why, "no hashes", ELSEWHERE)]
+        said = NO_HASHES_YET if rows and set(states) == {"hashing_off"} else ""
+        return [_absent(slug, why, "no hashes", summary=said), _absent(slug, why, "no hashes", ELSEWHERE, summary=said)]
 
     empty = sum(1 for r in hashed if not int(r.get("size_bytes") or 0))
     groups = Counter((r["content_hash"], int(r["size_bytes"])) for r in hashed if int(r.get("size_bytes") or 0))

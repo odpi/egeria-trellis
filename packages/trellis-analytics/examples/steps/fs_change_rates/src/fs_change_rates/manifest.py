@@ -21,7 +21,7 @@ MANIFEST = StepManifest(
     annotation_type="ResourceMeasureAnnotation",
     credential_tier="none",
     inputs=["ods"],
-    stage="discovery",
+    stage="analysis",
     perspectives=["Steward", "Data Expert"],
     # Q-0102: "What has changed since the last walk: new, modified, removed files, and growth?" (Files brief F5)
     questions=["Q-0102"],

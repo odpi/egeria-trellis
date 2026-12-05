@@ -29,6 +29,14 @@
 #   name, description - shown in the UI card.
 #   resource_types    - which of repo/database/filesystem this applies to.
 #   intent            - one of the 7 canonical intents (see above).
+#   cost_class        - what a run costs: 0 display (a stored result shown), 1 stored
+#                       (reads RE's stored rows; opens no file), 2 metadata (a stat per
+#                       entry, or list calls; opens no file), 3 content (opens file
+#                       contents, within caps), E Egeria (work or reads on the platform);
+#                       a combination is written without spaces in that order ("3+E").
+#                       Required for every filesystem entry; the stage reference page
+#                       is generated from it. Library steps get theirs from
+#                       survey_step_host.STEP_COST_CLASS.
 #   perspectives      - persona tags; "all" plus zero or more of
 #                       dba/data_scientist/steward/security. Concurrent
 #                       multi-select in the UI, OR-matched.
@@ -3292,6 +3300,7 @@ filesystem_analyses:
     description: "Walks the filesystem, collects file sizes, formats, timestamps, and classifications. Profiles tabular data file schemas."
     resource_types: ["filesystem"]
     intent: scouting
+    cost_class: '2'
     perspectives: ["all", "Steward"]
     annotation_types:
       - ResourceMeasureAnnotation
@@ -3359,9 +3368,10 @@ filesystem_analyses:
   - id: resource_reachability
     name: "Resource Reachability"
     description: >
-      Whether Egeria's survey engine can reach this resource or only Resource Explorer can: a CHECK_ASSET-only engine action (Phase 1 slice 13), its outcome stored as a resource_reachability row and read as the reach state the Folder Survey fork uses. A resource never probed reads as not probed, never as unreachable.
+      Whether Egeria's survey engine can reach this resource or only Resource Explorer can: Egeria's survey engine runs the check, which changes nothing, and its outcome is stored and read as the reach state the folder survey uses. A resource never probed reads as not probed, never as unreachable.
     resource_types: ["filesystem"]
-    intent: discovery
+    intent: scouting
+    cost_class: E
     perspectives: ["Architecture", "Administration"]
     annotation_types: []
     source: local
@@ -3400,9 +3410,10 @@ filesystem_analyses:
   - id: file_profiles
     name: "Data-File Profiles"
     description: >
-      The newest run of the data-file profile step (Files build step 5): how many data files were profiled, by Egeria and by Resource Explorer, and how many were not read and why. Read from the stored run; a file system never profiled reads as not run.
+      The newest run of the data-file profile step: how many data files were profiled, by Egeria and by Resource Explorer, and how many were not read and why. Read from the stored run; a file system never profiled reads as not run.
     resource_types: ["filesystem"]
-    intent: discovery
+    intent: analysis
+    cost_class: 3+E
     perspectives: ["Consumer", "Data Expert"]
     annotation_types: []
     source: local
@@ -3440,9 +3451,10 @@ filesystem_analyses:
   - id: narrative_docs
     name: "Narrative Documents"
     description: >
-      The newest run of the narrative-files step (Files build step 7): the README, codebook and data-dictionary files read in full, their sections and passages in the search index. Each passage is a proposal stated by its file. A run on an older walk than the newest says so.
+      The newest full read of the narrative files: the README, codebook and data-dictionary files read in full, their sections and passages in the search index. Each passage is a proposal stated by its file. A run on an older walk than the newest says so.
     resource_types: ["filesystem"]
-    intent: discovery
+    intent: analysis
+    cost_class: '3'
     perspectives: ["Consumer", "Data Expert"]
     annotation_types: []
     source: local
@@ -3477,12 +3489,54 @@ filesystem_analyses:
         form: measured
       scope: resource
 
+  - id: narrative_heads
+    name: "Narrative File Heads"
+    description: >
+      The first part of each narrative file the newest walk that read them found: the README, codebook and data-dictionary files' titles and opening paragraphs, each one a proposal stated by its file. Read only by a walk asked to read heads (the default walk opens no file); a later walk that read none does not replace it.
+    resource_types: ["filesystem"]
+    intent: discovery
+    cost_class: '3'
+    perspectives: ["Consumer", "Data Expert"]
+    annotation_types: []
+    source: local
+    run_time: fast
+    action: read
+    target_shape: whole_resource_only
+    recommended: false
+    egeria_registration:
+      candidate: false
+      native_process_ref: null
+    declaration:
+      result_kind: measure
+      measures:
+      - name: narrative_heads
+        unit: narrative file heads read
+        as_of: run_at
+        value_field: files_read
+      absence:
+        not_measured: 'Not run: no walk has read narrative file heads on this file system yet.'
+        not_permitted: 'Not permitted: the account running the walk cannot read these files.'
+        not_applicable: 'Not applicable: the walk found no narrative file here.'
+        nothing_found: 'Measured: the walk read heads and found no narrative file.'
+      extents:
+      - name: narrative_heads
+        fields: [run_at, files_read, folders_with_narrative]
+        rows: 1
+        order: the newest walk that read heads
+        truncation: '{shown} of {total} runs shown, latest first'
+        token_cost: 60
+        citation: '{analysis} · {scope} · as of {as_of}'
+      confidence:
+        form: measured
+      scope: resource
+
   - id: file_data_class_match
     name: "Data Class Match"
     description: >
-      The newest run of the data-class match over the file profiles (Files build step 8): which profiled columns match a data class Egeria holds, against how many classes and with how many columns not sampled. Every match is a proposal. A run on older profiles than the newest says so.
+      The newest run of the data-class match over the file profiles: which profiled columns match a data class Egeria holds, against how many classes and with how many columns not sampled. Every match is a proposal. A run on older profiles than the newest says so.
     resource_types: ["filesystem"]
     intent: analysis
+    cost_class: 3+E
     perspectives: ["Governance", "Data Expert"]
     annotation_types: []
     source: local
@@ -3523,6 +3577,7 @@ filesystem_analyses:
       What each press of the file-system survey would cost, from the stored walk and runs: the walk, the data-file profiles, the narratives and the class match. A step with no price yet is named as not priced, never given a guessed one.
     resource_types: ["filesystem"]
     intent: discovery
+    cost_class: '1'
     perspectives: ["Financial", "Administration"]
     annotation_types: []
     source: local
@@ -3566,7 +3621,8 @@ filesystem_analyses:
       mount does not update them, reads are shown as "not measured" (can''t tell), never as cold.'
     resource_types:
     - filesystem
-    intent: analysis
+    intent: assessment
+    cost_class: '1'
     perspectives:
     - Steward
     - Financial
@@ -3586,7 +3642,7 @@ filesystem_analyses:
       package: trellis-step-fs-activity
       entry_point: fs_activity
       step: fs_activity
-      version: 0.2.0
+      version: 0.2.1
       kind: step
       source: ods
       credential_tier: none
@@ -3668,7 +3724,8 @@ filesystem_analyses:
       files added, removed and growth are "not measured" and only the files both walks saw are compared.
     resource_types:
     - filesystem
-    intent: discovery
+    intent: analysis
+    cost_class: '1'
     perspectives:
     - Steward
     - Data Expert
@@ -3687,7 +3744,7 @@ filesystem_analyses:
       package: trellis-step-fs-change-rates
       entry_point: fs_change_rates
       step: fs_change_rates
-      version: 0.1.0
+      version: 0.1.1
       kind: step
       source: ods
       credential_tier: none
@@ -3740,7 +3797,8 @@ filesystem_analyses:
       measured", never as no duplicates; files the walk did not hash are counted as not compared.
     resource_types:
     - filesystem
-    intent: analysis
+    intent: assessment
+    cost_class: '1'
     perspectives:
     - Steward
     - Data Expert
@@ -3760,7 +3818,7 @@ filesystem_analyses:
       package: trellis-step-fs-duplicates
       entry_point: fs_duplicates
       step: fs_duplicates
-      version: 0.1.0
+      version: 0.1.1
       kind: step
       source: ods
       credential_tier: none
@@ -3821,7 +3879,8 @@ filesystem_analyses:
       no walk, it is shown as "not measured", never as conforming.'
     resource_types:
     - filesystem
-    intent: discovery
+    intent: assessment
+    cost_class: '1'
     perspectives:
     - Data Expert
     - Steward
@@ -3841,7 +3900,7 @@ filesystem_analyses:
       package: trellis-step-fs-layout-conformance
       entry_point: fs_layout_conformance
       step: fs_layout_conformance
-      version: 0.1.0
+      version: 0.1.1
       kind: step
       source: ods
       credential_tier: none
@@ -3890,7 +3949,8 @@ filesystem_analyses:
       and publishes no name. With no walk it is shown as "not measured", never as nothing recognised.'
     resource_types:
     - filesystem
-    intent: discovery
+    intent: analysis
+    cost_class: '1'
     perspectives:
     - Data Expert
     - Steward
@@ -3910,7 +3970,7 @@ filesystem_analyses:
       package: trellis-step-fs-layout-signals
       entry_point: fs_layout_signals
       step: fs_layout_signals
-      version: 0.1.0
+      version: 0.1.1
       kind: step
       source: ods
       credential_tier: none
@@ -3966,7 +4026,8 @@ filesystem_analyses:
       or no file name classified, it is shown as "not measured", never as none found.
     resource_types:
     - filesystem
-    intent: analysis
+    intent: assessment
+    cost_class: '1'
     perspectives:
     - Security
     - Privacy
@@ -3987,7 +4048,7 @@ filesystem_analyses:
       package: trellis-step-fs-permissions
       entry_point: fs_permissions
       step: fs_permissions
-      version: 0.1.0
+      version: 0.1.1
       kind: step
       source: ods
       credential_tier: none

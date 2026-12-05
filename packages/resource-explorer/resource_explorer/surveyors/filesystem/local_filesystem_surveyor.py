@@ -128,7 +128,8 @@ class LocalFileSystemSurveyor:
         self.max_depth = max_depth
         self.max_entries = max_entries
 
-    def run(self, *, profile_contents: bool = True, walk_extensions: bool = False) -> dict:
+    def run(self, *, profile_contents: bool = True, walk_extensions: bool = False,
+            content_work: "we.ContentWork | None" = None) -> dict:
         """Scan the filesystem path, profile data files, and return the survey data.
 
         `profile_contents=False` is the folder survey's walk (`filesystem_inventory`): names, sizes and times only, and
@@ -138,14 +139,18 @@ class LocalFileSystemSurveyor:
         `walk_extensions=True` also builds one per-file row (owner, group, mode, folder depth and a content hash under the
         size limit; `walk_extensions.build_row`) and returns the rows under `survey_data["walk_files"]`. The CALLER stores
         them and removes the key before the blob is saved; the blob never carries them. This is the one place the walk
-        opens a file, and only through `walk_extensions.hash_file`'s guards (plain file, under the limit, no secret-looking
-        name)."""
-        survey_data = self._scan_structure(walk_extensions=walk_extensions)
+        can open a file, and only through `walk_extensions.hash_file`'s guards (plain file, under the limit, no secret-looking
+        name), and only when `content_work` asks for hashes.
+
+        `content_work` says which content work this walk may do (T71-3a): `None` is the default walk's, which hashes no file
+        and reads no narrative head (the operator's environment can switch either on); `ContentWork(hash=True)` is the
+        Assessment hash pass; `ContentWork(heads=True)` reads the narrative heads (Discovery)."""
+        survey_data = self._scan_structure(walk_extensions=walk_extensions, content_work=content_work)
         if profile_contents:
             self._profile_data_files(survey_data)
         return survey_data
 
-    def _scan_structure(self, *, walk_extensions: bool = False) -> dict:
+    def _scan_structure(self, *, walk_extensions: bool = False, content_work: "we.ContentWork | None" = None) -> dict:
         """Phase 1: one walk, one `stat()` per file. Collects counts, OS-level
         file attributes (hidden/symlink/executable/writable, timestamps),
         Egeria-reference-data classification, and inaccessible-file tracking —
@@ -174,7 +179,8 @@ class LocalFileSystemSurveyor:
         last_access_time = last_creation_time = last_modification_time = ""
         inaccessible_files: list[dict] = []
         walk_rows: list[dict] = []
-        hash_limit = we.hash_limit_bytes() if walk_extensions else 0
+        work = we.resolve_content_work(content_work)
+        hash_limit = we.hash_limit_bytes(work) if walk_extensions else 0
         hash_budget = we.HashBudget() if walk_extensions else None
 
         # The walk's own wall time (stat and hashing), kept with its limits: F12's price line reads it as this machine's
@@ -346,6 +352,7 @@ class LocalFileSystemSurveyor:
         if walk_extensions:
             survey_data["walk_files"] = walk_rows
             survey_data["walk_hash_limit_bytes"] = hash_limit
+            survey_data["walk_content_work"] = {"hash": work.hash, "heads": work.heads}
             survey_data["walk_hash_budget"] = hash_budget.as_dict()
         log.info(
             f"Filesystem structure scan complete for {self.filesystem.slug}: {total_files} files "

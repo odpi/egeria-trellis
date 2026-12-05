@@ -187,7 +187,7 @@ def price(registry, slug: str, *, egeria_leads: bool = False) -> dict:
 
 def measure_price(registry, slug: str) -> dict:
     """The consent line before "Measure beside" (D13): what that press costs, in the same words as the Survey press's price.
-    "Measure beside" walks the tree again for the per-file rows and hashes, so its cost is the last walk's files, bytes and
+    "Measure beside" walks the tree again for the per-file rows and narrative heads (no content hash), so its cost is the last walk's files, bytes and
     time on this machine; "not priced" until a walk has measured the tree. Reads stored rows only."""
     out = price(registry, slug, egeria_leads=False)
     if not out.get("priced") and _newest_walk(registry, slug) is None:

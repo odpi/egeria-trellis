@@ -16,6 +16,7 @@ pa = pytest.importorskip("pyarrow")
 pq = pytest.importorskip("pyarrow.parquet")
 
 from resource_explorer.surveyors.filesystem import file_profiles as fp  # noqa: E402
+from resource_explorer.surveyors.filesystem import walk_extensions as we
 
 BUCKET = "datalake"
 KEY_ID = "AKIAPARQUETTEST0W7QX"
@@ -178,7 +179,7 @@ def test_a_delta_layout_on_s3_profiles_its_parts_and_replays_the_log(s3, tmp_pat
     fs = reg.get_filesystem("dl")
     from resource_explorer import reach_mechanisms
 
-    sd = RemoteFileSystemSurveyor(fs, reg, reach_mechanisms.mechanism_for(fs)).run(walk_extensions=True)
+    sd = RemoteFileSystemSurveyor(fs, reg, reach_mechanisms.mechanism_for(fs)).run(walk_extensions=True, content_work=we.ContentWork(hash=True, heads=True))
     reg.add_filesystem_walk_files("dl", sd["surveyed_at"], sd["walk_files"])
     out = fp.run_file_profiles(fs, reg)
     assert out["protocol"] == "s3" and out["delta_tables"] == 1 and out["delta_note"] == fp.DELTA_NOTE

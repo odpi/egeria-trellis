@@ -86,7 +86,7 @@ def test_the_manifest_declares_in_full(layout_installed):
     assert m.resource_types == ["filesystem"] and m.inputs == ["ods"] and m.credential_tier == "none"
     assert m.declaration is not None and m.declaration.is_complete(), m.declaration.missing()
     assert "not measured" in m.description and m.nothing_to_derive_guard == "survey-completed"
-    assert m.stage == "discovery" and m.questions == ["Q-0104"]
+    assert m.stage == "analysis" and m.questions == ["Q-0104"]
     assert m.annotation_types() == ["ResourceProfileAnnotation"]
 
 

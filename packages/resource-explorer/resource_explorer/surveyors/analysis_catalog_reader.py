@@ -155,6 +155,14 @@ class AnalysisCatalogEntry:
     #: False means the check may exist and is still not this question's answer. Not part of `to_dict`: no screen reads it yet.
     answers_questions: bool | None = None
 
+    #: What running this analysis costs, in the cost classes of the stage reference page (T71-3a), written without spaces in
+    #: ascending order: 0 display (a stored result shown, no I/O), 1 stored (reads Resource Explorer's stored rows, opens no
+    #: file), 2 metadata (one stat per entry across the tree, or list calls; opens no file), 3 content (opens file contents,
+    #: within stated caps), E Egeria (work or reads on the Egeria platform); a combination such as "3+E" or "1+3". Required for
+    #: every file system entry (`test_stage_reference`); "" (not declared) for the other resource types for now. Not part of
+    #: `to_dict`: no screen reads it; the stage reference page does.
+    cost_class: str = ""
+
     def to_dict(self) -> dict:
         return {
             "id": self.id,
@@ -309,6 +317,7 @@ def _entry_from_yaml(raw: dict) -> AnalysisCatalogEntry:
         declaration=declared,
         declaration_refused=refused,
         answers_questions=raw.get("answers_questions") if isinstance(raw.get("answers_questions"), bool) else None,
+        cost_class=str(raw.get("cost_class") or ""),
     )
 
 
