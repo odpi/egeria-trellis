@@ -124,14 +124,50 @@ class MarkdownAdapter:
 
     Content before the first heading is a preamble node, not dropped. Losing it
     silently is the classic markdown-parsing bug, and it is usually the abstract.
+
+    A `#` line inside a fenced code block is code, not a heading -- a shell or
+    Python comment. Read as a heading, `# Install` in a bash block became a
+    level-1 section that every later `##` nested under.
     """
 
     name = "markdown"
     fidelity = "structural"
     _HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$", re.MULTILINE)
+    # CommonMark §4.5: three or more backticks or tildes, indented at most three
+    # spaces. What follows an opening fence is its info string.
+    _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 
     def handles(self, kind: str) -> bool:
         return kind.lower() in {"markdown", "md", "text/markdown", ".md"}
+
+    @classmethod
+    def _fenced(cls, text: str) -> list[tuple[int, int]]:
+        """[start, end) of every fenced code block in `text`.
+
+        A fence closes on a line of the same character, at least as long as the
+        opening, with nothing after it. One that never closes runs to the end of
+        the document, as CommonMark has it. A backtick run whose info string
+        holds a backtick is not a fence: "```x``` ..." opening a line is inline
+        code, and taking it for a fence would hide every heading after it.
+        """
+        spans: list[tuple[int, int]] = []
+        start: int | None = None
+        opening = ""
+        pos = 0
+        for line in text.split("\n"):
+            m = cls._FENCE.fullmatch(line.rstrip("\r"))
+            if m:
+                run, rest = m.group(1), m.group(2)
+                if start is None:
+                    if not (run[0] == "`" and "`" in rest):
+                        start, opening = pos, run
+                elif run[0] == opening[0] and len(run) >= len(opening) and not rest.strip():
+                    spans.append((start, pos + len(line)))
+                    start = None
+            pos += len(line) + 1
+        if start is not None:
+            spans.append((start, len(text)))
+        return spans
 
     def parse(self, artifact_id: str, source, provenance: Provenance) -> ArtifactTree:
         text = _require_text(source, self.name)
@@ -139,7 +175,9 @@ class MarkdownAdapter:
                     title=provenance.source_id,
                     rungs={Rung.IDENTIFIERS: provenance.source_id})
         nodes = [root]
-        matches = list(self._HEADING.finditer(text))
+        fenced = self._fenced(text)
+        matches = [m for m in self._HEADING.finditer(text)
+                   if not any(a <= m.start() < b for a, b in fenced)]
 
         preamble_end = matches[0].start() if matches else len(text)
         preamble = text[:preamble_end]
