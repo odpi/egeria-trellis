@@ -81,6 +81,61 @@ class TestMarkdownNesting:
         assert self._tree().provenance.extraction_fidelity == "structural"
 
 
+FENCED = """# Install
+
+```bash
+# Install (macOS)
+brew install uv
+```
+
+## Configure
+
+~~~python
+# a comment, not a heading
+~~~
+"""
+
+
+class TestMarkdownCodeFences:
+    """A `#` line in a fenced code block is a comment in that code. Read as a
+    heading it became a section, and a level-1 one re-parented everything
+    after it."""
+
+    def _sections(self, text):
+        t = MarkdownAdapter().parse("a", text, PROV)
+        return t, [n for n in t.nodes if n.kind == "section"]
+
+    def test_comments_in_fences_are_not_headings(self):
+        _, sections = self._sections(FENCED)
+        assert [s.title for s in sections] == ["Install", "Configure"]
+        by_title = {s.title: s for s in sections}
+        assert by_title["Configure"].parent_id == by_title["Install"].node_id
+
+    def test_the_fenced_code_stays_in_its_section(self):
+        _, sections = self._sections(FENCED)
+        assert "# Install (macOS)\nbrew install uv" in sections[0].rungs[Rung.FULL]
+        assert "# a comment, not a heading" in sections[1].rungs[Rung.FULL]
+
+    def test_a_fence_before_the_first_heading_stays_in_the_preamble(self):
+        t, sections = self._sections("```sh\n# not a heading\n```\n\n# Real\nbody\n")
+        assert [s.title for s in sections] == ["Real"]
+        preamble = next(n for n in t.nodes if n.kind == "preamble")
+        assert "# not a heading" in preamble.rungs[Rung.FULL]
+
+    def test_a_fence_closes_only_on_its_own_character_and_length(self):
+        doc = "````md\n```\n# inside\n~~~~\n# still inside\n````\n# After\n"
+        assert [s.title for s in self._sections(doc)[1]] == ["After"]
+
+    def test_an_unclosed_fence_runs_to_the_end(self):
+        assert [s.title for s in self._sections("# Top\n```\n# code\n## code too\n")[1]] == ["Top"]
+
+    def test_inline_code_opening_a_line_is_not_a_fence(self):
+        """A backtick fence's info string may not hold a backtick, so this line
+        is inline code. Taken for a fence, it would hide every heading after it."""
+        doc = "```x``` is inline\n\n# A\n\n## B\n"
+        assert [s.title for s in self._sections(doc)[1]] == ["A", "B"]
+
+
 class TestGenericFallback:
     def test_flat_not_fabricated_hierarchy(self):
         """A flat tree honestly says 'structure was not recovered'. An invented
