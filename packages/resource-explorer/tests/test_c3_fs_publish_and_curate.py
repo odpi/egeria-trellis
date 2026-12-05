@@ -6,6 +6,8 @@ Every Egeria call is a fake (`tests/fs_egeria_fake.py`: the REAL publisher over 
 store). Nothing contacts Egeria and nothing is written to the shared registry (a temp sqlite registry throughout)."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from resource_explorer import fs_review
@@ -360,7 +362,7 @@ def test_the_data_class_publish_writes_once_per_confirmed_match_and_never_for_a_
     assert len(egeria.annotation_creates) == 1 and len(egeria.report_creates) == 1
     ann = next(iter(egeria.annotations.values()))["body"]["properties"]
     assert ann["class"] == "DataClassAnnotationProperties" and ann["candidateDataClassGUIDs"] == ["dc-1"]
-    assert "a.csv › email" in ann["summary"] and "confirmedBy" in ann["jsonProperties"] and "dan" in ann["jsonProperties"]
+    assert "a.csv › email" in ann["summary"] and "confirmedBy" not in ann["jsonProperties"] and "dan" not in json.dumps(ann)
     assert proof["sent"] == 1 and proof["added"] == 1 and proof["nothing_new"] is False
     assert "class_match" in egeria.report_creates[0] and egeria.report_creates[0].endswith(run)
 
