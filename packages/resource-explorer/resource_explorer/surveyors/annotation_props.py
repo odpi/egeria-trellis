@@ -404,6 +404,43 @@ def build_annotation_props(ann, qualified_name: str) -> dict:
     return props
 
 
+#: odpi/egeria #9499: the body Data Discovery's createAnnotation reads, and its one extra key.
+ANNOTATION_REQUEST_CLASS = "NewAnnotationRequestBody"
+DESCRIBED_ELEMENT_KEY = "describedElementGUID"
+
+
+def pyegeria_sends_described_element(discovery) -> bool:
+    """Whether this pyegeria's `create_annotation` takes `described_element_guid` (pyegeria 6.3.8 and later)."""
+    import inspect
+
+    try:
+        return "described_element_guid" in inspect.signature(discovery.create_annotation).parameters
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def create_annotation_in_egeria(discovery, body: dict):
+    """`discovery.create_annotation(body=...)`, passing a body's `describedElementGUID` the way pyegeria takes it.
+
+    pyegeria 6.3.8 and later take it as `described_element_guid` and send a NewAnnotationRequestBody. An earlier
+    pyegeria cannot send it (it validates the body as a NewElementRequestBody and would drop the key, or refuse the
+    class), so the key is left out and the body sent as a NewElementRequestBody, with a warning: Egeria then takes
+    the resource the report describes as the described element, as it did before #9499.
+    """
+    described = body.get(DESCRIBED_ELEMENT_KEY) if isinstance(body, dict) else None
+    if not described:
+        return discovery.create_annotation(body=body)
+    plain = {k: v for k, v in body.items() if k != DESCRIBED_ELEMENT_KEY}
+    if plain.get("class") == ANNOTATION_REQUEST_CLASS:
+        plain["class"] = "NewElementRequestBody"
+    if pyegeria_sends_described_element(discovery):
+        return discovery.create_annotation(body=plain, described_element_guid=described)
+    log.warning("This pyegeria cannot send describedElementGUID (needs 6.3.8 or later); annotation %s is sent "
+                "describing the report's resource instead of %s",
+                (body.get("properties") or {}).get("qualifiedName", "?"), described)
+    return discovery.create_annotation(body=plain)
+
+
 def build_annotation_body(ann, qualified_name: str, report_guid: str) -> dict:
     """The exact body `DataDiscovery.create_annotation` expects.
 
@@ -413,8 +450,11 @@ def build_annotation_body(ann, qualified_name: str, report_guid: str) -> dict:
     they diverged, a retried annotation would differ from the one the direct
     path would have written, which is exactly the class of drift the outbox
     exists to remove rather than introduce.
+
+    A finding with `described_element_guid` is sent as a NewAnnotationRequestBody
+    carrying `describedElementGUID` (odpi/egeria #9499); see `create_annotation_in_egeria`.
     """
-    return {
+    body = {
         "class": "NewElementRequestBody",
         "parentGUID": report_guid,
         "parentRelationshipTypeName": "ReportedAnnotation",
@@ -437,10 +477,23 @@ def build_annotation_body(ann, qualified_name: str, report_guid: str) -> dict:
         # This is preferable to stamping each annotation: one property per
         # annotation, set at creation, instead of N classification calls that a
         # later code path can forget.
+        #
+        # odpi/egeria #9499 (38ae6032) changes this on a platform that has it:
+        # an annotation added to a report is anchored to the element the report
+        # describes, and this anchorGUID is used only when the report describes
+        # none (AnnotationHandler.createOrReuseAnnotation, lines 191-240). A
+        # private report's findings are therefore held there
+        # (private_publish.PrivateAwaitsAnchorRule); a public report's go
+        # ahead, anchored to the resource.
         "isOwnAnchor": False,
         "anchorGUID": report_guid,
         "properties": build_annotation_props(ann, qualified_name),
     }
+    described = (getattr(ann, "described_element_guid", "") or "").strip()
+    if described:
+        body["class"] = ANNOTATION_REQUEST_CLASS
+        body[DESCRIBED_ELEMENT_KEY] = described
+    return body
 
 
 def publish_annotations(
@@ -535,7 +588,7 @@ def publish_annotations(
 
         body = build_annotation_body(ann, qualified_name, report_guid)
         try:
-            guid = discovery.create_annotation(body=body)
+            guid = create_annotation_in_egeria(discovery, body)
         except Exception as exc:
             # pyegeria's text for a 400 names only the URL; Egeria's own reason is in the response body.
             from resource_explorer.egeria_absence import egeria_error_detail

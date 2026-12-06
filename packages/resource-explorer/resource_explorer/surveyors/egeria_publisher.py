@@ -328,6 +328,12 @@ class EgeriaPublisher:
             # queued run, another person) is refused here, BEFORE the asset, homepage, documentation-source or
             # GitHub-library writes, rather than by a raw 403 at the report create after them (2026-10-13 review).
             self._require_owner_identity(result.resource_slug)
+            # Interim (2026-12-06): an Egeria with odpi/egeria #9499 anchors the findings to the repository, not to
+            # the private report, so they would take the repository's zones. Held before any write, the owner's own
+            # publish included, and recorded as waiting (private_publish.PrivateAwaitsAnchorRule).
+            from resource_explorer.private_publish import require_private_findings_publishable
+
+            require_private_findings_publishable("repo", result.resource_slug, self._private_owner)
         self._require_zones_grant_someone(result.resource_slug)
         self._connect()
 
