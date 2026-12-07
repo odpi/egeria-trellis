@@ -10202,6 +10202,7 @@ version = "0.2.0"
 source = { editable = "packages/trellis-artifact-tree" }
 dependencies = [
     { name = "psycopg2-binary" },
+    { name = "trellis-accel" },
 ]
 
 [package.optional-dependencies]
@@ -10225,7 +10226,6 @@ ocr-mac = [
 pdf = [
     { name = "docling" },
     { name = "transformers" },
-    { name = "trellis-accel" },
 ]
 
 [package.metadata]
@@ -10242,7 +10242,7 @@ requires-dist = [
     { name = "tree-sitter-java", marker = "extra == 'code'", specifier = ">=0.23.0" },
     { name = "tree-sitter-javascript", marker = "extra == 'code'", specifier = ">=0.23.0" },
     { name = "tree-sitter-python", marker = "extra == 'code'", specifier = ">=0.23.0" },
-    { name = "trellis-accel", marker = "extra == 'pdf'", editable = "packages/trellis-accel" },
+    { name = "trellis-accel", editable = "packages/trellis-accel" },
 ]
 provides-extras = ["code", "pdf", "ocr", "ocr-mac", "dev"]
 

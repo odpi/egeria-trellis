@@ -7,6 +7,10 @@ authors = [{ name = "Dan Wolfson" }]
 requires-python = ">=3.12,<4.0"
 dependencies = [
     "psycopg2-binary>=2.9.0",
+    # The package's __init__ imports adapters_pdf, which re-exports trellis-accel's device names at import time, so
+    # trellis-accel is needed by every install, not only [pdf]. It has no dependencies of its own (torch is never
+    # pulled in by it), so this costs nothing.
+    "trellis-accel",
 ]
 
 # Deliberately NOT dependencies, matching trellis-vectorstore's stance:
@@ -41,8 +45,6 @@ code = [
     "tree-sitter-go>=0.23.0",
 ]
 pdf = [
-    # Docling's device: the shared choice (Apple's GPU only where it is safe). No dependencies of its own.
-    "trellis-accel",
     "docling>=2.150.0",
     # 5.22.2 fixed RT-DETRv2 hard-coding float64 on Apple MPS (see keep_off_mps).
     "transformers>=5.22.2",
