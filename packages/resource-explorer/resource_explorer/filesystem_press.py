@@ -31,9 +31,25 @@ RUN_KIND = "filesystem_press_run"
 
 #: press id (the card's `data-fs-act`) -> the press's label in the activity log.
 WHAT = {"survey": "Survey", "measure": "Measure beside Egeria's survey", "read-narratives": "Read narrative files",
-        "profile": "Profile data files", "match-classes": "Match data classes"}
+        "profile": "Profile data files", "match-classes": "Match data classes", "fingerprints": "Publish fingerprints"}
 #: The presses that need the person's own Egeria session while they run.
-NEEDS_SESSION = frozenset({"profile", "match-classes"})
+NEEDS_SESSION = frozenset({"profile", "match-classes", "fingerprints"})
+#: A walk press's content work, said in its label: the walk that reads heads (Discovery) or hashes (Assessment).
+CONTENT_WORDS = {"heads": "narrative heads", "hashes": "content hashes"}
+
+
+def label(target: dict) -> str:
+    """The press's words on its activity entry: "Survey", "Survey with content hashes (Assessment survey, step 1 of 6)".
+    No " · " inside: the entry's summary is split on it."""
+    from resource_explorer.filesystem_stage_surveys import chain_label, chain_of
+
+    what = WHAT.get(target.get("press"), "Press")
+    content = target.get("content") or ""
+    if content in CONTENT_WORDS and (target.get("press"), content) in (("survey", "heads"), ("survey", "hashes"),
+                                                                       ("measure", "hashes")):
+        what = f"{what} with {CONTENT_WORDS[content]}"
+    chain = chain_of(target.get("chain"))
+    return f"{what} {chain_label(chain['stage'], chain['n'], chain['m'])}" if chain else what
 #: Only one of these runs anywhere in Resource Explorer at a time.
 ONE_AT_A_TIME_ACROSS_RE = frozenset({"read-narratives"})
 
@@ -79,7 +95,7 @@ def expire_unclaimed(registry, slug: str, press: str, *, now: datetime | None = 
         if registry.fail_queued_run(row["id"], UNCLAIMED_WORDS):
             presser_hold.release(row["id"])
             if row.get("result_ref"):
-                what = WHAT.get(t.get("press"), "Press")
+                what = label(t)
                 registry.close_activity_if_running(row["result_ref"], "error", f"{what} · {UNCLAIMED_WORDS}")
             ended += 1
     return ended
@@ -98,23 +114,25 @@ def in_flight_words(existing: dict, slug: str, press: str) -> str:
             "only one is read at a time. Press again when it has finished.")
 
 
-def _open_activity(registry, slug: str, press: str, by: str) -> str:
+def _open_activity(registry, slug: str, press: str, by: str, target: dict | None = None) -> str:
     """The press's one activity row, opened 'running' ("queued"); the run writes its end on this same row."""
     from resource_explorer.activity_logger import _now
     from resource_explorer.registry import ActivityEntry
 
     fs = registry.get_filesystem(slug)
     entry_id = str(uuid.uuid4())
-    what = WHAT[press]
+    what = label(target or {"press": press})
     registry.write_activity(ActivityEntry(
         id=entry_id, ts=_now(), operation="discover", intent="discovery", entity_type="filesystem", entity_slug=slug,
         entity_name=fs.display_name if fs else slug, entity_location="", status="running",
         summary=f"{what} · by {by or 'an unnamed caller'} · queued",
-        detail=json.dumps({"press": what, "press_id": press, "by": by, "stage": "queued", "queued_at": _now_iso()})))
+        detail=json.dumps({"press": what, "press_id": press, "by": by, "stage": "queued", "queued_at": _now_iso(),
+                           **({"chain": (target or {}).get("chain")} if (target or {}).get("chain") else {})})))
     return entry_id
 
 
-def enqueue(registry, slug: str, press: str, *, publish: bool = False) -> dict | None:
+def enqueue(registry, slug: str, press: str, *, publish: bool = False, content: str = "",
+            chain: dict | None = None) -> dict | None:
     """Queue one press. Returns the route's answer, or None when this press cannot be queued HERE (it needs the person's
     Egeria session and this process cannot hold it): the caller then answers exactly as it always did. Raises
     `HTTPException(409)` with the in-flight words when the press (or, for narratives, any narrative read) is in flight."""
@@ -128,9 +146,15 @@ def enqueue(registry, slug: str, press: str, *, publish: bool = False) -> dict |
     by = run_queue.requested_by()
     expire_unclaimed(registry, slug, press)
     run_id = str(uuid.uuid4())
+    from resource_explorer.filesystem_stage_surveys import chain_of
+
     target: dict = {"slug": slug, "press": press}
     if publish:
         target["publish"] = True
+    if content:
+        target["content"] = content
+    if chain_of(chain):
+        target["chain"] = chain_of(chain)
     held = False
     if press in NEEDS_SESSION:
         caller = current_caller.get()
@@ -156,7 +180,7 @@ def enqueue(registry, slug: str, press: str, *, publish: bool = False) -> dict |
     try:
         out = registry.enqueue_run_once(
             RUN_KIND, target, lock_key=RUN_KIND, same=same, stale_before=_stale_cutoff(),
-            before_insert=lambda: _open_activity(registry, slug, press, by), requested_by=by, run_id=run_id)
+            before_insert=lambda: _open_activity(registry, slug, press, by, target), requested_by=by, run_id=run_id)
     except BaseException:
         if held:
             presser_hold.release(run_id)
@@ -174,7 +198,7 @@ def _route_function(press: str):
 
     return {"survey": r.run_filesystem_folder_survey, "measure": r.run_filesystem_walk_extensions,
             "read-narratives": r.run_filesystem_narrative_docs, "profile": r.run_filesystem_file_profiles,
-            "match-classes": r.run_filesystem_class_match}[press]
+            "match-classes": r.run_filesystem_class_match, "fingerprints": r.publish_filesystem_fingerprints}[press]
 
 
 def _request_for(press: str, target: dict):
@@ -182,21 +206,23 @@ def _request_for(press: str, target: dict):
     from resource_explorer.web.routes import filesystems as r
 
     if press == "survey":
-        return r.FolderSurveyRequest(publish=bool(target.get("publish")))
+        return r.FolderSurveyRequest(publish=bool(target.get("publish")), content=target.get("content") or "")
     if press == "measure":
-        return r.WalkExtensionsRequest(publish=bool(target.get("publish")))
+        return r.WalkExtensionsRequest(publish=bool(target.get("publish")), content=target.get("content") or "heads")
     return None
 
 
-def _close(registry, entry_id: str, what: str, by: str, status: str, words: str, publish: bool, press: str) -> None:
+def _close(registry, entry_id: str, what: str, by: str, status: str, words: str, publish: bool, press: str,
+           chain: dict | None = None) -> None:
     registry.update_activity_status(
         entry_id, status, summary=f"{what} · by {by or 'an unnamed caller'} · {words}",
         detail=json.dumps({"press": what, "press_id": press, "by": by, "stage": "finished", "finished_at": _now_iso(),
-                           **({"error": words} if status != "ok" else {})}))
+                           **({"chain": chain} if chain else {}), **({"error": words} if status != "ok" else {})}))
 
 
 def run(target: dict, result_ref: str):
     """The run-queue handler: call the press's own route function, as the requester, and say how it came out on the row."""
+    import time
     from contextlib import nullcontext
 
     from fastapi import HTTPException
@@ -206,13 +232,15 @@ def run(target: dict, result_ref: str):
     from resource_explorer.run_queue import RunOutcome, current_run, requested_by
 
     slug, press = target["slug"], target["press"]
-    what = WHAT.get(press, press)
+    what = label(target)
+    chain = target.get("chain")
     registry = ProjectRegistry()
     by = requested_by()
     run_id = (current_run.get() or {}).get("id") or ""
     registry.update_activity_status(
         result_ref, "running", summary=f"{what} · by {by or 'an unnamed caller'} · started {_hhmm(_now_iso())}",
-        detail=json.dumps({"press": what, "press_id": press, "by": by, "stage": "started", "started_at": _now_iso()}))
+        detail=json.dumps({"press": what, "press_id": press, "by": by, "stage": "started", "started_at": _now_iso(),
+                           **({"chain": chain} if chain else {})}))
     fn = _route_function(press)
     meta = getattr(fn, "press_meta", None)
     outcome_of = meta[1] if meta else None
@@ -225,24 +253,29 @@ def run(target: dict, result_ref: str):
             with (presser_hold.publishing_as_presser() if press in NEEDS_SESSION else nullcontext()):
                 inner = getattr(fn, "__wrapped__", fn)
                 req = _request_for(press, target)
+                started = time.monotonic()
                 result = inner(slug, req) if req is not None else inner(slug)
+                seconds = time.monotonic() - started
     except presser_hold.PresserSignInExpired as exc:
         words = f"not done · {exc}"
-        _close(registry, result_ref, what, by, "error", words, publish, press)
+        _close(registry, result_ref, what, by, "error", words, publish, press, chain)
         return RunOutcome(state="failed", error=str(exc))
     except HTTPException as exc:
         words = f"refused · {str(exc.detail)[:200]}"
-        _close(registry, result_ref, what, by, "error", words, publish, press)
+        _close(registry, result_ref, what, by, "error", words, publish, press, chain)
         return RunOutcome(state="failed", error=str(exc.detail)[:200])
     except Exception as exc:  # noqa: BLE001 -- said in words on the row; the run is failed, not lost
         log.exception("%s %s on %s failed", RUN_KIND, press, slug)
         words = f"failed · {type(exc).__name__}: {str(exc)[:160]}"
-        _close(registry, result_ref, what, by, "error", words, publish, press)
+        _close(registry, result_ref, what, by, "error", words, publish, press, chain)
         return RunOutcome(state="failed", error=words)
+    from resource_explorer.web.routes.filesystems import record_press_cost
+
+    record_press_cost(slug, press, seconds, result, content=target.get("content") or "")
     try:
         said = outcome_of(result) if outcome_of else "done"
     except Exception:  # noqa: BLE001 -- the words are best effort, as in the route's own decorator
         said = "done"
     status, words = said if isinstance(said, tuple) else ("ok", said)
-    _close(registry, result_ref, what, by, status, words, publish, press)
+    _close(registry, result_ref, what, by, status, words, publish, press, chain)
     return RunOutcome(state="succeeded" if status == "ok" else "failed", error="" if status == "ok" else str(words))

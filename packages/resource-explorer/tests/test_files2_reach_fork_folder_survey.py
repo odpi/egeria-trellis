@@ -785,4 +785,7 @@ def _walk_existing(registry, root):
 def test_the_folder_survey_request_model_is_what_the_screen_posts():
     from resource_explorer.web.routes.filesystems import FolderSurveyRequest
 
-    assert set(FolderSurveyRequest.model_fields) == {"publish", "queued"}      # fs-survey.js posts { publish: false }; TR-71 adds an optional `queued` (false by default)
+    # fs-survey.js posts { publish: false }; TR-71 adds an optional `queued` (false by default), and the stage surveys an
+    # optional `content` (the walk's content work, "" by default) and `chain` (step N of M of a stage survey).
+    assert set(FolderSurveyRequest.model_fields) == {"publish", "queued", "content", "chain"}
+    assert FolderSurveyRequest().content == "" and FolderSurveyRequest().chain is None

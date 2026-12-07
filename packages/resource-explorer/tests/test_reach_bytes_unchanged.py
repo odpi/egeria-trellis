@@ -34,6 +34,8 @@ pytestmark = pytest.mark.usefixtures("signed_in_caller")
 EXPECTED = Path(__file__).parent / "fixtures" / "reach_bytes_base_7f7b96c9.json"
 SUMMARY_KEYS_ADDED = ("reach_mode", "reach_host", "mount_kind", "copied_at", "copy_source", "lab_no_egeria")
 REACH_KEYS_ADDED = ("provenance",)
+#: The folder-survey card's read gained the stage surveys and Start's lines that need Analysis; the rest is byte for byte.
+CARD_KEYS_ADDED = ("stage_surveys", "start_lines")
 FIXED = 1764496800                       # every file and folder in the tree
 REGISTERED = "2026-11-30T09:00:00"
 SURVEYED = "2026-11-30T10:05:00+00:00"
@@ -211,5 +213,11 @@ def test_nothing_recorded_renders_the_bytes_main_rendered(rendered):
         elif key.endswith(".reach"):
             assert json.dumps(_without(now, REACH_KEYS_ADDED)) == json.dumps(json.loads(base)), key
             assert json.loads(now)["provenance"]["mode_words"] == "not recorded"
+        elif key.endswith(".folder-survey"):
+            # the declared difference: two keys; everything else is main's bytes, keys and order included
+            assert json.dumps(_without(now, CARD_KEYS_ADDED)) == json.dumps(json.loads(base)), key
+            card = json.loads(now)
+            assert [p["stage"] for p in card["stage_surveys"]["stages"]] == ["scouting", "discovery", "assessment", "analysis"]
+            assert card["start_lines"]["files_with_data_read"]["words"] == "not looked at yet"
         else:
-            assert now == base, key           # the folder-survey card and the review: byte for byte
+            assert now == base, key           # the review: byte for byte

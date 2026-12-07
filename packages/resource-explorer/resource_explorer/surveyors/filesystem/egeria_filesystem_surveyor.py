@@ -836,8 +836,32 @@ class EgeriaFileSystemSurveyor:
             run_id = picked["run_id"]
             canonical_mount = (fs_entity.canonical_mount_point or fs_entity.local_mount_point).rstrip("/")
             not_sent: dict[str, int] = dict(picked["refused"])
+            when = f"fingerprints::{run_id}"
+            qualified_name = f"SurveyReport::FileSystem::{fs_entity.slug}::{when}"
+            report_guid = (self._find_element_guid(qualified_name, type_name="SurveyReport", qualified_name=True)
+                           if picked["files"] else "")
+            reused = bool(report_guid)
+            held = self._held_annotation_names(report_guid) if reused else {}
+
+            def fingerprint(f: dict, data_file: str):
+                return FingerprintAnnotation(
+                    summary="SHA-256 fingerprint of a data file's content", analysis_step="content_hash",
+                    annotation_type_name="Content Fingerprint", confidence=100, check_name="content_hash",
+                    item_key=data_file, fingerprint=f["fingerprint"], fingerprint_algorithm=wf.ALGORITHM,
+                    explanation=wf.BASIS, described_element_guid=data_file,
+                    additional_properties={"surveyor": "Resource Explorer", "derivedFromWalk": run_id, "hashAsOf": run_id})
+
+            # The Egeria look-ups are bounded to the files this press will create (`limit`), in path order: a file whose
+            # fingerprint the report already holds costs its look-up and is passed; once `limit` are to be created, the
+            # rest are counted "not looked at this press" and the next press continues (never every hashed file).
             found: list[tuple[dict, str]] = []
-            for f in picked["files"]:
+            annotations: list = []
+            todo: list[int] = []
+            files = picked["files"]
+            for k, f in enumerate(files):
+                if len(todo) >= limit:
+                    not_sent[wf.NOT_LOOKED] = len(files) - k
+                    break
                 try:
                     data_file = self._find_element_guid(f"{canonical_mount}/{f['path']}", type_name=self.DATA_FILE_TYPE)
                 except EgeriaFileSystemSurveyorError:
@@ -847,19 +871,11 @@ class EgeriaFileSystemSurveyor:
                     not_sent[wf.NO_DATA_FILE] = not_sent.get(wf.NO_DATA_FILE, 0) + 1
                     continue
                 found.append((f, data_file))
-            annotations = [FingerprintAnnotation(
-                summary="SHA-256 fingerprint of a data file's content", analysis_step="content_hash",
-                annotation_type_name="Content Fingerprint", confidence=100, check_name="content_hash",
-                item_key=data_file, fingerprint=f["fingerprint"], fingerprint_algorithm=wf.ALGORITHM,
-                explanation=wf.BASIS, described_element_guid=data_file,
-                additional_properties={"surveyor": "Resource Explorer", "derivedFromWalk": run_id, "hashAsOf": run_id})
-                for f, data_file in found]
-            when = f"fingerprints::{run_id}"
-            qualified_name = f"SurveyReport::FileSystem::{fs_entity.slug}::{when}"
-            report_guid = (self._find_element_guid(qualified_name, type_name="SurveyReport", qualified_name=True)
-                           if annotations else "")
-            reused = bool(report_guid)
-            if annotations and not reused:
+                annotations.append(fingerprint(f, data_file))
+                name = self._annotation_names([annotations[-1]], fs_entity.slug, when)[0]
+                if held is None or name not in held:
+                    todo.append(len(annotations) - 1)
+            if todo and not reused:
                 report_guid = self._asset_maker.create_asset(body={
                     "class": "NewElementRequestBody", "parentGUID": fs_guid, "parentRelationshipTypeName": "ReportSubject",
                     "properties": {
@@ -869,12 +885,7 @@ class EgeriaFileSystemSurveyor:
                                         f"{run_id} · surveyed by Resource Explorer"),
                         "additionalProperties": {"step": "file_fingerprints", "surveyor": "Resource Explorer",
                                                  "derivedFromWalk": run_id}}})
-            held = self._held_annotation_names(report_guid) if (annotations and reused) else {}
             names = self._annotation_names(annotations, fs_entity.slug, when)
-            todo = [i for i, n in enumerate(names) if held is None or n not in held]
-            if len(todo) > limit:
-                not_sent[wf.OVER_CAP] = len(todo) - limit
-                todo = todo[:limit]
             made = self._create_annotations([annotations[i] for i in todo], report_guid, fs_entity.slug, when) if todo else []
             guid_of = {i: (held or {}).get(n, "") for i, n in enumerate(names)}
             for k, i in enumerate(todo):
@@ -888,7 +899,8 @@ class EgeriaFileSystemSurveyor:
                      "older_than_newest": bool(picked.get("older_than_newest")),
                      "report_guid": report_guid, "report_reused": reused,
                      "hashed_data_files": len(picked["files"]), "sent": len(found), "added": added,
-                     "already_in_egeria": len(annotations) - len(todo) - not_sent.get(wf.OVER_CAP, 0),
+                     "already_in_egeria": len(annotations) - len(todo),
+                     "not_looked_at": not_sent.get(wf.NOT_LOOKED, 0),
                      "nothing_new": bool(annotations) and not todo,
                      "annotations_in_egeria": sum(1 for g in guid_of.values() if g), "links": links,
                      "not_sent": not_sent, "not_sent_paths": picked["refused_paths"],

@@ -167,16 +167,35 @@ def _press_row(slug: str, what: str, *, status: str, outcome: str, publish: bool
         log.warning("%s: could not write the activity row for '%s'", slug, what, exc_info=True)
 
 
-def _logged_press(what: str, *, publish: bool = False, outcome=None):
+def _press_content(args, kwargs) -> str:
+    """The walk's content work a press asked for ("heads" | "hashes" | ""), from its request body."""
+    req = kwargs.get("req") if "req" in kwargs else (args[1] if len(args) > 1 else None)
+    return str(getattr(req, "content", "") or "")
+
+
+def record_press_cost(slug: str, press: str, seconds: float, result, *, content: str = "") -> None:
+    """What a press cost (wall time, bytes read when its answer says): kept so the next press can say it before it
+    starts. Not for an Egeria-led Survey, which only submits Egeria's run (its time is Egeria's)."""
+    if isinstance(result, dict) and result.get("led_by") == "egeria" and "run" in result:
+        return
+    from resource_explorer.filesystem_stage_surveys import record_press_cost as record
+
+    record(ProjectRegistry(), slug, press, seconds, result, content=content)
+
+
+def _logged_press(what: str, *, publish: bool = False, outcome=None, cost_press: str = ""):
     """Decorator for a press route: the route's own answer says how it came out (`outcome(result)` -> words, or
     (status, words)); a press the route refused (409/422/502...) is an error row with the refusal. A request that was not
-    allowed to start (401/403/404) leaves no row: nothing was pressed."""
+    allowed to start (401/403/404) leaves no row: nothing was pressed. `cost_press` names the press whose wall time and
+    bytes read are recorded when it ran here (a queued press records its own, in the run)."""
     import functools
+    import time
 
     def deco(fn):
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
             slug = kwargs.get("slug") or (args[0] if args else "")
+            started = time.monotonic()
             try:
                 result = fn(*args, **kwargs)
             except HTTPException as exc:
@@ -190,6 +209,8 @@ def _logged_press(what: str, *, publish: bool = False, outcome=None):
                 raise
             if isinstance(result, dict) and result.get("status") == "started" and result.get("activity_id") and result.get("press"):
                 return result      # TR-71: a queued press (its answer carries `press`; the Derive run route answers `analysis_id` and is not decorated): its one row was opened at enqueue and the run closes it
+            if cost_press:
+                record_press_cost(slug, cost_press, time.monotonic() - started, result, content=_press_content(args, kwargs))
             try:
                 said = outcome(result) if outcome else "done"
             except Exception:  # noqa: BLE001 -- the words are best effort
@@ -198,6 +219,7 @@ def _logged_press(what: str, *, publish: bool = False, outcome=None):
             _press_row(slug, what, status=status, outcome=words, publish=publish)
             return result
         wrapper.press_meta = (what, outcome, publish)       # TR-71: the queued run reads the words from here
+        wrapper.cost_press = cost_press
         return wrapper
     return deco
 
@@ -982,17 +1004,58 @@ class QueuedPress(BaseModel):
     #: TR-71: queue the press as one run and answer `{status: started, activity_id, run_id}` at once. Absent or false = the
     #: press runs inside the request and answers as it always did.
     queued: bool = False
+    #: A step of a stage survey: {stage, n, m}. Its activity entry then says "(<Stage> survey, step n of m)".
+    chain: dict | None = None
+
+
+#: The walk's content work a walk press may ask for: "" the default walk (names, sizes and times), "heads" the narrative
+#: file heads (Discovery), "hashes" the content hashes within the walk's budget (Assessment).
+WALK_CONTENT = ("", "heads", "hashes")
+
+
+def _content_work(content: str):
+    """The ContentWork for a walk press's `content`; None (the default walk) for ""; 422 for anything else."""
+    from resource_explorer.surveyors.filesystem import walk_extensions as we
+
+    if content not in WALK_CONTENT:
+        raise HTTPException(status_code=422, detail=f"content must be one of: heads, hashes (or none); not {content!r}")
+    if content == "heads":
+        return we.ContentWork(heads=True)
+    if content == "hashes":
+        return we.ContentWork(hash=True)
+    return None
+
+
+def _walk_bytes_read(blob, depth: int = 0) -> int | None:
+    """The bytes the walk's hashing read (the hashed files' bytes in its `hashing` summary, or `bytes_hashed` in a budget
+    record), or None when it did not hash: a metadata-only walk counts no bytes, never 0."""
+    if not isinstance(blob, dict) or depth > 3:
+        return None
+    hashing = blob.get("hashing")
+    if isinstance(hashing, dict) and "hashed_bytes" in hashing:
+        return None if hashing.get("off") else int(hashing.get("hashed_bytes") or 0)
+    if isinstance(blob.get("bytes_hashed"), int):
+        return blob["bytes_hashed"]
+    for v in blob.values():
+        found = _walk_bytes_read(v, depth + 1)
+        if found is not None:
+            return found
+    return None
 
 
 class FolderSurveyRequest(BaseModel):
     queued: bool = False
+    chain: dict | None = None
+    #: The walk's content work (WALK_CONTENT). Only where Resource Explorer leads; beside Egeria's survey, Measure beside
+    #: takes the same choice.
+    content: str = ""
     #: Publish Resource Explorer's walk as a SurveyReport after it runs (only where the probe proves Egeria could not
     #: reach the path). An Egeria-led survey is Egeria's own report and needs no publish.
     publish: bool = False
 
 
 @router.post("/{slug}/folder-survey")
-@_logged_press("Survey", outcome=_folder_survey_words)
+@_logged_press("Survey", outcome=_folder_survey_words, cost_press="survey")
 def run_filesystem_folder_survey(slug: str, req: FolderSurveyRequest = FolderSurveyRequest()) -> dict:
     """The folder survey, led by whoever can read the path. The probe runs first (before each survey) and its stored
     outcome decides: Egeria's Folder Survey is submitted through the native-survey port (it takes minutes: the answer
@@ -1010,8 +1073,13 @@ def run_filesystem_folder_survey(slug: str, req: FolderSurveyRequest = FolderSur
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
     require_resource_write(registry, "filesystem", slug, "start_action")
     submitted_by = requested_by()
+    content_work = _content_work(req.content)
 
     fork = file_reach.ensure_checked(slug, registry)
+    if req.content and fork.state in (file_reach.EGERIA, file_reach.EXPECTED):
+        raise HTTPException(status_code=409, detail=(
+            "Egeria's Folder Survey leads this file system: Measure beside Egeria's survey reads the "
+            f"{'narrative heads' if req.content == 'heads' else 'content hashes'} here."))
     if fork.state in (file_reach.EGERIA, file_reach.EXPECTED):
         from resource_explorer.web.routes.native_surveys import _port, _technology_type
 
@@ -1034,17 +1102,21 @@ def run_filesystem_folder_survey(slug: str, req: FolderSurveyRequest = FolderSur
     if req.queued:
         from resource_explorer import filesystem_press
 
-        return filesystem_press.enqueue(registry, slug, "survey", publish=req.publish)     # TR-71: Egeria-led stays as it is (above)
+        return filesystem_press.enqueue(registry, slug, "survey", publish=req.publish, content=req.content,
+                                        chain=req.chain)     # TR-71: Egeria-led stays as it is (above)
 
     from resource_explorer.surveyors.filesystem.survey_definition_adapter import _run_filesystem_inventory
 
     from resource_explorer.surveyors.filesystem.survey_definition_adapter import FolderSurveyNotRunHere
 
     try:
-        out = _run_filesystem_inventory(fs, registry, fork=fork)
+        out = _run_filesystem_inventory(fs, registry, fork=fork, content_work=content_work)
     except (FileNotFoundError, FolderSurveyNotRunHere) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     sd = out.get("survey_data") or {}
+    from resource_explorer.filesystem_stage_surveys import store_price
+
+    store_price(registry, slug, fork)          # the card's price line is computed here, by the walk, not on its read
     limits = sd.get("walk_limits") or {}
     reach_refresh_error = ""
     try:
@@ -1057,7 +1129,8 @@ def run_filesystem_folder_survey(slug: str, req: FolderSurveyRequest = FolderSur
                     "capped": bool(limits.get("capped")), "capped_reasons": limits.get("capped_reasons", []),
                     "capped_words": limits.get("capped_words", ""),
                     "rows_kept": (sd.get("walk_extensions") or {}).get("rows_kept"),
-                    "persisted": out.get("persisted", False), "published": False, "report_guid": ""}
+                    "persisted": out.get("persisted", False), "published": False, "report_guid": "",
+                    "content": req.content, "bytes_read": _walk_bytes_read(sd.get("walk_extensions"))}
     if req.publish:
         result.update(_publish_walk(registry, fs, sd, slug))
     return result
@@ -1152,12 +1225,17 @@ def _record_declared_proofs(registry, slug: str, published: dict, author: str) -
 
 class WalkExtensionsRequest(BaseModel):
     queued: bool = False
+    chain: dict | None = None
+    #: "heads" (the default here: Measure beside is Discovery's press) or "hashes" (the Assessment hash pass beside
+    #: Egeria's survey).
+    content: str = "heads"
     #: Publish the extensions as a SurveyReport of Resource Explorer's own after they are measured.
     publish: bool = False
 
 
 @router.post("/{slug}/walk-extensions")
-@_logged_press("Measure beside Egeria's survey", outcome=lambda r: f"measured {r.get('files')} files · {r.get('run_id', '')[:10]}")
+@_logged_press("Measure beside Egeria's survey", outcome=lambda r: f"measured {r.get('files')} files · {r.get('run_id', '')[:10]}",
+               cost_press="measure")
 def run_filesystem_walk_extensions(slug: str, req: WalkExtensionsRequest = WalkExtensionsRequest()) -> dict:
     """Resource Explorer's measures BESIDE an Egeria-led folder survey (Files build step 1): per-folder bytes and depth,
     owner, group and mode, content hashes under a size limit, and the folders' README-type narratives, with the per-file rows
@@ -1173,6 +1251,9 @@ def run_filesystem_walk_extensions(slug: str, req: WalkExtensionsRequest = WalkE
     if not fs:
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
     require_resource_write(registry, "filesystem", slug, "start_action")
+    if not req.content:
+        raise HTTPException(status_code=422, detail="content must be one of: heads, hashes")
+    content_work = _content_work(req.content)
     fork = file_reach.ensure_checked(slug, registry)
     if fork.state not in (file_reach.EGERIA, file_reach.EXPECTED):
         if fork.surveyor == file_reach.SURVEYOR_RE:
@@ -1183,19 +1264,25 @@ def run_filesystem_walk_extensions(slug: str, req: WalkExtensionsRequest = WalkE
     if req.queued:
         from resource_explorer import filesystem_press
 
-        return filesystem_press.enqueue(registry, slug, "measure", publish=req.publish)     # TR-71
+        return filesystem_press.enqueue(registry, slug, "measure", publish=req.publish, content=req.content,
+                                        chain=req.chain)     # TR-71
     egeria = _egeria_candidate(registry, slug) or {}
     guid = egeria.get("report_guid", "") if not egeria.get("none") else ""
     try:
-        # Measure beside is the Discovery press (T71-3a): it reads the narrative heads; content hashes are Assessment's.
-        out = we.run_alongside_egeria(fs, registry, egeria_report_guid=guid, content_work=we.ContentWork(heads=True))
+        # Measure beside is the Discovery press (T71-3a): it reads the narrative heads. Asked for "hashes", it is the
+        # Assessment hash pass beside Egeria's survey (no heads).
+        out = we.run_alongside_egeria(fs, registry, egeria_report_guid=guid, content_work=content_work)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     ext = out["walk_extensions"]
     result: dict = {"led_by": "egeria", "surveyor": file_reach.SURVEYOR_RE, "surveyed_at": out["surveyed_at"],
                     "run_id": ext["run_id"], "files": ext["files"], "capped": bool(out["walk_limits"].get("capped")),
                     "capped_words": ext.get("capped_words", ""), "rows_kept": ext.get("rows_kept"),
-                    "beside_egeria_report": guid, "published": False, "report_guid": ""}
+                    "beside_egeria_report": guid, "published": False, "report_guid": "",
+                    "content": req.content, "bytes_read": _walk_bytes_read(ext)}
+    from resource_explorer.filesystem_stage_surveys import store_price
+
+    store_price(registry, slug, fork)
     if req.publish:
         result.update(_publish_walk(registry, fs, out, slug, check_reach=False))
     return result
@@ -1322,10 +1409,13 @@ def publish_filesystem_data_classes(slug: str) -> dict:
 
 @router.post("/{slug}/walk-extensions/publish-fingerprints")
 @_logged_press("Publish fingerprints", publish=True,
-               outcome=lambda r: NOTHING_NEW_WORDS if r.get("nothing_new") else r.get("words", ""))
-def publish_filesystem_fingerprints(slug: str) -> dict:
+               outcome=lambda r: NOTHING_NEW_WORDS if r.get("nothing_new") else r.get("words", ""),
+               cost_press="fingerprints")
+def publish_filesystem_fingerprints(slug: str, req: QueuedPress = QueuedPress()) -> dict:
     """Publish the newest walk's SHA-256 hashes of catalogued data files, one FingerprintAnnotation each, at most
-    `walk_fingerprints.MAX_PER_PRESS` per press (`EgeriaFileSystemSurveyor.publish_fingerprints`)."""
+    `walk_fingerprints.MAX_PER_PRESS` per press (`EgeriaFileSystemSurveyor.publish_fingerprints`). Its Egeria look-ups are
+    bounded to the files this press will create; the rest are counted "not looked at this press". Queued as the other
+    presses are (`queued: true`), in the person's own Egeria session."""
     from resource_explorer.web.routes.curate import require_resource_write
 
     registry = ProjectRegistry()
@@ -1338,6 +1428,12 @@ def publish_filesystem_fingerprints(slug: str) -> dict:
         raise HTTPException(status_code=409, detail="No walk has kept per-file hashes yet. Measure the file system first.")
     if not fs.egeria_asset_guid:
         raise HTTPException(status_code=409, detail="publish the file system to Egeria first")
+    if req.queued:
+        from resource_explorer import filesystem_press
+
+        queued = filesystem_press.enqueue(registry, slug, "fingerprints", chain=req.chain)   # None = cannot hold the session here
+        if queued is not None:
+            return queued
     from resource_explorer.egeria_clients import Caller
     from resource_explorer.egeria_clients import refusal as egeria_refusal
     from resource_explorer.surveyors.filesystem.egeria_filesystem_surveyor import EgeriaFileSystemSurveyor
@@ -1469,7 +1565,8 @@ def request_action_for_finding(slug: str, body: FindingRequestBody) -> dict:
 # ── Files build step 6: the derived steps (Analytic Library steps over the walk's kept per-file rows) ───────────────
 
 @router.post("/{slug}/analyses/{analysis_id}/run")
-def run_filesystem_analysis(slug: str, analysis_id: str, pressed_on: str = "") -> dict:
+def run_filesystem_analysis(slug: str, analysis_id: str, pressed_on: str = "", chain_stage: str = "",
+                            chain_n: int = 0, chain_m: int = 0) -> dict:
     """Run ONE file system analysis that is an Analytic Library step (fs_change_rates, fs_duplicates, fs_activity,
     fs_permissions, fs_layout_signals): validated here (an unknown id, or a step whose package is not installed, is a 400 naming why),
     then queued, as every step is (a step never runs in the web process). Zero-fetch: the step reads the walk's kept
@@ -1494,10 +1591,17 @@ def run_filesystem_analysis(slug: str, analysis_id: str, pressed_on: str = "") -
     missing = survey_step_host.library_step_missing_reason(step, "filesystem")
     if missing:
         raise HTTPException(status_code=400, detail=missing)
+    from resource_explorer.filesystem_stage_surveys import chain_label, chain_of
+
+    # A step of a stage survey: its entry says "(<Stage> survey, step n of m)" from the start to its end.
+    chain = chain_of({"stage": chain_stage, "n": chain_n, "m": chain_m}) if chain_stage else None
+    tail = f" {chain_label(chain['stage'], chain['n'], chain['m'])}" if chain else ""
     activity_id = log_analysis_run(registry, "filesystem", slug, fs.display_name, "running",
-                                   f"Running '{analysis_id}' on {slug}…", analysis_id, published=None)
+                                   f"Running '{analysis_id}' on {slug}…{tail}", analysis_id, published=None,
+                                   **({"extra": {"chain": chain}} if chain else {}))
     run_id = registry.enqueue_run("filesystem_analysis_run", {"slug": slug, "analysis_id": analysis_id,
-                                                              **({"pressed_on": pressed_on[:40]} if pressed_on else {})},
+                                                              **({"pressed_on": pressed_on[:40]} if pressed_on else {}),
+                                                              **({"chain": chain} if chain else {})},
                                   result_ref=activity_id, requested_by=requested_by())
     log.info("enqueued filesystem_analysis_run %s for %s/%s (activity %s)", run_id, slug, analysis_id, activity_id)
     return {"status": "started", "slug": slug, "analysis_id": analysis_id, "activity_id": activity_id, "run_id": run_id}
@@ -1533,7 +1637,7 @@ def get_filesystem_narrative_docs(slug: str) -> dict:
 
 
 @router.post("/{slug}/narrative-docs")
-@_logged_press("Read narrative files", outcome=_run_words)
+@_logged_press("Read narrative files", outcome=_run_words, cost_press="read-narratives")
 def run_filesystem_narrative_docs(slug: str, req: QueuedPress = QueuedPress()) -> dict:
     """The press (consent is this press; the card showed the price before it): read the narrative files the newest walk
     found, whole and size-capped, chunk them by section and replace this file system's collection in Resource Explorer's
@@ -1551,7 +1655,7 @@ def run_filesystem_narrative_docs(slug: str, req: QueuedPress = QueuedPress()) -
     if req.queued:
         from resource_explorer import filesystem_press
 
-        return filesystem_press.enqueue(registry, slug, "read-narratives")      # TR-71
+        return filesystem_press.enqueue(registry, slug, "read-narratives", chain=req.chain)      # TR-71
     try:
         summary = narrative_docs.run_narrative_docs(fs, registry)
     except (narrative_docs.NothingToRead, narrative_docs.AlreadyRunning, narrative_docs.NotReachable,
@@ -1574,7 +1678,8 @@ def get_filesystem_class_match(slug: str) -> dict:
 
 
 @router.post("/{slug}/class-match")
-@_logged_press("Match data classes", outcome=lambda r: f"{r.get('columns')} columns examined · {r.get('established')} matched a data class")
+@_logged_press("Match data classes", outcome=lambda r: f"{r.get('columns')} columns examined · {r.get('established')} matched a data class",
+               cost_press="match-classes")
 def run_filesystem_class_match(slug: str, req: QueuedPress = QueuedPress()) -> dict:
     """The press (consent is this press; the card showed what it reads before it): match every column of the newest
     profile run against the data classes Egeria holds (read as the signed-in person, read-only), with values from the
@@ -1592,7 +1697,7 @@ def run_filesystem_class_match(slug: str, req: QueuedPress = QueuedPress()) -> d
     if req.queued:
         from resource_explorer import filesystem_press
 
-        queued = filesystem_press.enqueue(registry, slug, "match-classes")       # TR-71: None = cannot hold the session here
+        queued = filesystem_press.enqueue(registry, slug, "match-classes", chain=req.chain)       # TR-71: None = cannot hold the session here
         if queued is not None:
             return queued
     try:
@@ -1618,7 +1723,7 @@ def get_filesystem_file_profiles(slug: str) -> dict:
 
 
 @router.post("/{slug}/file-profiles")
-@_logged_press("Profile data files", outcome=_run_words)
+@_logged_press("Profile data files", outcome=_run_words, cost_press="profile")
 def run_filesystem_file_profiles(slug: str, req: QueuedPress = QueuedPress()) -> dict:
     """The press (consent is this press; the card showed the cost line before it). Profiles every data file of the newest
     walk: a `.csv` on an Egeria-led file system goes to Egeria's CSV Survey Service, every other readable file is profiled
@@ -1638,7 +1743,7 @@ def run_filesystem_file_profiles(slug: str, req: QueuedPress = QueuedPress()) ->
     if req.queued:
         from resource_explorer import filesystem_press
 
-        queued = filesystem_press.enqueue(registry, slug, "profile")       # TR-71: None = cannot hold the session here
+        queued = filesystem_press.enqueue(registry, slug, "profile", chain=req.chain)       # TR-71: None = cannot hold the session here
         if queued is not None:
             return queued
     from resource_explorer.egeria_clients import Caller

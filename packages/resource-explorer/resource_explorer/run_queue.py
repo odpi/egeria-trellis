@@ -215,7 +215,8 @@ def _handle_filesystem_analysis_run(target: dict, result_ref: str) -> RunOutcome
     from resource_explorer.workflows.analysis import execute_and_record_filesystem_analysis
 
     with pressed_on(target.get("pressed_on", "")):
-        result = execute_and_record_filesystem_analysis(target["slug"], target["analysis_id"], result_ref)
+        result = execute_and_record_filesystem_analysis(target["slug"], target["analysis_id"], result_ref,
+                                                        chain=target.get("chain"))
     return RunOutcome(state="succeeded" if result.status == "ok" else "failed", error=result.error or "")
 
 

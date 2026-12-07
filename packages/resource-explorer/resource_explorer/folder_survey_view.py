@@ -241,7 +241,7 @@ def _walk_derived(registry, slug: str, fork) -> tuple[dict, dict]:
     from resource_explorer.surveyors.filesystem import walk_derived
 
     try:
-        price = walk_derived.price(registry, slug, egeria_leads=fork.surveyor == file_reach.SURVEYOR_EGERIA)
+        price = _stored_prices(registry, slug, fork)["price"]
     except Exception as exc:  # noqa: BLE001
         log.warning("%s: the price line could not be read", slug, exc_info=True)
         price = {"priced": False, "words": f"not priced · could not read the last walk: {type(exc).__name__}: {exc}"}
@@ -253,12 +253,24 @@ def _walk_derived(registry, slug: str, fork) -> tuple[dict, dict]:
     return price, derived
 
 
-def _measure_price(registry, slug: str) -> dict:
-    """The price line of the "Measure beside" press (D13). A failed read is said on its own line; the card still renders."""
-    from resource_explorer.surveyors.filesystem import walk_derived
+def _stored_prices(registry, slug: str, fork) -> dict:
+    """The price lines the newest walk computed and stored when it ended (the card's read serves them from that one row,
+    never computing them on the read). A walk that stored none (one walked before the lines were stored) has them computed
+    once here and stored, so the next read is served from the row."""
+    from resource_explorer import filesystem_stage_surveys as stage
 
+    stored = stage.stored_price(registry, slug, fork) or stage.store_price(registry, slug, fork)
+    if stored is None:
+        raise RuntimeError("the price line could not be computed")
+    return stored
+
+
+def _measure_price(registry, slug: str, fork=None) -> dict:
+    """The price line of the "Measure beside" press (D13). A failed read is said on its own line; the card still renders."""
     try:
-        return walk_derived.measure_price(registry, slug)
+        if fork is None:
+            fork = file_reach.fork_for(registry, registry.get_filesystem(slug))
+        return _stored_prices(registry, slug, fork)["measure_price"]
     except Exception as exc:  # noqa: BLE001
         log.warning("%s: the measure-beside price could not be read", slug, exc_info=True)
         return {"priced": False, "words": f"not priced · could not read the last walk: {type(exc).__name__}: {exc}"}
@@ -288,6 +300,19 @@ def _class_match(registry, slug: str) -> dict:
         return {"error": f"could not read the data-class match: {type(exc).__name__}: {exc}"}
 
 
+def _stage_surveys(registry, slug: str, fork, base: dict) -> dict:
+    """The four stage surveys, their steps and what each costs before it starts. A failed read is said; the card renders."""
+    from resource_explorer import filesystem_stage_surveys as stage
+
+    price = base.get("price") or {}
+    files = price.get("files") if isinstance(price.get("files"), int) else None
+    try:
+        return stage.plan(registry, slug, fork, files=files, class_match=base.get("class_match"))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("%s: the stage surveys could not be read", slug, exc_info=True)
+        return {"error": f"could not read the stage surveys: {type(exc).__name__}: {exc}"}
+
+
 def folder_survey_view(registry, slug: str) -> dict:
     """The newest folder survey, whoever led it, with the probe state and who leads NOW."""
     fs = registry.get_filesystem(slug)
@@ -302,7 +327,11 @@ def folder_survey_view(registry, slug: str) -> dict:
             "file_profiles": _file_profiles(registry, slug), "narrative_docs": _narrative_docs(registry, slug),
             "class_match": _class_match(registry, slug)}
     base["price"], base["derived"] = _walk_derived(registry, slug, fork)
-    base["measure_price"] = _measure_price(registry, slug)
+    base["measure_price"] = _measure_price(registry, slug, fork)
+    base["stage_surveys"] = _stage_surveys(registry, slug, fork, base)
+    from resource_explorer.filesystem_stage_surveys import start_lines
+
+    base["start_lines"] = start_lines(base.get("file_profiles"), base.get("class_match"))
     from resource_explorer import reach_provenance
 
     if fs is not None and (fidelity := reach_provenance.fidelity_table(fs)):
