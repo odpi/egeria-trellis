@@ -31,8 +31,10 @@ import { shortGuid } from '/static/next/guid-label.js';
 import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystemReach, runWalkExtensions,
   runFileProfiles, readFileProfilesFromEgeria, publishFileProfiles, publishChosenMeasures, runFilesystemAnalysis, runNarrativeDocs, runClassMatch,
   pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, putFilesystemLayoutProfiles,
-  queueFilesystemPress } from '/static/re-api.js';
+  queueFilesystemPress, listActivity } from '/static/re-api.js';
 import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, findRunningPress } from '/static/next/fs-press-queue.js';
+import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, stoppedWords, runStageSurvey } from '/static/next/fs-stage-survey.js';
+import { inPageConfirm } from '/static/next/confirm-dialog.js';
 import { LAYOUT_STEP, LAYOUT_WORDS, layoutStepOf, layoutAnswer, layoutRows, layoutBodyHtml, wireLayoutPicks } from '/static/next/fs-layout-profiles.js';
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
 import { fmtBytesDecimal as fmtBytes } from '/static/next/stages/native-report.js';
@@ -649,7 +651,7 @@ export const PRESS_FILLS = { survey: 'files', measure: 'measures', profile: 'pro
 
 /** The whole card. `busy` is 'survey' | 'check' | 'publish' | 'measure' | 'publish-measures' | 'profile' | 'read-egeria' |
  *  'publish-profiles' | 'derive' | 'read-narratives' | 'match-classes' | ''. */
-export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '', layout = null, queuedLine = '' } = {}) {
+export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '', layout = null, queuedLine = '', stage = '', stageUi = null } = {}) {
   const W = FOLDER_SURVEY_WORDS;
   const reach = (view && view.reach) || {};
   const canSurvey = !!reach.surveyor;     // a state that names who leads (Egeria expected or verified; RE-led)
@@ -684,8 +686,11 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
     class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(label)}</button>`;
   // A press that sends to Egeria is drawn off on a lab file system (the card says why on one line, below the presses).
   const sendOn = (act) => !(lab && sends.has(act));
+  // The stage's own survey first (summary, cost, one press); the card's single presses below stay pressable on their own.
+  const stageBlock = stage ? stageSurveyHtml(view && view.stage_surveys, stage, { ...(stageUi || {}), busy: !!busy }) : '';
   return `<div id="fs-folder-survey" class="mt-s3 mb-s3" data-fs-card>
-    <div class="text-caps uppercase tracking-caps text-ink-muted">${esc(W.heading)}</div>
+    ${stageBlock}
+    <div class="${stageBlock ? 'mt-s3 ' : ''}text-caps uppercase tracking-caps text-ink-muted">${esc(W.heading)}</div>
     <div class="mt-[2px] flex flex-wrap items-baseline gap-s2">
       ${reachLineHtml(reach, keptNote)}
       ${btn('check', busy === 'check' ? W.checking : W.check, !busy, W.checkHelp)}
@@ -739,7 +744,7 @@ function derivable(view) {
 
 /** Mount the card into `host` and wire its presses. `onChange(act, { failed })` runs after a press (the
  *  native-survey row below follows an Egeria-led run; a failed press changed nothing, so the parent leaves the card). Returns the repaint function. */
-export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}) {
+export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage = '' } = {}) {
   if (!host) return () => {};
   let view = null;
   let error = '';
@@ -750,6 +755,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
   let layoutDraft = null;                          // F1 stage B: the profiles ticked now (a Set); null = the saved choice
   let layoutError = '';                            // the last Save or Check layout press's own sentence
   let queuedLine = '';                             // TR-71: the one line of a queued press (its own words), until the next press
+  const stageUi = { line: '', error: '', last: '' };  // the stage survey's running line, its failures, and "stopped after"
   const me = whoAmI();
   // Which sections start open: the press that just filled one, else the person's choice for this resource, else rows.
   const openMap = () => {
@@ -764,9 +770,11 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
   });
   const paint = (busy = '') => {
     const open = openMap();
-    host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote, queuedLine,
+    host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote, queuedLine, stage, stageUi,
       layout: { draft: layoutDraft, error: layoutError, busy: busy && busy.startsWith('layout-') ? busy : '' } });
     host.querySelectorAll('[data-fs-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsAct)));
+    host.querySelectorAll('[data-fs-stage-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsStageAct)));
+    host.querySelectorAll('[data-fs-stage-run]').forEach((b) => b.addEventListener('click', () => runStage(b.dataset.fsStageRun)));
     if (view && view.layout_profiles) {
       layoutDraft = layoutDraft || new Set(view.layout_profiles.chosen || []);
       wireLayoutPicks(host, { data: view.layout_profiles, draft: layoutDraft, signedIn: !!whoAmI(), step: layoutStepOf(view.derived),
@@ -803,6 +811,37 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
     queuedLine = pressLineOf(entry);
     const f = activityFailure(entry);
     if (f) error = failureText(f);
+  };
+  // One stage's survey: its steps in turn, one queued run each (Derive's way), asking once first when its measured cost
+  // is above the threshold. The running step's own words are the stage line; a failed step is said and the rest still run.
+  const runStage = async (which) => {
+    const p = stagePlanOf(view && view.stage_surveys, which);
+    if (!p) return;
+    if (asksFirst(p)) {
+      const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.askTitle(p.label),
+        message: STAGE_SURVEY_WORDS.ask(p.estimate.words, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
+      if (!ok) return;
+    }
+    error = ''; queuedLine = ''; stageUi.error = ''; stageUi.last = ''; stageUi.line = '';
+    paint('stage');
+    const out = await runStageSurvey(p, {
+      check: () => checkFilesystemReach(slug),
+      queue: (act, body) => queueFilesystemPress(slug, act, body),
+      follow: async (id) => {
+        const { entry, unclaimed } = await followPress(id, { onTick: (e) => { stageUi.line = pressLineOf(e); paint('stage'); } });
+        if (unclaimed) return QUEUE_WORDS.unclaimed;
+        const f = activityFailure(entry);
+        return f ? failureText(f) : '';
+      },
+      analysis: (id, chain) => runFilesystemAnalysis(slug, id, { chain }),
+      poll: (id) => pollActivity(id, { intervalMs: 500 }),
+      failureOf: (entry) => { const f = activityFailure(entry); return f ? failureText(f) : ''; },
+      onLine: (words) => { stageUi.line = words; paint('stage'); },
+    });
+    stageUi.error = out.failed.join(' · ');
+    await read();
+    paint('');
+    onChange(which === 'scouting' ? 'survey' : `stage-${which}`, { failed: !!out.failed.length });
   };
   const queueIt = async (act, body = {}) => {
     const out = await queueFilesystemPress(slug, act, body);
@@ -876,6 +915,13 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
   host.innerHTML = folderSurveyReadingHtml();
   await read();
   paint('');
+  // A stage survey the person left mid-way (the page closed between its steps): said once, with the press to run it again.
+  if (stage) {
+    listActivity(30, { entityType: 'filesystem', entitySlug: slug }).then((rows) => {
+      const words = stoppedWords(Array.isArray(rows) ? rows : [], stage);
+      if (words && !stageUi.line) { stageUi.last = words; paint(''); }
+    }).catch(() => {});
+  }
   // TR-71: the person left a queued press running and came back: find it from its own activity row and follow it again.
   (async () => {
     try {

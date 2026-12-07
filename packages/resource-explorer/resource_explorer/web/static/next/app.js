@@ -5776,7 +5776,9 @@ function bindNativeSurveysPane(root, slug, res, reload) {
       if (section && section.parentElement && section.parentElement !== root) section.parentElement.before(host);
       else root.append(host);
     }
-    mountFolderSurvey(host, slug, { onChange: (act, { failed } = {}) => { if (act === 'survey' && !failed) refreshFilesystemSummary(slug).finally(() => reload()); } });
+    // Each stage shows its own survey press (Scouting's is "Get the picture"); the single presses stay on the card.
+    const stage = ['scouting', 'discovery', 'assessment', 'analysis'].includes(state.stage) ? state.stage : '';
+    mountFolderSurvey(host, slug, { stage, onChange: (act, { failed } = {}) => { if (act === 'survey' && !failed) refreshFilesystemSummary(slug).finally(() => reload()); } });
   }
   if (res.rows && res.rows.length) {
     // The definition cards follow the same rows: while one's run is in flight its run line is repainted in place from

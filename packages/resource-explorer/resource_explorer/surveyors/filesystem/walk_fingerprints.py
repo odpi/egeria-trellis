@@ -40,6 +40,8 @@ NOT_DATA_FILE = "not a data file: only data files are cataloged in Egeria"
 NO_DATA_FILE = "no data-file entry in Egeria"
 NOT_CHECKED = "the data-file entry could not be looked up"
 OVER_CAP = "over this press's limit: the next press sends them"
+#: Past the files this press creates (MAX_PER_PRESS), no look-up is made in Egeria: counted, and the next press continues.
+NOT_LOOKED = "not looked at this press: the next press looks them up"
 STALE_SINCE = "changed or gone since the walk that hashed it"
 #: Said when walks exist but none kept a content hash (the default walk keeps none).
 NO_HASH_WALK = ("no walk has kept content hashes yet: a hash pass (Assessment) takes them; "

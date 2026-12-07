@@ -777,21 +777,25 @@ def _executor_of_step(registry, slug: str, step_key: str) -> dict:
 
 
 def execute_and_record_filesystem_analysis(slug: str, analysis_id: str, activity_id: str,
-                                           *, registry=None) -> DatabaseAnalysisRunResult:
+                                           *, registry=None, chain: dict | None = None) -> DatabaseAnalysisRunResult:
     """Run one file system analysis and write its terminal status onto `activity_id`, from the run queue's
-    `filesystem_analysis_run` handler (the file-system twin of `execute_and_record_database_analysis`)."""
+    `filesystem_analysis_run` handler (the file-system twin of `execute_and_record_database_analysis`). A step of a stage
+    survey (`chain` {stage, n, m}) keeps "(<Stage> survey, step n of m)" on its entry when it ends."""
+    from resource_explorer.filesystem_stage_surveys import chain_label, chain_of
     from resource_explorer.registry import ProjectRegistry
 
     registry = registry or ProjectRegistry()
+    chain = chain_of(chain)
+    tail = f" {chain_label(chain['stage'], chain['n'], chain['m'])}" if chain else ""
     started = time.monotonic()
     try:
         result = run_filesystem_analysis(slug, analysis_id, registry=registry)
     except Exception as exc:  # pragma: no cover — genuinely unexpected
         log.exception("File system analysis run crashed for %s/%s", slug, analysis_id)
         registry.update_activity_status(
-            activity_id, "error", summary=f"'{analysis_id}' run crashed: {exc}",
+            activity_id, "error", summary=f"'{analysis_id}' run crashed: {exc}{tail}",
             detail=json.dumps({"analysis_id": analysis_id, "published": None, "error": str(exc),
-                               "duration_s": round(time.monotonic() - started, 3)}))
+                               "duration_s": round(time.monotonic() - started, 3), **({"chain": chain} if chain else {})}))
         return DatabaseAnalysisRunResult(status="error", error=str(exc))
     detail = {"analysis_id": analysis_id, "published": None, "duration_s": round(time.monotonic() - started, 3),
               **_executor_of_step(registry, slug, filesystem_library_step_key(analysis_id))}
@@ -799,8 +803,10 @@ def execute_and_record_filesystem_analysis(slug: str, analysis_id: str, activity
         detail["error"] = result.error or result.summary
     else:
         detail["message"] = result.summary
+    if chain:
+        detail["chain"] = chain
     registry.update_activity_status(
-        activity_id, result.status, summary=result.summary or result.error or "",
+        activity_id, result.status, summary=(result.summary or result.error or "") + tail,
         detail=json.dumps(detail), annotations=result.annotations or None)
     if result.status == "ok":
         _refresh_board_summaries_after_run(registry, "filesystem", slug, analysis_id)

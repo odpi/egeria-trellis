@@ -42,6 +42,7 @@ _HOST_RX = {k: re.compile(r'"' + re.escape(k) + r'":"([^"\\]*)"') for k in HOST_
 OTHER_HOST = "ci-runner-not-this-mac"
 
 
+CARD_KEYS_ADDED = ("stage_surveys", "start_lines")
 FROZEN_DAY = "2027-03-15T12:00:00+00:00"          # well after every fixture date
 
 
@@ -173,4 +174,12 @@ def test_no_tie_renders_the_bytes_main_rendered(rendered):
     expected = {k: _host_free(k, v, live=False) for k, v in json.loads(EXPECTED.read_text()).items()}
     assert sorted(rendered) == sorted(expected)
     for key, base in expected.items():
+        if key == "folder-survey":
+            # the declared difference: the card's read gained the stage surveys and Start's lines that need Analysis;
+            # everything else is main's bytes, keys and order included
+            card = json.loads(rendered[key])
+            added = {k: card.pop(k) for k in CARD_KEYS_ADDED}
+            assert json.dumps(card) == json.dumps(json.loads(base)), key
+            assert [p["stage"] for p in added["stage_surveys"]["stages"]] == ["scouting", "discovery", "assessment", "analysis"]
+            continue
         assert rendered[key] == base, key

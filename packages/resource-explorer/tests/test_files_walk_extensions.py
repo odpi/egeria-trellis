@@ -631,7 +631,10 @@ def test_beside_egeria_is_refused_where_resource_explorer_leads_and_where_nobody
 def test_the_walk_extensions_request_model_is_what_the_screen_posts():
     from resource_explorer.web.routes.filesystems import WalkExtensionsRequest
 
-    assert set(WalkExtensionsRequest.model_fields) == {"publish", "queued"}      # TR-71: `queued` is optional and false by default
+    # TR-71: `queued` is optional and false by default; the stage surveys add `content` ("heads" by default: Measure beside
+    # is Discovery's press; "hashes" is Assessment's hash pass beside Egeria's survey) and `chain` (step N of M).
+    assert set(WalkExtensionsRequest.model_fields) == {"publish", "queued", "content", "chain"}
+    assert WalkExtensionsRequest().content == "heads" and WalkExtensionsRequest().chain is None
 
 
 # ── 9. fix round 1: links, FIFOs and races are never read; the hashing budget; publish guards ─────────────────────────
