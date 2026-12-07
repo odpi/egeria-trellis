@@ -360,6 +360,10 @@ def test_a_table_check_is_linked_to_its_table_element(client, registry, egeria, 
     linked = [(r["end1"], egeria.elements[r["end2"]]["body"]["properties"]["additionalProperties"]["checkKey"])
               for r in egeria.relationships if r["type"] == "AssociatedAnnotation"]
     assert linked == [(TBL_ORDERS, key)]
+    # pyegeria 6.3.8: the check is created naming its table as the element it describes (odpi/egeria #9499)
+    described = [e["body"].get("describedElementGUID") for e in egeria.elements.values() if e["type"] == "Annotation"
+                 and e["body"]["properties"].get("additionalProperties", {}).get("checkKey") == key]
+    assert described == [TBL_ORDERS]
 
 
 def test_the_press_says_two_of_n_when_egeria_keeps_all_but_one(client, registry, egeria, world, rig):

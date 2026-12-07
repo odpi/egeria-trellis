@@ -851,7 +851,7 @@ class EgeriaFileSystemSurveyor:
                 summary="SHA-256 fingerprint of a data file's content", analysis_step="content_hash",
                 annotation_type_name="Content Fingerprint", confidence=100, check_name="content_hash",
                 item_key=data_file, fingerprint=f["fingerprint"], fingerprint_algorithm=wf.ALGORITHM,
-                explanation=wf.BASIS,
+                explanation=wf.BASIS, described_element_guid=data_file,
                 additional_properties={"surveyor": "Resource Explorer", "derivedFromWalk": run_id, "hashAsOf": run_id})
                 for f, data_file in found]
             when = f"fingerprints::{run_id}"
@@ -978,7 +978,7 @@ class EgeriaFileSystemSurveyor:
                     analysis_step="data_class_match", annotation_type_name="DataClassMatch",
                     confidence=int(c.get("confidence") or 0), check_name="data_class_match",
                     item_key=f"{where} › {c['column']}", label="confirmed",
-                    candidate_data_class_names=[c["data_class_guid"]],
+                    candidate_data_class_names=[c["data_class_guid"]], described_element_guid=data_file or "",
                     explanation=(f"Confirmed on {v.get('at', '')} from Resource Explorer's match run {run_id}."
                                  + (f" {c['read_note'][:1].upper()}{c['read_note'][1:]}." if c.get("read_note") else "")),
                     json_properties={k: val for k, val in props.items() if val not in (None, "", {})}))

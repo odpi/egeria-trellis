@@ -31,13 +31,14 @@ class FakeEgeria:
         self.report_creates.append(qn)
         return guid
 
-    def create_annotation(self, body=None, **kw) -> str:
+    def create_annotation(self, body=None, described_element_guid=None, **kw) -> str:
+        """pyegeria 6.3.8's signature: `described_element_guid` is kept as `described` (None when not sent)."""
         if self.fail_after is not None and len(self.annotation_creates) >= self.fail_after:
             raise RuntimeError("Egeria went away")
         qn = body["properties"]["qualifiedName"]
         guid = f"ann-{len(self.annotations) + 1}"
         self.annotations[qn] = {"guid": guid, "report": body["parentGUID"], "type": body["properties"].get("class", ""),
-                                "body": body}
+                                "body": body, "described": described_element_guid}
         self.annotation_creates.append(qn)
         return guid
 

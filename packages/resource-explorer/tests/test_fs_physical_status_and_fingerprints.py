@@ -333,6 +333,7 @@ def test_a_fingerprint_is_attached_to_its_data_file_and_carries_no_path(registry
     sent = json.dumps(ann["body"]) + json.dumps(egeria.link_bodies)
     assert "a.csv" not in sent and "/x/walkme" not in sent and "data/" not in sent
     assert egeria.links == [(ann["guid"], "df-a")]
+    assert ann["described"] == "df-a"     # describedElementGUID (odpi/egeria #9499): the fingerprint describes the file
     assert proof["added"] == 1 and proof["links"]["linked"] == 1
     assert proof["not_sent"] == {wf.NO_DATA_FILE: 1}
     assert "1 hashed data file has no data-file entry in Egeria; only data files are cataloged" in proof["words"]

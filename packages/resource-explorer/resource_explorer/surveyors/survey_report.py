@@ -175,6 +175,9 @@ class Annotation:
     #: (a column, a table, a file), and RE holds that element's GUID. Sent as `describedElementGUID`
     #: (odpi/egeria #9499); Egeria then reuses a matching annotation of THAT element. Empty (the default) means the
     #: resource the report describes, which is what every annotation published before this field carries.
+    #: Set by the database surveyor for quality checks and column verdicts whose table or column Egeria holds
+    #: (`EgeriaDatabaseSurveyor._describe_elements`), and by the file-system surveyor for content fingerprints and
+    #: confirmed data-class matches of a cataloged DataFile. A platform built before #9499 ignores the key.
     described_element_guid: str = ""
 
 
