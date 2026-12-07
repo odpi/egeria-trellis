@@ -20,6 +20,7 @@ from resource_explorer.web.routes import api_reference as api_reference_routes, 
 from resource_explorer.web.routes import table_preview as table_preview_routes
 from resource_explorer.web.routes import value_profile as value_profile_routes
 from resource_explorer.web.routes import table_results as table_results_routes
+from resource_explorer.web.routes import start as start_routes
 
 
 log = logging.getLogger(__name__)
@@ -545,6 +546,8 @@ app.include_router(prerequisite_routes.router, prefix="/api/prerequisites", tags
 app.include_router(work_lists_routes.router, prefix="/api/work-lists", tags=["work-lists"])
 # Quality slice Q3: the DatabaseQualitySurvey across a work list, priced before it starts.
 app.include_router(quality_batch_routes.router, prefix="/api/quality-batch", tags=["quality-batch"])
+# T71-4: the Start page's cards (design TR-71 §2A). Reads only, from existing readers.
+app.include_router(start_routes.router, prefix="/api/start", tags=["start"])
 
 _STATIC = Path(__file__).parent / "static"
 # The files RE shares with EA (packages/trellis-ui: the looks, column resizing, markdown, the envelope renderer),
