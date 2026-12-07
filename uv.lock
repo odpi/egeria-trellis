@@ -10198,7 +10198,7 @@ provides-extras = ["postgres", "dotenv", "re", "dev"]
 
 [[package]]
 name = "trellis-artifact-tree"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "packages/trellis-artifact-tree" }
 dependencies = [
     { name = "psycopg2-binary" },
@@ -10207,6 +10207,7 @@ dependencies = [
 [package.optional-dependencies]
 code = [
     { name = "tree-sitter" },
+    { name = "tree-sitter-go" },
     { name = "tree-sitter-java" },
     { name = "tree-sitter-javascript" },
     { name = "tree-sitter-python" },
@@ -10237,6 +10238,7 @@ requires-dist = [
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0.0" },
     { name = "transformers", marker = "extra == 'pdf'", specifier = ">=5.22.2" },
     { name = "tree-sitter", marker = "extra == 'code'", specifier = ">=0.23.0" },
+    { name = "tree-sitter-go", marker = "extra == 'code'", specifier = ">=0.23.0" },
     { name = "tree-sitter-java", marker = "extra == 'code'", specifier = ">=0.23.0" },
     { name = "tree-sitter-javascript", marker = "extra == 'code'", specifier = ">=0.23.0" },
     { name = "tree-sitter-python", marker = "extra == 'code'", specifier = ">=0.23.0" },

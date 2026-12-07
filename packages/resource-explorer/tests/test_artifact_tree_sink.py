@@ -6,6 +6,7 @@ cost the corpus -- a broken tree build leaves ingestion with its chunks.
 """
 from __future__ import annotations
 
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -101,16 +102,58 @@ class TestFailSoft:
         assert store.put.call_count == 2
 
 
+GO_SOURCE = (
+    "package shapes\n\ntype Circle struct{ R float64 }\n\n"
+    "func (c *Circle) Area() float64 { return 3.14 * c.R * c.R }\n"
+)
+GO_FILES = [("shapes.go", GO_SOURCE)]
+
+
 class TestCodeTrees:
     def test_unsupported_language_is_named_once_not_skipped_per_file(self):
-        """go_code is a real collection here and the tree package has no Go
-        grammar. A thousand identical per-file warnings would be noise hiding
-        one fact, so the gap is checked up front and named."""
+        """A language the tree package has no grammar for. A thousand identical
+        per-file warnings would be noise hiding one fact, so the gap is checked
+        up front and named."""
         with patch("resource_explorer.config.get_config", return_value=_cfg(True)):
-            result = sink.build_code_trees(FILES, "amundsen", "go")
+            result = sink.build_code_trees(FILES, "amundsen", "rust")
         assert result.status == "unsupported"
-        assert "go" in result.reason and "python" in result.reason
+        assert "rust" in result.reason and "python" in result.reason
         assert result.stored == 0
+
+    def test_a_grammar_that_is_not_installed_is_named_once_not_skipped_per_file(self):
+        """go_code's grammar comes only with the [ast] extra, so a Go repository
+        is often ingested without it. Same rule as an unsupported language:
+        one named reason, not a failure per file."""
+        store = MagicMock()
+        with patch.dict(sys.modules, {"tree_sitter_go": None}), \
+             patch.object(sink, "_store", return_value=store), \
+             patch("resource_explorer.config.get_config", return_value=_cfg(True)):
+            result = sink.build_code_trees(GO_FILES, "amundsen", "go")
+        assert (result.status, result.stored, result.skipped) == ("unavailable", 0, 0)
+        assert "'go'" in result.reason and "tree_sitter_go" in result.reason
+        store.put.assert_not_called()
+
+    def test_a_grammar_that_fails_to_load_is_reported_not_raised(self):
+        """A broken install can fail with something other than ImportError. It
+        must still end as a result: a tree never costs the ingestion."""
+        # Last: patch() itself resolves its targets through importlib.import_module.
+        with patch("resource_explorer.config.get_config", return_value=_cfg(True)), \
+             patch("importlib.import_module", side_effect=OSError("bad grammar library")):
+            result = sink.build_code_trees(GO_FILES, "amundsen", "go")
+        assert result.status == "unavailable"
+        assert "OSError: bad grammar library" in result.reason
+
+    def test_go_builds_trees(self):
+        pytest.importorskip("tree_sitter_go")
+        store = MagicMock()
+        with patch.object(sink, "_store", return_value=store), \
+             patch("resource_explorer.config.get_config", return_value=_cfg(True)):
+            result = sink.build_code_trees(GO_FILES, "amundsen", "go")
+        assert (result.status, result.stored) == ("stored", 1)
+        tree = store.put.call_args.args[0]
+        assert [(n.kind, n.title) for n in tree.nodes if n.kind != "module"] == [
+            ("type", "Circle"), ("method", "Circle.Area"),
+        ]
 
     def test_supported_language_pins_one_adapter(self):
         store = MagicMock()

@@ -57,6 +57,11 @@ to add the code, docling and generic-text adapters. Each turns one artifact into
 tree of `DocItem` nodes, and the `Rung` on a node is what `trellis-context` packs at when the
 budget is tight.
 
+`CodeAdapter` reads Python, Java, JavaScript and Go (0.2.0); the `[code]` extra installs all four
+grammars. Its nodes are the declarations: classes, interfaces, enums, functions and methods, and
+Go's named types. A Go method is declared outside its type, so it is a sibling of the type rather
+than its child, and its title names the receiver: `Circle.Area` for `func (c *Circle) Area()`.
+
 `TreeDiagnosis` reports trees that parsed without error and still say nothing useful — a
 27,000-character single node is valid and useless, so parsing cleanly is not the same as parsing
 well.

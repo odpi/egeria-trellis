@@ -22,9 +22,11 @@ Trees land in their own Postgres schema, `artifact_tree`, created on first use.
 It belongs to neither app: both RE and EA produce trees, so a read-only
 cross-schema pattern could not serve it.
 
-Four ingestion paths build trees: markdown, code (Python/Java/JavaScript), HTML
-(`web_docs`), and PDF. Go has no grammar, so `go_code` reports `unsupported`
-naming what is missing rather than failing per file.
+Four ingestion paths build trees: markdown, code (Python/Java/JavaScript/Go), HTML
+(`web_docs`), and PDF. Go's grammar, `tree-sitter-go`, comes only with RE's
+`[ast]` extra; without it `go_code` reports `unavailable` naming what is missing
+rather than failing per file. A language with no grammar at all reports
+`unsupported` the same way.
 
 ### PDFs
 
