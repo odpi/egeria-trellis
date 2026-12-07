@@ -120,11 +120,12 @@ def test_a_file_differing_only_in_case_gets_a_hint_and_the_required_one_is_missi
 def test_the_cae_template_parses_as_egeria_builds_it():
     top = el.parse_template((SUITE / "cae-sweep-faulty" / "layout.template.txt").read_text(encoding="utf-8"))
     [campaign] = top
-    assert campaign.type == el.DIRECTORY and campaign.multiple and campaign.required
+    # only what the profile's `required` names is required; variable directories are [optional] [multiple] (parity rule, 2026-12-07)
+    assert campaign.type == el.DIRECTORY and campaign.multiple and not campaign.required
     names = [s.shown for s in campaign.children]
     assert names[:3] == ["_campaign_manifest.json", "_directory_schema.json", "baseline/"] and len(names) == 4
     dp = campaign.children[3]
-    assert dp.multiple and len(dp.children) == 8
+    assert dp.multiple and not dp.required and len(dp.children) == 8
     attempt = dp.children[-1]
     assert attempt.shown == "attempt={a:[0-9]{2}}/" and not attempt.required and attempt.multiple
 

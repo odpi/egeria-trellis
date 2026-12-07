@@ -9,7 +9,7 @@
 import { getActivityEntry, listActivity } from '/static/re-api.js';
 
 /** The presses the card flags `queued`: the card's `data-fs-act` ids. Check again, Publish, Read Egeria's reports and Derive are not. */
-export const QUEUED_PRESSES = ['survey', 'measure', 'profile', 'match-classes', 'read-narratives'];
+export const QUEUED_PRESSES = ['survey', 'measure', 'profile', 'match-classes', 'read-narratives', 'fingerprints'];
 /** A press still 'queued' after this long was not taken by any worker (the server ends it with the same words on the next press). */
 export const QUEUED_BOUND_MS = 10 * 60 * 1000;
 export const QUEUE_WORDS = {

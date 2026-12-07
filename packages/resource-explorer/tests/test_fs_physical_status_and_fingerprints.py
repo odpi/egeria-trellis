@@ -378,11 +378,24 @@ def test_a_press_creates_at_most_its_limit_and_the_next_press_continues(registry
     _walk(registry, tmp_path, rows)
     egeria = _install_with_data_files(monkeypatch, {f"/x/walkme/data/f{i}.csv": f"df-{i}" for i in range(3)})
     first = _publish(registry, limit=2)
-    assert len(egeria.annotation_creates) == 2 and first["not_sent"] == {wf.OVER_CAP: 1}
+    # The Egeria look-ups stop at the files this press creates: the third file is counted, not looked up.
+    assert len(egeria.annotation_creates) == 2 and first["not_sent"] == {wf.NOT_LOOKED: 1}
+    assert first["not_looked_at"] == 1 and "/x/walkme/data/f2.csv" not in egeria.lookups
+    assert "1 not sent: not looked at this press" in first["words"]
+    egeria.lookups.clear()
     second = _publish(registry, limit=2)
     assert len(egeria.annotation_creates) == 3 and second["added"] == 1 and second["already_in_egeria"] == 2
-    assert wf.OVER_CAP not in second["not_sent"] and len(egeria.links) == 3
+    assert wf.NOT_LOOKED not in second["not_sent"] and len(egeria.links) == 3
     assert wf.MAX_PER_PRESS == 1000
+
+
+def test_lookups_are_bounded_to_the_files_this_press_creates(registry, tmp_path, monkeypatch):
+    rows = [_hashed(f"data/f{i}.csv", f"{i:02x}" * 32) for i in range(10)]
+    _walk(registry, tmp_path, rows)
+    egeria = _install_with_data_files(monkeypatch, {f"/x/walkme/data/f{i}.csv": f"df-{i}" for i in range(10)})
+    out = _publish(registry, limit=3)
+    data_file_lookups = [n for n in egeria.lookups if n.startswith("/x/walkme/data/")]
+    assert len(data_file_lookups) == 3 and out["added"] == 3 and out["not_sent"] == {wf.NOT_LOOKED: 7}
 
 
 @pytest.mark.usefixtures("signed_in_caller")

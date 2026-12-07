@@ -333,8 +333,11 @@ export const publishFileProfiles = (slug) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/file-profiles/publish`);
 /** Files build step 6: run ONE Analytic Library step over the walk's kept rows (fs_change_rates, fs_duplicates,
  *  fs_activity, fs_permissions, fs_layout_signals). Queued: answers `{ status: 'started', activity_id, run_id }`; poll the activity. */
-export const runFilesystemAnalysis = (slug, analysisId) =>
-  post(`/api/filesystems/${encodeURIComponent(slug)}/analyses/${encodeURIComponent(analysisId)}/run`);
+export const runFilesystemAnalysis = (slug, analysisId, { chain = null } = {}) => {
+  // A step of a stage survey: its activity entry says "(<Stage> survey, step n of m)".
+  const qs = chain ? `?${new URLSearchParams({ chain_stage: chain.stage, chain_n: String(chain.n), chain_m: String(chain.m) })}` : '';
+  return post(`/api/filesystems/${encodeURIComponent(slug)}/analyses/${encodeURIComponent(analysisId)}/run${qs}`);
+};
 /** F1 step 2 stage B: the layout profiles a file system can use and the ones its owner chose:
  *  `{ slug, chosen: [id], available: [{ id, version, status, applies_to, declares_conformance, words }], changed_at }`. */
 export const getFilesystemLayoutProfiles = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-profiles`);
@@ -348,7 +351,8 @@ export const runNarrativeDocs = (slug) => post(`/api/filesystems/${encodeURIComp
  *  or a press that needs the person's Egeria session this process cannot hold) the press's ordinary synchronous answer. */
 export const queueFilesystemPress = (slug, press, body = {}) => post(
   `/api/filesystems/${encodeURIComponent(slug)}/${{ survey: 'folder-survey', measure: 'walk-extensions', profile: 'file-profiles',
-    'match-classes': 'class-match', 'read-narratives': 'narrative-docs' }[press]}`, { ...body, queued: true });
+    'match-classes': 'class-match', 'read-narratives': 'narrative-docs', fingerprints: 'walk-extensions/publish-fingerprints' }[press]}`,
+  { ...body, queued: true });
 /** The Resource Locator's passage search: file systems whose pressed narrative files say something about `q`. */
 export const findFilesystemsByPassages = (q) => get(`/api/filesystems/by-passages?q=${encodeURIComponent(q)}`);
 /** Files build step 8: data_class_match over the file profiles (F7). Every match a proposal; nothing published. */

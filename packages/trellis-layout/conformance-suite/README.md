@@ -21,3 +21,12 @@ alternation, lookahead; no named groups, flags, possessive quantifiers, anchors 
 
 RE's tests run every case on each change to trellis-layout. Egeria could run the same files through
 `DirectoryLayout.fromTemplate(...).validate(...)` in a unit test.
+
+For the cae-sweep cases, `layout.template.txt` is also the translator's expected output: `trellis_layout/recognizer/egeria_translate.py`
+writes the cae-sweep profile's conformance part byte for byte as this template (`trellis_layout/tests/test_egeria_translate.py`), and lists
+what it does not carry with its gap (1: the conditional requirement, 2: the misnamed catch-all, 6: tokens shared across levels).
+`cae-sweep-faulty-gap1` keeps its own template: the form expected once Egeria can state a conditional requirement.
+
+A segment is required only when the profile's `required` list names it unconditionally; everything else is `[optional]`, variable
+directories included, because RE never reports a missing variable directory (parity rule, 2026-12-07). The cae-sweep templates were
+changed to match (`campaign=` and `dp=` gained `[optional]`); the cases' findings, checked counts and scores did not move.
