@@ -60,9 +60,17 @@ ___
 
 >	**Description**: The status of an activity - one of an enumerated set of values.
 
->	**Valid Values**: REQUESTED,APPROVED,WAITING,ACTIVATING,IN_PROGRESS,PAUSED,COMPLETED,INVALID,IGNORED,FAILED,CANCELLED,ABANDONED,OTHER
+>	**Valid Values**: REQUESTED,APPROVED,WAITING,ACTIVATING,IN_PROGRESS,PAUSED,FOR_INFO,COMPLETED,INVALID,IGNORED,FAILED,CANCELLED,ABANDONED,OTHER
 
 >	**Default Value**: REQUESTED
+
+
+### Zone Membership
+>	**Input Required**: False
+
+>	**Attribute Type**: Simple List
+
+>	**Description**: Zones scope visibility of elements to different users.
 
 
 ### Effective From
@@ -145,14 +153,6 @@ ___
 >	**Description**: Is the element at end2 an anchor to end1?
 
 >	**Default Value**: false
-
-
-### Zone Membership
->	**Input Required**: False
-
->	**Attribute Type**: Simple List
-
->	**Description**: Zones scope visibility of elements to different users.
 
 
 ___
