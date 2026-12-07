@@ -152,7 +152,8 @@ def _refuse_lab(fs, what: str) -> None:
 
 # ── One Activity row per press on the file-system card (TR-70) ────────────────────────────────────────────────────
 
-def _press_row(slug: str, what: str, *, status: str, outcome: str, publish: bool = False) -> None:
+def _press_row(slug: str, what: str, *, status: str, outcome: str, publish: bool = False,
+               detail: dict | None = None) -> None:
     """Write the press's one row: what was pressed, by whom, how it came out. Best effort: a row that could not be
     written is logged and never turns a press that happened into an error."""
     try:
@@ -162,9 +163,17 @@ def _press_row(slug: str, what: str, *, status: str, outcome: str, publish: bool
         registry = ProjectRegistry()
         fs = registry.get_filesystem(slug)
         log_press(registry, "filesystem", slug, fs.display_name if fs else slug, what=what, outcome=outcome,
-                  by=requested_by() or "", status=status, publish=publish)
+                  by=requested_by() or "", status=status, publish=publish, detail=detail)
     except Exception:  # noqa: BLE001
         log.warning("%s: could not write the activity row for '%s'", slug, what, exc_info=True)
+
+
+def _press_chain(args, kwargs) -> dict | None:
+    """The stage-survey step a press was asked as ({stage, n, m}, from its request body's `chain`), or None."""
+    from resource_explorer.filesystem_stage_surveys import chain_of
+
+    req = kwargs.get("req") if "req" in kwargs else (args[1] if len(args) > 1 else None)
+    return chain_of(getattr(req, "chain", None))
 
 
 def _press_content(args, kwargs) -> str:
@@ -196,16 +205,27 @@ def _logged_press(what: str, *, publish: bool = False, outcome=None, cost_press:
         def wrapper(*args, **kwargs):
             slug = kwargs.get("slug") or (args[0] if args else "")
             started = time.monotonic()
+            # A step of a stage survey run inside the request (Check again, an Egeria-led Survey): its one row says
+            # "(<Stage> survey, step n of m)" and carries the chain, as a queued step's row does (filesystem_press).
+            chain = _press_chain(args, kwargs)
+            if chain:
+                from resource_explorer.filesystem_stage_surveys import chain_label
+
+                label = f"{what} {chain_label(chain['stage'], chain['n'], chain['m'])}"
+                row = {"detail": {"chain": chain}}
+            else:
+                label, row = what, {}
             try:
                 result = fn(*args, **kwargs)
             except HTTPException as exc:
                 if exc.status_code not in (401, 403, 404):
-                    _press_row(slug, what, status="error", outcome=f"refused · {str(exc.detail)[:200]}", publish=publish)
+                    _press_row(slug, label, status="error", outcome=f"refused · {str(exc.detail)[:200]}", publish=publish, **row)
                 raise
             except PermissionError:
                 raise
             except Exception as exc:  # noqa: BLE001
-                _press_row(slug, what, status="error", outcome=f"failed · {type(exc).__name__}: {str(exc)[:160]}", publish=publish)
+                _press_row(slug, label, status="error", outcome=f"failed · {type(exc).__name__}: {str(exc)[:160]}",
+                           publish=publish, **row)
                 raise
             if isinstance(result, dict) and result.get("status") == "started" and result.get("activity_id") and result.get("press"):
                 return result      # TR-71: a queued press (its answer carries `press`; the Derive run route answers `analysis_id` and is not decorated): its one row was opened at enqueue and the run closes it
@@ -216,7 +236,7 @@ def _logged_press(what: str, *, publish: bool = False, outcome=None, cost_press:
             except Exception:  # noqa: BLE001 -- the words are best effort
                 said = "done"
             status, words = said if isinstance(said, tuple) else ("ok", said)
-            _press_row(slug, what, status=status, outcome=words, publish=publish)
+            _press_row(slug, label, status=status, outcome=words, publish=publish, **row)
             return result
         wrapper.press_meta = (what, outcome, publish)       # TR-71: the queued run reads the words from here
         wrapper.cost_press = cost_press
@@ -969,9 +989,15 @@ def get_filesystem_reach(slug: str) -> dict:
     return {**file_reach.fork_for(registry, fs).as_dict(), "provenance": reach_provenance.as_dict(fs)}
 
 
+class ReachCheckRequest(BaseModel):
+    #: A step of a stage survey: {stage, n, m}. Its activity entry then says "(<Stage> survey, step n of m)". No body
+    #: (the card's own Check again) is the same press with no chain.
+    chain: dict | None = None
+
+
 @router.post("/{slug}/reach")
 @_logged_press("Check again", outcome=lambda r: f"still verified by the {r.get('checked_date')} survey · kept" if r.get("kept") else str(r.get("sentence") or "checked"))
-def check_filesystem_reach(slug: str) -> dict:
+def check_filesystem_reach(slug: str, req: ReachCheckRequest = ReachCheckRequest()) -> dict:
     """Run the mounted-prefix check now ("Check again": asks Egeria nothing; is the canonical mount under one of the
     container's mounted paths?), record the outcome with the path checked, and return the state the stored rows then
     prove. Needs the same authorisation as the survey run."""

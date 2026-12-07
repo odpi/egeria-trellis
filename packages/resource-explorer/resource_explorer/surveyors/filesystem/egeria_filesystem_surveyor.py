@@ -143,10 +143,16 @@ class EgeriaFileSystemSurveyor:
     # path_name stays the canonical mount, so the qualifiedName (FileFolder::<fs>:<canonical>) is unchanged.
 
     def _find_or_create_root_folder(self, fs_entity: FileSystemEntity) -> tuple[str, bool]:
-        """Find the file system's root folder in Egeria by the template's qualifiedName (type FileFolder), else
-        create it from the "File System Directory" template. The one place this is done: `catalog_and_survey`
-        and `attach_root_folder` both call it. Returns `(guid, created)`; `created` is True only when this call
-        made the element."""
+        """Find the file system's root folder in Egeria, else create it from the "File System Directory"
+        template. The one place this is done: `catalog_and_survey` and `attach_root_folder` both call it.
+        Returns `(guid, created)`; `created` is True only when this call made the element.
+
+        Found means, in order: the template's qualifiedName (type FileFolder, what RE itself creates), then a
+        FileFolder whose `pathName` is the canonical mount (the typed exact search the publish path already
+        uses). The second finds a folder made outside RE, by hand, by Dr.Egeria or by another tool, whose
+        qualifiedName is its own: reusing it keeps one element per folder, where creating would add a second
+        one for the same path (found on the laz trial folders, 2026-12-07). Two FileFolders with that
+        pathName, or a look-up that could not be made, raise: nothing is created."""
         from resource_explorer.egeria_ids import is_guid_reference
 
         local_mount = fs_entity.local_mount_point.rstrip("/")
@@ -160,6 +166,10 @@ class EgeriaFileSystemSurveyor:
         log.info(f"Cataloging FileSystem root folder in Egeria: name={fs_name}, path={canonical_mount}")
         fs_guid = self._find_element_guid(self.root_folder_qualified_name(fs_entity.slug, canonical_mount),
                                           type_name=self.ROOT_FOLDER_TYPE, qualified_name=True)
+        if not fs_guid:
+            fs_guid = self._find_element_guid(canonical_mount, type_name=self.ROOT_FOLDER_TYPE)
+            if fs_guid:
+                log.info(f"Reusing the FileFolder already in Egeria for {canonical_mount}: {fs_guid}")
         created = False
         if not fs_guid:
             try:

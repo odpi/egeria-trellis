@@ -171,7 +171,7 @@ test("TR-70/D8: Egeria's CSV reports still to come are one line with the time; o
   assert.match(line, /^⚠ waiting for 36 reports from Egeria · since \S+/);
   assert.doesNotMatch(line, /\.csv/, 'before any read-back nothing is named');
   host.innerHTML = fs.folderSurveyCardHtml(waiting({ submitted: 1, submitted_names: ['loading_bay/c.csv'], submitted_more: 0 }));
-  assert.match(text(host.querySelector('[data-fp-egeria]')), /^⚠ no report from Egeria yet: loading_bay\/c\.csv · since [\d:]+( [AP]M)?$/);
+  assert.match(text(host.querySelector('[data-fp-egeria]')), /^⚠ no report from Egeria yet: loading_bay\/c\.csv · since [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}( [AP]M)?( · no answer for [\d,]+ days?)?$/);
   host.innerHTML = fs.folderSurveyCardHtml(waiting({ submitted: 5, submitted_names: ['a.csv', 'b.csv', 'c.csv'], submitted_more: 2 }));
   assert.match(text(host.querySelector('[data-fp-egeria]')), /no report from Egeria yet: a\.csv, b\.csv, c\.csv \(\+2 more\)/);
   assert.equal(host.querySelectorAll('[data-fp-egeria]').length, 1, 'one line');
@@ -190,7 +190,7 @@ test("TR-70: pressing 'Read Egeria's reports' keeps the answer: its failed count
   assert.doesNotMatch(text(host.querySelector('[data-fp-egeria]')), /could not be read/);
   host.querySelector('[data-fs-act="read-egeria"]').click();
   await tick(60);
-  assert.match(text(host.querySelector('[data-fp-egeria]')), /a\.csv, b\.csv · since [\d:]+( [AP]M)? · 1 could not be read$/);
+  assert.match(text(host.querySelector('[data-fp-egeria]')), /a\.csv, b\.csv · since [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}( [AP]M)?( · no answer for [\d,]+ days?)? · 1 could not be read$/);
 });
 
 test('D5: a report that states no annotation count is "annotations not counted", never "0 annotations"', async () => {
