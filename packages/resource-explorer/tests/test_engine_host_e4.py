@@ -341,7 +341,11 @@ class FakeEgeria:
             self.relationships.append({"type": body.get("parentRelationshipTypeName"), "end1": parent, "end2": guid})
         return guid
 
-    def _create_annotation(self, body=None):
+    def _create_annotation(self, body=None, described_element_guid=None):
+        """pyegeria 6.3.8 takes `described_element_guid` (odpi/egeria #9499); it is kept on the stored body as
+        `describedElementGUID`, as the NewAnnotationRequestBody carries it."""
+        if described_element_guid:
+            body = {**(body or {}), "describedElementGUID": described_element_guid}
         props = (body or {}).get("properties") or {}
         kept, unknown = egeria_keeps(props)
         if unknown:

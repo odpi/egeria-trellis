@@ -405,6 +405,12 @@ blueprint, dependency confirmations, node reclassify), every Publish item, the C
    the setting unset for a platform with #9499. Set `RE_ANNOTATION_ANCHOR_RULE=report` only against a platform
    built before it, which anchors findings to the report as RE asks. Any other value counts as unset, which holds
    private findings.
+
+   A finding about one column, table or file names that element (`describedElementGUID`, pyegeria 6.3.8 and
+   later), so on a platform with #9499 it is anchored to the column, table or file and takes its zones. This
+   covers database quality checks and column verdicts whose table or column Egeria holds, and file-system content
+   fingerprints and confirmed data-class matches of a cataloged data file. A platform built before #9499 ignores the
+   field, and the finding describes the resource, as before.
 5. **Could not check** (Egeria unreachable, or a zone, control or account read failed): refused, with
    "could not check access in Egeria (<reason>)". RE never opens by default when zones might apply.
    This is stricter than the connector, which treats an unreadable control as an unsecured zone.
