@@ -11,6 +11,9 @@ write them (`validateUserForElementCreate`, `validateUserForAnchorMemberCreate`)
   stance as `egeria_outbox.OutboxAwaitsOwner` (#640).
 * `PrivateKindNotSupported`: databases and file systems have no private (born-private) publish yet, so a private
   member of those kinds is refused before anything is written. Interim; born-private support is a follow-up.
+* `PrivateAwaitsAnchorRule` (2026-12-06, interim): a private member's findings are not published to an Egeria that
+  anchors a survey report's findings to the resource the report describes (`annotation_anchor_rule`). Recorded as
+  waiting, like `PrivateAwaitsOwner`, and it holds the owner's own publish too.
 
 `record_once` writes the activity entry for either, idempotently: one row per (resource, run) for a wait, one row
 per state for a refusal — never one per scheduler cycle.
@@ -18,8 +21,18 @@ per state for a refusal — never one per scheduler cycle.
 from __future__ import annotations
 
 import logging
+import os
 
 log = logging.getLogger(__name__)
+
+#: `RE_ANNOTATION_ANCHOR_RULE`: which anchor an annotation added to a survey report gets on the platform RE writes to.
+#: "report": the anchorGUID RE sends (the report), on a platform built before odpi/egeria #9499 (38ae6032). Unset or
+#: any other value: the element the report describes, as #9499 does (AnnotationHandler.createOrReuseAnnotation,
+#: lines 191-240 at 38ae6032), so a private report's findings would take that resource's zones, not the report's.
+#: Unset is the safe side: it holds private findings where "report" would publish them.
+ANCHOR_RULE_ENV = "RE_ANNOTATION_ANCHOR_RULE"
+ANCHOR_RULE_REPORT = "report"
+ANCHOR_RULE_DESCRIBED_ELEMENT = "described-element"
 
 #: The activity status a wait is recorded with: an existing value the UI already treats as not-finished.
 WAITING_STATUS = "pending"
@@ -44,6 +57,9 @@ class PrivateAwaitsOwner(RuntimeError):
 
     Not a failure: the owner's own publish writes it. Unattended callers record it as waiting (`record_waiting`)."""
 
+    #: The first word of the waiting row's marker (`record_waiting`).
+    wait_kind = "awaits-owner"
+
     def __init__(self, entity_type: str, slug: str, owner: str, acting_as: str):
         self.entity_type, self.slug, self.owner, self.acting_as = entity_type, slug, owner, acting_as
         super().__init__(
@@ -63,6 +79,49 @@ class PrivateKindNotSupported(RuntimeError):
             f"not published · this {kind} ('{slug}') is in {owner}'s creator-only investigation, and "
             f"creator-only publishing for {kind}s is not built yet; nothing was written"
         )
+
+
+class PrivateAwaitsAnchorRule(PrivateAwaitsOwner):
+    """A private investigation's findings, to an Egeria that anchors them to the resource, not the report.
+
+    Interim (2026-12-06), until the private anchoring is settled with Egeria: the platform would anchor each finding
+    to the resource the report describes (`annotation_anchor_rule`), so the findings would take that resource's
+    zones and would not stay private to the owner. Held for everyone, the owner included, and recorded as waiting,
+    as `PrivateAwaitsOwner` is (a subclass, so every caller that records that wait records this one). Nothing was
+    written."""
+
+    wait_kind = "awaits-anchor-rule"
+
+    def __init__(self, entity_type: str, slug: str, owner: str, acting_as: str = ""):
+        self.entity_type, self.slug, self.owner, self.acting_as = entity_type, slug, owner, acting_as
+        RuntimeError.__init__(self, anchor_rule_waiting_words(entity_type, slug, owner))
+
+
+def anchor_rule_waiting_words(entity_type: str, slug: str, owner: str) -> str:
+    return (f"waits · {_KIND_WORDS.get(entity_type, entity_type)} '{slug}' is in {owner}'s creator-only "
+            "investigation, and this Egeria anchors a survey report's findings to the resource the report "
+            "describes, not to the report, so they would not stay creator-only. Private findings are held until "
+            f"that is settled; nothing was written. Against a platform built before that change, set "
+            f"{ANCHOR_RULE_ENV}={ANCHOR_RULE_REPORT}")
+
+
+def annotation_anchor_rule() -> str:
+    """`ANCHOR_RULE_REPORT` only when `RE_ANNOTATION_ANCHOR_RULE=report`, else `ANCHOR_RULE_DESCRIBED_ELEMENT`.
+    Read on every decision, so an operator change takes effect without a restart."""
+    raw = (os.environ.get(ANCHOR_RULE_ENV) or "").strip().lower()
+    if raw == ANCHOR_RULE_REPORT:
+        return ANCHOR_RULE_REPORT
+    if raw and raw != ANCHOR_RULE_DESCRIBED_ELEMENT:
+        log.warning("%s=%r is not an anchor rule; using %s (private findings are held)", ANCHOR_RULE_ENV, raw,
+                    ANCHOR_RULE_DESCRIBED_ELEMENT)
+    return ANCHOR_RULE_DESCRIBED_ELEMENT
+
+
+def require_private_findings_publishable(entity_type: str, slug: str, owner: str, acting_as: str = "") -> None:
+    """Raise `PrivateAwaitsAnchorRule` for a private resource (`owner` set) unless the platform honours the report
+    anchor (`annotation_anchor_rule`). A resource in no private investigation (`owner` empty) passes."""
+    if owner and annotation_anchor_rule() != ANCHOR_RULE_REPORT:
+        raise PrivateAwaitsAnchorRule(entity_type, slug, owner, acting_as)
 
 
 def resolve_private_owner(registry, entity_type: str, slug: str) -> str:
@@ -119,7 +178,7 @@ def record_waiting(registry, exc: PrivateAwaitsOwner, *, run_key: str, source: s
     """The waiting row for one (resource, run): `pending`, the wait's own words, once however often it is retried."""
     return record_once(registry, entity_type=exc.entity_type, slug=exc.slug, status=WAITING_STATUS,
                        summary=str(exc), name=name, location=location,
-                       marker=f"awaits-owner · {exc.owner} · {source} · {run_key}", per="run")
+                       marker=f"{exc.wait_kind} · {exc.owner} · {source} · {run_key}", per="run")
 
 
 def refuse_unsupported_private(registry, entity_type: str, slug: str, *, name: str = "",

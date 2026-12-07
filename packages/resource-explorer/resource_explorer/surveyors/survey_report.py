@@ -171,6 +171,12 @@ class Annotation:
     #: confirmed content — a renderer must not draw a badge for "".
     content_status: str = ""
 
+    #: The Egeria GUID of the element this finding describes, when it is not the resource the report describes
+    #: (a column, a table, a file), and RE holds that element's GUID. Sent as `describedElementGUID`
+    #: (odpi/egeria #9499); Egeria then reuses a matching annotation of THAT element. Empty (the default) means the
+    #: resource the report describes, which is what every annotation published before this field carries.
+    described_element_guid: str = ""
+
 
 @dataclass
 class ResourceMeasureAnnotation(Annotation):

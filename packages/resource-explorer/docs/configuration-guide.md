@@ -396,6 +396,15 @@ blueprint, dependency confirmations, node reclassify), every Publish item, the C
    against an Egeria platform built before e9fd817f4c, whose connector ignored a zone with no control (so an
    element whose zones all lacked one was open). RE cannot tell which rule a platform runs; any value other than
    `legacy` is the current rule, which refuses where the old one opened.
+
+   **`RE_ANNOTATION_ANCHOR_RULE`** (interim, 2026-12-06). From odpi/egeria #9499 (38ae6032), Egeria anchors a
+   survey report's findings to the resource the report describes, not to the report, and reuses a matching
+   finding. A finding then takes the resource's zones, so a creator-only investigation's findings would not stay
+   creator-only. Until that is settled, RE does not publish them to such a platform: the publish and the publish
+   queue record them as waiting, for the owner too, and write nothing. Public resources publish as before. Leave
+   the setting unset for a platform with #9499. Set `RE_ANNOTATION_ANCHOR_RULE=report` only against a platform
+   built before it, which anchors findings to the report as RE asks. Any other value counts as unset, which holds
+   private findings.
 5. **Could not check** (Egeria unreachable, or a zone, control or account read failed): refused, with
    "could not check access in Egeria (<reason>)". RE never opens by default when zones might apply.
    This is stricter than the connector, which treats an unreadable control as an unsecured zone.
