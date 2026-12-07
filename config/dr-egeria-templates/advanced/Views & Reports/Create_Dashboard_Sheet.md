@@ -1,6 +1,7 @@
 ___
 
 ## Create Dashboard Sheet
+> Creates or updates a Dashboard Sheet: a named, ordered layout of report and text placements, held in Egeria as a Dashboard with its layout (a DisplayDataSchemaType, the sheet's DisplayDataContainer, and one DisplayDataField per placement). Re-running it updates the sheet in place. The local JSON store (PYEGERIA_DASHBOARD_SHEETS_STORE) is a fallback: with --local-only or no Egeria connection, only the store is written, and the command output says so.
 >
 >	**Alternative Names**: Sheet
 
@@ -81,7 +82,7 @@ ___
 
 >	**Attribute Type**: Simple
 
->	**Description**: The purpose of this collection — a short description of why it exists or what it is used for.
+>	**Description**: The purpose of this element - a short description of why it exists or what it is used for (for a collection, why it was made; for a branch, what the branch is for).
 
 
 ### Search Keywords
@@ -90,6 +91,14 @@ ___
 >	**Attribute Type**: Simple List
 
 >	**Description**: A list of search keywords.
+
+
+### Zone Membership
+>	**Input Required**: False
+
+>	**Attribute Type**: Simple List
+
+>	**Description**: Zones scope visibility of elements to different users.
 
 
 ### GUID
@@ -309,15 +318,9 @@ ___
 
 >	**Description**: Repository or element header status for an element.
 
+>	**Valid Values**: ACTIVE; DELETED; INVALID; OTHER; UNKNOWN
+
 >	**Default Value**: ACTIVE
-
-
-### Zone Membership
->	**Input Required**: False
-
->	**Attribute Type**: Simple List
-
->	**Description**: Zones scope visibility of elements to different users.
 
 
 ### Additional Properties
@@ -418,6 +421,14 @@ ___
 >	**Attribute Type**: Simple
 
 >	**Description**: A user defined content status = only valid if content status is OTHER.
+
+
+### Dashboard Owner
+>	**Input Required**: False
+
+>	**Attribute Type**: Simple
+
+>	**Description**: The userId that owns the sheet's Dashboard (its Ownership classification, owner type UserIdentity). Leave it empty for the user the command runs as (in the Portal, by default, its service user). Set once: a Dashboard that already has an owner keeps it. Not written to Egeria with --local-only or with no Egeria connection.
 
 
 ### User Defined Status
