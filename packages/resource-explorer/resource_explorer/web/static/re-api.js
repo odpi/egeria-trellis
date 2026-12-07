@@ -1258,9 +1258,54 @@ export const getRepoDiff = (slug) =>
  *  fallback, each rule carrying its own `source`). Read-only. */
 export const getDataClassRules = () => get('/api/egeria/rules/dataclasses');
 
-/** Mermaid source to SVG through the shared diagram route. Resolves to the SVG
- *  text; rejects with the server's own sentence. */
+/* Diagram renderer trial (2026-12-07). Pele (MIT, vendor/pele.min.js, pinned in
+ * frontend-build/package.json) draws Mermaid source to SVG in the browser. A
+ * browser opts in with `?diagrams=pele` on a /next URL and back out with
+ * `?diagrams=kroki`; the choice is kept in its local storage. Without it nothing
+ * changes and Pele is never loaded. A source Pele cannot draw goes to the Kroki
+ * route as before, so opting in never loses a diagram. */
+const DIAGRAM_RENDERER_KEY = 're-diagram-renderer';
+
+/** `'pele'` when this browser has opted into the trial, otherwise `'kroki'`. */
+export function diagramRenderer() {
+  try {
+    const asked = new URLSearchParams(globalThis.location?.search || '').get('diagrams');
+    if (asked === 'pele' || asked === 'kroki') globalThis.localStorage?.setItem(DIAGRAM_RENDERER_KEY, asked);
+    return globalThis.localStorage?.getItem(DIAGRAM_RENDERER_KEY) === 'pele' ? 'pele' : 'kroki';
+  } catch {
+    return 'kroki';
+  }
+}
+
+let pelePromise = null;
+function loadPele() {
+  if (globalThis.pele?.render) return Promise.resolve(globalThis.pele);
+  if (!pelePromise) {
+    pelePromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = '/static/vendor/pele.min.js';
+      script.onload = () => (globalThis.pele?.render
+        ? resolve(globalThis.pele) : reject(new Error('the Pele script loaded without a renderer')));
+      script.onerror = () => reject(new Error('the Pele script did not load'));
+      document.head.appendChild(script);
+    }).catch((err) => { pelePromise = null; throw err; });
+  }
+  return pelePromise;
+}
+
+/** Mermaid source to SVG: through Pele in the browser when this browser has
+ *  opted into the trial and Pele can draw it, otherwise through the shared
+ *  diagram route. Resolves to the SVG text; rejects with the server's own
+ *  sentence. */
 export async function renderMermaidSvg(source) {
+  if (diagramRenderer() === 'pele') {
+    try {
+      const svg = (await loadPele()).render(source)?.svg;
+      if (svg) return svg;
+    } catch (err) {
+      console.info(`Pele could not draw this diagram; using the diagram service (${err.message})`);
+    }
+  }
   let res;
   try {
     res = await fetch('/api/diagrams/mermaid', {
