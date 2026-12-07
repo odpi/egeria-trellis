@@ -186,10 +186,12 @@ def build_code_trees(
 ) -> TreeBuildResult:
     """Trees from source, one CodeAdapter per language.
 
-    An unsupported language returns "unsupported" rather than skipping every
-    file individually: `go_code` is a real collection in this pipeline and the
-    tree package has no Go grammar, so a thousand identical per-file warnings
-    would be noise hiding one fact. Checked once, up front, and named.
+    A language the tree package has no grammar for returns "unsupported", and
+    one whose grammar cannot be loaded returns "unavailable", rather than
+    skipping every file individually: a thousand identical per-file warnings
+    would be noise hiding one fact. Both are checked once, up front, and named.
+    The second is the common one for `go_code`: its grammar, tree-sitter-go,
+    comes only with this package's [ast] extra.
     """
     from resource_explorer.config import get_config
 
@@ -205,6 +207,17 @@ def build_code_trees(
         return TreeBuildResult(
             "unsupported",
             reason=f"no grammar for {language!r} (have: {', '.join(sorted(SPECS))})",
+        )
+    try:
+        # What CodeAdapter.parse() would otherwise fail on for every file.
+        import importlib
+
+        importlib.import_module("tree_sitter")
+        importlib.import_module(SPECS[language].module)
+    except Exception as exc:
+        return TreeBuildResult(
+            "unavailable",
+            reason=f"the {language!r} grammar cannot be loaded: {type(exc).__name__}: {exc}",
         )
     return build_trees(
         files, resource_slug, source_version=source_version,

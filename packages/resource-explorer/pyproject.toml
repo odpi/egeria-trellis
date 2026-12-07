@@ -20,7 +20,7 @@ dependencies = [
     "trellis-vectorstore>=0.2,<0.3",
     # Containment trees over ingested artifacts, OFF by default
     # (ARTIFACT_TREE_ENABLED) — packages/trellis-artifact-tree
-    "trellis-artifact-tree",
+    "trellis-artifact-tree>=0.2,<0.3",  # 0.2: go_code trees, and the sink's check_schema
     # ContextSpec and the deterministic packer, imported by
     # resource_explorer/context_compile.py — packages/trellis-context.
     # Was missing from this list when the context compiler landed: it resolved
