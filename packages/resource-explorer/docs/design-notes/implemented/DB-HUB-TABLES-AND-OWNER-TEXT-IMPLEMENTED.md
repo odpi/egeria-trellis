@@ -7,7 +7,7 @@ entry "`db_hub_tables` is most of the way there for free", and design 5.3.
 
 Setup proof (before any test): `uv run python -c "import resource_explorer; print(resource_explorer.__file__)"`
 printed
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-db-hub-owner/packages/resource-explorer/resource_explorer/__init__.py`.
+`~/localGit/egeria-v6/trellis-re-db-hub-owner/packages/resource-explorer/resource_explorer/__init__.py`.
 
 ## D2: `db_hub_tables`
 

@@ -3,7 +3,7 @@
 ## Environment proof (before any test run)
 
 resource_explorer imports from this worktree:
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-resync-apply-proof/packages/resource-explorer/resource_explorer/__init__.py`
+`~/localGit/egeria-v6/trellis-re-resync-apply-proof/packages/resource-explorer/resource_explorer/__init__.py`
 Signed test commit verified `%G?` = G, then dropped.
 
 Re-proved after `uv sync --all-packages --all-groups` in this worktree (own `.venv`),

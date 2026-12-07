@@ -118,8 +118,6 @@ class _FakeReferenceDataManager:
 def _egeria_env(monkeypatch):
     monkeypatch.setenv("EGERIA_PLATFORM_URL", "https://host.docker.internal:9443")
     monkeypatch.setenv("EGERIA_VIEW_SERVER", "qs-view-server")
-    monkeypatch.setenv("EGERIA_USER", "erinoverview")
-    monkeypatch.setenv("EGERIA_USER_PASSWORD", "secret")
 
 
 _RELATED_SIG = inspect.signature(

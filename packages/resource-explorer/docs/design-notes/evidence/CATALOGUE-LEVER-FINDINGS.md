@@ -6,7 +6,7 @@ for the architect" list in `REPLY-DESIGNER-CURATE-CATALOGUE-SCOPE-DATABASES.md`
 
 ## Source and its relation to what runs
 
-- Egeria checkout `/Users/dwolfson/localGit/egeria-v6/egeria`, HEAD `df82f4fe`,
+- Egeria checkout `~/localGit/egeria-v6/egeria`, HEAD `df82f4fe`,
   commit date **2026-09-15T23:47:15+01:00**. The running platform is a locally
   built 6.2-SNAPSHOT image built **2026-10-03 13:46 CDT**, so the commit is
   **before** the build by 18 days. The working tree is clean for the connector,
@@ -325,7 +325,7 @@ designer's "last cycle not reported". Fix or avoid pyegeria's
 `detach_catalog_target`. The include/exclude lists travel in
 `properties.configurationProperties` of the relationship body.
 
-**Evidence** (`/Users/dwolfson/localGit/egeria-v6/trellis/.venv/lib/python3.13/site-packages/pyegeria/omvs/asset_maker.py`).
+**Evidence** (`~/localGit/egeria-v6/trellis/.venv/lib/python3.13/site-packages/pyegeria/omvs/asset_maker.py`).
 - `add_catalog_target(integration_connector_guid, metadata_element_guid, body)`
   `:1150`; async `:1089`. `POST {asset-maker}/integration-connectors/{connector}/catalog-targets/{element}`
   (`:1128`). Body is a `NewRelationshipRequestBody` with `properties` of class

@@ -6,7 +6,7 @@ repositories includes `repo_secret_scan`, `repo_telemetry_scan`, `repo_contribut
 registry was not touched; every test ran with `PGVECTOR_PORT=1` and a temp SQLite registry.
 
 Setup check: `resource_explorer.__file__` resolved to
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-assessment-compliance/packages/resource-explorer/resource_explorer/__init__.py`.
+`~/localGit/egeria-v6/trellis-re-assessment-compliance/packages/resource-explorer/resource_explorer/__init__.py`.
 
 ## How repo survey definitions are authored here
 

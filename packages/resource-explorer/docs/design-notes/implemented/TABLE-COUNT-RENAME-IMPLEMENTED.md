@@ -4,7 +4,7 @@
 G-series dispatch, after G3 (`re/empty-state-split`) — the "table count" rename named in
 `REPLY-DESIGNER-ROUND2-DATABASE-SCREENS.md` §2.3.
 **Branch:** `re/table-count-rename`, off `origin/main` `9bda025d`, built in a separate worktree
-(`/Users/dwolfson/localGit/egeria-v6/trellis-re-table-count-rename`).
+(`~/localGit/egeria-v6/trellis-re-table-count-rename`).
 **Coordination:** file list confirmed with the "Resource Explorer expansion architecture" session
 before writing. That session added two hard requirements after reviewing the plan (both addressed
 below) and a conflict-check list against four other in-flight branches (also below, all clean).

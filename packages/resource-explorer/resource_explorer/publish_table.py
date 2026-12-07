@@ -21,9 +21,9 @@ those rows only, never from the press.
 **The two routes** (the walking skeleton's interim, now "the declared generic measure route, labelled", §8):
 - generic: a ResourceMeasureAnnotation whose `resourceProperties` hold the value under the measure's name and whose
   `additionalProperties` say `declaredRoute: generic` beside the unit, the as-of and the confidence basis;
-- native: the declared type, with the declared property map. ResourceMeasureAnnotation, SchemaAnalysisAnnotation and
-  ResourceProfileAnnotation (C3) are written natively (`annotation_for`); any other declared type is shown as what it writes as and offers Keep in
-  RE only, saying why.
+- native: the declared type, with the declared property map. ResourceMeasureAnnotation, SchemaAnalysisAnnotation,
+  ResourceProfileAnnotation (C3) and ResourcePhysicalStatusAnnotation are written natively (`annotation_for`); any
+  other declared type is shown as what it writes as and offers Keep in RE only, saying why.
 
 **The owner's answers, 2026-10-28** (`DECLARED-EXTENSIBILITY-SLICE1-PR2-PUBLISH-TABLE.md` §4a):
 1. a number already in Egeria another way says "already in Egeria via <route>" and offers no Publish
@@ -53,9 +53,11 @@ GENERIC_WORDS = "generic measure · no native type declared"
 #: What the generic route writes as in Egeria.
 GENERIC_TYPE = "ResourceMeasureAnnotation"
 #: Declared types this publisher can write from a declaration alone (the owner's answer 2, 2026-10-28:
-#: SchemaAnalysisAnnotation first, ResourcePhysicalStatusAnnotation in a later slice). Every other type needs its own
+#: SchemaAnalysisAnnotation first, ResourcePhysicalStatusAnnotation in a later slice, now written: a file system's
+#: activity, with the declared property map naming its DATE fields). Every other type needs its own
 #: construction (a profile's value counts, a classification's name), which no declaration's property map carries yet.
-NATIVE_WRITABLE = ("ResourceMeasureAnnotation", "SchemaAnalysisAnnotation", "ResourceProfileAnnotation")
+NATIVE_WRITABLE = ("ResourceMeasureAnnotation", "SchemaAnalysisAnnotation", "ResourceProfileAnnotation",
+                   "ResourcePhysicalStatusAnnotation")
 
 #: The selection record's kind and choices (`registry.append_resource_scope_events`).
 CHOICE_KIND = "measure"
@@ -256,9 +258,9 @@ def confidence_words(conf) -> dict:
 # ── the rows ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def _entries(entity_type: str) -> list:
-    from resource_explorer.surveyors.analysis_catalog_reader import _load
+    from resource_explorer.surveyors.analysis_catalog_reader import _load, publishable
 
-    return [e for e in _load().get(entity_type, []) if e.declaration is not None]
+    return [e for e in publishable(_load().get(entity_type, [])) if e.declaration is not None]
 
 
 def _fact(layer, slug: str, analysis_id: str) -> dict:
@@ -550,6 +552,11 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                     row.update(value=None, value_words="—", absence=absence, absence_words=words)
                 else:
                     row.update(value=v, value_words=_value_words(v, unit) if _scalar(v) else f"a {type(v).__name__}")
+                    if w["route"] == "native" and w.get("properties"):
+                        # The declared property map's other fields, read from the same result: the annotation writes
+                        # them where the map says (`annotation_for`). A field the result does not hold is not sent.
+                        row["mapped"] = {f: got for f in w["properties"] if f != m.value_field
+                                         and (got := resolve(source, f, run)) is not _MISSING and _scalar(got)}
                     words = _declared_value_words(m, dec, source, run) if _scalar(v) and not isinstance(v, bool) else None
                     if words:
                         # The same words as every other surface (declared_words): "226 of 266 tables (85%)", "at least ...".
@@ -648,12 +655,17 @@ def annotation_for(row: dict):
     - ResourceMeasureAnnotation: the value in `resourceProperties` under the mapped property or the measure's name,
       the rest in `additionalProperties`;
     - SchemaAnalysisAnnotation: its only typed fields are `schemaName` and `schemaType`, written when the declaration
-      maps a field to them; the value and the rest go in `jsonProperties`, which every annotation carries.
+      maps a field to them; the value and the rest go in `jsonProperties`, which every annotation carries;
+    - ResourcePhysicalStatusAnnotation: the value and the other mapped fields in `resourceProperties`, a field mapped to
+      `resourceUpdateTime` or `resourceLastAccessedTime` there as epoch milliseconds, the rest in `additionalProperties`.
     """
     from resource_explorer.surveyors.survey_report import (
+        PHYSICAL_STATUS_DATES,
         ResourceMeasureAnnotation,
+        ResourcePhysicalStatusAnnotation,
         ResourceProfileAnnotation,
         SchemaAnalysisAnnotation,
+        epoch_ms,
     )
 
     w = row["writes_as"]
@@ -690,6 +702,20 @@ def annotation_for(row: dict):
         if isinstance(value, int) and not isinstance(value, bool):
             return ResourceProfileAnnotation(**common, value_count={prop: value}, additional_properties=extra)
         return ResourceProfileAnnotation(**common, additional_properties={**extra, prop: str(value)})
+    if w["type"] == "ResourcePhysicalStatusAnnotation":
+        # Egeria's own fields: the value and every other mapped field in `resourceProperties` (strings), except a field
+        # mapped to one of the type's DATE fields, which is sent there as epoch milliseconds. `size` is never written.
+        resource = {prop: str(row["value"]), "unit": row["unit"]}
+        dates: dict[str, int] = {}
+        for src, got in (row.get("mapped") or {}).items():
+            target = props.get(src) or src
+            if target in PHYSICAL_STATUS_DATES:
+                if (ms := epoch_ms(got)) is not None:
+                    dates[PHYSICAL_STATUS_DATES[target]] = ms
+            else:
+                resource[target] = str(got)
+        return ResourcePhysicalStatusAnnotation(**common, resource_properties=resource, additional_properties=extra,
+                                                **dates)
     return ResourceMeasureAnnotation(
         **common, resource_properties={prop: str(row["value"]), "unit": row["unit"]}, additional_properties=extra)
 

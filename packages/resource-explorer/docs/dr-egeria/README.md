@@ -16,7 +16,7 @@ sources of truth, probe documents, this README), is never run.
 `engine-host` is generated, `_batch.json` included, by `scripts/generate_engine_host_declaration.py`. With the
 setting off it is reported `opted_out`. RE still reads whether the engine is there, says so in the shell banner,
 and an admin declares it with Admin › Repair › "Declare RE's survey engine in Egeria" (`POST /api/bootstrap/run
-{"batch": "engine-host"}`). See `docs/admin-guide.md`, "Engine host".
+{"batch": "engine-host"}`). See `docs/configuration-guide.md`, "Engine host".
 
 **Not a batch, on purpose: `questions-catalog/`** (RS-W1-3, 2026-11-07). It holds `catalog-questions.md`, the Egeria
 Overview's catalog-wide questions, generated from `resource_questions.csv` with `--resource-type catalog`. It has no

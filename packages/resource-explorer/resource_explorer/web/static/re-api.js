@@ -257,6 +257,13 @@ export const getOpenData = (slug) => get(od(`/datasets/${encodeURIComponent(slug
  *  local_mount_point, canonical_mount_point, group_slug. The Egeria server and platform come from the platform
  *  configuration the server already reads, never from this call. The answer is the STORED row. */
 export const registerFilesystem = (payload) => post('/api/filesystems/', payload);
+/** Edit a file system's description, reach record and lab flag (BRIEF-RE-REACH-PROVENANCE (d)): only the keys sent
+ *  change; the registry only, nothing is sent to Egeria. */
+export const editFilesystemDetails = (slug, fields) =>
+  patch(`/api/filesystems/${encodeURIComponent(slug)}`, fields);
+/** Edit a database's description (the registry only). Empty clears it. */
+export const editDatabaseDescription = (slug, description) =>
+  patch(`/api/databases/${encodeURIComponent(slug)}/description`, { description });
 /** Can the server read this mount path? `{ state: readable | not_a_folder | not_readable | empty }`. A warning only. */
 export const checkFilesystemMount = (path) => post('/api/filesystems/check-mount', { path });
 /** Outcome 3 "Check reach" before Register: one list call under the root. `{ reachable, sentence, error, … }`. Stores
@@ -306,6 +313,14 @@ export const putFilesystemReviewVerdict = (slug, kind, key, verdict) =>
 /** Publish confirmed data-class matches to Egeria; answers `{ sent, added, nothing_new, words }`. */
 export const publishFilesystemDataClasses = (slug) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/review/publish-data-classes`);
+/** DVA: a database's data-class matches with each signed verdict and what Egeria holds for it. RE's own rows. */
+export const getDatabaseReview = (slug) => get(`/api/databases/${encodeURIComponent(slug)}/review`);
+/** One signed verdict (`confirm` | `reject`) on one database data-class match. Nothing goes to Egeria. */
+export const putDatabaseReviewVerdict = (slug, key, verdict) =>
+  put(`/api/databases/${encodeURIComponent(slug)}/review/verdict`, { kind: 'db_data_class', key, verdict });
+/** Send: confirmed matches become VALIDATED DataValueAssignments, sent-then-rejected ones DEPRECATED. */
+export const sendDatabaseDataClasses = (slug) =>
+  post(`/api/databases/${encodeURIComponent(slug)}/review/send-data-classes`);
 /** TR-87: a person's "Request action" on one file-system finding of one step run; its own endpoint, never the publish
  *  choice's. Answers `{ nothing_new, annotation_guid, report_guid, words }`. */
 export const requestFilesystemFindingAction = (slug, step, finding, run_id) =>
@@ -320,8 +335,20 @@ export const publishFileProfiles = (slug) =>
  *  fs_activity, fs_permissions, fs_layout_signals). Queued: answers `{ status: 'started', activity_id, run_id }`; poll the activity. */
 export const runFilesystemAnalysis = (slug, analysisId) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/analyses/${encodeURIComponent(analysisId)}/run`);
+/** F1 step 2 stage B: the layout profiles a file system can use and the ones its owner chose:
+ *  `{ slug, chosen: [id], available: [{ id, version, status, applies_to, declares_conformance, words }], changed_at }`. */
+export const getFilesystemLayoutProfiles = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-profiles`);
+/** Replace the chosen set (an empty list clears it): `{ slug, chosen, added, removed }`. */
+export const putFilesystemLayoutProfiles = (slug, profileIds) =>
+  put(`/api/filesystems/${encodeURIComponent(slug)}/layout-profiles`, { profile_ids: profileIds });
 /** Files build step 7: read the narrative files the newest walk found, in full, into RE's search index (F11's long form). */
 export const runNarrativeDocs = (slug) => post(`/api/filesystems/${encodeURIComponent(slug)}/narrative-docs`);
+/** TR-71: queue one of a file system's slow presses (`survey`, `measure`, `profile`, `match-classes`, `read-narratives`). Answers
+ *  `{ status: 'started', activity_id, run_id, press }` when it was queued; where it cannot be queued here (an Egeria-led survey,
+ *  or a press that needs the person's Egeria session this process cannot hold) the press's ordinary synchronous answer. */
+export const queueFilesystemPress = (slug, press, body = {}) => post(
+  `/api/filesystems/${encodeURIComponent(slug)}/${{ survey: 'folder-survey', measure: 'walk-extensions', profile: 'file-profiles',
+    'match-classes': 'class-match', 'read-narratives': 'narrative-docs' }[press]}`, { ...body, queued: true });
 /** The Resource Locator's passage search: file systems whose pressed narrative files say something about `q`. */
 export const findFilesystemsByPassages = (q) => get(`/api/filesystems/by-passages?q=${encodeURIComponent(q)}`);
 /** Files build step 8: data_class_match over the file profiles (F7). Every match a proposal; nothing published. */
@@ -1855,7 +1882,7 @@ export const getActivityEntry = (entryId) =>
  *  {entityType, intent, operation, status, since}. Empty values are left off the query. */
 export const listActivity = (limit = 50, filters = {}) => {
   const qs = new URLSearchParams({ limit: String(limit) });
-  const map = { entityType: 'entity_type', intent: 'intent', operation: 'operation', status: 'status', since: 'since' };
+  const map = { entityType: 'entity_type', entitySlug: 'entity_slug', intent: 'intent', operation: 'operation', status: 'status', since: 'since' };
   for (const [k, q] of Object.entries(map)) if (filters[k]) qs.set(q, filters[k]);
   return get(`/api/activity/?${qs}`);
 };

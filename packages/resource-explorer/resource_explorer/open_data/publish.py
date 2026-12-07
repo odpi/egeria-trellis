@@ -88,9 +88,12 @@ def origin_body(ds: dict) -> dict | None:
     publisher = _text(ds.get("publisher"))
     if not publisher:
         return None
+    # Strict property validation (Egeria 6.4): DigitalResourceOriginProperties declares `organization` and
+    # `organizationPropertyName`, not owner / ownerTypeName / ownerPropertyName. "name" keeps the earlier intent: the
+    # publisher string names the organization by its name.
     return {"class": "NewClassificationRequestBody",
-            "properties": {"class": "DigitalResourceOriginProperties", "owner": publisher, "ownerTypeName": "Organization",
-                           "ownerPropertyName": "name"}}
+            "properties": {"class": "DigitalResourceOriginProperties", "organization": publisher,
+                           "organizationPropertyName": "name"}}
 
 
 def scope_body(ds: dict) -> dict | None:

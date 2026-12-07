@@ -16,6 +16,7 @@
       "description": "Discovered lineage mapping links and semantic relationships between data assets.",
       "properties_schema": {
         "related_entity_name": "string",
+        "related_entity_guid": "string",
         "relationship_type_name": "string",
         "explanation": "string"
       }

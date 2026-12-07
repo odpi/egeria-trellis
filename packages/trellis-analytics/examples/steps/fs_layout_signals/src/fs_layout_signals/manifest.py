@@ -21,7 +21,7 @@ MANIFEST = StepManifest(
     credential_tier="none",
     inputs=["ods"],
     measures=["fs_layout_signals"],
-    stage="discovery",
+    stage="analysis",
     perspectives=["Data Expert", "Steward", "Architecture"],
     # Q-0104: "Does this file system contain a recognisable structure: a project, a dataset layout, an archive,
     # backups?" (F10)

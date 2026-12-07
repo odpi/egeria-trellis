@@ -160,7 +160,7 @@ class PgVectorConfig(BaseSettings):
 # context_compile.MAX_EVIDENCE_SECTIONS). Override with
 # EXPLORER_COMPILE_EVIDENCE_BUDGET_CHARS / EXPLORER_COMPILE_MAX_SECTIONS;
 # 0 for the section cap means no cap. Anyone lowering `num_ctx` should lower
-# the budget with it (docs/admin-guide.md).
+# the budget with it (docs/configuration-guide.md).
 DEFAULT_MODEL_TIER = "dev"
 
 TIER_PRESETS: dict[str, dict[str, Any]] = {
@@ -329,6 +329,9 @@ class EgeriaConfig(BaseSettings):
     #: or `host=container,host2=container2`. A pair set here wins over one read from `docker inspect` or the quickstart
     #: compose file. Empty by default: the map then starts from those two sources, or stays empty (never guessed).
     mount_map: str = Field(default="", alias="EGERIA_MOUNT_MAP")
+    #: True: the map is EGERIA_MOUNT_MAP only. `docker inspect` is not run and the quickstart compose file is not read
+    #: (for a host where RE must not call docker). False (the default): configured pairs are topped up from both.
+    mount_map_only: bool = Field(default=False, alias="EGERIA_MOUNT_MAP_ONLY")
     #: The quickstart compose file whose `egeria-main` service lists the platform container's volumes (read only to
     #: pre-fill the map; relative host paths are resolved against the file's own directory). Empty: not read.
     quickstart_compose_file: str = Field(default="", alias="EGERIA_QUICKSTART_COMPOSE_FILE")

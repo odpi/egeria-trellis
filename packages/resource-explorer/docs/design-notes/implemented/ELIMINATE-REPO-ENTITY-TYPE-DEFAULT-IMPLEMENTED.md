@@ -2,7 +2,7 @@
 
 ## Environment confirmation (before any test run)
 `uv sync --all-packages --extra dev` run in worktree; `resource_explorer.__file__` =
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-eliminate-repo-default/packages/resource-explorer/resource_explorer/__init__.py`
+`~/localGit/egeria-v6/trellis-re-eliminate-repo-default/packages/resource-explorer/resource_explorer/__init__.py`
 (resolves INTO this worktree). Branched from origin/main 01965c5e.
 
 ## What changed

@@ -396,6 +396,32 @@ class OdsReader:
                                                          "started_at": started if isinstance(started, str) and started else None}))
         return [row for _, _, row in sorted(out, key=lambda t: (t[0], t[1], t[2]["step"]))]
 
+    def filesystem_delta_logs(self, slug: str, walk_run_id: str) -> dict | None:
+        """The Delta Lake logs the newest file-profile run of THIS walk replayed: `{"tables", "tables_read", "totals":
+        {live, retired, outside, uncommitted, as_found}, "reasons": {reason: tables}}`, counts and reasons only (the
+        run's per-table counts are not returned). None when no file-profile run of this walk replayed any (no run, a
+        run of another walk, or a run before the log was read). One parameterised statement."""
+        rows = self.query(
+            "SELECT surveyed_at, metrics FROM step_runs WHERE entity_type = 'filesystem' AND slug = ? "
+            "AND step_key = 'file_profiles'", (normalize_slug(slug),))
+        best = None
+        for r in rows:
+            logs = _json_dict(_json_dict(r.get("metrics")).get("delta_logs"))
+            if not logs or str(logs.get("walk_run_id") or "") != str(walk_run_id):
+                continue
+            at = _as_time(r.get("surveyed_at")) or datetime.min
+            if best is None or at > best[0]:
+                best = (at, logs)
+        if best is None:
+            return None
+        logs = best[1]
+        totals = _json_dict(logs.get("totals"))
+        reasons = _json_dict(logs.get("reasons"))
+        return {"tables": int(logs.get("tables") or 0), "tables_read": int(logs.get("tables_read") or 0),
+                "totals": {k: int(totals.get(k) or 0) for k in ("live", "retired", "outside", "uncommitted", "as_found")},
+                "reasons": {str(k): int(v) for k, v in reasons.items() if isinstance(v, int)},
+                "per_table_kept": logs.get("per_table_kept", True) is not False}
+
     def filesystem_hash_matches(self, slug: str, run_id: str) -> dict:
         """What the OTHER registered file systems hold of this run's content, by (hash, size), from each one's newest
         walk run: `{"peers": [{filesystem_slug, run_id, hashed}], "matches": [{filesystem_slug, content_hash,

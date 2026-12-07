@@ -528,9 +528,11 @@ def _refresh_adopted_annotation(clients: "OutboxClients", guid: str, row: dict) 
 def _create_annotation(clients: "OutboxClients", payload: dict) -> str:
     # A ClassificationAnnotation enqueued before 2026-10-15 carries its proposal in a field Egeria drops;
     # it is sent in Egeria's own fields instead (annotation_props.upgrade_classification_payload).
-    from resource_explorer.surveyors.annotation_props import upgrade_classification_payload
+    from resource_explorer.surveyors.annotation_props import (
+        create_annotation_in_egeria, upgrade_classification_payload,
+    )
 
-    return _guid_of(clients.require("discovery").create_annotation(body=upgrade_classification_payload(payload)))
+    return _guid_of(create_annotation_in_egeria(clients.require("discovery"), upgrade_classification_payload(payload)))
 
 
 def _create_collection_membership(clients: "OutboxClients", payload: dict) -> str:
@@ -1109,6 +1111,11 @@ def _private_findings_await_owner(registry, row: dict, identity) -> None:
         raise OutboxAccessUnreadable(f"{ACCESS_WAIT_WORDS}: {exc}") from exc
     if owner and not pp.is_owner(identity, owner):
         raise OutboxAwaitsOwner(owner_waiting_words(owner))
+    if owner and pp.annotation_anchor_rule() != pp.ANCHOR_RULE_REPORT:
+        # Interim (2026-12-06): held for the owner too, on an Egeria that anchors findings to the resource
+        # (private_publish.PrivateAwaitsAnchorRule). Waits, never dead: no attempt burned.
+        raise OutboxAwaitsOwner(pp.anchor_rule_waiting_words(row.get("entity_type") or "",
+                                                             row.get("entity_slug") or "", owner))
 
 
 def _collection_refusal(registry, row: dict, identity=None) -> str:
@@ -1161,8 +1168,20 @@ def _collection_refusal(registry, row: dict, identity=None) -> str:
 def _queued_write_refusal(registry, row: dict, identity=None) -> str:
     """Every drain-time re-check (Brief Z2 round 2's documentation sources, Brief Z3's collections, Brief F's tag
     and group rows). `identity`: who this drain runs as (a private investigation's rows need its owner)."""
-    return (_doc_source_refusal(registry, row) or _collection_refusal(registry, row, identity)
-            or _curation_refusal(registry, row))
+    return (_lab_refusal(registry, row) or _doc_source_refusal(registry, row)
+            or _collection_refusal(registry, row, identity) or _curation_refusal(registry, row))
+
+
+def _lab_refusal(registry, row: dict) -> str:
+    """A queued write for a lab file system (lab_mode) is never sent: whatever queued it (a tag, a group, feedback, a
+    documentation source, a catalogue row), the drain refuses it. A read-back row only reads, and goes ahead."""
+    if (row.get("entity_type") or "") != "filesystem" or row.get("element_kind") == PUBLISH_READ_BACK:
+        return ""
+    from resource_explorer.lab_mode import LabNoEgeria, is_lab
+
+    get = getattr(registry, "get_filesystem", None)
+    fs = get(row.get("entity_slug") or "") if get else None
+    return f"not permitted · {LabNoEgeria('queued write')}" if is_lab(fs) else ""
 
 
 def _row_identity(row: dict, drain_identity):

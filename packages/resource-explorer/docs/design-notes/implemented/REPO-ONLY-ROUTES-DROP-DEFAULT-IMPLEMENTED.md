@@ -3,7 +3,7 @@
 ## Environment confirmation
 `uv sync --all-packages --extra dev` run in worktree `trellis-re-drop-default` (branch
 `re/repo-only-routes-drop-default`, off origin/main 99f047cf); resource_explorer resolves to:
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-drop-default/packages/resource-explorer/resource_explorer/__init__.py`
+`~/localGit/egeria-v6/trellis-re-drop-default/packages/resource-explorer/resource_explorer/__init__.py`
 Signed test commit verified `G` and dropped before any code change.
 
 ## What changed

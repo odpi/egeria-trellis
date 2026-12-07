@@ -11,7 +11,7 @@ polling) is a separate, deliberately deferred cost tradeoff and stays opt-in
 **Branch:** `re/prefect-default-whole-definition`, built directly on top of
 `re/prefect-dispatch-honesty` (not yet merged at the time this branch was cut — rebased onto a
 fresh `origin/main` fetch first) in an isolated worktree
-(`/Users/dwolfson/localGit/egeria-v6/trellis-re-prefect-default`), never in the shared checkout.
+(`~/localGit/egeria-v6/trellis-re-prefect-default`), never in the shared checkout.
 Confirmed via the "Resource Explorer expansion architecture" peer session that no other branch was
 touching `survey_definition_executor.py` or `bootstrap.py` tonight besides dispatch-honesty itself.
 

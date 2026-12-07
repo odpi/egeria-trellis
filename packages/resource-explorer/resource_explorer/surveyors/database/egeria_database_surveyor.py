@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from datetime import datetime
 from typing import TYPE_CHECKING
 from resource_explorer.config import egeria_platform_url, egeria_view_server  # noqa: E402,F401
@@ -147,7 +146,8 @@ class EgeriaDatabaseSurveyor:
     ) -> None:
         self.platform_url = platform_url or egeria_platform_url()
         self.view_server = view_server or egeria_view_server()
-        self.user_id = user_id or os.getenv("EGERIA_USER", "erinoverview")
+        # Not used to sign in: who acts is the signed-in person or a declared RE job.
+        self.user_id = user_id or ""
         self.user_password = user_password or ""   # not used to authenticate (Brief I)
         self._identity = identity
         self._automated_curation = None
@@ -861,6 +861,7 @@ class EgeriaDatabaseSurveyor:
         # already in Egeria), only a changed or new one is created. Planned against RE's own proof rows of the last
         # published profile, before anything is written.
         profile_plan = self._plan_profile_publish(registry, db_entity.slug, annotations)
+        described = self._describe_elements(db_entity, annotations, self._quality_check_targets(annotations))
         report_guid = self._asset_maker.create_asset(body=body)
         log.info(f"Published SurveyReport in Egeria: {report_guid}")
         # Re-link FIRST: a re-link Egeria refuses (the annotation archived, deleted or wiped) puts that measure back
@@ -888,7 +889,7 @@ class EgeriaDatabaseSurveyor:
         # The run's own proof: what the report holds when READ BACK by its GUID, against what was sent.
         # Every PLANNED re-link goes to the read-back, whatever the attach answered: the read by GUID decides.
         read_back = self._read_back(report_guid, annotations, db_entity.slug, surveyed_at,
-                                    relinked=dict(profile_plan.relink) if profile_plan else None)
+                                    relinked=dict(profile_plan.relink) if profile_plan else None, created=made)
         profile = self._record_profile_publish(registry, db_entity.slug, report_guid, surveyed_at, annotations,
                                                profile_plan, read_back) if profile_plan else {}
         quality_idx = [i for i, a in enumerate(annotations) if any(a is q for q in quality_annotations or [])]
@@ -927,6 +928,7 @@ class EgeriaDatabaseSurveyor:
                 "profile_publish": profile,
                 "governance": governance,
                 "element_links": element_links,
+                "described_elements": described,
                 # Column names whose look-up could not be made, and "source -> target" pairs whose
                 # existing LineageMappings could not be read: their lineage was not linked.
                 "lineage_not_checked": list(self.lineage_not_checked)}
@@ -1006,11 +1008,6 @@ class EgeriaDatabaseSurveyor:
         return run_sync(
             self._automated_curation._async_initiate_survey(survey_qualified_name, target_guid)
         )
-
-    _UUID_RE = __import__('re').compile(
-        r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
-        __import__('re').IGNORECASE,
-    )
 
     def _find_element_guid(self, name: str) -> str:
         """Return the GUID of an existing Egeria element by display/qualified name, or '' if not found.
@@ -1400,6 +1397,10 @@ class EgeriaDatabaseSurveyor:
                     },
                 },
             }
+            verdicts["described_elements"] = self._describe_elements(
+                db_entity, annotations,
+                self._quality_check_targets(annotations)
+                + [(verdict_start + i, path) for i, path in enumerate(verdicts["column_paths"]) if path])
             pub = self._publish_survey_report(body, qualified_name, annotations, db_entity.slug, surveyed_at)
             report_guid, report_error = pub["report_guid"], pub["report_error"]
             report_reused, annotations_in_egeria = pub["reused"], pub["annotations_in_egeria"]
@@ -1542,8 +1543,10 @@ class EgeriaDatabaseSurveyor:
                 "additionalProperties": additional,
             },
         }
+        described = self._describe_elements(db_entity, annotations, self._quality_check_targets(annotations))
         out = self._publish_survey_report(body, qualified_name, annotations, db_entity.slug, stamp,
                                           on_report_created=on_report_created)
+        out["described_elements"] = described
         out.update(qualified_name=qualified_name, annotation_count=len(annotations), originator_guid="",
                    originator_error="", governance={})
         report_guid = out["report_guid"]
@@ -1641,7 +1644,7 @@ class EgeriaDatabaseSurveyor:
             # Counted from a READ of the report by its GUID (`_read_back`), not from the GUIDs the creates returned
             # and not from how many were sent. A read that could not be made is None ("could not tell"), never a
             # number. On a fresh report everything it holds is this publish's.
-            read_back = self._read_back(out["report_guid"], annotations, db_slug, surveyed_at)
+            read_back = self._read_back(out["report_guid"], annotations, db_slug, surveyed_at, created=made)
             out["annotations_in_egeria"] = read_back["held"] if read_back else None
             out["annotations_this_publish"] = read_back["this_publish"] if read_back else None
             out["quality_annotations_in_egeria"] = read_back["quality"] if read_back else None
@@ -1692,7 +1695,8 @@ class EgeriaDatabaseSurveyor:
         out["annotations_in_egeria"] = self._annotations_held_by(existing)
         # Whether THIS publish's annotations are held, from a read of the report by name (the GUIDs above can be
         # ones a look-up adopted). When the read cannot be made the counts above stand.
-        read_back = self._read_back(existing, annotations, db_slug, surveyed_at)
+        read_back = self._read_back(existing, annotations, db_slug, surveyed_at,
+                                    created=made if isinstance(made, list) else None)
         if read_back is not None:
             out["annotations_this_publish"] = read_back["this_publish"]
         out["quality_annotations_in_egeria"] = read_back["quality"] if read_back else None
@@ -1784,13 +1788,8 @@ class EgeriaDatabaseSurveyor:
         element at all. Never raises."""
         from resource_explorer.surveyors.survey_report import QualityCheckAnnotation
 
-        targets = []
-        checks = 0
-        for i, ann in enumerate(annotations):
-            if isinstance(ann, QualityCheckAnnotation):
-                checks += 1
-                if ann.schema_name and ann.table_name:
-                    targets.append((i, ".".join(p for p in (ann.schema_name, ann.table_name, ann.column_name) if p)))
+        checks = sum(isinstance(ann, QualityCheckAnnotation) for ann in annotations)
+        targets = self._quality_check_targets(annotations)
         kinds: dict = {}
         counts = self._link_annotations_to_elements(db_entity, annotations, targets, surveyed_at,
                                                     label="quality check", what="quality check", kinds=kinds)
@@ -1798,6 +1797,57 @@ class EgeriaDatabaseSurveyor:
         counts["checks"] = checks
         counts.update(kinds)
         counts["rule_links"] = self._link_quality_checks_to_rules(db_entity, annotations, surveyed_at)
+        return counts
+
+    @staticmethod
+    def _quality_check_targets(annotations: list) -> list[tuple[int, str]]:
+        """`(index, "schema.table[.column]")` for each QualityAnnotation that names a table, with or without a
+        column: the element the check describes."""
+        from resource_explorer.surveyors.survey_report import QualityCheckAnnotation
+
+        return [(i, ".".join(p for p in (ann.schema_name, ann.table_name, ann.column_name) if p))
+                for i, ann in enumerate(annotations)
+                if isinstance(ann, QualityCheckAnnotation) and ann.schema_name and ann.table_name]
+
+    def _element_qualified_name(self, db_entity, path: str) -> str:
+        """The qualifiedName Egeria's JDBC cataloguer gives the table or column `path` names ("schema.table" or
+        "schema.table.column"): `<schema qualifiedName>::<table>[::<column>]` (see `_link_annotations_to_elements`)."""
+        from resource_explorer.catalogue_gateway import schema_qualified_name, server_name_for
+
+        schema, table, column = (path.split(".", 2) + ["", "", ""])[:3]
+        name = f"{schema_qualified_name(server_name_for(db_entity), db_entity.database_name, schema)}::{table}"
+        return f"{name}::{column}" if column else name
+
+    def _describe_elements(self, db_entity, annotations: list, targets: list[tuple[int, str]]) -> dict:
+        """Set `described_element_guid` on `annotations[i]` to the GUID of the table or column `path` names, for each
+        `(i, path)` in `targets`, BEFORE the annotations are created: it is sent as `describedElementGUID`
+        (odpi/egeria #9499), so Egeria anchors the finding to that element and reuses a matching annotation of it.
+        A platform built before #9499 ignores the key, and the finding describes the database, as before.
+
+        An element Egeria does not hold, or a look-up that could not be made, leaves the field empty: the finding is
+        still published, describing the database. One look-up per distinct path. Counts by outcome, never raises:
+        `described`, `no_element`, `not_checked`."""
+        counts = {"described": 0, "no_element": 0, "not_checked": 0}
+        found: dict[str, str | None] = {}
+        for index, path in targets:
+            ann = annotations[index]
+            if getattr(ann, "described_element_guid", ""):
+                counts["described"] += 1
+                continue
+            if path not in found:
+                try:
+                    found[path] = self._find_element_guid(self._element_qualified_name(db_entity, path))
+                except Exception as exc:  # noqa: BLE001 - not described, never a failed publish
+                    log.debug("could not look up %s to describe its finding: %s", path, exc)
+                    found[path] = None
+            guid = found[path]
+            if guid is None:
+                counts["not_checked"] += 1
+            elif not guid:
+                counts["no_element"] += 1
+            else:
+                ann.described_element_guid = guid
+                counts["described"] += 1
         return counts
 
     def _link_quality_checks_to_rules(self, db_entity, annotations: list, surveyed_at: str) -> dict:
@@ -1870,7 +1920,6 @@ class EgeriaDatabaseSurveyor:
 
         `kinds`, when given, is filled with how many of the `no_element` ones were columns and how many tables
         (`no_element_columns`, `no_element_tables`), for the words."""
-        from resource_explorer.catalogue_gateway import schema_qualified_name, server_name_for
         from resource_explorer.egeria_link_once import (
             ALREADY_LINKED,
             COULD_NOT_CHECK,
@@ -1885,20 +1934,16 @@ class EgeriaDatabaseSurveyor:
 
         counts = {"linked": 0, "already_linked": 0, "no_element": 0, "not_checked": 0, "failed": 0}
         prefix = f"Annotation::PostgreSQL::{db_entity.slug}::{egeria_name_time(surveyed_at)}"
-        server = server_name_for(db_entity)
         element_guids: dict[str, str | None] = {}
         if not targets:
             return counts
         expert = self._metadata_expert_client()
         for index, path in targets:
             ann = annotations[index]
-            schema, table, column = (path.split(".", 2) + ["", "", ""])[:3]
+            column = (path.split(".", 2) + ["", "", ""])[2]
             if path not in element_guids:
-                name = f"{schema_qualified_name(server, db_entity.database_name, schema)}::{table}"
-                if column:
-                    name += f"::{column}"
                 try:
-                    element_guids[path] = self._find_element_guid(name)
+                    element_guids[path] = self._find_element_guid(self._element_qualified_name(db_entity, path))
                 except EgeriaDatabaseSurveyorError:
                     element_guids[path] = None
             element_guid = element_guids[path]
@@ -2047,7 +2092,7 @@ class EgeriaDatabaseSurveyor:
             return {}
 
     def _read_back(self, report_guid: str, annotations: list, db_slug: str, surveyed_at: str,
-                   relinked: dict[int, str] | None = None) -> dict | None:
+                   relinked: dict[int, str] | None = None, created: list | None = None) -> dict | None:
         """What the Egeria report holds, from a READ of the report's `ReportedAnnotation` list paged to its END
         (`_report_annotations`), never from the GUIDs the creates returned (a create that returns a GUID has not
         proved the element is there) and never from one graph read of the report, which is one page.
@@ -2058,7 +2103,12 @@ class EgeriaDatabaseSurveyor:
 
         `relinked` ({index: existing annotation GUID}): the value-profile measures this publish RE-LINKED rather than
         created. Their names are an earlier run's, so they are found on the report by GUID. `guids` ({index: GUID})
-        is every annotation of this publish the read found on the report."""
+        is every annotation of this publish the read found on the report.
+
+        `created` (one GUID or None per annotation, as `publish_annotations` returns): an annotation not found on the
+        report by its name is found by the GUID its create returned. On a platform with odpi/egeria #9499 a finding
+        with a described element can be answered with a matching annotation Egeria already holds, which keeps an
+        earlier run's name; the report holding that GUID is the proof."""
         from resource_explorer.surveyors.survey_report import QualityCheckAnnotation, annotation_qualified_name
 
         every = self._report_annotations(report_guid)
@@ -2076,9 +2126,14 @@ class EgeriaDatabaseSurveyor:
                     guids[i] = relinked[i]
                 continue
             name = annotation_qualified_name(prefix, i, a)
+            made = created[i] if created and i < len(created) else None
             if name in by_name:
                 guids[i] = by_name[name]
-                quality += isinstance(a, QualityCheckAnnotation)
+            elif made and made in held_guids:
+                guids[i] = made
+            else:
+                continue
+            quality += isinstance(a, QualityCheckAnnotation)
         return {"held": len(by_name),
                 "this_publish": len(guids),
                 "quality": quality,
@@ -2200,6 +2255,145 @@ class EgeriaDatabaseSurveyor:
             for child in downstream:
                 res.extend(self._extract_leaf_sources(child))
         return list(set(res))
+
+    def _data_designer_client(self):
+        from pyegeria.omvs.data_designer import DataDesigner
+
+        return self._clients().of(DataDesigner)
+
+    def publish_confirmed_data_classes(self, db_entity: DatabaseEntity, registry) -> dict:
+        """DVA, the Send press: make each confirmed data-class match a VALIDATED `DataValueAssignment` from the column's
+        `RelationalColumn` to the `DataClass`, and set each sent match that was later rejected DEPRECATED. C9 (the
+        Architect's CONVENTIONS-EGERIA-MODELLING addendum): a steward-confirmed match on an element with a schema
+        attribute is a DataValueAssignment; a retraction is DEPRECATED, never a delete.
+
+        The only Egeria write of the review (the project owner, 2026-12-01: "Write to egeria when send is pressed"):
+        `db_review.save_verdict` never calls Egeria. Per confirmed match, in order: the column's GUID by the JDBC
+        cataloguer's qualifiedName (`<schema QN>::<table>::<column>`); the class re-read for its contentStatus (only
+        an Active class is assigned: a DRAFT waits); the match run's SurveyReport (the `source`; a run whose report is
+        not in Egeria is not sent); then `data_value_assignment.assign`, which reads the column's assignments first,
+        writes at most once and reads back every property. A read that fails writes nothing ("couldn't check"); a
+        read-back that does not match is a failure, never retried.
+
+        Returns the proof and records it (`db_review.STEP_KEY`); the proof's `assignments` carries forward every key an
+        earlier Send reported, so the review reads the latest word for each from one row."""
+        from resource_explorer import db_review
+        from resource_explorer.catalogue_gateway import schema_qualified_name, server_name_for
+        from resource_explorer.egeria_linkage import guard_linkage
+        from resource_explorer.private_publish import refuse_unsupported_private
+        from resource_explorer.surveyors.database import data_value_assignment as dva
+
+        name = db_entity.display_name or db_entity.slug
+        refuse_unsupported_private(registry, "database", db_entity.slug, name=name)
+        if not db_entity.egeria_asset_guid:
+            raise EgeriaDatabaseSurveyorError(
+                f"Database '{name}' is not cataloged in Egeria — there is nothing to assign to.")
+        run, to_validate, to_deprecate = db_review.send_plan(registry, db_entity.slug)
+        held = dict(db_review.sent_state(registry, db_entity.slug))
+        from datetime import UTC
+
+        at = datetime.now(UTC).replace(tzinfo=None).isoformat(timespec="seconds")
+        results: list[dict] = []
+
+        def note(key: str, state: str, **extra) -> None:
+            row = {"key": key, "state": state, "at": at, **extra}
+            results.append(row)
+            held[key] = {k: v for k, v in row.items() if k != "key"}
+
+        with guard_linkage(registry, "database", db_entity.slug, name, db_entity.egeria_asset_guid or ""):
+            expert = self._metadata_expert_client()
+            designer = self._data_designer_client() if to_validate else None
+            report_qn = f"SurveyReport::PostgreSQL::{db_entity.slug}::{egeria_name_time(run)}" if run else ""
+            report_why = ""
+            if to_validate:
+                try:
+                    if not (report_qn and self._find_element_guid(report_qn)):
+                        report_why = ("the match run's SurveyReport is not in Egeria yet: publish the survey, then "
+                                      "Send again")
+                except EgeriaDatabaseSurveyorError as exc:
+                    report_why = f"couldn't check the match run's SurveyReport: {str(exc)[:200]}"
+            server = server_name_for(db_entity)
+            column_guids: dict[str, str | None] = {}
+            for item in to_validate:
+                key, cls_guid = item["key"], item["data_class_guid"]
+                if report_why:
+                    note(key, db_review.NOT_SENT, why=report_why, action="assign")
+                    continue
+                path = item["path"]
+                if path not in column_guids:
+                    qn = (f"{schema_qualified_name(server, db_entity.database_name, item['schema'])}"
+                          f"::{item['table']}::{item['column']}")
+                    try:
+                        column_guids[path] = self._find_element_guid(qn)
+                    except EgeriaDatabaseSurveyorError as exc:
+                        column_guids[path] = None
+                        log.warning("DVA: column look-up failed for %s: %s", path, exc)
+                col_guid = column_guids[path]
+                if col_guid is None:
+                    note(key, db_review.NOT_SENT, why="couldn't check whether the column is in Egeria", action="assign")
+                    continue
+                if not col_guid:
+                    note(key, db_review.NOT_SENT, why="the column is not in Egeria yet (catalog it on Contents)",
+                         action="assign")
+                    continue
+                try:
+                    state, detail = dva.class_state(expert, cls_guid)
+                except dva.CouldNotCheck as exc:
+                    note(key, db_review.NOT_SENT, why=f"couldn't check the data class: {exc}", action="assign")
+                    continue
+                if state != "ok":
+                    why = {"absent": "the data class is not in Egeria",
+                           "not_a_class": f"the matched element is a {detail or 'element of another type'}, not a DataClass",
+                           "not_active": ("the class is a DRAFT proposal; it is assigned once the class is Active"
+                                          if detail == "DRAFT" else
+                                          f"the class's contentStatus is {detail}; it is assigned once the class is Active")}[state]
+                    note(key, db_review.NOT_SENT, why=why, action="assign")
+                    continue
+                verdict = item.get("verdict") or {}
+                props = dva.link_properties(confidence=item.get("confidence") or 0, evidence=item.get("evidence") or "",
+                                            steward=str(verdict.get("by") or ""), source=report_qn)
+                try:
+                    done = dva.assign(designer, expert, column_guid=col_guid, class_guid=cls_guid, properties=props)
+                except dva.CouldNotCheck as exc:
+                    note(key, db_review.NOT_SENT, why=f"couldn't check: {exc}", action="assign")
+                    continue
+                except dva.AssignmentFailed as exc:
+                    note(key, db_review.SEND_FAILED, why=str(exc)[:400], action="assign", column_guid=col_guid,
+                         class_guid=cls_guid)
+                    continue
+                note(key, db_review.SENT_VALIDATED, outcome=done["outcome"], relationship_guid=done["relationship_guid"],
+                     existing=done["existing"], action="assign", column_guid=col_guid, class_guid=cls_guid)
+            for item in to_deprecate:
+                key, col_guid, cls_guid = item["key"], item["column_guid"], item["data_class_guid"]
+                if not (col_guid and cls_guid):
+                    note(key, db_review.SEND_FAILED, why="the earlier Send recorded no column or class GUID",
+                         action="deprecate", column_guid=col_guid, class_guid=cls_guid)
+                    continue
+                try:
+                    done = dva.deprecate(expert, column_guid=col_guid, class_guid=cls_guid)
+                except (dva.CouldNotCheck, dva.AssignmentFailed) as exc:
+                    note(key, db_review.SEND_FAILED, why=str(exc)[:400], action="deprecate", column_guid=col_guid,
+                         class_guid=cls_guid)
+                    continue
+                state = "none" if done["outcome"] == dva.NOTHING_TO_DEPRECATE else db_review.SENT_DEPRECATED
+                note(key, state, outcome=done["outcome"], relationship_guid=done["relationship_guid"],
+                     action="deprecate", column_guid=col_guid, class_guid=cls_guid)
+
+        def count(state: str) -> int:
+            return sum(1 for r in results if r["state"] == state)
+
+        proof = {"run": run, "source": report_qn, "at": at, "results": results, "assignments": held,
+                 "validated": count(db_review.SENT_VALIDATED),
+                 "created": sum(1 for r in results if r.get("outcome") == dva.ASSIGNED),
+                 "updated": sum(1 for r in results if r.get("outcome") in (dva.UPDATED, dva.DEPRECATED_NOW)),
+                 "deprecated": count(db_review.SENT_DEPRECATED),
+                 "not_sent": count(db_review.NOT_SENT), "failed": count(db_review.SEND_FAILED),
+                 "nothing_new": bool(results) and all(r.get("outcome") in (dva.ALREADY, dva.ALREADY_DEPRECATED,
+                                                                           dva.NOTHING_TO_DEPRECATE) for r in results)}
+        if registry is not None:
+            registry.record_step_run(db_entity.slug, db_review.STEP_KEY, at, entity_type="database",
+                                     source="egeria-published", executor="local", metrics=proof)
+        return proof
 
     def _create_annotations(
         self,

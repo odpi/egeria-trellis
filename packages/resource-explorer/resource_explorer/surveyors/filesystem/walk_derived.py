@@ -30,10 +30,19 @@ log = logging.getLogger(__name__)
 PRICE_FOLDERS = 3
 
 
-def _catalogued_steps() -> list:
-    from resource_explorer.surveyors.analysis_catalog_reader import _load
+#: Steps whose stored result names files, so it stays in Resource Explorer: never put into the survey report, held or
+#: not (the others are counts only). {step: why}. Also read by `analysis_catalog_reader.publishable`, so the publish table and
+#: the declared context leave these steps out while their own page lists them.
+NEVER_PUBLISHED: dict[str, str] = {
+    "fs_layout_conformance": "its example paths stay in Resource Explorer: they are not published",
+}
 
-    return [e for e in _load().get("filesystem", []) if e.provided_by]
+
+def _catalogued_steps(include_held: bool = False) -> list:
+    from resource_explorer.surveyors.analysis_catalog_reader import _load, visible
+
+    entries = _load().get("filesystem", [])
+    return [e for e in (entries if include_held else visible(entries)) if e.provided_by]
 
 
 def derived_view(registry, slug: str) -> dict:
@@ -178,7 +187,7 @@ def price(registry, slug: str, *, egeria_leads: bool = False) -> dict:
 
 def measure_price(registry, slug: str) -> dict:
     """The consent line before "Measure beside" (D13): what that press costs, in the same words as the Survey press's price.
-    "Measure beside" walks the tree again for the per-file rows and hashes, so its cost is the last walk's files, bytes and
+    "Measure beside" walks the tree again for the per-file rows and narrative heads (no content hash), so its cost is the last walk's files, bytes and
     time on this machine; "not priced" until a walk has measured the tree. Reads stored rows only."""
     out = price(registry, slug, egeria_leads=False)
     if not out.get("priced") and _newest_walk(registry, slug) is None:
@@ -191,7 +200,8 @@ def measure_price(registry, slug: str) -> dict:
 #: The annotation types the file-system survey report carries a derived step's result as: the three the derived steps
 #: declare (Files brief §3 item 3: follow Egeria's lead). Wider than the engine host's PUBLISHABLE_ANNOTATION_TYPES,
 #: which governs what Egeria may dispatch, not what RE's own report may carry.
-REPORT_ANNOTATION_TYPES = ("ResourceMeasureAnnotation", "ResourceProfileAnnotation", "RequestForActionAnnotation")
+REPORT_ANNOTATION_TYPES = ("ResourceMeasureAnnotation", "ResourceProfileAnnotation", "RequestForActionAnnotation",
+                           "ResourcePhysicalStatusAnnotation")
 #: The result states that are a derivation (a measured nothing included). A "not measured" result is not sent.
 REPORT_STATES = ("measured", "nothing_found")
 
@@ -202,6 +212,30 @@ def _as_count(value) -> int | None:
         return int(text) if text.lstrip("-").isdigit() else None
     except (TypeError, ValueError):
         return None
+
+
+def physical_status(values: dict, mapping: dict, envelope: dict, *, check_name: str, item_key: str, **common):
+    """A derived result as Egeria's ResourcePhysicalStatusAnnotation: a value the declared property map sends to a DATE
+    field (`resourceUpdateTime`, `resourceLastAccessedTime`) goes there as epoch milliseconds; every other whole number,
+    as a decimal string, in `resourceProperties`; the words (as-of, basis) in `additionalProperties` beside the envelope.
+    No `size`: the walk's bytes are a count in `resourceProperties`."""
+    from resource_explorer.surveyors.survey_report import (PHYSICAL_STATUS_DATES, ResourcePhysicalStatusAnnotation,
+                                                           epoch_ms)
+
+    dates: dict[str, int] = {}
+    counts: dict[str, str] = {}
+    words: dict[str, str] = {}
+    for key, value in values.items():
+        target = mapping.get(key) or key
+        if target in PHYSICAL_STATUS_DATES:
+            if (ms := epoch_ms(value)) is not None:
+                dates[PHYSICAL_STATUS_DATES[target]] = ms
+        elif (n := _as_count(value)) is not None:
+            counts[key] = str(n)
+        else:
+            words[key] = str(value)
+    return ResourcePhysicalStatusAnnotation(resource_properties=counts, additional_properties={**envelope, **words},
+                                            check_name=check_name, item_key=item_key, **dates, **common)
 
 
 def report_annotations(registry, slug: str, walk_run: str) -> dict:
@@ -217,7 +251,7 @@ def report_annotations(registry, slug: str, walk_run: str) -> dict:
                                                            ResourceProfileAnnotation)
 
     try:
-        entries = _catalogued_steps()
+        entries = _catalogued_steps(include_held=True)
     except Exception as exc:  # noqa: BLE001 -- unknown, never "none stored"
         log.warning("%s: the derived steps could not be listed", slug, exc_info=True)
         return {"state": "not_read", "reason": str(exc)[:300], "annotations": [], "sent": [], "not_sent": []}
@@ -242,7 +276,9 @@ def report_annotations(registry, slug: str, walk_run: str) -> dict:
                 row = {"analysis_id": entry.id, "step": step, "measure": m.name, "type": ann_type,
                        "scope": r.get("scope") or "", "as_of": str(props.get("asOf") or "")}
                 why = ""
-                if ann_type not in REPORT_ANNOTATION_TYPES:
+                if step in NEVER_PUBLISHED:
+                    why = NEVER_PUBLISHED[step]
+                elif ann_type not in REPORT_ANNOTATION_TYPES:
                     why = f"{ann_type} is not a type the file-system survey report carries"
                 elif state not in REPORT_STATES:
                     why = f"not measured ({state.replace('_', ' ') or 'no state recorded'}): nothing to publish"
@@ -267,6 +303,9 @@ def report_annotations(registry, slug: str, walk_run: str) -> dict:
                     annotations.append(ResourceProfileAnnotation(
                         value_count=counts, additional_properties={**envelope, **{k: str(v) for k, v in words.items()}},
                         check_name=check, item_key=row["scope"], **common))
+                elif ann_type == "ResourcePhysicalStatusAnnotation":
+                    annotations.append(physical_status(props, dict(m.annotation.properties or {}), envelope,
+                                                       check_name=check, item_key=row["scope"], **common))
                 elif ann_type == "RequestForActionAnnotation":
                     annotations.append(RequestForActionAnnotation(
                         action_requested=str(r.get("summary") or ""), json_properties=props,

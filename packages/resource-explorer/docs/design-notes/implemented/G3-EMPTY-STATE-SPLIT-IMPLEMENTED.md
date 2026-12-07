@@ -4,7 +4,7 @@
 session's dispatch plan, following `REPLY-DESIGNER-ROUND2-DATABASE-
 SCREENS.md` §3.3 (merged to `main` at `9bda025d`).
 **Branch:** `re/empty-state-split`, off `origin/main` `9bda025d`, built in a
-separate worktree (`/Users/dwolfson/localGit/egeria-v6/trellis-re-empty-
+separate worktree (`~/localGit/egeria-v6/trellis-re-empty-
 split`) per this repo's git-hygiene convention — the shared checkout at
 `~/localGit/egeria-v6/trellis` was never touched or switched off `main`.
 **Coordination:** confirmed with the "Resource Explorer expansion

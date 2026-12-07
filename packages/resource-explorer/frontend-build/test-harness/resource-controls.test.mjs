@@ -154,12 +154,16 @@ for (const kind of ['repo', 'db', 'filesystem']) {
       const m = await openMenu(d);
       stagesSeen.push(st);
       const items = [...m.querySelectorAll('[role="menuitem"]')].map((x) => x.dataset.act);
-      assert.deepEqual(items, ['menu-hide', 'menu-remove'], `${st}: hide first, remove last`);
+      // A file system or a database also offers "Edit details…" (BRIEF-RE-REACH-PROVENANCE (d), POINT 2), after Hide.
+      const editable = kind !== 'repo';
+      assert.deepEqual(items, editable ? ['menu-hide', 'menu-edit-details', 'menu-remove'] : ['menu-hide', 'menu-remove'],
+        `${st}: hide first, remove last`);
       assert.match(text(m.querySelector('[data-act="menu-hide"]')), /^Hide from my list\b.*view preference/);
       assert.match(text(m.querySelector('[data-act="menu-remove"]')), /^Remove from Resource Explorer…$/);
-      // A rule sits between them, and Remove is last, in ink (not accent).
+      if (editable) assert.match(text(m.querySelector('[data-act="menu-edit-details"]')), /^Edit details….*nothing is sent to Egeria/);
+      // A rule sits before Remove, and Remove is last, in ink (not accent).
       const kids = [...m.children];
-      assert.equal(kids[1].getAttribute('role'), 'separator');
+      assert.equal(kids[editable ? 2 : 1].getAttribute('role'), 'separator');
       assert.equal(kids[kids.length - 1].dataset.act, 'menu-remove');
       assert.equal(accents(m).length, 0, `${st}: the menu carries no accent`);
       d.dispatchEvent(new ctx.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -199,7 +203,7 @@ test('no resource selected: the name is a disabled button with no menu', async (
 /* ── 2. Remove: the panel under the bar ──────────────────────────────────── */
 
 const ROUTE = { repo: ['DELETE', '/api/projects/alpha'], db: ['DELETE', '/api/databases/alpha'], filesystem: ['DELETE', '/api/filesystems/alpha/'] };
-const NOUN = { repo: 'repo', db: 'database', filesystem: 'file system' };
+const NOUN = { repo: 'repository', db: 'database', filesystem: 'file system' };
 
 for (const kind of ['repo', 'db', 'filesystem']) {
   test(`Remove (${kind}): a panel directly under the top bar, the commit button names the object and is the only accent`, async () => {
@@ -461,7 +465,7 @@ test('the bar\'s remove button counts what is ticked: "Remove 1 database…" wit
   assert.equal(hasAccent($(d, '[data-act="sel-remove"]')), false, 'not primary');
 });
 
-for (const [kind, three, one] of [['db', 'Remove 3 databases', 'Remove 1 database'], ['repo', 'Remove 3 repos', 'Remove 1 repo'], ['filesystem', 'Remove 3 file systems', 'Remove 1 file system']]) {
+for (const [kind, three, one] of [['db', 'Remove 3 databases', 'Remove 1 database'], ['repo', 'Remove 3 repositories', 'Remove 1 repository'], ['filesystem', 'Remove 3 file systems', 'Remove 1 file system']]) {
   test(`the bulk confirmation (${kind}) uses the per-kind sentence and reads "${three}"; commit is the only accent`, async () => {
     const ctx = await setUp(kind);
     const d = ctx.document;

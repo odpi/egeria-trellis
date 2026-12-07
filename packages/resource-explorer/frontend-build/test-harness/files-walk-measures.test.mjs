@@ -195,7 +195,7 @@ test('Measure beside Egeria is offered only where Egeria leads, posts, and repai
   await tick(80);
   const post = calls.find((c) => c.method === 'POST' && /\/lake\/walk-extensions$/.test(c.url));
   assert.ok(post, 'POST /api/filesystems/lake/walk-extensions');
-  assert.deepEqual(post.body, { publish: false });
+  assert.deepEqual(post.body, { publish: false, queued: true });
   assert.match(text(host.querySelector('[data-fs-measures-by]')), /beside Egeria's Folder Survey/, 'repainted from the re-read view');
   assert.ok(host.querySelector('[data-fs-act="publish-measures"]'), 'kept, led beside Egeria, not yet published: Publish is offered');
   host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.re_only, null));

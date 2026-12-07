@@ -264,10 +264,11 @@ test('D13: "Measure beside" is priced on the card, only where it is offered', as
 
 test('TR-71: the collapsed loading_bay card is no longer than before (only D13\'s price line is added)', async () => {
   const { host, fs } = await setUp();
-  const COLLAPSED = { open: { files: false, measures: false, profiles: false, classes: false, derived: false } };
+  const COLLAPSED = { open: { files: false, measures: false, profiles: false, classes: false, layout: false, derived: false } };
   host.innerHTML = fs.folderSurveyCardHtml(LOADING_BAY({ measure_price: { priced: true, words: 'last walk: 151 files, 57.4 MB · about 1 s' } }), COLLAPSED);
   const lines = visibleLines(host);
-  const BEFORE = 15;                 // the same fixture, collapsed, drawn by the card at origin/main 7d3d1eba (measured 2026-11-19)
+  const BEFORE = 15 + 1;             // the same fixture, collapsed, drawn by the card at origin/main 7d3d1eba (measured 2026-11-19), plus
+                                     // F1 stage B's one new line: the collapsed "Layout profiles" heading
   const ALLOWED = BEFORE + 1;        // D13
   assert.ok(lines.length <= ALLOWED, `${lines.length} lines > ${ALLOWED}:\n${lines.join('\n')}`);
   host.innerHTML = fs.folderSurveyCardHtml(LOADING_BAY(), COLLAPSED);
@@ -276,7 +277,7 @@ test('TR-71: the collapsed loading_bay card is no longer than before (only D13\'
 
 test('TR-71 (C3): chosen measures not on the report yet add no line to the collapsed card (the published line carries them)', async () => {
   const { host, fs } = await setUp();
-  const COLLAPSED = { open: { files: false, measures: false, profiles: false, classes: false, derived: false } };
+  const COLLAPSED = { open: { files: false, measures: false, profiles: false, classes: false, layout: false, derived: false } };
   const plain = LOADING_BAY({ measure_price: { priced: true, words: 'last walk: 151 files, 57.4 MB · about 1 s' } });
   host.innerHTML = fs.folderSurveyCardHtml(plain, COLLAPSED);
   const before = visibleLines(host);
@@ -285,7 +286,7 @@ test('TR-71 (C3): chosen measures not on the report yet add no line to the colla
   host.innerHTML = fs.folderSurveyCardHtml(pending, COLLAPSED);
   const after = visibleLines(host);
   assert.equal(after.length, before.length, `${after.length} lines, was ${before.length}`);
-  assert.equal(before.length, 16, 'the C2 count stands');
+  assert.equal(before.length, 17, 'the C2 count stands (16) plus the one collapsed "Layout profiles" heading (F1 stage B)');
 });
 
 test('item 5: when a survey settles the stage header is redrawn from the list read again (today, published), no reload', async () => {

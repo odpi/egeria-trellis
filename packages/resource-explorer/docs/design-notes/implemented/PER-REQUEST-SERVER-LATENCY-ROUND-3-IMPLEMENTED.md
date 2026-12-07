@@ -374,7 +374,7 @@ best available approximation before this window was possible.
   56 idle. Quiet throughout.
 - **CPU load:** `uptime` showed load averages of 24-27 throughout the window — NOT fully idle.
   The owner's own `resource-explorer web` process (port 8810, a separate checkout at
-  `/Users/dwolfson/localGit/egeria-v6/trellis`, running its own embedded worker) was up and is
+  `~/localGit/egeria-v6/trellis`, running its own embedded worker) was up and is
   NOT something this measurement controlled or stopped — same caveat rounds 1 and 2 recorded, and
   it is worth restating here rather than assuming it stopped mattering: this scratch server (8815)
   is a completely separate process from 8810, but they share the same machine's CPU, so 8810's own

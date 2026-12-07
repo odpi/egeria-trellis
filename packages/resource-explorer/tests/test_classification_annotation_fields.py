@@ -57,7 +57,7 @@ FULL = {
         **_COMMON, action_requested="review", action_target_name="t"),
     AnnotationType.SCHEMA_ANALYSIS: SchemaAnalysisAnnotation(**_COMMON, schema_name="public", schema_type="rel"),
     AnnotationType.RELATIONSHIP: RelationshipAnnotation(
-        **_COMMON, related_entity_name="E", relationship_type_name="T"),
+        **_COMMON, related_entity_name="E", related_entity_guid="guid-E", relationship_type_name="T"),
     AnnotationType.RESOURCE_PHYSICAL_STATUS: ResourcePhysicalStatusAnnotation(
         **_COMMON, physical_properties={"size": 3}),
     AnnotationType.DATA_GRAIN: DataGrainAnnotation(
@@ -71,10 +71,9 @@ FULL = {
 }
 
 #: Types where RE today sends a field Egeria 6.2 drops. Each fails strictly; fixing one turns its xfail into a
-#: failure that says to remove it from here.
-KNOWN_DROPS = {
-    AnnotationType.RELATIONSHIP: ["relatedEntityName"],       # the bean has relatedEntityGUID
-}
+#: failure that says to remove it from here. Empty since the RELATIONSHIP entry was fixed (strict-mode S3: RE sends
+#: `relatedEntityGUID`, and carries the name in jsonProperties).
+KNOWN_DROPS: dict = {}
 
 
 class StrictEgeria:
@@ -128,10 +127,8 @@ def test_egeria_keeps_every_field_re_sends(atype):
     assert egeria.dropped == []
 
 
-@pytest.mark.parametrize("atype", list(KNOWN_DROPS), ids=lambda t: t.value)
-def test_the_known_drops_are_exactly_these(atype):
-    egeria = _publish([FULL[atype]])
-    assert [d["fields"] for d in egeria.dropped] == [KNOWN_DROPS[atype]]
+def test_there_are_no_known_drops_left():
+    assert KNOWN_DROPS == {}
 
 
 # ── ClassificationAnnotation in Egeria's fields ───────────────────────────────

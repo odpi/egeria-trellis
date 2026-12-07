@@ -236,7 +236,8 @@ def guid_by_exact_path_name(expert, path_name: str, *, type_name: str) -> str | 
     One hit = its GUID; None ONLY on Egeria's explicit "No elements found"; two or more = `PathNameAmbiguous`; an
     exception, no answer, an empty list, a full page or an answer of another shape RAISES (a failed read is never
     "absent": absent licenses a create). `expert` is a `MetadataExpert`."""
-    from resource_explorer.egeria_lookup import _GUID, _guid_of, _is_miss, _type_names
+    from resource_explorer.egeria_ids import is_guid_reference
+    from resource_explorer.egeria_lookup import _guid_of, _is_miss, _type_names
 
     page = 2
     body = {"class": "SearchStringRequestBody", "searchString": path_name, "startsWith": True, "endsWith": True,
@@ -255,7 +256,7 @@ def guid_by_exact_path_name(expert, path_name: str, *, type_name: str) -> str | 
         if not isinstance(element, dict):
             raise RuntimeError(f"an element in the pathName answer for {path_name!r} is not an element")
         guid = _guid_of(element)
-        if not _GUID.match(guid):
+        if not is_guid_reference(guid):
             raise RuntimeError(f"the pathName search for {path_name!r} answered an element with no GUID")
         if type_name not in _type_names(element):
             raise RuntimeError(f"element {guid} in the {type_name} answer for {path_name!r} is of another type")
@@ -548,7 +549,8 @@ PARQUET_MAGIC = b"PAR1"
 PARQUET_TAIL_BYTES = 64 * 1024
 NOT_PARQUET_WORDS = "not a Parquet file after all · its first or last four bytes are not PAR1"
 DELTA_LOG = "_delta_log"
-DELTA_NOTE = "parts profiled as found; the Delta log was not read, so retired parts may be included"
+DELTA_NOTE = ("parts profiled as found, so a part a later commit retired is profiled too; Layout Signals says which "
+              "parts the Delta log holds now")
 
 
 def parquet_note(groups_read: int, groups: int) -> str:
@@ -732,10 +734,10 @@ def pyegeria_port_class():
             Explorer holds for it (`fs_entity.egeria_asset_guid`, set when the root folder was attached), out of that
             element's qualifiedName (`file_system_name_from_root`). Raises `FileSystemNameUnknown` (with why) when there
             is no GUID, the read-back does not match a FileFolder, or the qualifiedName does not carry the name."""
-            from resource_explorer.egeria_absence import _is_guid
+            from resource_explorer.egeria_ids import is_guid_reference
 
             guid = (fs_entity.egeria_asset_guid or "").strip()
-            if not _is_guid(guid):
+            if not is_guid_reference(guid):
                 raise FileSystemNameUnknown("its root folder is not attached in Egeria")
             self._enter()
             read = self._surveyor_for(fs_entity)._read_back_by_guid(guid, expect_type=ROOT_FOLDER_TYPE)
@@ -755,7 +757,7 @@ def pyegeria_port_class():
             Data File template only when BOTH say Egeria's explicit "not found" (a read that could not be made, or an
             ambiguous one, raises: nothing is created). The create uses the same file system name and path, so a re-run
             finds what this one made."""
-            from resource_explorer.egeria_absence import _is_guid
+            from resource_explorer.egeria_ids import is_guid_reference
 
             if not str(file_system_name or "").strip():
                 raise FileSystemNameUnknown("no file system name was given")
@@ -771,7 +773,7 @@ def pyegeria_port_class():
             name = rel_path.rpartition("/")[2]
             made = s._create_data_file_asset({"file_path": rel_path, "file_name": name, "format": "CSV"},
                                              canonical_path, file_system_name, fallback=False)
-            if not _is_guid(made):
+            if not is_guid_reference(made):
                 raise RuntimeError(f"Egeria did not return an element GUID for {qn} (it answered {made!r:.60})")
             return made
 
@@ -1218,6 +1220,10 @@ def _run(fs_entity, registry, walk: dict, files: list[dict], run_id: str, *, por
          heartbeat: Callable[[], Any]) -> dict:
     slug = fs_entity.slug
     led_by = walk.get("led_by") or "re"
+    from resource_explorer.lab_mode import is_lab
+
+    if is_lab(fs_entity, registry):
+        led_by = "re"       # a lab file system (lab_mode): every file is profiled here, none is sent to Egeria
     root = Path(fs_entity.local_mount_point)
     from resource_explorer import reach_mechanisms
 
@@ -1324,9 +1330,52 @@ def _run(fs_entity, registry, walk: dict, files: list[dict], run_id: str, *, por
         **({"delta_tables": len(delta_tables), "delta_note": DELTA_NOTE} if delta_tables else {}),
         "rows": stored["rows"], "pruned_runs": stored["pruned_runs"],
     }
+    # The replayed Delta logs are kept with the run only: Layout Signals reads them (OdsReader.filesystem_delta_logs),
+    # and the summary this returns (the Run press's answer, the survey executor's result) does not carry them.
+    kept = {**metrics, **({"delta_logs": delta_logs(registry, slug, walk["run_id"], root, mechanism, reachable)}
+                          if delta_tables else {})}
     registry.record_step_run(slug, STEP_KEY, run_id, entity_type="filesystem", source="file-profiles",
-                             executor="local", metrics=metrics)
+                             executor="local", metrics=kept)
     return {"run_id": run_id, **metrics}
+
+
+#: Above this many Delta tables in one walk, the run keeps the totals and the reason counts only, not each table's.
+MAX_DELTA_TABLES_KEPT = 500
+
+
+def delta_logs(registry, slug: str, walk_run_id: str, root: Path, mechanism, reachable: bool) -> dict:
+    """Replay every Delta table's commit log in the walk (`delta_log.replay_all`) and return what the run keeps: totals,
+    reason counts and, up to MAX_DELTA_TABLES_KEPT tables, each table's counts keyed by its folder. Counts and reasons
+    only: no part path. Commits are read through the run's own reach (the mount, or the remote mechanism)."""
+    from resource_explorer.surveyors.filesystem import delta_log as dl
+    from resource_explorer.surveyors.filesystem import walk_extensions as we
+
+    paths = [r["file_path"] for r in registry.list_filesystem_walk_files(slug, walk_run_id)]
+
+    def read(rel: str) -> bytes | None:
+        if not reachable:
+            return None
+        try:
+            if mechanism is not None:
+                return mechanism.read(rel, dl.MAX_LOG_BYTES + 1)
+            return we.read_plain_file(root / rel, dl.MAX_LOG_BYTES + 1)
+        except Exception:  # noqa: BLE001 -- said as "unreadable" for this table, never a silent count
+            log.warning("%s: a Delta commit could not be read", slug, exc_info=True)
+            return None
+
+    tables = dl.replay_all(paths, read)
+    totals = {k: sum(r[k] for r in tables.values()) for k in ("live", "retired", "outside", "uncommitted", "as_found")}
+    reasons: dict[str, int] = {}
+    for r in tables.values():
+        if not r["read"]:
+            reasons[r["reason"]] = reasons.get(r["reason"], 0) + 1
+    out = {"walk_run_id": walk_run_id, "tables": len(tables), "tables_read": sum(r["read"] for r in tables.values()),
+           "totals": totals, "reasons": reasons}
+    if len(tables) <= MAX_DELTA_TABLES_KEPT:
+        out["per_table"] = tables
+    else:
+        out["per_table_kept"] = False
+    return out
 
 
 def _in_delta_log(rel: str) -> bool:
@@ -1374,6 +1423,9 @@ def price(registry, slug: str, *, limit: int = PROFILE_LIMIT_BYTES) -> dict:
     if walk is None:
         return {"walk": False, "words": NO_WALK_WORDS}
     led_by = walk.get("led_by") or "re"
+    fs = registry.get_filesystem(slug) if hasattr(registry, "get_filesystem") else None
+    if getattr(fs, "lab_no_egeria", False) is True:
+        led_by = "re"       # a lab file system: priced as profiled here (see `_run`)
     readable = readable_extensions()
     egeria = [f for f in files if source_for(f["file_path"], led_by) == SOURCE_EGERIA]
     re_side = [f for f in files if source_for(f["file_path"], led_by) == SOURCE_RE]

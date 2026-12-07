@@ -67,6 +67,14 @@ def folder_proposals(registry, slug: str) -> tuple[str, list[dict]]:
     return run, out
 
 
+def _sample_provenance(sample) -> dict:
+    """How a match sampled (strategy, rows read, total rows, when), without any value it read; {} when not recorded."""
+    if not isinstance(sample, dict):
+        return {}
+    keep = {"strategy": "strategy", "sample_rows": "sampleRows", "total_rows": "totalRows", "sampled_at": "sampledAt"}
+    return {out: sample[k] for k, out in keep.items() if sample.get(k) not in (None, "")}
+
+
 def class_proposals(registry, slug: str) -> tuple[str, list[dict], dict]:
     """(the match run's time, one proposal per data-class match, the run's counts), from the newest
     `file_data_class_match` run. `("", [], counts)` when it never ran.
@@ -95,7 +103,10 @@ def class_proposals(registry, slug: str) -> tuple[str, list[dict], dict]:
                     "data_class": str(d.get("matched_display_name") or cls), "data_class_guid": str(d.get("matched_guid") or ""),
                     "confidence": d.get("confidence"), "privacy_relevant": bool(d.get("privacy_relevant")),
                     # TR-126: where the values came from, when RE read them for matching only (an Egeria-profiled file)
-                    "read_note": str(d.get("read_note") or "")})
+                    "read_note": str(d.get("read_note") or ""),
+                    # What the match measured, as fractions, and how it sampled: never a value it read.
+                    "match_verdict": str(d.get("verdict") or ""), "conformance": d.get("sampled_conformance"),
+                    "coverage": d.get("value_coverage"), "sample": _sample_provenance(d.get("sample"))})
     return str(m.get("ran_at") or ""), out, counts
 
 

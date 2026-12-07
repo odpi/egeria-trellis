@@ -73,6 +73,7 @@ import os
 import re
 from typing import TYPE_CHECKING
 from resource_explorer.config import egeria_platform_url, egeria_view_server  # noqa: E402,F401
+from resource_explorer.egeria_ids import is_guid_reference
 
 if TYPE_CHECKING:
     from resource_explorer.registry import ProjectRegistry
@@ -84,15 +85,11 @@ log = logging.getLogger(__name__)
 # second one invented here.
 _DEFAULT_PLATFORM_URL = "https://localhost:9443"
 _DEFAULT_VIEW_SERVER = "qs-view-server"
-_DEFAULT_USER = "erinoverview"
 _DEFAULT_TIMEOUT = 30
 
 #: qualifiedName prefix of the SolutionComponents Egeria's content packs already define.
 CONTENT_PACK_QN_PREFIX = "Egeria:ValidMetadataValue:"
 
-_UUID_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
-)
 
 
 class BlueprintMaterializationError(RuntimeError):
@@ -149,7 +146,8 @@ class BlueprintMaterializer:
         self._identity = identity
         self.platform_url = platform_url or egeria_platform_url()
         self.view_server = view_server or egeria_view_server()
-        self.user_id = user_id or os.getenv("EGERIA_USER", _DEFAULT_USER)
+        # Not used to sign in: who acts is the signed-in person or a declared RE job.
+        self.user_id = user_id or ""
         self.user_password = user_password or ""   # not used to authenticate (Brief I)
         self.timeout = timeout or int(os.getenv("PYEGERIA_TIMEOUT_SECONDS", str(_DEFAULT_TIMEOUT)))
         self._registry = registry
@@ -762,7 +760,7 @@ class BlueprintMaterializer:
             raise BlueprintMaterializationError(
                 f"Egeria rejected the new SolutionBlueprint: {exc}"
             ) from exc
-        if not guid or not _UUID_RE.match(guid):
+        if not guid or not is_guid_reference(guid):
             raise BlueprintMaterializationError(
                 f"Egeria returned no usable GUID for the new SolutionBlueprint (got {guid!r})"
             )
@@ -914,7 +912,7 @@ class BlueprintMaterializer:
             name = props.get("displayName") or el.get("displayName") or ""
             guid = (el.get("elementHeader") or {}).get("guid") or el.get("guid") or ""
             if (qn.startswith(CONTENT_PACK_QN_PREFIX) and norm(name) == norm(display_name)
-                    and _UUID_RE.match(guid or "")):
+                    and is_guid_reference(guid)):
                 hits.append({"guid": guid, "qualified_name": qn, "name": name})
         if len(hits) > 1:
             return {"refused": f"{len(hits)} content-pack elements are named {display_name!r}: "

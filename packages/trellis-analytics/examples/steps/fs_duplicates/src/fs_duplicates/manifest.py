@@ -23,7 +23,7 @@ MANIFEST = StepManifest(
     credential_tier="none",
     inputs=["ods"],
     measures=["fs_duplicates", "fs_duplicates_elsewhere"],
-    stage="analysis",
+    stage="assessment",
     perspectives=["Steward", "Data Expert", "Financial"],
     # Q-0106: "Which files are duplicates of each other, or of files in another registered file system?" (F6)
     questions=["Q-0106"],

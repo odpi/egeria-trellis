@@ -5,7 +5,7 @@ Explorer, item found alongside two other repo-only-assumption bugs fixed the sam
 (`re/scouting-overview-repo-only-gate`'s `app.js` `loadPane` fix, and an earlier `'db'`/`'database'`
 tab mismatch).
 **Branch:** `re/notify-me-entity-type`, off `origin/main` `4cbf8d06`, built in a separate worktree
-(`/Users/dwolfson/localGit/egeria-v6/trellis-re-notify-fix`).
+(`~/localGit/egeria-v6/trellis-re-notify-fix`).
 **Coordination:** file list confirmed with the "Resource Explorer expansion architecture" session
 before writing (no overlap; that session flagged one live neighbor — `re/relationship-graph-rendering`
 was mid-edit on `app.js`'s rail Evidence panel / `promoteToPane` region, a different region of the

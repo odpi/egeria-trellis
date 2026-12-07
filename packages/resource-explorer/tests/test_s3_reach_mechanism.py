@@ -10,7 +10,9 @@ boto3 = pytest.importorskip("boto3")
 moto = pytest.importorskip("moto")
 
 from resource_explorer import reach_mechanisms as rm  # noqa: E402
+from resource_explorer.surveyors.filesystem import walk_extensions as we
 from resource_explorer.reach_mechanisms import s3 as s3m  # noqa: E402
+from tests.library_step_install import install_steps  # noqa: E402,F401 - the fixture: the step is put on sys.path for this test, not left to whichever test imported it first
 
 BUCKET = "datalake"
 KEY_ID = "AKIATESTKEY0000W7QX"
@@ -219,7 +221,7 @@ def test_no_write_operation_is_ever_sent(aws):
     ops = _operations(mech)
     from resource_explorer.surveyors.filesystem.remote_filesystem_surveyor import RemoteFileSystemSurveyor
 
-    sd = RemoteFileSystemSurveyor(_fs(), None, mech).run(walk_extensions=True)
+    sd = RemoteFileSystemSurveyor(_fs(), None, mech).run(walk_extensions=True, content_work=we.ContentWork(hash=True, heads=True))
     mech.stat("c.txt")
     mech.read("c.txt", 4)
     mech.check_reach()
@@ -251,7 +253,7 @@ def test_the_walk_keeps_rows_with_absence_words_and_etag_hashes(aws):
     _put("t/_delta_log/00000000000000000000.json", b"{}")
     _put("t/part-0.parquet", b"PAR1....PAR1")
     _put("t/.env", b"SECRET=1")
-    sd = RemoteFileSystemSurveyor(_fs(), None, s3m.S3Mechanism(_settings())).run(walk_extensions=True)
+    sd = RemoteFileSystemSurveyor(_fs(), None, s3m.S3Mechanism(_settings())).run(walk_extensions=True, content_work=we.ContentWork(hash=True, heads=True))
     rows = {r["file_path"]: r for r in sd["walk_files"]}
     assert set(rows) == {"t/_delta_log/00000000000000000000.json", "t/part-0.parquet", "t/.env"}
     part = rows["t/part-0.parquet"]
@@ -261,7 +263,6 @@ def test_the_walk_keeps_rows_with_absence_words_and_etag_hashes(aws):
     # what an object store does not report is left out, never zero
     assert sd["symlink_count"] is None and sd["writable_count"] is None and sd["last_access_time"] == ""
     assert sd["total_directories"] == 2 and sd["walk_limits"]["list_calls"] == 3
-    from resource_explorer.surveyors.filesystem import walk_extensions as we
 
     summary = we.summaries(sd["walk_files"], hash_limit=we.hash_limit_bytes(), algorithm=we.ETAG_ALGORITHM)
     assert summary["owners"] is None and summary["modes"] is None
@@ -291,7 +292,8 @@ def test_the_walk_obeys_the_depth_and_entry_caps(aws):
     assert few["total_files"] <= 2
 
 
-def test_fs_permissions_says_objects_carry_no_posix_permissions():
+def test_fs_permissions_says_objects_carry_no_posix_permissions(install_steps):
+    install_steps("fs_permissions")
     from fs_permissions import step
 
     class _Ods:

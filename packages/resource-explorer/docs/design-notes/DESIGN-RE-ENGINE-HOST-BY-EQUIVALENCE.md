@@ -31,7 +31,7 @@ governance-action family, and steps run only through RE's queue.
 
 **Source pins.**
 
-- Egeria Java: `/Users/dwolfson/localGit/egeria-v6/egeria` at `af400039c2`
+- Egeria Java: `~/localGit/egeria-v6/egeria` at `af400039c2`
   (2026-10-06). Paths below are relative to `open-metadata-implementation/`.
 - pyegeria: 6.2.2, the version both the gate venv and the egeria-python
   checkout `adea1454` carry.

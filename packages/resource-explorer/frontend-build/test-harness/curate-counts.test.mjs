@@ -86,3 +86,30 @@ test('tabCountsText: Contents carries chosen and undecided, Structure awaiting, 
   assert.equal(counts.tabCountsText('curate_describe', ctx), '');
   assert.equal(counts.tabCountsText('curate_contents', { kind: 'repo' }), 'reading · reading');
 });
+
+test('a file system\'s Structure count is its proposals to review: reading, N, none, not read (never none for a failed read)', async () => {
+  const { counts } = await load();
+  const ctx = (extra) => ({ kind: 'filesystem', ...extra });
+  assert.equal(counts.structureAwaiting('filesystem', null, false, null, false).state, 'reading');
+  assert.deepEqual(counts.structureAwaiting('filesystem', null, false, { to_review: 4 }, false), { state: 'count', n: 4 });
+  assert.deepEqual(counts.structureAwaiting('filesystem', null, false, { to_review: 0 }, false), { state: 'count', n: 0 });
+  assert.equal(counts.structureAwaiting('filesystem', null, false, null, true).state, 'failed');
+  assert.equal(counts.structureAwaiting('filesystem', null, false, { proposals: [] }, false).state, 'unknown', 'a review that cannot say is not 0');
+  assert.equal(counts.tabCountsText('curate_structure', ctx({})), 'reading');
+  assert.equal(counts.tabCountsText('curate_structure', ctx({ review: { to_review: 4 } })), '4 to review');
+  assert.equal(counts.tabCountsText('curate_structure', ctx({ review: { to_review: 0 } })), 'none to review');
+  assert.equal(counts.tabCountsText('curate_structure', ctx({ reviewFailed: true })), 'not read');
+  // the repo's and the database's words are untouched
+  assert.equal(counts.tabCountsText('curate_structure', { kind: 'repo', plan: { awaiting: 0 } }), '0 awaiting you');
+  assert.equal(counts.tabCountsText('curate_structure', { kind: 'db' }), 'none yet');
+});
+
+test('a file system\'s "N to review" carries no tick (the measured cue); "none to review" may', async () => {
+  const { counts } = await load();
+  const cue = (ctx) => counts.tabCounts('curate_structure', { kind: 'filesystem', ...ctx })[0].cue;
+  assert.equal(cue({ review: { to_review: 4 } }), 'undecided_count');
+  assert.notEqual(cue({ review: { to_review: 4 } }), 'measured');
+  assert.equal(cue({ review: { to_review: 0 } }), 'measured_zero');
+  // a repository's "awaiting you" keeps its cue
+  assert.equal(counts.tabCounts('curate_structure', { kind: 'repo', plan: { awaiting: 4 } })[0].cue, 'measured');
+});

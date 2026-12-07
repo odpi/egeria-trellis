@@ -99,7 +99,7 @@ def _walk(registry, root, *, slug="lake", led_by="re"):
         registry.register_filesystem(FileSystemEntity(slug=slug, display_name="Lake", local_mount_point=str(root),
                                                       canonical_mount_point="/deployments/lake", egeria_asset_guid=ASSET))
         fs = registry.get_filesystem(slug)
-    sd = LocalFileSystemSurveyor(fs, registry).run(profile_contents=False, walk_extensions=True)
+    sd = LocalFileSystemSurveyor(fs, registry).run(profile_contents=False, walk_extensions=True, content_work=we.ContentWork(hash=True, heads=True))
     we.attach_extensions(fs, registry, sd, led_by=led_by)
     return fs
 

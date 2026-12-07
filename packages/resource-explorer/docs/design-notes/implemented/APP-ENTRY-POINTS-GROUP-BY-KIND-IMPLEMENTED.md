@@ -4,7 +4,7 @@
 
 - `uv sync --all-packages --extra dev` run in this worktree.
 - `resource_explorer.__file__` =
-  `/Users/dwolfson/localGit/egeria-v6/trellis-re-app-entry-points/packages/resource-explorer/resource_explorer/__init__.py`
+  `~/localGit/egeria-v6/trellis-re-app-entry-points/packages/resource-explorer/resource_explorer/__init__.py`
 - Signed test commit verified `%G? = G`, then dropped.
 
 ## Root cause

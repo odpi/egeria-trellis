@@ -15,6 +15,7 @@ import pytest
 from typer.testing import CliRunner
 
 from resource_explorer import catalogue_commit as cc
+from resource_explorer.surveyors.filesystem import walk_extensions as we
 from resource_explorer import repo_publish
 from resource_explorer.registry import EGERIA_RESETS_DDL, DatabaseEntity, PostgresCursorWrapper, ProjectRegistry
 from resource_explorer.surveyors.database.quality.profile_publish import profile_publish_words
@@ -479,7 +480,7 @@ def test_item2_the_folder_survey_and_walk_measures_published_before_the_reset_ar
 
     _fs(reg, tmp_path)
     fs = reg.get_filesystem("lake")
-    sd = LocalFileSystemSurveyor(fs, reg).run(profile_contents=False, walk_extensions=True)
+    sd = LocalFileSystemSurveyor(fs, reg).run(profile_contents=False, walk_extensions=True, content_work=we.ContentWork(hash=True, heads=True))
     sd["surveyed_at"] = BEFORE
     we.attach_extensions(fs, reg, sd, led_by="re")
     sd = {**sd, "surveyed_by": {"surveyor": "Resource Explorer", "reach": {}}}
@@ -501,7 +502,7 @@ def test_item2_the_file_profiles_publish_before_the_reset_is_pre_reset(reg, tmp_
 
     _fs(reg, tmp_path)
     fs = reg.get_filesystem("lake")
-    sd = LocalFileSystemSurveyor(fs, reg).run(profile_contents=False, walk_extensions=True)
+    sd = LocalFileSystemSurveyor(fs, reg).run(profile_contents=False, walk_extensions=True, content_work=we.ContentWork(hash=True, heads=True))
     we.attach_extensions(fs, reg, sd, led_by="re")
     run = fp.run_file_profiles(fs, reg, limit=40_000)["run_id"]
     reg.record_step_run("lake", fp.PUBLISH_STEP_KEY, run, entity_type="filesystem", source="egeria-published",
@@ -568,7 +569,7 @@ def test_round2_the_publish_route_says_could_not_check_when_the_reset_read_fails
 
     _fs(reg, tmp_path)
     fs = reg.get_filesystem("lake")
-    sd = LocalFileSystemSurveyor(fs, reg).run(profile_contents=False, walk_extensions=True)
+    sd = LocalFileSystemSurveyor(fs, reg).run(profile_contents=False, walk_extensions=True, content_work=we.ContentWork(hash=True, heads=True))
     we.attach_extensions(fs, reg, sd, led_by="re")
     fp.run_file_profiles(fs, reg, limit=40_000)
     _break_reset_reads(reg, monkeypatch)
@@ -584,7 +585,7 @@ def test_round2_file_profiles_after_a_reset_publish_everything_again(reg, tmp_pa
 
     _fs(reg, tmp_path)
     fs = reg.get_filesystem("lake")
-    sd = LocalFileSystemSurveyor(fs, reg).run(profile_contents=False, walk_extensions=True)
+    sd = LocalFileSystemSurveyor(fs, reg).run(profile_contents=False, walk_extensions=True, content_work=we.ContentWork(hash=True, heads=True))
     we.attach_extensions(fs, reg, sd, led_by="re")
     monkeypatch.setattr(fp, "_now", lambda: "2026-10-20T10:00:00+00:00")
     first = fp.run_file_profiles(fs, reg, limit=40_000)["run_id"]

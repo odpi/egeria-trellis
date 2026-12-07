@@ -1,0 +1,75 @@
+# trellis-artifact-tree's and trellis-context's tests: no network, no Egeria, no database. They install only their own
+# closures from the workspace lock (the code extra brings the tree-sitter grammars, Go included), not every member.
+# A plain install with no extras is also imported, so a module-level import that is not a base dependency fails here
+# rather than for a user. Modelled on trellis-layout.yml.
+name: trellis-artifact-tree
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - "packages/trellis-artifact-tree/**"
+      - "packages/trellis-context/**"
+      - "packages/trellis-accel/**"
+      - ".github/workflows/trellis-artifact-tree.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  trellis-artifact-tree-tests:
+    name: trellis-artifact-tree-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Decide whether this change needs these suites
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "$EVENT: the suites always run"; exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "$BASE"
+          python3 .github/scripts/changed_paths.py --base "$BASE" --head HEAD --include \
+              "packages/trellis-artifact-tree/**" \
+              "packages/trellis-context/**" \
+              "packages/trellis-accel/**" \
+              "pyproject.toml" \
+              "uv.lock" \
+              ".github/workflows/trellis-artifact-tree.yml" \
+              ".github/scripts/changed_paths.py"
+
+      - name: Install uv
+        if: steps.scope.outputs.run == 'true'
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        if: steps.scope.outputs.run == 'true'
+        run: uv python install 3.13
+
+      - name: A plain install (no extras) imports
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          uv sync --package trellis-artifact-tree
+          uv run --no-sync python -c "import trellis_artifact_tree"
+
+      - name: Install trellis-artifact-tree (code extra) and trellis-context from the lock
+        if: steps.scope.outputs.run == 'true'
+        run: uv sync --package trellis-artifact-tree --extra code --extra dev && uv pip install --no-deps -e packages/trellis-context
+
+      - name: trellis-artifact-tree's tests
+        if: steps.scope.outputs.run == 'true'
+        run: uv run --no-sync pytest packages/trellis-artifact-tree/tests -q --no-header -rs -p no:cacheprovider
+
+      - name: trellis-context's tests
+        if: steps.scope.outputs.run == 'true'
+        run: uv run --no-sync pytest packages/trellis-context/tests -q --no-header -rs -p no:cacheprovider

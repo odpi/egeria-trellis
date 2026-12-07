@@ -201,6 +201,14 @@ class FileSystemEntity:
     credential_kind: str = ""       # none | secret_ref | profile (blank for a local mount)
     credential_ref: str = ""        # the secrets-store reference, or the host profile's name
     access_key_id: str = ""         # W42: the key id's TAIL only ("…XXXX", s3.key_tail), never the whole id
+    # Reach provenance and the lab flag (BRIEF-RE-REACH-PROVENANCE-2026-11-30; FILE_SYSTEMS_REACH_PROVENANCE_COLUMNS).
+    # All optional and never guessed: '' is "not recorded" (reach_provenance). Host names only, never an address.
+    reach_mode: str = ""            # local | copy | mount | object | remote_worker
+    reach_host: str = ""
+    mount_kind: str = ""            # local | nfs4 | smb | sshfs | other (with mount)
+    copied_at: str = ""             # UTC ISO (with copy)
+    copy_source: str = ""           # host:path (with copy)
+    lab_no_egeria: bool = False     # RE-led only; nothing is sent to Egeria (lab_mode)
 
 
 @dataclass
@@ -218,6 +226,34 @@ class ActivityEntry:
     detail: str = ""
     items: list[dict] = field(default_factory=list)
     annotations: list[dict] = field(default_factory=list)
+
+
+def _edit_value(key: str, value) -> str:
+    if key == "lab_no_egeria":
+        return "on" if value else "off"
+    return repr(value) if value != "" else "''"
+
+
+def _edit_detail(changed: dict, by: str = "") -> str:
+    """"field old → new" per change, one per line; a description is named without its text."""
+    lines = []
+    for key, (old, new) in changed.items():
+        if key == "description":
+            lines.append("description " + ("cleared" if not new else ("set" if not old else "changed")))
+        else:
+            lines.append(f"{key} {_edit_value(key, old)} → {_edit_value(key, new)}")
+    if by:
+        lines.append(f"by {by}")
+    return "\n".join(lines)
+
+
+def _edit_summary(changed: dict) -> str:
+    if "lab_no_egeria" in changed:
+        lab = ("lab mode set (RE-led only; nothing is sent to Egeria)" if changed["lab_no_egeria"][1]
+               else "lab mode cleared (Egeria may lead again)")
+        rest = [k for k in changed if k != "lab_no_egeria"]
+        return lab + (f"; edited {', '.join(rest)}" if rest else "")
+    return "edited " + ", ".join(changed)
 
 
 def _json_sanitize(obj):
@@ -1729,6 +1765,18 @@ FILE_SYSTEMS_REMOTE_REACH_COLUMNS: tuple[tuple[str, str], ...] = (
     ("access_key_id", "TEXT DEFAULT ''"),
 )
 
+#: Reach provenance and the lab flag on `file_systems` (BRIEF-RE-REACH-PROVENANCE-2026-11-30 (a), (b)). Additive ADD COLUMNs
+#: only, each with a default and no backfill, so an existing row reads "not recorded" and lab off. Applied by
+#: `_apply_filesystem_reach_provenance_columns` at startup. DDL: each host's deploy is the project owner's word.
+FILE_SYSTEMS_REACH_PROVENANCE_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("reach_mode", "TEXT DEFAULT ''"),
+    ("reach_host", "TEXT DEFAULT ''"),
+    ("mount_kind", "TEXT DEFAULT ''"),
+    ("copied_at", "TEXT DEFAULT ''"),
+    ("copy_source", "TEXT DEFAULT ''"),
+    ("lab_no_egeria", "INTEGER DEFAULT 0"),
+)
+
 #: Columns added after the tables above first shipped. Empty at introduction;
 #: this is the seam so a later column lands on existing checkouts the same way
 #: `database_surveys.source` and the `file_systems` columns did, rather than
@@ -1914,10 +1962,19 @@ def _decode_detail_row(row: dict) -> dict:
 #: Change Rates compares them, and `never -> timestamp` IS a reset.
 STATS_NEVER_RESET = "never"
 
-#: A `database_surveys.source` that records a publish, never a measurement.
+#: A `database_surveys.source` or `filesystem_surveys.source` that records a publish, never a measurement.
 #: Rows carrying it were written by publish steps that copied (or, in the
 #: false-zero bug, invented) numbers; the string is never evidence.
 NOT_A_MEASUREMENT_SOURCES = frozenset({"egeria-published"})
+
+#: The order of a file system's survey rows, newest first (D-107-11/12/13): by surveyed_at; on a tie a measurement row
+#: before a publish-proof row (NOT_A_MEASUREMENT_SOURCES); then the later-written row (the larger id). The CASE gives 0
+#: for a NULL source on SQLite and Postgres alike (a bare `source = '...'` would be NULL, sorted first on one and last
+#: on the other). Built from the set, sorted, so the SQL text is the same whatever order the set iterates in.
+_PROOF_ROWS_LAST = ("CASE WHEN source IN ("
+                    + ", ".join("'" + s.replace("'", "''") + "'" for s in sorted(NOT_A_MEASUREMENT_SOURCES))
+                    + ") THEN 1 ELSE 0 END")
+FILESYSTEM_SURVEYS_NEWEST_FIRST = f"surveyed_at DESC, {_PROOF_ROWS_LAST} ASC, id DESC"
 
 #: Reason stamped on rows the false-zero repair marks.
 FALSE_ZERO_REASON = "no measurement: publish step ran without a schema step"
@@ -3845,6 +3902,8 @@ class ProjectRegistry:
 
             # Remote reach columns (S3 slice): their own block, additive and idempotent.
             self._apply_filesystem_remote_reach_columns(conn)
+            # Reach provenance and the lab flag: the same additive, idempotent shape.
+            self._apply_filesystem_reach_provenance_columns(conn)
 
             # File system survey results table
             conn.execute("""
@@ -5901,6 +5960,9 @@ class ProjectRegistry:
         "database_analysis_run",
         # One file system Analytic Library step (Files build step 6), run by run_queue._handle_filesystem_analysis_run.
         "filesystem_analysis_run",
+        # One slow file system press (Survey, Measure beside, Read narrative files, Profile data files, Match data classes), TR-71 T71-1: run
+        # by run_queue._handle_filesystem_press_run (filesystem_press.py). Only when the press body says `queued`.
+        "filesystem_press_run",
         # One analysis of one open data dataset (TR-54 B1), run by run_queue._handle_open_data_analysis_run. Stored, never published.
         "open_data_analysis_run",
         "survey_definition_run",
@@ -14034,6 +14096,25 @@ class ProjectRegistry:
             rows = conn.execute(query, tuple(params)).fetchall()
         return [self._row_to_database(r) for r in rows]
 
+    def update_database_description(self, slug: str, text: str, *, by: str = "") -> bool:
+        """Set a database's description (registry only; nothing is sent to Egeria). One activity row when it changed,
+        without the text. Returns whether it changed."""
+        slug = self._normalize_slug(slug)
+        with self._conn() as conn:
+            row = conn.execute("SELECT description, display_name FROM databases WHERE slug = ?", (slug,)).fetchone()
+            if row is None:
+                raise KeyError(slug)
+            old = row["description"] or ""
+            if old == text:
+                return False
+            conn.execute("UPDATE databases SET description = ? WHERE slug = ?", (text, slug))
+            changed = {"description": (old, text)}
+            self._insert_activity(conn, ActivityEntry(
+                id=str(uuid.uuid4()), ts=datetime.now(timezone.utc).isoformat(), operation="edit",
+                intent="enrichment", entity_type="database", entity_slug=slug, entity_name=row["display_name"] or slug,
+                status="ok", summary=_edit_summary(changed), detail=_edit_detail(changed, by)))
+        return True
+
     def update_database_status(self, slug: str, status: ProjectStatus, error: str = "") -> None:
         """Update the status of a database entity."""
         slug = self._normalize_slug(slug)
@@ -15501,6 +15582,14 @@ class ProjectRegistry:
             if col not in existing:
                 conn.execute(f"ALTER TABLE file_systems ADD COLUMN {col} {ddl}")
 
+    def _apply_filesystem_reach_provenance_columns(self, conn) -> None:
+        """ALTER TABLE ... ADD COLUMN for each of FILE_SYSTEMS_REACH_PROVENANCE_COLUMNS not yet present (a no-op once
+        applied)."""
+        existing = self._get_table_columns(conn, "file_systems")
+        for col, ddl in FILE_SYSTEMS_REACH_PROVENANCE_COLUMNS:
+            if col not in existing:
+                conn.execute(f"ALTER TABLE file_systems ADD COLUMN {col} {ddl}")
+
     def register_filesystem(self, fs: FileSystemEntity) -> None:
         """Register a filesystem entity in the registry."""
         data = asdict(fs)
@@ -15509,6 +15598,7 @@ class ProjectRegistry:
         data["path_style"] = 1 if data.get("path_style") else 0
         data["tls_verify"] = 1 if data.get("tls_verify", True) else 0
         data["protocol"] = (data.get("protocol") or "local").strip().lower()
+        data["lab_no_egeria"] = 1 if data.get("lab_no_egeria") else 0
         with self._conn() as conn:
             conn.execute(
                 """INSERT INTO file_systems (
@@ -15517,14 +15607,16 @@ class ProjectRegistry:
                     egeria_asset_guid, error_message, egeria_url, egeria_server,
                     egeria_user, egeria_password, governance_state, group_slug,
                     protocol, endpoint_url, region, bucket, root_prefix, path_style, tls_verify,
-                    credential_kind, credential_ref, access_key_id
+                    credential_kind, credential_ref, access_key_id,
+                    reach_mode, reach_host, mount_kind, copied_at, copy_source, lab_no_egeria
                 ) VALUES (
                     :slug, :display_name, :local_mount_point, :canonical_mount_point,
                     :description, :status, :registered_at, :last_surveyed_at,
                     :egeria_asset_guid, :error_message, :egeria_url, :egeria_server,
                     :egeria_user, :egeria_password, :governance_state, :group_slug,
                     :protocol, :endpoint_url, :region, :bucket, :root_prefix, :path_style, :tls_verify,
-                    :credential_kind, :credential_ref, :access_key_id
+                    :credential_kind, :credential_ref, :access_key_id,
+                    :reach_mode, :reach_host, :mount_kind, :copied_at, :copy_source, :lab_no_egeria
                 )""",
                 data,
             )
@@ -15652,6 +15744,43 @@ class ProjectRegistry:
                 "UPDATE file_systems SET last_surveyed_at = ? WHERE slug = ?",
                 (surveyed_at, self._normalize_slug(slug)),
             )
+
+    #: The file-system fields an edit may change (PATCH /api/filesystems/{slug}); nothing else is writable that way.
+    FILESYSTEM_EDITABLE = ("description", "reach_mode", "reach_host", "mount_kind", "copied_at", "copy_source",
+                           "lab_no_egeria")
+
+    def update_filesystem_details(self, slug: str, *, by: str = "", **fields) -> dict:
+        """One UPDATE of the named editable columns (only the keys given), and one activity row naming each change as
+        "field old → new" (a description change is recorded without its text). Registry only: nothing is sent to Egeria.
+        Returns {field: (old, new)} for the fields that changed ({} when nothing did)."""
+        bad = sorted(set(fields) - set(self.FILESYSTEM_EDITABLE))
+        if bad:
+            raise ValueError(f"not editable: {', '.join(bad)}")
+        normalized = self._normalize_slug(slug)
+        fs = self.get_filesystem(normalized)
+        if fs is None:
+            raise KeyError(slug)
+        changed: dict = {}
+        for key, new in fields.items():
+            old = getattr(fs, key)
+            if key == "lab_no_egeria":
+                new = bool(new)
+            elif new is None:
+                continue
+            if new != old:
+                changed[key] = (old, new)
+        if not changed:
+            return {}
+        cols = ", ".join(f"{k} = ?" for k in changed)
+        values = [(1 if v[1] else 0) if k == "lab_no_egeria" else v[1] for k, v in changed.items()]
+        now = datetime.now(timezone.utc).isoformat()
+        with self._conn() as conn:
+            conn.execute(f"UPDATE file_systems SET {cols} WHERE slug = ?", (*values, normalized))
+            self._insert_activity(conn, ActivityEntry(
+                id=str(uuid.uuid4()), ts=now, operation="edit", intent="enrichment", entity_type="filesystem",
+                entity_slug=normalized, entity_name=fs.display_name, entity_location=fs.local_mount_point,
+                status="ok", summary=_edit_summary(changed), detail=_edit_detail(changed, by)))
+        return changed
 
     def set_filesystem_egeria_guid(self, slug: str, guid: str) -> None:
         """Set Egeria asset GUID for a filesystem."""
@@ -16047,14 +16176,14 @@ class ProjectRegistry:
             return cur.rowcount
 
     def get_latest_filesystem_survey(self, fs_slug: str) -> dict | None:
-        """Retrieve the latest filesystem survey run. Ties on surveyed_at go to the later-written row (the larger id),
-        as in every reader of these rows (D-107-11/D-107-12)."""
+        """Retrieve the latest filesystem survey run. Ties on surveyed_at: measurement rows first, then the later-written
+        row (the larger id), as in every reader of these rows (FILESYSTEM_SURVEYS_NEWEST_FIRST; D-107-12/13)."""
         normalized = self._normalize_slug(fs_slug)
         with self._conn() as conn:
             row = conn.execute(
-                """SELECT * FROM filesystem_surveys
+                f"""SELECT * FROM filesystem_surveys
                    WHERE filesystem_slug = ?
-                   ORDER BY surveyed_at DESC, id DESC LIMIT 1""",
+                   ORDER BY {FILESYSTEM_SURVEYS_NEWEST_FIRST} LIMIT 1""",
                 (normalized,),
             ).fetchone()
         if not row:
@@ -16065,30 +16194,31 @@ class ProjectRegistry:
 
     def latest_filesystem_survey_id(self, fs_slug: str) -> int | None:
         """TR-107 P1b: the id of the row `get_latest_filesystem_survey` would return, without reading or decoding its
-        survey_data. The WHERE and ORDER BY are exactly that method's (ties: the larger id, D-107-11), so
+        survey_data. The WHERE and ORDER BY are exactly that method's (ties: measurement rows first, then the later-written
+        row; D-107-12/13), so
         `survey_memo.SurveyMemo` can hand back the same row from its one list read."""
         normalized = self._normalize_slug(fs_slug)
         with self._conn() as conn:
             row = conn.execute(
-                """SELECT id FROM filesystem_surveys
+                f"""SELECT id FROM filesystem_surveys
                    WHERE filesystem_slug = ?
-                   ORDER BY surveyed_at DESC, id DESC LIMIT 1""",
+                   ORDER BY {FILESYSTEM_SURVEYS_NEWEST_FIRST} LIMIT 1""",
                 (normalized,),
             ).fetchone()
         return int(row["id"]) if row else None
 
     def list_filesystem_surveys(self, fs_slug: str) -> list[dict]:
-        """List all survey runs for a filesystem, newest first; rows with the same surveyed_at come later-written
-        (larger id) first, so a reader taking the first or the max of the newest agrees with get_latest_filesystem_survey
-        (D-107-12)."""
+        """List all survey runs for a filesystem, newest first; rows with the same surveyed_at come measurement rows first
+        (a publish proof after them; nothing is left out), then later-written (larger id) first, so a reader taking the
+        first or the max of the newest agrees with get_latest_filesystem_survey (D-107-12/13)."""
         normalized = self._normalize_slug(fs_slug)
         with self._conn() as conn:
             rows = conn.execute(
-                """SELECT id, filesystem_slug, surveyed_at, egeria_report_guid,
+                f"""SELECT id, filesystem_slug, surveyed_at, egeria_report_guid,
                           file_count, data_file_count, total_size_bytes, source, survey_data
                    FROM filesystem_surveys
                    WHERE filesystem_slug = ?
-                   ORDER BY surveyed_at DESC, id DESC""",
+                   ORDER BY {FILESYSTEM_SURVEYS_NEWEST_FIRST}""",
                 (normalized,),
             ).fetchall()
         result = []
@@ -16104,7 +16234,8 @@ class ProjectRegistry:
 
         The row ids and surveyed_at are read with `list_filesystem_surveys`' own WHERE and ORDER BY (no blob), then put in
         a stable Python sort on surveyed_at, descending: a Python string comparison like `max`'s, whatever the
-        backend's collation, with equal values left in the SQL order (the larger id first, D-107-12). Rows are decoded in that order, each exactly as
+        backend's collation, with equal values left in the SQL order (ties: measurement rows first, then the later-written
+        row; D-107-12/13). Rows are decoded in that order, each exactly as
         `list_filesystem_surveys` decodes it, and the first whose `folder_narratives` is a list is returned (None when
         none is).
 
@@ -16117,10 +16248,10 @@ class ProjectRegistry:
         normalized = self._normalize_slug(fs_slug)
         with self._conn() as conn:
             heads = [dict(h) for h in conn.execute(
-                """SELECT id, surveyed_at
+                f"""SELECT id, surveyed_at
                    FROM filesystem_surveys
                    WHERE filesystem_slug = ?
-                   ORDER BY surveyed_at DESC, id DESC""",
+                   ORDER BY {FILESYSTEM_SURVEYS_NEWEST_FIRST}""",
                 (normalized,),
             ).fetchall()]
             for head in sorted(heads, key=lambda h: h.get("surveyed_at") or "", reverse=True):
@@ -16145,7 +16276,7 @@ class ProjectRegistry:
         d = dict(row)
         d["status"] = ProjectStatus(d["status"])
         d["protocol"] = d.get("protocol") or "local"
-        for flag, default in (("path_style", False), ("tls_verify", True)):
+        for flag, default in (("path_style", False), ("tls_verify", True), ("lab_no_egeria", False)):
             d[flag] = default if d.get(flag) is None else bool(d[flag])
         known = {f.name for f in dataclasses.fields(FileSystemEntity)}
         return FileSystemEntity(**{k: v for k, v in d.items() if k in known})
@@ -17510,7 +17641,11 @@ class ProjectRegistry:
     OTHER_CHOICE_KINDS: ClassVar[dict[str, tuple[str, ...]]] = {
         "measure": ("publish", "keep"),
         "fs_folder_description": ("confirm", "reject"),
-        "fs_data_class": ("confirm", "reject")}
+        "fs_data_class": ("confirm", "reject"),
+        # DVA: a person's verdict on a database column's data-class match (db_review.py). Sent to Egeria only on Send.
+        "db_data_class": ("confirm", "reject"),
+        # F1 step 2: the layout profiles a file system's owner chose (layout_profile_choice.py); one row per profile.
+        "fs_layout_profile": ("chosen",)}
 
     def append_resource_scope_event(self, resource_type: str, slug: str, *, locator: str, kind: str,
                                     choice: str = "", action: str = "set", source: str = "person",

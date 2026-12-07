@@ -73,6 +73,37 @@ def test_local_filesystem_surveyor_walk():
         assert pq_info["row_count"] == 2
 
 
+def test_log_line_data_file_count_matches_the_profiling_panels_count(tmp_path, caplog):
+    """The walk's log line counts the same files the profiling panel is about to profile (file_profiles.data_extensions(),
+    which adds .json to the walk's own narrower is_data_file set) — not the stored total_data_files field, which keeps
+    its JSON-excluded value and meaning unchanged."""
+    import logging
+
+    from resource_explorer.surveyors.filesystem.file_profiles import data_extensions
+
+    tmpdir = str(tmp_path)
+    df_csv = pd.DataFrame({"order_id": [1, 2], "amount": [10.5, 20.0]})
+    df_csv.to_csv(os.path.join(tmpdir, "sales.csv"), index=False)
+    with open(os.path.join(tmpdir, "events.json"), "w") as f:
+        f.write('{"a": 1}')
+    with open(os.path.join(tmpdir, "debug.log"), "w") as f:
+        f.write("noise")
+
+    fs_entity = FileSystemEntity(slug="test-log-count-fs", display_name="Test Log Count FS", local_mount_point=tmpdir,
+                                  canonical_mount_point="file://shared-nfs/test-log-count-fs")
+    mock_registry = MagicMock(spec=ProjectRegistry)
+    surveyor = LocalFileSystemSurveyor(fs_entity, mock_registry)
+    with caplog.at_level(logging.INFO, logger="resource_explorer.surveyors.filesystem.local_filesystem_surveyor"):
+        results = surveyor.run()
+
+    panel_count = sum(1 for f in results["inventory"] if f["file_path"].rpartition(".")[2].lower() in data_extensions())
+    assert panel_count == 2        # sales.csv and events.json
+    assert results["total_data_files"] == 1       # the stored field: unchanged, JSON still excluded
+    scan_lines = [r.message for r in caplog.records if "Filesystem structure scan complete" in r.message]
+    assert len(scan_lines) == 1
+    assert f"{panel_count} data files (tabular and JSON)" in scan_lines[0]
+
+
 @patch("pyegeria.AutomatedCuration")
 @patch("pyegeria.AssetMaker")
 @patch("pyegeria.omvs.data_discovery.DataDiscovery")

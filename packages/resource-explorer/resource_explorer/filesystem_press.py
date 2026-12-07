@@ -1,0 +1,248 @@
+"""TR-71 T71-1: a file system's slow presses as queued runs (Survey, Measure beside, Read narrative files, Profile data
+files, Match data classes).
+
+Each press route takes an optional `queued: true` in its body. Without it the route answers exactly as it always did
+(synchronously, the activity row written when it ends). With it the route checks write permission (the same check, at
+enqueue), opens ONE activity row ('running', "<press> · queued"), enqueues ONE `filesystem_press_run` row and answers
+`{status: "started", activity_id, run_id}` as the Analytic Library run route does. The run calls THE SAME route function
+the press calls today (undecorated, so it writes no second row), as the person who pressed (`requested_by`), and writes its
+outcome words on the row it was handed.
+
+Two groups:
+  * no session needed (Survey where Resource Explorer leads, Measure beside, Read narrative files): queued with no hold;
+  * the person's Egeria session needed (Profile data files sends CSVs to Egeria's CSV Survey Service as them, Match data
+    classes reads Egeria's data classes as them): queued ONLY when this process also consumes this kind and can hold the
+    session in memory through `presser_hold` (the mechanism survey definitions use, unchanged). Otherwise `enqueue`
+    returns None and the route answers as it does today, synchronously.
+
+One press per file system at a time, and one Read narrative files across the whole of Resource Explorer (the embedding
+model's lock is per process and the web and the worker are two processes; the queue serialises them).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from datetime import datetime, timedelta, timezone
+
+log = logging.getLogger(__name__)
+
+RUN_KIND = "filesystem_press_run"
+
+#: press id (the card's `data-fs-act`) -> the press's label in the activity log.
+WHAT = {"survey": "Survey", "measure": "Measure beside Egeria's survey", "read-narratives": "Read narrative files",
+        "profile": "Profile data files", "match-classes": "Match data classes"}
+#: The presses that need the person's own Egeria session while they run.
+NEEDS_SESSION = frozenset({"profile", "match-classes"})
+#: Only one of these runs anywhere in Resource Explorer at a time.
+ONE_AT_A_TIME_ACROSS_RE = frozenset({"read-narratives"})
+
+
+def _hhmm(iso: str) -> str:
+    return (iso or "")[11:16]
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _stale_cutoff() -> str:
+    """A claimed or running row silent for longer than this is stale: it does not block a new press."""
+    from resource_explorer.run_queue import HEARTBEAT_INTERVAL_SECONDS, STALE_AFTER_INTERVALS
+
+    return (datetime.now(timezone.utc) - timedelta(seconds=HEARTBEAT_INTERVAL_SECONDS * STALE_AFTER_INTERVALS)).isoformat()
+
+
+#: A press queued and still unclaimed after this long is ended visibly (never left 'queued' for ever): nobody consumes the kind
+#: (a process with the loop off, or none running), so the person is told, and may press again.
+QUEUED_BOUND_SECONDS = 600
+UNCLAIMED_WORDS = ("not started: no worker took it within 10 minutes (the run queue may be off on this host). "
+                   "Nothing was done; press again, or ask whoever runs this Resource Explorer.")
+
+
+def expire_unclaimed(registry, slug: str, press: str, *, now: datetime | None = None) -> int:
+    """End, with words, this file system's queued rows (and, for a narrative press, any file system's narrative rows) that no
+    worker claimed within QUEUED_BOUND_SECONDS. Only 'queued' rows (a claimed or running one is the reconciler's)."""
+    from resource_explorer import presser_hold
+
+    cutoff = ((now or datetime.now(timezone.utc)) - timedelta(seconds=QUEUED_BOUND_SECONDS)).isoformat()
+    ended = 0
+    for row in registry.list_runs(kind=RUN_KIND, state="queued", limit=200):
+        try:
+            t = json.loads(row.get("target") or "{}")
+        except (TypeError, ValueError):
+            continue
+        if (row.get("enqueued_at") or "") >= cutoff:
+            continue
+        if t.get("slug") != slug and not (press in ONE_AT_A_TIME_ACROSS_RE and t.get("press") in ONE_AT_A_TIME_ACROSS_RE):
+            continue
+        if registry.fail_queued_run(row["id"], UNCLAIMED_WORDS):
+            presser_hold.release(row["id"])
+            if row.get("result_ref"):
+                what = WHAT.get(t.get("press"), "Press")
+                registry.close_activity_if_running(row["result_ref"], "error", f"{what} · {UNCLAIMED_WORDS}")
+            ended += 1
+    return ended
+
+
+def in_flight_words(existing: dict, slug: str, press: str) -> str:
+    """Why a press is refused: what already runs, since when, for whom. Plain words, no ids."""
+    t = existing.get("target_decoded") or {}
+    what = WHAT.get(t.get("press"), "A press")
+    state = existing.get("state") or "queued"
+    when = _hhmm(existing.get("claimed_at") if state != "queued" and existing.get("claimed_at") else existing.get("enqueued_at") or "")
+    verb = "queued" if state == "queued" else "running"
+    if t.get("slug") == slug:
+        return f"'{what}' is already {verb} on this file system (since {when}). Wait for it to finish."
+    return (f"Another file system's narrative files are being read ('{what}' on {t.get('slug')}, since {when}); "
+            "only one is read at a time. Press again when it has finished.")
+
+
+def _open_activity(registry, slug: str, press: str, by: str) -> str:
+    """The press's one activity row, opened 'running' ("queued"); the run writes its end on this same row."""
+    from resource_explorer.activity_logger import _now
+    from resource_explorer.registry import ActivityEntry
+
+    fs = registry.get_filesystem(slug)
+    entry_id = str(uuid.uuid4())
+    what = WHAT[press]
+    registry.write_activity(ActivityEntry(
+        id=entry_id, ts=_now(), operation="discover", intent="discovery", entity_type="filesystem", entity_slug=slug,
+        entity_name=fs.display_name if fs else slug, entity_location="", status="running",
+        summary=f"{what} · by {by or 'an unnamed caller'} · queued",
+        detail=json.dumps({"press": what, "press_id": press, "by": by, "stage": "queued", "queued_at": _now_iso()})))
+    return entry_id
+
+
+def enqueue(registry, slug: str, press: str, *, publish: bool = False) -> dict | None:
+    """Queue one press. Returns the route's answer, or None when this press cannot be queued HERE (it needs the person's
+    Egeria session and this process cannot hold it): the caller then answers exactly as it always did. Raises
+    `HTTPException(409)` with the in-flight words when the press (or, for narratives, any narrative read) is in flight."""
+    from fastapi import HTTPException
+
+    from resource_explorer import presser_hold, run_queue
+    from resource_explorer.a2a_auth import current_caller
+
+    if press not in WHAT:
+        raise ValueError(f"unknown file system press {press!r}")
+    by = run_queue.requested_by()
+    expire_unclaimed(registry, slug, press)
+    run_id = str(uuid.uuid4())
+    target: dict = {"slug": slug, "press": press}
+    if publish:
+        target["publish"] = True
+    held = False
+    if press in NEEDS_SESSION:
+        caller = current_caller.get()
+        token = getattr(caller, "egeria_token", None)
+        if not by or not run_queue.consumes_kind_here(RUN_KIND):
+            return None
+        held = presser_hold.hold(run_id, by, token)
+        if not held:
+            return None
+        target["presser"] = by
+        # Claim affinity: only THIS process (which holds the session) may claim the row while it is alive (non-secret;
+        # `registry.claim_next_run` skips a row whose `held_by` is not the claiming process: registry.py, `claimable_by`).
+        held_by = presser_hold.held_by_for(run_id)
+        if held_by:
+            target["held_by"] = held_by
+        else:
+            presser_hold.release(run_id)
+            return None
+
+    def same(t: dict) -> bool:
+        return t.get("slug") == slug or (press in ONE_AT_A_TIME_ACROSS_RE and t.get("press") in ONE_AT_A_TIME_ACROSS_RE)
+
+    try:
+        out = registry.enqueue_run_once(
+            RUN_KIND, target, lock_key=RUN_KIND, same=same, stale_before=_stale_cutoff(),
+            before_insert=lambda: _open_activity(registry, slug, press, by), requested_by=by, run_id=run_id)
+    except BaseException:
+        if held:
+            presser_hold.release(run_id)
+        raise
+    if not out["created"]:
+        if held:
+            presser_hold.release(run_id)
+        raise HTTPException(status_code=409, detail=in_flight_words(out["existing"], slug, press))
+    log.info("enqueued %s %s for %s (activity %s)", RUN_KIND, press, slug, out["result_ref"])
+    return {"status": "started", "slug": slug, "press": press, "activity_id": out["result_ref"], "run_id": run_id}
+
+
+def _route_function(press: str):
+    from resource_explorer.web.routes import filesystems as r
+
+    return {"survey": r.run_filesystem_folder_survey, "measure": r.run_filesystem_walk_extensions,
+            "read-narratives": r.run_filesystem_narrative_docs, "profile": r.run_filesystem_file_profiles,
+            "match-classes": r.run_filesystem_class_match}[press]
+
+
+def _request_for(press: str, target: dict):
+    """The request body the route would have received without `queued`."""
+    from resource_explorer.web.routes import filesystems as r
+
+    if press == "survey":
+        return r.FolderSurveyRequest(publish=bool(target.get("publish")))
+    if press == "measure":
+        return r.WalkExtensionsRequest(publish=bool(target.get("publish")))
+    return None
+
+
+def _close(registry, entry_id: str, what: str, by: str, status: str, words: str, publish: bool, press: str) -> None:
+    registry.update_activity_status(
+        entry_id, status, summary=f"{what} · by {by or 'an unnamed caller'} · {words}",
+        detail=json.dumps({"press": what, "press_id": press, "by": by, "stage": "finished", "finished_at": _now_iso(),
+                           **({"error": words} if status != "ok" else {})}))
+
+
+def run(target: dict, result_ref: str):
+    """The run-queue handler: call the press's own route function, as the requester, and say how it came out on the row."""
+    from contextlib import nullcontext
+
+    from fastapi import HTTPException
+
+    from resource_explorer import presser_hold
+    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.run_queue import RunOutcome, current_run, requested_by
+
+    slug, press = target["slug"], target["press"]
+    what = WHAT.get(press, press)
+    registry = ProjectRegistry()
+    by = requested_by()
+    run_id = (current_run.get() or {}).get("id") or ""
+    registry.update_activity_status(
+        result_ref, "running", summary=f"{what} · by {by or 'an unnamed caller'} · started {_hhmm(_now_iso())}",
+        detail=json.dumps({"press": what, "press_id": press, "by": by, "stage": "started", "started_at": _now_iso()}))
+    fn = _route_function(press)
+    meta = getattr(fn, "press_meta", None)
+    outcome_of = meta[1] if meta else None
+    publish = bool(meta[2]) if meta else False
+    pressed = presser_hold.pressed_run(run_id, target.get("presser") or "") if press in NEEDS_SESSION else nullcontext()
+    try:
+        with pressed:
+            # The session-needing presses run INSIDE the person's held session; a run claimed where it is not held
+            # raises PresserSignInExpired before anything is sent (the existing sign-in-expired words).
+            with (presser_hold.publishing_as_presser() if press in NEEDS_SESSION else nullcontext()):
+                inner = getattr(fn, "__wrapped__", fn)
+                req = _request_for(press, target)
+                result = inner(slug, req) if req is not None else inner(slug)
+    except presser_hold.PresserSignInExpired as exc:
+        words = f"not done · {exc}"
+        _close(registry, result_ref, what, by, "error", words, publish, press)
+        return RunOutcome(state="failed", error=str(exc))
+    except HTTPException as exc:
+        words = f"refused · {str(exc.detail)[:200]}"
+        _close(registry, result_ref, what, by, "error", words, publish, press)
+        return RunOutcome(state="failed", error=str(exc.detail)[:200])
+    except Exception as exc:  # noqa: BLE001 -- said in words on the row; the run is failed, not lost
+        log.exception("%s %s on %s failed", RUN_KIND, press, slug)
+        words = f"failed · {type(exc).__name__}: {str(exc)[:160]}"
+        _close(registry, result_ref, what, by, "error", words, publish, press)
+        return RunOutcome(state="failed", error=words)
+    try:
+        said = outcome_of(result) if outcome_of else "done"
+    except Exception:  # noqa: BLE001 -- the words are best effort, as in the route's own decorator
+        said = "done"
+    status, words = said if isinstance(said, tuple) else ("ok", said)
+    _close(registry, result_ref, what, by, status, words, publish, press)
+    return RunOutcome(state="succeeded" if status == "ok" else "failed", error="" if status == "ok" else str(words))

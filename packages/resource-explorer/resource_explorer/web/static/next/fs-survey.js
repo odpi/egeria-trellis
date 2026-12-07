@@ -27,9 +27,13 @@
  * from which button was pressed. A number the survey did not carry is "–", never 0.
  */
 import { esc, state } from '/static/next/app.js';
+import { shortGuid } from '/static/next/guid-label.js';
 import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystemReach, runWalkExtensions,
   runFileProfiles, readFileProfilesFromEgeria, publishFileProfiles, publishChosenMeasures, runFilesystemAnalysis, runNarrativeDocs, runClassMatch,
-  pollActivity, activityFailure, failureText } from '/static/re-api.js';
+  pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, putFilesystemLayoutProfiles,
+  queueFilesystemPress } from '/static/re-api.js';
+import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, findRunningPress } from '/static/next/fs-press-queue.js';
+import { LAYOUT_STEP, LAYOUT_WORDS, layoutStepOf, layoutAnswer, layoutRows, layoutBodyHtml, wireLayoutPicks } from '/static/next/fs-layout-profiles.js';
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
 import { fmtBytesDecimal as fmtBytes } from '/static/next/stages/native-report.js';
 import { whenMs } from '/static/next/format.js';
@@ -65,7 +69,7 @@ export const FOLDER_SURVEY_WORDS = {
   surveyedBy: (who, date) => `surveyed by ${who}${date ? ` · ${date}` : ''}`,
   capped: (why) => `capped${why ? ` (${why})` : ''} · not the whole tree`,
   complete: 'walked to the end of every folder it entered',
-  published: (guid, landed) => `published${landed ? ` · ${landed}` : ''}${guid ? ` · report ${String(guid).slice(0, 8)}` : ''}`,
+  published: (guid, landed) => `published${landed ? ` · ${landed}` : ''}${guid ? ` · report ${shortGuid(guid)}` : ''}`,
   notPublished: 'kept here · not published to Egeria',
   notPublishedWhy: (why) => `not published · ${why}`,
   pathChecked: (p) => `path checked: ${p}`,
@@ -73,7 +77,7 @@ export const FOLDER_SURVEY_WORDS = {
   egeriaList: "the names are in Egeria's own file · not read here",
   // Walk measures (Files build step 1): what Egeria's Folder Survey does not keep.
   measureBeside: "Measure beside Egeria's survey",
-  measureBesideHelp: "Walks the folder again for what Egeria's survey does not keep (per-file rows, owners, hashes). Stores them here; publishes nothing.",
+  measureBesideHelp: "Walks the folder again for what Egeria's survey does not keep (per-file rows, owners, narrative file heads; no content hash). Stores them here; publishes nothing.",
   measuringBeside: 'Measuring…',
   publishMeasures: 'Publish these measures to Egeria',
   // C3: chosen on Curate, not on the report yet: said on the published line, never as a list (the table has the rows).
@@ -132,7 +136,7 @@ export const FOLDER_SURVEY_WORDS = {
   derivedAt: (date) => `derived${date ? ` · ${date}` : ''}`,
   notPriced: 'not priced',
   derivedKept: "kept here · sent to Egeria in the walk's own survey report when that walk is published",
-  derivedPublished: (guid) => `in Egeria · report ${String(guid || '').slice(0, 8)}`,
+  derivedPublished: (guid) => `in Egeria · report ${shortGuid(guid || '')}`,
   // Files build step 7: the narrative files read in full (F11's long form).
   narrativeHeading: 'Narrative files, read in full',
   narrativePress: 'Read narrative files',
@@ -198,6 +202,13 @@ function sectionHtml(key, open, heading, answer, attrs, body, space = 'loose') {
   </details>`;
 }
 const words = (...parts) => parts.filter(Boolean).join(' · ');
+
+/** A value with its "as seen through <kind>: …" label when the file system's recorded reach labels this signal
+ *  (`view.fidelity`, reach_provenance.FIDELITY); the value alone otherwise. */
+export const seenThrough = (value, fidelity, signal) =>
+  (fidelity && fidelity[signal] ? `${value} · ${fidelity[signal]}` : value);
+
+const LAB_PRESS_HELP = 'Lab: RE-led only; nothing is sent to Egeria';
 
 const statRow = (label, value) =>
   `<div class="flex gap-s2 text-caveat"><span class="w-[16ch] shrink-0 text-ink-muted">${esc(label)}</span><span class="text-ink">${esc(value)}</span></div>`;
@@ -362,7 +373,7 @@ export function measureTableHtml(id, title, headers, rows) {
 
 /** The walk's extensions (Files build step 1): bulk and depth per folder, owner and mode, hashes, noise directories, and each
  *  folder's own narrative as a proposal. What it says about the rows and about publishing comes from the view's stored proof. */
-export function walkMeasuresHtml(ext, fold = null, note = '') {
+export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null) {
   const W = FOLDER_SURVEY_WORDS;
   if (!ext) return `<div data-fs-measures data-fs-measures-state="none" class="mt-s3 text-caveat text-ink-muted">${esc(W.measuresHeading)} · ${esc(W.noMeasures)}</div>`;
   const f = ext.folders || {};
@@ -395,8 +406,8 @@ export function walkMeasuresHtml(ext, fold = null, note = '') {
     <div class="mt-s2">
       ${statRow('Deepest level', num(f.deepest_folder_depth))}
       ${statRow('Folders with files', num(f.folders_with_files))}
-      ${statRow('Owners', num(o.distinct_owners))}
-      ${statRow('Groups', num(o.distinct_groups))}
+      ${statRow('Owners', seenThrough(num(o.distinct_owners), fidelity, 'owner'))}
+      ${statRow('Groups', seenThrough(num(o.distinct_groups), fidelity, 'group'))}
       ${statRow('World-readable', num(o.world_readable_files))}
       ${statRow('Modes', modes || dash)}
       ${statRow('Not walked', notWalked || 'none')}
@@ -628,16 +639,17 @@ function classRows(cm) {
 export function sectionRows(view) {
   const v = view || {};
   return { files: filesRows(v), measures: measuresRows(v.extensions), profiles: profilesRows(v.file_profiles),
-    classes: classRows(v.class_match), derived: derivedRows(v.derived) };
+    classes: classRows(v.class_match), derived: derivedRows(v.derived),
+    layout: layoutRows(v.layout_profiles, layoutStepOf(v.derived)) };
 }
-export const SECTION_KEYS = ['files', 'measures', 'profiles', 'classes', 'derived'];
+export const SECTION_KEYS = ['files', 'measures', 'profiles', 'classes', 'layout', 'derived'];
 /** The section a press fills, opened once for the paint after it (no preference written). */
 export const PRESS_FILLS = { survey: 'files', measure: 'measures', profile: 'profiles', 'read-egeria': 'profiles',
-  'match-classes': 'classes', derive: 'derived' };
+  'match-classes': 'classes', derive: 'derived', 'layout-save': 'layout', 'layout-check': 'layout' };
 
 /** The whole card. `busy` is 'survey' | 'check' | 'publish' | 'measure' | 'publish-measures' | 'profile' | 'read-egeria' |
  *  'publish-profiles' | 'derive' | 'read-narratives' | 'match-classes' | ''. */
-export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '' } = {}) {
+export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '', layout = null, queuedLine = '' } = {}) {
   const W = FOLDER_SURVEY_WORDS;
   const reach = (view && view.reach) || {};
   const canSurvey = !!reach.surveyor;     // a state that names who leads (Egeria expected or verified; RE-led)
@@ -664,36 +676,55 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
   // `open` says which sections start open; without it each starts by its own rows (more than 8, or a table: collapsed).
   const rowsBy = sectionRows(view);
   const fold = (key) => ({ open: open && key in open ? !!open[key] : sectionStartsOpen(rowsBy[key]) });
+  // A lab file system (lab_mode): every press that would send to Egeria is drawn off with the lab words. The server
+  // refuses them anyway; this only says so before the press.
+  const lab = !!(view && view.lab_no_egeria);
+  const sends = new Set(['attach', 'publish', 'publish-measures', 'publish-profiles']);
   const btn = (act, label, on, help) => `<button type="button" data-fs-act="${act}" ${on ? '' : 'disabled'} title="${esc(help)}"
     class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(label)}</button>`;
+  // A press that sends to Egeria is drawn off on a lab file system (the card says why on one line, below the presses).
+  const sendOn = (act) => !(lab && sends.has(act));
   return `<div id="fs-folder-survey" class="mt-s3 mb-s3" data-fs-card>
     <div class="text-caps uppercase tracking-caps text-ink-muted">${esc(W.heading)}</div>
     <div class="mt-[2px] flex flex-wrap items-baseline gap-s2">
       ${reachLineHtml(reach, keptNote)}
       ${btn('check', busy === 'check' ? W.checking : W.check, !busy, W.checkHelp)}
-      ${needsAsset ? btn('attach', busy === 'attach' ? W.attaching : W.attach, !busy, W.attachHelp) : ''}
+      ${needsAsset ? btn('attach', busy === 'attach' ? W.attaching : W.attach, !busy && sendOn('attach'), W.attachHelp) : ''}
       ${btn('survey', surveyLabel, surveyOn, surveyHelp)}
-      ${needsPublish ? btn('publish', busy === 'publish' ? W.publishing : pendingRe ? W.publishMeasures : W.publish, !busy, W.publishHelp) : ''}
+      ${needsPublish ? btn('publish', busy === 'publish' ? W.publishing : pendingRe ? W.publishMeasures : W.publish, !busy && sendOn('publish'), W.publishHelp) : ''}
       ${besideEgeria ? btn('measure', busy === 'measure' ? W.measuringBeside : W.measureBeside, !busy, W.measureBesideHelp) : ''}
-      ${needsPublishMeasures ? btn('publish-measures', busy === 'publish-measures' ? W.publishing : W.publishMeasures, !busy, W.publishMeasuresHelp) : ''}
+      ${needsPublishMeasures ? btn('publish-measures', busy === 'publish-measures' ? W.publishing : W.publishMeasures, !busy && sendOn('publish-measures'), W.publishMeasuresHelp) : ''}
       ${fp && fp.price && fp.price.walk ? btn('profile', busy === 'profile' ? W.profiling : W.profilePress, !busy, W.profilePressHelp) : ''}
       ${fpRun && fpRun.counts && fpRun.counts.submitted ? btn('read-egeria', busy === 'read-egeria' ? W.reading : W.readEgeria, !busy, W.readEgeriaHelp) : ''}
-      ${fpRun && !(fpRun.publish && fpRun.publish.complete) && fpRun.counts && fpRun.counts.by_re ? btn('publish-profiles', busy === 'publish-profiles' ? W.publishing : W.publishProfiles, !busy, W.publishProfilesHelp) : ''}
+      ${fpRun && !(fpRun.publish && fpRun.publish.complete) && fpRun.counts && fpRun.counts.by_re ? btn('publish-profiles', busy === 'publish-profiles' ? W.publishing : W.publishProfiles, !busy && sendOn('publish-profiles'), W.publishProfilesHelp) : ''}
       ${derivable(view).length ? btn('derive', busy === 'derive' ? W.deriving : W.derivePress, !busy, W.deriveHelp) : ''}
       ${view && view.narrative_docs && view.narrative_docs.price && view.narrative_docs.price.files ? btn('read-narratives', busy === 'read-narratives' ? W.narrativeReading : W.narrativePress, !busy, W.narrativePressHelp) : ''}
       ${view && view.class_match && view.class_match.price && view.class_match.price.columns ? btn('match-classes', busy === 'match-classes' ? W.classMatching : W.classPress, !busy, W.classPressHelp) : ''}
     </div>
-    ${surveyWhy ? `<div data-fs-survey-why class="mt-[2px] text-provenance text-ink-muted">${esc(surveyWhy)}</div>` : ''}
+    ${pressLineHtml(queuedLine, esc)}
+    ${surveyWhy ? `<div data-fs-survey-why class="mt-[2px] text-provenance text-ink-muted">${esc(surveyWhy)}</div>` : ''}${lab ? `<div data-fs-lab class="mt-[2px] text-provenance text-accent-ink">${esc(LAB_PRESS_HELP)} · publishing is off</div>` : ''}
     ${priceLineHtml(view && view.price)}
     ${besideEgeria && view && view.measure_price ? `<div data-fs-measure-price class="mt-[2px] text-caveat text-ink-muted">${esc(view.measure_price.words || W.notPriced)}</div>` : ''}
     ${error ? `<div data-fs-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}
     ${folderResultsHtml(view, fold('files'), publishNote)}
-    ${walkMeasuresHtml(view && view.extensions, fold('measures'), publishNote)}
+    ${walkMeasuresHtml(view && view.extensions, fold('measures'), publishNote, view && view.fidelity)}
     ${narrativeDocsHtml(view && view.narrative_docs)}
     ${fileProfilesHtml(view && view.file_profiles, fold('profiles'), read)}
     ${classMatchHtml(view && view.class_match, fold('classes'))}
+    ${layoutSectionHtml(view, fold('layout'), layout)}
     ${derivedHtml(view && view.derived, fold('derived'))}
   </div>`;
+}
+
+/** F1 step 2 stage B: the "Layout profiles" section, above "Derived from the walk". `layout` = { draft, error, busy } (the
+ *  mount's own state); the profiles and the saved choice are `view.layout_profiles` (null when they could not be read). */
+function layoutSectionHtml(view, fold, layout) {
+  if (!view) return '';
+  const step = layoutStepOf(view.derived);
+  const data = view.layout_profiles || null;
+  const ui = { data, error: (layout && layout.error) || view.layout_profiles_error || '', draft: (layout && layout.draft) || new Set((data && data.chosen) || []),
+    signedIn: !!whoAmI(), busy: (layout && layout.busy) || '', step, walkKept: derivable(view).includes(LAYOUT_STEP) };
+  return sectionHtml('layout', fold.open, LAYOUT_WORDS.heading, layoutAnswer(data, step), 'data-fs-layout-section', layoutBodyHtml(ui));
 }
 
 const whoAmI = () => (state.me && (state.me.user_id || state.me.username || state.me.egeria_user)) || '';
@@ -716,6 +747,9 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
   let keptNote = '';                               // D10: "Check again" left a settled survey standing; said until the next press
   let readNote = null;                             // the last read-back of Egeria's CSV reports ({ waiting, failed })
   let publishNote = '';                            // C3: "already published · nothing new to send", until the next press
+  let layoutDraft = null;                          // F1 stage B: the profiles ticked now (a Set); null = the saved choice
+  let layoutError = '';                            // the last Save or Check layout press's own sentence
+  let queuedLine = '';                             // TR-71: the one line of a queued press (its own words), until the next press
   const me = whoAmI();
   // Which sections start open: the press that just filled one, else the person's choice for this resource, else rows.
   const openMap = () => {
@@ -730,8 +764,14 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
   });
   const paint = (busy = '') => {
     const open = openMap();
-    host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote });
+    host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote, queuedLine,
+      layout: { draft: layoutDraft, error: layoutError, busy: busy && busy.startsWith('layout-') ? busy : '' } });
     host.querySelectorAll('[data-fs-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsAct)));
+    if (view && view.layout_profiles) {
+      layoutDraft = layoutDraft || new Set(view.layout_profiles.chosen || []);
+      wireLayoutPicks(host, { data: view.layout_profiles, draft: layoutDraft, signedIn: !!whoAmI(), step: layoutStepOf(view.derived),
+        walkKept: derivable(view).includes(LAYOUT_STEP) });
+    }
     enhanceOpen();
     host.querySelectorAll('details[data-fs-section]').forEach((d) => {
       let was = d.open;                                // a toggle the page made (the open it was drawn with) writes nothing
@@ -747,9 +787,32 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
   // that follows a failed press (which used to wipe every press's failure before it was painted).
   const read = async () => {
     try { view = await getFolderSurvey(slug); } catch (e) { error = `could not read the folder survey: ${e.message}`; }
+    // F1 stage B: the layout profiles and the saved choice are RE's own rows. A failed read is said in the section, never an
+    // empty list; it never takes the rest of the card with it.
+    if (view) {
+      try { view.layout_profiles = await getFilesystemLayoutProfiles(slug); view.layout_profiles_error = ''; } catch (e) {
+        view.layout_profiles = null; view.layout_profiles_error = e.message || String(e);
+      }
+    }
+  };
+  // TR-71: the slow presses are queued; the card follows the run's own activity row and shows its words on one line. A press that
+  // could not be queued here answers as it always did (no activity id) and the card behaves as before.
+  const follow = async (activityId, act) => {
+    const { entry, unclaimed } = await followPress(activityId, { onTick: (e) => { queuedLine = pressLineOf(e); paint(act); } });
+    if (unclaimed) { queuedLine = `${pressLineOf(entry)} · ${QUEUE_WORDS.unclaimed}`; error = QUEUE_WORDS.unclaimed; return; }
+    queuedLine = pressLineOf(entry);
+    const f = activityFailure(entry);
+    if (f) error = failureText(f);
+  };
+  const queueIt = async (act, body = {}) => {
+    const out = await queueFilesystemPress(slug, act, body);
+    if (out && out.status === 'started' && out.activity_id) await follow(out.activity_id, act);
+    return out;
   };
   const press = async (act) => {
     error = '';
+    layoutError = '';
+    queuedLine = '';
     filled = '';
     keptNote = '';
     publishNote = '';
@@ -760,21 +823,35 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
         keptNote = out && out.kept ? FOLDER_SURVEY_WORDS.keptLine(out.checked_date) : '';
       }
       else if (act === 'attach') await attachFilesystemRoot(slug);
-      else if (act === 'survey') await runFolderSurvey(slug, { publish: false });
+      else if (act === 'survey') await queueIt(act, { publish: false });
       else if (act === 'publish' || act === 'publish-measures') {
         // ONE function sends the chosen measures: the same call Curate's "Publish chosen measures" makes.
         const out = await publishChosenMeasures(slug, view && view.reach && view.reach.surveyor);
         publishNote = out && out.nothing_new ? (out.words || '') : '';
       }
-      else if (act === 'measure') await runWalkExtensions(slug, { publish: false });
-      else if (act === 'profile') await runFileProfiles(slug);
+      else if (act === 'measure') await queueIt(act, { publish: false });
+      else if (act === 'profile') await queueIt(act);
       else if (act === 'read-egeria') {
         const out = await readFileProfilesFromEgeria(slug);
         readNote = out ? { waiting: out.waiting, failed: out.failed } : null;      // the response is no longer dropped
       }
       else if (act === 'publish-profiles') await publishFileProfiles(slug);
-      else if (act === 'read-narratives') await runNarrativeDocs(slug);
-      else if (act === 'match-classes') await runClassMatch(slug);
+      else if (act === 'read-narratives') await queueIt(act);
+      else if (act === 'match-classes') await queueIt(act);
+      else if (act === 'layout-save') {
+        // The draft replaces the saved set; the server refuses an unknown id (with the list) and a missing permission.
+        try {
+          await putFilesystemLayoutProfiles(slug, [...(layoutDraft || [])]);
+          layoutDraft = null;                      // re-seeded from what was saved
+        } catch (e) { layoutError = e.message || String(e); }
+      }
+      else if (act === 'layout-check') {
+        try {
+          const started = await runFilesystemAnalysis(slug, LAYOUT_STEP);
+          const f = activityFailure(await pollActivity(started.activity_id, { intervalMs: 500 }));
+          if (f) layoutError = `${LAYOUT_STEP}: ${failureText(f)}`;
+        } catch (e) { layoutError = e.message || String(e); }
+      }
       else if (act === 'derive') {
         // Each step is queued and polled to its end; a failed one is said with its own reason, the others still run.
         const failed = [];
@@ -799,6 +876,22 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {} } = {}
   host.innerHTML = folderSurveyReadingHtml();
   await read();
   paint('');
+  // TR-71: the person left a queued press running and came back: find it from its own activity row and follow it again.
+  (async () => {
+    try {
+      const running = await findRunningPress(slug);
+      if (!running) return;
+      const act = pressIdOf(running);
+      queuedLine = pressLineOf(running);
+      paint(act);
+      await follow(running.id, act);
+      await read();
+      filled = PRESS_FILLS[act] || '';
+      paint('');
+      filled = '';
+      onChange(act, { failed: !!error });
+    } catch { /* nothing running, or the read failed: the card is as drawn */ }
+  })();
   return () => paint('');
 }
 

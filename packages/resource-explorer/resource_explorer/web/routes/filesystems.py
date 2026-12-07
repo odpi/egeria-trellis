@@ -52,6 +52,20 @@ class FileSystemSummary(BaseModel):
     protocol: str = "local"
     location: str = ""
     credential_name: str = ""
+    # Reach provenance and the lab flag (BRIEF-RE-REACH-PROVENANCE-2026-11-30). As stored: '' is "not recorded".
+    reach_mode: str = ""
+    reach_host: str = ""
+    mount_kind: str = ""
+    copied_at: str = ""
+    copy_source: str = ""
+    lab_no_egeria: bool = False
+
+
+def _provenance_summary(fs) -> dict:
+    """The six reach-provenance keys of a summary, as stored."""
+    from resource_explorer.reach_provenance import TEXT_FIELDS, _text
+
+    return {**{k: _text(fs, k) for k in TEXT_FIELDS}, "lab_no_egeria": getattr(fs, "lab_no_egeria", False) is True}
 
 
 class S3Fields(BaseModel):
@@ -84,6 +98,26 @@ class FileSystemRegistration(S3Fields):
     egeria_user: str = ""
     egeria_password: str = ""
     group_slug: str = ""
+    # Reach provenance and the lab flag, all optional (reach_provenance validates; IP literals are refused).
+    reach_mode: str = ""
+    reach_host: str = ""
+    mount_kind: str = ""
+    copied_at: str = ""
+    copy_source: str = ""
+    lab_no_egeria: bool = False
+
+
+def _provenance_fields(body) -> dict:
+    """The validated reach fields and the lab flag of a registration, as FileSystemEntity keywords (400 with the
+    form's words when one cannot be stored)."""
+    from resource_explorer import reach_provenance as rp
+
+    try:
+        fields = rp.validate({k: getattr(body, k) for k in rp.TEXT_FIELDS})
+        description = rp.validate_description(body.description, strip=False)
+    except rp.ReachProvenanceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {**fields, "description": description, "lab_no_egeria": bool(body.lab_no_egeria)}
 
 
 class FileSystemSurveyRequest(BaseModel):
@@ -105,6 +139,15 @@ def _publish_chosen(req: "FileSystemSurveyRequest") -> bool:
     explicitly sent mode "hybrid"/"egeria" (not the field's default)."""
     sent_mode = "mode" in req.model_fields_set and req.mode in ("hybrid", "egeria")
     return bool(req.publish or req.force_publish or sent_mode)
+
+
+def _refuse_lab(fs, what: str) -> None:
+    """409 with the lab words when `fs` is a lab file system (lab_mode): checked after the route's own permission check,
+    before anything is asked of Egeria. The surveyor's write methods check again (Layer 2)."""
+    from resource_explorer.lab_mode import LabNoEgeria, is_lab
+
+    if is_lab(fs):
+        raise HTTPException(status_code=409, detail=str(LabNoEgeria(what, fs.slug)))
 
 
 # ── One Activity row per press on the file-system card (TR-70) ────────────────────────────────────────────────────
@@ -145,6 +188,8 @@ def _logged_press(what: str, *, publish: bool = False, outcome=None):
             except Exception as exc:  # noqa: BLE001
                 _press_row(slug, what, status="error", outcome=f"failed · {type(exc).__name__}: {str(exc)[:160]}", publish=publish)
                 raise
+            if isinstance(result, dict) and result.get("status") == "started" and result.get("activity_id") and result.get("press"):
+                return result      # TR-71: a queued press (its answer carries `press`; the Derive run route answers `analysis_id` and is not decorated): its one row was opened at enqueue and the run closes it
             try:
                 said = outcome(result) if outcome else "done"
             except Exception:  # noqa: BLE001 -- the words are best effort
@@ -152,6 +197,7 @@ def _logged_press(what: str, *, publish: bool = False, outcome=None):
             status, words = said if isinstance(said, tuple) else ("ok", said)
             _press_row(slug, what, status=status, outcome=words, publish=publish)
             return result
+        wrapper.press_meta = (what, outcome, publish)       # TR-71: the queued run reads the words from here
         return wrapper
     return deco
 
@@ -266,6 +312,7 @@ def list_filesystems():
                 egeria_publish_note=publish_note,
                 working_set_hidden=registry.is_working_set_hidden("filesystem", fs.slug),
                 **_remote_summary(fs),
+                **_provenance_summary(fs),
             )
         )
     return result
@@ -402,10 +449,10 @@ def register_filesystem(registration: FileSystemRegistration):
         display_name=registration.display_name,
         local_mount_point=registration.local_mount_point,
         canonical_mount_point=registration.canonical_mount_point,
-        description=registration.description,
         egeria_url=registration.egeria_url,
         egeria_server=registration.egeria_server,
         group_slug=registration.group_slug,
+        **_provenance_fields(registration),
     )
     
     try:
@@ -434,6 +481,7 @@ def register_filesystem(registration: FileSystemRegistration):
         egeria_url=stored.egeria_url or "",
         egeria_server=stored.egeria_server or "",
         group_slug=getattr(stored, "group_slug", "") or "",
+        **_provenance_summary(stored),
     )
 
 
@@ -447,6 +495,7 @@ def _register_s3(registry: ProjectRegistry, registration: FileSystemRegistration
 
     if registry.filesystem_exists(registration.slug):
         raise HTTPException(status_code=400, detail=f"FileSystem '{registration.slug}' already registered.")
+    provenance = _provenance_fields(registration)       # refused before a key is stored
     settings = _s3_settings(registration.slug, registration)
     if settings.credential_kind == CREDENTIAL_SECRET_REF:
         if registration.secret_access_key.strip():
@@ -464,14 +513,14 @@ def _register_s3(registry: ProjectRegistry, registration: FileSystemRegistration
     fs = FileSystemEntity(
         slug=registration.slug, display_name=registration.display_name,
         local_mount_point=settings.location, canonical_mount_point=settings.location,
-        description=registration.description, egeria_url=registration.egeria_url,
+        egeria_url=registration.egeria_url,
         egeria_server=registration.egeria_server, group_slug=registration.group_slug,
         protocol="s3", endpoint_url=settings.endpoint_url, region=settings.region, bucket=settings.bucket,
         root_prefix=settings.root, path_style=settings.path_style, tls_verify=settings.tls_verify,
         credential_kind=settings.credential_kind, credential_ref=settings.credential_ref,
         # W42: only the id's tail is stored (the reach line reads "key …XXXX (<ref>)" from it); the whole id goes to
         # the secrets store with the secret, by reference, and nowhere else.
-        access_key_id=key_tail(settings.access_key_id))
+        access_key_id=key_tail(settings.access_key_id), **provenance)
     try:
         registry.register_filesystem(fs)
     except Exception as exc:
@@ -485,7 +534,7 @@ def _register_s3(registry: ProjectRegistry, registration: FileSystemRegistration
         canonical_mount_point=stored.canonical_mount_point or "", description=stored.description,
         status=stored.status.value, last_surveyed_at="", egeria_asset_guid="", file_count=0, data_file_count=0,
         egeria_url=stored.egeria_url or "", egeria_server=stored.egeria_server or "",
-        group_slug=stored.group_slug or "", **_remote_summary(stored))
+        group_slug=stored.group_slug or "", **_remote_summary(stored), **_provenance_summary(stored))
 
 
 class MountCheckRequest(BaseModel):
@@ -742,6 +791,7 @@ def attach_root_folder(slug: str) -> dict:
 
     from resource_explorer.web.routes.curate import require_resource_write
     require_resource_write(registry, "filesystem", slug, "publish")
+    _refuse_lab(fs_entity, "attach root folder")
 
     try:
         from resource_explorer.egeria_clients import Caller
@@ -812,6 +862,73 @@ def get_filesystem_reachability_history(slug: str, limit: int = 20):
     return [ReachabilityResultModel(**r) for r in rows]
 
 
+# ── Edit details (BRIEF-RE-REACH-PROVENANCE-2026-11-30 (d)): the registry only, nothing is sent to Egeria ──────────
+
+class FileSystemDetailsEdit(BaseModel):
+    """A partial edit: only the keys sent change."""
+    description: str | None = None
+    reach_mode: str | None = None
+    reach_host: str | None = None
+    mount_kind: str | None = None
+    copied_at: str | None = None
+    copy_source: str | None = None
+    lab_no_egeria: bool | None = None
+
+
+#: R2: setting the lab flag never cancels anything already sent; the answer says where to cancel it.
+LAB_SET_WHILE_RUNNING = "an Egeria action is still running ({what}); cancel it from Survey & analyses"
+
+
+def _egeria_actions_running(registry, slug: str) -> list[str]:
+    """The Egeria surveys of this file system still in flight (newest run per process, derived from stored proof)."""
+    from resource_explorer import native_survey_run as nsr
+
+    newest: dict[str, dict] = {}
+    for run in registry.list_native_survey_runs("filesystem", slug):
+        newest.setdefault(run.get("step_key") or "", run)
+    running = []
+    for key, run in newest.items():
+        stored = (registry.count_native_survey_annotations(run["survey_report_guid"])
+                  if run.get("survey_report_guid") else None)
+        if nsr.derive_native_state(run, stored_annotation_count=stored)["state"] in nsr.IN_FLIGHT_STATES:
+            running.append(key.split(":", 1)[-1] if ":" in key else key)
+    return running
+
+
+@router.patch("/{slug}")
+def edit_filesystem_details(slug: str, body: FileSystemDetailsEdit) -> dict:
+    """Edit a file system's description, reach record and lab flag (only the keys sent). Validated as at registration;
+    one activity row names each change ("field old → new"; a description without its text). Writes the registry only.
+    Setting the lab flag while an Egeria survey runs succeeds and says so: nothing is cancelled for the person."""
+    from resource_explorer import reach_provenance as rp
+    from resource_explorer.run_queue import requested_by
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    registry = ProjectRegistry()
+    fs = registry.get_filesystem(slug)
+    if not fs:
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "decision")
+    sent = body.model_dump(exclude_unset=True)
+    try:
+        fields = rp.validate({k: v for k, v in sent.items() if k in rp.TEXT_FIELDS})
+        if "description" in sent:
+            fields["description"] = rp.validate_description(sent["description"])
+    except rp.ReachProvenanceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if sent.get("lab_no_egeria") is not None:
+        fields["lab_no_egeria"] = bool(sent["lab_no_egeria"])
+    changed = registry.update_filesystem_details(fs.slug, by=requested_by() or "", **fields)
+    stored = registry.get_filesystem(fs.slug) or fs
+    note = ""
+    if changed.get("lab_no_egeria", (False, False))[1]:
+        running = _egeria_actions_running(registry, stored.slug)
+        if running:
+            note = LAB_SET_WHILE_RUNNING.format(what=", ".join(running))
+    return {"slug": stored.slug, "description": stored.description, "changed": sorted(changed),
+            "reach": rp.as_dict(stored), "note": note, **_provenance_summary(stored)}
+
+
 # ── Who can read the path, and so who leads the folder survey (Files step 2) ──────────────────────────────────────
 
 @router.get("/{slug}/reach")
@@ -824,7 +941,10 @@ def get_filesystem_reach(slug: str) -> dict:
     fs = registry.get_filesystem(slug)
     if not fs:
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
-    return file_reach.fork_for(registry, fs).as_dict()
+    from resource_explorer import reach_provenance
+
+    # The recorded reach ("not recorded" when unset) rides with the probe's state (owner's ruling, POINT 1).
+    return {**file_reach.fork_for(registry, fs).as_dict(), "provenance": reach_provenance.as_dict(fs)}
 
 
 @router.post("/{slug}/reach")
@@ -858,7 +978,14 @@ def get_filesystem_folder_survey(slug: str) -> dict:
     return folder_survey_view(SurveyMemo(registry), slug)
 
 
+class QueuedPress(BaseModel):
+    #: TR-71: queue the press as one run and answer `{status: started, activity_id, run_id}` at once. Absent or false = the
+    #: press runs inside the request and answers as it always did.
+    queued: bool = False
+
+
 class FolderSurveyRequest(BaseModel):
+    queued: bool = False
     #: Publish Resource Explorer's walk as a SurveyReport after it runs (only where the probe proves Egeria could not
     #: reach the path). An Egeria-led survey is Egeria's own report and needs no publish.
     publish: bool = False
@@ -904,6 +1031,11 @@ def run_filesystem_folder_survey(slug: str, req: FolderSurveyRequest = FolderSur
     if fork.surveyor != file_reach.SURVEYOR_RE:
         raise HTTPException(status_code=409, detail=file_reach.refusal_words(fork, for_egeria_lead=True))
 
+    if req.queued:
+        from resource_explorer import filesystem_press
+
+        return filesystem_press.enqueue(registry, slug, "survey", publish=req.publish)     # TR-71: Egeria-led stays as it is (above)
+
     from resource_explorer.surveyors.filesystem.survey_definition_adapter import _run_filesystem_inventory
 
     from resource_explorer.surveyors.filesystem.survey_definition_adapter import FolderSurveyNotRunHere
@@ -941,6 +1073,11 @@ def _publish_walk(registry, fs, sd: dict, slug: str, *, check_reach: bool = True
 
     require_resource_write(registry, "filesystem", slug, "publish")
     out: dict = {"published": False, "report_guid": ""}
+    from resource_explorer.lab_mode import LabNoEgeria, is_lab
+
+    if is_lab(fs):
+        out["publish_refused"] = str(LabNoEgeria("survey annotations", fs.slug))
+        return out
     try:
         from resource_explorer.egeria_clients import Caller
         from resource_explorer.surveyors.filesystem.egeria_filesystem_surveyor import EgeriaFileSystemSurveyor
@@ -1014,6 +1151,7 @@ def _record_declared_proofs(registry, slug: str, published: dict, author: str) -
 
 
 class WalkExtensionsRequest(BaseModel):
+    queued: bool = False
     #: Publish the extensions as a SurveyReport of Resource Explorer's own after they are measured.
     publish: bool = False
 
@@ -1042,10 +1180,15 @@ def run_filesystem_walk_extensions(slug: str, req: WalkExtensionsRequest = WalkE
         else:
             why = file_reach.refusal_words(fork, for_egeria_lead=True)
         raise HTTPException(status_code=409, detail=why)
+    if req.queued:
+        from resource_explorer import filesystem_press
+
+        return filesystem_press.enqueue(registry, slug, "measure", publish=req.publish)     # TR-71
     egeria = _egeria_candidate(registry, slug) or {}
     guid = egeria.get("report_guid", "") if not egeria.get("none") else ""
     try:
-        out = we.run_alongside_egeria(fs, registry, egeria_report_guid=guid)
+        # Measure beside is the Discovery press (T71-3a): it reads the narrative heads; content hashes are Assessment's.
+        out = we.run_alongside_egeria(fs, registry, egeria_report_guid=guid, content_work=we.ContentWork(heads=True))
     except FileNotFoundError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     ext = out["walk_extensions"]
@@ -1068,6 +1211,7 @@ def publish_filesystem_walk_extensions(slug: str) -> dict:
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
     from resource_explorer import file_reach
 
+    _refuse_lab(fs, "measures")
     surveys = registry.list_filesystem_surveys(slug)
     runs = [r for r in surveys if r.get("source") == "walk-extensions"]
     if not runs:
@@ -1091,6 +1235,7 @@ def publish_filesystem_folder_survey(slug: str) -> dict:
     fs = registry.get_filesystem(slug)
     if not fs:
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    _refuse_lab(fs, "walk")
     walks = [r for r in registry.list_filesystem_surveys(slug) if (r.get("survey_data") or {}).get("surveyed_by")]
     if not walks:
         raise HTTPException(status_code=409, detail="No Resource Explorer walk to publish. Run the survey first.")
@@ -1150,6 +1295,7 @@ def publish_filesystem_data_classes(slug: str) -> dict:
     if not fs:
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
     require_resource_write(registry, "filesystem", slug, "publish")
+    _refuse_lab(fs, "data classes")
     run, confirmed = fs_review.confirmed_classes(registry, slug)
     if not confirmed:
         raise HTTPException(status_code=409, detail="No data-class match is confirmed on the newest run. Confirm one on Curate first.")
@@ -1174,6 +1320,42 @@ def publish_filesystem_data_classes(slug: str) -> dict:
     return proof
 
 
+@router.post("/{slug}/walk-extensions/publish-fingerprints")
+@_logged_press("Publish fingerprints", publish=True,
+               outcome=lambda r: NOTHING_NEW_WORDS if r.get("nothing_new") else r.get("words", ""))
+def publish_filesystem_fingerprints(slug: str) -> dict:
+    """Publish the newest walk's SHA-256 hashes of catalogued data files, one FingerprintAnnotation each, at most
+    `walk_fingerprints.MAX_PER_PRESS` per press (`EgeriaFileSystemSurveyor.publish_fingerprints`)."""
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    registry = ProjectRegistry()
+    fs = registry.get_filesystem(slug)
+    if not fs:
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "publish")
+    _refuse_lab(fs, "fingerprints")
+    if not registry.list_filesystem_walk_runs(slug):
+        raise HTTPException(status_code=409, detail="No walk has kept per-file hashes yet. Measure the file system first.")
+    if not fs.egeria_asset_guid:
+        raise HTTPException(status_code=409, detail="publish the file system to Egeria first")
+    from resource_explorer.egeria_clients import Caller
+    from resource_explorer.egeria_clients import refusal as egeria_refusal
+    from resource_explorer.surveyors.filesystem.egeria_filesystem_surveyor import EgeriaFileSystemSurveyor
+
+    surveyor = EgeriaFileSystemSurveyor(platform_url=fs.egeria_url or None, view_server=fs.egeria_server or None,
+                                        identity=Caller())
+    try:
+        return surveyor.publish_fingerprints(fs, registry)
+    except PermissionError:
+        raise
+    except Exception as exc:  # noqa: BLE001 -- the hashes stay in Resource Explorer; the publish failure is said
+        refused = egeria_refusal(exc)
+        if refused is not None:
+            raise refused from exc
+        log.exception("Publishing the fingerprints failed for %s", slug)
+        raise HTTPException(status_code=502, detail=f"not published · {exc}")
+
+
 # ── TR-87: "Request action" on a file-system finding (a person's press; nothing files one by itself) ────────────────
 
 class FindingRequestBody(BaseModel):
@@ -1189,6 +1371,49 @@ def _request_action_words(r: dict) -> str:
 def _local_rfa_row_exists(registry: ProjectRegistry, slug: str, key: str) -> bool:
     """Whether a local RFA row for this finding key is already in the Activity log (deduped by key, never by summary)."""
     return registry.rfa_row_exists_for_finding_key(slug, key)
+
+
+# ── The layout profiles a file system's owner chose (F1 step 2, stage A) ───────────────────────────────────────────
+
+class LayoutProfilesBody(BaseModel):
+    profile_ids: list[str]
+
+
+@router.get("/{slug}/layout-profiles")
+def get_filesystem_layout_profiles(slug: str) -> dict:
+    """The profiles available (from trellis-layout) and the ones chosen for this file system. RE's own rows: no Egeria call."""
+    from resource_explorer import layout_profile_choice as lpc
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return {"slug": slug, "chosen": lpc.chosen(registry, slug), "available": lpc.available_profiles(),
+            "changed_at": lpc.last_change(registry, slug)}
+
+
+@router.put("/{slug}/layout-profiles")
+def put_filesystem_layout_profiles(slug: str, body: LayoutProfilesBody, request: Request) -> dict:
+    """Replace the chosen set (an empty list clears it). Signed out is 401, then an unknown file system 404, then no write
+    permission 403, then the ids are validated against the shipped list as it is now: an unknown id (or a composed one) is
+    a 400 that lists every available id, and nothing is stored. Nothing leaves Resource Explorer."""
+    from resource_explorer import layout_profile_choice as lpc
+    from resource_explorer.web.routes.catalogue_scope import _require_author
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    author = _require_author(request, "choose layout profiles")
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "decision")
+    try:
+        saved = lpc.save(registry, slug, body.profile_ids, author=author)
+    except lpc.ChoiceRefused as exc:
+        if exc.kind == "unknown_profile_ids":
+            raise HTTPException(status_code=400, detail={
+                "error": "unknown_profile_ids", "message": str(exc), "unknown": exc.unknown,
+                "available": [p["id"] for p in lpc.available_profiles()]}) from exc
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"slug": slug, **saved}
 
 
 @router.post("/{slug}/findings/request-action")
@@ -1211,6 +1436,7 @@ def request_action_for_finding(slug: str, body: FindingRequestBody) -> dict:
     if not fs:
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
     require_resource_write(registry, "filesystem", slug, "publish")
+    _refuse_lab(fs, "request for action")
     try:
         fs_findings.spec_for(body.step, body.finding)
         found = fs_findings.reread(registry, slug, body.step, body.finding, body.run_id)
@@ -1308,7 +1534,7 @@ def get_filesystem_narrative_docs(slug: str) -> dict:
 
 @router.post("/{slug}/narrative-docs")
 @_logged_press("Read narrative files", outcome=_run_words)
-def run_filesystem_narrative_docs(slug: str) -> dict:
+def run_filesystem_narrative_docs(slug: str, req: QueuedPress = QueuedPress()) -> dict:
     """The press (consent is this press; the card showed the price before it): read the narrative files the newest walk
     found, whole and size-capped, chunk them by section and replace this file system's collection in Resource Explorer's
     search index. Opens no other file, writes nothing into the path, publishes nothing to Egeria. 409 when no walk has
@@ -1322,6 +1548,10 @@ def run_filesystem_narrative_docs(slug: str) -> dict:
     if not fs:
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
     require_resource_write(registry, "filesystem", slug, "start_action")
+    if req.queued:
+        from resource_explorer import filesystem_press
+
+        return filesystem_press.enqueue(registry, slug, "read-narratives")      # TR-71
     try:
         summary = narrative_docs.run_narrative_docs(fs, registry)
     except (narrative_docs.NothingToRead, narrative_docs.AlreadyRunning, narrative_docs.NotReachable,
@@ -1345,7 +1575,7 @@ def get_filesystem_class_match(slug: str) -> dict:
 
 @router.post("/{slug}/class-match")
 @_logged_press("Match data classes", outcome=lambda r: f"{r.get('columns')} columns examined · {r.get('established')} matched a data class")
-def run_filesystem_class_match(slug: str) -> dict:
+def run_filesystem_class_match(slug: str, req: QueuedPress = QueuedPress()) -> dict:
     """The press (consent is this press; the card showed what it reads before it): match every column of the newest
     profile run against the data classes Egeria holds (read as the signed-in person, read-only), with values from the
     head of each file Resource Explorer profiled, and the file names against the personal-data words. Every match is a
@@ -1359,6 +1589,12 @@ def run_filesystem_class_match(slug: str) -> dict:
     if not fs:
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
     require_resource_write(registry, "filesystem", slug, "start_action")
+    if req.queued:
+        from resource_explorer import filesystem_press
+
+        queued = filesystem_press.enqueue(registry, slug, "match-classes")       # TR-71: None = cannot hold the session here
+        if queued is not None:
+            return queued
     try:
         summary = file_class_match.run_file_class_match(fs, registry)
     except (file_class_match.NothingToMatch, file_class_match.AlreadyRunning, file_class_match.NotReachable) as exc:
@@ -1383,7 +1619,7 @@ def get_filesystem_file_profiles(slug: str) -> dict:
 
 @router.post("/{slug}/file-profiles")
 @_logged_press("Profile data files", outcome=_run_words)
-def run_filesystem_file_profiles(slug: str) -> dict:
+def run_filesystem_file_profiles(slug: str, req: QueuedPress = QueuedPress()) -> dict:
     """The press (consent is this press; the card showed the cost line before it). Profiles every data file of the newest
     walk: a `.csv` on an Egeria-led file system goes to Egeria's CSV Survey Service, every other readable file is profiled
     here. Writes nothing into the path. 409 when there is no walk yet, and 409 while a run for this file system is in
@@ -1399,6 +1635,12 @@ def run_filesystem_file_profiles(slug: str) -> dict:
     if not fs:
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
     require_resource_write(registry, "filesystem", slug, "start_action")
+    if req.queued:
+        from resource_explorer import filesystem_press
+
+        queued = filesystem_press.enqueue(registry, slug, "profile")       # TR-71: None = cannot hold the session here
+        if queued is not None:
+            return queued
     from resource_explorer.egeria_clients import Caller
 
     try:
@@ -1445,6 +1687,7 @@ def publish_filesystem_file_profiles(slug: str) -> dict:
     if not fs:
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
     require_resource_write(registry, "filesystem", slug, "publish")
+    _refuse_lab(fs, "file profiles")
     claim_key = f"{fp.PUBLISH_STEP_KEY}:{registry._normalize_slug(slug)}"
     holder = f"{fp.machine()}:{os.getpid()}:{fp._now()}"
     if not registry.take_claim(claim_key, holder, stale_after_seconds=fp.CLAIM_STALE_SECONDS):

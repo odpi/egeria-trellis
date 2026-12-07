@@ -5,7 +5,7 @@ user for laz_local_adventureworks became a wrong role through a path that left
 no trace.
 
 Import check (must resolve into the worktree):
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-credential-change-safety/packages/resource-explorer/resource_explorer/__init__.py`
+`~/localGit/egeria-v6/trellis-re-credential-change-safety/packages/resource-explorer/resource_explorer/__init__.py`
 
 ## The four changes
 

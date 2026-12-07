@@ -27,8 +27,8 @@ from __future__ import annotations
 import re
 
 from resource_explorer.egeria_absence import MISS_ANSWERS, MULTIPLE_ENTITIES_FOUND_MESSAGE_ID, egeria_message_id
+from resource_explorer.egeria_ids import is_guid_reference
 
-_GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 _MISSES = {m.lower() for m in MISS_ANSWERS}
 
 
@@ -103,7 +103,7 @@ def guid_by_qualified_name(expert, qualified_name: str, *, type_name: str | None
     if not isinstance(answer, dict) or not answer:
         raise QualifiedNameLookupError(f"unexpected answer for {qualified_name!r}: {answer!r:.120}")
     guid = _guid_of(answer)
-    if not _GUID.match(guid):
+    if not is_guid_reference(guid):
         raise QualifiedNameLookupError(f"the answer for {qualified_name!r} carries no element GUID")
     if type_name:
         have = _type_names(answer)
@@ -221,7 +221,7 @@ def guid_by_exact_value(expert, value: str, *, property_name: str, type_name: st
         if not isinstance(element, dict):
             raise QualifiedNameLookupError(f"an element in the answer for {value!r} is not an element")
         guid = _guid_of(element)
-        if not _GUID.match(guid):
+        if not is_guid_reference(guid):
             raise QualifiedNameLookupError(f"an element in the answer for {value!r} carries no element GUID")
         if type_name not in _type_names(element):
             raise QualifiedNameLookupError(f"element {guid} in the {type_name} answer for {value!r} is of type "

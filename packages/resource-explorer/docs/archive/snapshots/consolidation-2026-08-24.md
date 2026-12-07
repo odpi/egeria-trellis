@@ -185,7 +185,7 @@ Asking every session — not just the Resource Explorer ones — turned up work 
 that would also have gone quiet. Recorded here because this document is the only durable
 artifact of the sweep; the owning repos are where it should actually be resolved.
 
-**`egeria-python`** (`/Users/dwolfson/localGit/egeria-python`, the canonical checkout):
+**`egeria-python`** (`~/localGit/egeria-python`, the canonical checkout):
 
 - A new `hey_egeria` command — a general element-register view over any Open Metadata Type,
   grouped by real subtype — existed **only as uncommitted working-tree changes**. Its session

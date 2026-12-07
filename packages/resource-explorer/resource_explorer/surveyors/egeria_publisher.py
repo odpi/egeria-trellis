@@ -61,7 +61,6 @@ GITHUB_PLATFORM_DEPLOYED_IMPLEMENTATION_TYPE = "GitHub"
 # ── Egeria connection defaults (standard pyegeria env vars) ──────────────────
 _DEFAULT_PLATFORM_URL = "https://localhost:9443"
 _DEFAULT_VIEW_SERVER = "qs-view-server"
-_DEFAULT_USER = "erinoverview"
 _DEFAULT_TIMEOUT = 30
 
 
@@ -205,7 +204,8 @@ class EgeriaPublisher:
         self._identity = identity
         self.platform_url = platform_url or egeria_platform_url()
         self.view_server = view_server or egeria_view_server()
-        self.user_id = user_id or os.getenv("EGERIA_USER", _DEFAULT_USER)
+        # Not used to sign in: who acts is the signed-in person or a declared RE job.
+        self.user_id = user_id or ""
         # Not used to authenticate: who acts is the factory's business (Brief I). Kept as an
         # attribute only because callers still pass it; never read from the environment.
         self.user_password = user_password or ""
@@ -328,6 +328,12 @@ class EgeriaPublisher:
             # queued run, another person) is refused here, BEFORE the asset, homepage, documentation-source or
             # GitHub-library writes, rather than by a raw 403 at the report create after them (2026-10-13 review).
             self._require_owner_identity(result.resource_slug)
+            # Interim (2026-12-06): an Egeria with odpi/egeria #9499 anchors the findings to the repository, not to
+            # the private report, so they would take the repository's zones. Held before any write, the owner's own
+            # publish included, and recorded as waiting (private_publish.PrivateAwaitsAnchorRule).
+            from resource_explorer.private_publish import require_private_findings_publishable
+
+            require_private_findings_publishable("repo", result.resource_slug, self._private_owner)
         self._require_zones_grant_someone(result.resource_slug)
         self._connect()
 

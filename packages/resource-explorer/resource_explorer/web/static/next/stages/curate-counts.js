@@ -56,7 +56,13 @@ export function contentsUndecided(kind, view, failed = false) {
 /** Structure . N awaiting you. Repo: the plan's `awaiting` total. The plan is read lazily and can take a
  *  long time, so until it arrives this is "reading", and a plan from a server that does not send `awaiting`
  *  is "unknown" (not 0). Database Structure is placeholders today: "none yet", not "0 awaiting". */
-export function structureAwaiting(kind, plan, failed = false) {
+export function structureAwaiting(kind, plan, failed = false, review = null, reviewFailed = false) {
+  if (kind === 'filesystem') {
+    // File system Structure = the proposals to review. `review` is the server's review once read (null until then).
+    if (review && isNum(review.to_review)) return count(review.to_review);
+    if (review) return UNKNOWN;
+    return reviewFailed ? FAILED : READING;
+  }
   if (kind === 'repo') {
     if (!plan) return failed ? FAILED : READING;
     const a = plan.awaiting;
@@ -89,16 +95,23 @@ export const TAB_COUNTS = {
     { fn: (ctx) => contentsUndecided(ctx.kind, ctx.view, ctx.viewFailed), noun: 'undecided', cue: 'undecided_count' },
   ],
   curate_structure: [
-    { fn: (ctx) => structureAwaiting(ctx.kind, ctx.plan, ctx.planFailed), noun: 'awaiting you' },
+    { fn: (ctx) => structureAwaiting(ctx.kind, ctx.plan, ctx.planFailed, ctx.review, ctx.reviewFailed), noun: 'awaiting you',
+      // A file system's Structure holds proposals to review, not items awaiting a plan: its own words.
+      nounFor: { filesystem: 'to review' }, zeroFor: { filesystem: 'none to review' },
+      // "N to review" is work still to do, so it must not wear the tick that means measured: the muted "undecided" cue.
+      cueFor: { filesystem: 'undecided_count' } },
   ],
 };
 
 /** The words a tab label appends, as [{ cue, word, state }]. `ctx` = { kind, view, plan }. Empty for a tab
  *  with no counts. */
 export function tabCounts(tabId, ctx) {
-  return (TAB_COUNTS[tabId] || []).map(({ fn, noun, cue }) => {
+  return (TAB_COUNTS[tabId] || []).map(({ fn, noun, cue, nounFor, zeroFor, cueFor }) => {
     const c = fn(ctx || {});
-    return { ...countWords(c, noun, cue), state: c.state };
+    const kind = (ctx || {}).kind;
+    const w = countWords(c, (nounFor && nounFor[kind]) || noun, (cueFor && cueFor[kind]) || cue);
+    if (c.state === 'count' && c.n === 0 && zeroFor && zeroFor[kind]) w.word = zeroFor[kind];
+    return { ...w, state: c.state };
   });
 }
 

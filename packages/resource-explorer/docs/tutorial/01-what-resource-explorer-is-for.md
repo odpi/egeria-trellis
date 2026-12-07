@@ -23,7 +23,7 @@ There are two ways to reach it:
   every day, so work from one day is gone the next. It is sometimes a little behind the latest code, so a screen may
   differ slightly from a screenshot.
 - **Your own Egeria Workspaces**, from the egeria-workspaces repository. You install and configure
-  [Resource Explorer](glossary.md#resource-explorer) in a separate step. The Getting Started tutorial covers both.
+  [Resource Explorer](glossary.md#resource-explorer) in a separate step. The [deployment guide](../../../../docs/deploying-trellis-with-quickstart.md) covers both.
 
 ## The story you follow
 
@@ -153,7 +153,10 @@ can answer, it says which survey would. Part 8 shows how.
 
 ## Three promises the screen keeps
 
-- Nothing reaches Egeria until you press **Publish**.
+- Nothing you decide reaches Egeria until a person presses **Publish**. A survey run on a resource linked to a
+  project in Egeria publishes its results when it finishes, and the run dialog says so before you confirm. A
+  scheduled run does the same, writing as Resource Explorer's service account on behalf of the person who set the
+  schedule, who must be allowed to publish the resource.
 - "Nothing found" and "not looked at yet" are always shown differently. One means somebody measured and there was
   nothing. The other means nobody has looked.
 - Every answer can show where it came from.
@@ -182,7 +185,7 @@ change from release to release. Some things are marked as not built yet. Your fe
 The whole tutorial takes about two and a half hours, in parts of 10 to 25 minutes. Each part ends at a natural place
 to stop. A sign-in lasts about an hour, so you will be asked to sign in again at least once.
 
-**Not covered here.** Installing and configuring Resource Explorer is in the Getting Started tutorial. Automate,
+**Not covered here.** Installing and configuring Resource Explorer is in the [deployment guide](../../../../docs/deploying-trellis-with-quickstart.md). Automate,
 adding your own analyses, questions or surveys, and Admin are in the Advanced tutorial. So is the command line. Part 13
 points to each.
 

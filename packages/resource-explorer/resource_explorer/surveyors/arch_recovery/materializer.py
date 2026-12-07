@@ -44,6 +44,7 @@ import re
 from typing import TYPE_CHECKING
 
 from resource_explorer.egeria_timing import time_egeria_call
+from resource_explorer.egeria_ids import is_guid_reference
 from resource_explorer.config import egeria_platform_url, egeria_view_server  # noqa: E402,F401
 
 if TYPE_CHECKING:
@@ -56,12 +57,8 @@ log = logging.getLogger(__name__)
 # invented here.
 _DEFAULT_PLATFORM_URL = "https://localhost:9443"
 _DEFAULT_VIEW_SERVER = "qs-view-server"
-_DEFAULT_USER = "erinoverview"
 _DEFAULT_TIMEOUT = 30
 
-_UUID_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
-)
 
 
 class MaterializationError(RuntimeError):
@@ -98,7 +95,8 @@ class ComponentMaterializer:
         self._identity = identity
         self.platform_url = platform_url or egeria_platform_url()
         self.view_server = view_server or egeria_view_server()
-        self.user_id = user_id or os.getenv("EGERIA_USER", _DEFAULT_USER)
+        # Not used to sign in: who acts is the signed-in person or a declared RE job.
+        self.user_id = user_id or ""
         self.user_password = user_password or ""   # not used to authenticate (Brief I)
         self.timeout = timeout or int(os.getenv("PYEGERIA_TIMEOUT_SECONDS", str(_DEFAULT_TIMEOUT)))
         self._registry = registry
@@ -328,7 +326,7 @@ class ComponentMaterializer:
                 guid = self._solution_architect.create_solution_component(body)
         except Exception as exc:
             raise MaterializationError(f"Egeria rejected the new SolutionComponent: {exc}") from exc
-        if not guid or not _UUID_RE.match(guid):
+        if not guid or not is_guid_reference(guid):
             raise MaterializationError(f"Egeria returned no usable GUID for the new SolutionComponent (got {guid!r})")
 
         # Ownership + the **draft** zone, like every other element RE creates.

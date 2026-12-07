@@ -337,7 +337,7 @@ test('a journal entry POSTs {body, suggest_to} to /api/journal/database/{slug} a
   assert.match(q(document, '#journal-entries').textContent, /Archive-shaped production/);
 });
 
-test('Classic notes: legacy unsigned note has the label and a delete; a signed note has no delete', async () => {
+test('Earlier curator notes: legacy unsigned note has the label and a delete; a signed note has no delete', async () => {
   const { document, server } = await setUp('db');
   await openCurate(document);
   const legacy = q(document, '[data-curate-classic-note="n-legacy"]');
@@ -346,7 +346,7 @@ test('Classic notes: legacy unsigned note has the label and a delete; a signed n
   assert.ok(legacy.querySelector('[data-curate-note-delete]'), 'unsigned note is deletable');
   assert.match(signed.textContent, /dwolfson/);
   assert.equal(signed.querySelector('[data-curate-note-delete]'), null, 'a signed note has no delete control');
-  assert.match(band(document, 'people').textContent, /Curator notes from Classic · 2 · 1 unsigned/);
+  assert.match(band(document, 'people').textContent, /Earlier curator notes · 2 · 1 unsigned/);
   // newest first
   const ids = [...host(document).querySelectorAll('[data-curate-classic-note]')].map((e) => e.dataset.curateClassicNote);
   assert.deepEqual(ids, ['n-signed', 'n-legacy']);

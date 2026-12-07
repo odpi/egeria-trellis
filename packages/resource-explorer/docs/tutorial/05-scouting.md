@@ -11,7 +11,7 @@ Explorer. The file system's survey is different: Egeria runs it, so it writes to
 
 *Screens read on 2026-11-02.* The screenshots show `coco_pharma_trial` and `loading_bay_trial`, as in part 3. Use
 `coco_pharma` and `loading_bay` on yours. The sidebar in some screenshots lists work lists that a new Quickstart
-does not have; ignore them (gap G25).
+does not have; ignore them.
 
 ## 5a. The database
 
@@ -43,7 +43,7 @@ does not have; ignore them (gap G25).
 
    The card shows ◔ "running · started just now", and **Run…** becomes **Re-run…**. The line under the card says
    the results "appear … in the question rows as each step lands". It names the survey by its internal name,
-   "GovActionProcess::DatabaseScoutingSurvey" (gap G16).
+   "GovActionProcess::DatabaseScoutingSurvey".
 
    On the Quickstart this took a few seconds. When it finishes, **Activity** in the header has a new entry,
    "Database Scouting Scan: 3 steps: all ran".
@@ -78,7 +78,7 @@ does not have; ignore them (gap G25).
    - **Was this right?**, with a thumbs-up, a dash and a thumbs-down. Part 9 uses it.
    - **ask in chat ›**, beside the question. Part 8 uses it.
 
-   The source line names analyses by their internal ids, such as "schema_inventory" (gap G16).
+   The source line names analyses by their internal ids, such as "schema_inventory".
 
 6. **Click the numbers behind this › on "How big is this database".**
 
@@ -112,10 +112,10 @@ does not have; ignore them (gap G25).
   can see. A broader account may see more ("Broader access may reveal more.").
 - **A ✓ whose words say part of it was not measured.** "Is this database alive" has ✓, and under it: "statistics_
   freshness has not run, so this answer is partial", with **run** beside "statistics_freshness · not yet run". Read
-  the words under a mark, not only the mark (gap G13). Running that one analysis is part 6's kind of step.
+  the words under a mark, not only the mark. Running that one analysis is part 6's kind of step.
 - **The run fails.** The card shows ✕ with the reason, and the Activity entry says what failed. (Not shown here.)
 - **A step needs another step first, or needs to read rows the account cannot read.** The row says so and offers a
-  choice before anything runs. (Not shown here: the Scouting survey did not need either on the Quickstart; gap G22.)
+  choice before anything runs. (Not shown here: the Scouting survey did not need either on the Quickstart.)
 
 ## 5b. The repository
 
@@ -165,7 +165,7 @@ keeps the result. So this section writes to Egeria, and it needs one step first.
    The line changes to "✓ root folder attached · read back" and a time. "read back" means Resource Explorer asked
    Egeria afterwards and Egeria has it.
 
-   If you skip this step, **Survey** in step 3 does nothing that you can see (gap G29).
+   If you skip this step, **Survey** in step 3 does nothing that you can see.
 
 3. **Go back to 1 Scouting › Survey & analyses, and click Survey once.**
 
@@ -207,13 +207,13 @@ Two things on the screen can mislead:
 
 - Under "EGERIA'S OWN SURVEYS", the row "Survey Folder" also turns ✓, with **Run in Egeria →**. It is the same run
   as the card's **Survey**, shown twice. Do not press it as well; it would survey the folder again.
-- The file system's header still reads "never surveyed · not published to Egeria" after these steps (gap G11).
+- The file system's header still reads "never surveyed · not published to Egeria" after these steps.
 
 **What can go wrong.**
 
-- **Survey does nothing.** The root folder is not attached. Do step 2, then press **Survey** again (gap G29).
+- **Survey does nothing.** The root folder is not attached. Do step 2, then press **Survey** again.
 - **"Egeria cannot read …"** on the first line. The canonical mount is not a path Egeria can see. Check it against
-  Getting Started; part 3b, step 3. (Not shown here.)
+  the path Egeria's container sees, as in part 3, and correct it. (Not shown here.)
 
 ## What you have now
 

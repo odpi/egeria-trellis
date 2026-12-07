@@ -4,8 +4,8 @@ Runner: Claude Sonnet 5.5 (subagent). **COMPLETED, all experiments run, everythi
 
 ## Build and environment
 - Platform container `quickstart-egeria-main` on image `egeria-quickstart-platform:local`, created **2026-10-05T14:19:48Z**, version 6.2-SNAPSHOT (container started 14:39Z). Integration daemon `qs-integration-daemon`, view server `qs-view-server`.
-- Worktree `/Users/dwolfson/localGit/egeria-v6/trellis-re-scratch-test2`, branch `re/scratch-cataloguer-test2-evidence` from `origin/main` e676ac16; `resource_explorer.__file__` and pyegeria (6.1.15) resolved inside that worktree's `.venv`.
-- Egeria source read-only at `/Users/dwolfson/localGit/egeria-v6/egeria` (origin/main `c8d29517`): `PostgresDatabaseSurveyActionService` (reads `includeSchemaNames` / `excludeSchemaNames` with `getArrayRequestOrConfigurationProperty`), `SurveyActionServiceConnector` (request parameter split on "," without trimming; otherwise `getArrayConfigurationProperty(name, connectionBean.getConfigurationProperties(), ...)`), `PostgresPlaceholderProperty`.
+- Worktree `~/localGit/egeria-v6/trellis-re-scratch-test2`, branch `re/scratch-cataloguer-test2-evidence` from `origin/main` e676ac16; `resource_explorer.__file__` and pyegeria (6.1.15) resolved inside that worktree's `.venv`.
+- Egeria source read-only at `~/localGit/egeria-v6/egeria` (origin/main `c8d29517`): `PostgresDatabaseSurveyActionService` (reads `includeSchemaNames` / `excludeSchemaNames` with `getArrayRequestOrConfigurationProperty`), `SurveyActionServiceConnector` (request parameter split on "," without trimming; otherwise `getArrayConfigurationProperty(name, connectionBean.getConfigurationProperties(), ...)`), `PostgresPlaceholderProperty`.
 - Scripts (not committed): `/private/tmp/claude-501/-Users-dwolfson/2a2f2e43-62b8-42b6-9039-7d61b315c869/scratchpad/sct2/` (`sct2lib.py`, `sct2_run.py`, ...). Everything created is named `scratch_cat_test2` / `scratch_cat_role2` / `scratch-cat-test2`.
 
 ## Step 0: baseline (10:24 CDT = 15:24Z)

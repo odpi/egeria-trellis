@@ -129,6 +129,12 @@ CANDIDATES_KEY = "candidateClassifications"
 #: field for it (only an int `qualityScore`). Read back by egeria_reader into subtype_data under the same name.
 QUALITY_SCORES_KEY = "qualityScores"
 
+#: The key, inside a RelationshipAdviceAnnotation's `jsonProperties`, that holds the related entity's NAME. Egeria's
+#: `RelationshipAdviceAnnotationProperties` reads `relatedEntityGUID` (a GUID), and strict property validation
+#: (Egeria 6.4) rejects `relatedEntityName`; before it, Egeria dropped the name silently. Read back by egeria_reader
+#: into subtype_data under the same name.
+RELATED_ENTITY_NAME_KEY = "relatedEntityName"
+
 
 def classification_fields(ann) -> dict:
     """A ClassificationAnnotation's proposal in the only fields Egeria 6.2 keeps for it.
@@ -296,22 +302,40 @@ def build_annotation_props(ann, qualified_name: str) -> dict:
             props["schemaType"] = st
 
     elif atype == AnnotationType.RELATIONSHIP:
+        reg = getattr(ann, "related_entity_guid", "")
         ren = getattr(ann, "related_entity_name", "")
         rtn = getattr(ann, "relationship_type_name", "")
+        # The GUID goes in Egeria's own field, only when RE holds one: it never sends a name there, or a made-up value.
+        if reg:
+            props["relatedEntityGUID"] = reg
+        # The name rides in jsonProperties (as a QualityAnnotation's scores do), alongside whatever the producer put there.
         if ren:
-            props["relatedEntityName"] = ren
+            carried = dict(ann.json_properties or {})
+            carried[RELATED_ENTITY_NAME_KEY] = ren
+            props["jsonProperties"] = json.dumps(carried)
         if rtn:
             props["relationshipTypeName"] = rtn
 
     elif atype == AnnotationType.RESOURCE_PHYSICAL_STATUS:
-        # No native typed field is registered for this subtype's payload yet
-        # (see ResourcePhysicalStatusAnnotation's docstring — its real fixed
-        # fields describe a filesystem resource, not this finding), so the
-        # bag travels as additionalProperties, same as any other
-        # not-yet-natively-typed field on a registered subtype.
-        pp = getattr(ann, "physical_properties", {})
-        if pp:
-            props["additionalProperties"] = to_string_map(pp)
+        # Egeria's own fields where the producer has them (a file system's activity): the two DATE fields as epoch
+        # milliseconds and `resourceProperties` (map<string,string>). Each only when set, so `db_resilience`, which
+        # sets none of them, is byte-identical on the wire. Its bag (`physical_properties`) has no field of the type's
+        # own and travels as additionalProperties, after any envelope the producer set. `size` is never sent (an INT
+        # in Egeria's typedef; ResourcePhysicalStatusAnnotation's docstring).
+        for field_name, wire in (("resource_update_time", "resourceUpdateTime"),
+                                 ("resource_last_accessed_time", "resourceLastAccessedTime")):
+            when = getattr(ann, field_name, None)
+            if when is not None:
+                if isinstance(when, bool) or not isinstance(when, int):
+                    raise TypeError(f"ResourcePhysicalStatusAnnotation.{field_name} must be epoch milliseconds (an int) "
+                                    f"or None, got {when!r}")
+                props[wire] = when
+        rp = getattr(ann, "resource_properties", None) or {}
+        if rp:
+            props["resourceProperties"] = to_string_map(rp)
+        ap = {**(getattr(ann, "additional_properties", None) or {}), **(getattr(ann, "physical_properties", None) or {})}
+        if ap:
+            props["additionalProperties"] = to_string_map(ap)
 
     elif atype == AnnotationType.DATA_GRAIN:
         # Native typed fields — the names are known from the Egeria Java
@@ -362,15 +386,59 @@ def build_annotation_props(ann, qualified_name: str) -> dict:
             props["additionalProperties"] = to_string_map(ap)
 
     elif atype == AnnotationType.FINGERPRINT:
-        # The native field names for this subtype are NOT known in this
-        # environment (see FingerprintAnnotation's docstring), so the payload
-        # travels as additionalProperties rather than being guessed into
-        # typed fields that would silently land nowhere.
-        fp = getattr(ann, "fingerprint_properties", {})
-        if fp:
-            props["additionalProperties"] = to_string_map(fp)
+        # Egeria's own fields (FingerprintAnnotationProperties: `fingerprint`, `fingerprintAlgorithm`) where the
+        # producer has them, a file's content hash; only when set. `hash` (a Java long) is never sent. A schema
+        # fingerprint's bag (`fingerprint_properties`) has no field of the type's own and travels as
+        # additionalProperties, after any envelope the producer set: `db_derived`, which sets neither the typed fields
+        # nor an envelope, is byte-identical on the wire.
+        value = getattr(ann, "fingerprint", "")
+        if value:
+            props["fingerprint"] = str(value)
+        algorithm = getattr(ann, "fingerprint_algorithm", "")
+        if algorithm:
+            props["fingerprintAlgorithm"] = str(algorithm)
+        ap = {**(getattr(ann, "additional_properties", None) or {}), **(getattr(ann, "fingerprint_properties", None) or {})}
+        if ap:
+            props["additionalProperties"] = to_string_map(ap)
 
     return props
+
+
+#: odpi/egeria #9499: the body Data Discovery's createAnnotation reads, and its one extra key.
+ANNOTATION_REQUEST_CLASS = "NewAnnotationRequestBody"
+DESCRIBED_ELEMENT_KEY = "describedElementGUID"
+
+
+def pyegeria_sends_described_element(discovery) -> bool:
+    """Whether this pyegeria's `create_annotation` takes `described_element_guid` (pyegeria 6.3.8 and later)."""
+    import inspect
+
+    try:
+        return "described_element_guid" in inspect.signature(discovery.create_annotation).parameters
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def create_annotation_in_egeria(discovery, body: dict):
+    """`discovery.create_annotation(body=...)`, passing a body's `describedElementGUID` the way pyegeria takes it.
+
+    pyegeria 6.3.8 and later take it as `described_element_guid` and send a NewAnnotationRequestBody. An earlier
+    pyegeria cannot send it (it validates the body as a NewElementRequestBody and would drop the key, or refuse the
+    class), so the key is left out and the body sent as a NewElementRequestBody, with a warning: Egeria then takes
+    the resource the report describes as the described element, as it did before #9499.
+    """
+    described = body.get(DESCRIBED_ELEMENT_KEY) if isinstance(body, dict) else None
+    if not described:
+        return discovery.create_annotation(body=body)
+    plain = {k: v for k, v in body.items() if k != DESCRIBED_ELEMENT_KEY}
+    if plain.get("class") == ANNOTATION_REQUEST_CLASS:
+        plain["class"] = "NewElementRequestBody"
+    if pyegeria_sends_described_element(discovery):
+        return discovery.create_annotation(body=plain, described_element_guid=described)
+    log.warning("This pyegeria cannot send describedElementGUID (needs 6.3.8 or later); annotation %s is sent "
+                "describing the report's resource instead of %s",
+                (body.get("properties") or {}).get("qualifiedName", "?"), described)
+    return discovery.create_annotation(body=plain)
 
 
 def build_annotation_body(ann, qualified_name: str, report_guid: str) -> dict:
@@ -382,8 +450,11 @@ def build_annotation_body(ann, qualified_name: str, report_guid: str) -> dict:
     they diverged, a retried annotation would differ from the one the direct
     path would have written, which is exactly the class of drift the outbox
     exists to remove rather than introduce.
+
+    A finding with `described_element_guid` is sent as a NewAnnotationRequestBody
+    carrying `describedElementGUID` (odpi/egeria #9499); see `create_annotation_in_egeria`.
     """
-    return {
+    body = {
         "class": "NewElementRequestBody",
         "parentGUID": report_guid,
         "parentRelationshipTypeName": "ReportedAnnotation",
@@ -406,10 +477,23 @@ def build_annotation_body(ann, qualified_name: str, report_guid: str) -> dict:
         # This is preferable to stamping each annotation: one property per
         # annotation, set at creation, instead of N classification calls that a
         # later code path can forget.
+        #
+        # odpi/egeria #9499 (38ae6032) changes this on a platform that has it:
+        # an annotation added to a report is anchored to the element the report
+        # describes, and this anchorGUID is used only when the report describes
+        # none (AnnotationHandler.createOrReuseAnnotation, lines 191-240). A
+        # private report's findings are therefore held there
+        # (private_publish.PrivateAwaitsAnchorRule); a public report's go
+        # ahead, anchored to the resource.
         "isOwnAnchor": False,
         "anchorGUID": report_guid,
         "properties": build_annotation_props(ann, qualified_name),
     }
+    described = (getattr(ann, "described_element_guid", "") or "").strip()
+    if described:
+        body["class"] = ANNOTATION_REQUEST_CLASS
+        body[DESCRIBED_ELEMENT_KEY] = described
+    return body
 
 
 def publish_annotations(
@@ -504,7 +588,7 @@ def publish_annotations(
 
         body = build_annotation_body(ann, qualified_name, report_guid)
         try:
-            guid = discovery.create_annotation(body=body)
+            guid = create_annotation_in_egeria(discovery, body)
         except Exception as exc:
             # pyegeria's text for a 400 names only the URL; Egeria's own reason is in the response body.
             from resource_explorer.egeria_absence import egeria_error_detail

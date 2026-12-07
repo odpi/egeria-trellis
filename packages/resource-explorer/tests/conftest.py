@@ -336,6 +336,11 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
+        "anchor_rule_default: run with RE_ANNOTATION_ANCHOR_RULE unset (private findings held), not the "
+        "'report' rule every other test runs with (annotation_anchor_rule_is_report)",
+    )
+    config.addinivalue_line(
+        "markers",
         "fresh_registry_schema: build this test's SQLite registries from an empty "
         "file, not from the per-process template (for tests about what "
         "_init_schema does to an empty database; see tests/registry_template.py)",
@@ -1110,3 +1115,15 @@ def no_live_publish_readback(request, monkeypatch):
     from resource_explorer import presser_hold
 
     monkeypatch.setattr(presser_hold, "read_published_by", lambda report_guid: "")
+
+
+@pytest.fixture(autouse=True)
+def annotation_anchor_rule_is_report(monkeypatch, request):
+    """The private-publish tests written before odpi/egeria #9499 model a platform that anchors a report's findings to
+    the report, so they run with `RE_ANNOTATION_ANCHOR_RULE=report`. The default (unset: private findings held) is
+    tested in tests/test_private_findings_anchor_rule.py, whose tests carry `@pytest.mark.anchor_rule_default`."""
+    if request.node.get_closest_marker("anchor_rule_default") is None:
+        monkeypatch.setenv("RE_ANNOTATION_ANCHOR_RULE", "report")
+    else:
+        monkeypatch.delenv("RE_ANNOTATION_ANCHOR_RULE", raising=False)
+    yield

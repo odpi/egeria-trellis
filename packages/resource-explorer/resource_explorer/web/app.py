@@ -237,6 +237,18 @@ def _token_refusal_in(exc: BaseException):
     return None
 
 
+def _lab_refused(request, exc):
+    """A lab file system's Egeria write (`lab_mode.LabNoEgeria`): 409 with the lab sentence, `refused_by: lab`."""
+    return JSONResponse(status_code=409, content={"detail": str(exc), "refused_by": "lab"})
+
+
+def _lab_refusal_in(exc: BaseException):
+    """The lab refusal a route wrapped (an `except Exception` turning it into a 500), so the person still reads why."""
+    from resource_explorer.lab_mode import lab_in_chain
+
+    return lab_in_chain(exc)
+
+
 async def _http_exception_or_token_refused(request, exc):
     """F60: an HTTPException a route raised while handling Egeria's refusal of the person's token answers the
     401 marker (the refusal's own sentence), whatever status the route chose; every other HTTPException is
@@ -246,6 +258,9 @@ async def _http_exception_or_token_refused(request, exc):
     refused = _token_refusal_in(exc)
     if refused is not None:
         return _egeria_token_refused(request, refused)
+    lab = _lab_refusal_in(exc)
+    if lab is not None:
+        return _lab_refused(request, lab)
     return await http_exception_handler(request, exc)
 
 
@@ -257,6 +272,9 @@ def _unhandled_or_token_refused(request, exc):
     refused = _token_refusal_in(exc)
     if refused is not None:
         return _egeria_token_refused(request, refused)
+    lab = _lab_refusal_in(exc)
+    if lab is not None:
+        return _lab_refused(request, lab)
     return PlainTextResponse("Internal Server Error", status_code=500)
 
 
@@ -272,6 +290,9 @@ def _install_egeria_identity_handlers() -> None:
     app.add_exception_handler(EgeriaRefused, _egeria_refused)
     app.add_exception_handler(EgeriaTokenRefused, _egeria_token_refused)
     app.add_exception_handler(PlatformNotAllowed, _platform_not_allowed)
+    from resource_explorer.lab_mode import LabNoEgeria
+
+    app.add_exception_handler(LabNoEgeria, _lab_refused)
     # F60: the refusal is answered the same way when a route wrapped it (see `_token_refusal_in`).
     app.add_exception_handler(StarletteHTTPException, _http_exception_or_token_refused)
     app.add_exception_handler(Exception, _unhandled_or_token_refused)

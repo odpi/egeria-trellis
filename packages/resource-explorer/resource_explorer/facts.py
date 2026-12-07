@@ -1277,6 +1277,7 @@ UNDECLARED_KINDS = {
 _LIVE_READ_NOTES = {
     "resource_reachability": "Read from the newest stored reach check",
     "survey_price": "Read from the stored walk and runs; nothing is run to price it",
+    "narrative_heads": "Read from the newest walk that read narrative file heads; nothing is run to read it",
 }
 
 

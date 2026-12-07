@@ -80,7 +80,7 @@ class RemoteFileSystemSurveyor:
             log.info("%s: %s not read: %s", self.filesystem.slug, rel_path, exc)
             return None
 
-    def run(self, *, walk_extensions: bool = True) -> dict:
+    def run(self, *, walk_extensions: bool = True, content_work: "we.ContentWork | None" = None) -> dict:
         started = time.monotonic()
         inaccessible: list[dict] = []
         files, walk = self._walk(inaccessible)
@@ -164,7 +164,11 @@ class RemoteFileSystemSurveyor:
         }
         if walk_extensions:
             sd["walk_files"] = rows
-            sd["walk_hash_limit_bytes"] = we.hash_limit_bytes()
+            # An object's "hash" is the ETag the listing gave: no byte is read for it, so it is kept whatever the content
+            # work (T71-3a) and its limit stays the nominal one. The narrative heads ARE reads, and follow `content_work`.
+            sd["walk_hash_limit_bytes"] = we.hash_limit_bytes(we.ContentWork(hash=True))
+            work = we.resolve_content_work(content_work)
+            sd["walk_content_work"] = {"hash": work.hash, "heads": work.heads}
             sd["walk_hash_algorithm"] = we.ETAG_ALGORITHM
         return sd
 

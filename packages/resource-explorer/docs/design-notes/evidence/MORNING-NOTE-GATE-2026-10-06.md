@@ -10,7 +10,7 @@ is named. The gate on coco_pharma is the first live use of the fixed commit path
 |---|---|
 | Serving | **8813** (the gate build), not 8810 |
 | main HEAD | `46aaf5dbf54ceff5feca5846630769c8111009e1` (merge of PR #501) |
-| Worktree | `/Users/dwolfson/localGit/egeria-v6/trellis/.claude/worktrees/wt-relgraph`, detached at that HEAD, clean (0 status entries) |
+| Worktree | `~/localGit/egeria-v6/trellis/.claude/worktrees/wt-relgraph`, detached at that HEAD, clean (0 status entries) |
 | Process | pid 82489, started Tue Oct 6 07:08:01 2026, cwd = that worktree; `GET /` returns 200 (coordinator re-checked) |
 | Environment | the main checkout's `.env` loaded (key names only on record: EGERIA_*, PREFECT_*, TRELLIS_*, FEEDBACK_ADMIN_TOKEN, GITHUB_TOKEN, PORT) |
 | Migrations since 8810's code | none in the last four merges (the one new table, `catalogue_commit_proofs`, exists since 2026-10-05) |

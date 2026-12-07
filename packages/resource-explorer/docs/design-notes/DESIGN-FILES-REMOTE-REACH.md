@@ -15,7 +15,7 @@ for the owner to confirm; nothing here reopens Files step 1.
 egeria-workspaces subfolders at `/deployments/*` (the exchange area's
 data lake, landing area, loading bay, distribution hub and treasury
 history; `work`; the platform's runtime volumes). Host paths such as
-`/Users/dwolfson/localGit/egeria-v6` are invisible to it, and the paths
+`~/localGit/egeria-v6` are invisible to it, and the paths
 that are visible differ from their host paths. A root folder whose
 `pathName` is a host path never resolves inside Egeria.
 

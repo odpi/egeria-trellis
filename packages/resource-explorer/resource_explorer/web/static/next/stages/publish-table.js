@@ -15,6 +15,7 @@
  * across surveys, and its line says so (`r.choice.standing`).
  */
 import { stateEntry } from '/static/next/glyphs.js';
+import { shortGuid } from '/static/next/guid-label.js';
 import { getPublishTable, setPublishChoice, getFilesystemReach, publishChosenMeasures, requestFilesystemFindingAction } from '/static/re-api.js';
 import { state, esc, openCurate } from '/static/next/app.js';
 import { fmtBytes } from '/static/next/stages/native-report.js';
@@ -34,7 +35,7 @@ export const REQUEST_ACTION_NOTE = 'A request goes to Egeria only when you press
 /** What a request ended with, from the server's own answer (never from the click). */
 export function requestActionWords(out) {
   if (out && out.nothing_new) return 'already requested · nothing new';
-  return `requested · RFA ${String((out && out.annotation_guid) || '').slice(0, 8)}`;
+  return `requested · RFA ${shortGuid((out && out.annotation_guid) || '')}`;
 }
 const lastPress = new Map();                                   // slug -> the words the last press ended with, kept across redraws
 
@@ -135,7 +136,8 @@ function requestActionHtml(r, signedIn, entityType) {
     <button type="button" data-request-action data-ra-step="${esc(o.step)}" data-ra-finding="${esc(o.finding)}" data-ra-run="${esc(o.run_id)}"
       title="${esc(REQUEST_ACTION_TITLE)}"
       class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60">${REQUEST_ACTION}</button>
-    <span class="block text-provenance text-ink-muted">${esc(REQUEST_ACTION_NOTE)}</span>
+    <span class="block text-provenance text-ink-muted">${esc(REQUEST_ACTION_NOTE)}</span>${(o.fidelity || []).map((w) => `
+    <span class="block text-provenance text-ink-muted" data-request-action-fidelity>${esc(w)}</span>`).join('')}
     <span class="block text-provenance text-ink-muted" data-request-action-feedback></span></span>`;
 }
 

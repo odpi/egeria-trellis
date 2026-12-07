@@ -22,6 +22,7 @@ from unittest.mock import create_autospec
 import pytest
 
 from resource_explorer.registry import FileSystemEntity, ProjectRegistry
+from resource_explorer.surveyors.filesystem import walk_extensions as we
 
 FS_STEPS = ("fs_activity", "fs_change_rates", "fs_duplicates", "fs_layout_signals", "fs_permissions")
 
@@ -67,7 +68,7 @@ def _walk(registry, fs) -> dict:
     from resource_explorer.surveyors.filesystem import walk_extensions as we
     from resource_explorer.surveyors.filesystem.local_filesystem_surveyor import LocalFileSystemSurveyor
 
-    sd = LocalFileSystemSurveyor(fs, registry).run(profile_contents=False, walk_extensions=True)
+    sd = LocalFileSystemSurveyor(fs, registry).run(profile_contents=False, walk_extensions=True, content_work=we.ContentWork(hash=True, heads=True))
     we.attach_extensions(fs, registry, sd, led_by="re")
     sd.pop("walk_files", None)
     registry.add_filesystem_survey(fs.slug, sd["surveyed_at"], sd)

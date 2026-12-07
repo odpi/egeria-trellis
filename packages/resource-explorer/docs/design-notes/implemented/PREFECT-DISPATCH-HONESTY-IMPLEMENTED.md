@@ -8,7 +8,7 @@
 **Branch:** `re/prefect-dispatch-honesty`, off `origin/main` (`df00aa1a`, confirmed the current tip
 before starting — `origin/main` had moved from `3de3b1fa` to `df00aa1a`, #333/step_runs-snapshot,
 between the worktree being created and work starting). Built in an isolated worktree
-(`/Users/dwolfson/localGit/egeria-v6/trellis-re-prefect-honesty`), never in the shared checkout.
+(`~/localGit/egeria-v6/trellis-re-prefect-honesty`), never in the shared checkout.
 Confirmed no file overlap with the concurrently-landing `re/prefect-overhead-profile`
 (`git merge-tree --write-tree origin/re/prefect-overhead-profile origin/main` — clean, that branch
 only touches docs/a CSV, not the Python files this branch changes).

@@ -4,7 +4,7 @@ Slice: REPLY-DESIGNER-CURATE-AND-UNDERSTANDING-ALL-KINDS.md, "Two things to fix
 before anything is drawn" item 2 and section 3/4. Backend only; no /next UI.
 
 Module resolved to the worktree before any test:
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-understanding-db-charts/packages/resource-explorer/resource_explorer/__init__.py`
+`~/localGit/egeria-v6/trellis-re-understanding-db-charts/packages/resource-explorer/resource_explorer/__init__.py`
 
 Tests ran with `PGVECTOR_PORT=1` and `REGISTRY_DATABASE_URL` pointing at a temp
 SQLite file; the test registries are per-test SQLite files. Shared Postgres

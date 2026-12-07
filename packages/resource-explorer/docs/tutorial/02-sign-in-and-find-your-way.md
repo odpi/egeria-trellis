@@ -4,7 +4,7 @@ The next weekly drop is coming, and Peter needs to get in first. Once you sign i
 user id at the top right. Everything you do from then on is recorded under it.
 
 **Before you start.** You need the address of your Resource Explorer, and Peter Profile's Quickstart user id and
-password. The Getting Started tutorial gives you all three. The usual address is `http://localhost:8810/`. This part
+password. The [deployment guide](../../../../docs/deploying-trellis-with-quickstart.md) gives you all three. The usual address is `http://localhost:8810/`. This part
 takes about ten minutes, and it changes nothing.
 
 *Screens read on 2026-11-02.*
@@ -82,9 +82,8 @@ takes about ten minutes, and it changes nothing.
 
 ## What can go wrong
 
-- **A wrong password.** The panel stays, with a message. Not shown here (gap G22).
-- **Egeria is not running.** You cannot sign in, because Egeria is what checks the password. Not shown here (gap
-  G22).
+- **A wrong password.** The panel stays, with a message. Not shown here.
+- **Egeria is not running.** You cannot sign in, because Egeria is what checks the password. Not shown here.
 - **After about an hour, you are signed out.** A "Signed out" banner appears with a **Sign in** button. Sign in again
   and carry on. Nothing you saved is lost.
 - **On the hosted demo, the data is reset every day.** If you stop and come back the next day, the data sources you

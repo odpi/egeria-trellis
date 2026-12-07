@@ -13,8 +13,8 @@ from tests.library_step_install import library_installed, staleness_installed  #
 from tests.test_engine_host_e4 import DB_GUID, _sweep, egeria, reg  # noqa: F401 - fixtures and helpers reused
 
 ALL = "change_rates, database_staleness, hub_tables, statistics_freshness"
-FS_ALL = "fs_activity, fs_change_rates, fs_duplicates, fs_layout_signals, fs_permissions"
-FILES_NONE = f"Files host: none installed (5 missing: {FS_ALL})"
+FS_ALL = "fs_activity, fs_change_rates, fs_duplicates, fs_layout_conformance, fs_layout_signals, fs_permissions"
+FILES_NONE = f"Files host: none installed (6 missing: {FS_ALL})"
 FILES_ALL = f"Files host: {FS_ALL} (none missing)"
 SET_NOTE = "not in the catalog: a missing set step is not detected"
 

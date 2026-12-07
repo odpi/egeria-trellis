@@ -252,7 +252,7 @@ greppable or ancestor-naming consumer could live:
   .github/workflows/**: nothing. No build, container, or CI config
   references this path at all.
 - **egeria-workspaces-fs** (the live bind-mounted checkout,
-  `/Users/dwolfson/localGit/egeria-v6/egeria-workspaces-fs`): nothing.
+  `~/localGit/egeria-v6/egeria-workspaces-fs`): nothing.
 - **Docs that tell a human where definitions live**, found and fixed:
   - `docs/open-stack-checklist.md` §"What has to come back, and in this
     order" — the platform-reset recovery checklist. Added the new

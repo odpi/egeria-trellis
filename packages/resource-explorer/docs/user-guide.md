@@ -2,11 +2,11 @@
 
 **Status:** live. Investigations, work lists, private work, the questions, Curate, Publish, Files and live status are current.
 
-**Last revised:** 2026-10-28 (the date of the commit that last changed this guide)
+**Last revised:** 2026-12-04 (the date of the commit that last changed this guide)
 
 Resource Explorer (RE) discovers, surveys, and catalogs information resources using Egeria as the metadata catalog. This guide is organized by what you are trying to do. Each section opens with the words the screen uses and ends with what is not built yet, with a date.
 
-**How far to trust the screen words.** The words in quotation marks and bold below were read on the running app (port 8813, signed in) on 2026-10-28, on a repository (docling), a file system (loading_bay) and databases. A sentence marked "(not re-verified on 2026-10-28)" is one the writer could not open that day, with the reason beside it. Where the screen still shows a defect, this guide describes the intended behavior and says the pending status-words change fixes it; it does not present the defect as a feature.
+**How far to trust the screen words.** The words in quotation marks and bold below were read on the running app (signed in) on 2026-10-28, on a repository (docling), a file system (loading_bay) and databases. A sentence marked "(not re-verified on 2026-10-28)" is one the writer could not open that day, with the reason beside it. Where the screen showed a defect when this guide was checked, the guide describes the intended behavior and does not present the defect as a feature.
 
 1. [Start here](#1-start-here)
 2. [The words and marks](#2-the-words-and-marks)
@@ -29,7 +29,7 @@ Resource Explorer (RE) discovers, surveys, and catalogs information resources us
 uv run resource-explorer web     # → http://localhost:8810
 ```
 
-The app is served at `/`. The browser tab's title still carries the name of an older route; that is a defect, fixed in the pending status-words PR, and the address is `/`.
+The app is served at `/`.
 
 ### Signing in
 
@@ -39,7 +39,7 @@ Your password is used once, to get an Egeria token, and is never stored. From th
 
 **Sessions last about an hour**, because that is how long Egeria's tokens last, and they all end when the Egeria platform restarts. When yours lapses the sign-in panel reappears; sign in again and carry on. If the Egeria platform restarts while you are signed in, the next thing you press is refused and the sign-in panel tells you why — "your Egeria sign-in is no longer valid (Egeria restarted since you signed in) · sign in again" — rather than the plain "session has expired" words; nothing you pressed ran. Opening Resource Explorer from inside the Egeria Portal skips this entirely: the Portal hands over the token it already holds.
 
-The header shows who you are signed in as (your user id), and **Sign out** ends the session. Intended behavior: the header always reads your user id while you are signed in. Today, with no investigation selected, the header's connection-details control can read "not signed in" even though you are signed in; that is a defect, fixed in the pending status-words PR, and the sign-in itself is not affected.
+The header shows who you are signed in as (your user id), and **Sign out** ends the session. While you are signed in the header reads your user id; while sign-in is still being checked it reads "checking sign-in…".
 
 ### The screen
 
@@ -59,7 +59,7 @@ The header shows who you are signed in as (your user id), and **Sign out** ends 
 
 Everything you publish to Egeria is written **as you**. Egeria's own record shows your user id, and the elements you create are owned by you. A run that a person starts in the Explorer, or that a schedule starts later, publishes in the same way, with the same care about whose work it is (see "Who can see an investigation, and private investigations").
 
-**Resource Explorer adds no zone of its own.** Egeria "zones" are the labels a deployment uses to say who may see or change an element. By default RE sends none, so what you publish follows the deployment's normal rules. The Curate band on a resource reads "zones: none · everyone visible". A draft is a *content status* (a draft is something a person has not yet accepted), not a zone. The older "draft zone" (`resource-explorer-draft`) was retired on 2026-10-08. A deployment can still choose to configure one; ask whoever runs your Explorer (the admin guide, "Governance zones", says how).
+**Resource Explorer adds no zone of its own.** Egeria "zones" are the labels a deployment uses to say who may see or change an element. By default RE sends none, so what you publish follows the deployment's normal rules. The Curate band on a resource reads "zones: none · everyone visible". A draft is a *content status* (a draft is something a person has not yet accepted), not a zone. The older "draft zone" (`resource-explorer-draft`) was retired on 2026-10-08. A deployment can still choose to configure one; ask whoever runs your Explorer (the [configuration guide](configuration-guide.md), "Governance zones", says how).
 
 - **Egeria's zones decide who may curate.** Where no governance zone is in use, any signed-in person may accept, reject or publish. Where zones are in use, you may change an element only if Egeria's zone security would let you update it; a Portal curator or admin role may always. A refused row says "not permitted" and why.
 - **Accepting is a decision, not a write.** Accepting or rejecting a finding records your decision in RE. Nothing reaches Egeria until someone presses **Publish** (see section 6).
@@ -112,7 +112,7 @@ RE shows a state as a **mark plus a short word** on the thing itself. Hover (or 
 
 ### The chips on Curate
 
-A database's Curate page, under "What gets published", shows three chips: **published by RE 2 ✓**, **attached 4 schemas ✓** and **cataloged by Egeria 0 schemas ◌ not checked since 00:54** (the counts are an example). A chip reads either ✓ or ◌ with the cue **not checked since <time>**. A chip is a statement about the last time RE read Egeria, not about Egeria now. The band also carries a sentence that repeats two of these facts ("4 schemas attached · 4 in Egeria"); intended behavior is one count per fact, shown by the chips. Today the sentence and the chip can disagree, a defect fixed in the pending status-words PR.
+A database's Curate page, under "What gets published", shows three chips: **published by RE 2 ✓**, **attached 4 schemas ✓** and **cataloged by Egeria 0 schemas ◌ not checked since 00:54** (the counts are an example). A chip reads either ✓ or ◌ with the cue **not checked since <time>**. A chip is a statement about the last time RE read Egeria, not about Egeria now. The band also carries a sentence that repeats two of these facts ("4 schemas attached · 4 in Egeria"); intended behavior is one count per fact, shown by the chips. On 2026-10-28 the sentence and the chip could disagree (observed 2026-10-28, not re-checked).
 
 ### The absence words
 
@@ -148,7 +148,7 @@ In Curate, a choice is **Include** or **Leave out** and is saved in RE the momen
 
 ### Defects seen on 2026-10-28
 
-Seven defects are still on the screen today, none of them intended behavior, all queued in the pending status-words PR: a database header reads "never surveyed · not published to Egeria" while the Curate band says Egeria holds it; the Curate band gives two counts for one fact (see "The chips on Curate"); the connection-details control reads "not signed in" while you are signed in; Discovery on a database reads "5 of 19 answered · 13 still loading" for many seconds without saying what it waits for (Enrichment and Analysis can do the same); an unknown stage name in the address (for example `?stage=admin`) leaves the main panel blank; the browser tab's title carries an older route's name; and the sign-in panel offers **Continue without signing in** although anonymous reads are not allowed, and the button does nothing (intended behavior: the panel offers only Sign in). (The unknown-stage blank was seen by the audit and not re-opened on 2026-10-28.)
+Two defects were on the screen when this guide was checked (observed 2026-10-28, not re-checked): the Curate band gave two counts for one fact (see "The chips on Curate"), and Discovery on a database read "5 of 19 answered · 13 still loading" for many seconds without saying what it waited for (Enrichment and Analysis could do the same). Intended behavior: one count per fact, and a loading pane says what it is waiting for. Five others seen then are fixed: a database header no longer reads "never surveyed · not published to Egeria" before its row has loaded; the connection-details control reads "not signed in" only when you are not; an unknown stage name in the address (for example `?stage=admin`) says "no stage named …" and lists the stages; the browser tab's title is **Resource Explorer**; and the sign-in panel offers **Continue without signing in** only when anonymous reads are allowed.
 
 **Not built yet in this section:** nothing in the vocabulary; see section 10.
 
@@ -279,7 +279,7 @@ Nothing is drawn before the homepage step has run: "not measured" is not "no doc
 ### Discovery
 *Goal: find what a resource is, from what its surveys revealed*
 
-Discovery is a stage with its own questions. For a database the Questions tab reads "5 of 19 answered · 13 still loading · Discovery" and lists 19 questions (the ids on the rows include `db_catalogued`, `db_existing_use` and `db_feedback`), answered on the page: "Has this resource already been cataloged in Egeria, and when?", "Is there any existing use within our organization?", "Any known feedback?". An empty answer says so: "Nothing is recorded for this — a real absence, not an unrun analysis." Chat is a rail on every stage, not a Discovery panel; see "Asking in the chat rail" below. Intended behavior: a pane that is loading says what it is waiting for and how many rows are back; today it shows "loading…" for many seconds, fixed in the pending status-words PR.
+Discovery is a stage with its own questions. For a database the Questions tab reads "5 of 19 answered · 13 still loading · Discovery" and lists 19 questions (the ids on the rows include `db_catalogued`, `db_existing_use` and `db_feedback`), answered on the page: "Has this resource already been cataloged in Egeria, and when?", "Is there any existing use within our organization?", "Any known feedback?". An empty answer says so: "Nothing is recorded for this — a real absence, not an unrun analysis." Chat is a rail on every stage, not a Discovery panel; see "Asking in the chat rail" below. Intended behavior: a pane that is loading says what it is waiting for and how many rows are back; on 2026-10-28 it showed "loading…" for many seconds (observed 2026-10-28, not re-checked).
 
 ### Assessment
 *Goal: deep analysis of a specific resource*
@@ -296,7 +296,7 @@ Assessment is a Questions tab like the others. (The Assessment tab itself was no
 ### Analysis
 *Goal: structural and quantitative analysis of a specific resource, fast, not scored*
 
-Analysis questions do not evaluate the resource against criteria; they extract and report structure. You reach them from the Analysis stage's Questions tab and from **Curate › Structure**. This is where **Architecture Recovery** lives (`architecture_recovery`). (The Analysis stage was not opened on 2026-10-28; not re-verified. The audit saw "0 of 20 answered · 20 still loading" on first open, a slow-pane defect fixed in the pending status-words PR.)
+Analysis questions do not evaluate the resource against criteria; they extract and report structure. You reach them from the Analysis stage's Questions tab and from **Curate › Structure**. This is where **Architecture Recovery** lives (`architecture_recovery`). (The Analysis stage was not opened on 2026-10-28; not re-verified. The audit saw "0 of 20 answered · 20 still loading" on first open, a slow-pane defect (observed 2026-10-28, not re-checked).)
 
 #### Architecture Recovery
 
@@ -377,7 +377,7 @@ The band has three lines. Line 1 is one state: **✓ in Egeria · published 10-2
 - Only a person's Publish sends tags and groups; background publishes (scheduled analyses and the like) never do. If you may not make one of the changes waiting, that item reads **not permitted · <reason>** and the rest still go.
 - The resource's **RE group** becomes a **Folio** named `Folio::RE::group::<group>`, with the resource as a member. Changing the group moves the membership at the next Publish; choosing "Ungrouped" removes it.
 - **Removing a tag removes that tag from the resource in Egeria** at the next Publish, including the same tag added to it directly in Egeria by anyone: Egeria removes every link between the tag and the resource. The tag itself stays in Egeria, and so does a Folio when you leave or delete a group: RE never deletes either. The owner deletes those elements by hand.
-- A failed removal is never sent again on its own, not even by a later Publish: press **retry** on it. Changing a tag or the group needs the same curation rights as other Curate decisions (see the admin guide, "Who may curate and publish"); so does deleting a group, which is refused as a whole, naming who, if any member may not leave its Folio.
+- A failed removal is never sent again on its own, not even by a later Publish: press **retry** on it. Changing a tag or the group needs the same curation rights as other Curate decisions (see the [configuration guide](configuration-guide.md), "Who may curate and publish"); so does deleting a group, which is refused as a whole, naming who, if any member may not leave its Folio.
 - Group changes from the CLI (`group assign`, `group unassign`, `group remove`) and from a CSV import need you signed in and take the same check; Egeria's Folio follows at the resource's next Publish.
 
 ### Steps that run by themselves
@@ -586,11 +586,11 @@ You can add or change a lot **without touching Resource Explorer's code**. Each 
 | Settings | Admin › Configure (value-profile share, annotation types, API fetch addresses, Egeria mounts, groups) | the cards' words and thresholds |
 | A file-system reach | registration with host and container path (remote mechanisms: designed, not built) | the folder survey's reach line |
 | A dashboard | Dr.Egeria Report and Dashboard Sheet (designed for RE in #903; built in the Portal today) | the Portal's local dashboards; RE's Dashboards tab when built |
-| An open-data portal | Admin › Open data (OD1); the walkthrough is [Find a new data source](walkthrough-find-a-new-data-source.md) | the Open data list and its shortlist |
+| An open-data portal | Admin › Open data; the walkthrough is [Find a new data source](walkthrough-find-a-new-data-source.md) | the Open data list and its shortlist |
 
 ### An analysis
 
-The extension is a *declaration*: a small package says what its result is, which measures it makes (each with a unit and an "as of"), the sentence to show for each absence (the words in section 2), which questions it answers, how confident it is, and, optionally, which Egeria annotation type its measures write as. RE reads the declaration; it needs no change. To build one, follow the [tutorial](../../trellis-analytics/docs/TUTORIAL-ADD-AN-ANALYTIC-STEP-2026-10-30.md); every field is in the reference, [extending-with-analyses.md](extending-with-analyses.md). The first worked example is `fs_permissions` on the `loading_bay` file system (the extensibility gate; its walk is in the tutorial once it has run).
+The extension is a *declaration*: a small package says what its result is, which measures it makes (each with a unit and an "as of"), the sentence to show for each absence (the words in section 2), which questions it answers, how confident it is, and, optionally, which Egeria annotation type its measures write as. RE reads the declaration; it needs no change. To build one, follow the [tutorial](../../trellis-analytics/docs/TUTORIAL-ADD-AN-ANALYTIC-STEP-2026-10-30.md); every field is in the reference, [extending-with-analyses.md](extending-with-analyses.md). The first worked example is `fs_permissions` on the `loading_bay` file system; its walk is [Add your own analysis](tutorial/05-add-your-own-analysis.md) in the tutorial.
 
 ### A question
 
@@ -623,7 +623,7 @@ The **Analytic Library** is a set of small, installable analyses that sit beside
 Where you meet it:
 
 - **Curate → By analysis** (for a database) shows **curation coverage**: how many of the database's schemas are published, not yet published, or blocked, with a **which** link that lists the names. The state word sits beside the counts. If the count could not be made, you see the state and the reason, not a table of zeros.
-- **The Egeria Portal** has a tile named **Resource Explorer - Curation Coverage** (`re_analytics.re_curation_coverage_tile`). It is not a Trellis library tile and trellis is not installed in the Portal. The tile asks Resource Explorer's API on port 8813 for the coverage as the viewer, turns any failure into `not_established` with a reason, and its run form asks for a required `slug`. A live render of the tile is a follow-up.
+- **The Egeria Portal** has a tile named **Resource Explorer - Curation Coverage** (`re_analytics.re_curation_coverage_tile`). It is not a Trellis library tile and trellis is not installed in the Portal. The tile asks Resource Explorer's API (port 8810 by default) for the coverage as the viewer, turns any failure into `not_established` with a reason, and its run form asks for a required `slug`. A live render of the tile is a follow-up.
 - **Other steps** an administrator installs show up as extra analyses on the resource, tagged with the stage they belong to.
 - **From Egeria**, once the owner has declared a step to Resource Explorer's engine (for example `ResourceExplorerSurvey::re-database-staleness`), starting it on a database in Egeria runs the step in Resource Explorer. The results appear as a survey report in Egeria and in the database's Understanding list, beside *Resource Explorer: derived checks*.
 
@@ -676,7 +676,7 @@ uv run resource-explorer survey my-repo
 uv run resource-explorer survey my-repo --publish
 
 # Register, list, and survey file systems
-uv run resource-explorer filesystem register my-data --local-path /Users/dwolfson/localGit/data --canonical-path file://shared-nfs/data
+uv run resource-explorer filesystem register my-data --local-path ~/data --canonical-path file://shared-nfs/data
 uv run resource-explorer filesystem list
 uv run resource-explorer filesystem survey my-data            # local walk and profiling
 uv run resource-explorer filesystem survey my-data --egeria   # survey and publish to Egeria
@@ -698,7 +698,6 @@ Each item is a design, not a screen. The date is when this list was last checked
 |---|---|---|
 | Renderers for seven result kinds (the screen says "planned, not built yet") | `DESIGN-DECLARED-EXTENSIBILITY-RENDERING-CHAT-CONFIDENCE.md` | 2026-10-28 |
 | Dashboards inside RE | `DESIGN-LOCAL-DASHBOARDS-DECLARED-ANALYTICS.md` (#903) | 2026-10-28 |
-| Open data | `DESIGN-OPEN-DATA-SEARCH-AND-SURVEY.md` (#904), with `DESIGN-OPEN-DATA-RESOURCE-KIND-BRAINSTORM.md`; OD1 to OD4 built (search and import, scout, profile, publish and look again); the walkthrough is [Find a new data source](walkthrough-find-a-new-data-source.md) | 2026-10-28 |
 | Remote reach for file systems | `DESIGN-FILES-REMOTE-REACH.md` | 2026-10-28 |
 | An Artifacts tab on Understanding | `DESIGN-ARTIFACTS-VIEW-AND-DOC-LINKS.md` | 2026-10-28 |
 | The winnowing bench (winnowing columns on a work list, #843) | `DESIGN-WORK-LISTS-WINNOWING-AND-MIXED-KINDS.md` | 2026-10-28 |

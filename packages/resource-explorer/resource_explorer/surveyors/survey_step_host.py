@@ -293,6 +293,8 @@ STEP_ODS_METHODS = ("row_count_snapshots", "commit_proofs", "catalogue_scope_eve
                     "filesystem_own_reads",
                     # the noise directories a walk did not enter, by name (Files build step 7: fs_layout_signals)
                     "filesystem_walk_not_walked",
+                    # the Delta Lake commit-log counts the file-profile run of a walk stored (fs_layout_signals)
+                    "filesystem_delta_logs",
                     # the tables and columns of the latest column survey, with types (schema_comparison, CMP1)
                     "schema_inventory")
 
@@ -587,6 +589,10 @@ class SurveyStepHost:
         run = runner_kwargs.get("scan_surveyed_at") or now_utc_iso()
 
         def store(annotations) -> int:
+            if step == "fs_layout_conformance":
+                from resource_explorer import layout_conformance_host
+
+                layout_conformance_host.apply(annotations, entity)       # the reach and the secret-name rule (F1 step 2)
             # One stored set per measure: the step's own under its name, each further declared measure under
             # `<step>:<measure>`, so a reader of the step's results never sees another measure's rows as its own.
             measured_at = annotations[0].envelope.measured_at if annotations else run
@@ -698,6 +704,19 @@ def discover_set_steps(entity_type: str) -> dict:
             and entity_type in (m.resource_types or [])}
 
 
+#: The cost class (`AnalysisCatalogEntry.cost_class`) of each library step, kept here because `StepManifest` (the
+#: `egeria-trellis-analytics` package) has no such field. `catalog_entry` writes it into the generated entry, so the
+#: committed catalog and the generator agree; a test fails for a name here that is not an installed step (T71-3a).
+STEP_COST_CLASS: dict[str, str] = {
+    "fs_activity": "1",               # reads the stored walk rows; opens no file
+    "fs_change_rates": "1",           # reads the stored rows of two walks; opens no file
+    "fs_duplicates": "1",             # reads the stored rows and the hashes they hold; opens no file
+    "fs_layout_conformance": "1",
+    "fs_layout_signals": "1",
+    "fs_permissions": "1",
+}
+
+
 def catalog_entry(manifest, origin: dict) -> dict:
     """The analysis_catalog.yaml entry for one step manifest, in the catalog's own vocabulary. The generator
     writes exactly this; a test holds the committed file to it."""
@@ -708,6 +727,7 @@ def catalog_entry(manifest, origin: dict) -> dict:
         "description": m.description,
         "resource_types": list(m.resource_types),
         "intent": m.stage,
+        **({"cost_class": STEP_COST_CLASS[m.name]} if m.name in STEP_COST_CLASS else {}),
         "perspectives": list(m.perspectives),
         "annotation_types": m.annotation_types(),
         # RE runs it (its own engine), so `local` in this catalog's sense; where it reads is provided_by.source.

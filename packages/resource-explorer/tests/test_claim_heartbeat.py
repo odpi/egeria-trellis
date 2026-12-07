@@ -42,18 +42,30 @@ def test_a_long_run_keeps_its_claim_and_nobody_else_adopts(reg, monkeypatch):
     m = _m(reg, found={BASE: {"guid": OLD, "props": _prov(ROOT)}})
     real = m._automated_curation.get_guid_for_name.side_effect
     seen = {}
+    key = f"blueprint-claim::{BASE}"
 
     def slow_search(qn, **kw):
         out = real(qn, **kw)
-        time.sleep(0.6)                      # the work outlives a 0.25 s lease several times over
-        # an intruder using the same lease: while the heartbeat is renewing, it cannot take the claim
-        seen["taken"] = reg.take_claim(f"blueprint-claim::{BASE}", "intruder", stale_after_seconds=0.25)
+        # The work lasts until the heartbeat has renewed the claim three times (a bounded wait, 5 s), so the
+        # test does not depend on how fast the heartbeat thread is scheduled. Then an intruder using a 0.25 s
+        # lease tries at once, right after a fresh stamp: while the heartbeat renews, it cannot take the claim.
+        stamps, deadline = [], time.monotonic() + 5
+        while time.monotonic() < deadline:
+            got = reg.get_claim(key)
+            if got and (not stamps or got[1] != stamps[-1]):
+                stamps.append(got[1])
+                if len(stamps) >= 4:          # the stamp the claim was taken with, and three renewals
+                    break
+            time.sleep(0.005)
+        seen["refreshes"] = len(stamps) - 1
+        seen["taken"] = reg.take_claim(key, "intruder", stale_after_seconds=0.25)
         return out
 
     m._automated_curation.get_guid_for_name.side_effect = slow_search
     assert _make(m, live_clusters={ROOT})["guid"] == OLD
+    assert seen["refreshes"] >= 3, "the heartbeat did not renew the claim three times within 5 s"
     assert seen["taken"] is False
-    assert reg.take_claim(f"blueprint-claim::{BASE}", "later")           # released by the holder when done
+    assert reg.take_claim(key, "later")                                  # released by the holder when done
 
 
 def test_the_heartbeat_stops_when_the_work_ends(reg, monkeypatch):

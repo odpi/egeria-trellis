@@ -23,7 +23,7 @@ MANIFEST = StepManifest(
     inputs=["ods"],
     measures=["fs_permissions", "world_readable_sensitive"],
     measure_annotation_types={"world_readable_sensitive": "RequestForActionAnnotation"},
-    stage="analysis",
+    stage="assessment",
     perspectives=["Security", "Privacy", "Governance"],
     # Q-0108: "Who owns or can read what, and are there world-readable sensitive files?" (F9)
     questions=["Q-0108"],

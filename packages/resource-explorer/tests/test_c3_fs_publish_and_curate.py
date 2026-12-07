@@ -6,6 +6,8 @@ Every Egeria call is a fake (`tests/fs_egeria_fake.py`: the REAL publisher over 
 store). Nothing contacts Egeria and nothing is written to the shared registry (a temp sqlite registry throughout)."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from resource_explorer import fs_review
@@ -189,8 +191,7 @@ def _row_from(manifest_module: str, measure_name: str, value):
             "as_of": "2026-11-19T01:00:00", "scope": "resource", "confidence": {"form": "measured"}, "writes_as": w}
 
 
-@pytest.mark.parametrize("module,measure", [("fs_activity", "fs_activity"), ("fs_activity", "fs_access_activity"),
-                                            ("fs_permissions", "fs_permissions"), ("fs_layout_signals", None)])
+@pytest.mark.parametrize("module,measure", [("fs_permissions", "fs_permissions"), ("fs_layout_signals", None)])
 def test_a_resource_profile_row_is_writable_and_built_with_its_declared_properties(module, measure, install_steps):
     import importlib
 
@@ -215,10 +216,10 @@ def test_a_resource_profile_row_is_writable_and_built_with_its_declared_properti
 
 
 def test_a_resource_profile_value_that_is_not_a_whole_number_travels_as_the_step_stated_it(install_steps):
-    install_steps("fs_activity")
-    row = _row_from("fs_activity", "fs_activity", "about 40%")
+    install_steps("fs_permissions")
+    row = _row_from("fs_permissions", "fs_permissions", "about 40%")
     ann = pt.annotation_for(row)
-    assert ann.value_count == {} and ann.additional_properties["fs_activity"] == "about 40%"
+    assert ann.value_count == {} and ann.additional_properties["fs_permissions"] == "about 40%"
 
 
 def test_a_request_for_action_row_is_still_not_written_and_says_why(install_steps):
@@ -361,7 +362,7 @@ def test_the_data_class_publish_writes_once_per_confirmed_match_and_never_for_a_
     assert len(egeria.annotation_creates) == 1 and len(egeria.report_creates) == 1
     ann = next(iter(egeria.annotations.values()))["body"]["properties"]
     assert ann["class"] == "DataClassAnnotationProperties" and ann["candidateDataClassGUIDs"] == ["dc-1"]
-    assert "a.csv › email" in ann["summary"] and "confirmedBy" in ann["jsonProperties"] and "dan" in ann["jsonProperties"]
+    assert "a.csv › email" in ann["summary"] and "confirmedBy" not in ann["jsonProperties"] and "dan" not in json.dumps(ann)
     assert proof["sent"] == 1 and proof["added"] == 1 and proof["nothing_new"] is False
     assert "class_match" in egeria.report_creates[0] and egeria.report_creates[0].endswith(run)
 

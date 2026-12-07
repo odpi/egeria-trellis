@@ -11,6 +11,7 @@
  */
 import { ago, publishedEarlierSentence, PUBLISHED_EARLIER_WORD } from '/static/next/format.js';
 import { stateEntry } from '/static/next/glyphs.js';
+import { shortGuid } from '/static/next/guid-label.js';
 import { openDialog, closeCellDetail } from '/static/next/worklist.js';
 import {
   getComponentFinder, getBulkFacts, getCuratePlan, curateCommit, getCuration, pollActivity,
@@ -20,7 +21,7 @@ import {
 } from '/static/re-api.js';
 import {
   bandFrameHtml, renderFindableBand, renderPeopleBand, databaseWorkHtml, databaseScopeHtml, databaseStructureHtml,
-  filesystemWorkHtml, renderFilesystemReview, renderRulesBlock, renderQualityBlock, UNSIGNED_LABEL,
+  filesystemWorkHtml, renderFilesystemReview, renderRulesBlock, renderQualityBlock, renderDatabaseReview, UNSIGNED_LABEL,
 } from '/static/next/stages/curate-bands.js';
 import { renderCatalogueScope, setCommitPanelGate, startScopeCommitIfShown } from '/static/next/stages/curate-scope.js';
 import { renderPublishBand, renderPublishRepo, renderPublishDb, paintDbPublishState, showPublishFailure } from '/static/next/stages/publish.js';
@@ -36,7 +37,7 @@ import {
   openMembers, fmtSeconds, tokens, mermaidForKroki, themeSvgElement, deferredAttrs,
   apiEntityType, openCurate, openContext, refreshStageRail,
 } from '/static/next/app.js';
-import { stageTabsOn, tabOfSection, STAGE_TAB_IDS } from '/static/next/stages/stage-tabs.js';
+import { stageTabsOn, tabOfSection, STAGE_TAB_IDS, stageTabIds } from '/static/next/stages/stage-tabs.js';
 import { setCommitLine, commitLineFromRecord } from '/static/next/stages/curate-tabs.js';
 import { contentsChosen } from '/static/next/stages/curate-counts.js';
 
@@ -404,7 +405,7 @@ export function curateWritesHtml(plan, picks, subCount, containers = 0) {
   lines.push(`<span class="tnum">${w.survey_reports_linked || 0}</span> survey report${w.survey_reports_linked === 1 ? '' : 's'} already linked, not copied${
     w.last_published_at ? ` · last <span class="tnum">${esc(ago(w.last_published_at))}</span>${
       w.published_state === 'published_earlier' ? ` · <span title="${esc(publishedEarlierSentence(w))}">${esc(PUBLISHED_EARLIER_WORD)}</span>` : ''}` : ''}${
-    w.catalogued ? ` · <span class="font-mono">${esc(String(w.asset_guid).slice(0, 8))}…</span> is the asset` : ' · no asset yet'}`);
+    w.catalogued ? ` · <span class="font-mono">${esc(shortGuid(w.asset_guid))}…</span> is the asset` : ' · no asset yet'}`);
   return lines.map((l) => `<div class="text-caveat text-ink">${l}</div>`).join('');
 }
 
@@ -507,7 +508,7 @@ export function setCurateClock(c) { Object.assign(curateClock, c); }
 /** The tab the Curate pane is showing. Anything that is not one of Curate's own tabs (a direct call, a stale id)
  *  reads as the first. */
 export function activeCurateTab() {
-  return STAGE_TAB_IDS.curate.includes(state.subTab) ? state.subTab : STAGE_TAB_IDS.curate[0];
+  return stageTabIds('curate', state.resourceType).includes(state.subTab) ? state.subTab : STAGE_TAB_IDS.curate[0];
 }
 /** Does this section's tab show right now? A section under a hidden tab reads nothing until its tab opens. */
 function sectionTabShows(id) {
@@ -534,6 +535,23 @@ function tabbedFrameHtml(active) {
     <div data-curate-tab-panel="structure"${hid('curate_structure')}>
       <section data-curate-band="architecture" class="mb-s4 border-b border-rule pb-s2"></section>
       <div data-curate-sections="structure"></div>
+    </div>`;
+}
+
+/** A file system's Curate panes (Brief S3): two panels, the inactive one hidden. Describe: Findable, What people say,
+ *  the declared measures' publish table and the Publish to Egeria band, as for a database. Structure: the proposals a
+ *  person confirms or rejects (folder descriptions, data-class matches) and the Send button, which stay together. There
+ *  is no Contents tab: a file system has no scope tree or include/leave-out list to show. */
+function tabbedFsFrameHtml(active) {
+  const hid = (tab) => (tab === active ? '' : ' hidden');
+  return `<div data-curate-tab-panel="describe"${hid('curate_describe')}>
+      <section data-curate-band="findable" class="mb-s4 border-b border-rule pb-s2"></section>
+      <section data-curate-band="people" class="mb-s4 border-b border-rule pb-s2"></section>
+      <section data-curate-band="measures" class="mb-s4 border-b border-rule pb-s2"></section>
+      <section data-curate-band="publish" class="mb-s4"></section>
+    </div>
+    <div data-curate-tab-panel="structure"${hid('curate_structure')}>
+      <section data-curate-band="kind" class="mb-s4"></section>
     </div>`;
 }
 
@@ -577,8 +595,10 @@ export async function renderCurate(slug) {
   // A repository draws as three tabs (a panel each); a database or a file system as the single pane it has always been.
   const tabbed = entityType === 'repo';
   const tabbedDb = entityType === 'database' && stageTabsOn('curate', state.resourceType);
+  const tabbedFs = entityType === 'filesystem' && stageTabsOn('curate', state.resourceType);
   setCommitPanelGate(null);                            // the default (always); a database's tabs set their own below
-  frame.innerHTML = tabbed ? tabbedFrameHtml(activeCurateTab()) : tabbedDb ? tabbedDbFrameHtml(activeCurateTab()) : bandFrameHtml(entityType === 'filesystem');
+  frame.innerHTML = tabbed ? tabbedFrameHtml(activeCurateTab()) : tabbedDb ? tabbedDbFrameHtml(activeCurateTab())
+    : tabbedFs ? tabbedFsFrameHtml(activeCurateTab()) : bandFrameHtml(entityType === 'filesystem');
   const host = tabbed || tabbedDb ? frame : frame.querySelector('[data-curate-band="kind"]');
   const band = (name) => frame.querySelector(`[data-curate-band="${name}"]`);
   let publishRepo = null;
@@ -649,6 +669,8 @@ export async function renderCurate(slug) {
       rulesStarted = true;
       renderRulesBlock(structureHost.querySelector('[data-curate-rules]')).catch(() => {});
       state.curate.quality = renderQualityBlock(structureHost.querySelector('[data-curate-quality]'), slug);
+      // DVA: the data-class matches to confirm or reject, and Send (RE's own rows until Send is pressed).
+      renderDatabaseReview(structureHost.querySelector('[data-curate-work="glossary"]'), slug).catch(() => {});
     };
     state.curate.onTabShown = () => {
       if (superseded() || !frame.isConnected) return;
@@ -672,12 +694,25 @@ export async function renderCurate(slug) {
     host.innerHTML = nonRepoCurateHtml(entityType);
     if (entityType === 'filesystem') {
       // C3: the proposals a person confirms or rejects (folder descriptions, data-class matches). RE's own rows.
+      // With the tabs on, they are the Structure tab; its label's count follows the review ('re:fs-review').
+      if (tabbedFs) {
+        state.curate.counts = null;                    // "reading" until the review has been read
+        if (state.curateOnFsReview) document.removeEventListener('re:fs-review', state.curateOnFsReview);
+        state.curateOnFsReview = (ev) => {
+          const d = ev.detail || {};
+          if (superseded() || d.slug !== slug || slug !== state.selectedSlug || !frame.isConnected) return;
+          state.curate.counts = { review: d.review || null, reviewFailed: !!d.failed };
+          refreshStageRail();
+        };
+        document.addEventListener('re:fs-review', state.curateOnFsReview);
+      }
       bands.push(renderFilesystemReview(host, slug));
     }
     if (entityType === 'database') {
       // PI-041: the read-only rules block under the glossary section; it fails inside itself.
       bands.push(renderRulesBlock(host.querySelector('[data-curate-rules]')));
       state.curate.quality = renderQualityBlock(host.querySelector('[data-curate-quality]'), slug);
+      bands.push(renderDatabaseReview(host.querySelector('[data-curate-work="glossary"]'), slug).catch(() => {}));
       // Band 2's first section: what gets catalogued. A failure says so in
       // its own slot (renderCatalogueScope), never takes the pane down.
       bands.push(renderCatalogueScope(host.querySelector('[data-curate-scope]'), slug)
@@ -1844,7 +1879,7 @@ export function blueprintRowHtml(bp) {
     </div>
     ${accepted
       ? (bp.materialized
-          ? `<div class="mt-[2px] text-caveat text-ink" data-in-egeria="yes">${stateCue('measured', 'in Egeria')} Solution Blueprint · <span class="font-mono">${esc((bp.materialized.guid || '').slice(0, 8))}…</span></div>
+          ? `<div class="mt-[2px] text-caveat text-ink" data-in-egeria="yes">${stateCue('measured', 'in Egeria')} Solution Blueprint · <span class="font-mono">${esc(shortGuid(bp.materialized.guid || ''))}…</span></div>
              ${membershipHonestyLine(bp)}`
           : `<div class="mt-[2px] text-caveat" data-in-egeria="no">${stateCue('unrun', 'accepted · not in Egeria yet', 'Accepting is a decision. Nothing is written to Egeria until Publish is pressed.')}</div>`)
       : rejected

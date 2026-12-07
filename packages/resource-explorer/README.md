@@ -83,7 +83,7 @@ intent.
 |----------|----------|
 | [docs/user-guide.md](docs/user-guide.md) | Daily users: web UI walkthrough, chat, intents |
 | [docs/Architecture.md](docs/Architecture.md) | Developers: module map, query/survey flows, key design decisions |
-| [docs/admin-guide.md](docs/admin-guide.md) | Operators: installation, Egeria setup, scheduling, troubleshooting |
+| [docs/configuration-guide.md](docs/configuration-guide.md) | Operators: installation, every setting, Egeria setup, scheduling, health and logs, troubleshooting |
 | [docs/survey-model.md](docs/survey-model.md) | Architects: the survey/activity/annotation model (read before architectural changes) |
 | [docs/surveyor-reference.md](docs/surveyor-reference.md) | Developers: surveyor API reference |
 | [docs/architecture-recovery.md](docs/architecture-recovery.md) | Developers: architecture recovery design (consolidated 2026-09-03) |

@@ -113,6 +113,7 @@ from dataclasses import dataclass, field
 from datetime import UTC
 from typing import Any
 
+from resource_explorer.egeria_ids import is_guid_reference
 from resource_explorer.step_outcome import SURVEY_GUARDS, TRIGGERED_TWICE_SENTENCE
 from resource_explorer.surveyors.step_dispatch_policy import HEAVY_COMPUTE as _HEAVY_COMPUTE
 
@@ -242,7 +243,6 @@ _COMPLETION_TO_ACTIVITY = {"ACTIONED": "COMPLETED", "INVALID": "INVALID", "FAILE
 #: The action target a run only reads (the previous step's report): its status is left alone (§2.3).
 _READ_ONLY_TARGETS = frozenset({"surveyReport"})
 
-_GUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 
 #: The engine host's last VERIFIED answer to "is RE's engine in Egeria?" (W65): {"present": bool | None, "at": iso}.
@@ -792,7 +792,7 @@ class EngineHost:
         from pyegeria import MetadataExpert
 
         answer = self._client(MetadataExpert).get_metadata_guid_by_unique_name(ENGINE_QUALIFIED_NAME)
-        if isinstance(answer, str) and _GUID_RE.match(answer.strip()):
+        if is_guid_reference(answer):
             record_engine_answer(True)
             self._engine_guid = answer.strip()
             log.info("engine host: engine %s is %s", ENGINE_QUALIFIED_NAME, self._engine_guid)
@@ -824,7 +824,7 @@ class EngineHost:
                                   "type %s (%s); its presence stays as it was", governance_action_type_qn_for(
                                       request_type), _short(exc, 200), level=logging.WARNING)
                 continue
-            if isinstance(answer, str) and _GUID_RE.match(answer.strip()):
+            if is_guid_reference(answer):
                 found[request_type] = True
             elif isinstance(answer, str) and "no elements found" in answer.lower():
                 found[request_type] = False

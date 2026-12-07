@@ -8,7 +8,7 @@ Branch `re/database-survey-history-invalid-view`, cut from origin/main 04e76e35.
 
 ```
 $ .venv/bin/python -c "import resource_explorer; print(resource_explorer.__file__)"
-/Users/dwolfson/localGit/egeria-v6/trellis-re-history-invalid-view/packages/resource-explorer/resource_explorer/__init__.py
+~/localGit/egeria-v6/trellis-re-history-invalid-view/packages/resource-explorer/resource_explorer/__init__.py
 ```
 
 That path is INSIDE this worktree (`trellis-re-history-invalid-view`), not main's

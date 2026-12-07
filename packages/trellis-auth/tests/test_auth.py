@@ -28,6 +28,24 @@ from trellis_auth import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """Nothing in this file may open a socket. A missed fake would otherwise reach whatever listens on the
+    configured address. The attempt is recorded and asserted after the test, because code under test (as
+    login_with_password does) catches the error a refused connect raises and would hide it."""
+    import socket
+
+    attempts = []
+
+    def _refuse(self, address, *a, **kw):
+        attempts.append(address)
+        raise OSError("test_auth.py opens no sockets")
+
+    monkeypatch.setattr(socket.socket, "connect", _refuse)
+    yield
+    assert attempts == [], f"a test tried to connect to {attempts}"
+
+
 # ---------------------------------------------------------------------------
 # Helpers — Egeria bearer tokens are RS256 JWTs from the view server. We never
 # verify their signature (see egeria_token_expiry), so an HS256 stand-in with
@@ -728,13 +746,17 @@ def test_login_with_password_refuses_a_reply_that_is_not_a_token(monkeypatch, ca
         assert value not in caplog.text, "the reply itself must never be logged"
 
 
-def test_real_pyegeria_returns_an_error_body_as_a_token_and_login_refuses_it(monkeypatch):
-    """The root cause, end to end through the real pyegeria: only HTTP is faked.
+def test_a_401_from_the_token_endpoint_raises_in_pyegeria_and_login_returns_none(monkeypatch):
+    """Through the real pyegeria, with only HTTP faked: the token endpoint answers 401 with an error body.
 
-    The token endpoint answers 401 with a JSON body; pyegeria hands that body back
-    as the token. Before the shape gate login_with_password returned it."""
+    pyegeria raises PyegeriaUnauthorizedException for it (it no longer hands the body back as a token), and
+    login_with_password turns that exception into None. The shape-gate test above keeps covering the case of
+    an error body returned as a token. Both AsyncClient names pyegeria's token path can use are faked, and the
+    autouse socket guard fails the test if anything still tries to connect."""
     httpx = pytest.importorskip("httpx")
     bsc = pytest.importorskip("pyegeria.core._base_server_client")
+    bpc = pytest.importorskip("pyegeria.core._base_platform_client")
+    from pyegeria.core._exceptions import PyegeriaUnauthorizedException
     from pyegeria.egeria_tech_client import EgeriaTech
 
     def handler(request):
@@ -749,12 +771,15 @@ def test_real_pyegeria_returns_an_error_body_as_a_token_and_login_refuses_it(mon
             kw["transport"] = httpx.MockTransport(handler)
             super().__init__(*a, **kw)
 
+    # The token POST is made by _post_for_bearer_token in the platform client module; the server client
+    # module imports the same name. Patching only one of them let the request reach a real listener.
+    monkeypatch.setattr(bpc, "AsyncClient", _Faked)
     monkeypatch.setattr(bsc, "AsyncClient", _Faked)
     config = _connected_config()
 
-    raw = EgeriaTech(view_server=config.egeria_view_server, platform_url=config.egeria_platform_url,
-                     user_id="peterprofile", user_pwd="wrong").create_egeria_bearer_token("peterprofile", "wrong")
-    assert raw == _ERROR_BODY, "pyegeria returns the error body as if it were a token"
+    with pytest.raises(PyegeriaUnauthorizedException):
+        EgeriaTech(view_server=config.egeria_view_server, platform_url=config.egeria_platform_url,
+                   user_id="peterprofile", user_pwd="wrong").create_egeria_bearer_token("peterprofile", "wrong")
 
     assert login_with_password("peterprofile", "wrong", config) is None
 

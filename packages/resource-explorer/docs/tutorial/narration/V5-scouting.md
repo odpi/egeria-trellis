@@ -72,5 +72,5 @@ A first look at all three. Next, Peter asks whether coco pharma is already in th
 aloud. "coco_pharma_trial" and "loading_bay_trial" are read "coco pharma" and "loading bay".
 
 **Slides still to make:** the title and closing slides, and a highlighted version of S18 for the partial answer.
-S18 and S18b were re-shot after F46 merged (#973).
-Sidebar-wide frames (S16, S17, S18, S18b, S19, S20, S20a, S20b) are marked "re-shoot after W38" (gap G25).
+S18 and S18b were re-shot after #973 merged.
+Sidebar-wide frames (S16, S17, S18, S18b, S19, S20, S20a, S20b) are marked "re-shoot after the screen changes".

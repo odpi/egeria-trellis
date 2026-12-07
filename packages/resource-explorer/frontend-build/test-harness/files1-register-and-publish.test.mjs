@@ -113,7 +113,9 @@ test('the Find action on FS opens a real form, not a link to Classic, with the f
   assert.doesNotMatch(text(dlg), /Open in the current UI/);
   const keys = [...dlg.querySelectorAll('[data-fsr]')].map((i) => i.dataset.fsr).sort();
   // plus "Where it is" (S3 reach, 2026-11-02): a local mount by default; the local POST stays the five fields (next test)
-  assert.deepEqual(keys, [...ROUTE_MODEL_KEYS, 'protocol'].sort());
+  // plus the optional reach record and lab flag (BRIEF-RE-REACH-PROVENANCE (a), (b)): sent only when set, so a blank form
+  // still posts exactly the route model (next test)
+  assert.deepEqual(keys, [...ROUTE_MODEL_KEYS, 'protocol', 'reach_mode', 'reach_host', 'lab_no_egeria'].sort());
   assert.equal(dlg.querySelector('[data-fsr="protocol"]').value, 'local');
   // the Egeria connection is the platform configuration's: no field, no label, no toggle for it
   assert.doesNotMatch(dlg.innerHTML.toLowerCase(), /egeria[ _-]?(url|server|user|password|host)|platform url|view server/);

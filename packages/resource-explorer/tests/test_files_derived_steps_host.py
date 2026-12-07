@@ -15,8 +15,9 @@ import pytest
 import yaml
 
 from resource_explorer.registry import FileSystemEntity, ProjectRegistry
+from resource_explorer.surveyors.filesystem import walk_extensions as we
 
-FS_STEPS = ("fs_activity", "fs_change_rates", "fs_duplicates", "fs_layout_signals", "fs_permissions")
+FS_STEPS = ("fs_activity", "fs_change_rates", "fs_duplicates", "fs_layout_conformance", "fs_layout_signals", "fs_permissions")
 PKG = Path(__file__).resolve().parents[1]
 
 
@@ -61,7 +62,7 @@ def _walk(registry, fs):
     from resource_explorer.surveyors.filesystem import walk_extensions as we
     from resource_explorer.surveyors.filesystem.local_filesystem_surveyor import LocalFileSystemSurveyor
 
-    sd = LocalFileSystemSurveyor(fs, registry).run(profile_contents=False, walk_extensions=True)
+    sd = LocalFileSystemSurveyor(fs, registry).run(profile_contents=False, walk_extensions=True, content_work=we.ContentWork(hash=True, heads=True))
     we.attach_extensions(fs, registry, sd, led_by="re")
     sd.pop("walk_files", None)
     registry.add_filesystem_survey(fs.slug, sd["surveyed_at"], sd)
@@ -124,6 +125,7 @@ def test_without_the_packages_the_catalogued_steps_say_not_installed(registry, t
     survey_step_host.refresh("filesystem")
     _register(registry, tmp_path)
     steps = {s["step"]: s for s in derived_view(registry, "tree")["steps"]}
+    # fs_layout_conformance is listed on the card since F1 step 2 stage B
     assert set(steps) == set(FS_STEPS)
     if not survey_step_host.attached_user_steps("filesystem") - set(survey_step_host.missing_library_steps("filesystem")):
         assert all(not s["installed"] and "step not installed here" in s["missing_reason"] for s in steps.values())

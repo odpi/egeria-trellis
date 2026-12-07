@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from typing import TYPE_CHECKING
 from resource_explorer.config import egeria_platform_url, egeria_view_server  # noqa: E402,F401
 from resource_explorer.survey_time import egeria_name_time
@@ -25,7 +24,6 @@ log = logging.getLogger(__name__)
 
 _DEFAULT_PLATFORM_URL = "https://localhost:9443"
 _DEFAULT_VIEW_SERVER = "qs-view-server"
-_DEFAULT_USER = "erinoverview"
 
 
 class EgeriaReaderError(RuntimeError):
@@ -54,7 +52,8 @@ class EgeriaReader:
     ) -> None:
         self.platform_url = platform_url or egeria_platform_url()
         self.view_server = view_server or egeria_view_server()
-        self.user_id = user_id or os.getenv("EGERIA_USER", _DEFAULT_USER)
+        # Not used to sign in: who acts is the signed-in person or a declared RE job.
+        self.user_id = user_id or ""
         self.user_password = user_password or ""   # not used to authenticate (Brief I)
         self.registry = registry
         self._asset_maker = None
@@ -219,6 +218,7 @@ def _parse_annotation(header: dict, props: dict) -> dict:
         "schemaName",
         "schemaType",
         "relatedEntityName",
+        "relatedEntityGUID",
         "relationshipTypeName",
     ):
         val = props.get(field)
@@ -233,6 +233,15 @@ def _parse_annotation(header: dict, props: dict) -> dict:
         carried = json_props.get(QUALITY_SCORES_KEY)
         if isinstance(carried, dict):
             subtype_data["qualityScores"] = carried
+
+    # A RelationshipAdviceAnnotation's related entity NAME rides in jsonProperties (Egeria's bean reads a GUID, and strict
+    # property validation rejects a name field); readers of the old native key find it where they always looked.
+    if "relatedEntityName" not in subtype_data and isinstance(json_props, dict):
+        from resource_explorer.surveyors.annotation_props import RELATED_ENTITY_NAME_KEY
+
+        carried_name = json_props.get(RELATED_ENTITY_NAME_KEY)
+        if isinstance(carried_name, str) and carried_name:
+            subtype_data["relatedEntityName"] = carried_name
 
     # A proposal published in Egeria's own fields reads back as the candidates it is, for readers of the old key:
     # the whole ordered list from `properties` when it proposed several, else its one `classificationName`

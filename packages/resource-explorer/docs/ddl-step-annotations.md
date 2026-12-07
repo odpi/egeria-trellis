@@ -71,7 +71,7 @@ shared registry. Every such process:
 1. **8813**, the gate server (`.claude/worktrees/wt-relgraph`, detached at the tip), on its restart after that
    worktree is moved to a commit carrying this change. This is the intended creator.
 2. **8810**, the main checkout's `resource-explorer web --reload`. **Note:** `--reload` restarts the app on a
-   file change, so fast-forwarding `/Users/dwolfson/localGit/egeria-v6/trellis` past the merge creates the
+   file change, so fast-forwarding `~/localGit/egeria-v6/trellis` past the merge creates the
    table with no explicit restart. Fast-forward the main checkout only after the owner's word, or after 8813
    has already created the table.
 3. **The Prefect worker** (`uv run --package resource-explorer`, a bare host process on the main checkout), the

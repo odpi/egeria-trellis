@@ -93,12 +93,21 @@ test('Curate on a repo draws the plan view, not an empty body', async () => {
 });
 
 test('Curate host survives the Questions rows blanking (sibling, not child)', async () => {
-  const { document } = await setUp('filesystem');   // a database's Curate is tabbed (Brief S2) and has no Questions frame
-  await openCurate(document);
-  const rows = document.getElementById('question-rows');
-  assert.equal(rows.innerHTML, '');
-  assert.ok(!rows.contains(document.getElementById('curate-host')));
-  assert.ok(document.getElementById('curate-host').textContent.length > 20);
+  // A database's (Brief S2) and a file system's (Brief S3) Curate are tabbed and have no Questions frame: the frame is the
+  // gate-off pane, so the gate is taken off for the file system here and put back after.
+  const { document } = await setUp('filesystem');
+  const tabs = await import('/static/next/stages/stage-tabs.js');
+  const gateWas = [...tabs.STAGE_TABS_KINDS.curate];
+  tabs.setStageTabsKinds('curate', gateWas.filter((k) => k !== 'filesystem'));
+  try {
+    await openCurate(document);
+    const rows = document.getElementById('question-rows');
+    assert.equal(rows.innerHTML, '');
+    assert.ok(!rows.contains(document.getElementById('curate-host')));
+    assert.ok(document.getElementById('curate-host').textContent.length > 20);
+  } finally {
+    tabs.setStageTabsKinds('curate', gateWas);
+  }
 });
 
 test('KNOWN-NEGATIVE: with the pane frame missing, Curate fails loudly instead of drawing nothing', async () => {

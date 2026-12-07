@@ -5,7 +5,7 @@ Explorer can look at any of them, Peter has to [register](glossary.md#register) 
 Explorer where the source is. It sends nothing to Egeria.
 
 **Before you start.** [Part 2](02-sign-in-and-find-your-way.md): you are signed in as Peter. You also need the
-details that the Getting Started tutorial lists:
+details from whoever set up your Quickstart (the [deployment guide](../../../../docs/deploying-trellis-with-quickstart.md) describes the setup):
 
 - the Quickstart database's host, port and name, and a read-only user name and password;
 - the `loading_bay` folder's path on this server, and its path inside Egeria's container;
@@ -39,7 +39,7 @@ on yours.
    - **SLUG:** `coco_pharma`. A [slug](glossary.md#slug) is a short name with no spaces that Resource Explorer uses
      in addresses. You choose it now, and it cannot have spaces.
    - **DISPLAY NAME:** the name you want to read in lists, such as "coco_pharma".
-   - **HOST**, **PORT** and **DATABASE:** from the Getting Started tutorial. In the screenshot they are "localhost",
+   - **HOST**, **PORT** and **DATABASE:** from whoever set up your Quickstart. In the screenshot they are "localhost",
      "5442" and "coco_pharma".
    - **GROUP:** leave it as "No group". Part 9 explains groups.
    - **USERNAME** and **PASSWORD**, under "CREDENTIAL (stored with the database)": use a read-only account. In the
@@ -49,7 +49,7 @@ on yours.
    estimates. Resource Explorer asks for more only when a later step needs to read rows, and it says which step and
    why. The password is stored encrypted, and it is never shown again.
 
-   Leave "▶ Egeria connection (optional)" closed. You do not need it in this tutorial (gap G7).
+   Leave "▶ Egeria connection (optional)" closed. You do not need it in this tutorial.
 
 4. **Click Test connection.** The line beside the buttons changes from "○ not tested" to the test's result. Its exact
    words are not shown here. **Register** works once the test has passed.
@@ -93,7 +93,7 @@ on yours.
 
    - **SLUG:** `loading_bay`.
    - **DISPLAY NAME:** such as "loading_bay".
-   - **MOUNT (LOCAL PATH):** where the folder is on the server that runs Resource Explorer. Getting Started lists it.
+   - **MOUNT (LOCAL PATH):** where the folder is on the server that runs Resource Explorer. Whoever set up your Quickstart can tell you.
 
    When you leave the path box, Resource Explorer checks it. You see "✓ readable here" under the box, or a warning.
 
@@ -101,7 +101,7 @@ on yours.
    Started lists it.
 
    Do not leave it blank. The label says "(BLANK = THE MOUNT)", but Egeria sees the folder at a different path from
-   this server. With the path Egeria sees, Egeria's own survey can read the folder in part 5 (gap G5).
+   this server. With the path Egeria sees, Egeria's own survey can read the folder in part 5.
 
 4. **Leave GROUP as "No group", and click Register.**
 
@@ -111,7 +111,7 @@ on yours.
    Coco Pharmaceuticals' Sustainability project, which has its own tutorials. This tutorial reads the `sample-data`
    hospital folders, where the Drop Foot trial's weekly files arrive.
 
-The screenshot for this step is not shown here: the server path in it names a real person's account (gap G25).
+The screenshot for this step is not shown here: the server path in it names a real person's account.
 
 **What can go wrong.**
 

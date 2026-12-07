@@ -155,6 +155,14 @@ class AnalysisCatalogEntry:
     #: False means the check may exist and is still not this question's answer. Not part of `to_dict`: no screen reads it yet.
     answers_questions: bool | None = None
 
+    #: What running this analysis costs, in the cost classes of the stage reference page (T71-3a), written without spaces in
+    #: ascending order: 0 display (a stored result shown, no I/O), 1 stored (reads Resource Explorer's stored rows, opens no
+    #: file), 2 metadata (one stat per entry across the tree, or list calls; opens no file), 3 content (opens file contents,
+    #: within stated caps), E Egeria (work or reads on the Egeria platform); a combination such as "3+E" or "1+3". Required for
+    #: every file system entry (`test_stage_reference`); "" (not declared) for the other resource types for now. Not part of
+    #: `to_dict`: no screen reads it; the stage reference page does.
+    cost_class: str = ""
+
     def to_dict(self) -> dict:
         return {
             "id": self.id,
@@ -309,6 +317,7 @@ def _entry_from_yaml(raw: dict) -> AnalysisCatalogEntry:
         declaration=declared,
         declaration_refused=refused,
         answers_questions=raw.get("answers_questions") if isinstance(raw.get("answers_questions"), bool) else None,
+        cost_class=str(raw.get("cost_class") or ""),
     )
 
 
@@ -506,6 +515,37 @@ def _egeria_merge_entries(resource_type: str) -> list[dict]:
     return entries
 
 
+#: Catalog entries that are built and run by their API but not yet offered on any page or listing. THE ONE MARKER for a
+#: hold: an entry in this dict stays in `_load()` (so `survey_step_host.attach` still attaches the step and the run route
+#: still runs it) but the listings that pages are built from (`get_analyses`, the derived-steps card) leave it out
+#: through `visible`. Empty since F1 step 2 stage B shows the layout-conformance step. A step whose result names files is
+#: NOT held here: it is listed on its page and kept out of every publishing surface by `publishable` below.
+HELD_UNTIL_STAGE_B: dict[str, str] = {}
+
+
+def is_held(analysis_id: str) -> bool:
+    return analysis_id in HELD_UNTIL_STAGE_B
+
+
+def visible(entries):
+    """`entries` (catalog entries or their dicts) without the held ones."""
+    return [e for e in entries if not is_held(e["id"] if isinstance(e, dict) else e.id)]
+
+
+def publishable(entries):
+    """`entries` (catalog entries or their dicts) that a PUBLISHING surface may offer: the visible ones, without a step in
+    `walk_derived.NEVER_PUBLISHED` (a result that names files stays in Resource Explorer: it is listed on its page but is
+    never a row of the publish table or a declared context). One place, used by both callers."""
+    from resource_explorer.surveyors.filesystem.walk_derived import NEVER_PUBLISHED
+
+    def never(e) -> bool:
+        eid = e["id"] if isinstance(e, dict) else e.id
+        provided = (e.get("provided_by") if isinstance(e, dict) else e.provided_by) or {}
+        return eid in NEVER_PUBLISHED or (provided.get("step") or eid) in NEVER_PUBLISHED
+
+    return [e for e in visible(entries) if not never(e)]
+
+
 def get_analyses(
     resource_type: str,
     intent: str | None = None,
@@ -522,7 +562,7 @@ def get_analyses(
     _egeria_merge_entries). Set False to get local-catalog-only results
     (e.g. for the scheduler, which should never depend on a live Egeria
     call to determine what's due to run)."""
-    local = [e.to_dict() for e in _load().get(resource_type, [])]
+    local = [e.to_dict() for e in visible(_load().get(resource_type, []))]
     live = _egeria_merge_entries(resource_type) if include_egeria_live else []
     analyses = local + live
 

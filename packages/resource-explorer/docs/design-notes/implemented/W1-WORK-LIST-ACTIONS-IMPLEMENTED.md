@@ -3,7 +3,7 @@
 Slice W1-B of `REPLY-DESIGNER-WORK-LISTS-VS-INVESTIGATIONS.md` §2.
 
 Environment proof: `uv run python -c "import resource_explorer; print(resource_explorer.__file__)"` printed
-`/Users/dwolfson/localGit/egeria-v6/trellis-re-w1-actions/packages/resource-explorer/resource_explorer/__init__.py`.
+`~/localGit/egeria-v6/trellis-re-w1-actions/packages/resource-explorer/resource_explorer/__init__.py`.
 Built on origin/main a33ed0d9 (after #459). Branch `re/w1-work-list-actions`.
 
 ## What changed

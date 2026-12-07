@@ -6,7 +6,7 @@ import logging
 import os
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from resource_explorer.web.routes._annotation_items import build_annotation_items
@@ -583,6 +583,34 @@ async def update_database_credentials(slug: str, req: DatabaseCredentialsUpdate)
 
     updated = registry.get_database(slug, allow_unreadable=True)
     return _to_summary(updated)
+
+
+class DatabaseDescriptionUpdate(BaseModel):
+    """Request body for editing a database's description (and nothing else)."""
+    description: str = ""
+
+
+@router.patch("/{slug}/description")
+def update_database_description(slug: str, req: DatabaseDescriptionUpdate) -> dict:
+    """Edit ONLY this database's description (BRIEF-RE-REACH-PROVENANCE-2026-11-30 (d)). The registry only: nothing is
+    sent to Egeria. Empty clears it. One activity row when it changed, without the text."""
+    from resource_explorer import reach_provenance as rp
+    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.run_queue import requested_by
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    registry = ProjectRegistry()
+    database = registry.get_database(slug, allow_unreadable=True)
+    if not database:
+        raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
+    require_resource_write(registry, "database", slug, "decision")
+    try:
+        text = rp.validate_description(req.description)
+    except rp.ReachProvenanceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    changed = registry.update_database_description(database.slug, text, by=requested_by() or "")
+    updated = registry.get_database(slug, allow_unreadable=True) or database
+    return {"slug": updated.slug, "description": updated.description or "", "changed": ["description"] if changed else []}
 
 
 class EgeriaHostUpdate(BaseModel):
@@ -1228,3 +1256,130 @@ async def get_database_diff(slug: str) -> dict:
     if not comparable and note:
         result["table_diff_note"] = note
     return result
+
+
+# ── DVA: Curate's review of a database's data-class matches; Send writes the DataValueAssignments ─────────────────
+
+class DbReviewVerdictBody(BaseModel):
+    key: str
+    verdict: str
+    kind: str = "db_data_class"
+
+
+def _db_press_row(slug: str, what: str, *, status: str, outcome: str) -> None:
+    """The press's one Activity row (design rule 16). Best effort: a row that could not be written is logged and never
+    turns a press that happened into an error."""
+    try:
+        from resource_explorer.activity_logger import log_press
+        from resource_explorer.registry import ProjectRegistry
+        from resource_explorer.run_queue import requested_by
+
+        registry = ProjectRegistry()
+        db = registry.get_database(slug, allow_unreadable=True)
+        log_press(registry, "database", slug, db.display_name if db else slug, what=what, outcome=outcome,
+                  by=requested_by() or "", status=status, publish=True)
+    except Exception:
+        log.warning("%s: could not write the activity row for '%s'", slug, what, exc_info=True)
+
+
+def _dva_words(r: dict) -> tuple[str, str]:
+    """A Send's outcome in one line: the counts, and each deprecation by name (they change what Egeria holds)."""
+    parts = []
+    for k, w in (("created", "assigned"), ("updated", "updated"), ("deprecated", "deprecated"),
+                 ("not_sent", "not sent"), ("failed", "failed")):
+        if r.get(k):
+            parts.append(f"{r[k]} {w}")
+    gone = [x["key"] for x in r.get("results") or [] if x.get("outcome") == "deprecated"]
+    words = " · ".join(parts) or ("nothing new to send" if r.get("nothing_new") else "nothing sent")
+    if gone:
+        words += " · deprecated: " + ", ".join(gone)
+    return ("error" if r.get("failed") else "ok"), words[:400]
+
+
+@router.get("/{slug}/review")
+def get_database_review(slug: str) -> dict:
+    """The data-class matches Curate reviews, each with its signed verdict and what Egeria holds for it
+    (`db_review.build_review`). RE's own rows: no Egeria call."""
+    from resource_explorer import db_review
+    from resource_explorer.registry import ProjectRegistry
+
+    registry = ProjectRegistry()
+    if not registry.database_exists(slug):
+        raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
+    return db_review.build_review(registry, slug)
+
+
+@router.put("/{slug}/review/verdict")
+def put_database_review_verdict(slug: str, body: DbReviewVerdictBody, request: Request) -> dict:
+    """One signed confirm or reject on one data-class match. Nothing leaves Resource Explorer: Send writes to Egeria."""
+    from resource_explorer import db_review
+    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.web.routes.catalogue_scope import _require_author
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    author = _require_author(request, "confirm or reject a data-class match")
+    registry = ProjectRegistry()
+    if not registry.database_exists(slug):
+        raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
+    require_resource_write(registry, "database", slug, "decision")
+    try:
+        return db_review.save_verdict(registry, slug, kind=body.kind, key=body.key, verdict=body.verdict, author=author)
+    except db_review.ReviewRefused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/{slug}/review/send-data-classes")
+def send_database_data_classes(slug: str, request: Request) -> dict:
+    """Send: each confirmed data-class match becomes a VALIDATED DataValueAssignment, and each sent match rejected since
+    becomes DEPRECATED (`EgeriaDatabaseSurveyor.publish_confirmed_data_classes`). One Activity row per press.
+    Refused before anything is read: signed out (401, as the verdict is), then without the database's publish
+    permission (403, the same `require_resource_write` check the file system's review uses)."""
+    from resource_explorer import db_review
+    from resource_explorer.egeria_clients import Caller
+    from resource_explorer.egeria_clients import refusal as egeria_refusal
+    from resource_explorer.private_publish import PrivateKindNotSupported
+    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.surveyors.database.egeria_database_surveyor import (
+        EgeriaDatabaseSurveyor,
+        EgeriaDatabaseSurveyorError,
+    )
+    from resource_explorer.web.routes.catalogue_scope import _require_author
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    what = "Send confirmed data classes"
+    _require_author(request, "send confirmed data classes to Egeria")
+    registry = ProjectRegistry()
+    db = registry.get_database(slug, allow_unreadable=True)
+    if not db:
+        raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
+    require_resource_write(registry, "database", slug, "publish")
+
+    def refuse(code: int, detail: str):
+        _db_press_row(slug, what, status="error", outcome=f"refused · {detail[:200]}")
+        raise HTTPException(status_code=code, detail=detail)
+
+    _, to_validate, to_deprecate = db_review.send_plan(registry, slug)
+    if not (to_validate or to_deprecate):
+        refuse(409, "Nothing to send: no data-class match is confirmed, and no sent one has been rejected since.")
+    if not db.egeria_asset_guid:
+        refuse(409, f"Database '{db.display_name or slug}' is not cataloged in Egeria — there is nothing to assign to.")
+    surveyor = EgeriaDatabaseSurveyor(platform_url=db.egeria_url or None, view_server=db.egeria_server or None,
+                                      identity=Caller())
+    try:
+        proof = surveyor.publish_confirmed_data_classes(db, registry)
+    except PermissionError:
+        raise
+    except PrivateKindNotSupported as exc:
+        refuse(409, str(exc))
+    except EgeriaDatabaseSurveyorError as exc:
+        refuse(409, str(exc))
+    except Exception as exc:  # the verdicts stand; the failure is said
+        refused = egeria_refusal(exc)
+        if refused is not None:
+            raise refused from exc
+        log.exception("Sending the confirmed data classes failed for %s", slug)
+        _db_press_row(slug, what, status="error", outcome=f"failed · {type(exc).__name__}: {str(exc)[:160]}")
+        raise HTTPException(status_code=502, detail=f"not sent · {exc}")
+    status, words = _dva_words(proof)
+    _db_press_row(slug, what, status=status, outcome=words)
+    return {**proof, "words": words}

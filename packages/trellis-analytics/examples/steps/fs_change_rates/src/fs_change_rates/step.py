@@ -19,6 +19,9 @@ from datetime import datetime, timezone
 
 CAVEAT = ("the per-file rows of the latest two walks Resource Explorer kept, compared on path, size, modified time and "
           "(where both walks hashed the file) its SHA-256; a file renamed reads as one removed and one added")
+#: Said on every result (T71-3a): the default walk hashes nothing, so most changes are seen by size and modified time only.
+BY_METADATA = "compared by size and modified time; content not compared"
+BY_CONTENT = "compared by size, modified time and, where both walks hashed a file, its content hash"
 
 
 def _parse(value) -> datetime | None:
@@ -83,8 +86,10 @@ def run(inputs) -> list[dict]:
     modified = sum(1 for p in common if _changed(before[p], after[p]))
     unchanged = len(common) - modified
     span = f"over {_interval(days)}, {_stamp(old['run_id'])} to {_stamp(new['run_id'])}"
+    by_content = any(before[p].get("hash_state") == "hashed" and after[p].get("hash_state") == "hashed" for p in common)
+    how = BY_CONTENT if by_content else BY_METADATA
     base = {"Files Modified": modified, "Files Unchanged": unchanged, "Interval Days": round(days, 4),
-            "fromAsOf": old["run_id"], "toAsOf": new["run_id"], "basis": CAVEAT}
+            "fromAsOf": old["run_id"], "toAsOf": new["run_id"], "basis": CAVEAT, "Compared By": how}
 
     capped = [label for label, r in (("older", old), ("newer", new)) if r.get("capped") != 0]
     if capped:
@@ -111,8 +116,8 @@ def run(inputs) -> list[dict]:
              "Bytes Growth": growth}
     if total == 0 and growth == 0:
         return [{"scope": slug, "state": "nothing_found", "value": value,
-                 "summary": f"no file added, removed or modified {span}"}]
+                 "summary": f"no file added, removed or modified {span} · {how}"}]
     sign = "+" if growth >= 0 else "-"
     return [{"scope": slug, "state": "measured", "value": value,
              "summary": (f"{len(added):,} added, {len(removed):,} removed, {modified:,} modified {span}; "
-                         f"{sign}{abs(growth):,} bytes")}]
+                         f"{sign}{abs(growth):,} bytes · {how}")}]

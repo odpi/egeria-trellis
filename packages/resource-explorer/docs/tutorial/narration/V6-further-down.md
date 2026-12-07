@@ -61,4 +61,4 @@ Some questions no analysis can answer. Who owns the database, and what is it for
 "Jaccard" is not read aloud. "statistics_freshness" is read "statistics freshness".
 
 **Slides still to make:** the title and closing slides; a highlighted version of S21b; a text slide for the four
-Assessment answers. Sidebar-wide frames (S21, S21b, S22, S23a, S23) are marked "re-shoot after W38" (gap G25).
+Assessment answers. Sidebar-wide frames (S21, S21b, S22, S23a, S23) are marked "re-shoot after the screen changes".

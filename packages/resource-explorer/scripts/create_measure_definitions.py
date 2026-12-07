@@ -45,19 +45,22 @@ idempotent (find-or-create skips existing elements, re-linking an existing
 member doesn't error).
 
 Usage:
-    uv run python scripts/create_measure_definitions.py [--dry-run]
+    uv run python scripts/create_measure_definitions.py --user-id <egeria-user> [--dry-run]
+
+The password is read from RE_DR_EGERIA_PASSWORD when it is set, otherwise asked
+for. There is no default user.
 """
 from __future__ import annotations
 
 import argparse
+import getpass
 import logging
+import os
 
 log = logging.getLogger(__name__)
 
 _DEFAULT_PLATFORM_URL = "https://localhost:9443"
 _DEFAULT_VIEW_SERVER = "qs-view-server"
-_DEFAULT_USER_ID = "erinoverview"
-_DEFAULT_USER_PASSWORD = "secret"
 
 
 def _connect(platform_url, view_server, user_id, user_password):
@@ -191,7 +194,7 @@ def _create_valid_value(client, ce_client, *, qualified_name, display_name, desc
     return guid
 
 
-def _link_member(client, set_guid: str, member_guid: str, *, is_default: bool, label: str, dry_run=False) -> None:
+def _link_member(client, set_guid: str, member_guid: str, *, is_default: bool, dry_run=False) -> None:
     if dry_run or not set_guid or not member_guid:
         print(f"  [dry-run] would link member guid={member_guid} -> set guid={set_guid}")
         return
@@ -199,9 +202,9 @@ def _link_member(client, set_guid: str, member_guid: str, *, is_default: bool, l
         "class": "NewRelationshipRequestBody",
         "properties": {
             "class": "ValidValueMemberProperties",
+            # ValidValueMemberProperties declares isDefaultValue and ordinal (and the relationship's own fields), not
+            # label or description: strict property validation (Egeria 6.4) rejects them.
             "isDefaultValue": is_default,
-            "label": label,
-            "description": "",
         },
     }
     client.link_valid_value_definition(set_guid, member_guid, body)
@@ -276,17 +279,23 @@ _MEASURE_SETS = [
 ]
 
 
+def _password(user_id: str) -> str:
+    """The password for `user_id`: RE_DR_EGERIA_PASSWORD when set, else asked for. No default."""
+    return (os.environ.get("RE_DR_EGERIA_PASSWORD")
+            or getpass.getpass(f"Egeria password for {user_id}: "))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--platform-url", default=_DEFAULT_PLATFORM_URL)
     parser.add_argument("--view-server", default=_DEFAULT_VIEW_SERVER)
-    parser.add_argument("--user-id", default=_DEFAULT_USER_ID)
-    parser.add_argument("--user-password", default=_DEFAULT_USER_PASSWORD)
+    parser.add_argument("--user-id", required=True, help="the Egeria user to act as (no default)")
     args = parser.parse_args()
+    password = _password(args.user_id)
 
-    client = _connect(args.platform_url, args.view_server, args.user_id, args.user_password)
-    ce_client = _connect_classification_explorer(args.platform_url, args.view_server, args.user_id, args.user_password)
+    client = _connect(args.platform_url, args.view_server, args.user_id, password)
+    ce_client = _connect_classification_explorer(args.platform_url, args.view_server, args.user_id, password)
 
     for spec in _MEASURE_SETS:
         print(f"[{spec['display_name']}]")
@@ -322,7 +331,7 @@ def main() -> None:
             try:
                 _link_member(
                     client, set_guid, member_guid,
-                    is_default=member["is_default"], label=member["display_name"],
+                    is_default=member["is_default"],
                     dry_run=args.dry_run,
                 )
             except Exception as exc:
