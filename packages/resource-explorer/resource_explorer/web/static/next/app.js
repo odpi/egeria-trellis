@@ -5776,7 +5776,7 @@ function bindNativeSurveysPane(root, slug, res, reload) {
       if (section && section.parentElement && section.parentElement !== root) section.parentElement.before(host);
       else root.append(host);
     }
-    // Each stage shows its own survey press (Scouting's is "Get the picture"); the single presses stay on the card.
+    // Each stage shows its own survey press (Scouting's is "Get a quick overview"); the single presses stay on the card.
     const stage = ['scouting', 'discovery', 'assessment', 'analysis'].includes(state.stage) ? state.stage : '';
     mountFolderSurvey(host, slug, { stage, onChange: (act, { failed } = {}) => { if (act === 'survey' && !failed) refreshFilesystemSummary(slug).finally(() => reload()); } });
   }
@@ -6029,7 +6029,7 @@ export async function loadSurveyPane() {
   const nElsewhere = elsewhere.reduce((n, t) => n + byTier.get(t).length, 0);
 
   surveyTileDefs = all;
-  surveyTileWalk = data.re_walk || null;
+  surveyTileWalk = newerSurvey(data.re_walk, data.egeria_folder_survey);
   el.innerHTML = subTabsHtml() + `
     <div id="survey-tiles" class="mb-s4" data-survey-tiles></div>
     <div class="mb-s3 flex flex-wrap items-baseline gap-s3">
@@ -6309,6 +6309,19 @@ function openAnalysisQuestionsPopover(row) {
 let surveyTileDefs = [];
 let surveyTileWalk = null;
 
+/** The newer of a file system's two folder surveys (RE's own walk, Egeria's Folder Survey read back), or null. */
+export function newerSurvey(reWalk, egeria) {
+  const has = (s) => !!(s && s.at && !Number.isNaN(whenMs(s.at)));
+  if (!has(reWalk)) return has(egeria) ? egeria : (reWalk || null);
+  if (!has(egeria)) return reWalk;
+  return whenMs(egeria.at) > whenMs(reWalk.at) ? egeria : reWalk;
+}
+
+/** What the "last survey" tile says under its figure for a folder survey. */
+const folderSurveySub = (walk) => (walk.kind === 'egeria_folder_survey'
+  ? "Egeria's Folder Survey"
+  : 'Resource Explorer walk' + (walk.capped ? ' · stopped at its limit' : ''));
+
 /** An analysis row whose last run failed, or whose run just now failed to start: the rows that "need you". */
 export function analysisNeedsYou(slug, row) {
   return analysisRowGlyph(row).glyph === factGlyph('error').glyph || state.analysisRunFailures.has(`${slug}|${row.analysis_id}`);
@@ -6318,7 +6331,8 @@ export function analysisNeedsYou(slug, row) {
  *  last survey. `analyses` is null while the analyses are still being read, `{ error }` when that read failed, else
  *  `{ rows, counts }` exactly as the list below uses them, so a tile and the list it opens always agree.
  *  Every tile opens what it counted. A read that failed is "? not read", never a number.
- *  `walk` is `{ at, kind: 're_walk', capped }` when Resource Explorer's own walk exists; absent otherwise. */
+ *  `walk` is the newer folder survey (`newerSurvey`): `{ at, kind: 're_walk', capped }` for Resource Explorer's own
+ *  walk, `{ at, kind: 'egeria_folder_survey', report_guid }` for Egeria's Folder Survey read back; absent otherwise. */
 export function surveyTilesHtml(slug, defs, analyses, walk) {
   const tiles = [];
   if (analyses) {
@@ -6348,7 +6362,7 @@ export function surveyTilesHtml(slug, defs, analyses, walk) {
     // A walk exists: show it as the last survey tile if it's newer than any definition run
     const walkIsNewest = !ran.length || whenMs(walk.at) > whenMs(ran[0].last_run_at);
     if (walkIsNewest) {
-      tiles.push(tileHtml({ key: 'last_survey', label: 'last survey', opens: 'fs_survey', state: 'measured', figure: esc(ago(walk.at)), sub: 'Resource Explorer walk' + (walk.capped ? ' · stopped at its limit' : ''), title: esc(walk.at) }));
+      tiles.push(tileHtml({ key: 'last_survey', label: 'last survey', opens: 'fs_survey', state: 'measured', figure: esc(ago(walk.at)), sub: folderSurveySub(walk), title: esc(walk.at) }));
     } else if ((defs || []).length) {
       // Definition run is newer: show it as before
       tiles.push(tileHtml({

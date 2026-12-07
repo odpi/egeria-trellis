@@ -100,7 +100,7 @@ def test_four_stage_surveys_each_a_chain_of_existing_steps(world):
     registry = world[0]
     plan = stage.plan(registry, "one", _fork(file_reach.SURVEYOR_RE))
     assert [p["stage"] for p in plan["stages"]] == ["scouting", "discovery", "assessment", "analysis"]
-    assert _ids(plan, "scouting") == ["check", "walk"]                          # "Get the picture": Check, then the walk
+    assert _ids(plan, "scouting") == ["check", "walk"]                          # "Get a quick overview": Check, then the walk
     assert _ids(plan, "discovery") == ["heads"]
     assert _ids(plan, "assessment") == ["hashes", "layout", "permissions", "duplicates", "activity"]
     assert _ids(plan, "analysis") == ["profile", "match", "narratives", "signals", "change"]

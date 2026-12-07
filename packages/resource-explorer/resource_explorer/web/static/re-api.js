@@ -282,7 +282,9 @@ export const attachFilesystemRoot = (slug) =>
  *  Egeria call); `POST` runs the probe now. Both answer `{ state: egeria | re_only | undecided | not_checked,
  *  sentence, checked_date, surveyor, why, decided }`. */
 export const getFilesystemReach = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/reach`);
-export const checkFilesystemReach = (slug) => post(`/api/filesystems/${encodeURIComponent(slug)}/reach`);
+/** Check again. `chain` ({stage, n, m}) when it runs as a step of a stage survey: its activity entry then names the step. */
+export const checkFilesystemReach = (slug, chain = null) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/reach`, chain ? { chain } : undefined);
 /** The newest folder survey, whoever led it, in one shape. */
 export const getFolderSurvey = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/folder-survey`);
 /** Run the folder survey: the probe runs first and decides who leads. `{ publish }` publishes Resource Explorer's walk. */

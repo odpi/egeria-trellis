@@ -13,7 +13,7 @@ import { esc } from '/static/next/app.js';
 
 export const STAGE_SURVEY_WORDS = {
   heading: (label) => `${label} survey`,
-  press: (stage, label) => (stage === 'scouting' ? 'Get the picture' : `Run the ${label} survey`),
+  press: (stage, label) => (stage === 'scouting' ? 'Get a quick overview' : `Run the ${label} survey`),
   running: 'Running…',
   help: (label) => `Runs the ${label} survey's steps in turn, each as its own run; each says what it reads before it starts. Any survey can run at any stage.`,
   before: (words) => `before it starts: ${words}`,
@@ -93,7 +93,7 @@ export async function runStageSurvey(p, io) {
     io.onLine(`${s.label} (${p.label} survey, step ${i + 1} of ${m}) · starting`);
     try {
       if (s.kind === 'check') {
-        await io.check();
+        await io.check(chain);
         io.onLine(`${s.label} (${p.label} survey, step ${i + 1} of ${m}) · done`);
       } else if (s.kind === 'analysis') {
         const started = await io.analysis(s.analysis_id, chain);
