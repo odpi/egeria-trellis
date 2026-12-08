@@ -128,7 +128,8 @@ test('the card state chooses its one button', async () => {
   assert.equal(b.disabled, false, 'never a silent disabled button');
   assert.equal(text(b), 'Survey it in the workbench');
   assert.ok(b.hasAttribute('data-start-open') && !b.hasAttribute('data-start-run'), 'it opens the workbench instead');
-  assert.match(b.title, /open it in the workbench/);
+  assert.equal(b.title, 'Opens this resource in the workbench.', 'the hover says what the button does; the card says why');
+  assert.equal(b.getAttribute('aria-description'), b.title, 'the same words for keyboard and screen-reader users');
   b = draw({ ...REPO_NEW.button, in_flight: true, enabled: false });
   assert.equal(text(b), 'Working…', 'a run in flight says so on the button');
   assert.equal(b.disabled, true);
@@ -343,7 +344,7 @@ test('a never-surveyed kind with no quick overview says how to survey it, once',
     'Not surveyed yet. Survey it in the workbench to count tables, columns and kinds of data found.');
   assert.equal(card.querySelector('[data-start-why]'), null, 'the reason is not said twice');
   assert.equal(card.querySelector('[data-start-status]'), null);
-  assert.match(card.querySelector('[data-start-button]').title, /no quick overview yet/);
+  assert.equal(card.querySelector('[data-start-button]').title, 'Opens this resource in the workbench.');
 });
 
 
@@ -814,4 +815,24 @@ test('the card says "last activity", what it counts, not "last looked at"', asyn
   const { START_WORDS } = await import('/static/next/start-view.js');
   assert.equal(START_WORDS.lookedAt(''), 'no activity yet');
   assert.match(START_WORDS.lookedAt('2026-12-01T10:00:00Z'), /^last activity /);
+});
+
+test('every Start hover line is short and also the accessible description', async () => {
+  await env('');
+  const sv = await import('/static/next/start-view.js');
+  const words = (t) => t.trim().split(/\s+/).length;
+  for (const [name, table] of [['BUTTON_HELP', sv.BUTTON_HELP], ['LINE_HELP', sv.LINE_HELP], ['NUMBER_HELP', sv.NUMBER_HELP], ['STATE_HELP', sv.STATE_HELP]]) {
+    for (const [k, t] of Object.entries(table)) assert.ok(words(t) <= 12, `${name}.${k} is ${words(t)} words`);
+  }
+  assert.ok(words(sv.DISPOSITION_HELP) <= 14);
+  const host = document.createElement('div');
+  for (const state of ['overview', 'review', 'publish', 'up_to_date', 'survey_again', 'match', 'reimport']) {
+    host.innerHTML = sv.buttonHtml({ state, words: 'x', enabled: state !== 'up_to_date', run: 'r' });
+    const b = host.querySelector('button');
+    assert.equal(b.title, sv.BUTTON_HELP[state], state);
+    assert.equal(b.getAttribute('aria-description'), b.title, state);
+  }
+  assert.match(sv.BUTTON_HELP.overview, /Changes nothing in Egeria/);
+  host.innerHTML = sv.numberHtml({ label: 'files', state: 'not_counted_yet', words: 'not counted yet' });
+  assert.equal(host.firstElementChild.title, sv.NUMBER_HELP.not_counted_yet);
 });
