@@ -1,0 +1,448 @@
+"""T71-4 slice a: what the Start page says about each resource, from reads RE already makes.
+
+Start (design TR-71 §2A) opens after sign-in with one card per resource in scope. This module answers it in two
+calls, so the page can draw before the slower numbers arrive:
+
+- `cards()` lists the resources in scope with what each one is. It makes one query per kind, plus one batched
+  "hidden from my working set" read per kind, and never anything per resource.
+- `card()` fills one card: at most 3 numbers, the survey status line, at most 3 "needs you" lines (each a count
+  and the place it is done), the one primary button, and whether a run is in flight. Every number comes from one
+  existing read (TR-107 P1). A number that would cost more is "not counted yet"; a reader that fails says "could
+  not be read" on its own line and never blocks the others.
+
+Absence is never a zero (design C1, TR-107 P1): a number's `state` is one of `counted`, `none_found` (counted, and
+it is 0), `not_surveyed` (the step that would count it never ran), `not_counted_yet` (it is not read here, as it
+would cost more than one read), `not_reported` (open data: the publisher did not say) or `could_not_read`. Each state has its own words.
+
+No new store and no new tables: every read below is an existing registry or module reader.
+"""
+
+from __future__ import annotations
+
+import logging
+
+log = logging.getLogger(__name__)
+
+# The UI's kind words (kind-names.js) and the registry's entity_type for each.
+KINDS = ("repo", "db", "filesystem", "open_data")
+ENTITY_TYPE = {"repo": "repo", "db": "database", "filesystem": "filesystem", "open_data": "open_data"}
+UI_KIND = {v: k for k, v in ENTITY_TYPE.items()}
+KIND_PLURAL = {"repo": "repositories", "db": "databases", "filesystem": "file systems", "open_data": "open data"}
+
+# Number states and their words.
+COUNTED, NONE_FOUND, NOT_SURVEYED, NOT_COUNTED_YET, COULD_NOT_READ, NOT_REPORTED = (
+    "counted", "none_found", "not_surveyed", "not_counted_yet", "could_not_read", "not_reported")
+STATE_WORDS = {NONE_FOUND: "none found", NOT_SURVEYED: "not surveyed yet", NOT_COUNTED_YET: "not counted yet",
+               COULD_NOT_READ: "could not be read", NOT_REPORTED: "not reported by the publisher"}
+
+# Button states. The overview press uses the same words as the Scouting press (fs-stage-survey.js), by the project
+# owner's decision of 2026-12-07.
+OVERVIEW, REVIEW, PUBLISH, UP_TO_DATE = "overview", "review", "publish", "up_to_date"
+BUTTON_WORDS = {OVERVIEW: "Get a quick overview", REVIEW: "Review", PUBLISH: "Publish", UP_TO_DATE: "Up to date"}
+
+# Activity statuses that mean a run is still going (registry ActivityEntry, fs-press-queue.js:47).
+LIVE_STATUSES = frozenset({"running", "queued", "claimed", "pending", "submitted"})
+
+REPO_HIDDEN_DISPOSITIONS = {"ignored", "abandoned"}   # as GET /api/projects/ leaves them out
+
+
+# ── numbers ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def number(label: str, value: int | None = None, state: str = COUNTED) -> dict:
+    """One card number. A counted 0 is `none_found`, never a bare 0 standing in for "not looked"."""
+    if state == COUNTED:
+        if value is None:
+            state = NOT_SURVEYED
+        elif int(value) == 0:
+            state = NONE_FOUND
+    words = f"{int(value):,}" if state == COUNTED else STATE_WORDS[state]
+    return {"label": label, "value": int(value) if state in (COUNTED, NONE_FOUND) else None, "state": state,
+            "words": words}
+
+
+def _read(label: str, fn, kind: str, slug: str):
+    """Run one reader; a failure is said on its own line (state could_not_read), never raised."""
+    try:
+        return fn()
+    except Exception:
+        log.warning("Start: %s for %s %s could not be read", label, kind, slug, exc_info=True)
+        return COULD_NOT_READ
+
+
+def _num(label: str, fn, kind: str, slug: str) -> dict:
+    got = _read(label, fn, kind, slug)
+    if got == COULD_NOT_READ:
+        return number(label, state=COULD_NOT_READ)
+    if isinstance(got, dict):           # a reader that already chose its state
+        return got
+    return number(label, got)
+
+
+# ── the card list ───────────────────────────────────────────────────────────────────────────────────────────────
+
+def _attr(obj, name: str, default=""):
+    return (getattr(obj, name, None) if not isinstance(obj, dict) else obj.get(name)) or default
+
+
+def _head(kind: str, slug: str, name: str, *, owner: str = "", looked_at: str = "", description: str | None = "") -> dict:
+    return {"kind": kind, "slug": slug, "name": name or slug,
+            # No resource kind records an owner yet; open data records who imported it.
+            "owner": owner or None, "owner_words": owner or "no owner recorded",
+            "last_looked_at": looked_at or None,
+            "described": None if description is None else bool((description or "").strip()),
+            "workbench": {"type": kind, "resource": slug}}
+
+
+def cards(registry, *, user_id: str | None = None, members: list[dict] | None = None, open_data_store=None) -> dict:
+    """`{"cards": [...], "unread": [...]}`: the resources in scope, what each one is, in kind order then name, and the
+    kinds whose list could not be read (each logged, and named so the page says so rather than showing none).
+    `members` is the current investigation's working set (`list_investigation_members`), None for everything the
+    viewer may see."""
+    unread: list[str] = []
+    scope = None
+    if members is not None:
+        scope = {(UI_KIND.get(m.get("entity_type"), ""), m.get("entity_slug")) for m in members}
+
+    def wanted(kind: str, slug: str) -> bool:
+        return scope is None or (kind, slug) in scope
+
+    out: list[dict] = []
+
+    def hidden(kind: str, slugs: list[str]) -> dict:
+        if scope is not None or not slugs:      # an investigation's own working set is shown whole
+            return {}
+        return registry.get_working_set_hidden_for_entities(ENTITY_TYPE[kind], slugs, user_id=user_id)
+
+    try:
+        repos = [p for p in registry.list_all() if wanted("repo", p.slug)]
+        slugs = [p.slug for p in repos]
+        disp = registry.get_dispositions_for_entities("repo", slugs) if slugs else {}
+        hide = hidden("repo", slugs)
+        for p in repos:
+            if (disp.get(p.slug) or {}).get("disposition") in REPO_HIDDEN_DISPOSITIONS or hide.get(p.slug):
+                continue
+            out.append(_head("repo", p.slug, _attr(p, "display_name"), description=_attr(p, "description"),
+                             looked_at=_attr(p, "last_surveyed_at") or _attr(p, "last_indexed_at")))
+    except Exception:  # named in `unread`, so the page says it could not be listed
+        log.warning("Start: the repositories could not be listed", exc_info=True)
+        unread.append("repo")
+    for kind, lister in (("db", registry.list_databases), ("filesystem", registry.list_filesystems)):
+        try:
+            rows = [r for r in lister() if wanted(kind, r.slug)]
+            hide = hidden(kind, [r.slug for r in rows])
+            for r in rows:
+                if not hide.get(r.slug):
+                    out.append(_head(kind, r.slug, _attr(r, "display_name"), description=_attr(r, "description"),
+                                     looked_at=_attr(r, "last_surveyed_at")))
+        except Exception:  # named in `unread`
+            log.warning("Start: the %s list could not be read", kind, exc_info=True)
+            unread.append(kind)
+    try:
+        if open_data_store is None:
+            from resource_explorer.open_data.store import OpenDataStore
+
+            open_data_store = OpenDataStore(registry)
+        for d in open_data_store.list_datasets():
+            if wanted("open_data", d.get("slug")):
+                # Open data has no description field: `described` is None (not asked), never False.
+                out.append(_head("open_data", d["slug"], d.get("title") or "", owner=d.get("imported_by") or "",
+                                 looked_at=d.get("imported_at") or "", description=None))
+    except Exception:  # named in `unread`
+        log.warning("Start: the open data could not be listed", exc_info=True)
+        unread.append("open_data")
+    order = {k: i for i, k in enumerate(KINDS)}
+    out.sort(key=lambda c: (order[c["kind"]], c["name"].lower()))
+    return {"cards": out, "unread": unread}
+
+
+# ── one card's detail ───────────────────────────────────────────────────────────────────────────────────────────
+
+def _link(kind: str, slug: str, *, stage: str = "curate", tab: str | None = "curate_describe",
+          section: str = "") -> dict:
+    """Where a "needs you" line is done: the workbench URL parts (`type`, `resource`, `stage`, `tab`) and the section
+    on that tab. open_data has no Curate tabs, so its links name the stage only."""
+    link = {"type": kind, "resource": slug, "stage": stage}
+    if tab and kind != "open_data":
+        link["tab"] = tab
+    if section:
+        link["section"] = section
+    return link
+
+
+def _need(count: int, one: str, many: str, link: dict) -> dict:
+    return {"count": count, "words": f"{count:,} {one if count == 1 else many}", "link": link}
+
+
+def _activity(registry, kind: str, slug: str) -> dict:
+    """One read of the resource's newest activity rows: whether a run is in flight, and when it was last looked at."""
+    rows = registry.list_activity(entity_type=ENTITY_TYPE[kind], entity_slug=slug, limit=10)
+    live = [r for r in rows if (r.get("status") or "") in LIVE_STATUSES]
+    return {"in_flight": bool(live), "in_flight_words": (live[0].get("summary") or live[0].get("operation") or "running")
+            if live else "", "last_activity_at": (rows[0].get("ts") if rows else None)}
+
+
+def _review_counts(proposals: list[dict], verdicts: dict, confirm: str, reject: str) -> tuple[int, list[str]]:
+    """(how many proposals have no verdict, the keys a person confirmed)."""
+    to_review, confirmed = 0, []
+    for p in proposals:
+        choice = (verdicts.get(p["key"]) or {}).get("choice")
+        if choice == confirm:
+            confirmed.append(p["key"])
+        elif choice != reject:
+            to_review += 1
+    return to_review, confirmed
+
+
+def _published(registry, kind: str, slug: str, guid: str) -> bool:
+    from resource_explorer.egeria_linkage import describe_publish_status
+
+    return bool(describe_publish_status(registry, ENTITY_TYPE[kind], slug, guid or "")["is_published"])
+
+
+def _date(at) -> str:
+    return str(at or "")[:16].replace("T", " ")
+
+
+def _filesystem(registry, slug: str) -> dict:
+    from resource_explorer import fs_review
+    from resource_explorer.surveyors.filesystem import file_class_match as fcm
+
+    fs = registry.get_filesystem(slug)
+    if fs is None:
+        return {}
+    surveyed = bool(_attr(fs, "last_surveyed_at"))
+
+    def row_number(field: str):
+        v = getattr(fs, field, None)
+        return v if surveyed or v else number("", state=NOT_SURVEYED)
+
+    match_run = _read("the data-class match run", lambda: registry.query_step_runs(
+        slug=slug, step_key=fcm.STEP_KEY, entity_type="filesystem", limit=1), "filesystem", slug)
+
+    def kinds_found():
+        if match_run == COULD_NOT_READ:
+            return number("kinds of data found", state=COULD_NOT_READ)
+        if not match_run:
+            return number("kinds of data found", state=NOT_SURVEYED)
+        m = match_run[0].get("metrics") or {}
+        names = {d.get("matched_qualified_name") or d.get("matched_display_name")
+                 for d in (m.get("matches") or []) if d.get("established")}
+        names.discard(None)
+        names.discard("")
+        return len(names)
+
+    numbers = [_num("files", lambda: row_number("file_count"), "filesystem", slug),
+               _num("data files", lambda: row_number("data_file_count"), "filesystem", slug),
+               _num("kinds of data found", kinds_found, "filesystem", slug)]
+    for n, label in zip(numbers, ("files", "data files")):
+        n["label"] = label
+
+    status = [f"surveyed {_date(fs.last_surveyed_at)}" if surveyed else "not surveyed yet"]
+    if surveyed and fs.file_count is not None:
+        status.append(f"{int(fs.file_count):,} files walked")
+    if match_run not in (COULD_NOT_READ, None) and match_run:
+        status.append(f"match ran {_date(match_run[0].get('surveyed_at'))}")
+
+    needs: list[dict] = []
+    to_review = to_send = 0
+
+    def review():
+        _, proposals, _ = fs_review.class_proposals(registry, slug)
+        verdicts = fs_review.current_verdicts(registry, slug, (fs_review.KIND_CLASS,))[fs_review.KIND_CLASS]
+        return _review_counts(proposals, verdicts, fs_review.CONFIRM, fs_review.REJECT)
+
+    got = _read("the data-class review", review, "filesystem", slug)
+    if got != COULD_NOT_READ:
+        to_review, confirmed = got
+        if to_review:
+            needs.append(_need(to_review, "data class to review", "data classes to review",
+                               _link("filesystem", slug, section="data-classes")))
+        if confirmed:
+            sent = _read("the data-class publish", lambda: registry.query_step_runs(
+                slug=slug, step_key="file_data_class_match_publish", entity_type="filesystem", limit=1),
+                "filesystem", slug)
+            if sent != COULD_NOT_READ:
+                held = {a.get("key") for a in ((sent[0].get("metrics") or {}).get("annotations") or [])
+                        if a.get("guid")} if sent else set()
+                to_send = sum(1 for k in confirmed if k not in held)
+                if to_send:
+                    needs.append(_need(to_send, "confirmed data class not published",
+                                       "confirmed data classes not published",
+                                       _link("filesystem", slug, section="data-classes")))
+    return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
+            "to_send": to_send, "guid": _attr(fs, "egeria_asset_guid"), "description": _attr(fs, "description")}
+
+
+def _database(registry, slug: str) -> dict:
+    from resource_explorer import db_review
+
+    db = registry.get_database(slug)
+    if db is None:
+        return {}
+    surveyed = bool(_attr(db, "last_surveyed_at"))
+    survey = _read("the latest survey", lambda: registry.get_latest_database_survey(slug), "db", slug)
+
+    def from_survey(field: str):
+        if survey == COULD_NOT_READ:
+            return number("", state=COULD_NOT_READ)
+        if not survey:
+            return number("", state=NOT_SURVEYED)
+        return survey.get(field)
+
+    proposals = _read("the data-class matches", lambda: db_review.class_proposals(registry, slug), "db", slug)
+
+    def kinds_found():
+        if proposals == COULD_NOT_READ:
+            return number("", state=COULD_NOT_READ)
+        batch, items = proposals
+        if not batch:
+            return number("", state=NOT_SURVEYED)
+        return len({p["data_class_qn"] for p in items})
+
+    numbers = []
+    for label, fn in (("tables", lambda: from_survey("table_count")), ("columns", lambda: from_survey("column_count")),
+                      ("kinds of data found", kinds_found)):
+        n = _num(label, fn, "db", slug)
+        n["label"] = label
+        numbers.append(n)
+
+    status = [f"surveyed {_date(db.last_surveyed_at)}" if surveyed else "not surveyed yet"]
+    if proposals not in (COULD_NOT_READ,) and proposals[0]:
+        status.append(f"match ran {_date(proposals[0])}")
+
+    needs: list[dict] = []
+    to_review = to_send = 0
+    if proposals != COULD_NOT_READ and proposals[1]:
+        got = _read("the data-class verdicts", lambda: _review_counts(
+            proposals[1], db_review.current_verdicts(registry, slug), db_review.CONFIRM, db_review.REJECT), "db", slug)
+        if got != COULD_NOT_READ:
+            to_review, confirmed = got
+            if to_review:
+                needs.append(_need(to_review, "data class to review", "data classes to review",
+                                   _link("db", slug, section="data-classes")))
+            if confirmed:
+                sent = _read("what Egeria holds", lambda: db_review.sent_state(registry, slug), "db", slug)
+                if sent != COULD_NOT_READ:
+                    to_send = sum(1 for k in confirmed
+                                  if (sent.get(k) or {}).get("state") != db_review.SENT_VALIDATED)
+                    if to_send:
+                        needs.append(_need(to_send, "confirmed data class not sent", "confirmed data classes not sent",
+                                           _link("db", slug, section="data-classes")))
+    return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
+            "to_send": to_send, "guid": _attr(db, "egeria_asset_guid"), "description": _attr(db, "description")}
+
+
+def _repo(registry, slug: str) -> dict:
+    p = registry.get(slug)
+    if p is None:
+        return {}
+    surveyed = bool(_attr(p, "last_surveyed_at") or _attr(p, "last_indexed_at"))
+    inv = _read("the file inventory", lambda: registry.file_inventory_summary(slug), "repo", slug)
+
+    def from_inv(field: str):
+        if inv == COULD_NOT_READ:
+            return number("", state=COULD_NOT_READ)
+        if not inv or not inv.get("indexed_at"):
+            return number("", state=NOT_SURVEYED)
+        return inv.get(field)
+
+    numbers = []
+    for label, field in (("files", "total"), ("files written here", "own")):
+        n = _num(label, lambda f=field: from_inv(f), "repo", slug)
+        n["label"] = label
+        numbers.append(n)
+    when = _attr(p, "last_surveyed_at")
+    status = [f"surveyed {_date(when)}" if when else "not surveyed yet"]
+    if _attr(p, "last_indexed_at"):
+        status.append(f"indexed {_date(p.last_indexed_at)}")
+    return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": [], "to_review": 0, "to_send": 0,
+            "guid": _attr(p, "egeria_asset_guid"), "description": _attr(p, "description")}
+
+
+def _open_data(registry, slug: str, store=None) -> dict:
+    from resource_explorer.open_data import publish
+
+    if store is None:
+        from resource_explorer.open_data.store import OpenDataStore
+
+        store = OpenDataStore(registry)
+    d = store.get_dataset(slug)
+    if not d:
+        return {}
+    formats = d.get("formats")
+    n = (number("formats offered", len(formats)) if isinstance(formats, list)
+         else number("formats offered", state=NOT_REPORTED))
+    proof = _read("the publish proof", lambda: publish.latest_proof(registry, slug), "open_data", slug)
+    status = [f"imported {_date(d.get('imported_at'))}"]
+    return {"surveyed": True, "numbers": [n], "status": status, "needs": [], "to_review": 0, "to_send": 0,
+            "published": None if proof == COULD_NOT_READ else bool(proof), "description": None}
+
+
+READERS = {"filesystem": _filesystem, "db": _database, "repo": _repo, "open_data": _open_data}
+
+# What the overview button runs per kind. A file system has the Scouting survey (fs-stage-survey.js); a repository
+# has the queued scouting scan (POST /api/projects/{slug}/scouting-scan); a database has no Scouting survey yet, so
+# its never-surveyed card offers the workbench instead (open question 3 of the T71-4 brief).
+OVERVIEW_RUNS = {"filesystem": "filesystem_scouting_survey", "repo": "repo_scouting_scan"}
+
+
+def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published: bool | None,
+           in_flight: bool) -> dict:
+    """The card's one primary button, from its state, in the design's order: never surveyed → Get a quick overview,
+    proposals waiting → Review, confirmed but not sent (or the resource itself not published) → Publish, else Up to
+    date. A run in flight keeps the state and says so (`in_flight`); the button is not offered twice."""
+    if not surveyed:
+        state = OVERVIEW
+    elif to_review:
+        state = REVIEW
+    elif to_send or published is False:
+        state = PUBLISH
+    else:
+        state = UP_TO_DATE
+    out = {"state": state, "words": BUTTON_WORDS[state], "in_flight": in_flight,
+           "enabled": state != UP_TO_DATE and not in_flight}
+    if state == OVERVIEW:
+        out["run"] = OVERVIEW_RUNS.get(kind)
+        if out["run"] is None:
+            out["enabled"] = False
+            out["why"] = "no quick overview for this kind yet; open it in the workbench"
+    elif state == REVIEW:
+        out["link"] = _link(kind, "", section="data-classes")
+    elif state == PUBLISH:
+        out["link"] = _link(kind, "", section="publish")
+    return out
+
+
+def card(registry, kind: str, slug: str, *, open_data_store=None) -> dict | None:
+    """One card's numbers, status line, needs-you lines, button and in-flight state. None when the resource is not
+    there. Every reader is guarded: a failure shows on its own line."""
+    if kind not in READERS:
+        raise ValueError(f"unknown kind {kind!r}")
+    reader = READERS[kind]
+    got = reader(registry, slug, open_data_store) if kind == "open_data" else reader(registry, slug)
+    if not got:
+        return None
+    act = _read("the activity log", lambda: _activity(registry, kind, slug), kind, slug)
+    if act == COULD_NOT_READ:
+        act = {"in_flight": False, "in_flight_words": "", "last_activity_at": None, "activity": COULD_NOT_READ}
+
+    published = got.get("published")
+    needs = list(got["needs"])
+    if kind != "open_data":
+        pub = _read("the publish state", lambda: _published(registry, kind, slug, got.get("guid")), kind, slug)
+        published = None if pub == COULD_NOT_READ else pub
+        if got.get("description") is not None and not (got.get("description") or "").strip():
+            needs.append({"count": None, "words": "description missing", "link": _link(kind, slug, section="description")})
+    if published is False and got["surveyed"]:
+        needs.append({"count": None, "words": "not published",
+                      "link": _link(kind, slug, section="publish") if kind != "open_data"
+                      else _link(kind, slug, stage="curate", tab=None, section="publish")})
+
+    b = button(kind, surveyed=got["surveyed"], to_review=got["to_review"], to_send=got["to_send"],
+               published=published, in_flight=act["in_flight"])
+    if "link" in b:
+        b["link"]["resource"] = slug
+    return {"kind": kind, "slug": slug, "numbers": got["numbers"][:3], "status": got["status"],
+            "status_words": " · ".join(got["status"]), "needs_you": needs[:3], "button": b,
+            "in_flight": act["in_flight"], "in_flight_words": act["in_flight_words"],
+            "last_activity_at": act["last_activity_at"], "published": published}
