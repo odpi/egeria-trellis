@@ -361,8 +361,10 @@ const dispositionHtml = (head) => {
 const when = (iso) => ago(iso) || String(iso).slice(0, 10);
 /** When it was last surveyed; never surveyed says "not surveyed". */
 export const surveyedWords = (head) => (head.surveyed_at ? `surveyed ${when(head.surveyed_at)}` : 'not surveyed');
-/** When its data was last imported; a kind that imports (open data) and has none says "not imported". */
-export const importedWords = (head) => (head.imported_at ? `imported ${when(head.imported_at)}` : 'not imported');
+/** When its data was last imported; a kind that imports (open data) and has none says "not imported", and one whose
+ *  last re-import could not be read says so (start_summary.IMPORT_UNREAD_WORDS), never "not imported". */
+export const importedWords = (head) => (head.import_unread ? 'import time could not be read'
+  : head.imported_at ? `imported ${when(head.imported_at)}` : 'not imported');
 /** The two facts, never merged: open data says both, the other kinds (which are not imported) say when surveyed. */
 export const datesWords = (head) => (head.kind === 'open_data' || head.imported_at
   ? [importedWords(head), surveyedWords(head)] : [surveyedWords(head)]);

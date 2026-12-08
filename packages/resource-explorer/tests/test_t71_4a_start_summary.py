@@ -495,7 +495,7 @@ def test_the_import_time_is_the_import_or_the_last_re_import_never_a_refresh_loo
     assert ss.imported_at(d, "") == "2026-11-01T00:00:00+00:00"                # never re-imported: the look is no import
     assert ss.imported_at(d, "2026-12-01T00:00:00") == "2026-12-01T00:00:00"     # the last re-import
     assert ss.imported_at({"imported_at": "2026-12-03T00:00:00+00:00"}, "2026-12-01T00:00:00") == "2026-12-03T00:00:00+00:00"
-    assert ss.imported_at(d, None) == "2026-12-05T00:00:00+00:00"              # read failed: never staler than it is
+    assert ss.imported_at(d, None) == "2026-11-01T00:00:00+00:00"              # read failed: the original import only
     assert ss.imported_at({}, "") == ""
 
 
@@ -519,15 +519,65 @@ def test_a_refresh_look_finding_the_source_changed_makes_open_data_stale_until_r
     assert head["imported_at"] == "2026-12-07T11:00:00"                         # the list reads it too, in one read
 
 
-def test_a_failed_re_import_read_falls_back_to_the_last_look(reg, monkeypatch):
+def test_a_failed_re_import_read_says_so_and_keeps_the_re_import_cue(reg, monkeypatch):
+    """A failed read must not look like "up to date": the import time is said to be unreadable (not the last look's
+    time), and Re-import stays offered where the source changed after the original import."""
     store = _dataset(reg, retrieved="2026-12-07T10:00:00+00:00", modified="2026-12-06")
+    with reg._conn() as conn:
+        conn.execute("UPDATE open_data SET imported_at = '2026-12-01T09:00:00+00:00' WHERE slug = 'od1'")
 
     def broken(*a, **k):
         raise RuntimeError("down")
 
     monkeypatch.setattr(reg, "latest_step_measured_at", broken)
     card = ss.card(reg, "open_data", "od1", open_data_store=store, now=NOW, limits=Limits())
-    assert card is not None and card["stale"]["fix"] != ss.IMPORT
+    assert card["import_unread"] is True and card["imported_at"] is None
+    assert card["status_words"].startswith(ss.IMPORT_UNREAD_WORDS)
+    assert card["stale"]["stale"] is True and card["stale"]["fix"] == ss.IMPORT
+    assert "the last re-import could not be read" in card["stale"]["why"]
+    assert card["button"]["state"] == ss.REIMPORT
+    head = next(c for c in _cards(reg, open_data_store=store) if c["kind"] == "open_data")
+    assert head["import_unread"] is True and head["imported_at"] is None
+
+
+def test_an_unread_re_import_is_never_called_stale_by_age_alone():
+    old = ss.staleness("open_data", imported_at="2026-01-01T00:00:00Z", source_modified_at="2025-12-01", now=NOW,
+                       limits=Limits(), import_unread=True)
+    assert old["stale"] is False                     # the real import's age is not known
+    known = ss.staleness("open_data", imported_at="2026-01-01T00:00:00Z", source_modified_at="2025-12-01", now=NOW,
+                         limits=Limits())
+    assert known["stale"] is True and known["fix"] == ss.IMPORT
+
+
+def test_explorer_yaml_start_section_matches_the_settings_defaults():
+    """explorer.yaml's `start:` section is a reference copy of StartSettings (config.py): the two must not drift."""
+    import re
+    from pathlib import Path
+
+    import yaml
+
+    from resource_explorer.config import StartSettings
+
+    path = Path(ss.__file__).parent / "configdata" / "explorer.yaml"
+    start = yaml.safe_load(path.read_text())["start"]
+
+    def leaves(node, at=()):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                yield from leaves(v, (*at, k))
+        else:
+            yield at, str(node)
+
+    fields = {f.alias: f.default for f in StartSettings.model_fields.values()}
+    seen = set()
+    for at, value in leaves(start):
+        m = re.fullmatch(r"\$\{(\w+):(\d+)\}", value)
+        assert m, f"start.{'.'.join(at)} is not an ${{ENV:default}} reference: {value!r}"
+        env, default = m.group(1), int(m.group(2))
+        assert env in fields, f"start.{'.'.join(at)} names {env}, which StartSettings does not read"
+        assert default == fields[env], f"{env}: explorer.yaml says {default}, config.py says {fields[env]}"
+        seen.add(env)
+    assert seen == set(fields), f"in config.py but not in explorer.yaml: {set(fields) - seen}"
 
 
 def test_a_failed_disposition_read_is_could_not_read_for_every_kind(reg, monkeypatch):

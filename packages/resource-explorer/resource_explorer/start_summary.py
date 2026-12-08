@@ -95,7 +95,7 @@ def _day(t: datetime) -> str:
 
 
 def staleness(kind: str, *, surveyed_at=None, imported_at=None, source_modified_at=None, now: datetime | None = None,
-              limits=None) -> dict:
+              limits=None, import_unread: bool = False) -> dict:
     """Whether a resource's survey or import is out of date, and why, in this order (brief T71-4 walk-2 §5):
 
     - surveyed before the current data arrived (survey older than the import): survey again;
@@ -108,7 +108,11 @@ def staleness(kind: str, *, surveyed_at=None, imported_at=None, source_modified_
     For open data, the stored `modified` is refreshed by a look at the portal: the re-import (external_data_scout) and
     the refresh look (external_change), both through `OpenDataStore.update_scouted`. The import time is the import or
     the last re-import (`imported_at`), never the refresh look, so a refresh that finds the source changed since the
-    last import makes the dataset stale, with Re-import as the fix. Returns
+    last import makes the dataset stale, with Re-import as the fix.
+
+    `import_unread`: the last re-import could not be read, so `imported_at` is the original import. Only "the source
+    changed after it" is said (Re-import stays offered); the import's age is not known, so no age rule applies to it.
+    Returns
     `{"stale", "fix" ("survey"|"import"|None), "why", "source_words"}`."""
     if limits is None:
         from resource_explorer.config import get_config
@@ -126,8 +130,11 @@ def staleness(kind: str, *, surveyed_at=None, imported_at=None, source_modified_
     if surveyed is not None and imported is not None and surveyed < imported:
         return stale(SURVEY, f"surveyed {_day(surveyed)}, before the data imported {_day(imported)}")
     if imported is not None and source is not None and imported < source:
+        if import_unread:
+            return stale(IMPORT, f"the source changed {_day(source)}, after the original import {_day(imported)}; "
+                                 "the last re-import could not be read")
         return stale(IMPORT, f"the source changed {_day(source)}, after the last import {_day(imported)}")
-    for fact, at in ((IMPORT, imported), (SURVEY, surveyed)):
+    for fact, at in ((IMPORT, None if import_unread else imported), (SURVEY, surveyed)):
         limit = limits.stale_days(fact, kind) if at is not None else None
         if limit and (now - at).days > limit:
             verb = "imported" if fact == IMPORT else "surveyed"
@@ -176,7 +183,7 @@ def _attr(obj, name: str, default=""):
 
 def _head(kind: str, slug: str, name: str, *, owner: str = "", owner_words: str = "", looked_at: str = "",
           description: str | None = "", disposition: str | None = UNDECIDED, disposition_state: str = DISPOSITION_SET,
-          surveyed_at: str = "", imported_at: str = "", source_modified_at: str = "") -> dict:
+          surveyed_at: str = "", imported_at: str = "", source_modified_at: str = "", import_unread: bool = False) -> dict:
     return {"kind": kind, "slug": slug, "name": name or slug,
             # The resource's disposition as the sidebar shows it (no row is "undecided"); None when it could not be
             # read (`disposition_state` "could_not_read") or the kind has none ("none").
@@ -186,7 +193,9 @@ def _head(kind: str, slug: str, name: str, *, owner: str = "", owner_words: str 
             "surveyed_at": surveyed_at or None,
             # When its data was last imported (open data: imported, or read again from its portal since), None for a
             # kind with no import (Start's "time since last import" order). Never merged with the survey time.
-            "imported_at": imported_at or None,
+            "imported_at": None if import_unread else (imported_at or None),
+            # The last re-import could not be read: the screen says so (IMPORT_UNREAD_WORDS), never "not imported".
+            "import_unread": import_unread,
             # When the source says it last changed, where it says (open data portals often do), else None.
             "source_modified_at": source_modified_at if parse_time(source_modified_at) else None,
             # No resource kind records an owner yet; open data records who imported it.
@@ -274,7 +283,7 @@ def cards(registry, *, user_id: str | None = None, members: list[dict] | None = 
                              looked_at=d.get("imported_at") or "", description=None, disposition=disp.get(d["slug"]),
                              disposition_state=DISPOSITION_UNREAD,
                              # Open data is imported, never surveyed: no survey time (its import is not one).
-                             surveyed_at="",
+                             surveyed_at="", import_unread=again is None,
                              imported_at=imported_at(d, None if again is None else again.get(d["slug"], "")),
                              source_modified_at=str(d.get("modified") or "")))
     except Exception:  # named in `unread`
@@ -298,14 +307,16 @@ def reimported_at(registry, slugs: list[str]) -> dict | None:
         return None
 
 
-def imported_at(d: dict, reimported: str | None = None) -> str:
+IMPORT_UNREAD_WORDS = "import time could not be read"
+
+
+def imported_at(d: dict, reimported: str | None = "") -> str:
     """When a dataset's data last came in: its import or its last re-import (project owner, 2026-12-08), whichever is
     later. Not `retrieved_at`: the refresh look (external_change) moves that too, with the stored `modified`, and a
-    look is not an import. `reimported` is "" for a dataset never re-imported and None when that could not be read;
-    only then is `retrieved_at` used, as it is never earlier than the last re-import, so a failed read can't make a
-    dataset look stale that isn't."""
-    keys = ("imported_at", "retrieved_at") if reimported is None else ("imported_at",)
-    times = [(parse_time(d.get(k)), str(d.get(k))) for k in keys]
+    look is not an import. `reimported` is "" for a dataset never re-imported and None when that could not be read:
+    then this is the original import only, and callers say the import time could not be read (IMPORT_UNREAD_WORDS)
+    rather than show it, or the last look's time, as the last import."""
+    times = [(parse_time(d.get("imported_at")), str(d.get("imported_at")))]
     if reimported:
         times.append((parse_time(reimported), str(reimported)))
     times = [t for t in times if t[0] is not None]
@@ -541,11 +552,12 @@ def _open_data(registry, slug: str, store=None) -> dict:
          else number("formats offered", state=NOT_REPORTED))
     proof = _read("the publish proof", lambda: publish.latest_proof(registry, slug), "open_data", slug)
     again = reimported_at(registry, [slug])
-    when = imported_at(d, None if again is None else again.get(slug, ""))
-    status = [_part("imported", when), _part("not surveyed")]
+    unread = again is None
+    when = imported_at(d, None if unread else again.get(slug, ""))
+    status = [_part(IMPORT_UNREAD_WORDS) if unread else _part("imported", when), _part("not surveyed")]
     return {"surveyed": True, "numbers": [n], "status": status, "needs": [], "to_review": 0, "to_send": 0,
             "published": None if proof == COULD_NOT_READ else bool(proof), "description": None,
-            "imported_at": when, "source_modified_at": str(d.get("modified") or ""),
+            "imported_at": when, "import_unread": unread, "source_modified_at": str(d.get("modified") or ""),
             # Re-import reads the dataset again from its portal; a dataset with no portal has nothing to read from.
             "can_reimport": bool(d.get("portals"))}
 
@@ -643,7 +655,8 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
                       else _link(kind, slug, stage="curate", tab=None, section="publish")})
 
     stale = staleness(kind, surveyed_at=got.get("surveyed_at"), imported_at=got.get("imported_at"),
-                      source_modified_at=got.get("source_modified_at"), now=now, limits=limits)
+                      source_modified_at=got.get("source_modified_at"), now=now, limits=limits,
+                      import_unread=bool(got.get("import_unread")))
     b = button(kind, surveyed=got["surveyed"], to_review=got["to_review"], to_send=got["to_send"],
                published=published, in_flight=act["in_flight"], taken_on=counts_unpublished, stale=stale,
                can_reimport=got.get("can_reimport", True))
@@ -658,5 +671,7 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
             "disposition": disposition, "taken_on": taken_on,
             "needs_attention": attention,
             "not_published": published is False, "stale": stale,
-            "surveyed_at": got.get("surveyed_at") or None, "imported_at": got.get("imported_at") or None,
+            "surveyed_at": got.get("surveyed_at") or None,
+            "imported_at": None if got.get("import_unread") else (got.get("imported_at") or None),
+            "import_unread": bool(got.get("import_unread")),
             "source_modified_at": got.get("source_modified_at") if parse_time(got.get("source_modified_at")) else None}

@@ -679,3 +679,11 @@ test('open data gets a disposition from its page, through the same store as the 
   const { openDataRowsHtml } = await import('/static/next/open-data-kind.js');
   assert.match(openDataRowsHtml(app.state.openData, true, ''), /data-od-disposition-word>investigating</, 'the sidebar row says it');
 });
+
+test('an open data import time that could not be read says so, never "not imported"', async () => {
+  await env();
+  const sv = await import('/static/next/start-view.js');
+  assert.equal(sv.importedWords({ kind: 'open_data', imported_at: null, import_unread: true }), 'import time could not be read');
+  assert.equal(sv.importedWords({ kind: 'open_data', imported_at: null }), 'not imported');
+  assert.match(sv.importedWords({ kind: 'open_data', imported_at: '2026-12-01T00:00:00Z' }), /^imported /);
+});
