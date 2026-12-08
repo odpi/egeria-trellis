@@ -460,3 +460,101 @@ test('in the survey order, open data says when it was imported and is never call
   const order = [...host.querySelectorAll('[data-start-card]')].map((e) => e.dataset.startCard);
   assert.equal(order.at(-1), 'repo/a', 'no survey time sorts before the oldest survey: an import is not a survey');
 });
+
+// ── Part 1: getting back ────────────────────────────────────────────────────────────────────────────────────────
+
+/** The whole app on Start, with the page shell, a list of two repositories and their cards. */
+async function appOnStart(search) {
+  const { document, window } = await env(search);
+  const list = { cards: [head('repo', 'demo', { disposition: 'undecided' }), head('repo', 'zeta', { disposition: 'undecided' })],
+    unread: [], unread_words: [], scope_words: 'x' };
+  backend({ list, cards: { 'repo/demo': DONE, 'repo/zeta': DONE } });
+  const api = await import('/static/re-api.js');
+  api.clearCache();
+  const app = await import('/static/next/app.js');
+  Object.assign(app.state, { resourceType: 'repo', selectedSlug: null, stage: 'scouting', subTab: 'questions', workListSlug: null,
+    projects: [{ slug: 'demo', display_name: 'demo' }, { slug: 'zeta', display_name: 'zeta' }], databases: [], databasesLoaded: true,
+    filesystems: [], filesystemsLoaded: true, groups: [], selected: new Set() });
+  await shell(document);
+  app.readUrl();
+  app.installHistory(window);
+  await app.showStart();
+  await tick(80);
+  return { document, window, app };
+}
+const popped = (window) => new Promise((r) => window.addEventListener('popstate', () => r(), { once: true }));
+
+test('Back from a card returns to Start with its filters and scroll; Forward returns to the workbench', async () => {
+  const { document, window, app } = await appOnStart('?view=start&state=all&order=name');
+  const startUrl = window.location.search;
+  assert.equal(startUrl, '?view=start&state=all&order=name');
+  const before = window.history.length;
+  document.getElementById('content').scrollTop = 120;
+  await app.openFromStart({ type: 'repo', resource: 'demo', stage: 'curate' });
+  assert.equal(app.state.view, '');
+  assert.equal(window.history.length, before + 1, 'opening a card is a new history entry');
+  assert.equal(window.history.state.fromStart, true);
+  assert.match(window.location.search, /resource=demo/);
+  assert.ok(document.getElementById('back-to-start'), '"← Start" shows on a workbench reached from Start');
+
+  let wait = popped(window);
+  window.history.back();
+  await wait;
+  await tick(120);
+  assert.equal(app.state.view, 'start', 'Back lands on Start');
+  assert.equal(window.location.search, startUrl, 'with the same filters and order');
+  assert.deepEqual(app.state.startFilters, { kind: 'all', state: 'all', disp: null, q: '', order: 'name', layout: 'cards' });
+  assert.equal(document.getElementById('content').scrollTop, 120, 'and scrolled where it was');
+  assert.ok(document.querySelector('[data-start-card="repo/demo"]'));
+
+  wait = popped(window);
+  window.history.forward();
+  await wait;
+  await tick(120);
+  assert.equal(app.state.view, '', 'Forward returns to the workbench');
+  assert.equal(app.state.selectedSlug, 'demo');
+  assert.equal(app.state.stage, 'curate');
+});
+
+test('changes within one view replace the entry; only moving between Start and the workbench adds one', async () => {
+  const { document, window, app } = await appOnStart('?view=start&state=all');
+  const before = window.history.length;
+  document.querySelector('[data-start-kind-tab="repo"]').click();
+  document.querySelector('[data-start-state="up_to_date"]').click();
+  await tick();
+  assert.equal(window.history.length, before, 'filters do not flood Back');
+  assert.match(window.location.search, /kind=repo/);
+  await app.openFromStart({ type: 'repo', resource: 'demo' });
+  app.openCurate({ tab: 'curate_describe' });
+  await tick(60);
+  assert.equal(window.history.length, before + 1, 'a stage change in the workbench does not add one');
+  assert.equal(window.history.state.fromStart, true, 'and keeps the way back');
+  await app.showStart();                                    // the header's Start link
+  assert.equal(window.history.length, before + 2);
+  assert.equal(window.history.state.fromStart, false);
+  await app.openFromStart({ type: 'repo', resource: 'demo' });   // leave Start: its timers stop with it
+});
+
+test('"← Start" goes Back to Start as it was', async () => {
+  const { document, window, app } = await appOnStart('?view=start&state=all&order=name');
+  await app.openFromStart({ type: 'repo', resource: 'demo' });
+  const wait = popped(window);
+  document.getElementById('back-to-start').click();
+  await wait;
+  await tick(120);
+  assert.equal(app.state.view, 'start');
+  assert.equal(window.location.search, '?view=start&state=all&order=name');
+  await app.openFromStart({ type: 'repo', resource: 'demo' });   // leave Start: its timers stop with it
+});
+
+test('the Start link sits at the right of the top bar, just left of Activity, as a link', async () => {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../../resource_explorer/web/static/next/index.html', import.meta.url), 'utf8');
+  const start = html.indexOf('id="start-open-btn"');
+  const activity = html.indexOf('id="activity-open-btn"');
+  const right = html.lastIndexOf('class="ml-auto', start);
+  assert.ok(start > 0 && activity > start, 'Start comes just before Activity');
+  assert.ok(right > html.indexOf('Resource Explorer</span>'), 'in the right-hand group, not beside the title');
+  assert.equal(html.slice(start, activity).split('<button').length - 1, 1, 'nothing between them but Activity\'s own tag');
+  assert.match(html.slice(start, activity), /underline/);
+});

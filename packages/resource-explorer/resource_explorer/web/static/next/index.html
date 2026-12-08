@@ -406,9 +406,6 @@
         title="Largest text">A</button>
     </span>
     <span class="font-heading text-brand font-semibold">Resource Explorer</span>
-    <!-- T71-4: the way back to Start from anywhere in the workbench. app.js markStartButton() binds it. -->
-    <button id="start-open-btn" type="button" aria-current="false" title="Start: every resource in scope, and what needs you"
-      class="cursor-pointer bg-transparent text-accent-on-dark underline decoration-dotted hover:text-chrome-ink">Start</button>
     <!-- The resource's own menu (REPLY-DESIGNER-RESOURCE-CONTROLS-PLACEMENT.md
          §1): the name is bordered in the accent-deep colour, which is how a
          control looks, so it IS one. Hide/unhide and Remove live behind it
@@ -418,6 +415,10 @@
             title="This resource's menu: hide, remove"
             class="cursor-pointer rounded-sm border border-accent-deep bg-transparent px-2 py-[2px] font-mono text-provenance text-accent-on-dark disabled:cursor-default"></button>
     <span class="ml-auto flex items-center gap-s4 text-[12px] text-chrome-muted">
+      <!-- T71-4: the way back to Start from anywhere in the workbench, a link at the right of the bar just left of
+           Activity (Part 1b), not part of the title. app.js markStartButton() binds it. -->
+      <button id="start-open-btn" type="button" aria-current="false" title="Start: every resource in scope, and what needs you"
+        class="cursor-pointer bg-transparent text-accent-on-dark underline hover:text-chrome-ink">Start</button>
       <button id="activity-open-btn" type="button" title="Recent activity — scouting, survey, publish, RFA"
         class="cursor-pointer bg-transparent text-chrome-muted hover:text-chrome-ink">📋 Activity
         <span id="activity-count" class="tnum text-accent-on-dark">–</span>
