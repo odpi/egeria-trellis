@@ -472,6 +472,15 @@ def register_filesystem(registration: FileSystemRegistration):
         raise HTTPException(status_code=400, detail=f"No reach mechanism speaks {protocol!r} on this server.")
     if not registration.local_mount_point.strip():
         raise HTTPException(status_code=400, detail="A local file system needs its mount point.")
+    # A leading ~ is refused here, with the full-path words: stored as typed it is never a folder at survey time, and
+    # paths are taken as typed (check-mount does not expand one either).
+    from resource_explorer.file_reach import refuse_home
+
+    try:
+        refuse_home(registration.local_mount_point)
+        refuse_home(registration.canonical_mount_point)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     for what, mount in (("local mount point", registration.local_mount_point),
                         ("canonical mount point", registration.canonical_mount_point)):
         if mount.strip() and not mount.strip().rstrip("/"):

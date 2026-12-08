@@ -2631,7 +2631,7 @@ def filesystem_register(
         raise typer.Exit(1)
         
     # Resolve absolute path for local_path
-    abs_local_path = os.path.abspath(local_path)
+    abs_local_path = os.path.abspath(os.path.expanduser(local_path))     # a quoted "~/x" is the home's x, not ./~/x
     if not os.path.exists(abs_local_path):
         console.print(f"[yellow]Warning: Local path '{abs_local_path}' does not exist on disk currently.[/yellow]")
         
