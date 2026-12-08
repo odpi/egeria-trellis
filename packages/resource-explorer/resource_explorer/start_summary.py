@@ -105,11 +105,10 @@ def staleness(kind: str, *, surveyed_at=None, imported_at=None, source_modified_
     A fact that never happened is never stale (never surveyed is the "not surveyed" state, not a stale one). Where
     the source reports no modified date, `source_words` says so; nothing is guessed.
 
-    For open data, the stored `modified` is refreshed only by a look at the portal: the re-import (external_data_scout,
-    `open_data.service.scout_dataset`) and the refresh look (external_change, `open_data.refresh`), both through
-    `OpenDataStore.update_scouted`, which writes `retrieved_at` in the same update. `imported_at` is the later of the
-    import and `retrieved_at`, so the second rule fires only when a source reports a modified date later than the
-    last look itself. Returns
+    For open data, the stored `modified` is refreshed by a look at the portal: the re-import (external_data_scout) and
+    the refresh look (external_change), both through `OpenDataStore.update_scouted`. The import time is the import or
+    the last re-import (`imported_at`), never the refresh look, so a refresh that finds the source changed since the
+    last import makes the dataset stale, with Re-import as the fix. Returns
     `{"stale", "fix" ("survey"|"import"|None), "why", "source_words"}`."""
     if limits is None:
         from resource_explorer.config import get_config
@@ -266,6 +265,7 @@ def cards(registry, *, user_id: str | None = None, members: list[dict] | None = 
         # Open data has dispositions like every other kind (project owner, 2026-12-08), in the same store; a dataset
         # nobody has decided on is undecided.
         disp = dispositions("open_data", [d["slug"] for d in rows])
+        again = reimported_at(registry, [d["slug"] for d in rows])
         for d in rows:
             # Open data has no description field: `described` is None (not asked), never False.
             by = d.get("imported_by") or ""
@@ -274,7 +274,8 @@ def cards(registry, *, user_id: str | None = None, members: list[dict] | None = 
                              looked_at=d.get("imported_at") or "", description=None, disposition=disp.get(d["slug"]),
                              disposition_state=DISPOSITION_UNREAD,
                              # Open data is imported, never surveyed: no survey time (its import is not one).
-                             surveyed_at="", imported_at=imported_at(d),
+                             surveyed_at="",
+                             imported_at=imported_at(d, None if again is None else again.get(d["slug"], "")),
                              source_modified_at=str(d.get("modified") or "")))
     except Exception:  # named in `unread`
         log.warning("Start: the open data could not be listed", exc_info=True)
@@ -284,10 +285,29 @@ def cards(registry, *, user_id: str | None = None, members: list[dict] | None = 
     return {"cards": out, "unread": unread}
 
 
-def imported_at(d: dict) -> str:
-    """When a dataset's data last came in: its import, or a later read of it from its portal (`retrieved_at`, which
-    a re-import moves on), whichever is later."""
-    times = [(parse_time(d.get(k)), str(d.get(k))) for k in ("imported_at", "retrieved_at")]
+#: The re-import's stored result: a successful run of the one-dataset re-read keeps one (a failed one raises).
+REIMPORT_STEP = "external_data_scout"
+
+
+def reimported_at(registry, slugs: list[str]) -> dict | None:
+    """slug -> the last re-import's time, one read for all; None when the read fails (`imported_at` then falls back)."""
+    try:
+        return registry.latest_step_measured_at("open_data", REIMPORT_STEP, slugs)
+    except Exception:
+        log.warning("Start: open data's last re-imports could not be read", exc_info=True)
+        return None
+
+
+def imported_at(d: dict, reimported: str | None = None) -> str:
+    """When a dataset's data last came in: its import or its last re-import (project owner, 2026-12-08), whichever is
+    later. Not `retrieved_at`: the refresh look (external_change) moves that too, with the stored `modified`, and a
+    look is not an import. `reimported` is "" for a dataset never re-imported and None when that could not be read;
+    only then is `retrieved_at` used, as it is never earlier than the last re-import, so a failed read can't make a
+    dataset look stale that isn't."""
+    keys = ("imported_at", "retrieved_at") if reimported is None else ("imported_at",)
+    times = [(parse_time(d.get(k)), str(d.get(k))) for k in keys]
+    if reimported:
+        times.append((parse_time(reimported), str(reimported)))
     times = [t for t in times if t[0] is not None]
     return max(times)[1] if times else ""
 
@@ -520,7 +540,8 @@ def _open_data(registry, slug: str, store=None) -> dict:
     n = (number("formats offered", len(formats)) if isinstance(formats, list)
          else number("formats offered", state=NOT_REPORTED))
     proof = _read("the publish proof", lambda: publish.latest_proof(registry, slug), "open_data", slug)
-    when = imported_at(d)
+    again = reimported_at(registry, [slug])
+    when = imported_at(d, None if again is None else again.get(slug, ""))
     status = [_part("imported", when), _part("not surveyed")]
     return {"surveyed": True, "numbers": [n], "status": status, "needs": [], "to_review": 0, "to_send": 0,
             "published": None if proof == COULD_NOT_READ else bool(proof), "description": None,

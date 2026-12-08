@@ -490,11 +490,44 @@ def test_a_stale_open_data_card_offers_re_import_and_a_portal_less_one_says_why(
     assert card["button"]["enabled"] is False and card["button"]["why"] == ss.NO_REIMPORT_WORDS
 
 
-def test_the_import_time_is_the_latest_read_of_the_data():
-    assert ss.imported_at({"imported_at": "2026-11-01T00:00:00+00:00", "retrieved_at": "2026-12-01T00:00:00+00:00"}) \
-        == "2026-12-01T00:00:00+00:00"
-    assert ss.imported_at({"imported_at": "2026-11-01T00:00:00+00:00", "retrieved_at": ""}) == "2026-11-01T00:00:00+00:00"
-    assert ss.imported_at({}) == ""
+def test_the_import_time_is_the_import_or_the_last_re_import_never_a_refresh_look():
+    d = {"imported_at": "2026-11-01T00:00:00+00:00", "retrieved_at": "2026-12-05T00:00:00+00:00"}
+    assert ss.imported_at(d, "") == "2026-11-01T00:00:00+00:00"                # never re-imported: the look is no import
+    assert ss.imported_at(d, "2026-12-01T00:00:00") == "2026-12-01T00:00:00"     # the last re-import
+    assert ss.imported_at({"imported_at": "2026-12-03T00:00:00+00:00"}, "2026-12-01T00:00:00") == "2026-12-03T00:00:00+00:00"
+    assert ss.imported_at(d, None) == "2026-12-05T00:00:00+00:00"              # read failed: never staler than it is
+    assert ss.imported_at({}, "") == ""
+
+
+def _reimport(reg, when):
+    reg.record_step_annotations("open_data", "od1", ss.REIMPORT_STEP, run=f"run-{when}", measured_at=when,
+                                annotations=[{"annotation_type": ss.REIMPORT_STEP, "scope": "dataset", "summary": "scouted",
+                                              "additionalProperties": {"resultState": "measured"}}])
+
+
+def test_a_refresh_look_finding_the_source_changed_makes_open_data_stale_until_re_imported(reg):
+    store = _dataset(reg, retrieved="2026-12-07T10:00:00+00:00", modified="2026-12-06")
+    with reg._conn() as conn:                    # imported before the source changed; a later look found the change
+        conn.execute("UPDATE open_data SET imported_at = '2026-12-01T09:00:00+00:00' WHERE slug = 'od1'")
+    card = ss.card(reg, "open_data", "od1", open_data_store=store, now=NOW, limits=Limits())
+    assert card["imported_at"] == "2026-12-01T09:00:00+00:00"
+    assert card["stale"]["stale"] is True and card["stale"]["fix"] == ss.IMPORT
+    _reimport(reg, "2026-12-07T11:00:00")
+    card = ss.card(reg, "open_data", "od1", open_data_store=store, now=NOW, limits=Limits())
+    assert card["imported_at"] == "2026-12-07T11:00:00" and card["stale"]["stale"] is False
+    head = next(c for c in _cards(reg, open_data_store=store) if c["kind"] == "open_data")
+    assert head["imported_at"] == "2026-12-07T11:00:00"                         # the list reads it too, in one read
+
+
+def test_a_failed_re_import_read_falls_back_to_the_last_look(reg, monkeypatch):
+    store = _dataset(reg, retrieved="2026-12-07T10:00:00+00:00", modified="2026-12-06")
+
+    def broken(*a, **k):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(reg, "latest_step_measured_at", broken)
+    card = ss.card(reg, "open_data", "od1", open_data_store=store, now=NOW, limits=Limits())
+    assert card is not None and card["stale"]["fix"] != ss.IMPORT
 
 
 def test_a_failed_disposition_read_is_could_not_read_for_every_kind(reg, monkeypatch):
