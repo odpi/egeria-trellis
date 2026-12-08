@@ -115,6 +115,7 @@ import { toggleRfaDrawer } from '/static/next/rfa.js';
 import { openActivityPanel } from '/static/next/stages/activity.js';
 import { noticeActivity } from '/static/next/stages/activity.js';
 import { startActivityWatch } from '/static/next/activity-unread.js';
+import { startRequested, mountStart, scrollToSection } from '/static/next/start-view.js';
 import { installHealthBanner, installBootstrapBanner, openConnectionPopover } from '/static/next/shell-status.js';
 import { renderAutomate } from '/static/next/stages/automate.js';
 // Admin (PLAN-FINISH-REPOS.md item 5) — chrome-level, same pattern as
@@ -276,6 +277,9 @@ export const state = {
   workingSetUnknown: false,
   stage: 'scouting',
   subTab: 'questions',
+  // T71-4: 'start' while the Start page is open (`view=start`), '' in the workbench. Start is a view, not a stage:
+  // `stage`/`subTab` keep what the workbench was on, so "Open in the workbench" goes back to it.
+  view: '',
   profileTable: '',            // the Value profile tab's open card, "schema.table" (`table=` in the URL)
   perspectives: [],            // the vocabulary, from the API — never hardcoded
   activePerspectives: new Set(),  // empty means all
@@ -914,6 +918,7 @@ export function renderTopBar() {
       : '';
     scopeEl.title = inv?.egeria_project_qualified_name || '';
   }
+  markStartButton();
   $('whoami').textContent =
     (state.me && (state.me.user_id || state.me.username || state.me.egeria_user)) || unconfirmedWord();
   $('activity-count').textContent =
@@ -1032,7 +1037,7 @@ const navSubHtml = (id, sub) => (sub ? `<span id="nav-sub-${id}" style="${NAV_SU
  *  it is what puts "1 " ahead of "Scouting", never a second, independently
  *  maintained ordering. */
 function navItemHtml(s, { number } = {}) {
-  const active = s.id === state.stage;
+  const active = s.id === state.stage && state.view !== 'start';
   const label = `${number ? `${number} ` : ''}${esc(s.label)}`;
   if (s.class === 'frame') {
     return `<button data-stage="${s.id}"${navSubAttrs(s.id, s.sub)} class="cursor-pointer bg-transparent px-3 py-[9px] font-heading
@@ -1113,6 +1118,7 @@ export function renderIntentNav() {
       // A stage with leading tabs (stage-tabs.js) always opens on its first one, never on a sub-tab carried
       // over from another stage (owner, 2026-10-11: no landing preference).
       const enteringTabbed = b.dataset.stage !== state.stage && stageTabsOn(b.dataset.stage, state.resourceType);
+      leaveStart();
       state.stage = b.dataset.stage;
       if (stageClassOf(state.stage) === 'run') state.lastRunStage = state.stage;
       // ENRICHMENT-E1-CONTEXT-TAB: "Enrichment opens on Context, Context tab
@@ -1282,11 +1288,13 @@ function renderWorkListNav() {
       style="border-bottom:1px dashed currentColor">↩ ${esc(last.display_name)}</button>` : ''}`;
 
   el.querySelector('[data-act="worklists"]').addEventListener('click', () => {
+    leaveStart();
     state.workListSlug = null;
     state.workListIndex = true;
     writeUrl(); renderSidebar(); loadPane();
   });
   el.querySelector('[data-act="back-to-matrix"]')?.addEventListener('click', () => {
+    leaveStart();
     state.workListSlug = state.lastWorkListSlug;
     state.workListIndex = false;
     ensureRunStageForList();
@@ -2447,6 +2455,7 @@ export async function selectResourceFromChat(type, slug) {
   if (state.resourceType !== type) await switchResourceType(type);
   const rows = currentResourceRows();
   if (!rows.some((r) => r.slug === slug)) return false;
+  leaveStart();
   state.workListSlug = null;
   state.selectedSlug = slug;
   renderSidebar();
@@ -2768,6 +2777,7 @@ function bindSidebar() {
     renderSidebar();
   });
   el.querySelectorAll('button[data-worklist]').forEach((b) => b.addEventListener('click', () => {
+    leaveStart();
     state.workListSlug = b.dataset.worklist;
     ensureRunStageForList();
     renderSidebar();
@@ -2794,6 +2804,7 @@ function bindSidebar() {
     if (state.workListSlug) state.lastWorkListSlug = state.workListSlug;
     state.workListSlug = null;
     // Selecting a resource preserves stage and perspectives, deliberately.
+    leaveStart();
     state.selectedSlug = b.dataset.slug;
     rerender();
     renderTopBar();
@@ -3351,6 +3362,7 @@ let _restoringUrl = false;
 
 /** Go to Enrichment's Context tab (the `data-goto-context` links: the questions rows, Curate's "What we know"). */
 export function openContext() {
+  leaveStart();
   state.stage = 'enrichment';
   state.subTab = 'context';
   writeUrl();
@@ -3370,7 +3382,8 @@ export function openCurateStage() {
 export function openCurate({ tab, section } = {}) {
   // From one of Curate's own tabs to another, the panels are already in the document: switch in place (the plan
   // is not read again, a running commit keeps its line).
-  const inPlace = curatePanelsMounted();
+  const inPlace = curatePanelsMounted() && state.view !== 'start';
+  leaveStart();
   state.stage = 'curate';
   state.subTab = stageTabsOn('curate', state.resourceType)
     ? (stageTabIds('curate', state.resourceType).includes(tab) ? tab : STAGE_TAB_IDS.curate[0])
@@ -3393,14 +3406,93 @@ export function openCurate({ tab, section } = {}) {
  *  its list is where one is made. */
 export function openCurrentInvestigationStage() {
   if (state.investigation) openInvestigationDetail(state.investigation);
+  leaveStart();
   state.stage = 'investigation';
   writeUrl();
   renderIntentNav();
   loadPane();
 }
 
+/* ── Start (T71-4) ─────────────────────────────────────────────────────────
+ * A top-level view, not a stage: it takes the content pane while `state.view` is 'start'. Every way into the
+ * workbench (a stage, a resource, a work list, a link) calls leaveStart() first. */
+
+let startCtl = null;   // the mounted Start page's timers (start-view.js), stopped when the pane moves on
+
+/** Leave Start for the workbench; the workbench's own stage and tab are as they were. */
+function leaveStart() { state.view = ''; }
+
+/** The header's "Start" (index.html): bound once, and marked as the current page while Start is open. */
+function markStartButton() {
+  const b = $('start-open-btn');
+  if (!b) return;
+  if (!b.dataset.wired) { b.dataset.wired = '1'; b.addEventListener('click', () => showStart()); }
+  b.setAttribute('aria-current', state.view === 'start' ? 'page' : 'false');
+}
+
+/** The header's "Start": back to the Start page from anywhere. */
+export function showStart() {
+  state.view = 'start';
+  writeUrl();
+  renderIntentNav();
+  renderTopBar();
+  return loadPane();
+}
+
+function renderStartPane(el) {
+  startCtl?.stop();
+  startCtl = mountStart(el, {
+    investigation: state.investigation || '',
+    onOpen: (link) => openFromStart(link),
+    onAdd: (kind) => addResourceOfKind(kind),
+  });
+}
+
+/** "Add a resource": the kind's existing register flow, the same one the sidebar's Find button opens. */
+function addResourceOfKind(kind) {
+  if (kind === 'repo') return openFindReposDialog();
+  if (kind === 'db') return openFindDbServersDialog();
+  if (kind === 'filesystem') return openRegisterFileSystemDialog();
+  if (kind === 'open_data') return openFindOpenDataDialog({ investigation: state.investigation });
+  return null;
+}
+
+/** Open the workbench from a Start card. `link` = { type, resource, stage?, tab?, section? } (start_summary._link):
+ *  without a stage the workbench opens on the stage it was last on; with a section, that section is brought into
+ *  view once the pane has drawn it. */
+export async function openFromStart(link) {
+  if (!link || !link.type || !link.resource) return;
+  leaveStart();
+  if (state.resourceType !== link.type) {
+    state.resourceType = link.type;
+    state.unknownType = '';
+    state.selected.clear();
+    state.selectMode = false;
+    await ensureResourceListLoaded(link.type);
+    state.analyses = await listAnalyses(apiEntityType(link.type)).catch(() => state.analyses);
+  }
+  state.workListSlug = null;
+  state.workListIndex = false;
+  state.unknownResource = '';
+  state.otherKinds = [];
+  state.selectedSlug = link.resource;
+  if (link.stage) state.stage = link.stage;
+  const tabs = visibleSubTabs().map((t) => t.id);
+  if (link.tab && tabs.includes(link.tab)) state.subTab = link.tab;
+  else if (link.stage || !tabs.includes(state.subTab)) state.subTab = stageDefaultSubTab();
+  writeUrl();
+  renderSidebar();
+  renderTopBar();
+  renderRailScope();
+  renderIntentNav();
+  await loadPane();
+  if (link.section) await scrollToSection(document, link.section);
+}
+
 function writeUrl() {
   if (_restoringUrl) return;
+  // Start names nothing else: the workbench's place is kept in `state`, not in Start's link.
+  if (state.view === 'start') { history.replaceState(null, '', `${location.pathname}?view=start`); return; }
   const p = new URLSearchParams();
   if (state.resourceType !== 'repo') p.set('type', state.resourceType);
   if (state.selectedSlug) p.set('resource', state.selectedSlug);
@@ -3462,6 +3554,8 @@ const RESOURCE_KINDS = ['repo', 'db', 'filesystem', 'open_data'];
 export function readUrl() {
   const p = new URLSearchParams(location.search);
   let rewriteUrl = false;
+  // T71-4: Start is the default only when the URL names nothing; any deep link opens where it points.
+  state.view = startRequested(location.search) ? 'start' : '';
   _restoringUrl = true;
   try {
     // An unknown `type=` ('database' for 'db') is not painted over the list's state: it is said, then treated as
@@ -9082,6 +9176,15 @@ async function loadPane() {
   renderPerspectiveRow();
   renderWorkListNav();
   renderKindChooser();
+
+  markStartButton();
+  // T71-4: the Start page takes the whole pane; the workbench's own state is left as it was.
+  if (state.view === 'start') {
+    renderStartPane(el);
+    return;
+  }
+  startCtl?.stop();
+  startCtl = null;
 
   // A link to a slug no list holds: say so plainly, rather than a repo's checklist error.
   if (state.unknownResource && state.unknownResource === state.selectedSlug) {

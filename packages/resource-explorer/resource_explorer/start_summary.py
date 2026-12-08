@@ -30,15 +30,25 @@ UI_KIND = {v: k for k, v in ENTITY_TYPE.items()}
 KIND_PLURAL = {"repo": "repositories", "db": "databases", "filesystem": "file systems", "open_data": "open data"}
 
 # Number states and their words.
-COUNTED, NONE_FOUND, NOT_SURVEYED, NOT_COUNTED_YET, COULD_NOT_READ, NOT_REPORTED = (
-    "counted", "none_found", "not_surveyed", "not_counted_yet", "could_not_read", "not_reported")
+COUNTED, NONE_FOUND, NOT_SURVEYED, NOT_COUNTED_YET, NOT_MATCHED, COULD_NOT_READ, NOT_REPORTED = (
+    "counted", "none_found", "not_surveyed", "not_counted_yet", "not_matched", "could_not_read", "not_reported")
+# Each absence says which step has not happened, so it reads as an answer and points at what would fill it:
+# not surveyed (no survey at all), not counted yet (surveyed, this number not taken), not matched yet (surveyed,
+# data classes not matched), none found (looked, and there were none).
 STATE_WORDS = {NONE_FOUND: "none found", NOT_SURVEYED: "not surveyed yet", NOT_COUNTED_YET: "not counted yet",
-               COULD_NOT_READ: "could not be read", NOT_REPORTED: "not reported by the publisher"}
+               NOT_MATCHED: "data classes not matched yet", COULD_NOT_READ: "could not be read",
+               NOT_REPORTED: "not reported by the publisher"}
 
 # Button states. The overview press uses the same words as the Scouting press (fs-stage-survey.js), by the project
 # owner's decision of 2026-12-07.
 OVERVIEW, REVIEW, PUBLISH, UP_TO_DATE = "overview", "review", "publish", "up_to_date"
 BUTTON_WORDS = {OVERVIEW: "Get a quick overview", REVIEW: "Review", PUBLISH: "Publish", UP_TO_DATE: "Up to date"}
+NO_OVERVIEW_WORDS = "Databases have no quick overview yet. Open it in the workbench to survey it."
+
+# The singular of each number's label, so a count of 1 reads "1 file", not "1 files".
+LABEL_ONE = {"files": "file", "data files": "data file", "kinds of data found": "kind of data found",
+             "tables": "table", "columns": "column", "files written here": "file written here",
+             "formats offered": "format offered"}
 
 # Activity statuses that mean a run is still going (registry ActivityEntry, fs-press-queue.js:47).
 LIVE_STATUSES = frozenset({"running", "queued", "claimed", "pending", "submitted"})
@@ -49,15 +59,16 @@ REPO_HIDDEN_DISPOSITIONS = {"ignored", "abandoned"}   # as GET /api/projects/ le
 # ── numbers ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def number(label: str, value: int | None = None, state: str = COUNTED) -> dict:
-    """One card number. A counted 0 is `none_found`, never a bare 0 standing in for "not looked"."""
+    """One card number. A counted 0 is `none_found`, never a bare 0 standing in for "not looked". `label_one` is the
+    label for a count of exactly 1."""
     if state == COUNTED:
         if value is None:
             state = NOT_SURVEYED
         elif int(value) == 0:
             state = NONE_FOUND
     words = f"{int(value):,}" if state == COUNTED else STATE_WORDS[state]
-    return {"label": label, "value": int(value) if state in (COUNTED, NONE_FOUND) else None, "state": state,
-            "words": words}
+    return {"label": label, "label_one": LABEL_ONE.get(label, label),
+            "value": int(value) if state in (COUNTED, NONE_FOUND) else None, "state": state, "words": words}
 
 
 def _read(label: str, fn, kind: str, slug: str):
@@ -84,10 +95,11 @@ def _attr(obj, name: str, default=""):
     return (getattr(obj, name, None) if not isinstance(obj, dict) else obj.get(name)) or default
 
 
-def _head(kind: str, slug: str, name: str, *, owner: str = "", looked_at: str = "", description: str | None = "") -> dict:
+def _head(kind: str, slug: str, name: str, *, owner: str = "", owner_words: str = "", looked_at: str = "",
+          description: str | None = "") -> dict:
     return {"kind": kind, "slug": slug, "name": name or slug,
             # No resource kind records an owner yet; open data records who imported it.
-            "owner": owner or None, "owner_words": owner or "no owner recorded",
+            "owner": owner or None, "owner_words": owner_words or owner or "no owner recorded",
             "last_looked_at": looked_at or None,
             "described": None if description is None else bool((description or "").strip()),
             "workbench": {"type": kind, "resource": slug}}
@@ -145,7 +157,9 @@ def cards(registry, *, user_id: str | None = None, members: list[dict] | None = 
         for d in open_data_store.list_datasets():
             if wanted("open_data", d.get("slug")):
                 # Open data has no description field: `described` is None (not asked), never False.
-                out.append(_head("open_data", d["slug"], d.get("title") or "", owner=d.get("imported_by") or "",
+                by = d.get("imported_by") or ""
+                out.append(_head("open_data", d["slug"], d.get("title") or "", owner=by,
+                                 owner_words=f"imported by {by}" if by else "",
                                  looked_at=d.get("imported_at") or "", description=None))
     except Exception:  # named in `unread`
         log.warning("Start: the open data could not be listed", exc_info=True)
@@ -203,6 +217,12 @@ def _date(at) -> str:
     return str(at or "")[:16].replace("T", " ")
 
 
+def _part(words: str, at=None) -> dict:
+    """One piece of the survey line. `at` is the stored time, so the page can say "2d ago" as it is read; the
+    plain `status_words` carries the date instead."""
+    return {"words": words, "at": str(at) if at else None}
+
+
 def _filesystem(registry, slug: str) -> dict:
     from resource_explorer import fs_review
     from resource_explorer.surveyors.filesystem import file_class_match as fcm
@@ -214,7 +234,11 @@ def _filesystem(registry, slug: str) -> dict:
 
     def row_number(field: str):
         v = getattr(fs, field, None)
-        return v if surveyed or v else number("", state=NOT_SURVEYED)
+        if not surveyed and not v:          # a stored 0 before any survey is "not looked", not "none found"
+            return number("", state=NOT_SURVEYED)
+        if v is None:                       # surveyed, but this number was not taken
+            return number("", state=NOT_COUNTED_YET)
+        return v
 
     match_run = _read("the data-class match run", lambda: registry.query_step_runs(
         slug=slug, step_key=fcm.STEP_KEY, entity_type="filesystem", limit=1), "filesystem", slug)
@@ -223,7 +247,7 @@ def _filesystem(registry, slug: str) -> dict:
         if match_run == COULD_NOT_READ:
             return number("kinds of data found", state=COULD_NOT_READ)
         if not match_run:
-            return number("kinds of data found", state=NOT_SURVEYED)
+            return number("kinds of data found", state=NOT_MATCHED if surveyed else NOT_SURVEYED)
         m = match_run[0].get("metrics") or {}
         names = {d.get("matched_qualified_name") or d.get("matched_display_name")
                  for d in (m.get("matches") or []) if d.get("established")}
@@ -237,11 +261,9 @@ def _filesystem(registry, slug: str) -> dict:
     for n, label in zip(numbers, ("files", "data files")):
         n["label"] = label
 
-    status = [f"surveyed {_date(fs.last_surveyed_at)}" if surveyed else "not surveyed yet"]
-    if surveyed and fs.file_count is not None:
-        status.append(f"{int(fs.file_count):,} files walked")
+    status = [_part("surveyed", fs.last_surveyed_at) if surveyed else _part("not surveyed yet")]
     if match_run not in (COULD_NOT_READ, None) and match_run:
-        status.append(f"match ran {_date(match_run[0].get('surveyed_at'))}")
+        status.append(_part("data classes matched", match_run[0].get("surveyed_at")))
 
     needs: list[dict] = []
     to_review = to_send = 0
@@ -266,8 +288,8 @@ def _filesystem(registry, slug: str) -> dict:
                         if a.get("guid")} if sent else set()
                 to_send = sum(1 for k in confirmed if k not in held)
                 if to_send:
-                    needs.append(_need(to_send, "confirmed data class not published",
-                                       "confirmed data classes not published",
+                    needs.append(_need(to_send, "confirmed data class to publish",
+                                       "confirmed data classes to publish",
                                        _link("filesystem", slug, section="data-classes")))
     return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
             "to_send": to_send, "guid": _attr(fs, "egeria_asset_guid"), "description": _attr(fs, "description")}
@@ -296,7 +318,7 @@ def _database(registry, slug: str) -> dict:
             return number("", state=COULD_NOT_READ)
         batch, items = proposals
         if not batch:
-            return number("", state=NOT_SURVEYED)
+            return number("", state=NOT_MATCHED if surveyed else NOT_SURVEYED)
         return len({p["data_class_qn"] for p in items})
 
     numbers = []
@@ -306,9 +328,9 @@ def _database(registry, slug: str) -> dict:
         n["label"] = label
         numbers.append(n)
 
-    status = [f"surveyed {_date(db.last_surveyed_at)}" if surveyed else "not surveyed yet"]
+    status = [_part("surveyed", db.last_surveyed_at) if surveyed else _part("not surveyed yet")]
     if proposals not in (COULD_NOT_READ,) and proposals[0]:
-        status.append(f"match ran {_date(proposals[0])}")
+        status.append(_part("data classes matched", proposals[0]))
 
     needs: list[dict] = []
     to_review = to_send = 0
@@ -326,7 +348,7 @@ def _database(registry, slug: str) -> dict:
                     to_send = sum(1 for k in confirmed
                                   if (sent.get(k) or {}).get("state") != db_review.SENT_VALIDATED)
                     if to_send:
-                        needs.append(_need(to_send, "confirmed data class not sent", "confirmed data classes not sent",
+                        needs.append(_need(to_send, "confirmed data class to publish", "confirmed data classes to publish",
                                            _link("db", slug, section="data-classes")))
     return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
             "to_send": to_send, "guid": _attr(db, "egeria_asset_guid"), "description": _attr(db, "description")}
@@ -352,9 +374,9 @@ def _repo(registry, slug: str) -> dict:
         n["label"] = label
         numbers.append(n)
     when = _attr(p, "last_surveyed_at")
-    status = [f"surveyed {_date(when)}" if when else "not surveyed yet"]
+    status = [_part("surveyed", when) if when else _part("not surveyed yet")]
     if _attr(p, "last_indexed_at"):
-        status.append(f"indexed {_date(p.last_indexed_at)}")
+        status.append(_part("read for search", p.last_indexed_at))
     return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": [], "to_review": 0, "to_send": 0,
             "guid": _attr(p, "egeria_asset_guid"), "description": _attr(p, "description")}
 
@@ -373,7 +395,7 @@ def _open_data(registry, slug: str, store=None) -> dict:
     n = (number("formats offered", len(formats)) if isinstance(formats, list)
          else number("formats offered", state=NOT_REPORTED))
     proof = _read("the publish proof", lambda: publish.latest_proof(registry, slug), "open_data", slug)
-    status = [f"imported {_date(d.get('imported_at'))}"]
+    status = [_part("imported", d.get("imported_at"))]
     return {"surveyed": True, "numbers": [n], "status": status, "needs": [], "to_review": 0, "to_send": 0,
             "published": None if proof == COULD_NOT_READ else bool(proof), "description": None}
 
@@ -405,7 +427,7 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
         out["run"] = OVERVIEW_RUNS.get(kind)
         if out["run"] is None:
             out["enabled"] = False
-            out["why"] = "no quick overview for this kind yet; open it in the workbench"
+            out["why"] = NO_OVERVIEW_WORDS
     elif state == REVIEW:
         out["link"] = _link(kind, "", section="data-classes")
     elif state == PUBLISH:
@@ -432,9 +454,9 @@ def card(registry, kind: str, slug: str, *, open_data_store=None) -> dict | None
         pub = _read("the publish state", lambda: _published(registry, kind, slug, got.get("guid")), kind, slug)
         published = None if pub == COULD_NOT_READ else pub
         if got.get("description") is not None and not (got.get("description") or "").strip():
-            needs.append({"count": None, "words": "description missing", "link": _link(kind, slug, section="description")})
+            needs.append({"count": None, "words": "no description yet", "link": _link(kind, slug, section="description")})
     if published is False and got["surveyed"]:
-        needs.append({"count": None, "words": "not published",
+        needs.append({"count": None, "words": "not published yet",
                       "link": _link(kind, slug, section="publish") if kind != "open_data"
                       else _link(kind, slug, stage="curate", tab=None, section="publish")})
 
@@ -442,7 +464,8 @@ def card(registry, kind: str, slug: str, *, open_data_store=None) -> dict | None
                published=published, in_flight=act["in_flight"])
     if "link" in b:
         b["link"]["resource"] = slug
-    return {"kind": kind, "slug": slug, "numbers": got["numbers"][:3], "status": got["status"],
-            "status_words": " · ".join(got["status"]), "needs_you": needs[:3], "button": b,
+    parts = got["status"]
+    return {"kind": kind, "slug": slug, "numbers": got["numbers"][:3], "status": parts,
+            "status_words": " · ".join(f"{x['words']} {_date(x['at'])}" if x["at"] else x["words"] for x in parts), "needs_you": needs[:3], "button": b,
             "in_flight": act["in_flight"], "in_flight_words": act["in_flight_words"],
             "last_activity_at": act["last_activity_at"], "published": published}

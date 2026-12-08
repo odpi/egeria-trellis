@@ -33,7 +33,8 @@ def _list(request: Request, investigation: str) -> dict:
     user_id = (getattr(caller(), "user_id", "") or "").strip() or None
     got = start_summary.cards(registry, user_id=user_id, members=members)
     return {"investigation": investigation or None, **got,
-            "unread_words": [f"{start_summary.KIND_PLURAL[k]} could not be listed" for k in got["unread"]],
+            "unread_words": [f"{start_summary.KIND_PLURAL[k].capitalize()} could not be listed, so none are shown here."
+                             for k in got["unread"]],
             "scope_words": "this investigation's resources" if investigation else "every resource you can see"}
 
 
