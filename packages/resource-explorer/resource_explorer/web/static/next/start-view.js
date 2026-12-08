@@ -49,7 +49,7 @@ export const START_WORDS = {
   busy: 'Working…',
   busyHelp: 'A run is in progress; this card follows it.',
   // A button that cannot run here is never drawn disabled: its reason is said, and the workbench is offered instead.
-  instead: (state) => (state === 'reimport' ? 'Open it in the workbench' : 'Survey it in the workbench'),
+  instead: (state) => (state === 'reimport' || state === 'could_not_read' ? 'Open it in the workbench' : 'Survey it in the workbench'),
   lastFailed: (why) => `The last run failed: ${why}`,
   started: 'started; this card updates when it finishes',
   noNeeds: 'Nothing needs you right now.',
@@ -113,8 +113,8 @@ export function numberHtml(n) {
 
 /** One "needs you" line: a link to where it is done. */
 export function needHtml(need) {
-  return `<li><button type="button" data-start-need data-start-link="${linkAttr(need.link)}"
-    class="cursor-pointer bg-transparent p-0 text-left text-caveat text-accent-ink underline">${esc(need.words)}</button></li>`;
+  return `<li><button type="button" data-start-need${need.could_not_read ? ' data-start-need-unread' : ''} data-start-link="${linkAttr(need.link)}"
+    class="cursor-pointer bg-transparent p-0 text-left text-caveat ${need.could_not_read ? 'text-state-warn' : 'text-accent-ink'} underline">${esc(need.words)}</button></li>`;
 }
 
 /** The card's one primary button, from the server's `button` (start_summary.button). Never a silent disabled button:
@@ -148,11 +148,13 @@ export const KIND_ORDER = ['repo', 'db', 'filesystem', 'open_data'];
 /** themes.css token per kind: --c-kind-<token> (text and border) and --c-kind-<token>-tint (the badge fill). */
 const KIND_TOKEN = { repo: 'repo', db: 'db', filesystem: 'filesystem', open_data: 'open-data' };
 
-/** The state chips. Each card has one state (`cardState`); "Not published" and "Stale" are facts a card may have
- *  beside its state, so their chips count every card with that fact (`FACT_CHIPS`), whatever its state. `reading`
- *  is the state until a card's detail comes back; it is in no chip. */
+/** The state chips. Each card has one state (`cardState`); "Not published", "Stale" and "Could not read" are facts a
+ *  card may have beside its state, so their chips count every card with that fact (`FACT_CHIPS`), whatever its state.
+ *  A card part of which could not be read is in Needs you (its "could not be read" lines count) and under Could not
+ *  read; a card whose summary could not be read at all is under Could not read only. `reading` is the state until a
+ *  card's detail comes back; it is in no chip. */
 export const STATES = ['needs', 'not_published', 'stale', 'not_surveyed', 'in_progress', 'up_to_date', 'could_not_read'];
-export const FACT_CHIPS = ['not_published', 'stale'];
+export const FACT_CHIPS = ['not_published', 'stale', 'could_not_read'];
 export const STATE_LABELS = { all: 'All', needs: 'Needs you', not_published: 'Not published', stale: 'Stale',
   not_surveyed: 'Not surveyed', in_progress: 'In progress', up_to_date: 'Up to date', could_not_read: 'Could not read' };
 export const STATE_HELP = {
@@ -163,7 +165,7 @@ export const STATE_HELP = {
   not_surveyed: 'Never surveyed: no numbers yet',
   in_progress: 'A survey or scan is running now',
   up_to_date: 'Surveyed, reviewed and published: nothing waiting',
-  could_not_read: 'Its summary could not be read; open it in the workbench',
+  could_not_read: 'Its summary, or part of it, could not be read; open it in the workbench',
 };
 /** Dispositions Start leaves off until asked, as the sidebar's list does (start_summary.HIDDEN_BY_DEFAULT_DISPOSITIONS). */
 export const HIDDEN_DISPOSITIONS = ['abandoned', 'ignored'];
@@ -242,8 +244,10 @@ export function cardState(detail, ui = {}) {
 
 /** The facts a card has beside its state, for the "Not published" and "Stale" chips. */
 export function cardFacts(detail) {
-  if (!detail || detail.error) return { not_published: false, stale: false };
-  return { not_published: detail.not_published === true, stale: !!(detail.stale && detail.stale.stale) };
+  if (!detail) return { not_published: false, stale: false, could_not_read: false };
+  if (detail.error) return { not_published: false, stale: false, could_not_read: true };
+  return { not_published: detail.not_published === true, stale: !!(detail.stale && detail.stale.stale),
+    could_not_read: (detail.could_not_read || []).length > 0 };
 }
 
 /** Is an item under state chip `s`? A fact chip asks the fact; the others ask the card's one state. */
@@ -559,16 +563,9 @@ export function startPageHtml(list, f = DEFAULT_FILTERS) {
 const cardKey = (kind, slug) => `${kind}/${slug}`;
 
 /** A file system's quick overview: the Scouting stage survey, the same steps and calls as the workbench press. */
-async function fileSystemOverview(slug, onLine) {
-  const view = await getFolderSurvey(slug);
-  const p = stagePlanOf(view && view.stage_surveys, 'scouting');
-  if (!p) throw new Error('this file system has no Scouting survey to run');
-  if (asksFirst(p)) {
-    const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.askTitle(p.label),
-      message: STAGE_SURVEY_WORDS.ask(p.estimate.words, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
-    if (!ok) return { cancelled: true, failed: [] };
-  }
-  return runStageSurvey(p, {
+/** A file system's own calls for a step list: the queued presses, followed to their end, and the library steps. */
+function fileSystemIo(slug, onLine) {
+  return {
     check: (chain) => checkFilesystemReach(slug, chain),
     queue: (act, body) => queueFilesystemPress(slug, act, body),
     follow: async (id) => {
@@ -581,7 +578,38 @@ async function fileSystemOverview(slug, onLine) {
     poll: (id) => pollActivity(id, { intervalMs: 500 }),
     failureOf: (entry) => { const f = activityFailure(entry); return f ? failureText(f) : ''; },
     onLine,
-  });
+  };
+}
+
+/** A database's own calls for a step list: each analysis on the workbench's per-card route, followed to its end. */
+function databaseIo(slug, onLine) {
+  return {
+    analysis: (id) => runAnalysis(slug, id, 'database', { pressedOn: 'Start' }),
+    poll: (id) => pollActivity(id, { intervalMs: 500 }),
+    failureOf: (entry) => { const f = activityFailure(entry); return f ? failureText(f) : ''; },
+    onLine,
+  };
+}
+
+/** "Match data classes" on a surveyed card that was never matched: the workbench's own match press (start_summary
+ *  MATCH_STEPS), one step, followed to its end. */
+const MATCH_RUN_KINDS = { filesystem_match: 'filesystem', database_match: 'db' };
+function matchClasses(kind, slug, steps, onLine) {
+  const p = { stage: 'analysis', label: 'Data class match', steps: steps || [] };
+  if (!p.steps.length) throw new Error('there is no data-class match to run');
+  return runStageSurvey(p, kind === 'db' ? databaseIo(slug, onLine) : fileSystemIo(slug, onLine));
+}
+
+async function fileSystemOverview(slug, onLine) {
+  const view = await getFolderSurvey(slug);
+  const p = stagePlanOf(view && view.stage_surveys, 'scouting');
+  if (!p) throw new Error('this file system has no Scouting survey to run');
+  if (asksFirst(p)) {
+    const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.askTitle(p.label),
+      message: STAGE_SURVEY_WORDS.ask(p.estimate.words, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
+    if (!ok) return { cancelled: true, failed: [] };
+  }
+  return runStageSurvey(p, fileSystemIo(slug, onLine));
 }
 
 /** A database's quick overview: its Scouting analyses in turn (`steps`, start_summary.DATABASE_SCOUTING_STEPS), each
@@ -589,18 +617,14 @@ async function fileSystemOverview(slug, onLine) {
 function databaseOverview(slug, steps, onLine) {
   const p = { stage: 'scouting', label: 'Scouting', steps: steps || [] };
   if (!p.steps.length) throw new Error('this database has no Scouting steps to run');
-  return runStageSurvey(p, {
-    analysis: (id) => runAnalysis(slug, id, 'database', { pressedOn: 'Start' }),
-    poll: (id) => pollActivity(id, { intervalMs: 500 }),
-    failureOf: (entry) => { const f = activityFailure(entry); return f ? failureText(f) : ''; },
-    onLine,
-  });
+  return runStageSurvey(p, databaseIo(slug, onLine));
 }
 
 /** Run a card's button: the quick overview, "Survey again" (the same press) or "Re-import". Repositories queue their
  *  Scouting Scan and open data its re-read, and return at once (the card follows the activity row on its own timer);
  *  file systems and databases run their Scouting steps in turn. */
 export async function runOverview(kind, slug, onLine = () => {}, run = '', steps = []) {
+  if (MATCH_RUN_KINDS[run] === kind) return matchClasses(kind, slug, steps, onLine);
   if (kind === 'open_data' || run === 'open_data_reimport') {
     // Re-import: the existing one-dataset re-read from its portal, queued; the card follows its activity row.
     const out = await reimportOpenData(slug);

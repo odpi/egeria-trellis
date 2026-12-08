@@ -642,3 +642,64 @@ def test_a_failed_last_run_stays_on_the_card_until_a_newer_run():
     assert ss._activity(Reg(), "db", "aw")["last_run_failed"] == ""            # a newer run succeeded
     rows[0] = {"status": "failed", "summary": "the scan stopped", "detail": "not json", "ts": "2026-12-08T11:09:00"}
     assert ss._activity(Reg(), "db", "aw")["last_run_failed"] == "the scan stopped"
+
+
+# ── read-back fixes (T71-4 Part 2) ────────────────────────────────────────────────────────────────────────────────
+
+def test_a_failed_review_read_is_said_and_never_up_to_date(reg, monkeypatch):
+    from resource_explorer import fs_review
+
+    _match_run(reg, matches=[_m("/y/a.csv", "email", "Email")])
+
+    def boom(*a, **k):
+        raise RuntimeError("registry busy")
+
+    monkeypatch.setattr(fs_review, "current_verdicts", boom)
+    c = ss.card(reg, "filesystem", "walked")
+    assert c["could_not_read"] == ["the data-class review"]
+    assert c["needs_you"][0]["words"] == "the data-class review could not be read" and c["needs_you"][0]["could_not_read"]
+    assert c["needs_attention"] is True and c["button"]["state"] != ss.UP_TO_DATE
+
+
+def test_a_failed_publish_state_read_is_could_not_read_not_up_to_date(reg, monkeypatch):
+    _match_run(reg, matches=[])
+
+    def boom(*a, **k):
+        raise RuntimeError("Egeria down")
+
+    monkeypatch.setattr(ss, "_published", boom)
+    c = ss.card(reg, "filesystem", "walked")
+    assert "the publish state" in c["could_not_read"]
+    assert c["button"]["state"] == ss.UNREAD and c["button"]["enabled"] is False
+    assert c["button"]["why"] == ss.UNREAD_WORDS and "workbench" in c["button"]["why"]
+
+
+def test_surveyed_but_never_matched_offers_the_match(reg, monkeypatch):
+    monkeypatch.setattr(ss, "_published", lambda *a, **k: True)
+    c = ss.card(reg, "filesystem", "walked")
+    assert c["numbers"][2]["state"] == ss.NOT_MATCHED
+    b = c["button"]
+    assert b["state"] == ss.MATCH and b["words"] == "Match data classes" and b["enabled"] is True
+    assert b["run"] == "filesystem_match" and b["steps"] == [{"kind": "press", "press": "match-classes",
+                                                               "label": "Match data classes"}]
+    db = ss.button("db", surveyed=True, to_review=0, to_send=0, published=True, in_flight=False, matched=False)
+    assert db["run"] == "database_match" and db["steps"][0]["analysis_id"] == "data_class_match"
+    assert ss.button("repo", surveyed=True, to_review=0, to_send=0, published=True, in_flight=False,
+                     matched=False)["state"] == ss.UP_TO_DATE        # a kind with no match is not offered one
+
+
+def test_a_repository_read_for_search_is_surveyed_on_its_line_too(reg):
+    with reg._conn() as conn:
+        conn.execute("UPDATE projects SET last_indexed_at = ? WHERE slug = ?", ("2026-12-04T10:00:00", "arepo"))
+    c = ss.card(reg, "repo", "arepo")
+    assert c["button"]["state"] != ss.OVERVIEW
+    words = [p["words"] for p in c["status"]]
+    assert "not surveyed yet" not in words and "read for search" in words
+
+
+def test_kinds_of_data_found_counts_proposed_classes_as_a_database_does(reg):
+    _match_run(reg, matches=[_m("/y/a.csv", "email", "Email", established=False),
+                             _m("/y/b.csv", "mail", "Email", established=False),
+                             _m("/y/a.csv", "phone", "Phone")])
+    c = ss.card(reg, "filesystem", "walked")
+    assert c["numbers"][2]["value"] == 2            # two classes proposed, whether or not established

@@ -284,6 +284,48 @@ test('a database gets its quick overview: its five Scouting analyses in turn, ea
   } finally { globalThis.fetch = real; }
 });
 
+test('a card part of which could not be read says so, is in Needs you and under Could not read', async () => {
+  const unread = { ...REPO_NEW, status_words: 'surveyed 2026-12-07', numbers: [num('files', 'counted', 3)], needs_attention: true,
+    could_not_read: ['the publish state'],
+    needs_you: [{ count: null, words: 'the publish state could not be read', counts: true, could_not_read: true, link: link('repo', 'demo') }],
+    button: { state: 'could_not_read', words: 'Could not read', enabled: false, in_flight: false,
+      why: 'Part of this card could not be read, so it may not be up to date. Open it in the workbench.' } };
+  const { host } = await mount({ list: { cards: [head('repo', 'demo')], unread: [], unread_words: [], scope_words: 'x' },
+    cards: { 'repo/demo': unread }, filters: { state: 'needs' } });
+  const card = cardOf(host, 'repo/demo');
+  assert.ok(card, 'shown under Needs you');
+  assert.equal(text(card.querySelector('[data-start-need-unread]')), 'the publish state could not be read');
+  assert.equal(text(card.querySelector('[data-start-button]')), 'Open it in the workbench', 'never Up to date');
+  assert.match(text(card.querySelector('[data-start-why]')), /could not be read/);
+  assert.match(text(host.querySelector('[data-start-state="could_not_read"]')), /Could not read 1/);
+});
+
+test('a surveyed database never matched offers the match, the workbench\'s own analysis', async () => {
+  const db = { kind: 'db', slug: 'aw', status: [{ words: 'surveyed', at: '2026-12-07T10:00:00' }], status_words: 'surveyed',
+    numbers: [num('tables', 'counted', 4), num('kinds of data found', 'not_matched')], needs_you: [], in_flight: false,
+    in_flight_words: '', last_activity_at: null, published: true,
+    button: { state: 'match', words: 'Match data classes', enabled: true, in_flight: false, run: 'database_match',
+      steps: [{ kind: 'analysis', analysis_id: 'data_class_match', label: 'Match data classes' }] } };
+  const { host, calls } = await mount({ list: { cards: [head('db', 'aw')], unread: [], unread_words: [], scope_words: 'x' }, cards: { 'db/aw': db } });
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    const u = String(url);
+    if (/\/api\/databases\/aw\/analyses\/data_class_match\/run/.test(u)) {
+      calls.push({ method: 'POST', url: u });
+      return { ok: true, status: 200, json: async () => ({ status: 'started', activity_id: 'act-m' }) };
+    }
+    if (/\/api\/activity\/act-m$/.test(u)) return { ok: true, status: 200, json: async () => ({ status: 'ok' }) };
+    return real(url, options);
+  };
+  try {
+    const b = cardOf(host, 'db/aw').querySelector('[data-start-run]');
+    assert.equal(text(b), 'Match data classes');
+    b.click();
+    await tick(200);
+    assert.ok(calls.some((c) => /analyses\/data_class_match\/run/.test(c.url)), 'the match analysis ran');
+  } finally { globalThis.fetch = real; }
+});
+
 test('a card says when its last run failed, after the run has ended', async () => {
   const failed = { ...REPO_NEW, last_run_failed: 'GitHub said 404: no such repository' };
   const { host } = await mount({ list: { cards: [head('repo', 'demo')], unread: [], unread_words: [], scope_words: 'x' }, cards: { 'repo/demo': failed } });
