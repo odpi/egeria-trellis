@@ -34,16 +34,28 @@ export const START_WORDS = {
   addKind: (kind) => `Add ${kind === 'open_data' ? 'open data' : `a ${kindNoun(kind)}`}`,
   open: 'Open in the workbench',
   reading: 'Reading…',
-  readFailed: (why) => `could not read this card: ${why}`,
+  readFailed: (why) => `This card could not be read: ${why}`,
   listFailed: (why) => `The resources could not be listed: ${why}`,
-  none: 'Nothing here yet. Add a resource to start.',
+  none: 'No resources here yet. Add one to get started.',
   owner: (words) => words,
   lookedAt: (iso) => (iso ? `last looked at ${ago(iso)}` : 'not looked at yet'),
-  inFlight: (words) => `in progress: ${words}`,
+  inFlight: (words) => `Running now: ${words}`,
   runFailed: (why) => `the quick overview did not start: ${why}`,
   started: 'started; this card updates when it finishes',
-  noNeeds: 'nothing needs you',
+  noNeeds: 'Nothing needs you right now.',
+  // A card that has never been surveyed: one line saying what a survey would count, not three "not surveyed yet".
+  notSurveyed: (labels, canOverview) => `Not surveyed yet. ${canOverview ? 'Get a quick overview' : 'Survey it in the workbench'} to count ${labels}.`,
 };
+
+/** "a, b and c". */
+const listWords = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
+/** The survey line from the server's parts: each with its time as "2d ago", read when the card is drawn. */
+export function statusLine(card) {
+  const parts = Array.isArray(card.status) && card.status.length && typeof card.status[0] === 'object' ? card.status : null;
+  if (!parts) return card.status_words || '';
+  return parts.map((x) => (x.at ? `${x.words} ${ago(x.at) || String(x.at).slice(0, 16).replace('T', ' ')}` : x.words)).join(' · ');
+}
 
 /** The URL params that name a place in the workbench. Start is the default only when the URL names none of them. */
 export const PLACE_PARAMS = ['type', 'resource', 'stage', 'tab', 'table', 'worklist', 'perspectives'];
@@ -83,7 +95,8 @@ const linkAttr = (link) => esc(JSON.stringify(link || {}));
 export function numberHtml(n) {
   const label = esc(n.label);
   if (n.state === 'counted') {
-    return `<div data-start-number="${label}" data-number-state="counted" class="text-answer"><span class="tnum text-ink">${esc(n.words)}</span> <span class="text-ink-muted">${label}</span></div>`;
+    const shown = n.value === 1 && n.label_one ? esc(n.label_one) : label;
+    return `<div data-start-number="${label}" data-number-state="counted" class="text-answer"><span class="tnum text-ink">${esc(n.words)}</span> <span class="text-ink-muted">${shown}</span></div>`;
   }
   return `<div data-start-number="${label}" data-number-state="${esc(n.state)}" class="text-answer"><span class="text-ink-muted">${label}:</span> <span class="${n.state === 'could_not_read' ? 'text-state-warn' : 'text-ink-muted'}">${esc(n.words)}</span></div>`;
 }
@@ -115,12 +128,17 @@ export function cardHeadHtml(head) {
 
 /** The detail part of a card. `ui` = { line, error } from a press this page started. */
 export function cardBodyHtml(card, ui = {}) {
-  const numbers = (card.numbers || []).slice(0, 3).map(numberHtml).join('');
+  const nums = (card.numbers || []).slice(0, 3);
+  const never = nums.length && nums.every((n) => n.state === 'not_surveyed');
+  const numbers = never
+    ? `<div data-start-not-surveyed class="text-answer text-ink-muted">${esc(START_WORDS.notSurveyed(listWords(nums.map((n) => n.label)), !!(card.button && card.button.run)))}</div>`
+    : nums.map(numberHtml).join('');
+  const line = statusLine(card);
   const needs = (card.needs_you || []).slice(0, 3);
   const flight = card.in_flight ? `<div data-start-inflight class="mt-s1 text-provenance text-ink">${esc(START_WORDS.inFlight(card.in_flight_words || 'running'))}</div>` : '';
-  const why = card.button && card.button.why ? `<div data-start-why class="mt-[2px] text-provenance text-ink-muted">${esc(card.button.why)}</div>` : '';
+  const why = card.button && card.button.why && !never ? `<div data-start-why class="mt-[2px] text-provenance text-ink-muted">${esc(card.button.why)}</div>` : '';
   return `<div data-start-numbers class="mt-s2">${numbers}</div>
-    ${card.status_words ? `<div data-start-status class="mt-s1 text-provenance text-ink-muted">${esc(card.status_words)}</div>` : ''}
+    ${line && !never ? `<div data-start-status class="mt-s1 text-provenance text-ink-muted">${esc(line)}</div>` : ''}
     <ul data-start-needs class="mt-s2">${needs.length ? needs.map(needHtml).join('') : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>
     ${flight}
     ${ui.line ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}

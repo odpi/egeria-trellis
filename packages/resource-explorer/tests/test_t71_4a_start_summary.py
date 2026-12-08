@@ -63,12 +63,12 @@ def _verdict(reg, key, choice, slug="walked"):
 
 def test_the_absence_states_each_read_differently():
     words = {s: ss.number("x", state=s)["words"] for s in
-             (ss.NOT_SURVEYED, ss.NOT_COUNTED_YET, ss.COULD_NOT_READ, ss.NOT_REPORTED)}
+             (ss.NOT_SURVEYED, ss.NOT_COUNTED_YET, ss.NOT_MATCHED, ss.COULD_NOT_READ, ss.NOT_REPORTED)}
     zero = ss.number("x", 0)
     assert zero["state"] == ss.NONE_FOUND and zero["words"] == "none found" and zero["value"] == 0
-    assert len(set(words.values()) | {zero["words"]}) == 5
+    assert len(set(words.values()) | {zero["words"]}) == 6
     assert ss.number("x", None)["state"] == ss.NOT_SURVEYED and ss.number("x", None)["value"] is None
-    assert ss.number("x", 4847) == {"label": "x", "value": 4847, "state": ss.COUNTED, "words": "4,847"}
+    assert ss.number("x", 4847) == {"label": "x", "label_one": "x", "value": 4847, "state": ss.COUNTED, "words": "4,847"}
     assert "0" not in "".join(words.values())
 
 
@@ -83,7 +83,8 @@ def test_a_surveyed_file_system_with_no_data_files_says_none_found(reg):
     files, data, kinds = card["numbers"]
     assert (files["label"], files["words"]) == ("files", "40")
     assert (data["label"], data["state"]) == ("data files", ss.NONE_FOUND)
-    assert (kinds["label"], kinds["state"]) == ("kinds of data found", ss.NOT_SURVEYED)   # the match never ran
+    assert (kinds["label"], kinds["state"]) == ("kinds of data found", ss.NOT_MATCHED)   # surveyed; the match never ran
+    assert kinds["words"] == "data classes not matched yet"
 
 
 def test_a_reader_that_fails_says_so_on_its_own_line(reg, monkeypatch):
@@ -152,20 +153,20 @@ def test_confirmed_and_not_published_asks_for_publish(reg):
     _verdict(reg, "a.csv::email::Email", "confirm")
     card = ss.card(reg, "filesystem", "walked")
     words = [n["words"] for n in card["needs_you"]]
-    assert "1 confirmed data class not published" in words
+    assert "1 confirmed data class to publish" in words
     assert card["button"]["state"] == ss.PUBLISH
     reg.record_step_run("walked", "file_data_class_match_publish", "2026-12-06T10:00:00", entity_type="filesystem",
                         metrics={"annotations": [{"key": "a.csv::email::Email", "guid": "ann-1"}]})
     words = [n["words"] for n in ss.card(reg, "filesystem", "walked")["needs_you"]]
-    assert "1 confirmed data class not published" not in words
+    assert "1 confirmed data class to publish" not in words
 
 
 def test_description_missing_and_not_published_are_needs_with_links(reg):
     card = ss.card(reg, "filesystem", "fresh")
-    assert [n["words"] for n in card["needs_you"]] == ["description missing"]   # not surveyed: no "not published" yet
+    assert [n["words"] for n in card["needs_you"]] == ["no description yet"]   # not surveyed: no "not published yet"
     assert card["needs_you"][0]["link"]["section"] == "description"
     walked = ss.card(reg, "filesystem", "walked")
-    assert [n["words"] for n in walked["needs_you"]] == ["not published"]
+    assert [n["words"] for n in walked["needs_you"]] == ["not published yet"]
     assert walked["needs_you"][0]["link"]["section"] == "publish"
 
 
@@ -213,10 +214,11 @@ def test_open_data_cards_carry_who_imported_them_and_no_description_question(reg
     store.add_dataset(slug="od1", row=row, portals=["p"], retrieved_at="2026-11-02T10:00:00+00:00",
                       imported_by="steward1", work_list_slug="wl", datacite=None)
     card_head = next(c for c in _cards(reg, open_data_store=store) if c["kind"] == "open_data")
-    assert card_head["owner_words"] == "steward1" and card_head["described"] is None
+    assert card_head["owner"] == "steward1" and card_head["owner_words"] == "imported by steward1"
+    assert card_head["described"] is None
     card = ss.card(reg, "open_data", "od1", open_data_store=store)
     assert card["numbers"][0]["state"] in (ss.NOT_REPORTED, ss.COUNTED, ss.NONE_FOUND)
-    assert "not published" in [n["words"] for n in card["needs_you"]]
+    assert "not published yet" in [n["words"] for n in card["needs_you"]]
     assert card["needs_you"][-1]["link"] == {"type": "open_data", "resource": "od1", "stage": "curate",
                                              "section": "publish"}
 
@@ -269,3 +271,32 @@ def test_a_kind_whose_list_fails_is_named_not_shown_as_none(reg, monkeypatch):
     got = ss.cards(reg)
     assert got["unread"] == ["filesystem"]
     assert {c["kind"] for c in got["cards"]} == {"repo", "db"}
+
+
+# ── slice c: wording ─────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_count_of_one_has_a_singular_label():
+    for label, one in (("files", "file"), ("data files", "data file"), ("kinds of data found", "kind of data found"),
+                       ("tables", "table"), ("columns", "column"), ("files written here", "file written here"),
+                       ("formats offered", "format offered")):
+        assert ss.number(label, 1)["label_one"] == one
+
+
+def test_a_surveyed_file_system_without_a_number_says_not_counted_yet(reg):
+    _walked(reg, "walked", files=40, data_files=None)     # surveyed, but data files were not counted
+    data = ss.card(reg, "filesystem", "walked")["numbers"][1]
+    assert data["state"] == ss.NOT_COUNTED_YET and data["words"] == "not counted yet"
+
+
+def test_the_survey_line_carries_its_times_for_the_page(reg):
+    card = ss.card(reg, "filesystem", "walked")
+    first = card["status"][0]
+    assert first["words"] == "surveyed" and first["at"]
+    assert card["status_words"].startswith("surveyed 20")      # the plain line keeps the date
+    fresh = ss.card(reg, "filesystem", "fresh")
+    assert fresh["status"] == [{"words": "not surveyed yet", "at": None}]
+
+
+def test_the_database_overview_reason_points_at_the_workbench():
+    b = ss.button("db", surveyed=False, to_review=0, to_send=0, published=None, in_flight=False)
+    assert b["enabled"] is False and b["why"] == ss.NO_OVERVIEW_WORDS

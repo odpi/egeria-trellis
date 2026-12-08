@@ -142,8 +142,10 @@ test('none found, not surveyed and not counted yet read differently, and none is
   assert.ok(nums.every((n) => !/(^|\s)0(\s|$)/.test(text(n))), 'no number reads as a bare 0');
   const { host: h2 } = await mount({ list: { cards: [head('repo', 'demo')], unread: [], unread_words: [], scope_words: 'x' },
     cards: { 'repo/demo': REPO_NEW } });
-  assert.deepEqual([...cardOf(h2, 'repo/demo').querySelectorAll('[data-start-number]')].map(text),
-    ['files: not surveyed yet', 'files written here: not surveyed yet']);
+  const never = cardOf(h2, 'repo/demo');
+  assert.equal(never.querySelectorAll('[data-start-number]').length, 0, 'never surveyed: not one "not surveyed yet" per number');
+  assert.equal(text(never.querySelector('[data-start-not-surveyed]')),
+    'Not surveyed yet. Get a quick overview to count files and files written here.');
 });
 
 test('each needs-you line, and the button, opens the workbench where that work is done', async () => {
@@ -162,15 +164,15 @@ test('each needs-you line, and the button, opens the workbench where that work i
 });
 
 test('every card is drawn from the list first; a failed card read stays on that card', async () => {
-  const list = { cards: [head('filesystem', 'lab'), head('repo', 'demo')], unread: ['db'], unread_words: ['databases could not be listed'],
+  const list = { cards: [head('filesystem', 'lab'), head('repo', 'demo')], unread: ['db'], unread_words: ['Databases could not be listed, so none are shown here.'],
     scope_words: "this investigation's resources" };
   const { host } = await mount({ list, cards: { 'filesystem/lab': FS_CARD }, failCard: 'repo/demo' });
   assert.equal(host.querySelectorAll('[data-start-card]').length, 2);
-  assert.equal(text(host.querySelector('[data-start-unread]')), 'databases could not be listed', 'a kind that could not be listed is said');
+  assert.equal(text(host.querySelector('[data-start-unread]')), 'Databases could not be listed, so none are shown here.', 'a kind that could not be listed is said');
   assert.match(text(host.querySelector('[data-start-scope]')), /this investigation's resources/);
   assert.ok(cardOf(host, 'filesystem/lab').querySelector('[data-start-numbers]'), 'the readable card filled');
   const failed = cardOf(host, 'repo/demo');
-  assert.match(text(failed.querySelector('[data-start-error]')), /^could not read this card: /);
+  assert.match(text(failed.querySelector('[data-start-error]')), /^This card could not be read: /);
   assert.ok(failed.querySelector('[data-start-open]'), 'the workbench is still one click away');
 });
 
@@ -197,7 +199,7 @@ test('the quick overview queues the existing run; the card shows it in flight, t
   await tick(80);
   assert.ok(calls.some((c) => c.method === 'POST' && /\/api\/projects\/demo\/scouting-scan$/.test(c.url)), 'the queued Scouting Scan, no new runner');
   let card = cardOf(host, 'repo/demo');
-  assert.match(text(card.querySelector('[data-start-inflight]')), /^in progress: Scouting Scan running for demo/);
+  assert.match(text(card.querySelector('[data-start-inflight]')), /^Running now: Scouting Scan running for demo/);
   assert.equal(card.querySelector('[data-start-button]').disabled, true, 'not offered twice while it runs');
   phase = 'done';
   await ctl.refreshFlights();
@@ -228,4 +230,28 @@ test('a section link waits for the pane to draw it, then brings it into view', a
   assert.equal(await scrollToSection(document, 'publish', { tries: 10, intervalMs: 20 }), true);
   assert.equal(scrolled, 1);
   assert.equal(await scrollToSection(document, 'nowhere'), false, 'an unknown section is not chased');
+});
+
+test('a count of one reads in the singular, and the survey line gives its times as ages', async () => {
+  const one = { ...FS_CARD, numbers: [{ ...num('files', 'counted', 1), label_one: 'file' }, num('data files', 'none_found', 0), num('kinds of data found', 'not_matched')],
+    status: [{ words: 'surveyed', at: new Date(Date.now() - 2 * 86400000).toISOString() }, { words: 'data classes matched', at: null }] };
+  const { host } = await mount({ list: { cards: [head('filesystem', 'lab')], unread: [], unread_words: [], scope_words: 'x' },
+    cards: { 'filesystem/lab': one } });
+  const card = cardOf(host, 'filesystem/lab');
+  assert.equal(text(card.querySelector('[data-start-number]')), '1 file');
+  assert.match(text(card.querySelector('[data-start-status]')), /^surveyed 2d ago · data classes matched$/);
+});
+
+test('a never-surveyed database says how to survey it, once', async () => {
+  const db = { kind: 'db', slug: 'aw', status: [{ words: 'not surveyed yet', at: null }], status_words: 'not surveyed yet',
+    numbers: [num('tables', 'not_surveyed'), num('columns', 'not_surveyed'), num('kinds of data found', 'not_surveyed')], needs_you: [],
+    button: { state: 'overview', words: 'Get a quick overview', enabled: false, run: null, why: 'Databases have no quick overview yet. Open it in the workbench to survey it.' },
+    in_flight: false, in_flight_words: '', last_activity_at: null, published: null };
+  const { host } = await mount({ list: { cards: [head('db', 'aw')], unread: [], unread_words: [], scope_words: 'x' }, cards: { 'db/aw': db } });
+  const card = cardOf(host, 'db/aw');
+  assert.equal(text(card.querySelector('[data-start-not-surveyed]')),
+    'Not surveyed yet. Survey it in the workbench to count tables, columns and kinds of data found.');
+  assert.equal(card.querySelector('[data-start-why]'), null, 'the reason is not said twice');
+  assert.equal(card.querySelector('[data-start-status]'), null);
+  assert.match(card.querySelector('[data-start-button]').title, /no quick overview yet/);
 });
