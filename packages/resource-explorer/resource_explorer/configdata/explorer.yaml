@@ -44,3 +44,16 @@ agents:
   max_iterations: 20
   max_retries: 10
   stream_responses: true
+
+# The Start page's stale limits and the catalogue scope's dormancy (config.py StartSettings). For reference: RE does
+# not read this file at runtime; set the environment names to change them.
+start:
+  stale_days:
+    survey:
+      repo: "${START_STALE_DAYS_SURVEY_REPO:30}"
+      db: "${START_STALE_DAYS_SURVEY_DB:30}"
+      filesystem: "${START_STALE_DAYS_SURVEY_FILESYSTEM:30}"
+      open_data: "${START_STALE_DAYS_SURVEY_OPEN_DATA:30}"
+    import:
+      open_data: "${START_STALE_DAYS_IMPORT_OPEN_DATA:30}"
+  dormancy_days: "${DORMANCY_DAYS:90}"
