@@ -351,16 +351,41 @@ def _need(count: int, one: str, many: str, link: dict) -> dict:
     return {"count": count, "words": f"{count:,} {one if count == 1 else many}", "link": link}
 
 
-def _failure_words(row: dict) -> str:
-    """Why one finished activity row failed, in its own words (`detail.error`, else its summary)."""
+def _detail_of(row: dict) -> dict:
     detail = row.get("detail")
     if isinstance(detail, str):
         try:
             detail = json.loads(detail)
         except ValueError:
             detail = None
-    why = str((detail or {}).get("error") or "").strip() if isinstance(detail, dict) else ""
+    return detail if isinstance(detail, dict) else {}
+
+
+def _failure_words(row: dict) -> str:
+    """Why one finished activity row failed, in its own words (`detail.error`, else its summary)."""
+    why = str(_detail_of(row).get("error") or "").strip()
     return why or str(row.get("summary") or "").strip() or "no reason recorded"
+
+
+def _overview_failures(rows: list[dict], steps: tuple) -> str:
+    """The newest step-by-step overview's failures, when the newest row is one of its steps: "N of M steps failed:
+    <step>: <why>; ...", or "" when none failed. The overview is several runs, one per step; reading only the newest
+    row lost a failed middle step once a later step succeeded (review of #1205). The newest overview is the run of
+    newest rows that are its steps, each step once."""
+    labels = dict(steps)
+    batch: list[dict] = []
+    seen: set[str] = set()
+    for r in rows:
+        aid = str(_detail_of(r).get("analysis_id") or "")
+        if aid not in labels or aid in seen:
+            break
+        seen.add(aid)
+        batch.append(r)
+    failed = [r for r in batch if (r.get("status") or "") in FAILED_STATUSES]
+    if not failed:
+        return ""
+    parts = [f"{labels[str(_detail_of(r).get('analysis_id'))]}: {_failure_words(r)}" for r in reversed(failed)]
+    return f"{len(failed)} of {len(steps)} steps failed: " + "; ".join(parts)
 
 
 def _activity(registry, kind: str, slug: str) -> dict:
@@ -369,7 +394,12 @@ def _activity(registry, kind: str, slug: str) -> dict:
     the run ends instead of the card falling back to how it looked before."""
     rows = registry.list_activity(entity_type=ENTITY_TYPE[kind], entity_slug=slug, limit=10)
     live = [r for r in rows if (r.get("status") or "") in LIVE_STATUSES]
-    failed = "" if live or not rows or (rows[0].get("status") or "") not in FAILED_STATUSES else _failure_words(rows[0])
+    failed = ""
+    if not live and rows:
+        if kind == "db" and str(_detail_of(rows[0]).get("analysis_id") or "") in dict(DATABASE_SCOUTING_STEPS):
+            failed = _overview_failures(rows, DATABASE_SCOUTING_STEPS)
+        elif (rows[0].get("status") or "") in FAILED_STATUSES:
+            failed = _failure_words(rows[0])
     return {"in_flight": bool(live), "in_flight_words": (live[0].get("summary") or live[0].get("operation") or "running")
             if live else "", "last_activity_at": (rows[0].get("ts") if rows else None), "last_run_failed": failed}
 

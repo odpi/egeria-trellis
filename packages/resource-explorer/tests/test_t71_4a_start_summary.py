@@ -714,3 +714,28 @@ def test_a_count_no_survey_took_is_not_counted_yet_never_none_found(reg):
     c = ss.card(reg, "filesystem", "fresh")
     assert c["numbers"][0]["value"] == 12, "the last taken count stands"
     assert c["numbers"][1]["state"] == ss.NOT_COUNTED_YET
+
+
+def test_a_failed_middle_step_of_a_database_overview_stays_on_the_card():
+    """Review of #1205: the overview is five runs; reading only the newest row lost a failed middle step once the last
+    step succeeded."""
+    def row(aid, status, why="", ts="2026-12-08T10:00:00"):
+        d = {"analysis_id": aid, **({"error": why} if why else {})}
+        return {"status": status, "summary": f"ran {aid}", "detail": json.dumps(d), "ts": ts}
+
+    newest_first = [row("db_resilience", "ok"), row("credential_capability", "ok"), row("db_activity_signals", "ok"),
+                     row("row_count_snapshot", "error", "permission denied for table orders"),
+                     row("schema_inventory", "error", "timeout"),
+                     row("db_resilience", "error", "an older overview's failure")]
+
+    class Reg:
+        def list_activity(self, **_):
+            return newest_first
+
+    got = ss._activity(Reg(), "db", "aw")["last_run_failed"]
+    assert got == ("2 of 5 steps failed: Schema inventory: timeout; "
+                   "Row counts: permission denied for table orders")
+    assert "older overview" not in got                       # the newest overview only
+    newest_first[3] = row("row_count_snapshot", "ok")
+    newest_first[4] = row("schema_inventory", "ok")
+    assert ss._activity(Reg(), "db", "aw")["last_run_failed"] == ""      # all five green: no failure
