@@ -360,6 +360,16 @@ export const findFilesystemsByPassages = (q) => get(`/api/filesystems/by-passage
 /** Files build step 8: data_class_match over the file profiles (F7). Every match a proposal; nothing published. */
 export const runClassMatch = (slug) => post(`/api/filesystems/${encodeURIComponent(slug)}/class-match`);
 
+/* ── Start (web/routes/start.py) ─────────────────────────────────────────
+ * The landing page's two reads: the cards in scope, then one card's detail. */
+/** `{ investigation, cards, unread, unread_words, scope_words }`; `investigation` '' means everything the viewer may see. */
+export const getStartCards = (investigation = '') =>
+  get(`/api/start${investigation ? `?investigation=${encodeURIComponent(investigation)}` : ''}`);
+/** One card: numbers, status line, needs-you lines, the button, and whether a run is in flight. */
+export const getStartCard = (kind, slug) => get(`/api/start/${encodeURIComponent(kind)}/${encodeURIComponent(slug)}`);
+/** A repository's quick overview: the queued Scouting Scan (routes/projects.py). `{ slug, activity_id, run_id }`. */
+export const queueRepoScoutingScan = (slug) => post(`/api/projects/${encodeURIComponent(slug)}/scouting-scan`);
+
 /* ── Catalogue scope (Curate, database: what gets catalogued) ────────────
  * web/routes/catalogue_scope.py. A declared, signed, dated choice stored in
  * RE; the scope routes reach nothing of Egeria's (the commit routes below do).
