@@ -323,13 +323,14 @@ test('Start opens on "Needs you"; abandoned and ignored resources are hidden unt
   const { host, seen } = await mount({ list, cards, filters: {} });
   const keys = () => [...host.querySelectorAll('[data-start-card]')].map((e) => e.dataset.startCard);
   assert.deepEqual(keys(), ['repo/a'], 'needs you, and not the hidden dispositions');
-  assert.equal(text(host.querySelector('[data-start-showing]')), '1 of 4 resources · needs you');
+  assert.equal(text(host.querySelector('[data-start-showing]')), '1 of 4 resources (2 hidden) · needs you');
   assert.equal(host.querySelector('[data-start-disp="ignored"]').getAttribute('aria-pressed'), 'false');
   assert.equal(host.querySelector('[data-start-disp="investigating"]').getAttribute('aria-pressed'), 'true');
   host.querySelector('[data-start-disp="ignored"]').click();
   await tick();
   assert.deepEqual(keys(), ['repo/a', 'repo/gone']);
-  assert.deepEqual(seen.at(-1).disp, ['undecided', 'tracking', 'investigating', 'recommended', 'using', 'ignored'], 'told to app.js for the URL');
+  assert.deepEqual(seen.at(-1).disp, ['undecided', 'tracking', 'investigating', 'recommended', 'using', 'ignored', 'none', 'could_not_read'],
+    'told to app.js for the URL');
   host.querySelector('[data-start-state="all"]').click();
   await tick();
   assert.deepEqual([...host.querySelectorAll('[data-start-section]')].map((e) => e.dataset.startSection), ['needs', 'rest'],
@@ -384,7 +385,7 @@ test('search, kind tabs with counts, the list layout and the coloured kind badge
   assert.deepEqual(keys().sort(), ['db/salesdb', 'repo/sales']);
   assert.equal(host.querySelector('[data-start-search]'), search, 'the search box is not redrawn under the typist');
   assert.equal(text(host.querySelector('[data-start-kind-tab="db"]')), 'Databases 1');
-  assert.equal(text(host.querySelector('[data-start-kind-tab="filesystem"]')), 'File systems 0');
+  assert.equal(text(host.querySelector('[data-start-kind-tab="filesystem"]')), 'File systems 0 of 1', 'out of how many there are');
   host.querySelector('[data-start-kind-tab="db"]').click();
   await tick();
   assert.deepEqual(keys(), ['db/salesdb']);
@@ -426,39 +427,137 @@ test('while Start shows, its bar replaces the sidebar\'s filter box and disposit
   assert.equal(box().hidden, false, 'back in the workbench, the sidebar filters return');
 });
 
-test('the disposition chips never hide open data, or a resource whose disposition could not be read', async () => {
+test('with no disposition chip chosen nothing unplaced is hidden; a chosen chip shows only its own cards', async () => {
   const list = { cards: [head('repo', 'a', { disposition: 'undecided' }), head('repo', 'old', { disposition: 'abandoned' }),
-    head('open_data', 'rain', { disposition: null }), head('db', 'unread', { disposition: null })],
+    head('open_data', 'rain', { disposition: 'undecided' }), head('db', 'unread', { disposition: null, disposition_state: 'could_not_read' }),
+    head('filesystem', 'bare', { disposition: null, disposition_state: 'none' })],
   unread: [], unread_words: [], scope_words: 'x' };
-  const cards = { 'repo/a': DONE, 'repo/old': DONE, 'open_data/rain': DONE, 'db/unread': DONE };
-  const { host } = await mount({ list, cards, filters: { state: 'all' } });
+  const cards = { 'repo/a': DONE, 'repo/old': DONE, 'open_data/rain': DONE, 'db/unread': DONE, 'filesystem/bare': DONE };
+  const { host, ctl } = await mount({ list, cards, filters: { state: 'all' } });
   const keys = () => [...host.querySelectorAll('[data-start-card]')].map((e) => e.dataset.startCard).sort();
-  assert.deepEqual(keys(), ['db/unread', 'open_data/rain', 'repo/a']);
-  host.querySelector('[data-start-disp="abandoned"]').click();          // widen: show abandoned too
+  assert.deepEqual(keys(), ['db/unread', 'filesystem/bare', 'open_data/rain', 'repo/a'], 'the default: all but abandoned and ignored');
+  ctl.setFilters({ disp: ['abandoned'] });                              // walk 2: "abandoned" alone
   await tick();
-  assert.deepEqual(keys(), ['db/unread', 'open_data/rain', 'repo/a', 'repo/old'], 'widening never makes anything vanish');
-  for (const d of ['undecided', 'tracking', 'investigating', 'recommended', 'using', 'abandoned']) {
-    host.querySelector(`[data-start-disp="${d}"]`).click();             // narrow to no disposition at all
-    await tick();
-  }
-  assert.deepEqual(keys(), ['db/unread', 'open_data/rain'], 'only what has a disposition follows the chips');
-  assert.match(host.querySelector('[data-start-disps]').getAttribute('title'), /Open data has no disposition/);
+  assert.deepEqual(keys(), ['repo/old'], 'only the abandoned: no open data, nothing unplaced');
+  ctl.setFilters({ disp: ['none'] });
+  await tick();
+  assert.deepEqual(keys(), ['filesystem/bare'], '"no disposition" can be chosen on purpose');
+  ctl.setFilters({ disp: ['could_not_read'] });
+  await tick();
+  assert.deepEqual(keys(), ['db/unread'], 'a failed read is "could not read", never "no disposition"');
+  const chip = (d) => text(host.querySelector(`[data-start-disp="${d}"]`));
+  assert.equal(chip('none'), 'no disposition 1');
+  assert.equal(chip('could_not_read'), 'could not read 1');
+  assert.equal(text(cardOf(host, 'db/unread').querySelector('[data-start-disposition]')), 'could not read');
+  ctl.setFilters({ disp: null });
+  await tick();
+  assert.equal(text(cardOf(host, 'open_data/rain').querySelector('[data-start-disposition]')), 'undecided', 'open data has a disposition');
 });
 
-test('in the survey order, open data says when it was imported and is never called surveyed', async () => {
+test('the "could not read" disposition chip is offered only when a disposition could not be read', async () => {
+  const { host } = await mount({ list: { cards: [head('repo', 'a', { disposition: 'undecided' })], unread: [], unread_words: [], scope_words: 'x' },
+    cards: { 'repo/a': DONE } });
+  assert.equal(host.querySelector('[data-start-disp="could_not_read"]'), null);
+  assert.ok(host.querySelector('[data-start-disp="none"]'), '"no disposition" is always offered');
+});
+
+test('each card says when it was last imported and last surveyed, as two facts', async () => {
   const imported = new Date(Date.now() - 3 * 86400000).toISOString();
-  const list = { cards: [head('open_data', 'rain', { disposition: null, surveyed_at: null, last_looked_at: imported }),
+  const list = { cards: [head('open_data', 'rain', { disposition: 'undecided', surveyed_at: null, imported_at: imported, last_looked_at: imported }),
     head('repo', 'a', { disposition: 'undecided', surveyed_at: '2026-12-01T00:00:00Z' }),
     head('repo', 'new', { disposition: 'undecided', surveyed_at: null })], unread: [], unread_words: [], scope_words: 'x' };
   const cards = { 'open_data/rain': DONE, 'repo/a': DONE, 'repo/new': NEW };
   const { host } = await mount({ list, cards, filters: { state: 'all', order: 'survey' } });
-  const words = (k) => text(cardOf(host, k).querySelector('[data-start-surveyed]'));
-  assert.match(words('open_data/rain'), /^not surveyed · imported /);
-  assert.doesNotMatch(words('open_data/rain'), /^surveyed/);
-  assert.equal(words('repo/new'), 'never surveyed');
-  assert.match(words('repo/a'), /^surveyed /);
+  const dates = (k) => [...cardOf(host, k).querySelectorAll('[data-start-date]')].map(text);
+  assert.deepEqual(dates('open_data/rain'), ['imported 3d ago', 'not surveyed'], 'never merged: the import is not a survey');
+  assert.deepEqual(dates('repo/new'), ['not surveyed']);
+  assert.match(dates('repo/a')[0], /^surveyed /);
   const order = [...host.querySelectorAll('[data-start-card]')].map((e) => e.dataset.startCard);
   assert.equal(order.at(-1), 'repo/a', 'no survey time sorts before the oldest survey: an import is not a survey');
+});
+
+test('the import order: oldest import first, and a kind with no import after every one that has', async () => {
+  await env();
+  const sv = await import('/static/next/start-view.js');
+  const it = (kind, slug, imported_at) => ({ key: slug, state: 'up_to_date', head: head(kind, slug, { imported_at }) });
+  const xs = [it('repo', 'r', null), it('open_data', 'new', '2026-12-07T00:00:00Z'), it('open_data', 'old', '2026-10-01T00:00:00Z'),
+    it('db', 'd', null)];
+  assert.deepEqual(sv.orderItems(xs, 'imported').map((x) => x.key), ['old', 'new', 'd', 'r']);
+  assert.equal(sv.ORDERS.imported, 'Time since last import');
+  assert.equal(sv.filtersFromSearch('?view=start&order=imported').order, 'imported', 'kept in the URL');
+});
+
+test('Needs you counts "not published yet" only for a resource taken on; "Not published" counts every one', async () => {
+  await env();
+  const sv = await import('/static/next/start-view.js');
+  const notPub = (taken) => card('up_to_date', { needs_attention: taken, not_published: true, published: false,
+    needs_you: [{ count: null, words: 'not published yet', counts: taken, not_published: true, link: link('repo', 'x', 'publish') }] });
+  assert.equal(sv.cardState(notPub(true)), 'needs', 'investigating, using or tracking: in Needs you');
+  assert.equal(sv.cardState(notPub(false)), 'up_to_date', 'undecided: a plain line on the card, not Needs you');
+  const items = [['a', notPub(true)], ['b', notPub(false)], ['c', notPub(false)], ['d', DONE]]
+    .map(([slug, d]) => ({ key: slug, head: head('repo', slug, { disposition: 'undecided' }), state: sv.cardState(d), facts: sv.cardFacts(d) }));
+  const a = sv.arrange(items, { ...sv.DEFAULT_FILTERS, state: 'all' });
+  assert.equal(a.counts.state.needs, 1);
+  assert.equal(a.counts.state.not_published, 3, 'its own count, whatever the disposition');
+  const only = sv.arrange(items, { ...sv.DEFAULT_FILTERS, state: 'not_published' });
+  assert.deepEqual([...only.needs, ...only.rest].map((x) => x.key).sort(), ['a', 'b', 'c']);
+});
+
+test('the Not published and Stale chips sit beside Needs you, and a stale card offers its fix', async () => {
+  const stale = card('survey_again', { needs_attention: false, not_published: false, published: true,
+    stale: { stale: true, fix: 'survey', why: 'surveyed 45 days ago, more than 30 days', source_words: '' },
+    button: { state: 'survey_again', words: 'Survey again', enabled: true, in_flight: false, run: 'repo_scouting_scan' } });
+  const reimport = card('reimport', { needs_attention: false, not_published: false, published: true,
+    stale: { stale: true, fix: 'import', why: 'the source changed 2026-12-01, after the last import 2026-11-01', source_words: '' },
+    button: { state: 'reimport', words: 'Re-import', enabled: false, in_flight: false, run: null,
+      why: 'This dataset was not imported from a portal, so there is no portal to re-import it from. Open it in the workbench.' } });
+  const list = { cards: [head('repo', 'demo', { disposition: 'undecided' }), head('open_data', 'rain', { disposition: 'undecided' }),
+    head('repo', 'ok', { disposition: 'undecided' })], unread: [], unread_words: [], scope_words: 'x' };
+  const { host, calls } = await mount({ list, cards: { 'repo/demo': stale, 'open_data/rain': reimport, 'repo/ok': DONE }, filters: { state: 'all' } });
+  const chips = [...host.querySelectorAll('[data-start-state]')].map((b) => b.dataset.startState);
+  assert.deepEqual(chips.slice(0, 4), ['all', 'needs', 'not_published', 'stale']);
+  assert.equal(text(host.querySelector('[data-start-state="stale"]')), 'Stale 2', 'one card, one count');
+  assert.match(text(cardOf(host, 'repo/demo').querySelector('[data-start-stale]')), /^Stale: surveyed 45 days ago/);
+  const off = cardOf(host, 'open_data/rain').querySelector('[data-start-button]');
+  assert.equal(off.disabled, true);
+  assert.match(text(cardOf(host, 'open_data/rain').querySelector('[data-start-why]')), /no portal to re-import it from/, 'disabled with its reason as text');
+  cardOf(host, 'repo/demo').querySelector('[data-start-button]').click();
+  await tick();
+  assert.ok(calls.some((c) => c.method === 'POST' && /\/api\/projects\/demo\/scouting-scan$/.test(c.url)), 'Survey again is the same press');
+});
+
+test('Re-import runs the existing one-dataset re-read from its portal', async () => {
+  await env();
+  const calls = backend({ list: { cards: [], unread: [], unread_words: [], scope_words: 'x' } });
+  const sv = await import('/static/next/start-view.js');
+  await sv.runOverview('open_data', 'rain', () => {}, 'open_data_reimport');
+  assert.ok(calls.some((c) => c.method === 'POST' && /\/api\/open-data\/datasets\/rain\/analyses\/external_data_scout\/run\?pressed_on=Start$/.test(c.url)));
+});
+
+test('counts say what they are out of, and the header and "All" use one total', async () => {
+  await env();
+  const sv = await import('/static/next/start-view.js');
+  assert.equal(sv.countWords(12, 12), '12', 'nothing narrowing: the plain count');
+  assert.equal(sv.countWords(1, 12), '1 of 12');
+  const dbs = Array.from({ length: 12 }, (_, i) => ({ key: `d${i}`, state: 'up_to_date', facts: {},
+    head: head('db', `d${i}`, { disposition: i === 0 ? 'abandoned' : 'undecided' }) }));
+  const gone = { key: 'g', state: 'up_to_date', facts: {}, head: head('repo', 'g', { disposition: 'ignored' }) };
+  const items = [...dbs, gone];
+  const a = sv.arrange(items, { ...sv.DEFAULT_FILTERS, state: 'all', disp: ['abandoned'] });
+  assert.equal(sv.countWords(a.counts.kind.db, a.of.kind.db), '1 of 12', 'walk 2: Databases reads "1 of 12" under a narrowing filter');
+  const d = sv.arrange(items, { ...sv.DEFAULT_FILTERS, state: 'all' });
+  assert.equal(sv.headerWords(d, { ...sv.DEFAULT_FILTERS, state: 'all' }), '11 of 13 resources (2 hidden)');
+  assert.equal(sv.countWords(d.counts.state.all, d.of.state.all), '11 of 13', '"All" counts out of the same total as the header');
+});
+
+test('the search box has room for its whole placeholder and grows with the window', async () => {
+  await env();
+  const sv = await import('/static/next/start-view.js');
+  const box = /<input type="search" data-start-search[^>]*>/.exec(sv.controlsHtml(sv.DEFAULT_FILTERS))[0];
+  const placeholder = /placeholder="([^"]+)"/.exec(box)[1];
+  const minCh = Number(/min-width: (\d+)ch/.exec(box)[1]);
+  assert.ok(minCh >= placeholder.length + 2, `${minCh}ch holds "${placeholder}"`);
+  assert.match(box, /flex: 1 1 /, 'it grows with the bar');
 });
 
 // ── Part 1: getting back ────────────────────────────────────────────────────────────────────────────────────────
@@ -547,7 +646,7 @@ test('"← Start" goes Back to Start as it was', async () => {
   await app.openFromStart({ type: 'repo', resource: 'demo' });   // leave Start: its timers stop with it
 });
 
-test('the Start link sits at the right of the top bar, just left of Activity, as a link', async () => {
+test('the Start button sits at the right of the top bar, just left of Activity, drawn as a button a size up', async () => {
   const { readFileSync } = await import('node:fs');
   const html = readFileSync(new URL('../../resource_explorer/web/static/next/index.html', import.meta.url), 'utf8');
   const start = html.indexOf('id="start-open-btn"');
@@ -556,5 +655,27 @@ test('the Start link sits at the right of the top bar, just left of Activity, as
   assert.ok(start > 0 && activity > start, 'Start comes just before Activity');
   assert.ok(right > html.indexOf('Resource Explorer</span>'), 'in the right-hand group, not beside the title');
   assert.equal(html.slice(start, activity).split('<button').length - 1, 1, 'nothing between them but Activity\'s own tag');
-  assert.match(html.slice(start, activity), /underline/);
+  const tag = html.slice(start, activity);
+  assert.doesNotMatch(tag, /underline/, 'a button, not an underlined word');
+  assert.match(tag, /rounded-sm border /);
+  assert.match(tag, /text-subtab/, 'bigger than the bar\'s 12px text');
+});
+
+test('open data gets a disposition from its page, through the same store as the other kinds', async () => {
+  const { document } = await env();
+  const calls = backend({ list: { cards: [], unread: [], unread_words: [], scope_words: 'x' } });
+  const app = await import('/static/next/app.js');
+  await shell(document);
+  app.state.openData = [{ slug: 'rain', title: 'Rain', disposition: 'undecided' }];
+  const slot = document.createElement('div');
+  document.body.appendChild(slot);
+  app.mountOpenDataDisposition(slot, 'rain');
+  const on = slot.querySelector('[data-disp="undecided"]');
+  assert.match(on.className, /border-accent /, 'a dataset nobody has decided on shows as undecided');
+  slot.querySelector('[data-disp="investigating"]').click();
+  await tick();
+  assert.ok(calls.some((c) => c.method === 'POST' && /\/api\/discovery\/disposition\/open_data\/rain$/.test(c.url)));
+  assert.equal(app.state.openData[0].disposition, 'investigating');
+  const { openDataRowsHtml } = await import('/static/next/open-data-kind.js');
+  assert.match(openDataRowsHtml(app.state.openData, true, ''), /data-od-disposition-word>investigating</, 'the sidebar row says it');
 });

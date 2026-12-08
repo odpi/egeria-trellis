@@ -217,11 +217,12 @@ def test_open_data_cards_carry_who_imported_them_and_no_description_question(reg
     card_head = next(c for c in _cards(reg, open_data_store=store) if c["kind"] == "open_data")
     assert card_head["owner"] == "steward1" and card_head["owner_words"] == "imported by steward1"
     assert card_head["surveyed_at"] is None, "an import is not a survey"
-    assert card_head["disposition"] is None and card_head["last_looked_at"]
+    assert card_head["disposition"] == "undecided" and card_head["last_looked_at"]   # open data has dispositions now
     assert card_head["described"] is None
     card = ss.card(reg, "open_data", "od1", open_data_store=store)
     assert card["numbers"][0]["state"] in (ss.NOT_REPORTED, ss.COUNTED, ss.NONE_FOUND)
-    assert "not published yet" in [n["words"] for n in card["needs_you"]]
+    assert "not published yet" in [n["words"] for n in card["needs_you"]]      # a plain line: undecided
+    assert card["needs_attention"] is False and card["not_published"] is True
     assert card["needs_you"][-1]["link"] == {"type": "open_data", "resource": "od1", "stage": "curate",
                                              "section": "publish"}
 
@@ -332,3 +333,188 @@ def test_survey_time_is_the_survey_not_any_activity(reg):
     assert got[("filesystem", "walked")]["surveyed_at"] == "2026-12-05T10:00:00"
     assert got[("filesystem", "fresh")]["surveyed_at"] is None          # never surveyed: None, never ""
     assert got[("repo", "arepo")]["surveyed_at"] is None
+
+
+# ── walk 2 (2026-12-08): Needs you, Not published, stale, open data dispositions ────────────────────────────────────
+
+def test_not_published_counts_toward_needs_you_only_for_a_resource_taken_on(reg):
+    undecided = ss.card(reg, "filesystem", "walked")
+    line = next(n for n in undecided["needs_you"] if n["words"] == "not published yet")
+    assert line["counts"] is False and undecided["needs_attention"] is False      # a plain line on the card
+    assert undecided["not_published"] is True                                        # the "Not published" chip's fact
+    assert undecided["button"]["state"] != ss.PUBLISH
+    for d in ss.TAKEN_ON_DISPOSITIONS:
+        reg.set_disposition_for_entity("filesystem", "walked", d)
+        taken = ss.card(reg, "filesystem", "walked")
+        assert taken["needs_attention"] is True and taken["button"]["state"] == ss.PUBLISH, d
+    for d in ("undecided", "recommended", "abandoned", "ignored"):
+        reg.set_disposition_for_entity("filesystem", "walked", d)
+        assert ss.card(reg, "filesystem", "walked")["needs_attention"] is False, d
+
+
+def test_review_items_and_a_missing_description_count_whatever_the_disposition(reg):
+    _match_run(reg, matches=[_m("a.csv", "email", "Email")])
+    reg.set_disposition_for_entity("filesystem", "walked", "ignored")
+    card = ss.card(reg, "filesystem", "walked")
+    assert card["needs_attention"] is True and card["button"]["state"] == ss.REVIEW
+    fresh = ss.card(reg, "filesystem", "fresh")                                      # undecided, no description
+    assert fresh["needs_you"][0]["words"] == "no description yet" and fresh["needs_attention"] is True
+
+
+def test_a_disposition_that_cannot_be_read_is_not_taken_on(reg, monkeypatch):
+    reg.set_disposition_for_entity("filesystem", "walked", "investigating")
+
+    def broken(*a, **k):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(reg, "get_disposition_for_entity", broken)
+    card = ss.card(reg, "filesystem", "walked")
+    assert card["disposition"] is None and card["taken_on"] is False and card["needs_attention"] is False
+
+
+class Limits:
+    def __init__(self, survey=30, imported=30):
+        self.survey, self.imported = survey, imported
+
+    def stale_days(self, fact, kind):
+        return self.survey if fact == ss.SURVEY else self.imported
+
+
+NOW = ss.parse_time("2026-12-08T12:00:00Z")
+
+
+def test_stale_when_surveyed_before_the_data_was_imported():
+    got = ss.staleness("open_data", surveyed_at="2026-12-01T00:00:00", imported_at="2026-12-05T00:00:00", now=NOW,
+                       limits=Limits())
+    assert got["stale"] and got["fix"] == ss.SURVEY and "before the data imported 2026-12-05" in got["why"]
+
+
+def test_stale_when_imported_before_the_source_changed():
+    got = ss.staleness("open_data", imported_at="2026-11-20T00:00:00+00:00", source_modified_at="2026-12-01",
+                       now=NOW, limits=Limits())
+    assert got["stale"] and got["fix"] == ss.IMPORT and "the source changed 2026-12-01" in got["why"]
+    assert got["source_words"] == ""
+
+
+def test_stale_past_the_limit_per_fact_and_not_before_it():
+    old = ss.staleness("repo", surveyed_at="2026-10-01T00:00:00", now=NOW, limits=Limits(survey=30))
+    assert old["stale"] and old["fix"] == ss.SURVEY and "more than 30 days" in old["why"]
+    assert not ss.staleness("repo", surveyed_at="2026-10-01T00:00:00", now=NOW, limits=Limits(survey=90))["stale"]
+    imp = ss.staleness("open_data", imported_at="2026-10-01T00:00:00", source_modified_at="2026-09-01", now=NOW,
+                       limits=Limits(imported=30))
+    assert imp["stale"] and imp["fix"] == ss.IMPORT
+
+
+def test_no_source_date_is_said_never_guessed():
+    for unknown in ("", None, "not_reported", "not reported", "junk"):
+        got = ss.staleness("open_data", imported_at="2026-12-07T00:00:00", source_modified_at=unknown, now=NOW,
+                           limits=Limits())
+        assert got["stale"] is False and got["source_words"] == "the source gives no modified date", unknown
+
+
+def test_never_surveyed_or_never_imported_is_not_stale():
+    got = ss.staleness("filesystem", now=NOW, limits=Limits(survey=1))
+    assert got == {"stale": False, "fix": None, "why": "", "source_words": ""}
+
+
+def test_the_stale_limits_are_settings_with_environment_overrides(monkeypatch):
+    from resource_explorer.config import StartSettings
+
+    for name in ("START_STALE_DAYS_SURVEY_REPO", "START_STALE_DAYS_IMPORT_OPEN_DATA"):
+        monkeypatch.delenv(name, raising=False)
+    got = StartSettings(_env_file=None)
+    assert [got.stale_days(ss.SURVEY, k) for k in ss.KINDS] == [30, 30, 30, 30]
+    assert got.stale_days(ss.IMPORT, "open_data") == 30 and got.stale_days(ss.IMPORT, "repo") is None
+    monkeypatch.setenv("START_STALE_DAYS_SURVEY_REPO", "7")
+    monkeypatch.setenv("START_STALE_DAYS_IMPORT_OPEN_DATA", "14")
+    got = StartSettings(_env_file=None)
+    assert got.stale_days(ss.SURVEY, "repo") == 7 and got.stale_days(ss.IMPORT, "open_data") == 14
+
+
+def test_a_stale_card_offers_its_fix_when_nothing_more_urgent_applies():
+    stale_survey = {"stale": True, "fix": ss.SURVEY, "why": "w"}
+    fs = ss.button("filesystem", surveyed=True, to_review=0, to_send=0, published=True, in_flight=False, stale=stale_survey)
+    assert fs["state"] == ss.SURVEY_AGAIN and fs["words"] == "Survey again" and fs["run"] == "filesystem_scouting_survey"
+    db = ss.button("db", surveyed=True, to_review=0, to_send=0, published=True, in_flight=False, stale=stale_survey)
+    assert db["enabled"] is False and db["why"] == ss.NO_SURVEY_AGAIN_WORDS            # disabled with its reason
+    review = ss.button("filesystem", surveyed=True, to_review=2, to_send=0, published=True, in_flight=False,
+                       stale=stale_survey)
+    assert review["state"] == ss.REVIEW                                                # more urgent wins
+    stale_import = {"stale": True, "fix": ss.IMPORT, "why": "w"}
+    od = ss.button("open_data", surveyed=True, to_review=0, to_send=0, published=False, in_flight=False,
+                   taken_on=False, stale=stale_import)
+    assert od["state"] == ss.REIMPORT and od["words"] == "Re-import" and od["run"] == ss.REIMPORT_RUN
+    no_portal = ss.button("open_data", surveyed=True, to_review=0, to_send=0, published=True, in_flight=False,
+                          stale=stale_import, can_reimport=False)
+    assert no_portal["enabled"] is False and no_portal["why"] == ss.NO_REIMPORT_WORDS
+
+
+def _dataset(reg, *, portals=("p",), retrieved="2026-11-02T10:00:00+00:00", modified="2026-10-30"):
+    from resource_explorer.open_data.store import OpenDataStore
+
+    store = OpenDataStore(reg)
+    row = {"identifier": "od1", "identifier_kind": "dcat_identifier", "title": "Rainfall", "publisher": "x",
+           "licence_id": "cc-by-4.0", "licence": {"attribution": True, "share_alike": False, "commercial": True},
+           "modified": modified, "formats": "not reported", "size": "not reported", "record": {}}
+    store.add_dataset(slug="od1", row=row, portals=list(portals), retrieved_at=retrieved, imported_by="steward1",
+                      work_list_slug="wl", datacite=None)
+    return store
+
+
+def test_open_data_has_dispositions_and_both_dates_never_merged(reg):
+    store = _dataset(reg)
+    reg.set_disposition_for_entity("open_data", "od1", "tracking")
+    head = next(c for c in _cards(reg, open_data_store=store) if c["kind"] == "open_data")
+    assert head["disposition"] == "tracking" and head["disposition_state"] == ss.DISPOSITION_SET
+    assert head["surveyed_at"] is None and head["imported_at"]                     # two facts, one missing
+    assert head["source_modified_at"] == "2026-10-30"
+    card = ss.card(reg, "open_data", "od1", open_data_store=store, now=NOW, limits=Limits())
+    assert card["needs_attention"] is True                                          # tracking, not published
+    assert [p["words"] for p in card["status"]] == ["imported", "not surveyed"]
+    assert card["stale"]["stale"] is False                                          # imported today in the store
+
+
+def test_a_stale_open_data_card_offers_re_import_and_a_portal_less_one_says_why(reg):
+    store = _dataset(reg, modified="2099-01-01")                                    # the source changed since
+    card = ss.card(reg, "open_data", "od1", open_data_store=store, now=NOW, limits=Limits())
+    assert card["stale"]["fix"] == ss.IMPORT and card["button"]["state"] == ss.REIMPORT
+    assert card["button"]["run"] == ss.REIMPORT_RUN and card["button"]["enabled"] is True
+    with reg._conn() as conn:
+        conn.execute("UPDATE open_data SET portals_json = '[]' WHERE slug = 'od1'")
+    card = ss.card(reg, "open_data", "od1", open_data_store=store, now=NOW, limits=Limits())
+    assert card["button"]["enabled"] is False and card["button"]["why"] == ss.NO_REIMPORT_WORDS
+
+
+def test_the_import_time_is_the_latest_read_of_the_data():
+    assert ss.imported_at({"imported_at": "2026-11-01T00:00:00+00:00", "retrieved_at": "2026-12-01T00:00:00+00:00"}) \
+        == "2026-12-01T00:00:00+00:00"
+    assert ss.imported_at({"imported_at": "2026-11-01T00:00:00+00:00", "retrieved_at": ""}) == "2026-11-01T00:00:00+00:00"
+    assert ss.imported_at({}) == ""
+
+
+def test_a_failed_disposition_read_is_could_not_read_for_every_kind(reg, monkeypatch):
+    store = _dataset(reg)
+
+    def broken(*a, **k):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(reg, "get_dispositions_for_entities", broken)
+    got = _cards(reg, open_data_store=store)
+    assert got and all(c["disposition"] is None and c["disposition_state"] == ss.DISPOSITION_UNREAD for c in got)
+
+
+def test_the_open_data_list_route_carries_each_disposition(reg, monkeypatch):
+    from resource_explorer.web.routes import open_data as route
+
+    store = _dataset(reg)
+    monkeypatch.setattr(route, "_store", lambda: store)
+    monkeypatch.setattr(route, "ProjectRegistry", lambda: reg)
+    assert [r["disposition"] for r in route.list_datasets()] == ["undecided"]
+    reg.set_disposition_for_entity("open_data", "od1", "using")
+    assert [r["disposition"] for r in route.list_datasets()] == ["using"]
+
+    def broken(*a, **k):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(reg, "get_dispositions_for_entities", broken)
+    assert [r["disposition"] for r in route.list_datasets()] == ["could_not_read"]

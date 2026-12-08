@@ -780,6 +780,31 @@ class QualityChecksSettings(BaseSettings):
     model_config = _ENV_FILE_CONFIG
 
 
+class StartSettings(BaseSettings):
+    """The Start page's limits, and the catalogue scope's dormancy (project owner's decision, 2026-12-08: "the parameter
+    should be externalized with other parameters"). Each is set by its environment name; `configdata/explorer.yaml`'s
+    `start:` section lists the same names and defaults for reference (RE does not read that file at runtime, see
+    `resolve_model_tier`).
+
+    `stale_*_days`: a card is stale when its last survey, or its last import, is older than this many days, per
+    kind. 30 each by default. A survey of open data is not run yet; its limit is here so the setting exists before it is.
+    `dormancy_days`: the catalogue scope's dormancy threshold (`catalogue_scope.activity_for`): zero writes counted
+    over at least this many days of cumulative-counter evidence. 90 by default (designer round 2, 2026-10-05)."""
+
+    stale_survey_repo_days: int = Field(default=30, ge=1, alias="START_STALE_DAYS_SURVEY_REPO")
+    stale_survey_db_days: int = Field(default=30, ge=1, alias="START_STALE_DAYS_SURVEY_DB")
+    stale_survey_filesystem_days: int = Field(default=30, ge=1, alias="START_STALE_DAYS_SURVEY_FILESYSTEM")
+    stale_survey_open_data_days: int = Field(default=30, ge=1, alias="START_STALE_DAYS_SURVEY_OPEN_DATA")
+    stale_import_open_data_days: int = Field(default=30, ge=1, alias="START_STALE_DAYS_IMPORT_OPEN_DATA")
+    dormancy_days: int = Field(default=90, ge=1, alias="DORMANCY_DAYS")
+
+    model_config = _ENV_FILE_CONFIG
+
+    def stale_days(self, fact: str, kind: str) -> int | None:
+        """The limit for `fact` ("survey" or "import") of a `kind` (the UI's kind word), None when it has none."""
+        return getattr(self, f"stale_{fact}_{kind}_days", None)
+
+
 class RuntimeConfig(BaseSettings):
     """Process-role runtime settings — see docs/process-model.md and
     docs/runtime-architecture-plan.md §2.
@@ -990,6 +1015,7 @@ class ExplorerConfig(BaseSettings):
     sampling: SamplingSettings = Field(default_factory=SamplingSettings)
     value_profile: ValueProfileSettings = Field(default_factory=ValueProfileSettings)
     quality_checks: QualityChecksSettings = Field(default_factory=QualityChecksSettings)
+    start: StartSettings = Field(default_factory=StartSettings)
 
     model_config = SettingsConfigDict(
         env_file=_ENV_FILES,

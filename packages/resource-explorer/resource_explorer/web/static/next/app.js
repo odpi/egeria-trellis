@@ -4121,6 +4121,26 @@ function wireDispositionPicker(host, p, { note, onSet }, entityType, entitySlug 
   }));
 }
 
+/** Open data's disposition (project owner, 2026-12-08: the same set, words and store as the other kinds): the
+ *  same picker, keyed on the dataset's slug. A dataset nobody has decided on is undecided. Exported for the tests. */
+export function mountOpenDataDisposition(slot, slug) {
+  const row = (state.openData || []).find((d) => d.slug === slug);
+  if (!slot || !row) return;
+  // The row itself: the write sets its disposition before the sidebar redraws. A row whose disposition could not
+  // be read matches no button, and choosing one sets it.
+  const p = row;
+  const draw = () => {
+    const unread = row.disposition === 'could_not_read';
+    slot.innerHTML = `${dispositionPickerHtml(p)}<div data-od-disposition-note class="mt-[2px] text-provenance text-ink-muted">${
+      unread ? 'The disposition could not be read; choosing one sets it.' : ''}</div>`;
+    wireDispositionPicker(slot, p, {
+      note: (html) => { const n = slot.querySelector('[data-od-disposition-note]'); if (n) n.innerHTML = html; },
+      onSet: async () => { draw(); },
+    }, 'open_data', slug);
+  };
+  draw();
+}
+
 /** The header's write path: the disposition pill. (`hide` and `remove` moved
  *  to the resource menu, `toggleResourceMenu` below.) */
 export function bindResourceHeader() {
@@ -9304,6 +9324,7 @@ async function loadPane() {
   // The open_data kind: a dataset's page. No stage strip, no checklist: nothing is asked of a dataset yet.
   if (state.resourceType === 'open_data' && !state.workListSlug && !state.workListIndex) {
     await renderOpenDataPane(el, state.selectedSlug, state.openData);
+    mountOpenDataDisposition(el.querySelector('[data-od-disposition]'), state.selectedSlug);
     return;
   }
 

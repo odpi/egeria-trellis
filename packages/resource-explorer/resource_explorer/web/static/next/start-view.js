@@ -20,7 +20,7 @@
  * app.js owns navigation: `mountStart(host, deps)` is given `onOpen(link)` (open the workbench at a link) and
  * `onAdd(kind)` (open that kind's existing register flow). Pure functions are exported for the tests. */
 import { getStartCards, getStartCard, queueRepoScoutingScan, getFolderSurvey, checkFilesystemReach,
-  queueFilesystemPress, runFilesystemAnalysis, pollActivity, activityFailure, failureText, VALID_DISPOSITIONS } from '/static/re-api.js';
+  queueFilesystemPress, runFilesystemAnalysis, pollActivity, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData } from '/static/re-api.js';
 import { kindNoun, kindTitle } from '/static/next/kind-names.js';
 import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { QUEUE_WORDS, pressLineOf, followPress } from '/static/next/fs-press-queue.js';
@@ -115,7 +115,7 @@ export function needHtml(need) {
 export function buttonHtml(b) {
   if (!b) return '';
   const on = !!b.enabled;
-  const attrs = b.state === 'overview' && b.run ? `data-start-run="${esc(b.run)}"`
+  const attrs = b.run ? `data-start-run="${esc(b.run)}"`
     : b.link ? `data-start-link="${linkAttr(b.link)}"` : '';
   const why = b.why ? ` title="${esc(b.why)}"` : '';
   return `<button type="button" data-start-button="${esc(b.state)}" ${attrs} ${on ? '' : 'disabled'}${why}
@@ -132,13 +132,18 @@ export const KIND_ORDER = ['repo', 'db', 'filesystem', 'open_data'];
 /** themes.css token per kind: --c-kind-<token> (text and border) and --c-kind-<token>-tint (the badge fill). */
 const KIND_TOKEN = { repo: 'repo', db: 'db', filesystem: 'filesystem', open_data: 'open-data' };
 
-/** A card's state, as the state chips name it. `reading` until its detail comes back; it is in no chip. */
-export const STATES = ['needs', 'not_surveyed', 'in_progress', 'up_to_date', 'could_not_read'];
-export const STATE_LABELS = { all: 'All', needs: 'Needs you', not_surveyed: 'Not surveyed', in_progress: 'In progress',
-  up_to_date: 'Up to date', could_not_read: 'Could not read' };
+/** The state chips. Each card has one state (`cardState`); "Not published" and "Stale" are facts a card may have
+ *  beside its state, so their chips count every card with that fact (`FACT_CHIPS`), whatever its state. `reading`
+ *  is the state until a card's detail comes back; it is in no chip. */
+export const STATES = ['needs', 'not_published', 'stale', 'not_surveyed', 'in_progress', 'up_to_date', 'could_not_read'];
+export const FACT_CHIPS = ['not_published', 'stale'];
+export const STATE_LABELS = { all: 'All', needs: 'Needs you', not_published: 'Not published', stale: 'Stale',
+  not_surveyed: 'Not surveyed', in_progress: 'In progress', up_to_date: 'Up to date', could_not_read: 'Could not read' };
 export const STATE_HELP = {
   all: 'Every resource, whatever its state',
-  needs: 'Something here waits for you: a review, a description or a publish',
+  needs: 'Something here waits for you: a review, a description, or a publish of a resource being investigated, used or tracked',
+  not_published: 'Not yet published, whatever its disposition',
+  stale: 'Its last survey or import is out of date: surveyed before the data came in, imported before the source changed, or older than the limit',
   not_surveyed: 'Never surveyed: no numbers yet',
   in_progress: 'A survey or scan is running now',
   up_to_date: 'Surveyed, reviewed and published: nothing waiting',
@@ -146,19 +151,29 @@ export const STATE_HELP = {
 };
 /** Dispositions Start leaves off until asked, as the sidebar's list does (start_summary.HIDDEN_BY_DEFAULT_DISPOSITIONS). */
 export const HIDDEN_DISPOSITIONS = ['abandoned', 'ignored'];
+/** The disposition chips: every disposition, then "no disposition" and "could not read", which are never the same. */
+export const DISPOSITION_KEYS = [...VALID_DISPOSITIONS, 'none', 'could_not_read'];
+export const DISPOSITION_LABELS = { none: 'no disposition', could_not_read: 'could not read' };
+const dispLabel = (d) => DISPOSITION_LABELS[d] || d;
+/** The chip a card's disposition is under: its disposition, "could_not_read" when the read failed, else "none". */
+export function dispositionKey(head) {
+  if (head.disposition != null) return head.disposition;
+  return head.disposition_state === 'could_not_read' ? 'could_not_read' : 'none';
+}
 /** The disposition order (brief: investigating, using, tracking, undecided, then the rest). */
 const DISPOSITION_RANK = { investigating: 0, using: 1, tracking: 2, undecided: 3, recommended: 4, abandoned: 5, ignored: 6 };
 export const ORDERS = { needs: 'Needs attention first', name: 'Name', survey: 'Time since last survey',
-  disposition: 'Disposition', looked: 'Last looked at' };
-const STATE_RANK = { needs: 0, in_progress: 1, not_surveyed: 2, could_not_read: 3, reading: 4, up_to_date: 5 };
+  imported: 'Time since last import', disposition: 'Disposition', looked: 'Last looked at' };
+const STATE_RANK = { needs: 0, stale: 1, in_progress: 2, not_surveyed: 3, could_not_read: 4, reading: 5, up_to_date: 6 };
 /** A section shows this many cards, then "Show all N". */
 export const SECTION_LIMIT = 24;
 
 /** The filters a URL with no Start params gives: the project owner's default is "Needs you" (2026-12-08). `disp` null
- *  is the default set: every disposition but abandoned and ignored. */
+ *  is the default, no chip chosen: every card but the abandoned and ignored, so a card with no disposition, or one
+ *  whose disposition could not be read, shows. A chosen set shows only the cards under a chosen chip. */
 export const DEFAULT_FILTERS = Object.freeze({ kind: 'all', state: 'needs', disp: null, q: '', order: 'needs', layout: 'cards' });
 
-export const defaultDispositions = () => VALID_DISPOSITIONS.filter((d) => !HIDDEN_DISPOSITIONS.includes(d));
+export const defaultDispositions = () => DISPOSITION_KEYS.filter((d) => !HIDDEN_DISPOSITIONS.includes(d));
 const dispSet = (f) => new Set(f.disp ?? defaultDispositions());
 const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
 
@@ -175,7 +190,7 @@ export function filtersFromSearch(search) {
     layout: pick('layout', ['cards', 'list'], DEFAULT_FILTERS.layout),
   };
   if (p.has('disp')) {
-    const want = (p.get('disp') || '').split(',').filter((d) => VALID_DISPOSITIONS.includes(d));
+    const want = (p.get('disp') || '').split(',').filter((d) => DISPOSITION_KEYS.includes(d));
     f.disp = sameSet(new Set(want), new Set(defaultDispositions())) ? null : want;
   }
   return f;
@@ -187,7 +202,7 @@ export function filtersToSearch(f) {
   p.set('view', 'start');
   for (const k of ['kind', 'state', 'order', 'layout']) if (f[k] && f[k] !== DEFAULT_FILTERS[k]) p.set(k, f[k]);
   if (f.disp != null && !sameSet(new Set(f.disp), new Set(defaultDispositions()))) {
-    p.set('disp', VALID_DISPOSITIONS.filter((d) => f.disp.includes(d)).join(','));
+    p.set('disp', DISPOSITION_KEYS.filter((d) => f.disp.includes(d)).join(','));
   }
   if ((f.q || '').trim()) p.set('q', f.q.trim());
   return `?${p}`;
@@ -201,9 +216,23 @@ export function cardState(detail, ui = {}) {
   if (detail.in_flight) return 'in_progress';
   const b = detail.button || {};
   if (b.state === 'overview') return 'not_surveyed';
-  if ((detail.needs_you || []).length || b.state === 'review' || b.state === 'publish') return 'needs';
+  // The server says which needs count (start_summary.card: "not published yet" only for a resource taken on).
+  const needs = 'needs_attention' in detail ? !!detail.needs_attention
+    : !!((detail.needs_you || []).length || b.state === 'review' || b.state === 'publish');
+  if (needs) return 'needs';
+  if (detail.stale && detail.stale.stale) return 'stale';
   return 'up_to_date';
 }
+
+/** The facts a card has beside its state, for the "Not published" and "Stale" chips. */
+export function cardFacts(detail) {
+  if (!detail || detail.error) return { not_published: false, stale: false };
+  return { not_published: detail.not_published === true, stale: !!(detail.stale && detail.stale.stale) };
+}
+
+/** Is an item under state chip `s`? A fact chip asks the fact; the others ask the card's one state. */
+export const underState = (it, s) => (s === 'all' ? true
+  : FACT_CHIPS.includes(s) ? !!(it.facts && it.facts[s]) : it.state === s);
 
 /** Search: every word typed must be in the name, the slug, the kind or the owner. */
 export function matchesQuery(head, q) {
@@ -213,14 +242,14 @@ export function matchesQuery(head, q) {
   return words.every((w) => hay.includes(w));
 }
 
-/** A resource with no disposition is in no chip and the chips never hide it: open data has none, and one whose
- *  disposition could not be read (null) is not known to be abandoned or ignored. Pressing a chip only ever shows or
- *  hides the resources that carry that disposition. */
-const passesDisposition = (head, set) => (head.disposition == null ? true : set.has(head.disposition));
+/** Is a card under the chosen disposition chips? Every card is under exactly one: its disposition, "could not read"
+ *  or "no disposition". The default set holds both of the last two, so the default view never hides a card it
+ *  cannot place; a chosen set shows only what it names (walk 2: "abandoned" alone shows only the abandoned). */
+const passesDisposition = (head, set) => set.has(dispositionKey(head));
 
-/** The disposition chips' help: what they leave alone. */
-export const DISPOSITION_HELP = 'Open data has no disposition, and a resource whose disposition could not be read '
-  + 'shows none: the disposition chips never hide either.';
+/** The disposition chips' help. */
+export const DISPOSITION_HELP = 'With none chosen, every resource shows but the abandoned and ignored. Choose chips to '
+  + 'show only those: "no disposition" and "could not read" can be chosen like the others.';
 
 const byName = (a, b) => String(a.head.name).toLowerCase().localeCompare(String(b.head.name).toLowerCase()) || a.head.slug.localeCompare(b.head.slug);
 const at = (iso) => { const t = Date.parse(iso || ''); return Number.isNaN(t) ? null : t; };
@@ -237,6 +266,12 @@ export function orderItems(items, order) {
       if (x == null || y == null) return (x == null ? 0 : 1) - (y == null ? 0 : 1) || byName(a, b);
       return (x - y) || byName(a, b);
     },
+    // Oldest import first. A resource with no import (a kind that is not imported) comes after every one that has.
+    imported: (a, b) => {
+      const x = at(a.head.imported_at); const y = at(b.head.imported_at);
+      if (x == null || y == null) return (x == null ? 1 : 0) - (y == null ? 1 : 0) || byName(a, b);
+      return (x - y) || byName(a, b);
+    },
     disposition: (a, b) => ((DISPOSITION_RANK[a.head.disposition] ?? 9) - (DISPOSITION_RANK[b.head.disposition] ?? 9)) || byName(a, b),
     looked: (a, b) => {
       const x = at(a.head.last_looked_at); const y = at(b.head.last_looked_at);
@@ -247,43 +282,55 @@ export function orderItems(items, order) {
   return out.sort(cmp);
 }
 
-/** What the page shows for `items` ([{key, head, state}]) and filters `f`: the "Needs you" section, the rest, the
- *  count on every tab and chip (over what the other filters leave), how many show, and how many are still reading. */
+/** What the page shows for `items` ([{key, head, state, facts}]) and filters `f`: the "Needs you" section, the rest,
+ *  the count on every tab and chip (over what the other filters leave) and out of how many there are in all, how
+ *  many show, how many the disposition chips hide, and how many are still reading. One total everywhere: `total` is
+ *  every resource in scope, and each tab's and chip's `of` is out of that total, not out of the filtered set. */
 export function arrange(items, f) {
   const set = dispSet(f);
   const okKind = (it) => f.kind === 'all' || it.head.kind === f.kind;
   const okDisp = (it) => passesDisposition(it.head, set);
   const okQ = (it) => matchesQuery(it.head, f.q);
-  const okState = (it) => f.state === 'all' || it.state === f.state;
+  const okState = (it) => underState(it, f.state);
   const counts = { kind: { all: 0 }, state: { all: 0 }, disp: {} };
+  const of = { kind: { all: items.length }, state: { all: items.length }, disp: {} };
+  const bump = (o, k) => { o[k] = (o[k] || 0) + 1; };
   let reading = 0;
   for (const it of items) {
+    bump(of.kind, it.head.kind);
+    bump(of.disp, dispositionKey(it.head));
+    // A fact chip ("stale") counts by the fact below, never by the state as well: one card is one count.
+    if (it.state !== 'reading' && !FACT_CHIPS.includes(it.state)) bump(of.state, it.state);
+    for (const c of FACT_CHIPS) if (it.facts && it.facts[c]) bump(of.state, c);
     if (okDisp(it) && okQ(it) && okState(it)) {
       counts.kind.all += 1;
-      counts.kind[it.head.kind] = (counts.kind[it.head.kind] || 0) + 1;
+      bump(counts.kind, it.head.kind);
     }
     if (okKind(it) && okDisp(it) && okQ(it)) {
       counts.state.all += 1;
       if (it.state === 'reading') reading += 1;
-      else counts.state[it.state] = (counts.state[it.state] || 0) + 1;
+      else if (!FACT_CHIPS.includes(it.state)) bump(counts.state, it.state);
+      for (const c of FACT_CHIPS) if (it.facts && it.facts[c]) bump(counts.state, c);
     }
-    if (okKind(it) && okQ(it) && okState(it) && it.head.disposition != null) {
-      counts.disp[it.head.disposition] = (counts.disp[it.head.disposition] || 0) + 1;
-    }
+    if (okKind(it) && okQ(it) && okState(it)) bump(counts.disp, dispositionKey(it.head));
   }
   const visible = items.filter((it) => okKind(it) && okDisp(it) && okQ(it) && okState(it));
   const split = f.state === 'all' || f.state === 'needs';
   const needs = split ? orderItems(visible.filter((it) => it.state === 'needs'), f.order) : [];
   const rest = orderItems(split ? visible.filter((it) => it.state !== 'needs') : visible, f.order);
-  return { needs, rest, counts, shown: visible.length, total: items.length, reading: f.state === 'all' ? 0 : reading };
+  return { needs, rest, counts, of, shown: visible.length, total: items.length,
+    hidden: f.disp == null ? items.filter((it) => !okDisp(it)).length : 0,
+    reading: f.state === 'all' ? 0 : reading };
 }
 
-/** The line under the heading: what is showing, e.g. "12 of 147 resources · repositories · needs you". */
+/** The line under the heading: what is showing, e.g. "12 of 151 resources (3 hidden) · repositories · needs you".
+ *  "(3 hidden)" is what the default disposition view leaves off (abandoned and ignored). */
 export function headerWords(a, f) {
-  const parts = [`${a.shown.toLocaleString('en-US')} of ${a.total.toLocaleString('en-US')} resource${a.total === 1 ? '' : 's'}`];
+  const hidden = a.hidden ? ` (${a.hidden.toLocaleString('en-US')} hidden)` : '';
+  const parts = [`${a.shown.toLocaleString('en-US')} of ${a.total.toLocaleString('en-US')} resource${a.total === 1 ? '' : 's'}${hidden}`];
   if (f.kind !== 'all') parts.push(kindNoun(f.kind, 2));
   if (f.state !== 'all') parts.push(STATE_LABELS[f.state].toLowerCase());
-  if (f.disp != null) parts.push(f.disp.length ? `disposition ${VALID_DISPOSITIONS.filter((d) => f.disp.includes(d)).join(', ')}` : 'no disposition chosen');
+  if (f.disp != null) parts.push(f.disp.length ? `disposition ${DISPOSITION_KEYS.filter((d) => f.disp.includes(d)).map(dispLabel).join(', ')}` : 'no disposition chosen');
   if ((f.q || '').trim()) parts.push(`matching “${f.q.trim()}”`);
   if (a.reading) parts.push(`${a.reading.toLocaleString('en-US')} still being read`);
   return parts.join(' · ');
@@ -302,28 +349,31 @@ export function kindBadgeHtml(kind) {
     class="inline-block rounded-pill border px-2 text-caps"${kindColour(kind)}>${esc(kindNoun(kind))}</span>`;
 }
 
-const dispositionHtml = (d) => (d ? `<span data-start-disposition="${esc(d)}" title="${esc(`Disposition: ${d}`)}"
-  class="rounded-pill border border-rule-strong px-2 text-caps text-ink-muted">${esc(d)}</span>` : '');
-
-/** When it was last surveyed, for the "time since last survey" order: never surveyed says so. Open data is imported,
- *  never surveyed (the list sends it no survey time, so it sorts with the never surveyed): it says when it was
- *  imported instead, never "surveyed". */
-const surveyedWords = (head) => {
-  if (head.kind === 'open_data') {
-    const when = head.last_looked_at ? (ago(head.last_looked_at) || String(head.last_looked_at).slice(0, 10)) : '';
-    return when ? `not surveyed · imported ${when}` : 'not surveyed · imported';
-  }
-  const iso = head.surveyed_at;
-  return iso ? `surveyed ${ago(iso) || String(iso).slice(0, 10)}` : 'never surveyed';
+/** The card's disposition: its word, or "could not read" when the read failed (never "no disposition"). */
+const dispositionHtml = (head) => {
+  const k = dispositionKey(head);
+  if (k === 'none') return '';
+  const warn = k === 'could_not_read';
+  return `<span data-start-disposition="${esc(k)}" title="${esc(warn ? 'The disposition could not be read' : `Disposition: ${k}`)}"
+  class="rounded-pill border border-rule-strong px-2 text-caps ${warn ? 'text-state-warn' : 'text-ink-muted'}">${esc(dispLabel(k))}</span>`;
 };
+
+const when = (iso) => ago(iso) || String(iso).slice(0, 10);
+/** When it was last surveyed; never surveyed says "not surveyed". */
+export const surveyedWords = (head) => (head.surveyed_at ? `surveyed ${when(head.surveyed_at)}` : 'not surveyed');
+/** When its data was last imported; a kind that imports (open data) and has none says "not imported". */
+export const importedWords = (head) => (head.imported_at ? `imported ${when(head.imported_at)}` : 'not imported');
+/** The two facts, never merged: open data says both, the other kinds (which are not imported) say when surveyed. */
+export const datesWords = (head) => (head.kind === 'open_data' || head.imported_at
+  ? [importedWords(head), surveyedWords(head)] : [surveyedWords(head)]);
 
 /** What a card is, from the list: drawn before its detail arrives. `order` "survey" also shows when it was surveyed. */
 export function cardHeadHtml(head, { order = '' } = {}) {
   return `<div class="flex flex-wrap items-baseline gap-s2">
       <span data-start-name class="font-heading text-subtab font-semibold text-ink">${esc(head.name)}</span>
-      ${kindBadgeHtml(head.kind)}${dispositionHtml(head.disposition)}</div>
-    <div data-start-what class="mt-[2px] text-provenance text-ink-muted">${esc(START_WORDS.owner(head.owner_words || 'no owner recorded'))} · <span data-start-looked>${esc(START_WORDS.lookedAt(head.last_looked_at))}</span>${
-      order === 'survey' ? ` · <span data-start-surveyed>${esc(surveyedWords(head))}</span>` : ''}</div>`;
+      ${kindBadgeHtml(head.kind)}${dispositionHtml(head)}</div>
+    <div data-start-what class="mt-[2px] text-provenance text-ink-muted">${esc(START_WORDS.owner(head.owner_words || 'no owner recorded'))} · <span data-start-looked>${esc(START_WORDS.lookedAt(head.last_looked_at))}</span></div>
+    <div data-start-dates class="text-provenance text-ink-muted">${datesWords(head).map((w) => `<span data-start-date>${esc(w)}</span>`).join(' · ')}</div>`;
 }
 
 /** The detail part of a card. `ui` = { line, error } from a press this page started. */
@@ -338,6 +388,9 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const flight = card.in_flight ? `<div data-start-inflight class="mt-s1 text-provenance text-ink">${esc(START_WORDS.inFlight(card.in_flight_words || 'running'))}</div>` : '';
   const why = card.button && card.button.why && !never ? `<div data-start-why class="mt-[2px] text-provenance text-ink-muted">${esc(card.button.why)}</div>` : '';
   const status = line && !never ? `<div data-start-status class="mt-s1 text-provenance text-ink-muted">${esc(line)}</div>` : '';
+  const st = card.stale || {};
+  const stale = (st.stale ? `<div data-start-stale class="mt-[2px] text-provenance text-state-warn">${esc(`Stale: ${st.why}`)}</div>` : '')
+    + (st.source_words ? `<div data-start-source class="mt-[2px] text-provenance text-ink-muted">${esc(st.source_words)}</div>` : '');
   const needsList = `<ul data-start-needs class="mt-s2">${needs.length ? needs.map(needHtml).join('') : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>`;
   const lines = `${flight}
     ${ui.line ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
@@ -348,11 +401,12 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
     // One row: the numbers, then the survey line and what needs you, then the button. The row's grid (cardShellHtml)
     // lays these out; at a narrow width they wrap under the name.
     return `<div data-start-numbers class="min-w-0">${numbers}</div>
-      <div class="min-w-0">${status}${needsList}${lines}${why}</div>
+      <div class="min-w-0">${status}${stale}${needsList}${lines}${why}</div>
       <div class="min-w-0">${actions}</div>`;
   }
   return `<div data-start-numbers class="mt-s2">${numbers}</div>
     ${status}
+    ${stale}
     ${needsList}
     ${lines}
     ${actions}
@@ -389,28 +443,35 @@ export function addMenuHtml() {
 }
 
 const pressed = (on) => `aria-pressed="${on ? 'true' : 'false'}"`;
-const countHtml = (n) => `<span class="tnum">${Number(n || 0).toLocaleString('en-US')}</span>`;
+/** A tab's or chip's count: "12" when nothing else narrows it, "1 of 12" when the other filters leave fewer. */
+export function countWords(n, of) {
+  const x = Number(n || 0); const m = of == null ? x : Number(of || 0);
+  return x < m ? `${x.toLocaleString('en-US')} of ${m.toLocaleString('en-US')}` : m.toLocaleString('en-US');
+}
+const countHtml = (n, of) => `<span class="tnum">${countWords(n, of)}</span>`;
 
 /** The kind tabs: All, then each kind in its colour, each with its count. */
-export function kindTabsHtml(f, counts) {
+export function kindTabsHtml(f, counts, of = { kind: {} }) {
   const tab = (id, label) => {
     const on = f.kind === id;
     const colour = id === 'all' ? '' : kindColour(id, { fill: on });
     return `<button type="button" data-start-kind-tab="${id}" ${pressed(on)} title="${esc(id === 'all' ? 'Every kind of resource' : `Only ${kindNoun(id, 2)}`)}"
       class="${on ? 'cursor-pointer rounded-sm border px-2 py-[2px] text-caveat font-semibold' : 'cursor-pointer rounded-sm border bg-transparent px-2 py-[2px] text-caveat'}"${
-      colour || (on ? ' style="border-color: currentColor;"' : '')}>${esc(label)} ${countHtml(counts.kind[id])}</button>`;
+      colour || (on ? ' style="border-color: currentColor;"' : '')}>${esc(label)} ${countHtml(counts.kind[id], of.kind[id])}</button>`;
   };
   return `<div data-start-kind-tabs role="group" aria-label="Kind of resource" class="flex flex-wrap items-center gap-s1">
     ${tab('all', 'All')}${KIND_ORDER.map((k) => tab(k, kindTitle(k))).join('')}</div>`;
 }
 
 /** The state chips (one at a time) and the disposition chips (any number; abandoned and ignored off by default). */
-export function chipsHtml(f, counts) {
+export function chipsHtml(f, counts, of = { state: {}, disp: {} }) {
   const set = dispSet(f);
   const states = ['all', ...STATES].map((s) => `<button type="button" data-start-state="${s}" ${pressed(f.state === s)}
-      title="${esc(STATE_HELP[s])}" class="${f.state === s ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">${esc(STATE_LABELS[s])} ${countHtml(counts.state[s])}</button>`).join('');
-  const disps = VALID_DISPOSITIONS.map((d) => `<button type="button" data-start-disp="${esc(d)}" ${pressed(set.has(d))}
-      title="${esc(set.has(d) ? `Showing ${d}: press to hide` : `Hidden: press to show ${d}`)}" class="${set.has(d) ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">${esc(d)} ${countHtml(counts.disp[d])}</button>`).join('');
+      title="${esc(STATE_HELP[s])}" class="${f.state === s ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">${esc(STATE_LABELS[s])} ${countHtml(counts.state[s], of.state[s])}</button>`).join('');
+  // "could not read" is offered only when some disposition could not be read; "no disposition" always.
+  const keys = DISPOSITION_KEYS.filter((d) => d !== 'could_not_read' || (of.disp[d] || counts.disp[d]));
+  const disps = keys.map((d) => `<button type="button" data-start-disp="${esc(d)}" ${pressed(set.has(d))}
+      title="${esc(set.has(d) ? `Showing ${dispLabel(d)}: press to hide` : `Hidden: press to show ${dispLabel(d)}`)}" class="${set.has(d) ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">${esc(dispLabel(d))} ${countHtml(counts.disp[d], of.disp[d])}</button>`).join('');
   return `<div data-start-states role="group" aria-label="State" class="flex flex-wrap items-center gap-s1">${states}</div>
     <div data-start-disps role="group" aria-label="Disposition" title="${esc(DISPOSITION_HELP)}" class="flex flex-wrap items-center gap-s1">
       <span class="text-caps uppercase tracking-caps text-ink-muted">Disposition</span>${disps}</div>`;
@@ -420,8 +481,8 @@ export function chipsHtml(f, counts) {
 export function controlsHtml(f) {
   return `<div data-start-controls class="flex flex-wrap items-center gap-s2">
     <input type="search" data-start-search value="${esc(f.q)}" aria-label="Search resources by name, kind or owner"
-      placeholder="Search by name, kind or owner" title="Filters as you type"
-      class="min-w-0 rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink placeholder:text-ink-muted">
+      placeholder="Search by name, kind or owner" title="Filters as you type" style="flex: 1 1 34ch; min-width: 34ch; max-width: 48rem;"
+      class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink placeholder:text-ink-muted">
     <label class="flex items-center gap-s1 text-caveat text-ink-muted">Order
       <select data-start-order title="How the cards are ordered" class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink">
         ${Object.entries(ORDERS).map(([id, label]) => `<option value="${id}" ${f.order === id ? 'selected' : ''}>${esc(label)}</option>`).join('')}
@@ -502,9 +563,16 @@ async function fileSystemOverview(slug, onLine) {
   });
 }
 
-/** Run a card's quick overview. Repositories queue their Scouting Scan and return at once (the card follows the
- *  activity row on its own timer); file systems run the stage survey's steps in turn. */
-export async function runOverview(kind, slug, onLine = () => {}) {
+/** Run a card's button: the quick overview, "Survey again" (the same press) or "Re-import". Repositories queue their
+ *  Scouting Scan and open data its re-read, and return at once (the card follows the activity row on its own timer);
+ *  file systems run the stage survey's steps in turn. */
+export async function runOverview(kind, slug, onLine = () => {}, run = '') {
+  if (kind === 'open_data' || run === 'open_data_reimport') {
+    // Re-import: the existing one-dataset re-read from its portal, queued; the card follows its activity row.
+    const out = await reimportOpenData(slug);
+    onLine(START_WORDS.started);
+    return { failed: [], activity_id: out && out.activity_id };
+  }
   if (kind === 'repo') {
     const out = await queueRepoScoutingScan(slug);
     onLine(START_WORDS.started);
@@ -534,7 +602,8 @@ export function mountStart(host, deps = {}) {
   const alive = () => !!page && page.isConnected && host.contains(page);
   const stop = () => { while (timers.length) clearInterval(timers.pop()); };
   const cardEl = (key) => page && [...page.querySelectorAll('[data-start-card]')].find((el) => el.dataset.startCard === key);
-  const items = () => [...heads.entries()].map(([key, head]) => ({ key, head, state: cardState(details.get(key), ui.get(key)) }));
+  const items = () => [...heads.entries()].map(([key, head]) => ({ key, head, state: cardState(details.get(key), ui.get(key)),
+    facts: cardFacts(details.get(key)) }));
 
   const paint = (key) => {
     const el = cardEl(key);
@@ -564,8 +633,8 @@ export function mountStart(host, deps = {}) {
     if (!alive()) return;
     const a = arrange(items(), f);
     page.querySelector('[data-start-showing]').textContent = headerWords(a, f);
-    page.querySelector('[data-start-tabs-host]').innerHTML = kindTabsHtml(f, a.counts);
-    page.querySelector('[data-start-chips-host]').innerHTML = chipsHtml(f, a.counts);
+    page.querySelector('[data-start-tabs-host]').innerHTML = kindTabsHtml(f, a.counts, a.of);
+    page.querySelector('[data-start-chips-host]').innerHTML = chipsHtml(f, a.counts, a.of);
     bindBar();
     const shownKeys = (xs, id) => (expanded.has(id) ? xs : xs.slice(0, SECTION_LIMIT)).map((it) => it.key);
     const sig = JSON.stringify([f.layout, f.order, f.state, shownKeys(a.needs, 'needs'), shownKeys(a.rest, 'rest'),
@@ -601,13 +670,13 @@ export function mountStart(host, deps = {}) {
     if (alive()) { paint(key); scheduleRender(); }
   };
 
-  const press = async (key) => {
+  const press = async (key, run = '') => {
     const head = heads.get(key);
     const u = { line: STAGE_SURVEY_WORDS.running, error: '', busy: true };
     ui.set(key, u);
     paint(key);
     try {
-      const out = await runOverview(head.kind, head.slug, (words) => { u.line = words; if (alive()) paint(key); });
+      const out = await runOverview(head.kind, head.slug, (words) => { u.line = words; if (alive()) paint(key); }, run);
       if (out && out.failed && out.failed.length) u.error = out.failed.join(' · ');
     } catch (e) {
       u.error = START_WORDS.runFailed((e && e.message) || String(e));
@@ -626,7 +695,7 @@ export function mountStart(host, deps = {}) {
       const t = ev.target && ev.target.closest ? ev.target.closest('button') : null;
       if (!t || !el.contains(t)) return;
       if (t.hasAttribute('data-start-open')) { onOpen({ type: head.kind, resource: head.slug }); return; }
-      if (t.hasAttribute('data-start-run')) { if (!t.disabled) press(key); return; }
+      if (t.hasAttribute('data-start-run')) { if (!t.disabled) press(key, t.dataset.startRun); return; }
       if (t.hasAttribute('data-start-link')) {
         let link = null;
         try { link = JSON.parse(t.dataset.startLink); } catch { link = null; }
@@ -641,7 +710,7 @@ export function mountStart(host, deps = {}) {
     page.querySelectorAll('[data-start-disp]').forEach((b) => b.addEventListener('click', () => {
       const set = new Set(f.disp ?? defaultDispositions());
       if (set.has(b.dataset.startDisp)) set.delete(b.dataset.startDisp); else set.add(b.dataset.startDisp);
-      const want = VALID_DISPOSITIONS.filter((d) => set.has(d));
+      const want = DISPOSITION_KEYS.filter((d) => set.has(d));
       setFilters({ disp: sameSet(new Set(want), new Set(defaultDispositions())) ? null : want });
     }));
   };

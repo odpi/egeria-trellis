@@ -206,9 +206,21 @@ def test_the_dormancy_threshold_is_what_separates_dormant_from_cant_tell(world, 
     world["survey_at"] = "2026-10-04T09:00:00"
     world["activity"] = c
     assert node(view(world), "archive")["last_write"]["state"] == "dormant"
-    monkeypatch.setattr(cs, "DORMANCY_DAYS", 91)
+    from resource_explorer.config import get_config
+
+    monkeypatch.setattr(get_config().start, "dormancy_days", 91)
     assert node(view(world), "archive")["last_write"]["state"] == "cant_tell"
     assert node(view(world), "archive")["proposal"] is None
+
+
+def test_the_dormancy_threshold_is_a_setting_with_an_environment_override(monkeypatch):
+    from resource_explorer.config import StartSettings
+
+    monkeypatch.delenv("DORMANCY_DAYS", raising=False)
+    assert StartSettings(_env_file=None).dormancy_days == 90                # the designer's default is unchanged
+    monkeypatch.setenv("DORMANCY_DAYS", "120")
+    assert StartSettings(_env_file=None).dormancy_days == 120
+    assert not hasattr(cs, "DORMANCY_DAYS")                                  # no number left in the code
 
 
 def test_an_active_table_never_proposes_and_activity_is_not_the_two_survey_delta(world):
