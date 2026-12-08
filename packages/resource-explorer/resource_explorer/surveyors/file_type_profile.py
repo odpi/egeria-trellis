@@ -6,7 +6,8 @@ profile annotations in the survey report under Egeria's names, verbatim, never a
     Capture File Counts      ResourceMeasureAnnotation   files, directories, distinct extensions, types
     Profile File Extensions  ResourceProfileAnnotation   count per extension
     Profile File Types       ResourceProfileAnnotation   count per file type (resolve_technology_type)
-    Profile Asset Types      ResourceProfileAnnotation   what cataloging the SELECTED items would create
+    Selected Asset Types     ResourceProfileAnnotation   what cataloging the SELECTED items would create (RE's own name:
+                                                         Egeria's "Profile Asset Types" counts every file's potential type)
     Profile File Names to External Log  ResourceProfileLogAnnotation  only when a person asks, a CSV (never default)
 
 Every count here comes from `project_file_inventory`, the table the inventory step refreshes, so the
@@ -26,6 +27,10 @@ CAPTURE_FILE_COUNTS = "Capture File Counts"
 PROFILE_FILE_EXTENSIONS = "Profile File Extensions"
 PROFILE_FILE_TYPES = "Profile File Types"
 PROFILE_ASSET_TYPES = "Profile Asset Types"
+#: A repository's asset types are what the person SELECTED on Curate, not every file's potential asset type as in
+#: Egeria's "Profile Asset Types": a different measure, so its own annotationType (one measure, one history: project
+#: owner, 2026-12-08). The same summary and explanation text is kept.
+SELECTED_ASSET_TYPES = "Selected Asset Types"
 #: Egeria's own name for this one is "Profile File Names to External Log" (SurveyFolderAnnotationType).
 PROFILE_FILE_NAMES = "Profile File Names to External Log"
 
@@ -39,6 +44,8 @@ _TEXT = {
                          "The file type is a category of file that describes its use.  The file types are defined as reference data in Egeria."),
     PROFILE_ASSET_TYPES: ("Iterate through files under a directory (folder) and count each potential asset type if they were to be published to open metadata.",
                           "The asset type is an open metadata type.  This annotation identifies the numbers of each type of asset that will be created if the files were published to the open metadata ecosystem."),
+    SELECTED_ASSET_TYPES: ("Count each asset type that publishing the items selected on Curate would create.",
+                           "The asset type is an open metadata type.  This annotation identifies the numbers of each type of asset that will be created when the items selected on Curate are published to the open metadata ecosystem."),
     PROFILE_FILE_NAMES: ("Iterate through files under a directory (folder) and count the occurrences of each file name.",
                          "Some file names indicate a file of special type/use.  This profile information is likely to be large so it is logged to a CSV File."),
 }
@@ -56,7 +63,7 @@ M_TYPES = "Number of file types"
 M_ASSET_TYPES = "Number of asset types"
 
 #: The names the default publish carries. Profile File Names is deliberately absent (size).
-DEFAULT_NAMES = (CAPTURE_FILE_COUNTS, PROFILE_FILE_EXTENSIONS, PROFILE_FILE_TYPES, PROFILE_ASSET_TYPES)
+DEFAULT_NAMES = (CAPTURE_FILE_COUNTS, PROFILE_FILE_EXTENSIONS, PROFILE_FILE_TYPES, SELECTED_ASSET_TYPES)
 
 #: RE's own attribution key, written as `producingStep` in additionalProperties (extend, never change):
 #: which RE step made the annotation. analysisStep itself is Egeria's, verbatim, for these types.
@@ -114,7 +121,7 @@ def build_file_type_annotations(registry, slug: str, *, surveyed_at: str,
                                 partial_reason: str = "") -> list[Annotation]:
     """The four default annotations for one repository, from its stored inventory.
 
-    `Profile Asset Types` is emitted only when something is selected: an empty selection is "nothing
+    `Selected Asset Types` is emitted only when something is selected: an empty selection is "nothing
     chosen", not a measured zero, so it is left out rather than published as an empty profile."""
     from resource_explorer.surveyors.sub_resource_templates import resolve_technology_type
 
@@ -154,8 +161,8 @@ def build_file_type_annotations(registry, slug: str, *, surveyed_at: str,
     ]
     if chosen:
         out.append(ResourceProfileAnnotation(
-            check_name="asset_types", analysis_step=EGERIA_ANALYSIS_STEP, annotation_type_name=PROFILE_ASSET_TYPES,
-            **_text(PROFILE_ASSET_TYPES), value_count=dict(chosen),
+            check_name="asset_types", analysis_step=EGERIA_ANALYSIS_STEP, annotation_type_name=SELECTED_ASSET_TYPES,
+            **_text(SELECTED_ASSET_TYPES), value_count=dict(chosen),
             additional_properties={**env, "basis": "the selection on Curate"}))
     return out
 

@@ -28,7 +28,7 @@ def _declared(rows):
 def _with_read_back(monkeypatch, found: bool):
     from resource_explorer.surveyors.filesystem import egeria_filesystem_surveyor as mod
 
-    def read_back(self, report_guid, annotations, slug, at):
+    def read_back(self, report_guid, annotations, slug, at, *, created=None):
         """The report read: every annotation found by name, or none of them."""
         return {i: f"ann-{i}" for i in range(len(annotations))} if found else {}
 

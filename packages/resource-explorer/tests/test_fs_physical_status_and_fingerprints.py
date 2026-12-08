@@ -66,7 +66,7 @@ def test_the_physical_status_body_is_what_pyegeria_puts_on_the_wire():
         "forLineage": False, "forDuplicateProcessing": False,
         "properties": {
             "class": "ResourcePhysicalStatusAnnotationProperties",
-            "qualifiedName": "Annotation::FileSystem::demo::x",
+            "qualifiedName": "Annotation::FileSystem::demo::x", "annotationSubject": "Annotation::FileSystem::demo::x",
             "annotationType": "File Activity", "summary": "2 files: 1 hot, 1 warm, 0 cold",
             "analysisStep": "fs_activity", "confidence": 100,
             "resourceUpdateTime": 1794873600000,
@@ -94,7 +94,7 @@ def test_db_resilience_keeps_its_bytes():
         summary="Standalone", analysis_step="DatabaseOperations", confidence=100, explanation="MIXED analysis",
         physical_properties={"role": "standalone", "replica_count": 0, "replicas": [], "last_backup_date": None})
     assert build_annotation_props(ann, "qn") == {
-        "class": "ResourcePhysicalStatusAnnotationProperties", "qualifiedName": "qn",
+        "class": "ResourcePhysicalStatusAnnotationProperties", "qualifiedName": "qn", "annotationSubject": "qn",
         "annotationType": "ResourcePhysicalStatusAnnotation", "summary": "Standalone",
         "analysisStep": "DatabaseOperations", "confidence": 100, "explanation": "MIXED analysis",
         "additionalProperties": {"role": "standalone", "replica_count": "0", "replicas": "[]",
@@ -194,7 +194,7 @@ def test_the_fingerprint_body_is_what_pyegeria_puts_on_the_wire():
         "forLineage": False, "forDuplicateProcessing": False,
         "properties": {
             "class": "FingerprintAnnotationProperties",
-            "qualifiedName": "Annotation::FileSystem::demo::x",
+            "qualifiedName": "Annotation::FileSystem::demo::x", "annotationSubject": "Annotation::FileSystem::demo::x",
             "annotationType": "Content Fingerprint", "summary": "SHA-256 fingerprint of a data file's content",
             "analysisStep": "content_hash", "confidence": 100, "explanation": wf.BASIS,
             "fingerprint": DIGEST, "fingerprintAlgorithm": "SHA-256",
@@ -212,7 +212,7 @@ def test_the_schema_fingerprint_keeps_its_bytes():
     ann = FingerprintAnnotation(summary="Schema fingerprint", analysis_step="db_derived", annotation_type_name="db_fingerprint",
                                 confidence=90, fingerprint_properties={"digest": "abc", "tableCount": 3})
     assert build_annotation_props(ann, "qn") == {
-        "class": "FingerprintAnnotationProperties", "qualifiedName": "qn", "annotationType": "db_fingerprint",
+        "class": "FingerprintAnnotationProperties", "qualifiedName": "qn", "annotationSubject": "qn", "annotationType": "db_fingerprint",
         "summary": "Schema fingerprint", "analysisStep": "db_derived", "confidence": 90,
         "additionalProperties": {"digest": "abc", "tableCount": "3"}}
 

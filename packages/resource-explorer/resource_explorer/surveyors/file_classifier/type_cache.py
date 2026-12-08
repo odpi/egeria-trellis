@@ -203,6 +203,25 @@ class FileTypeCache:
             return _BUILTIN_BY_EXTENSION[extension]
         return {}
 
+    #: Where a `lookup_with_source` answer came from.
+    SOURCE_EGERIA = "egeria"
+    SOURCE_BUILTIN = "built-in"
+
+    def lookup_with_source(self, file_name: str, extension: str | None) -> tuple[dict[str, Any], str]:
+        """`lookup`, and where the answer came from: SOURCE_EGERIA (Egeria's own file reference data, the data its
+        folder survey classifies by), SOURCE_BUILTIN (this module's table), or "" when nothing matched."""
+        if file_name in self._by_name:
+            return self._by_name[file_name], self.SOURCE_EGERIA
+        if extension and extension in self._by_ext:
+            return self._by_ext[extension], self.SOURCE_EGERIA
+        meta = self.lookup(file_name, extension)
+        return meta, (self.SOURCE_BUILTIN if meta else "")
+
+    @property
+    def has_egeria_data(self) -> bool:
+        """Whether Egeria's file reference data has been read into this cache (`refresh_from_egeria`)."""
+        return bool(self._by_name or self._by_ext)
+
     def needs_refresh(self) -> bool:
         if self._refreshed_at is None:
             return True

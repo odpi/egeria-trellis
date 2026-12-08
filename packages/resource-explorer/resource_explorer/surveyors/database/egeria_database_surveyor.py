@@ -2114,27 +2114,16 @@ class EgeriaDatabaseSurveyor:
         every = self._report_annotations(report_guid)
         if every is None:
             return None
+        from resource_explorer.surveyors.annotation_props import match_read_back
+
         relinked = relinked or {}
-        by_name = {a.get("qualified_name"): a.get("guid") or "" for a in every}
-        held_guids = {a.get("guid") for a in every if a.get("guid")}
         prefix = f"Annotation::PostgreSQL::{db_slug}::{egeria_name_time(surveyed_at)}"
-        guids: dict[int, str] = {}
-        quality = 0
-        for i, a in enumerate(annotations):
-            if i in relinked:
-                if relinked[i] in held_guids:
-                    guids[i] = relinked[i]
-                continue
-            name = annotation_qualified_name(prefix, i, a)
-            made = created[i] if created and i < len(created) else None
-            if name in by_name:
-                guids[i] = by_name[name]
-            elif made and made in held_guids:
-                guids[i] = made
-            else:
-                continue
-            quality += isinstance(a, QualityCheckAnnotation)
-        return {"held": len(by_name),
+        names = [annotation_qualified_name(prefix, i, a) for i, a in enumerate(annotations)]
+        # By name, by the GUID a create returned, or by annotationType and subject: an annotation Egeria updated (one
+        # measure, one history) keeps its first survey's name.
+        guids = match_read_back(every, annotations, names, created=created, relinked=relinked)
+        quality = sum(1 for i in guids if i not in relinked and isinstance(annotations[i], QualityCheckAnnotation))
+        return {"held": len({a.get("qualified_name") for a in every}),
                 "this_publish": len(guids),
                 "quality": quality,
                 "guids": guids}
