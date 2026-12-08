@@ -20,7 +20,8 @@
  * app.js owns navigation: `mountStart(host, deps)` is given `onOpen(link)` (open the workbench at a link) and
  * `onAdd(kind)` (open that kind's existing register flow). Pure functions are exported for the tests. */
 import { getStartCards, getStartCard, queueRepoScoutingScan, getFolderSurvey, checkFilesystemReach,
-  queueFilesystemPress, runFilesystemAnalysis, pollActivity, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData } from '/static/re-api.js';
+  queueFilesystemPress, runFilesystemAnalysis, pollActivity, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData,
+  runAnalysis } from '/static/re-api.js';
 import { kindNoun, kindTitle } from '/static/next/kind-names.js';
 import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { QUEUE_WORDS, pressLineOf, followPress } from '/static/next/fs-press-queue.js';
@@ -45,6 +46,11 @@ export const START_WORDS = {
   lookedAt: (iso) => (iso ? `last looked at ${ago(iso)}` : 'not looked at yet'),
   inFlight: (words) => `Running now: ${words}`,
   runFailed: (why) => `the quick overview did not start: ${why}`,
+  busy: 'Working…',
+  busyHelp: 'A run is in progress; this card follows it.',
+  // A button that cannot run here is never drawn disabled: its reason is said, and the workbench is offered instead.
+  instead: (state) => (state === 'reimport' ? 'Open it in the workbench' : 'Survey it in the workbench'),
+  lastFailed: (why) => `The last run failed: ${why}`,
   started: 'started; this card updates when it finishes',
   noNeeds: 'Nothing needs you right now.',
   // A card that has never been surveyed: one line saying what a survey would count, not three "not surveyed yet".
@@ -111,9 +117,19 @@ export function needHtml(need) {
     class="cursor-pointer bg-transparent p-0 text-left text-caveat text-accent-ink underline">${esc(need.words)}</button></li>`;
 }
 
-/** The card's one primary button, from the server's `button` (start_summary.button). */
+/** The card's one primary button, from the server's `button` (start_summary.button). Never a silent disabled button:
+ *  while a run is in flight it says so (busy); one that cannot run here becomes "Survey it in the workbench" (or "Open
+ *  it in the workbench"), and the card says why (`data-start-why`). Up to date is a state, not an action. */
 export function buttonHtml(b) {
   if (!b) return '';
+  if (b.busy || b.in_flight) {
+    return `<button type="button" data-start-button="${esc(b.state)}" disabled aria-busy="true" title="${esc(START_WORDS.busyHelp)}"
+    class="shrink-0 cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink disabled:cursor-default">${esc(START_WORDS.busy)}</button>`;
+  }
+  if (!b.enabled && b.why) {
+    return `<button type="button" data-start-button="${esc(b.state)}" data-start-open data-start-instead title="${esc(b.why)}"
+    class="shrink-0 cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[2px] text-caveat text-accent-ink">${esc(START_WORDS.instead(b.state))}</button>`;
+  }
   const on = !!b.enabled;
   const attrs = b.run ? `data-start-run="${esc(b.run)}"`
     : b.link ? `data-start-link="${linkAttr(b.link)}"` : '';
@@ -388,13 +404,16 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const line = statusLine(card);
   const needs = (card.needs_you || []).slice(0, 3);
   const flight = card.in_flight ? `<div data-start-inflight class="mt-s1 text-provenance text-ink">${esc(START_WORDS.inFlight(card.in_flight_words || 'running'))}</div>` : '';
-  const why = card.button && card.button.why && !never ? `<div data-start-why class="mt-[2px] text-provenance text-ink-muted">${esc(card.button.why)}</div>` : '';
+  const why = card.button && card.button.why && !card.button.enabled && !never
+    ? `<div data-start-why class="mt-[2px] text-provenance text-ink-muted">${esc(card.button.why)}</div>` : '';
+  const lastFailed = card.last_run_failed && !card.in_flight
+    ? `<div data-start-last-failed class="mt-s1 text-provenance text-state-warn">${esc(START_WORDS.lastFailed(card.last_run_failed))}</div>` : '';
   const status = line && !never ? `<div data-start-status class="mt-s1 text-provenance text-ink-muted">${esc(line)}</div>` : '';
   const st = card.stale || {};
   const stale = (st.stale ? `<div data-start-stale class="mt-[2px] text-provenance text-state-warn">${esc(`Stale: ${st.why}`)}</div>` : '')
     + (st.source_words ? `<div data-start-source class="mt-[2px] text-provenance text-ink-muted">${esc(st.source_words)}</div>` : '');
   const needsList = `<ul data-start-needs class="mt-s2">${needs.length ? needs.map(needHtml).join('') : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>`;
-  const lines = `${flight}
+  const lines = `${flight}${lastFailed}
     ${ui.line ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
     ${ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}`;
   const actions = `<div class="mt-s2 flex flex-wrap items-baseline gap-s2">${buttonHtml(card.button)}
@@ -565,10 +584,23 @@ async function fileSystemOverview(slug, onLine) {
   });
 }
 
+/** A database's quick overview: its Scouting analyses in turn (`steps`, start_summary.DATABASE_SCOUTING_STEPS), each
+ *  a queued run on the workbench's per-card route, followed to its end. A failed step never stops the rest. */
+function databaseOverview(slug, steps, onLine) {
+  const p = { stage: 'scouting', label: 'Scouting', steps: steps || [] };
+  if (!p.steps.length) throw new Error('this database has no Scouting steps to run');
+  return runStageSurvey(p, {
+    analysis: (id) => runAnalysis(slug, id, 'database', { pressedOn: 'Start' }),
+    poll: (id) => pollActivity(id, { intervalMs: 500 }),
+    failureOf: (entry) => { const f = activityFailure(entry); return f ? failureText(f) : ''; },
+    onLine,
+  });
+}
+
 /** Run a card's button: the quick overview, "Survey again" (the same press) or "Re-import". Repositories queue their
  *  Scouting Scan and open data its re-read, and return at once (the card follows the activity row on its own timer);
- *  file systems run the stage survey's steps in turn. */
-export async function runOverview(kind, slug, onLine = () => {}, run = '') {
+ *  file systems and databases run their Scouting steps in turn. */
+export async function runOverview(kind, slug, onLine = () => {}, run = '', steps = []) {
   if (kind === 'open_data' || run === 'open_data_reimport') {
     // Re-import: the existing one-dataset re-read from its portal, queued; the card follows its activity row.
     const out = await reimportOpenData(slug);
@@ -581,6 +613,7 @@ export async function runOverview(kind, slug, onLine = () => {}, run = '') {
     return { failed: [], activity_id: out && out.activity_id };
   }
   if (kind === 'filesystem') return fileSystemOverview(slug, onLine);
+  if (kind === 'db') return databaseOverview(slug, steps, onLine);
   throw new Error(`no quick overview for a ${kindNoun(kind)} yet`);
 }
 
@@ -625,7 +658,7 @@ export function mountStart(host, deps = {}) {
     }
     const u = ui.get(key) || {};
     el.querySelector('[data-start-body]').innerHTML = cardBodyHtml(u.busy ? { ...card, in_flight: true, in_flight_words: card.in_flight_words || u.line || 'running',
-      button: { ...card.button, enabled: false } } : card, u, { layout: f.layout });
+      button: { ...card.button, enabled: false, busy: true } } : card, u, { layout: f.layout });
     bindCard(key);
   };
 
@@ -669,6 +702,11 @@ export function mountStart(host, deps = {}) {
     const head = heads.get(key);
     if (!head) return;
     try { details.set(key, await getStartCard(head.kind, head.slug)); } catch (e) { details.set(key, { error: (e && e.message) || String(e) }); }
+    // A queued press's "started" line stays until the card says the run is no longer in flight; then the card's own
+    // result (or its "last run failed" line) speaks.
+    const u = ui.get(key);
+    const d = details.get(key);
+    if (u && !u.busy && u.line === START_WORDS.started && d && !d.error && !d.in_flight) u.line = '';
     if (alive()) { paint(key); scheduleRender(); }
   };
 
@@ -678,7 +716,8 @@ export function mountStart(host, deps = {}) {
     ui.set(key, u);
     paint(key);
     try {
-      const out = await runOverview(head.kind, head.slug, (words) => { u.line = words; if (alive()) paint(key); }, run);
+      const steps = ((details.get(key) || {}).button || {}).steps || [];
+      const out = await runOverview(head.kind, head.slug, (words) => { u.line = words; if (alive()) paint(key); }, run, steps);
       if (out && out.failed && out.failed.length) u.error = out.failed.join(' · ');
     } catch (e) {
       u.error = START_WORDS.runFailed((e && e.message) || String(e));

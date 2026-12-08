@@ -125,8 +125,14 @@ test('the card state chooses its one button', async () => {
   assert.equal(b.dataset.startRun, 'repo_scouting_scan');
   assert.equal(b.disabled, false);
   b = draw({ state: 'overview', words: 'Get a quick overview', enabled: false, run: null, why: 'no quick overview for this kind yet; open it in the workbench' });
-  assert.equal(b.disabled, true, 'a database has no quick overview yet');
+  assert.equal(b.disabled, false, 'never a silent disabled button');
+  assert.equal(text(b), 'Survey it in the workbench');
+  assert.ok(b.hasAttribute('data-start-open') && !b.hasAttribute('data-start-run'), 'it opens the workbench instead');
   assert.match(b.title, /open it in the workbench/);
+  b = draw({ ...REPO_NEW.button, in_flight: true, enabled: false });
+  assert.equal(text(b), 'Working…', 'a run in flight says so on the button');
+  assert.equal(b.disabled, true);
+  assert.equal(b.getAttribute('aria-busy'), 'true');
   b = draw({ state: 'review', words: 'Review', enabled: true, link: link('db', 'aw', 'data-classes') });
   assert.equal(JSON.parse(b.dataset.startLink).section, 'data-classes');
   b = draw({ state: 'publish', words: 'Publish', enabled: true, link: link('db', 'aw', 'publish') });
@@ -245,7 +251,46 @@ test('a count of one reads in the singular, and the survey line gives its times 
   assert.match(text(card.querySelector('[data-start-status]')), /^surveyed 2d ago · data classes matched$/);
 });
 
-test('a never-surveyed database says how to survey it, once', async () => {
+test('a database gets its quick overview: its five Scouting analyses in turn, each followed to its end', async () => {
+  const steps = [['schema_inventory', 'Schema inventory'], ['row_count_snapshot', 'Row counts'], ['db_activity_signals', 'Activity signals'],
+    ['credential_capability', 'What the credential can do'], ['db_resilience', 'Resilience']].map(([id, label]) => ({ kind: 'analysis', analysis_id: id, label }));
+  const db = { kind: 'db', slug: 'aw', status: [{ words: 'not surveyed yet', at: null }], status_words: 'not surveyed yet',
+    numbers: [num('tables', 'not_surveyed')], needs_you: [], in_flight: false, in_flight_words: '', last_activity_at: null, published: null,
+    button: { state: 'overview', words: 'Get a quick overview', enabled: true, in_flight: false, run: 'database_scouting_survey', steps } };
+  const { host, calls } = await mount({ list: { cards: [head('db', 'aw')], unread: [], unread_words: [], scope_words: 'x' }, cards: { 'db/aw': db } });
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    const u = String(url);
+    const run = u.match(/\/api\/databases\/aw\/analyses\/(\w+)\/run/);
+    if (run && (options.method || '').toUpperCase() === 'POST') {
+      calls.push({ method: 'POST', url: u });
+      return { ok: true, status: 200, json: async () => ({ status: 'started', activity_id: `act-${run[1]}` }) };
+    }
+    const act = u.match(/\/api\/activity\/act-(\w+)$/);
+    if (act) return { ok: true, status: 200, json: async () => (act[1] === 'db_resilience'
+      ? { status: 'error', detail: JSON.stringify({ error: 'the server refused the connection' }) } : { status: 'ok' }) };
+    return real(url, options);
+  };
+  try {
+    const button = cardOf(host, 'db/aw').querySelector('[data-start-run]');
+    assert.equal(button.disabled, false, 'a database can be pressed');
+    button.click();
+    assert.equal(text(cardOf(host, 'db/aw').querySelector('[data-start-button]')), 'Working…', 'the card changes at once, before any answer');
+    await tick(400);
+    const ran = calls.filter((c) => c.method === 'POST' && /\/api\/databases\/aw\/analyses\//.test(c.url)).map((c) => c.url.match(/analyses\/(\w+)\//)[1]);
+    assert.deepEqual(ran, steps.map((s) => s.analysis_id), 'each in turn, on the workbench route');
+    assert.match(text(cardOf(host, 'db/aw').querySelector('[data-start-error]')), /Resilience: Failed — the server refused the connection/,
+      'a failed step says why and the rest still ran');
+  } finally { globalThis.fetch = real; }
+});
+
+test('a card says when its last run failed, after the run has ended', async () => {
+  const failed = { ...REPO_NEW, last_run_failed: 'GitHub said 404: no such repository' };
+  const { host } = await mount({ list: { cards: [head('repo', 'demo')], unread: [], unread_words: [], scope_words: 'x' }, cards: { 'repo/demo': failed } });
+  assert.equal(text(cardOf(host, 'repo/demo').querySelector('[data-start-last-failed]')), 'The last run failed: GitHub said 404: no such repository');
+});
+
+test('a never-surveyed kind with no quick overview says how to survey it, once', async () => {
   const db = { kind: 'db', slug: 'aw', status: [{ words: 'not surveyed yet', at: null }], status_words: 'not surveyed yet',
     numbers: [num('tables', 'not_surveyed'), num('columns', 'not_surveyed'), num('kinds of data found', 'not_surveyed')], needs_you: [],
     button: { state: 'overview', words: 'Get a quick overview', enabled: false, run: null, why: 'Databases have no quick overview yet. Open it in the workbench to survey it.' },
@@ -519,8 +564,9 @@ test('the Not published and Stale chips sit beside Needs you, and a stale card o
   assert.equal(text(host.querySelector('[data-start-state="stale"]')), 'Stale 2', 'one card, one count');
   assert.match(text(cardOf(host, 'repo/demo').querySelector('[data-start-stale]')), /^Stale: surveyed 45 days ago/);
   const off = cardOf(host, 'open_data/rain').querySelector('[data-start-button]');
-  assert.equal(off.disabled, true);
-  assert.match(text(cardOf(host, 'open_data/rain').querySelector('[data-start-why]')), /no portal to re-import it from/, 'disabled with its reason as text');
+  assert.equal(off.disabled, false, 'not a silent disabled button');
+  assert.equal(text(off), 'Open it in the workbench');
+  assert.match(text(cardOf(host, 'open_data/rain').querySelector('[data-start-why]')), /no portal to re-import it from/, 'its reason as text');
   cardOf(host, 'repo/demo').querySelector('[data-start-button]').click();
   await tick();
   assert.ok(calls.some((c) => c.method === 'POST' && /\/api\/projects\/demo\/scouting-scan$/.test(c.url)), 'Survey again is the same press');
