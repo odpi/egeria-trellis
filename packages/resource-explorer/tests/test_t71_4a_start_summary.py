@@ -187,10 +187,11 @@ def _cards(reg, **kw):
 
 # ── the card list and its scope ──────────────────────────────────────────────────────────────────────────────────
 
-def test_cards_list_every_kind_and_leave_out_ignored_and_hidden(reg):
+def test_cards_list_every_kind_and_leave_out_hidden(reg):
     reg.set_working_set_hidden("filesystem", "fresh", True, user_id="u1")
     got = _cards(reg, user_id="u1")
-    assert [(c["kind"], c["slug"]) for c in got] == [("repo", "arepo"), ("db", "adb"), ("filesystem", "walked")]
+    assert [(c["kind"], c["slug"]) for c in got] == [
+        ("repo", "arepo"), ("repo", "gone"), ("db", "adb"), ("filesystem", "walked")]
     walked = got[-1]
     assert walked["workbench"] == {"type": "filesystem", "resource": "walked"}
     assert walked["owner"] is None and walked["owner_words"] == "no owner recorded"
@@ -300,3 +301,32 @@ def test_the_survey_line_carries_its_times_for_the_page(reg):
 def test_the_database_overview_reason_points_at_the_workbench():
     b = ss.button("db", surveyed=False, to_review=0, to_send=0, published=None, in_flight=False)
     assert b["enabled"] is False and b["why"] == ss.NO_OVERVIEW_WORDS
+
+
+# ── slice d: what Start filters and orders on ───────────────────────────────────────────────────────────────────
+
+def test_every_card_carries_its_disposition_and_an_ignored_one_is_listed(reg):
+    """Start's disposition chips hide abandoned and ignored by default, so the list carries them."""
+    reg.set_disposition_for_entity("database", "adb", "investigating")
+    got = {(c["kind"], c["slug"]): c for c in _cards(reg)}
+    assert got[("repo", "gone")]["disposition"] == "ignored"
+    assert got[("repo", "arepo")]["disposition"] == "undecided"      # no row is undecided, as the sidebar says
+    assert got[("db", "adb")]["disposition"] == "investigating"
+    assert got[("filesystem", "walked")]["disposition"] == "undecided"
+    assert ss.HIDDEN_BY_DEFAULT_DISPOSITIONS == ("abandoned", "ignored")
+
+
+def test_a_disposition_read_that_fails_leaves_it_unknown_not_undecided(reg, monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(reg, "get_dispositions_for_entities", broken)
+    got = _cards(reg)
+    assert got and all(c["disposition"] is None for c in got if c["kind"] != "open_data")
+
+
+def test_survey_time_is_the_survey_not_any_activity(reg):
+    got = {(c["kind"], c["slug"]): c for c in _cards(reg)}
+    assert got[("filesystem", "walked")]["surveyed_at"] == "2026-12-05T10:00:00"
+    assert got[("filesystem", "fresh")]["surveyed_at"] is None          # never surveyed: None, never ""
+    assert got[("repo", "arepo")]["surveyed_at"] is None

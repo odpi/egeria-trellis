@@ -52,6 +52,15 @@
   --c-state-warn-on-dark: 245 183 78;
   --c-state-gap: 179 157 250;
   --c-state-gap-on-dark: 179 157 250;
+  /* One colour per resource kind (Start's kind badges and tabs): the text and border, and the badge fill. */
+  --c-kind-repo: 165 160 255;
+  --c-kind-repo-tint: 38 36 84;
+  --c-kind-db: 94 210 200;
+  --c-kind-db-tint: 14 52 58;
+  --c-kind-filesystem: 246 140 190;
+  --c-kind-filesystem-tint: 70 24 50;
+  --c-kind-open-data: 190 205 110;
+  --c-kind-open-data-tint: 44 52 20;
   --font-heading: var(--font-sans);
   --font-body: var(--font-sans);
   --r-sm: 6px;
@@ -87,6 +96,14 @@
   --c-state-warn-on-dark: 154 74 7;
   --c-state-gap: 109 40 217;
   --c-state-gap-on-dark: 109 40 217;
+  --c-kind-repo: 67 56 202;
+  --c-kind-repo-tint: 232 231 255;
+  --c-kind-db: 15 105 100;
+  --c-kind-db-tint: 220 245 242;
+  --c-kind-filesystem: 170 30 95;
+  --c-kind-filesystem-tint: 253 230 240;
+  --c-kind-open-data: 80 95 20;
+  --c-kind-open-data-tint: 238 244 215;
   --font-heading: var(--font-sans);
   --font-body: var(--font-sans);
   --r-sm: 6px;
@@ -123,6 +140,14 @@
   --c-state-warn-on-dark: 242 162 106;
   --c-state-gap: 91 74 156;
   --c-state-gap-on-dark: 169 154 224;
+  --c-kind-repo: 72 60 170;
+  --c-kind-repo-tint: 233 231 250;
+  --c-kind-db: 14 100 95;
+  --c-kind-db-tint: 222 240 236;
+  --c-kind-filesystem: 160 32 90;
+  --c-kind-filesystem-tint: 250 230 238;
+  --c-kind-open-data: 78 90 22;
+  --c-kind-open-data-tint: 236 240 214;
   --font-heading: "Cormorant Garamond", Georgia, serif;
   --font-body: var(--font-sans);
   --r-sm: 2px;

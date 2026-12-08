@@ -76,10 +76,13 @@ async function mount(opts = {}) {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const opened = []; const added = [];
-  const ctl = sv.mountStart(host, { onOpen: (l) => opened.push(l), onAdd: (k) => added.push(k), flightMs: 0, listMs: 0 });
+  const seen = [];
+  // The tests written before slice d look at every card: they open on "All". Slice d's own tests pass their filters.
+  const ctl = sv.mountStart(host, { onOpen: (l) => opened.push(l), onAdd: (k) => added.push(k), flightMs: 0, listMs: 0,
+    filters: opts.filters || { state: 'all' }, onFilters: (f) => seen.push(f) });
   await ctl.ready;
-  await tick();
-  return { host, calls, opened, added, ctl, sv, document };
+  await tick(60);
+  return { host, calls, opened, added, ctl, sv, document, seen };
 }
 const cardOf = (host, key) => host.querySelector(`[data-start-card="${key}"]`);
 
@@ -165,7 +168,7 @@ test('each needs-you line, and the button, opens the workbench where that work i
 
 test('every card is drawn from the list first; a failed card read stays on that card', async () => {
   const list = { cards: [head('filesystem', 'lab'), head('repo', 'demo')], unread: ['db'], unread_words: ['Databases could not be listed, so none are shown here.'],
-    scope_words: "this investigation's resources" };
+    scope_words: "this investigation's resources", investigation: 'inv' };
   const { host } = await mount({ list, cards: { 'filesystem/lab': FS_CARD }, failCard: 'repo/demo' });
   assert.equal(host.querySelectorAll('[data-start-card]').length, 2);
   assert.equal(text(host.querySelector('[data-start-unread]')), 'Databases could not be listed, so none are shown here.', 'a kind that could not be listed is said');
@@ -254,4 +257,171 @@ test('a never-surveyed database says how to survey it, once', async () => {
   assert.equal(card.querySelector('[data-start-why]'), null, 'the reason is not said twice');
   assert.equal(card.querySelector('[data-start-status]'), null);
   assert.match(card.querySelector('[data-start-button]').title, /no quick overview yet/);
+});
+
+
+/** The page shell's hosts (index.html's ids), so showStart can draw the nav, top bar, sidebar and pane. */
+async function shell(document) {
+  const w = globalThis.window || document.defaultView;
+  w.matchMedia = w.matchMedia || (() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../../resource_explorer/web/static/next/index.html', import.meta.url), 'utf8');
+  for (const [, id] of html.matchAll(/id="([a-z0-9-]+)"/g)) {
+    if (document.getElementById(id)) continue;
+    const e = document.createElement('div'); e.id = id; document.body.appendChild(e);
+  }
+}
+
+// ── slice d: organise it ────────────────────────────────────────────────────────────────────────────────────────
+
+const card = (state, extra = {}) => ({
+  status_words: '', numbers: [num('files', 'counted', 3)], needs_you: [], in_flight: false, in_flight_words: '',
+  last_activity_at: null, published: false,
+  button: { state, words: state, enabled: state !== 'up_to_date', in_flight: false, link: { type: 'repo', resource: 'x' } }, ...extra });
+const NEEDS = card('review', { needs_you: [{ count: 2, words: '2 things to review', link: link('repo', 'x', 'a') }] });
+const DONE = card('up_to_date');
+const NEW = card('overview', { numbers: [num('files', 'not_surveyed')] });
+
+test('every filter and order goes into the URL and comes back out the same', async () => {
+  await env();
+  const sv = await import('/static/next/start-view.js');
+  assert.equal(sv.filtersToSearch(sv.DEFAULT_FILTERS), '?view=start', 'the default page is just view=start');
+  assert.deepEqual(sv.filtersFromSearch('?view=start'), { ...sv.DEFAULT_FILTERS });
+  const cases = [];
+  for (const kind of ['all', ...sv.KIND_ORDER]) cases.push({ kind });
+  for (const state of ['all', ...sv.STATES]) cases.push({ state });
+  for (const order of Object.keys(sv.ORDERS)) cases.push({ order });
+  for (const layout of ['cards', 'list']) cases.push({ layout });
+  cases.push({ disp: ['investigating', 'ignored'] }, { disp: [] }, { disp: ['abandoned'] }, { q: 'sales db' });
+  cases.push({ kind: 'db', state: 'up_to_date', disp: ['using'], q: 'x', order: 'survey', layout: 'list' });
+  for (const c of cases) {
+    const f = { ...sv.DEFAULT_FILTERS, ...c };
+    const back = sv.filtersFromSearch(sv.filtersToSearch(f));
+    assert.deepEqual(back, f, `round trip of ${JSON.stringify(c)}`);
+  }
+  assert.deepEqual(sv.filtersFromSearch('?view=start&kind=nope&state=zzz&order=x&layout=y&disp=bogus'),
+    { ...sv.DEFAULT_FILTERS, disp: [] }, 'unknown values fall back; an unknown disposition is not chosen');
+  assert.equal(sv.filtersFromSearch(`?view=start&disp=${sv.defaultDispositions().join(',')}`).disp, null, 'the default set is the default');
+});
+
+test('readUrl takes Start\'s filters from the URL, and a change on the page writes them back', async () => {
+  const { window, document } = await env('?view=start&kind=db&state=all&order=name&layout=list');
+  backend({ list: { cards: [], unread: [], unread_words: [], scope_words: 'x' } });
+  const app = await import('/static/next/app.js');
+  app.readUrl();
+  assert.equal(app.state.view, 'start');
+  assert.deepEqual(app.state.startFilters, { kind: 'db', state: 'all', disp: null, q: '', order: 'name', layout: 'list' });
+  await shell(document);
+  await app.showStart();
+  assert.equal(window.location.search, '?view=start&kind=db&state=all&order=name&layout=list', 'showStart keeps the filters in the URL');
+});
+
+test('Start opens on "Needs you"; abandoned and ignored resources are hidden until their chip is pressed', async () => {
+  const list = { cards: [head('repo', 'a', { disposition: 'investigating' }), head('repo', 'b', { disposition: 'undecided' }),
+    head('repo', 'gone', { disposition: 'ignored' }), head('db', 'old', { disposition: 'abandoned' })], unread: [], unread_words: [], scope_words: 'x' };
+  const cards = { 'repo/a': NEEDS, 'repo/b': DONE, 'repo/gone': NEEDS, 'db/old': NEEDS };
+  const { host, seen } = await mount({ list, cards, filters: {} });
+  const keys = () => [...host.querySelectorAll('[data-start-card]')].map((e) => e.dataset.startCard);
+  assert.deepEqual(keys(), ['repo/a'], 'needs you, and not the hidden dispositions');
+  assert.equal(text(host.querySelector('[data-start-showing]')), '1 of 4 resources · needs you');
+  assert.equal(host.querySelector('[data-start-disp="ignored"]').getAttribute('aria-pressed'), 'false');
+  assert.equal(host.querySelector('[data-start-disp="investigating"]').getAttribute('aria-pressed'), 'true');
+  host.querySelector('[data-start-disp="ignored"]').click();
+  await tick();
+  assert.deepEqual(keys(), ['repo/a', 'repo/gone']);
+  assert.deepEqual(seen.at(-1).disp, ['undecided', 'tracking', 'investigating', 'recommended', 'using', 'ignored'], 'told to app.js for the URL');
+  host.querySelector('[data-start-state="all"]').click();
+  await tick();
+  assert.deepEqual([...host.querySelectorAll('[data-start-section]')].map((e) => e.dataset.startSection), ['needs', 'rest'],
+    '"Needs you" is its own first section');
+  assert.deepEqual(keys(), ['repo/a', 'repo/gone', 'repo/b']);
+});
+
+test('a card still being read, or one that could not be read, is never counted as up to date or sorted as zero', async () => {
+  const list = { cards: [head('repo', 'ok'), head('repo', 'bad'), head('repo', 'new')], unread: [], unread_words: [], scope_words: 'x' };
+  const { host } = await mount({ list, cards: { 'repo/ok': DONE, 'repo/new': NEW }, failCard: 'repo/bad', filters: { state: 'all' } });
+  const chip = (s) => text(host.querySelector(`[data-start-state="${s}"]`));
+  assert.equal(chip('could_not_read'), 'Could not read 1');
+  assert.equal(chip('up_to_date'), 'Up to date 1');
+  assert.equal(chip('not_surveyed'), 'Not surveyed 1');
+  host.querySelector('[data-start-state="up_to_date"]').click();
+  await tick();
+  assert.deepEqual([...host.querySelectorAll('[data-start-card]')].map((e) => e.dataset.startCard), ['repo/ok']);
+  const sv = await import('/static/next/start-view.js');
+  assert.equal(sv.cardState(undefined), 'reading');
+  const a = sv.arrange([{ key: 'k', head: head('repo', 'k'), state: 'reading' }], { ...sv.DEFAULT_FILTERS, state: 'up_to_date' });
+  assert.equal(a.shown, 0); assert.equal(a.counts.state.up_to_date || 0, 0); assert.equal(a.reading, 1);
+  assert.match(sv.headerWords(a, { ...sv.DEFAULT_FILTERS, state: 'up_to_date' }), /1 still being read$/);
+});
+
+test('the orders: needs first, name, oldest survey first with never surveyed before it, disposition, last looked at', async () => {
+  await env();
+  const sv = await import('/static/next/start-view.js');
+  const it = (slug, state, extra = {}) => ({ key: slug, state, head: head('repo', slug, extra) });
+  const xs = [
+    it('b', 'up_to_date', { surveyed_at: '2026-12-01T00:00:00Z', disposition: 'undecided', last_looked_at: '2026-12-07T00:00:00Z' }),
+    it('a', 'needs', { surveyed_at: '2026-11-01T00:00:00Z', disposition: 'using', last_looked_at: null }),
+    it('c', 'could_not_read', { surveyed_at: null, disposition: 'investigating', last_looked_at: '2026-12-01T00:00:00Z' }),
+    it('d', 'not_surveyed', { surveyed_at: null, disposition: 'ignored', last_looked_at: '2026-12-08T00:00:00Z' }),
+  ];
+  const by = (o) => sv.orderItems(xs, o).map((x) => x.key);
+  assert.deepEqual(by('needs'), ['a', 'd', 'c', 'b']);
+  assert.deepEqual(by('name'), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(by('survey'), ['c', 'd', 'a', 'b'], 'never surveyed first, then the oldest survey');
+  assert.deepEqual(by('disposition'), ['c', 'a', 'b', 'd']);
+  assert.deepEqual(by('looked'), ['d', 'b', 'c', 'a'], 'newest first; never looked at last, not as the epoch');
+});
+
+test('search, kind tabs with counts, the list layout and the coloured kind badge', async () => {
+  const list = { cards: [head('repo', 'sales', { name: 'Sales repo', disposition: 'undecided' }),
+    head('db', 'salesdb', { name: 'Sales DB', disposition: 'undecided' }), head('filesystem', 'lab', { disposition: 'undecided' })],
+  unread: [], unread_words: [], scope_words: 'x' };
+  const { host, ctl } = await mount({ list, cards: { 'repo/sales': DONE, 'db/salesdb': DONE, 'filesystem/lab': DONE }, filters: { state: 'all' } });
+  const keys = () => [...host.querySelectorAll('[data-start-card]')].map((e) => e.dataset.startCard);
+  const search = host.querySelector('[data-start-search]');
+  search.value = 'sales'; search.dispatchEvent(new globalThis.window.Event('input'));
+  await tick();
+  assert.deepEqual(keys().sort(), ['db/salesdb', 'repo/sales']);
+  assert.equal(host.querySelector('[data-start-search]'), search, 'the search box is not redrawn under the typist');
+  assert.equal(text(host.querySelector('[data-start-kind-tab="db"]')), 'Databases 1');
+  assert.equal(text(host.querySelector('[data-start-kind-tab="filesystem"]')), 'File systems 0');
+  host.querySelector('[data-start-kind-tab="db"]').click();
+  await tick();
+  assert.deepEqual(keys(), ['db/salesdb']);
+  assert.match(text(host.querySelector('[data-start-showing]')), /^1 of 3 resources · databases · matching/);
+  const badge = host.querySelector('[data-start-kind-badge="db"]');
+  assert.equal(text(badge), 'database', 'the kind is in words, not colour alone');
+  assert.match(badge.getAttribute('style'), /--c-kind-db\)/);
+  host.querySelector('[data-start-layout-choice="list"]').click();
+  await tick();
+  assert.equal(host.querySelector('[data-start-card]').dataset.startLayout, 'list');
+  assert.ok(host.querySelector('[data-start-card] [data-start-numbers]'), 'a list row still shows its numbers');
+  assert.equal(ctl.filters().layout, 'list');
+});
+
+test('a section shows the first 24, then "Show all N"', async () => {
+  const many = Array.from({ length: 30 }, (_, i) => head('repo', `r${String(i).padStart(2, '0')}`, { disposition: 'undecided' }));
+  const cards = Object.fromEntries(many.map((h) => [`repo/${h.slug}`, DONE]));
+  const { host } = await mount({ list: { cards: many, unread: [], unread_words: [], scope_words: 'x' }, cards, filters: { state: 'all' } });
+  assert.equal(host.querySelectorAll('[data-start-card]').length, 24);
+  const more = host.querySelector('[data-start-show-all="rest"]');
+  assert.equal(text(more), 'Show all 30');
+  more.click();
+  await tick();
+  assert.equal(host.querySelectorAll('[data-start-card]').length, 30);
+});
+
+test('while Start shows, its bar replaces the sidebar\'s filter box and disposition chips', async () => {
+  const { document } = await env('?view=start');
+  backend({ list: { cards: [], unread: [], unread_words: [], scope_words: 'x' } });
+  const app = await import('/static/next/app.js');
+  Object.assign(app.state, { resourceType: 'db', databases: [], databasesLoaded: true, groups: [], selected: new Set() });
+  await shell(document);
+  await app.showStart();
+  const box = () => document.querySelector('#sidebar [data-sidebar-filters]');
+  assert.equal(box().hidden, true);
+  assert.ok(document.querySelector('#sidebar [data-sidebar-start-note]'));
+  await app.openFromStart({ type: 'db', resource: 'aw' });
+  assert.equal(app.state.view, '');
+  assert.equal(box().hidden, false, 'back in the workbench, the sidebar filters return');
 });

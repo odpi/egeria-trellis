@@ -37,6 +37,8 @@ TEXT_PAIRS = [
     ("state-ok", "card"),
     ("state-gap", "card"),
     ("accent-ink", "card"),             # a control inside a card
+    # Start's kind badges (T71-4 slice d): the kind's colour on its own fill, and on the page and a card (the tabs).
+    *[(f"kind-{k}", bg) for k in ("repo", "db", "filesystem", "open-data") for bg in (f"kind-{k}-tint", "paper", "card")],
 ]
 #: Strokes and outlines. Need 3:1. The accent stroke has no Paper figure in the ruling ("n/a"): Paper draws its
 #: accent as a gold underline that the ruling does not measure.

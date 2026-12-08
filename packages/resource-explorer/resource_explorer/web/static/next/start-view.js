@@ -14,10 +14,13 @@
  * in flight are read again on a timer, and the list is read again on a slower one, so a resource added elsewhere
  * appears without a reload.
  *
+ * Slice d organises the page: a bar of search, kind tabs, state and disposition chips, an order and a layout (cards
+ * or a list), all kept in the URL, with "Needs you" as its own first section. See "organise it" below.
+ *
  * app.js owns navigation: `mountStart(host, deps)` is given `onOpen(link)` (open the workbench at a link) and
  * `onAdd(kind)` (open that kind's existing register flow). Pure functions are exported for the tests. */
 import { getStartCards, getStartCard, queueRepoScoutingScan, getFolderSurvey, checkFilesystemReach,
-  queueFilesystemPress, runFilesystemAnalysis, pollActivity, activityFailure, failureText } from '/static/re-api.js';
+  queueFilesystemPress, runFilesystemAnalysis, pollActivity, activityFailure, failureText, VALID_DISPOSITIONS } from '/static/re-api.js';
 import { kindNoun, kindTitle } from '/static/next/kind-names.js';
 import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { QUEUE_WORDS, pressLineOf, followPress } from '/static/next/fs-press-queue.js';
@@ -37,6 +40,7 @@ export const START_WORDS = {
   readFailed: (why) => `This card could not be read: ${why}`,
   listFailed: (why) => `The resources could not be listed: ${why}`,
   none: 'No resources here yet. Add one to get started.',
+  noMatch: 'Nothing here matches these filters.',
   owner: (words) => words,
   lookedAt: (iso) => (iso ? `last looked at ${ago(iso)}` : 'not looked at yet'),
   inFlight: (words) => `Running now: ${words}`,
@@ -118,16 +122,199 @@ export function buttonHtml(b) {
     class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(b.words)}</button>`;
 }
 
-/** What a card is, from the list: drawn before its detail arrives. */
-export function cardHeadHtml(head) {
+/* ── organise it (slice d) ─────────────────────────────────────────────────────────────────────────────────────
+ * A bar at the top filters and orders the cards in the browser, on what /api/start already returns: search, kind
+ * tabs, state chips, disposition chips, an order and a layout. All of it is kept in the URL (app.js writes it), so a
+ * reload, a shared link or a remount shows the same page. The counts on each tab and chip are over the cards the
+ * other filters leave, so a count says what choosing it would show. */
+
+export const KIND_ORDER = ['repo', 'db', 'filesystem', 'open_data'];
+/** themes.css token per kind: --c-kind-<token> (text and border) and --c-kind-<token>-tint (the badge fill). */
+const KIND_TOKEN = { repo: 'repo', db: 'db', filesystem: 'filesystem', open_data: 'open-data' };
+
+/** A card's state, as the state chips name it. `reading` until its detail comes back; it is in no chip. */
+export const STATES = ['needs', 'not_surveyed', 'in_progress', 'up_to_date', 'could_not_read'];
+export const STATE_LABELS = { all: 'All', needs: 'Needs you', not_surveyed: 'Not surveyed', in_progress: 'In progress',
+  up_to_date: 'Up to date', could_not_read: 'Could not read' };
+export const STATE_HELP = {
+  all: 'Every resource, whatever its state',
+  needs: 'Something here waits for you: a review, a description or a publish',
+  not_surveyed: 'Never surveyed: no numbers yet',
+  in_progress: 'A survey or scan is running now',
+  up_to_date: 'Surveyed, reviewed and published: nothing waiting',
+  could_not_read: 'Its summary could not be read; open it in the workbench',
+};
+/** Dispositions Start leaves off until asked, as the sidebar's list does (start_summary.HIDDEN_BY_DEFAULT_DISPOSITIONS). */
+export const HIDDEN_DISPOSITIONS = ['abandoned', 'ignored'];
+/** The disposition order (brief: investigating, using, tracking, undecided, then the rest). */
+const DISPOSITION_RANK = { investigating: 0, using: 1, tracking: 2, undecided: 3, recommended: 4, abandoned: 5, ignored: 6 };
+export const ORDERS = { needs: 'Needs attention first', name: 'Name', survey: 'Time since last survey',
+  disposition: 'Disposition', looked: 'Last looked at' };
+const STATE_RANK = { needs: 0, in_progress: 1, not_surveyed: 2, could_not_read: 3, reading: 4, up_to_date: 5 };
+/** A section shows this many cards, then "Show all N". */
+export const SECTION_LIMIT = 24;
+
+/** The filters a URL with no Start params gives: the project owner's default is "Needs you" (2026-12-08). `disp` null
+ *  is the default set: every disposition but abandoned and ignored. */
+export const DEFAULT_FILTERS = Object.freeze({ kind: 'all', state: 'needs', disp: null, q: '', order: 'needs', layout: 'cards' });
+
+export const defaultDispositions = () => VALID_DISPOSITIONS.filter((d) => !HIDDEN_DISPOSITIONS.includes(d));
+const dispSet = (f) => new Set(f.disp ?? defaultDispositions());
+const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
+
+/** Start's filters from a URL's query. Unknown values fall back to the default, never to an empty page. */
+export function filtersFromSearch(search) {
+  const p = new URLSearchParams(search || '');
+  const pick = (key, ok, dflt) => (ok.includes(p.get(key)) ? p.get(key) : dflt);
+  const f = {
+    kind: pick('kind', ['all', ...KIND_ORDER], DEFAULT_FILTERS.kind),
+    state: pick('state', ['all', ...STATES], DEFAULT_FILTERS.state),
+    disp: null,
+    q: (p.get('q') || '').slice(0, 200),
+    order: pick('order', Object.keys(ORDERS), DEFAULT_FILTERS.order),
+    layout: pick('layout', ['cards', 'list'], DEFAULT_FILTERS.layout),
+  };
+  if (p.has('disp')) {
+    const want = (p.get('disp') || '').split(',').filter((d) => VALID_DISPOSITIONS.includes(d));
+    f.disp = sameSet(new Set(want), new Set(defaultDispositions())) ? null : want;
+  }
+  return f;
+}
+
+/** The query for Start's filters: `view=start`, then only what differs from the default. */
+export function filtersToSearch(f) {
+  const p = new URLSearchParams();
+  p.set('view', 'start');
+  for (const k of ['kind', 'state', 'order', 'layout']) if (f[k] && f[k] !== DEFAULT_FILTERS[k]) p.set(k, f[k]);
+  if (f.disp != null && !sameSet(new Set(f.disp), new Set(defaultDispositions()))) {
+    p.set('disp', VALID_DISPOSITIONS.filter((d) => f.disp.includes(d)).join(','));
+  }
+  if ((f.q || '').trim()) p.set('q', f.q.trim());
+  return `?${p}`;
+}
+
+/** Which chip a card is under. `ui.busy`: a press this page started and is following. */
+export function cardState(detail, ui = {}) {
+  if (ui && ui.busy) return 'in_progress';
+  if (!detail) return 'reading';
+  if (detail.error) return 'could_not_read';
+  if (detail.in_flight) return 'in_progress';
+  const b = detail.button || {};
+  if (b.state === 'overview') return 'not_surveyed';
+  if ((detail.needs_you || []).length || b.state === 'review' || b.state === 'publish') return 'needs';
+  return 'up_to_date';
+}
+
+/** Search: every word typed must be in the name, the slug, the kind or the owner. */
+export function matchesQuery(head, q) {
+  const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = `${head.name} ${head.slug} ${kindNoun(head.kind)} ${kindTitle(head.kind)} ${head.owner_words || ''}`.toLowerCase();
+  return words.every((w) => hay.includes(w));
+}
+
+/** A disposition read that failed (null) is in no chip: shown while the chips are at their default, and left out
+ *  once someone narrows them, as is open data, which has no disposition. */
+const passesDisposition = (head, set, narrowed) => (head.disposition == null ? !narrowed : set.has(head.disposition));
+
+const byName = (a, b) => String(a.head.name).toLowerCase().localeCompare(String(b.head.name).toLowerCase()) || a.head.slug.localeCompare(b.head.slug);
+const at = (iso) => { const t = Date.parse(iso || ''); return Number.isNaN(t) ? null : t; };
+
+/** Sort items ({head, state}) by an order. A missing time is never a zero: never surveyed counts as the oldest
+ *  survey (first), never looked at as the least recent (last). */
+export function orderItems(items, order) {
+  const out = [...items];
+  const cmp = {
+    name: byName,
+    needs: (a, b) => (STATE_RANK[a.state] - STATE_RANK[b.state]) || byName(a, b),
+    survey: (a, b) => {
+      const x = at(a.head.surveyed_at); const y = at(b.head.surveyed_at);
+      if (x == null || y == null) return (x == null ? 0 : 1) - (y == null ? 0 : 1) || byName(a, b);
+      return (x - y) || byName(a, b);
+    },
+    disposition: (a, b) => ((DISPOSITION_RANK[a.head.disposition] ?? 9) - (DISPOSITION_RANK[b.head.disposition] ?? 9)) || byName(a, b),
+    looked: (a, b) => {
+      const x = at(a.head.last_looked_at); const y = at(b.head.last_looked_at);
+      if (x == null || y == null) return (x == null ? 1 : 0) - (y == null ? 1 : 0) || byName(a, b);
+      return (y - x) || byName(a, b);
+    },
+  }[order] || byName;
+  return out.sort(cmp);
+}
+
+/** What the page shows for `items` ([{key, head, state}]) and filters `f`: the "Needs you" section, the rest, the
+ *  count on every tab and chip (over what the other filters leave), how many show, and how many are still reading. */
+export function arrange(items, f) {
+  const set = dispSet(f);
+  const narrowed = f.disp != null;
+  const okKind = (it) => f.kind === 'all' || it.head.kind === f.kind;
+  const okDisp = (it) => passesDisposition(it.head, set, narrowed);
+  const okQ = (it) => matchesQuery(it.head, f.q);
+  const okState = (it) => f.state === 'all' || it.state === f.state;
+  const counts = { kind: { all: 0 }, state: { all: 0 }, disp: {} };
+  let reading = 0;
+  for (const it of items) {
+    if (okDisp(it) && okQ(it) && okState(it)) {
+      counts.kind.all += 1;
+      counts.kind[it.head.kind] = (counts.kind[it.head.kind] || 0) + 1;
+    }
+    if (okKind(it) && okDisp(it) && okQ(it)) {
+      counts.state.all += 1;
+      if (it.state === 'reading') reading += 1;
+      else counts.state[it.state] = (counts.state[it.state] || 0) + 1;
+    }
+    if (okKind(it) && okQ(it) && okState(it) && it.head.disposition != null) {
+      counts.disp[it.head.disposition] = (counts.disp[it.head.disposition] || 0) + 1;
+    }
+  }
+  const visible = items.filter((it) => okKind(it) && okDisp(it) && okQ(it) && okState(it));
+  const split = f.state === 'all' || f.state === 'needs';
+  const needs = split ? orderItems(visible.filter((it) => it.state === 'needs'), f.order) : [];
+  const rest = orderItems(split ? visible.filter((it) => it.state !== 'needs') : visible, f.order);
+  return { needs, rest, counts, shown: visible.length, total: items.length, reading: f.state === 'all' ? 0 : reading };
+}
+
+/** The line under the heading: what is showing, e.g. "12 of 147 resources · repositories · needs you". */
+export function headerWords(a, f) {
+  const parts = [`${a.shown.toLocaleString('en-US')} of ${a.total.toLocaleString('en-US')} resource${a.total === 1 ? '' : 's'}`];
+  if (f.kind !== 'all') parts.push(kindNoun(f.kind, 2));
+  if (f.state !== 'all') parts.push(STATE_LABELS[f.state].toLowerCase());
+  if (f.disp != null) parts.push(f.disp.length ? `disposition ${VALID_DISPOSITIONS.filter((d) => f.disp.includes(d)).join(', ')}` : 'no disposition chosen');
+  if ((f.q || '').trim()) parts.push(`matching “${f.q.trim()}”`);
+  if (a.reading) parts.push(`${a.reading.toLocaleString('en-US')} still being read`);
+  return parts.join(' · ');
+}
+
+/** The kind's colours, from themes.css (checked for contrast in every look by tests/test_themes_contrast.py). */
+const kindColour = (kind, { fill = true } = {}) => {
+  const t = KIND_TOKEN[kind];
+  if (!t) return '';
+  return ` style="color: rgb(var(--c-kind-${t})); border-color: rgb(var(--c-kind-${t}));${fill ? ` background-color: rgb(var(--c-kind-${t}-tint));` : ''}"`;
+};
+
+/** The coloured kind badge: the kind word inside it, so colour is never the only signal. */
+export function kindBadgeHtml(kind) {
+  return `<span data-start-kind data-start-kind-badge="${esc(kind)}" title="${esc(`This is a ${kindNoun(kind)}`)}"
+    class="inline-block rounded-pill border px-2 text-caps"${kindColour(kind)}>${esc(kindNoun(kind))}</span>`;
+}
+
+const dispositionHtml = (d) => (d ? `<span data-start-disposition="${esc(d)}" title="${esc(`Disposition: ${d}`)}"
+  class="rounded-pill border border-rule-strong px-2 text-caps text-ink-muted">${esc(d)}</span>` : '');
+
+/** When it was last surveyed, for the "time since last survey" order: never surveyed says so. */
+const surveyedWords = (iso) => (iso ? `surveyed ${ago(iso) || String(iso).slice(0, 10)}` : 'never surveyed');
+
+/** What a card is, from the list: drawn before its detail arrives. `order` "survey" also shows when it was surveyed. */
+export function cardHeadHtml(head, { order = '' } = {}) {
   return `<div class="flex flex-wrap items-baseline gap-s2">
       <span data-start-name class="font-heading text-subtab font-semibold text-ink">${esc(head.name)}</span>
-      <span data-start-kind class="text-caps uppercase tracking-caps text-ink-muted">${esc(kindNoun(head.kind))}</span></div>
-    <div data-start-what class="mt-[2px] text-provenance text-ink-muted">${esc(START_WORDS.owner(head.owner_words || 'no owner recorded'))} · <span data-start-looked>${esc(START_WORDS.lookedAt(head.last_looked_at))}</span></div>`;
+      ${kindBadgeHtml(head.kind)}${dispositionHtml(head.disposition)}</div>
+    <div data-start-what class="mt-[2px] text-provenance text-ink-muted">${esc(START_WORDS.owner(head.owner_words || 'no owner recorded'))} · <span data-start-looked>${esc(START_WORDS.lookedAt(head.last_looked_at))}</span>${
+      order === 'survey' ? ` · <span data-start-surveyed>${esc(surveyedWords(head.surveyed_at))}</span>` : ''}</div>`;
 }
 
 /** The detail part of a card. `ui` = { line, error } from a press this page started. */
-export function cardBodyHtml(card, ui = {}) {
+export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const nums = (card.numbers || []).slice(0, 3);
   const never = nums.length && nums.every((n) => n.state === 'not_surveyed');
   const numbers = never
@@ -137,26 +324,43 @@ export function cardBodyHtml(card, ui = {}) {
   const needs = (card.needs_you || []).slice(0, 3);
   const flight = card.in_flight ? `<div data-start-inflight class="mt-s1 text-provenance text-ink">${esc(START_WORDS.inFlight(card.in_flight_words || 'running'))}</div>` : '';
   const why = card.button && card.button.why && !never ? `<div data-start-why class="mt-[2px] text-provenance text-ink-muted">${esc(card.button.why)}</div>` : '';
-  return `<div data-start-numbers class="mt-s2">${numbers}</div>
-    ${line && !never ? `<div data-start-status class="mt-s1 text-provenance text-ink-muted">${esc(line)}</div>` : ''}
-    <ul data-start-needs class="mt-s2">${needs.length ? needs.map(needHtml).join('') : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>
-    ${flight}
+  const status = line && !never ? `<div data-start-status class="mt-s1 text-provenance text-ink-muted">${esc(line)}</div>` : '';
+  const needsList = `<ul data-start-needs class="mt-s2">${needs.length ? needs.map(needHtml).join('') : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>`;
+  const lines = `${flight}
     ${ui.line ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
-    ${ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}
-    <div class="mt-s2 flex flex-wrap items-baseline gap-s2">${buttonHtml(card.button)}
-      <button type="button" data-start-open class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button></div>
+    ${ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}`;
+  const actions = `<div class="mt-s2 flex flex-wrap items-baseline gap-s2">${buttonHtml(card.button)}
+      <button type="button" data-start-open class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button></div>`;
+  if (layout === 'list') {
+    // One row: the numbers, then the survey line and what needs you, then the button. The row's grid (cardShellHtml)
+    // lays these out; at a narrow width they wrap under the name.
+    return `<div data-start-numbers class="min-w-0">${numbers}</div>
+      <div class="min-w-0">${status}${needsList}${lines}${why}</div>
+      <div class="min-w-0">${actions}</div>`;
+  }
+  return `<div data-start-numbers class="mt-s2">${numbers}</div>
+    ${status}
+    ${needsList}
+    ${lines}
+    ${actions}
     ${why}`;
 }
 
+/** The grid a list row uses: name, numbers, status, actions; columns wrap at a narrow width. */
+const ROW_GRID = 'display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.5rem 1rem; align-items: start;';
+
 /** A card before (or without) its detail: the head, "Reading…" or the read's failure, and the way to the workbench. */
-export function cardShellHtml(head, { error = '' } = {}) {
+export function cardShellHtml(head, { error = '', layout = 'cards', order = '' } = {}) {
+  const list = layout === 'list';
+  const body = error
+    ? `<div data-start-error class="mt-s2 text-provenance text-state-warn">${esc(START_WORDS.readFailed(error))}</div>
+       <div class="mt-s2"><button type="button" data-start-open class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button></div>`
+    : `<div class="mt-s2 text-provenance text-ink-muted">${esc(START_WORDS.reading)}</div>`;
   return `<article data-start-card="${esc(head.kind)}/${esc(head.slug)}" data-start-kind-id="${esc(head.kind)}" data-start-slug="${esc(head.slug)}"
-      class="min-w-0 rounded-sm border border-rule-strong bg-paper p-s3">
-    ${cardHeadHtml(head)}
-    <div data-start-body>${error
-      ? `<div data-start-error class="mt-s2 text-provenance text-state-warn">${esc(START_WORDS.readFailed(error))}</div>
-         <div class="mt-s2"><button type="button" data-start-open class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button></div>`
-      : `<div class="mt-s2 text-provenance text-ink-muted">${esc(START_WORDS.reading)}</div>`}</div>
+      data-start-layout="${list ? 'list' : 'cards'}"
+      class="min-w-0 rounded-sm border border-rule-strong bg-paper ${list ? 'p-s2' : 'p-s3'}"${list ? ` style="${ROW_GRID}"` : ''}>
+    ${list ? `<div class="min-w-0">${cardHeadHtml(head, { order })}</div>` : cardHeadHtml(head, { order })}
+    <div data-start-body${list ? ' style="display: contents;"' : ''}>${body}</div>
   </article>`;
 }
 
@@ -171,20 +375,90 @@ export function addMenuHtml() {
     </div></details>`;
 }
 
-/** The page frame: heading, scope, Add a resource, any kinds that could not be listed, then the cards. */
-export function startPageHtml(list) {
-  const cards = (list && list.cards) || [];
+const pressed = (on) => `aria-pressed="${on ? 'true' : 'false'}"`;
+const countHtml = (n) => `<span class="tnum">${Number(n || 0).toLocaleString('en-US')}</span>`;
+
+/** The kind tabs: All, then each kind in its colour, each with its count. */
+export function kindTabsHtml(f, counts) {
+  const tab = (id, label) => {
+    const on = f.kind === id;
+    const colour = id === 'all' ? '' : kindColour(id, { fill: on });
+    return `<button type="button" data-start-kind-tab="${id}" ${pressed(on)} title="${esc(id === 'all' ? 'Every kind of resource' : `Only ${kindNoun(id, 2)}`)}"
+      class="${on ? 'cursor-pointer rounded-sm border px-2 py-[2px] text-caveat font-semibold' : 'cursor-pointer rounded-sm border bg-transparent px-2 py-[2px] text-caveat'}"${
+      colour || (on ? ' style="border-color: currentColor;"' : '')}>${esc(label)} ${countHtml(counts.kind[id])}</button>`;
+  };
+  return `<div data-start-kind-tabs role="group" aria-label="Kind of resource" class="flex flex-wrap items-center gap-s1">
+    ${tab('all', 'All')}${KIND_ORDER.map((k) => tab(k, kindTitle(k))).join('')}</div>`;
+}
+
+/** The state chips (one at a time) and the disposition chips (any number; abandoned and ignored off by default). */
+export function chipsHtml(f, counts) {
+  const set = dispSet(f);
+  const states = ['all', ...STATES].map((s) => `<button type="button" data-start-state="${s}" ${pressed(f.state === s)}
+      title="${esc(STATE_HELP[s])}" class="${f.state === s ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">${esc(STATE_LABELS[s])} ${countHtml(counts.state[s])}</button>`).join('');
+  const disps = VALID_DISPOSITIONS.map((d) => `<button type="button" data-start-disp="${esc(d)}" ${pressed(set.has(d))}
+      title="${esc(set.has(d) ? `Showing ${d}: press to hide` : `Hidden: press to show ${d}`)}" class="${set.has(d) ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">${esc(d)} ${countHtml(counts.disp[d])}</button>`).join('');
+  return `<div data-start-states role="group" aria-label="State" class="flex flex-wrap items-center gap-s1">${states}</div>
+    <div data-start-disps role="group" aria-label="Disposition" class="flex flex-wrap items-center gap-s1">
+      <span class="text-caps uppercase tracking-caps text-ink-muted">Disposition</span>${disps}</div>`;
+}
+
+/** The controls drawn once (typing in the search box must not lose its place): search, order, layout. */
+export function controlsHtml(f) {
+  return `<div data-start-controls class="flex flex-wrap items-center gap-s2">
+    <input type="search" data-start-search value="${esc(f.q)}" aria-label="Search resources by name, kind or owner"
+      placeholder="Search by name, kind or owner" title="Filters as you type"
+      class="min-w-0 rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink placeholder:text-ink-muted">
+    <label class="flex items-center gap-s1 text-caveat text-ink-muted">Order
+      <select data-start-order title="How the cards are ordered" class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink">
+        ${Object.entries(ORDERS).map(([id, label]) => `<option value="${id}" ${f.order === id ? 'selected' : ''}>${esc(label)}</option>`).join('')}
+      </select></label>
+    <div role="group" aria-label="Layout" class="flex items-center gap-s1">
+      <button type="button" data-start-layout-choice="cards" ${pressed(f.layout === 'cards')} title="One card per resource" class="${f.layout === 'cards' ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">Cards</button>
+      <button type="button" data-start-layout-choice="list" ${pressed(f.layout === 'list')} title="One row per resource" class="${f.layout === 'list' ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">List</button>
+    </div></div>`;
+}
+
+/** One section: its heading, its cards (the first SECTION_LIMIT unless shown in full), and "Show all N". */
+export function sectionHtml(id, title, items, f, { expanded = false } = {}) {
+  if (!items.length) return '';
+  const shown = expanded ? items : items.slice(0, SECTION_LIMIT);
+  const grid = f.layout === 'list' ? 'display: flex; flex-direction: column; gap: 0.5rem;' : 'grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));';
+  return `<section data-start-section="${id}" class="mt-s3">
+    <h2 class="text-caps uppercase tracking-caps text-ink-muted">${esc(title)} ${countHtml(items.length)}</h2>
+    <div data-start-cards class="mt-s2 grid gap-s3" style="${grid}">
+      ${shown.map((it) => cardShellHtml(it.head, { layout: f.layout, order: f.order })).join('')}</div>
+    ${items.length > shown.length ? `<button type="button" data-start-show-all="${id}" class="mt-s2 cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">Show all ${countHtml(items.length)}</button>` : ''}
+  </section>`;
+}
+
+/** The sections for an arrangement: "Needs you" first, then the rest in the chosen order. */
+export function sectionsHtml(a, f, expanded = new Set()) {
+  const restTitle = f.state === 'all' || f.state === 'needs' ? 'Everything else' : STATE_LABELS[f.state];
+  const body = sectionHtml('needs', STATE_LABELS.needs, a.needs, f, { expanded: expanded.has('needs') })
+    + sectionHtml('rest', restTitle, a.rest, f, { expanded: expanded.has('rest') });
+  if (body) return body;
+  return `<p data-start-empty class="mt-s3 text-answer text-ink-muted">${esc(a.total ? (a.reading ? START_WORDS.reading : START_WORDS.noMatch) : START_WORDS.none)}</p>`;
+}
+
+/** The page frame: heading, what is showing, Add a resource, any kinds that could not be listed, the bar, then the
+ *  sections (filled by mountStart). */
+export function startPageHtml(list, f = DEFAULT_FILTERS) {
   const unread = (list && list.unread_words) || [];
   return `<section data-start-page class="min-w-0">
     <div class="flex flex-wrap items-baseline gap-s3">
       <h1 class="font-heading text-subtab font-semibold text-ink">${esc(START_WORDS.title)}</h1>
-      <span data-start-scope class="text-caveat text-ink-muted">${esc(START_WORDS.scope((list && list.scope_words) || 'every resource you can see'))}</span>
+      <span data-start-scope class="text-caveat text-ink-muted">${esc(list && list.investigation && list.scope_words ? START_WORDS.scope(list.scope_words) : '')}</span>
       ${addMenuHtml()}
     </div>
+    <div data-start-showing class="mt-s1 text-caveat text-ink" aria-live="polite"></div>
     ${unread.map((w) => `<div data-start-unread class="mt-s1 text-provenance text-state-warn">${esc(w)}</div>`).join('')}
-    <div data-start-cards class="mt-s3 grid gap-s3" style="grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));">
-      ${cards.length ? cards.map((c) => cardShellHtml(c)).join('') : `<p data-start-empty class="text-answer text-ink-muted">${esc(START_WORDS.none)}</p>`}
-    </div></section>`;
+    <div data-start-bar class="mt-s2 flex flex-col gap-s2">
+      ${controlsHtml(f)}
+      <div data-start-tabs-host></div>
+      <div data-start-chips-host class="flex flex-col gap-s1"></div>
+    </div>
+    <div data-start-sections></div></section>`;
 }
 
 const cardKey = (kind, slug) => `${kind}/${slug}`;
@@ -227,27 +501,38 @@ export async function runOverview(kind, slug, onLine = () => {}) {
   throw new Error(`no quick overview for a ${kindNoun(kind)} yet`);
 }
 
-/** Mount Start into `host`. `deps` = { investigation, onOpen(link), onAdd(kind), flightMs, listMs, concurrency }.
- *  Returns { ready, refreshCard, refreshFlights, refreshList, stop }: `ready` settles once every card's first read has
- *  come back. Timers stop by themselves once `host` no longer holds this page. */
+/** Mount Start into `host`. `deps` = { investigation, filters, onFilters(f), onOpen(link), onAdd(kind), flightMs, listMs,
+ *  concurrency }. `filters` is where the page opens (filtersFromSearch of the URL; DEFAULT_FILTERS without it);
+ *  `onFilters` is told every change, so app.js keeps the URL in step. Returns { ready, refreshCard, refreshFlights,
+ *  refreshList, stop, filters, setFilters }: `ready` settles once every card's first read has come back. Timers stop
+ *  by themselves once `host` no longer holds this page. */
 export function mountStart(host, deps = {}) {
-  const { investigation = '', onOpen = () => {}, onAdd = () => {}, flightMs = 10000, listMs = 30000, concurrency = 4 } = deps;
+  const { investigation = '', onOpen = () => {}, onAdd = () => {}, onFilters = () => {}, flightMs = 10000, listMs = 30000,
+    concurrency = 4 } = deps;
+  let f = { ...DEFAULT_FILTERS, ...(deps.filters || {}) };
   const heads = new Map();      // key -> list row
   const details = new Map();    // key -> card detail
   const ui = new Map();         // key -> { line, error, busy }
+  const expanded = new Set();   // sections shown in full
   const timers = [];
   let page = null;
+  let drawnSig = '';
+  let pending = null;
   const alive = () => !!page && page.isConnected && host.contains(page);
   const stop = () => { while (timers.length) clearInterval(timers.pop()); };
   const cardEl = (key) => page && [...page.querySelectorAll('[data-start-card]')].find((el) => el.dataset.startCard === key);
+  const items = () => [...heads.entries()].map(([key, head]) => ({ key, head, state: cardState(details.get(key), ui.get(key)) }));
 
   const paint = (key) => {
     const el = cardEl(key);
     const card = details.get(key);
     if (!el) return;
-    const body = el.querySelector('[data-start-body]');
     const head = heads.get(key);
-    if (card && card.error) { el.outerHTML = cardShellHtml(head, { error: card.error }); bindCard(key); return; }
+    if (card && card.error) {
+      el.outerHTML = cardShellHtml(head, { error: card.error, layout: f.layout, order: f.order });
+      bindCard(key);
+      return;
+    }
     if (!card) return;
     // The card's own read of the activity log is newer than the list's, when it has one.
     if (card.last_activity_at) {
@@ -255,16 +540,52 @@ export function mountStart(host, deps = {}) {
       if (looked) looked.textContent = START_WORDS.lookedAt(card.last_activity_at);
     }
     const u = ui.get(key) || {};
-    body.innerHTML = cardBodyHtml(u.busy ? { ...card, in_flight: true, in_flight_words: card.in_flight_words || u.line || 'running',
-      button: { ...card.button, enabled: false } } : card, u);
+    el.querySelector('[data-start-body]').innerHTML = cardBodyHtml(u.busy ? { ...card, in_flight: true, in_flight_words: card.in_flight_words || u.line || 'running',
+      button: { ...card.button, enabled: false } } : card, u, { layout: f.layout });
     bindCard(key);
+  };
+
+  /** Draw the counts, the tabs, the chips and the "showing" line; redraw the sections only when what they hold (or
+   *  how) has changed, so a card's read arriving does not move the page under the reader. */
+  const render = ({ force = false } = {}) => {
+    if (!alive()) return;
+    const a = arrange(items(), f);
+    page.querySelector('[data-start-showing]').textContent = headerWords(a, f);
+    page.querySelector('[data-start-tabs-host]').innerHTML = kindTabsHtml(f, a.counts);
+    page.querySelector('[data-start-chips-host]').innerHTML = chipsHtml(f, a.counts);
+    bindBar();
+    const shownKeys = (xs, id) => (expanded.has(id) ? xs : xs.slice(0, SECTION_LIMIT)).map((it) => it.key);
+    const sig = JSON.stringify([f.layout, f.order, f.state, shownKeys(a.needs, 'needs'), shownKeys(a.rest, 'rest'),
+      a.needs.length, a.rest.length, a.total ? a.reading > 0 : null]);
+    if (!force && sig === drawnSig) return;
+    drawnSig = sig;
+    const sections = page.querySelector('[data-start-sections]');
+    sections.innerHTML = sectionsHtml(a, f, expanded);
+    sections.querySelectorAll('[data-start-show-all]').forEach((b) => b.addEventListener('click', () => {
+      expanded.add(b.dataset.startShowAll);
+      render();
+    }));
+    for (const it of [...a.needs, ...a.rest]) {
+      if (details.has(it.key)) paint(it.key); else bindCard(it.key);
+    }
+  };
+  /** Many reads arrive together: one render for them, a moment later. */
+  const scheduleRender = () => {
+    if (pending) return;
+    pending = setTimeout(() => { pending = null; render(); }, 30);
+  };
+
+  const setFilters = (next) => {
+    f = { ...f, ...next };
+    onFilters({ ...f });
+    render();
   };
 
   const readCard = async (key) => {
     const head = heads.get(key);
     if (!head) return;
     try { details.set(key, await getStartCard(head.kind, head.slug)); } catch (e) { details.set(key, { error: (e && e.message) || String(e) }); }
-    if (alive()) paint(key);
+    if (alive()) { paint(key); scheduleRender(); }
   };
 
   const press = async (key) => {
@@ -284,16 +605,33 @@ export function mountStart(host, deps = {}) {
 
   function bindCard(key) {
     const el = cardEl(key);
-    if (!el) return;
+    if (!el || el.dataset.bound === '1') return;
+    el.dataset.bound = '1';
     const head = heads.get(key);
-    el.querySelectorAll('[data-start-open]').forEach((b) => b.addEventListener('click', () => onOpen({ type: head.kind, resource: head.slug })));
-    el.querySelectorAll('[data-start-link]').forEach((b) => b.addEventListener('click', () => {
-      let link = null;
-      try { link = JSON.parse(b.dataset.startLink); } catch { link = null; }
-      if (link) onOpen(link);
-    }));
-    el.querySelector('[data-start-run]')?.addEventListener('click', () => press(key));
+    // One listener on the card: the body is redrawn as reads arrive, and its buttons with it.
+    el.addEventListener('click', (ev) => {
+      const t = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+      if (!t || !el.contains(t)) return;
+      if (t.hasAttribute('data-start-open')) { onOpen({ type: head.kind, resource: head.slug }); return; }
+      if (t.hasAttribute('data-start-run')) { if (!t.disabled) press(key); return; }
+      if (t.hasAttribute('data-start-link')) {
+        let link = null;
+        try { link = JSON.parse(t.dataset.startLink); } catch { link = null; }
+        if (link) onOpen(link);
+      }
+    });
   }
+
+  const bindBar = () => {
+    page.querySelectorAll('[data-start-kind-tab]').forEach((b) => b.addEventListener('click', () => setFilters({ kind: b.dataset.startKindTab })));
+    page.querySelectorAll('[data-start-state]').forEach((b) => b.addEventListener('click', () => setFilters({ state: b.dataset.startState })));
+    page.querySelectorAll('[data-start-disp]').forEach((b) => b.addEventListener('click', () => {
+      const set = new Set(f.disp ?? defaultDispositions());
+      if (set.has(b.dataset.startDisp)) set.delete(b.dataset.startDisp); else set.add(b.dataset.startDisp);
+      const want = VALID_DISPOSITIONS.filter((d) => set.has(d));
+      setFilters({ disp: sameSet(new Set(want), new Set(defaultDispositions())) ? null : want });
+    }));
+  };
 
   const readAll = async (keys) => {
     const queue = [...keys];
@@ -306,16 +644,24 @@ export function mountStart(host, deps = {}) {
       b.closest('details')?.removeAttribute('open');
       onAdd(b.dataset.startAddKind);
     }));
-    for (const key of heads.keys()) bindCard(key);
+    const search = page.querySelector('[data-start-search]');
+    search?.addEventListener('input', () => setFilters({ q: search.value }));
+    const order = page.querySelector('[data-start-order]');
+    order?.addEventListener('change', () => setFilters({ order: order.value }));
+    page.querySelectorAll('[data-start-layout-choice]').forEach((b) => b.addEventListener('click', () => {
+      page.querySelectorAll('[data-start-layout-choice]').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+      setFilters({ layout: b.dataset.startLayoutChoice });
+    }));
   };
 
   const drawList = (list) => {
     heads.clear();
     for (const c of (list.cards || [])) heads.set(cardKey(c.kind, c.slug), c);
-    host.innerHTML = startPageHtml(list);
+    host.innerHTML = startPageHtml(list, f);
     page = host.querySelector('[data-start-page]');
+    drawnSig = '';
     bindPage();
-    for (const key of heads.keys()) if (details.has(key)) paint(key);
+    render({ force: true });
   };
 
   /** Read the list again: new resources get a card (and a read), gone ones leave. Cards already read keep their detail. */
@@ -325,9 +671,11 @@ export function mountStart(host, deps = {}) {
     if (!alive()) return;
     const before = new Set(heads.keys());
     const after = (list.cards || []).map((c) => cardKey(c.kind, c.slug));
-    // The same resources: leave the page as it is (an open menu, the scroll), so the timer is never felt.
+    // The same resources: leave the page as it is (an open menu, the scroll, the search box), so the timer is never felt.
     if (after.length === before.size && after.every((k) => before.has(k))) return;
+    const scroll = host.scrollTop;
     drawList(list);
+    host.scrollTop = scroll;
     const fresh = [...heads.keys()].filter((k) => !before.has(k));
     await readAll(fresh);
   };
@@ -346,16 +694,18 @@ export function mountStart(host, deps = {}) {
       host.innerHTML = `<section data-start-page><div data-start-list-error class="text-answer text-state-warn">${esc(START_WORDS.listFailed((e && e.message) || String(e)))}</div>
         <div class="mt-s2">${addMenuHtml()}</div></section>`;
       page = host.querySelector('[data-start-page]');
-      bindPage();
+      page.querySelectorAll('[data-start-add-kind]').forEach((b) => b.addEventListener('click', () => onAdd(b.dataset.startAddKind)));
       return;
     }
     if (!alive()) return;
     drawList(list);
     await readAll([...heads.keys()]);
+    if (pending) { clearTimeout(pending); pending = null; }
+    render();
   })();
 
   if (flightMs) timers.push(setInterval(() => { if (alive()) refreshFlights(); else stop(); }, flightMs));
   if (listMs) timers.push(setInterval(() => { if (alive()) refreshList(); else stop(); }, listMs));
 
-  return { ready, refreshCard: readCard, refreshFlights, refreshList, stop, key: cardKey };
+  return { ready, refreshCard: readCard, refreshFlights, refreshList, stop, key: cardKey, filters: () => ({ ...f }), setFilters };
 }
