@@ -549,35 +549,15 @@ def test_an_unread_re_import_is_never_called_stale_by_age_alone():
     assert known["stale"] is True and known["fix"] == ss.IMPORT
 
 
-def test_explorer_yaml_start_section_matches_the_settings_defaults():
-    """explorer.yaml's `start:` section is a reference copy of StartSettings (config.py): the two must not drift."""
-    import re
+def test_the_start_limits_are_not_in_explorer_yaml():
+    """Project owner's decision, 2026-12-08: "Move start: to config.py". StartSettings' defaults are written in
+    config.py, each set by its environment name; explorer.yaml has no start section to drift from them."""
     from pathlib import Path
 
     import yaml
 
-    from resource_explorer.config import StartSettings
-
     path = Path(ss.__file__).parent / "configdata" / "explorer.yaml"
-    start = yaml.safe_load(path.read_text())["start"]
-
-    def leaves(node, at=()):
-        if isinstance(node, dict):
-            for k, v in node.items():
-                yield from leaves(v, (*at, k))
-        else:
-            yield at, str(node)
-
-    fields = {f.alias: f.default for f in StartSettings.model_fields.values()}
-    seen = set()
-    for at, value in leaves(start):
-        m = re.fullmatch(r"\$\{(\w+):(\d+)\}", value)
-        assert m, f"start.{'.'.join(at)} is not an ${{ENV:default}} reference: {value!r}"
-        env, default = m.group(1), int(m.group(2))
-        assert env in fields, f"start.{'.'.join(at)} names {env}, which StartSettings does not read"
-        assert default == fields[env], f"{env}: explorer.yaml says {default}, config.py says {fields[env]}"
-        seen.add(env)
-    assert seen == set(fields), f"in config.py but not in explorer.yaml: {set(fields) - seen}"
+    assert "start" not in (yaml.safe_load(path.read_text()) or {})
 
 
 def test_a_failed_disposition_read_is_could_not_read_for_every_kind(reg, monkeypatch):

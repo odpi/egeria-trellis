@@ -68,6 +68,7 @@ def explorer_yaml() -> dict:
 
         data = yaml.safe_load(EXPLORER_YAML.read_text(encoding="utf-8"))
     except FileNotFoundError:
+        log.warning("configdata/explorer.yaml is missing; using the built-in defaults")
         return {}
     except Exception:
         log.warning("configdata/explorer.yaml could not be read; using the built-in defaults", exc_info=True)
@@ -864,17 +865,17 @@ class QualityChecksSettings(BaseSettings):
     model_config = _ENV_FILE_CONFIG
 
 
-class StartSettings(_YamlBacked):
+class StartSettings(BaseSettings):
     """The Start page's limits, and the catalogue scope's dormancy (project owner's decision, 2026-12-08: "the parameter
-    should be externalized with other parameters"). Each is set by its environment name, or in
-    `configdata/explorer.yaml`'s `start:` section, whose keys are these field names.
+    should be externalized with other parameters"). Each is set by its environment name; the defaults are written
+    here, not in `configdata/explorer.yaml` (project owner's decision, 2026-12-08: "Move start: to config.py"). An
+    admin store for them comes later.
 
     `stale_*_days`: a card is stale when its last survey, or its last import, is older than this many days, per
     kind. 30 each by default. A survey of open data is not run yet; its limit is here so the setting exists before it is.
     `dormancy_days`: the catalogue scope's dormancy threshold (`catalogue_scope.activity_for`): zero writes counted
     over at least this many days of cumulative-counter evidence. 90 by default (designer round 2, 2026-10-05)."""
 
-    yaml_path: ClassVar[tuple[str, ...]] = ("start",)
     stale_survey_repo_days: int = Field(default=30, ge=1, alias="START_STALE_DAYS_SURVEY_REPO")
     stale_survey_db_days: int = Field(default=30, ge=1, alias="START_STALE_DAYS_SURVEY_DB")
     stale_survey_filesystem_days: int = Field(default=30, ge=1, alias="START_STALE_DAYS_SURVEY_FILESYSTEM")

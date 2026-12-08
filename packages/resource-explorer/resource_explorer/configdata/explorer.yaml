@@ -50,11 +50,5 @@ agents:
   max_retries: 10
   stream_responses: true
 
-# The Start page's stale limits and the catalogue scope's dormancy (config.py StartSettings).
-start:
-  stale_survey_repo_days: "${START_STALE_DAYS_SURVEY_REPO:30}"
-  stale_survey_db_days: "${START_STALE_DAYS_SURVEY_DB:30}"
-  stale_survey_filesystem_days: "${START_STALE_DAYS_SURVEY_FILESYSTEM:30}"
-  stale_survey_open_data_days: "${START_STALE_DAYS_SURVEY_OPEN_DATA:30}"
-  stale_import_open_data_days: "${START_STALE_DAYS_IMPORT_OPEN_DATA:30}"
-  dormancy_days: "${DORMANCY_DAYS:90}"
+# The Start page's stale limits and the catalogue scope's dormancy are not here: their defaults are in config.py
+# (StartSettings), each set by its environment name (project owner's decision, 2026-12-08).
