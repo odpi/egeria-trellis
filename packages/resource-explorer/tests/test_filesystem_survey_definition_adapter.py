@@ -152,12 +152,14 @@ def test_run_filesystem_inventory_and_publish_roundtrip():
 
         assert report_guid == "report-guid-1"
 
-        # Egeria's own folder-survey annotation names (SurveyFolderAnnotationType), verbatim.
+        # Egeria's own folder-survey annotation names (SurveyFolderAnnotationType), verbatim, where RE measures a
+        # section as Egeria does; RE's own name for one it measures differently (no Egeria reference data was read
+        # here, and RE's request for action is a count): one measure, one history.
         names = {a.annotation_type_name for a in captured_annotations}
         assert "Capture File Counts" in names
         assert "Profile File Extensions" in names
-        assert "Profile File Types" in names
-        assert "Missing File Reference Data" in names
+        assert "Profile File Types (built-in reference data)" in names
+        assert "Count of Files Missing Reference Data" in names
         assert "Profile File Names to External Log" not in names
         assert not any("schema-profiled" in a.summary for a in captured_annotations)
         body = e._asset_maker.create_asset.call_args.kwargs["body"]

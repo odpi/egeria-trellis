@@ -14,7 +14,7 @@ from resource_explorer.surveyors.annotation_props import build_annotation_props
 from resource_explorer.surveyors.egeria_publisher import EgeriaPublisher, sub_resource_display_name
 from resource_explorer.surveyors.file_type_profile import (
     CAPTURE_FILE_COUNTS, DEFAULT_NAMES, PROFILE_ASSET_TYPES, PROFILE_FILE_EXTENSIONS, PROFILE_FILE_NAMES,
-    PROFILE_FILE_TYPES, build_file_type_annotations, file_names_log_annotation,
+    PROFILE_FILE_TYPES, SELECTED_ASSET_TYPES, build_file_type_annotations, file_names_log_annotation,
 )
 from resource_explorer.surveyors.sub_surveyors.file_inventory import FileInventorySurveyor
 from resource_explorer.surveyors.survey_snapshot import annotation_from_dict, annotation_to_dict
@@ -57,9 +57,12 @@ class TestEgeriaNamesVerbatim:
                        (PROFILE_FILE_EXTENSIONS, "ResourceProfileAnnotation"),
                        (PROFILE_FILE_TYPES, "ResourceProfileAnnotation")}
         assert {a.annotation_type_name for a in anns} <= set(DEFAULT_NAMES)
-        assert (CAPTURE_FILE_COUNTS, PROFILE_FILE_EXTENSIONS, PROFILE_FILE_TYPES, PROFILE_ASSET_TYPES) == DEFAULT_NAMES
+        assert (CAPTURE_FILE_COUNTS, PROFILE_FILE_EXTENSIONS, PROFILE_FILE_TYPES, SELECTED_ASSET_TYPES) == DEFAULT_NAMES
         assert (CAPTURE_FILE_COUNTS, PROFILE_FILE_EXTENSIONS, PROFILE_FILE_TYPES, PROFILE_ASSET_TYPES) == (
             "Capture File Counts", "Profile File Extensions", "Profile File Types", "Profile Asset Types")
+        # A repository's asset types are the Curate selection, not Egeria's "Profile Asset Types" (every file's
+        # potential type): its own name, so it is never taken for Egeria's measure (one measure, one history).
+        assert SELECTED_ASSET_TYPES == "Selected Asset Types"
 
     def test_counts_equal_the_inventory(self, registry):
         by = _by_name(build_file_type_annotations(registry, "egeria_git", surveyed_at="x"))
@@ -127,16 +130,16 @@ class TestEgeriaNamesVerbatim:
 
     def test_asset_types_profile_equals_the_selection_and_is_absent_without_one(self, registry):
         names = {a.annotation_type_name for a in build_file_type_annotations(registry, "egeria_git", surveyed_at="x")}
-        assert PROFILE_ASSET_TYPES not in names, "nothing chosen is not a measured zero"
+        assert SELECTED_ASSET_TYPES not in names, "nothing chosen is not a measured zero"
         for loc, kind in (("", "folder"), ("src", "folder"), ("LICENSE", "file"), ("src/a.py", "file")):
             with registry._conn() as conn:
                 conn.execute("INSERT INTO sub_resources (resource_type, resource_slug, locator, kind, cataloged_at,"
                              " source_finding, detail_json, egeria_guid) VALUES ('repo','egeria_git',?,?,'t','','{}','')",
                              (loc, kind))
         by = _by_name(build_file_type_annotations(registry, "egeria_git", surveyed_at="x"))
-        assert by[PROFILE_ASSET_TYPES].value_count == {"FileFolder": 2, "DataFile": 2}
+        assert by[SELECTED_ASSET_TYPES].value_count == {"FileFolder": 2, "DataFile": 2}
         assert by[CAPTURE_FILE_COUNTS].resource_properties["Number of asset types"] == 2
-        assert by[PROFILE_ASSET_TYPES].additional_properties["basis"] == "the selection on Curate"
+        assert by[SELECTED_ASSET_TYPES].additional_properties["basis"] == "the selection on Curate"
 
     def test_the_inventory_step_emits_them_and_they_survive_the_snapshot(self, registry, tmp_path):
         from unittest.mock import patch
@@ -145,7 +148,7 @@ class TestEgeriaNamesVerbatim:
              patch("resource_explorer.ingestion.pipeline.IngestionPipeline._record_line_census"):
             anns = FileInventorySurveyor(proj, registry, local_path=str(tmp_path), surveyed_at="2026-10-07T00:00:00").run()
         names = {a.annotation_type_name for a in anns}
-        assert set(DEFAULT_NAMES) - {PROFILE_ASSET_TYPES} <= names
+        assert set(DEFAULT_NAMES) - {SELECTED_ASSET_TYPES} <= names
         kept = [annotation_from_dict(annotation_to_dict(a)) for a in anns]
         assert [type(a) for a in kept] == [type(a) for a in anns]
         assert kept[2].value_count == anns[2].value_count and kept[2].annotation_type_name == anns[2].annotation_type_name

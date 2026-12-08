@@ -180,6 +180,25 @@ class Annotation:
     #: confirmed data-class matches of a cataloged DataFile. A platform built before #9499 ignores the key.
     described_element_guid: str = ""
 
+    #: One measure, one history (project owner, 2026-12-08). Egeria (odpi/egeria #9500) updates an annotation that
+    #: has the same described element, type, annotationType and annotationSubject instead of creating another, so
+    #: the subject says WHICH measure or finding this is, and a re-survey of it becomes a new version of the same
+    #: annotation (`annotation_props.annotation_subject`). These say what is measured; all are optional.
+    #:
+    #: `measured_path`: the path of the thing a measure measures, when it is not `item_key` (a file system's own
+    #: folder: Egeria's folder survey names it by its full path, FolderSurveyService :1903).
+    measured_path: str = ""
+    #: `subject_kind`: MEASURE, FINDING or EVENT, when this annotation is not the kind its type usually is
+    #: (`annotation_props.SUBJECT_KINDS`). Empty means its type's kind.
+    subject_kind: str = ""
+    #: Egeria's measurementTime (when the measurement was made, ISO 8601), measurementScope (how much was measured:
+    #: "whole tree", "sample of 10,000 rows") and measurementState (Egeria's MeasurementState names: "measured",
+    #: "nothing found", "not measured", "not applicable", "failed"). Empty means not stated: the time is then the
+    #: survey's own (`annotation_props.measurement_fields`), and Egeria sets the state to "measured".
+    measurement_time: str = ""
+    measurement_scope: str = ""
+    measurement_state: str = ""
+
 
 @dataclass
 class ResourceMeasureAnnotation(Annotation):

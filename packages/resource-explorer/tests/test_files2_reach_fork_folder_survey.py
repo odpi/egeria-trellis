@@ -470,6 +470,14 @@ EGERIA_NAMES = {"Capture File Counts", "Profile File Extensions", "Profile File 
                 "Profile Deployed Implementation Types", "Missing File Reference Data", "Inaccessible files"}
 
 
+def _sections(names) -> set:
+    """Egeria's section for each published name: RE publishes a section it measures differently under its own name
+    (folder_survey_annotations.RE_NAMES; one measure, one history), which reads as the same section."""
+    from resource_explorer.surveyors.filesystem.folder_survey_annotations import egeria_section
+
+    return {egeria_section(n) for n in names}
+
+
 def _tree(tmp_path):
     root = tmp_path / "walkme"
     (root / "data" / "deep" / "deeper").mkdir(parents=True)
@@ -495,8 +503,12 @@ def test_the_walk_publishes_egerias_annotation_types_and_never_the_names_log(reg
     sd = _walk(registry, _tree(tmp_path))
     specs = folder_specs(sd, directory_name="/x/walkme")
     names = {s["annotation_type_name"] for s in specs}
-    assert names <= EGERIA_NAMES and "Profile File Names to External Log" not in names
-    assert {"Capture File Counts", "Profile File Extensions", "Profile File Types"} <= names
+    assert _sections(names) <= EGERIA_NAMES and "Profile File Names to External Log" not in names
+    assert {"Capture File Counts", "Profile File Extensions", "Profile File Types"} <= _sections(names)
+    # No Egeria reference data was read here, so the classifier's profiles are RE's own, and Egeria's shared
+    # "Capture File Counts" leaves out the counts a classifier decides.
+    assert "Profile File Types (built-in reference data)" in names and "Profile File Types" not in names
+    assert {s["measured_path"] for s in specs} == {"/x/walkme"}, "the subject is the folder's path, as Egeria's"
     measure = next(s for s in specs if s["annotation_type_name"] == "Capture File Counts")
     # FileDirectoryMetric display names, verbatim (read from Egeria's source, FileDirectoryMetric.java)
     assert measure["resource_properties"]["Number of files"] == "5"
@@ -566,7 +578,7 @@ def test_the_published_report_names_resource_explorer_and_says_when_capped(regis
     assert "capped" in props["description"] and "not the whole tree" in props["description"]
     assert props["additionalProperties"]["walkCapped"] == "true"
     assert props["additionalProperties"]["surveyor"] == "Resource Explorer"
-    assert {a.annotation_type_name for a in made} <= EGERIA_NAMES
+    assert _sections({a.annotation_type_name for a in made}) <= EGERIA_NAMES
     assert "Profile File Names to External Log" not in {a.annotation_type_name for a in made}
 
 

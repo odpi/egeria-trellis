@@ -12,9 +12,15 @@ same way. The names come from Egeria's source, not from memory:
 * `AnalysisStep`: "Profiling Associated Resources" for the measurements and profiles, "Produce Exceptions" for the two
   requests for action.
 
-"Profile File Names to External Log" is NEVER built here, and since fix round 1 NO path or file name reaches any annotation
-property at all: the publish carries counts only (`folder_specs` without `include_paths`). The paths stay in Resource
-Explorer's registry and the /next card shows them from there.
+"Profile File Names to External Log" is NEVER built here, and since fix round 1 no file name and no path inside the
+tree reaches any annotation property: the publish carries counts only (`folder_specs` without `include_paths`). The
+paths stay in Resource Explorer's registry and the /next card shows them from there.
+
+**Decision (project owner, 2026-12-08):** one exception, the annotationSubject. It is the surveyed folder's own path,
+as Egeria's folder survey writes it (FolderSurveyService :1903), so the two engines' surveys of one folder are one
+annotation per measure. The folder's own element in Egeria already holds that path. Where RE measures a section
+differently from Egeria (its built-in classifier, its counted requests for action), it publishes it under RE's own
+name (RE_NAMES), so it never updates Egeria's.
 
 Three pure layers, so each is testable without Egeria:
 
@@ -47,9 +53,40 @@ INACCESSIBLE_FILES = "Inaccessible files"
 #: AnalysisStep.PRODUCE_ACTIONS.getName(), used by the two requests for action.
 PRODUCE_EXCEPTIONS_STEP = "Produce Exceptions"
 
-#: Every annotation name this builder may emit. "Profile File Names to External Log" is deliberately absent.
+#: Every section this builder may emit, by Egeria's name for it. "Profile File Names to External Log" is deliberately
+#: absent. Where RE measures a section differently from Egeria it publishes it under RE's own name (RE_NAMES).
 EMITTED_NAMES = (CAPTURE_FILE_COUNTS, PROFILE_FILE_EXTENSIONS, PROFILE_FILE_TYPES, PROFILE_ASSET_TYPES,
                  PROFILE_DEP_IMPL_TYPES, MISSING_REF_DATA, INACCESSIBLE_FILES)
+
+# ── RE's own names, where RE's measure is not Egeria's (one measure, one history: project owner, 2026-12-08) ─────────
+# Egeria (odpi/egeria #9500) keeps one annotation per measure and updates it on every survey, whichever engine made
+# it. A measure RE makes differently from Egeria must not update Egeria's, or a change of engine would read as a
+# change in the data; so it has its own annotationType, named for how it differs.
+#: Whose file reference data classified the files (`classify_for_folder_survey`'s "reference_data").
+EGERIA_REFERENCE_DATA = "egeria"
+BUILTIN_REFERENCE_DATA = "built-in"
+#: The three profiles a classifier decides. RE's carry Egeria's name only when every file was classified from Egeria's
+#: own reference data; otherwise RE's built-in table had a hand in them, and they are named for it.
+CLASSIFIER_PROFILES = (PROFILE_FILE_TYPES, PROFILE_ASSET_TYPES, PROFILE_DEP_IMPL_TYPES)
+BUILTIN_SUFFIX = " (built-in reference data)"
+#: Egeria's two requests for action point at a log file of the names; RE's carry a count and no names (counts only).
+MISSING_REF_DATA_COUNT = "Count of Files Missing Reference Data"
+INACCESSIBLE_FILES_COUNT = "Count of Inaccessible Files"
+#: Egeria's name -> RE's own name for the same section, measured RE's way.
+RE_NAMES = {MISSING_REF_DATA: MISSING_REF_DATA_COUNT, INACCESSIBLE_FILES: INACCESSIBLE_FILES_COUNT,
+            **{n: f"{n}{BUILTIN_SUFFIX}" for n in CLASSIFIER_PROFILES}}
+_EGERIA_NAME_OF = {v: k for k, v in RE_NAMES.items()}
+
+
+def egeria_section(name: str) -> str:
+    """The section an annotation name is, by Egeria's name for it: RE's own names read as the section they measure."""
+    return _EGERIA_NAME_OF.get(name, name)
+
+
+def check_name_of(name: str) -> str:
+    """The stable check name of one section (the qualifiedName's check): from Egeria's name, so a section keeps its
+    identity whichever name it is published under."""
+    return egeria_section(name).lower().replace(" ", "_")
 
 # ── FileDirectoryMetric display names (the keys of "Capture File Counts" resourceProperties) ─────────────────────
 M_FILE_COUNT = "Number of files"
@@ -70,6 +107,10 @@ M_INACCESSIBLE = "Number of inaccessible files"
 M_LAST_CREATED = "Last file creation time"
 M_LAST_MODIFIED = "Last file modification time"
 M_LAST_ACCESSED = "Last file access time"
+
+#: The counts of "Capture File Counts" a classifier decides: left out of the publish when RE's built-in table, not
+#: Egeria's reference data, classified the files (`folder_specs`).
+CLASSIFIER_COUNTS = (M_FILE_TYPES, M_ASSET_TYPES, M_DEPLOYED_TYPES, M_UNCLASSIFIED)
 
 #: display name -> the camelCase `FileDirectoryMetric.getName()` that keys `jsonProperties`.
 JSON_NAME = {
@@ -122,13 +163,17 @@ def classify_for_folder_survey(paths: Iterable[str]) -> dict:
     unclassified: list[str] = []
     names: set[str] = set()
     total = 0
+    builtin = 0
     for path in paths:
         total += 1
         name = Path(path).name
         names.add(name)
         ext = helper.get_file_extension(name)
         ext_counts[ext or "(none)"] += 1
-        meta = cache.lookup(name, ext) or {}
+        meta, source = cache.lookup_with_source(name, ext)
+        meta = meta or {}
+        if source == cache.SOURCE_BUILTIN:
+            builtin += 1
         ft, at, di = meta.get("fileType"), meta.get("assetTypeName"), meta.get("deployedImplementationType")
         if ft:
             file_types[ft] += 1
@@ -142,6 +187,9 @@ def classify_for_folder_survey(paths: Iterable[str]) -> dict:
         "file_count": total, "extension_counts": dict(ext_counts), "file_type_counts": dict(file_types),
         "asset_type_counts": dict(asset_types), "deployed_type_counts": dict(deployed),
         "unclassified_count": len(unclassified), "unclassified_sample": unclassified[:20],
+        # Whose reference data classified the files: EGERIA_REFERENCE_DATA only when Egeria's own was read and no file
+        # was classified from the built-in table, so the three profiles mean what Egeria's mean (`folder_specs`).
+        "reference_data": (EGERIA_REFERENCE_DATA if cache.has_egeria_data and not builtin else BUILTIN_REFERENCE_DATA),
         "unique_filename_count": len(names), "source": "egeria-or-builtin-reference-data",
     }
 
@@ -183,7 +231,8 @@ def folder_specs(sd: dict, *, directory_name: str = "", include_paths: bool = Fa
     """The walk's `survey_data` as neutral annotation specs under Egeria's names. Pure.
 
     **Counts only, by default (fix round 1, M3, coordinator ruling pending the owner's word).** No file path and no file or
-    folder name goes into any spec unless `include_paths` is True: that is for Resource Explorer's OWN reader (the card,
+    folder name goes into any spec's properties unless `include_paths` is True (the one exception is `measured_path`,
+    the surveyed folder's own path, which becomes the subject only: project owner, 2026-12-08): that is for Resource Explorer's OWN reader (the card,
     which shows the paths from RE's registry), never for the publish. On the owner's tree the paths include names like
     `.env` and `.omsecrets`, and Egeria is a shared catalog. `directory_name` is likewise only used with `include_paths`.
 
@@ -191,14 +240,26 @@ def folder_specs(sd: dict, *, directory_name: str = "", include_paths: bool = Fa
     without classification) is left out, not published as an empty profile."""
     cls = sd.get("classification") or {}
     metrics = _metrics(sd)
+    # One measure, one history (2026-12-08): the three classifier profiles carry Egeria's names only when Egeria's
+    # reference data classified every file; otherwise RE's names (RE_NAMES), and the publish's "Capture File Counts",
+    # which Egeria shares, leaves out the four counts a classifier decides. RE's own reader keeps them.
+    egeria_classified = cls.get("reference_data") == EGERIA_REFERENCE_DATA
+    if not egeria_classified and not include_paths:
+        metrics = {k: v for k, v in metrics.items() if k not in CLASSIFIER_COUNTS}
     json_props = {JSON_NAME[k]: v for k, v in metrics.items() if k in JSON_NAME}
     if directory_name and include_paths:
         json_props["directoryName"] = directory_name
 
     def spec(name: str, kind: str, **extra) -> dict:
         summary, explanation = _TEXT[name]
-        return {"annotation_type_name": name, "kind": kind, "analysis_step": EGERIA_ANALYSIS_STEP,
-                "summary": summary, "explanation": explanation, **extra}
+        published = name if (name not in RE_NAMES or (name in CLASSIFIER_PROFILES and egeria_classified)) \
+            else RE_NAMES[name]
+        # The subject of every section is the surveyed folder's path, as Egeria's folder survey writes it
+        # (FolderSurveyService :1903). The project owner ruled on 2026-12-08 that this path may go to Egeria, as
+        # the subject only: the folder's own element already holds it. No other path or name does.
+        return {"annotation_type_name": published, "check_name": check_name_of(name), "kind": kind,
+                "analysis_step": EGERIA_ANALYSIS_STEP, "summary": summary, "explanation": explanation,
+                **({"measured_path": directory_name} if directory_name else {}), **extra}
 
     specs = [spec(CAPTURE_FILE_COUNTS, "measure", resource_properties=metrics, json_properties=json_props)]
     for name, key in ((PROFILE_FILE_EXTENSIONS, "extension_counts"), (PROFILE_FILE_TYPES, "file_type_counts"),
@@ -222,18 +283,28 @@ def folder_specs(sd: dict, *, directory_name: str = "", include_paths: bool = Fa
     return specs
 
 
-def to_annotations(specs: list[dict], *, additional: dict | None = None) -> list:
-    """Neutral specs -> `survey_report` annotation objects for the publish. `additional` rides in each annotation's
-    `additionalProperties` (RE's envelope: surveyor, walk limits, capped), which Egeria's own types do not carry."""
+def to_annotations(specs: list[dict], *, additional: dict | None = None, scope: str = "") -> list:
+    """Neutral specs -> `survey_report` annotation objects for the publish.
+
+    `additional` (RE's envelope: surveyor, walk limits, capped) rides in the `additionalProperties` of RE's OWN
+    annotations only. A measure Egeria's folder survey also writes (`annotation_props.EGERIA_FOLDER_MEASURES`) is one
+    annotation that both engines update, and an update changes only the properties sent, so an envelope there would
+    sit stale beside Egeria's newer counts: it goes on the report instead, which already carries it. `scope` is each
+    annotation's measurementScope ("whole tree", or how the walk was capped)."""
+    from resource_explorer.surveyors.annotation_props import EGERIA_FOLDER_MEASURES
     from resource_explorer.surveyors.survey_report import (
         RequestForActionAnnotation, ResourceMeasureAnnotation, ResourceProfileAnnotation,
     )
 
     out = []
     for s in specs:
-        cname = s["annotation_type_name"].lower().replace(" ", "_")     # a stable identity for the check, per annotation
+        # a stable identity for the check, per annotation: from Egeria's name for the section, whichever it is sent as
+        cname = s.get("check_name") or check_name_of(s["annotation_type_name"])
+        shared = s["annotation_type_name"] in EGERIA_FOLDER_MEASURES
         common = dict(analysis_step=s["analysis_step"], annotation_type_name=s["annotation_type_name"],
-                      summary=s["summary"], explanation=s["explanation"], additional_properties=dict(additional or {}))
+                      summary=s["summary"], explanation=s["explanation"],
+                      additional_properties={} if shared else dict(additional or {}),
+                      measured_path=s.get("measured_path", ""), measurement_scope=scope)
         if s["kind"] == "measure":
             out.append(ResourceMeasureAnnotation(check_name=cname, **common,
                                                  resource_properties=dict(s["resource_properties"]),
@@ -290,7 +361,8 @@ def read_folder_survey(annotations: list[dict]) -> dict:
     names log."""
     by_name: dict[str, dict] = {}
     for a in annotations:
-        name = a.get("annotation_type_name") or a.get("annotation_type") or ""
+        # RE's own names (RE_NAMES) read as the section they measure, so a report under either name reads the same.
+        name = egeria_section(a.get("annotation_type_name") or a.get("annotation_type") or "")
         if name and name != PROFILE_FILE_NAMES:
             by_name.setdefault(name, a)
     measure = by_name.get(CAPTURE_FILE_COUNTS)

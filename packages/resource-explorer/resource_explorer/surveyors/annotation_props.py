@@ -121,6 +121,304 @@ EGERIA_PROPERTIES_CLASSES = {
 }
 
 
+#: odpi/egeria #9500 (b66fa79c): Egeria's AnnotationHandler reuses an existing annotation instead of creating one when
+#: it describes the same element and has the same type, the same annotationType and the same annotationSubject
+#: (`annotationMatches`, AnnotationHandler.java lines 838-858). The new properties are merged over the old ones, and
+#: of several matches the oldest is kept and the others are deleted (lines 602-660). A null subject matches a null
+#: subject, so before this every finding of one type on one element was one finding to Egeria: two data-class matches
+#: on two columns of one file were merged into one, and a second survey wrote into the first survey's annotations.
+ANNOTATION_SUBJECT_KEY = "annotationSubject"
+
+#: One measure, one history (project owner, 2026-12-08; replaces the "item @ run" subject of the same morning). Every
+#: annotation is one of three kinds, and each kind has one subject rule, the one Egeria's own surveys use:
+#:
+#:   MEASURE  a value that changes over time (counts, profiles, fingerprints, schema, grain). Subject: the path of the
+#:            thing measured (a folder, a file, a table, a column). A re-survey, by RE or by Egeria, updates the same
+#:            annotation, so its versions are the measure's history (Egeria's metadata-element history read).
+#:   FINDING  something found that holds while it is true (a data-class match, a proposal, a quality issue, a request
+#:            for action). Subject: the check and the item ("check::item"). The same finding found again updates it.
+#:   EVENT    a one-off record that is never updated. Subject: the item and the run ("item @ run"), always new.
+#:
+#: The run time is in the subject only for an event. Surveys are kept apart by the annotation's versions and the
+#: report each version is linked to (ReportedAnnotation), not by the subject.
+MEASURE = "measure"
+FINDING = "finding"
+EVENT = "event"
+
+#: The usual kind of each annotation type (tests/test_annotation_subject.py fails on a type with none). An annotation
+#: that is not its type's usual kind says so in `subject_kind`.
+SUBJECT_KINDS: dict[AnnotationType, str] = {
+    AnnotationType.RESOURCE_MEASURE:         MEASURE,
+    AnnotationType.RESOURCE_PROFILE:         MEASURE,
+    AnnotationType.RESOURCE_PROFILE_LOG:     MEASURE,
+    AnnotationType.RESOURCE_PHYSICAL_STATUS: MEASURE,
+    AnnotationType.FINGERPRINT:              MEASURE,
+    AnnotationType.DATA_GRAIN:               MEASURE,
+    AnnotationType.SCHEMA_ANALYSIS:          MEASURE,
+    AnnotationType.CLASSIFICATION:           FINDING,
+    AnnotationType.QUALITY_SCORE:            FINDING,
+    AnnotationType.DATA_CLASS:               FINDING,
+    AnnotationType.REQUEST_FOR_ACTION:       FINDING,
+    AnnotationType.RELATIONSHIP:             FINDING,
+}
+
+#: The measures Egeria's own folder survey writes under these names (SurveyFolderAnnotationType at odpi/egeria
+#: b66fa79c). For these RE sends exactly Egeria's subject, the measured folder's path, so a folder surveyed by
+#: Egeria and then by RE (or the other way round) has one annotation per measure. Every other measure is RE's own,
+#: and its subject also names the check, so two of RE's checks that share an annotationType never meet.
+EGERIA_FOLDER_MEASURES = frozenset({
+    "Capture File Counts", "Profile File Extensions", "Profile File Types", "Profile Asset Types",
+    "Profile Deployed Implementation Types", "Profile File Names to External Log",
+})
+
+#: Between the item and the run in an event's subject.
+SUBJECT_RUN_SEPARATOR = " @ "
+
+#: The resource kinds whose qualifiedNames name them after "Annotation::"; a repository's and open data's do not.
+_NAMED_KINDS = ("PostgreSQL", "FileSystem")
+
+
+def _is_run_time(segment: str) -> bool:
+    from datetime import datetime
+
+    try:
+        datetime.fromisoformat(segment)
+    except ValueError:
+        return False
+    return "T" in segment
+
+
+def qualified_name_parts(qualified_name: str) -> tuple[str, str, str] | None:
+    """(resource slug, run, item) from one of RE's annotation qualifiedNames; None when it is not in RE's shape.
+
+    RE's names are `Annotation::[PostgreSQL::|FileSystem::]{slug}::{run}::{item}`, where the run is the survey's time,
+    or a kind of run and its time (`class_match::{time}`, `fingerprints::{time}`), and the item is the check and its
+    item key, or the legacy index (`survey_report.annotation_qualified_name`)."""
+    parts = (qualified_name or "").split("::")
+    if len(parts) < 4 or parts[0] != "Annotation":
+        return None
+    named = parts[1] in _NAMED_KINDS
+    slug = parts[2] if named else parts[1]
+    rest = parts[3:] if named else parts[2:]
+    if len(rest) >= 2 and _is_run_time(rest[0]):
+        run, item = rest[0], rest[1:]
+    elif len(rest) >= 3 and _is_run_time(rest[1]):
+        run, item = f"{rest[0]}::{rest[1]}", rest[2:]
+    else:
+        return None
+    item_text = "::".join(item)
+    return (slug, run, item_text) if item_text else None
+
+
+def subject_from_qualified_name(qualified_name: str) -> str:
+    """An event's subject, "item @ run", from one of RE's annotation qualifiedNames; the name itself when it is not
+    in RE's shape (still unique: no two annotations share a qualifiedName)."""
+    parts = qualified_name_parts(qualified_name)
+    if parts is None:
+        return qualified_name
+    _slug, run, item = parts
+    return f"{item}{SUBJECT_RUN_SEPARATOR}{run}"
+
+
+def subject_kind(ann) -> str:
+    """MEASURE, FINDING or EVENT for one annotation: its own `subject_kind`, else its type's (SUBJECT_KINDS).
+
+    An annotation with no `check_name` has no identity that lasts from one survey to the next (its qualifiedName
+    ends in its position in the run, `annotation_qualified_name`), so it is an EVENT whatever its type: giving it a
+    lasting subject could update one finding with another's values."""
+    explicit = (getattr(ann, "subject_kind", "") or "").strip().lower()
+    if explicit:
+        if explicit not in (MEASURE, FINDING, EVENT):
+            raise ValueError(f"unknown subject kind {explicit!r}")
+        return explicit
+    if not (getattr(ann, "check_name", "") or "").strip():
+        return EVENT
+    return SUBJECT_KINDS.get(ann.annotation_type, EVENT)
+
+
+def annotation_subject(ann, qualified_name: str) -> str:
+    """The annotationSubject for one annotation, by its kind (`subject_kind`).
+
+    * MEASURE: the path of the thing measured: `measured_path`, else `item_key` (a table, a column, a folder), else
+      the resource itself (its slug, from the qualifiedName). One of Egeria's folder measures (EGERIA_FOLDER_MEASURES)
+      gets exactly that path, as Egeria's folder survey writes it; any other measure gets the path and its check,
+      "path [check]".
+    * FINDING: the check and the item, "check::item", as in the qualifiedName.
+    * EVENT: "item @ run" (`subject_from_qualified_name`).
+    """
+    from resource_explorer.surveyors.survey_report import _sanitise_name_part
+
+    kind = subject_kind(ann)
+    parts = qualified_name_parts(qualified_name)
+    if kind == EVENT or parts is None:
+        return subject_from_qualified_name(qualified_name)
+    slug, _run, item = parts
+    if kind == FINDING:
+        return item
+    check = _sanitise_name_part(getattr(ann, "check_name", "") or "")
+    path = ((getattr(ann, "measured_path", "") or "").strip() or (getattr(ann, "item_key", "") or "").strip()
+            or slug)
+    if _annotation_type_name(ann, ann.annotation_type) in EGERIA_FOLDER_MEASURES:
+        return path
+    return f"{path} [{check}]" if check else path
+
+
+#: Egeria's MeasurementState names (odpi/egeria b66fa79c, refdata/MeasurementState.java). measurementState is free
+#: text to Egeria; these are the values it lists.
+MEASUREMENT_STATES = ("measured", "nothing found", "not measured", "not applicable", "failed")
+
+#: The measurement properties #9500 added to AnnotationProperties (with annotationSubject): an Egeria without it
+#: refuses each in strict mode (`create_annotation_in_egeria`).
+MEASUREMENT_TIME_KEY = "measurementTime"
+MEASUREMENT_SCOPE_KEY = "measurementScope"
+MEASUREMENT_STATE_KEY = "measurementState"
+NEW_IN_9500_KEYS = (ANNOTATION_SUBJECT_KEY, MEASUREMENT_TIME_KEY, MEASUREMENT_SCOPE_KEY, MEASUREMENT_STATE_KEY)
+
+
+def egeria_date(value: str) -> str:
+    """One time as Egeria reads a Date ("2026-12-08T15:04:05.000+00:00"); "" when it is not a time. A time with no
+    zone is UTC, as every survey time RE records is."""
+    from datetime import UTC, datetime
+
+    text = (value or "").strip()
+    if not text:
+        return ""
+    try:
+        when = datetime.fromisoformat(text)
+    except ValueError:
+        return ""
+    when = (when.replace(tzinfo=UTC) if when.tzinfo is None else when).astimezone(UTC)
+    return when.strftime("%Y-%m-%dT%H:%M:%S.") + f"{when.microsecond // 1000:03d}+00:00"
+
+
+def measurement_fields(ann, qualified_name: str) -> dict:
+    """measurementTime, measurementScope and measurementState for one annotation, each only when known.
+
+    The time is the measurement's own: `measurement_time`, else the `measuredAt` of its envelope, else the survey's
+    time from its qualifiedName. The scope and state are sent only when the annotation states them; Egeria sets the
+    state to "measured" when none is sent."""
+    out: dict = {}
+    parts = qualified_name_parts(qualified_name)
+    run_time = ""
+    if parts is not None:
+        run = parts[1].split("::")[-1]
+        run_time = run
+    envelope = getattr(ann, "additional_properties", None) or {}
+    when = egeria_date(getattr(ann, "measurement_time", "") or "") or egeria_date(str(envelope.get("measuredAt") or "")) \
+        or egeria_date(run_time)
+    if when:
+        out[MEASUREMENT_TIME_KEY] = when
+    scope = (getattr(ann, "measurement_scope", "") or "").strip()
+    if scope:
+        out[MEASUREMENT_SCOPE_KEY] = scope
+    state = (getattr(ann, "measurement_state", "") or "").strip()
+    if state:
+        out[MEASUREMENT_STATE_KEY] = state
+    return out
+
+
+def ensure_annotation_subject(body: dict) -> dict:
+    """An annotation body enqueued before it carried a subject, given one for the drain.
+
+    The outbox replays the body built at enqueue time, so a row queued before annotations carried a subject has none.
+    Without one, #9500 would adopt the oldest subject-less annotation of its type, which may be another finding. It
+    gets the event subject from its own qualifiedName ("item @ run"): unique to it, so it never updates another
+    finding; the next survey writes it with its lasting subject. Any other body is returned unchanged."""
+    props = body.get("properties") if isinstance(body, dict) else None
+    if not isinstance(props, dict) or props.get(ANNOTATION_SUBJECT_KEY) or not props.get("qualifiedName"):
+        return body
+    return {**body, "properties": {**props, ANNOTATION_SUBJECT_KEY: subject_from_qualified_name(props["qualifiedName"])}}
+
+
+def subject_key(ann, qualified_name: str) -> tuple[str, str]:
+    """(annotationType, annotationSubject) of one annotation as it is published: which measure or finding it is."""
+    return _annotation_type_name(ann, ann.annotation_type), annotation_subject(ann, qualified_name)
+
+
+def match_read_back(every: list[dict], annotations: list, names: list[str], *, created: list | None = None,
+                    relinked: dict[int, str] | None = None) -> dict[int, str]:
+    """{index: GUID} for each of this publish's annotations a READ of its report found; the indices not found are
+    absent. `every` is the report's annotations as `egeria_survey_reader` reads them; `names` the published name of
+    each annotation (`annotation_qualified_name`).
+
+    Matched in turn, so a reused annotation is still found:
+    1. by its published name;
+    2. by the GUID its create returned (`created`), when the report holds that GUID: Egeria (#9500) answers a re-survey
+       with the annotation it updated, which keeps its first survey's name;
+    3. by its annotationType and annotationSubject (`subject_key`), when exactly one annotation the report holds has
+       them and no other index took it: a re-survey whose create's answer was not kept.
+    `relinked` ({index: GUID}): annotations re-linked rather than created; each is found by that GUID only."""
+    relinked = relinked or {}
+    by_name = {a.get("qualified_name"): a.get("guid") or "" for a in every if a.get("qualified_name")}
+    held = {a.get("guid") for a in every if a.get("guid")}
+    by_subject: dict[tuple[str, str], list[str]] = {}
+    for a in every:
+        if a.get("annotation_subject") and a.get("guid"):
+            by_subject.setdefault((a.get("annotation_type") or "", a["annotation_subject"]), []).append(a["guid"])
+    out: dict[int, str] = {}
+    pending: list[int] = []
+    for i, ann in enumerate(annotations):
+        if i in relinked:
+            if relinked[i] in held:
+                out[i] = relinked[i]
+            continue
+        made = created[i] if created and i < len(created) else None
+        if names[i] in by_name:
+            out[i] = by_name[names[i]]
+        elif made and made in held:
+            out[i] = made
+        else:
+            pending.append(i)
+    taken = set(out.values())
+    for i in pending:
+        if not by_subject or not hasattr(annotations[i], "annotation_type"):
+            continue
+        found = [g for g in by_subject.get(subject_key(annotations[i], names[i]), []) if g not in taken]
+        if len(found) == 1:
+            out[i] = found[0]
+            taken.add(found[0])
+    return out
+
+
+def annotation_version(discovery, guid: str) -> int | None:
+    """The version Egeria holds for one annotation, read back by GUID; None when it cannot be read or told.
+
+    Egeria's answer to a create is a GUID, whether #9500 created the annotation or reused an older one and merged
+    the new finding over it (DataDiscoveryRESTServices drops AnnotationHandler's `created` flag). A created one is
+    version 1; a reused one has been updated, so it is later. Used to count what a publish created."""
+    try:
+        raw = discovery.get_annotation_by_guid(guid, output_format="JSON", graph_query_depth=0)
+    except Exception as exc:  # noqa: BLE001 -- unknown, said as unknown
+        log.warning("Could not read annotation %s back to see whether Egeria created it: %s", guid, exc)
+        return None
+    if isinstance(raw, list):
+        raw = raw[0] if len(raw) == 1 else None
+    if not isinstance(raw, dict):
+        return None
+    versions = raw.get("versions")
+    if not isinstance(versions, dict):
+        versions = (raw.get("elementHeader") or {}).get("versions") if isinstance(raw.get("elementHeader"), dict) else None
+    version = (versions or {}).get("version") if isinstance(versions, dict) else None
+    if isinstance(version, bool) or not isinstance(version, int):
+        return None
+    return version
+
+
+#: What a version read-back says about one create (`created_or_merged`).
+CREATED = "created"
+MERGED = "merged"
+UNCHECKED = "unchecked"
+
+
+def created_or_merged(discovery, guid: str) -> str:
+    """CREATED when Egeria holds the annotation at version 1, MERGED when later (#9500 reused an existing annotation
+    and merged this finding over it), UNCHECKED when the version could not be read."""
+    version = annotation_version(discovery, guid)
+    if version is None:
+        return UNCHECKED
+    return CREATED if version == 1 else MERGED
+
+
 #: The key, inside a ClassificationAnnotation's `properties`, that holds every classification it proposes (a JSON
 #: list, first = `classificationName`) when it proposes more than one. Read back by egeria_reader.
 CANDIDATES_KEY = "candidateClassifications"
@@ -198,9 +496,11 @@ def build_annotation_props(ann, qualified_name: str) -> dict:
         "class": egeria_class,
         "qualifiedName": qualified_name,
         "annotationType": _annotation_type_name(ann, atype),
+        ANNOTATION_SUBJECT_KEY: annotation_subject(ann, qualified_name),
         "summary": ann.summary,
         "analysisStep": ann.analysis_step,
         "confidence": ann.confidence,
+        **measurement_fields(ann, qualified_name),
     }
     if ann.explanation:
         props["explanation"] = ann.explanation
@@ -426,7 +726,39 @@ def create_annotation_in_egeria(discovery, body: dict):
     pyegeria cannot send it (it validates the body as a NewElementRequestBody and would drop the key, or refuse the
     class), so the key is left out and the body sent as a NewElementRequestBody, with a warning: Egeria then takes
     the resource the report describes as the described element, as it did before #9499.
+
+    An Egeria without #9500 has no annotationSubject, measurementTime, measurementScope or measurementState. In
+    strict mode (6.4-SNAPSHOT) it refuses the whole annotation for one of them (OPEN-METADATA-400-028), so a refusal
+    with that id, of a body that carries any of them, is sent once more without them (NEW_IN_9500_KEYS). That Egeria
+    does not reuse annotations, so the subject is not needed there. A second refusal is raised as it stands. On an
+    Egeria with #9500 they are declared, so they cannot be the cause.
     """
+    try:
+        return _create_annotation_once(discovery, body)
+    except Exception as exc:
+        if not _refused_for_subject(exc, body):
+            raise
+        log.warning("This Egeria refused the properties odpi/egeria #9500 added (annotationSubject, measurement*); "
+                    "annotation %s is sent without them", (body.get("properties") or {}).get("qualifiedName", "?"))
+        props = {k: v for k, v in body["properties"].items() if k not in NEW_IN_9500_KEYS}
+        return _create_annotation_once(discovery, {**body, "properties": props})
+
+
+#: Egeria's message id for a property its properties class does not declare (strict mode, 6.4-SNAPSHOT).
+UNDECLARED_PROPERTY_MESSAGE_ID = "OPEN-METADATA-400-028"
+
+
+def _refused_for_subject(exc: BaseException, body: dict) -> bool:
+    """Whether a failed create may have been refused for a property #9500 added (see create_annotation_in_egeria)."""
+    props = body.get("properties") if isinstance(body, dict) else None
+    if not isinstance(props, dict) or not any(k in props for k in NEW_IN_9500_KEYS):
+        return False
+    from resource_explorer.egeria_absence import egeria_error_detail
+
+    return UNDECLARED_PROPERTY_MESSAGE_ID in f"{egeria_error_detail(exc)} {exc}"
+
+
+def _create_annotation_once(discovery, body: dict):
     described = body.get(DESCRIBED_ELEMENT_KEY) if isinstance(body, dict) else None
     if not described:
         return discovery.create_annotation(body=body)
@@ -504,8 +836,15 @@ def publish_annotations(
     qualified_name_prefix: str,
     *,
     skip: frozenset[int] | set[int] = frozenset(),
+    outcome: dict | None = None,
 ) -> list[str | None]:
     """Create one Annotation element per item in `annotations`, idempotently.
+
+    `outcome`, when given, is filled with what Egeria did with the creates: `created`, `merged` and `unchecked`, each
+    a list of indices. A create is read back by GUID (`created_or_merged`): version 1 is created now; a later version
+    means #9500 updated an annotation that was already there (the same measure or finding, by its subject), which
+    is how a re-survey is meant to land: a new version of it. That keeps its GUID. A merge into an annotation THIS
+    publish wrote (two of its annotations with one subject) is None, counted once.
 
     `skip`: indices NOT to create (None in their place, nothing looked up). The profile publish reshape passes the
     value-profile measures it re-links to an existing annotation instead; the list is passed whole so every other
@@ -561,6 +900,10 @@ def publish_annotations(
     assert_unique_qualified_names(qualified_name_prefix, annotations)
 
     guids: list[str | None] = []
+    returned: dict[str, int] = {}  # GUID -> the index that created it in this publish
+    counted = outcome if outcome is not None else {}
+    for key in (CREATED, MERGED, UNCHECKED):
+        counted.setdefault(key, [])
     for i, ann in enumerate(annotations):
         if i in skip:
             guids.append(None)
@@ -583,6 +926,7 @@ def publish_annotations(
         if existing_guid:
             log.debug("Annotation %s already exists (GUID %s) — not re-creating",
                       qualified_name, existing_guid)
+            returned.setdefault(existing_guid, i)
             guids.append(existing_guid)
             continue
 
@@ -615,6 +959,23 @@ def publish_annotations(
             guids.append(None)
             continue
 
+        if guid in returned:
+            # Egeria #9500 reused an annotation this publish already wrote, so two of this publish's annotations had
+            # one subject: one element now. A subject rule that should have told them apart did not (`annotation_subject`).
+            # It is counted once: the caller's count of what landed is what Egeria holds, not the creates that answered.
+            log.warning("Annotation %d (%s, %s) was merged by Egeria into annotation %d (GUID %s); counted once",
+                        i, ann.annotation_type.value, qualified_name, returned[guid], guid)
+            counted[MERGED].append(i)
+            guids.append(None)
+            continue
+        state = created_or_merged(discovery, guid)
+        counted[state].append(i)
+        if state == MERGED:
+            # One measure, one history: a measure or finding Egeria already held is updated, and this survey is its
+            # new version (its report is linked to it). Expected, not a fault.
+            log.info("Annotation %d (%s, %s) updated annotation %s, which Egeria already held: a new version of it",
+                     i, ann.annotation_type.value, qualified_name, guid)
+        returned[guid] = i
         guids.append(guid)
     return guids
 
