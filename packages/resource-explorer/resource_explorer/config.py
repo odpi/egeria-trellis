@@ -1,17 +1,25 @@
-"""Pydantic settings: each class's defaults here, overridden by environment variables and .env (`_ENV_FILE_CONFIG`).
+"""Pydantic settings. For each setting, the first of these that gives it a value wins:
 
-configdata/explorer.yaml is not read at runtime (see `resolve_model_tier`); its sections, `start:` among them, are
-reference copies of these defaults."""
+1. an environment variable (the field's alias, or its name);
+2. .env (`_ENV_FILE_CONFIG`, for the classes that declare it);
+3. configdata/explorer.yaml, for the sections it has (`_YamlBacked`, project owner's decision, 2026-12-08);
+4. the default written here.
+
+The yaml's values match these defaults, so reading it changes nothing until someone edits it. A `${NAME:default}`
+value in it names an environment variable the setting already reads; the yaml supplies only the default."""
 from __future__ import annotations
 
+import functools
 import logging
 import os
+import re
 from pathlib import Path
 import json
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, ClassVar, Optional
 
 from pydantic import AliasChoices, BaseModel, BeforeValidator, Field, model_validator
-from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from pydantic.fields import FieldInfo
+from pydantic_settings import BaseSettings, NoDecode, PydanticBaseSettingsSource, SettingsConfigDict
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +52,67 @@ _ENV_FILES = (_PACKAGE_ENV, ".env")
 _ENV_FILE_CONFIG = SettingsConfigDict(
     populate_by_name=True, env_file=_ENV_FILES, env_file_encoding="utf-8", extra="ignore",
 )
+
+
+#: configdata/explorer.yaml, read at runtime (one layer above the code defaults; see the module docstring).
+EXPLORER_YAML = Path(__file__).resolve().parent / "configdata" / "explorer.yaml"
+_ENV_REF = re.compile(r"^\$\{(\w+):(.*)\}$")
+
+
+@functools.lru_cache(maxsize=1)
+def explorer_yaml() -> dict:
+    """The yaml as a dict, read once per process; {} when it is missing or cannot be read (logged), so the settings
+    fall back to the code defaults rather than failing to start."""
+    try:
+        import yaml
+
+        data = yaml.safe_load(EXPLORER_YAML.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except Exception:
+        log.warning("configdata/explorer.yaml could not be read; using the built-in defaults", exc_info=True)
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def yaml_value(value: Any) -> Any:
+    """A yaml value as a setting's default: `${NAME:default}` gives `default` (NAME is the environment variable the
+    setting itself reads, a higher layer); anything else is itself."""
+    m = _ENV_REF.match(value) if isinstance(value, str) else None
+    return m.group(2) if m else value
+
+
+def yaml_section(path: tuple[str, ...]) -> dict:
+    """The scalar values of one yaml section (nested sections are their own classes' business)."""
+    node: Any = explorer_yaml()
+    for key in path:
+        node = node.get(key) if isinstance(node, dict) else None
+    return {k: yaml_value(v) for k, v in node.items() if not isinstance(v, dict)} if isinstance(node, dict) else {}
+
+
+class YamlSectionSource(PydanticBaseSettingsSource):
+    """A settings source for one yaml section: the class's fields that the section names, keyed as pydantic reads
+    them (alias first). Unknown keys are ignored here; a test pins that the yaml names only real fields."""
+
+    def get_field_value(self, field: FieldInfo, field_name: str) -> tuple[Any, str, bool]:
+        values = yaml_section(getattr(self.settings_cls, "yaml_path", ()))
+        return values.get(field_name), field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        values = yaml_section(getattr(self.settings_cls, "yaml_path", ()))
+        return {(f.alias or name): values[name] for name, f in self.settings_cls.model_fields.items() if name in values}
+
+
+class _YamlBacked(BaseSettings):
+    """A settings class with a section in configdata/explorer.yaml (`yaml_path`): the yaml sits above the code
+    defaults and below the environment and .env."""
+
+    yaml_path: ClassVar[tuple[str, ...]] = ()
+
+    @classmethod
+    def settings_customise_sources(cls, settings_cls, init_settings, env_settings, dotenv_settings,
+                                   file_secret_settings):
+        return init_settings, env_settings, dotenv_settings, file_secret_settings, YamlSectionSource(settings_cls)
 
 
 def parse_str_list(value: Any, setting: str = "setting") -> list[str]:
@@ -196,7 +265,8 @@ TIER_PRESETS: dict[str, dict[str, Any]] = {
 }
 
 
-class OllamaConfig(BaseSettings):
+class OllamaConfig(_YamlBacked):
+    yaml_path: ClassVar[tuple[str, ...]] = ("llm", "ollama")
     base_url: str = "http://localhost:11434"
     model: str = "llama3.1:8b"
     temperature: float = 0.1
@@ -212,30 +282,35 @@ class OllamaConfig(BaseSettings):
     max_tokens: int = 4096
 
 
-class OpenAIConfig(BaseSettings):
+class OpenAIConfig(_YamlBacked):
+    yaml_path: ClassVar[tuple[str, ...]] = ("llm", "openai")
     model: str = "gpt-4o-mini"
     temperature: float = 0.1
 
 
-class AnthropicConfig(BaseSettings):
+class AnthropicConfig(_YamlBacked):
+    yaml_path: ClassVar[tuple[str, ...]] = ("llm", "anthropic")
     model: str = "claude-haiku-4-5-20251001"
     temperature: float = 0.1
 
 
-class LLMConfig(BaseSettings):
+class LLMConfig(_YamlBacked):
+    yaml_path: ClassVar[tuple[str, ...]] = ("llm",)
     backend: str = "ollama"  # ollama | openai | anthropic
     ollama: OllamaConfig = Field(default_factory=OllamaConfig)
     openai: OpenAIConfig = Field(default_factory=OpenAIConfig)
     anthropic: AnthropicConfig = Field(default_factory=AnthropicConfig)
 
 
-class EmbeddingsConfig(BaseSettings):
+class EmbeddingsConfig(_YamlBacked):
+    yaml_path: ClassVar[tuple[str, ...]] = ("embeddings",)
     model: str = "all-MiniLM-L6-v2"
     device: str = "auto"  # auto | mps | cuda | cpu
     dimension: int = 384
 
 
-class RAGConfig(BaseSettings):
+class RAGConfig(_YamlBacked):
+    yaml_path: ClassVar[tuple[str, ...]] = ("rag",)
     top_k: int = 10
     min_score: float = 0.15
     max_collections_per_query: int = 3
@@ -247,14 +322,16 @@ class RAGConfig(BaseSettings):
     budget_tokens: Optional[int] = None
 
 
-class CacheConfig(BaseSettings):
+class CacheConfig(_YamlBacked):
+    yaml_path: ClassVar[tuple[str, ...]] = ("cache",)
     ttl_seconds: int = 3600
     max_size: int = 1000
     backend: str = "memory"  # memory | redis
     redis_url: str = ""
 
 
-class GitHubConfig(BaseSettings):
+class GitHubConfig(_YamlBacked):
+    yaml_path: ClassVar[tuple[str, ...]] = ("github",)
     token: str = Field(default="", alias="GITHUB_TOKEN")
     webhook_secret: str = Field(default="", alias="GITHUB_WEBHOOK_SECRET")
     requests_per_hour: int = 5000
@@ -275,13 +352,15 @@ class GitHubConfig(BaseSettings):
     model_config = _ENV_FILE_CONFIG
 
 
-class MLflowConfig(BaseSettings):
+class MLflowConfig(_YamlBacked):
+    yaml_path: ClassVar[tuple[str, ...]] = ("observability", "mlflow")
     enabled: bool = True
     tracking_uri: str = "http://localhost:5025"
     experiment_name: str = "project-explorer"
 
 
-class PhoenixConfig(BaseSettings):
+class PhoenixConfig(_YamlBacked):
+    yaml_path: ClassVar[tuple[str, ...]] = ("observability", "phoenix")
     enabled: bool = True
     collector_endpoint: str = "http://localhost:6006/v1/traces"
     #: Phoenix groups spans by project, and everything that does not name one
@@ -294,7 +373,8 @@ class PhoenixConfig(BaseSettings):
     project_name: str = "resource-explorer"
 
 
-class ObservabilityConfig(BaseSettings):
+class ObservabilityConfig(_YamlBacked):
+    yaml_path: ClassVar[tuple[str, ...]] = ("observability",)
     mlflow: MLflowConfig = Field(default_factory=MLflowConfig)
     phoenix: PhoenixConfig = Field(default_factory=PhoenixConfig)
     #: Retained so an explicit sqlite:/// path still resolves, and because
@@ -310,7 +390,8 @@ class ObservabilityConfig(BaseSettings):
     )
 
 
-class AgentsConfig(BaseSettings):
+class AgentsConfig(_YamlBacked):
+    yaml_path: ClassVar[tuple[str, ...]] = ("agents",)
     max_iterations: int = 20
     max_retries: int = 10
     stream_responses: bool = True
@@ -783,17 +864,17 @@ class QualityChecksSettings(BaseSettings):
     model_config = _ENV_FILE_CONFIG
 
 
-class StartSettings(BaseSettings):
+class StartSettings(_YamlBacked):
     """The Start page's limits, and the catalogue scope's dormancy (project owner's decision, 2026-12-08: "the parameter
-    should be externalized with other parameters"). Each is set by its environment name; `configdata/explorer.yaml`'s
-    `start:` section lists the same names and defaults for reference (RE does not read that file at runtime, see
-    `resolve_model_tier`).
+    should be externalized with other parameters"). Each is set by its environment name, or in
+    `configdata/explorer.yaml`'s `start:` section, whose keys are these field names.
 
     `stale_*_days`: a card is stale when its last survey, or its last import, is older than this many days, per
     kind. 30 each by default. A survey of open data is not run yet; its limit is here so the setting exists before it is.
     `dormancy_days`: the catalogue scope's dormancy threshold (`catalogue_scope.activity_for`): zero writes counted
     over at least this many days of cumulative-counter evidence. 90 by default (designer round 2, 2026-10-05)."""
 
+    yaml_path: ClassVar[tuple[str, ...]] = ("start",)
     stale_survey_repo_days: int = Field(default=30, ge=1, alias="START_STALE_DAYS_SURVEY_REPO")
     stale_survey_db_days: int = Field(default=30, ge=1, alias="START_STALE_DAYS_SURVEY_DB")
     stale_survey_filesystem_days: int = Field(default=30, ge=1, alias="START_STALE_DAYS_SURVEY_FILESYSTEM")
@@ -855,10 +936,9 @@ def resolve_model_tier() -> str:
     unrecognised value is logged and skipped rather than raised, so a typo
     degrades to the default instead of failing startup.
 
-    (Unlike egeria-advisor, RE has no runtime YAML config loader —
-    configdata/explorer.yaml is not read at runtime — so there is no
-    ``llm.tier`` yaml fallback to check here; the env var and the default
-    are the only two sources.)
+    (configdata/explorer.yaml is read at runtime for its sections, but it has
+    no ``llm.tier`` key, so there is no yaml fallback to check here; the env
+    var and the default are the only two sources.)
     """
     env_tier = os.environ.get("EXPLORER_MODEL_TIER", "").strip()
     if env_tier:
