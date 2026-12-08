@@ -236,11 +236,17 @@ def subject_kind(ann) -> str:
     return SUBJECT_KINDS.get(ann.annotation_type, EVENT)
 
 
+#: (slug, check) pairs whose slug fallback has been logged in this process.
+_SLUG_SUBJECT_WARNED: set = set()
+
+
 def annotation_subject(ann, qualified_name: str) -> str:
     """The annotationSubject for one annotation, by its kind (`subject_kind`).
 
     * MEASURE: the path of the thing measured: `measured_path`, else `item_key` (a table, a column, a folder), else
-      the resource itself (its slug, from the qualifiedName). One of Egeria's folder measures (EGERIA_FOLDER_MEASURES)
+      the resource itself (its slug, from the qualifiedName). The slug is a last resort, only where no path exists
+      at all, and is logged at warning (once per resource and check): a whole file system's measures carry its root
+      path (`folder_survey_annotations.to_annotations`'s `root_path`). One of Egeria's folder measures (EGERIA_FOLDER_MEASURES)
       gets exactly that path, as Egeria's folder survey writes it; any other measure gets the path and its check,
       "path [check]".
     * FINDING: the check and the item, "check::item", as in the qualifiedName.
@@ -256,8 +262,13 @@ def annotation_subject(ann, qualified_name: str) -> str:
     if kind == FINDING:
         return item
     check = _sanitise_name_part(getattr(ann, "check_name", "") or "")
-    path = ((getattr(ann, "measured_path", "") or "").strip() or (getattr(ann, "item_key", "") or "").strip()
-            or slug)
+    path = (getattr(ann, "measured_path", "") or "").strip() or (getattr(ann, "item_key", "") or "").strip()
+    if not path:
+        path = slug
+        if (slug, check) not in _SLUG_SUBJECT_WARNED:
+            _SLUG_SUBJECT_WARNED.add((slug, check))
+            log.warning("annotation subject: no measured path for %r on %r; the subject falls back to the resource "
+                        "slug", check, slug)
     if _annotation_type_name(ann, ann.annotation_type) in EGERIA_FOLDER_MEASURES:
         return path
     return f"{path} [{check}]" if check else path

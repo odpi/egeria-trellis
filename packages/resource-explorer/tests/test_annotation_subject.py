@@ -540,3 +540,39 @@ def test_the_drain_raises_merged_for_an_updated_annotation():
         egeria_outbox._create_annotation(clients, build_annotation_body(ann, annotation_qualified_name(RUN1, 0, ann),
                                                                         "report-1"))
     assert got.value.guid == older
+
+
+# ── A whole file system's measures: the root's path, never the slug (laz gate on 6804b311, 2026-12-08) ─────────────
+
+ROOT = "/data/layouts/run-history"          # synthetic; the gate's shape: a root attached to an existing folder
+EXT_RUN = "Annotation::FileSystem::run_history::2026-12-08T20:13:00"
+
+
+def _extension_annotations(root_path: str = ROOT):
+    from resource_explorer.surveyors.filesystem import walk_extensions as we
+    from resource_explorer.surveyors.filesystem.folder_survey_annotations import to_annotations
+
+    specs = we.extension_specs({"walk_extensions": {"hashing": {"algorithm": "SHA-256", "limit_bytes": 0, "off": False,
+                                                                "hashed_files": 4, "hashed_bytes": 1024}}})
+    assert specs and not any(s.get("measured_path") for s in specs)   # the walk's extensions name no path themselves
+    return to_annotations(specs, additional={"surveyor": "resource-explorer"}, scope="whole tree", root_path=root_path)
+
+
+def test_a_whole_tree_measure_takes_the_root_path_as_its_subject():
+    for i, a in enumerate(_extension_annotations()):
+        subject = build_annotation_props(a, annotation_qualified_name(EXT_RUN, i, a))[ANNOTATION_SUBJECT_KEY]
+        assert subject == f"{ROOT} [{a.check_name}]"
+        assert "run_history" not in subject                          # not the file system slug
+
+
+def test_a_measure_with_no_path_at_all_falls_back_to_the_slug_and_says_so(caplog):
+    from resource_explorer.surveyors import annotation_props
+
+    annotation_props._SLUG_SUBJECT_WARNED.clear()
+    anns = _extension_annotations(root_path="")
+    with caplog.at_level("WARNING", logger=annotation_props.__name__):
+        for _ in range(2):                                            # warned once per resource and check, not per call
+            subject = build_annotation_props(anns[0], annotation_qualified_name(EXT_RUN, 0, anns[0]))[ANNOTATION_SUBJECT_KEY]
+    assert subject == f"run_history [{anns[0].check_name}]"
+    warned = [r for r in caplog.records if "falls back to the resource slug" in r.getMessage()]
+    assert len(warned) == 1 and "run_history" in warned[0].getMessage()

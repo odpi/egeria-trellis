@@ -579,7 +579,7 @@ class EgeriaFileSystemSurveyor:
         # on a measure Egeria's folder survey also writes (`to_annotations`).
         scope = walk_scope(limits, envelope)
         envelope["measurementScope"] = scope
-        annotations = to_annotations(specs, additional=envelope, scope=scope)
+        annotations = to_annotations(specs, additional=envelope, scope=scope, root_path=canonical_mount)
 
         # Data profiling failures — RE-specific (no Egeria native equivalent),
         # surfaced so a run with many malformed files doesn't read as silent.
