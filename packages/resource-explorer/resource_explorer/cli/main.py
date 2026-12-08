@@ -2673,8 +2673,8 @@ def filesystem_list():
             fs.display_name,
             fs.local_mount_point,
             fs.canonical_mount_point or fs.local_mount_point,
-            str(fs.file_count),
-            str(fs.data_file_count),
+            "not counted" if fs.file_count is None else str(fs.file_count),
+            "not counted" if fs.data_file_count is None else str(fs.data_file_count),
             last_surveyed,
         )
         

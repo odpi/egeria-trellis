@@ -703,3 +703,14 @@ def test_kinds_of_data_found_counts_proposed_classes_as_a_database_does(reg):
                              _m("/y/a.csv", "phone", "Phone")])
     c = ss.card(reg, "filesystem", "walked")
     assert c["numbers"][2]["value"] == 2            # two classes proposed, whether or not established
+
+
+def test_a_count_no_survey_took_is_not_counted_yet_never_none_found(reg):
+    reg.add_filesystem_survey("fresh", "2026-12-07T10:00:00", {"total_files": 12})          # files taken, data files not
+    c = ss.card(reg, "filesystem", "fresh")
+    assert c["numbers"][0]["value"] == 12
+    assert c["numbers"][1]["state"] == ss.NOT_COUNTED_YET
+    reg.add_filesystem_survey("fresh", "2026-12-08T10:00:00", {})                             # a run that took neither
+    c = ss.card(reg, "filesystem", "fresh")
+    assert c["numbers"][0]["value"] == 12, "the last taken count stands"
+    assert c["numbers"][1]["state"] == ss.NOT_COUNTED_YET

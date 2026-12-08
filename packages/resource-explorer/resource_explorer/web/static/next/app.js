@@ -1113,9 +1113,9 @@ export function renderIntentNav() {
 
   $('chat-toggle').addEventListener('click', () => {
     const nowOpen = !$('app-grid').classList.contains('rail-closed');
-    setRailOpen(!nowOpen, { persist: !shellIsNarrow() });
+    setRailOpen(!nowOpen, { persist: !railCrowdsPage() });
   });
-  setRailOpen(railIsOpen() && !shellIsNarrow(), { persist: false });
+  setRailOpen(railIsOpen() && !railCrowdsPage(), { persist: false });
 
   wireSidebarDrawer();
   wireTextSize();
@@ -3262,7 +3262,7 @@ function railIsShowing() {
 /** Open the rail if it is not showing. On a narrow shell this is a tap that
  *  is not written back over the wide-screen preference. */
 export function ensureRailShowing() {
-  if (!railIsShowing()) setRailOpen(true, { persist: !shellIsNarrow() });
+  if (!railIsShowing()) setRailOpen(true, { persist: !railCrowdsPage() });
 }
 
 /* The evidence slot has three writers -- showEvidence, openMembers and the
@@ -3345,8 +3345,12 @@ export function railFrame(kind, forWhat, bodyHtml, { sub = '', actions = '' } = 
  * screen on a phone. So a narrow shell starts closed regardless, and opening
  * it there is a deliberate tap that is not written back over the preference.
  */
-function shellIsNarrow() {
-  return window.matchMedia('(max-width: 780px)').matches;
+/** At 1100px and below an open Ask rail covers the page (Start's read-back review: it overlapped from 781 to 1100px),
+ *  so it starts closed there, whatever was saved; one press opens it. Opening or closing it there is not saved, so a
+ *  wide window keeps its own choice. Exported for the harness. */
+export const RAIL_CROWDS_AT = 1100;
+export function railCrowdsPage() {
+  return window.matchMedia(`(max-width: ${RAIL_CROWDS_AT}px)`).matches;
 }
 
 function setRailOpen(open, { persist = true } = {}) {
@@ -3476,6 +3480,8 @@ export function showStart() {
 }
 
 function renderStartPane(el) {
+  // A repaint of the shell (a perspective, a sidebar chip) keeps the Start already showing: no card is read again.
+  if (startCtl?.reuse?.(el, { investigation: state.investigation || '', filters: state.startFilters || {} })) return;
   startCtl?.stop();
   startCtl = mountStart(el, {
     investigation: state.investigation || '',

@@ -775,3 +775,43 @@ test('an open data import time that could not be read says so, never "not import
   assert.equal(sv.importedWords({ kind: 'open_data', imported_at: null }), 'not imported');
   assert.match(sv.importedWords({ kind: 'open_data', imported_at: '2026-12-01T00:00:00Z' }), /^imported /);
 });
+
+test('the Ask rail starts closed at 1100px and below, where it would cover the page', async () => {
+  const { window } = await env('');
+  const app = await import('/static/next/app.js');
+  const at = (w) => { window.matchMedia = (q) => ({ matches: w <= Number((q.match(/max-width:\s*(\d+)px/) || [])[1]),
+    addEventListener() {}, removeEventListener() {} }); return app.railCrowdsPage(); };
+  assert.equal(app.RAIL_CROWDS_AT, 1100);
+  assert.equal(at(900), true);
+  assert.equal(at(1100), true);
+  assert.equal(at(1101), false);
+  assert.equal(at(1400), false);
+});
+
+test('a repaint of the shell keeps Start: no card is read again', async () => {
+  const { host, calls, ctl } = await mount({ list: { cards: [head('repo', 'demo')], unread: [], unread_words: [], scope_words: 'x' },
+    cards: { 'repo/demo': REPO_NEW } });
+  const reads = () => calls.filter((c) => /\/api\/start/.test(c.url)).length;
+  const before = reads();
+  assert.equal(ctl.reuse(host, { investigation: '', filters: { state: 'all' } }), true);
+  await tick(40);
+  assert.equal(reads(), before, 'nothing read again');
+  assert.ok(cardOf(host, 'repo/demo'), 'the card is still there');
+  assert.equal(ctl.reuse(host, { investigation: 'inv-1', filters: {} }), false, 'another investigation mounts afresh');
+});
+
+test('an open dataset\'s "not published yet" link finds its publish block', async () => {
+  const { document } = await env('');
+  const { scrollToSection } = await import('/static/next/start-view.js');
+  const page = document.createElement('div');
+  page.innerHTML = '<div data-od-publish></div>';
+  document.body.appendChild(page);
+  assert.equal(await scrollToSection(document, 'publish', { tries: 1, intervalMs: 0 }), true);
+});
+
+test('the card says "last activity", what it counts, not "last looked at"', async () => {
+  await env('');
+  const { START_WORDS } = await import('/static/next/start-view.js');
+  assert.equal(START_WORDS.lookedAt(''), 'no activity yet');
+  assert.match(START_WORDS.lookedAt('2026-12-01T10:00:00Z'), /^last activity /);
+});

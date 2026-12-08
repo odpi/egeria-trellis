@@ -43,7 +43,9 @@ export const START_WORDS = {
   none: 'No resources here yet. Add one to get started.',
   noMatch: 'Nothing here matches these filters.',
   owner: (words) => words,
-  lookedAt: (iso) => (iso ? `last looked at ${ago(iso)}` : 'not looked at yet'),
+  // Says what it counts: any run on the resource (its newest activity row), not a survey, so "last activity 15d ago"
+  // beside "Not surveyed yet" is no contradiction (the project owner's walk).
+  lookedAt: (iso) => (iso ? `last activity ${ago(iso)}` : 'no activity yet'),
   inFlight: (words) => `Running now: ${words}`,
   runFailed: (why) => `the quick overview did not start: ${why}`,
   busy: 'Working…',
@@ -83,7 +85,8 @@ export function startRequested(search) {
 export const SECTION_SELECTORS = {
   'data-classes': '[data-review-list], [data-fs-send-classes], [data-db-send-classes], [data-db-review-feedback]',
   description: '[data-curate-describe-head]',
-  publish: '[data-publish-status]',
+  // An open dataset's page has its own publish block (open-data-kind.js), with no Curate publish status.
+  publish: '[data-publish-status], [data-od-publish]',
 };
 
 /** Wait for a section to be drawn (the pane loads its parts on their own), then bring it into view. Gives up quietly
@@ -181,7 +184,7 @@ export function dispositionKey(head) {
 /** The disposition order (brief: investigating, using, tracking, undecided, then the rest). */
 const DISPOSITION_RANK = { investigating: 0, using: 1, tracking: 2, undecided: 3, recommended: 4, abandoned: 5, ignored: 6 };
 export const ORDERS = { needs: 'Needs attention first', name: 'Name', survey: 'Time since last survey',
-  imported: 'Time since last import', disposition: 'Disposition', looked: 'Last looked at' };
+  imported: 'Time since last import', disposition: 'Disposition', looked: 'Last activity' };
 const STATE_RANK = { needs: 0, stale: 1, in_progress: 2, not_surveyed: 3, could_not_read: 4, reading: 5, up_to_date: 6 };
 /** A section shows this many cards, then "Show all N". */
 export const SECTION_LIMIT = 24;
@@ -854,5 +857,16 @@ export function mountStart(host, deps = {}) {
   if (flightMs) timers.push(setInterval(() => { if (alive()) refreshFlights(); else stop(); }, flightMs));
   if (listMs) timers.push(setInterval(() => { if (alive()) refreshList(); else stop(); }, listMs));
 
-  return { ready, refreshCard: readCard, refreshFlights, refreshList, stop, key: cardKey, filters: () => ({ ...f }), setFilters };
+  /** Keep this page instead of mounting a new one (Start's read-back review: the perspective row and the sidebar chips
+   *  remounted Start, so every card was read again). True when it is still on screen in `el` for the same
+   *  investigation; the filters from the URL are taken as they are, without writing the URL again. */
+  const reuse = (el, { investigation: inv = '', filters = {} } = {}) => {
+    if (!alive() || !el.contains(page) || inv !== investigation) return false;
+    f = { ...DEFAULT_FILTERS, ...filters };
+    render();
+    return true;
+  };
+
+  return { ready, refreshCard: readCard, refreshFlights, refreshList, stop, key: cardKey, filters: () => ({ ...f }), setFilters,
+    reuse };
 }

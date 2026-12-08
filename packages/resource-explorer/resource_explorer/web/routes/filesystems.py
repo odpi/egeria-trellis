@@ -24,8 +24,8 @@ class FileSystemSummary(BaseModel):
     status: str
     last_surveyed_at: str
     egeria_asset_guid: str
-    file_count: int
-    data_file_count: int
+    file_count: int | None          # None: not counted yet (never 0 for a count no survey took)
+    data_file_count: int | None
     egeria_url: str = ""
     egeria_server: str = ""
     group_slug: str = ""
