@@ -110,11 +110,13 @@ export const helpAttr = (text) => (text ? `title="${esc(text)}" aria-description
 
 /** What the card's one button does, by its state (start_summary.BUTTON_WORDS). */
 export const BUTTON_HELP = {
-  overview: 'Runs the read-only Scouting steps, usually minutes. Changes nothing in Egeria.',
+  // Not "changes nothing in Egeria": where Egeria leads a file system's survey, this starts Egeria's Folder Survey,
+  // which records a report and annotations in Egeria (review of #1208).
+  overview: 'Runs the Scouting steps; usually takes minutes.',
   survey_again: 'Runs the quick overview again to bring the numbers up to date.',
   match: "Matches the profiled columns to Egeria's data classes. Nothing is sent.",
   review: 'Opens the data classes to confirm or reject each one.',
-  publish: 'Opens Publish: sends this resource and confirmed data classes to Egeria.',
+  publish: 'Opens Publish, where you send this resource and its classes to Egeria.',
   reimport: 'Reads this dataset again from its portal.',
   up_to_date: 'Surveyed, reviewed and published: nothing is waiting.',
   could_not_read: 'Part of this card could not be read.',
@@ -309,7 +311,7 @@ export function matchesQuery(head, q) {
 const passesDisposition = (head, set) => set.has(dispositionKey(head));
 
 /** The disposition chips' help. */
-export const DISPOSITION_HELP = 'Show resources by what you decided about them. Abandoned and ignored start hidden.';
+export const DISPOSITION_HELP = 'Show resources by your decision about them. Abandoned and ignored start hidden.';
 
 const byName = (a, b) => String(a.head.name).toLowerCase().localeCompare(String(b.head.name).toLowerCase()) || a.head.slug.localeCompare(b.head.slug);
 const at = (iso) => { const t = Date.parse(iso || ''); return Number.isNaN(t) ? null : t; };

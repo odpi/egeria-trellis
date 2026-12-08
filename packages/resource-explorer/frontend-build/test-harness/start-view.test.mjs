@@ -824,7 +824,7 @@ test('every Start hover line is short and also the accessible description', asyn
   for (const [name, table] of [['BUTTON_HELP', sv.BUTTON_HELP], ['LINE_HELP', sv.LINE_HELP], ['NUMBER_HELP', sv.NUMBER_HELP], ['STATE_HELP', sv.STATE_HELP]]) {
     for (const [k, t] of Object.entries(table)) assert.ok(words(t) <= 12, `${name}.${k} is ${words(t)} words`);
   }
-  assert.ok(words(sv.DISPOSITION_HELP) <= 14);
+  assert.ok(words(sv.DISPOSITION_HELP) <= 12, `DISPOSITION_HELP is ${words(sv.DISPOSITION_HELP)} words`);
   const host = document.createElement('div');
   for (const state of ['overview', 'review', 'publish', 'up_to_date', 'survey_again', 'match', 'reimport']) {
     host.innerHTML = sv.buttonHtml({ state, words: 'x', enabled: state !== 'up_to_date', run: 'r' });
@@ -832,7 +832,9 @@ test('every Start hover line is short and also the accessible description', asyn
     assert.equal(b.title, sv.BUTTON_HELP[state], state);
     assert.equal(b.getAttribute('aria-description'), b.title, state);
   }
-  assert.match(sv.BUTTON_HELP.overview, /Changes nothing in Egeria/);
+  // Never promises Egeria is untouched: an Egeria-led file system's overview starts Egeria's own Folder Survey.
+  assert.doesNotMatch(sv.BUTTON_HELP.overview, /Egeria/);
+  assert.match(sv.BUTTON_HELP.publish, /^Opens Publish, where you send/);
   host.innerHTML = sv.numberHtml({ label: 'files', state: 'not_counted_yet', words: 'not counted yet' });
   assert.equal(host.firstElementChild.title, sv.NUMBER_HELP.not_counted_yet);
 });
