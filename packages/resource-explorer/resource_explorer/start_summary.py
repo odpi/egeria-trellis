@@ -103,7 +103,13 @@ def staleness(kind: str, *, surveyed_at=None, imported_at=None, source_modified_
     - older than the limit for that fact and kind (`StartSettings`, 30 days by default): survey again or re-import.
 
     A fact that never happened is never stale (never surveyed is the "not surveyed" state, not a stale one). Where
-    the source reports no modified date, `source_words` says so; nothing is guessed. Returns
+    the source reports no modified date, `source_words` says so; nothing is guessed.
+
+    For open data, the stored `modified` is refreshed only by a look at the portal: the re-import (external_data_scout,
+    `open_data.service.scout_dataset`) and the refresh look (external_change, `open_data.refresh`), both through
+    `OpenDataStore.update_scouted`, which writes `retrieved_at` in the same update. `imported_at` is the later of the
+    import and `retrieved_at`, so the second rule fires only when a source reports a modified date later than the
+    last look itself. Returns
     `{"stale", "fix" ("survey"|"import"|None), "why", "source_words"}`."""
     if limits is None:
         from resource_explorer.config import get_config
@@ -583,7 +589,9 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
 
     `needs_attention` is whether the card belongs in Needs you: a needs line that counts (each line says, `counts`),
     or the button asking for a review or a publish. "Not published yet" counts only for a resource someone has taken
-    on (TAKEN_ON_DISPOSITIONS); `not_published` says it whatever the disposition, for the "Not published" chip.
+    on (TAKEN_ON_DISPOSITIONS), or whose disposition could not be read: unknown is not "not taken on", so a failed
+    read never drops a card out of Needs you, and the line says why it counts (`taken_on` is then None, not False).
+    `not_published` says it whatever the disposition, for the "Not published" chip.
     `stale` says whether the last survey or import is out of date (`staleness`). `now` and `limits` are for tests."""
     if kind not in READERS:
         raise ValueError(f"unknown kind {kind!r}")
@@ -595,7 +603,9 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
     if act == COULD_NOT_READ:
         act = {"in_flight": False, "in_flight_words": "", "last_activity_at": None, "activity": COULD_NOT_READ}
     disposition = _disposition(registry, kind, slug)
-    taken_on = disposition in TAKEN_ON_DISPOSITIONS
+    unread = disposition is None
+    taken_on = None if unread else disposition in TAKEN_ON_DISPOSITIONS
+    counts_unpublished = unread or bool(taken_on)
 
     published = got.get("published")
     needs = [{**n, "counts": True} for n in got["needs"]]
@@ -606,14 +616,15 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
             needs.append({"count": None, "words": "no description yet", "counts": True,
                           "link": _link(kind, slug, section="description")})
     if published is False and got["surveyed"]:
-        needs.append({"count": None, "words": "not published yet", "counts": taken_on, "not_published": True,
+        needs.append({"count": None, "counts": counts_unpublished, "not_published": True,
+                      "words": "not published yet" + (" (disposition could not be read)" if unread else ""),
                       "link": _link(kind, slug, section="publish") if kind != "open_data"
                       else _link(kind, slug, stage="curate", tab=None, section="publish")})
 
     stale = staleness(kind, surveyed_at=got.get("surveyed_at"), imported_at=got.get("imported_at"),
                       source_modified_at=got.get("source_modified_at"), now=now, limits=limits)
     b = button(kind, surveyed=got["surveyed"], to_review=got["to_review"], to_send=got["to_send"],
-               published=published, in_flight=act["in_flight"], taken_on=taken_on, stale=stale,
+               published=published, in_flight=act["in_flight"], taken_on=counts_unpublished, stale=stale,
                can_reimport=got.get("can_reimport", True))
     if "link" in b:
         b["link"]["resource"] = slug

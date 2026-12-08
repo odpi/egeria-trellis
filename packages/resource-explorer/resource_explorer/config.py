@@ -1,4 +1,7 @@
-"""Pydantic settings — loaded from config/explorer.yaml + .env overrides."""
+"""Pydantic settings: each class's defaults here, overridden by environment variables and .env (`_ENV_FILE_CONFIG`).
+
+configdata/explorer.yaml is not read at runtime (see `resolve_model_tier`); its sections, `start:` among them, are
+reference copies of these defaults."""
 from __future__ import annotations
 
 import logging

@@ -216,7 +216,7 @@ export function cardState(detail, ui = {}) {
   if (detail.in_flight) return 'in_progress';
   const b = detail.button || {};
   if (b.state === 'overview') return 'not_surveyed';
-  // The server says which needs count (start_summary.card: "not published yet" only for a resource taken on).
+  // The server says which needs count (start_summary.card: "not published yet" only for a resource taken on, or whose disposition could not be read).
   const needs = 'needs_attention' in detail ? !!detail.needs_attention
     : !!((detail.needs_you || []).length || b.state === 'review' || b.state === 'publish');
   if (needs) return 'needs';

@@ -361,7 +361,9 @@ def test_review_items_and_a_missing_description_count_whatever_the_disposition(r
     assert fresh["needs_you"][0]["words"] == "no description yet" and fresh["needs_attention"] is True
 
 
-def test_a_disposition_that_cannot_be_read_is_not_taken_on(reg, monkeypatch):
+def test_a_disposition_that_cannot_be_read_keeps_the_card_in_needs_you(reg, monkeypatch):
+    """Unknown is not "not taken on": a failed read must not take a resource someone is investigating out of the
+    default view, and the line says why it counts."""
     reg.set_disposition_for_entity("filesystem", "walked", "investigating")
 
     def broken(*a, **k):
@@ -369,7 +371,10 @@ def test_a_disposition_that_cannot_be_read_is_not_taken_on(reg, monkeypatch):
 
     monkeypatch.setattr(reg, "get_disposition_for_entity", broken)
     card = ss.card(reg, "filesystem", "walked")
-    assert card["disposition"] is None and card["taken_on"] is False and card["needs_attention"] is False
+    assert card["disposition"] is None and card["taken_on"] is None and card["needs_attention"] is True
+    line = next(n for n in card["needs_you"] if n.get("not_published"))
+    assert line["counts"] is True and line["words"] == "not published yet (disposition could not be read)"
+    assert card["button"]["state"] == ss.PUBLISH
 
 
 class Limits:
