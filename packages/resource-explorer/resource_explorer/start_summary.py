@@ -441,13 +441,23 @@ def _filesystem(registry, slug: str) -> dict:
         return {}
     surveyed = bool(_attr(fs, "last_surveyed_at"))
 
+    counted: dict = {}
+
     def row_number(field: str):
         v = getattr(fs, field, None)
         if not surveyed and not v:          # a stored 0 before any survey is "not looked", not "none found"
             return number("", state=NOT_SURVEYED)
         if v is None:                       # surveyed, but this number was not taken
             return number("", state=NOT_COUNTED_YET)
-        return v
+        # A count the newest survey did not take is kept from an older one: it says when (`as_of`), never reading as
+        # current (review of #1204). One query for both counts.
+        if not counted:
+            counted.update(registry.filesystem_counted_at(slug) or {"_": ""})
+        n = number("", v)
+        at = counted.get(field) or ""
+        if at and at[:19] != str(fs.last_surveyed_at or "")[:19]:
+            n["as_of"] = at
+        return n
 
     unread: list[str] = []
     # One read of the newest match run, for the number, the status line and the review (it used to be decoded up to

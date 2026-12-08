@@ -710,9 +710,11 @@ def test_a_count_no_survey_took_is_not_counted_yet_never_none_found(reg):
     c = ss.card(reg, "filesystem", "fresh")
     assert c["numbers"][0]["value"] == 12
     assert c["numbers"][1]["state"] == ss.NOT_COUNTED_YET
+    assert "as_of" not in c["numbers"][0]                                                       # taken by the newest survey
     reg.add_filesystem_survey("fresh", "2026-12-08T10:00:00", {})                             # a run that took neither
     c = ss.card(reg, "filesystem", "fresh")
     assert c["numbers"][0]["value"] == 12, "the last taken count stands"
+    assert c["numbers"][0]["as_of"] == "2026-12-07T10:00:00", "and says which survey it came from"
     assert c["numbers"][1]["state"] == ss.NOT_COUNTED_YET
 
 
@@ -739,3 +741,24 @@ def test_a_failed_middle_step_of_a_database_overview_stays_on_the_card():
     newest_first[3] = row("row_count_snapshot", "ok")
     newest_first[4] = row("schema_inventory", "ok")
     assert ss._activity(Reg(), "db", "aw")["last_run_failed"] == ""      # all five green: no failure
+
+
+def test_a_newly_registered_file_system_has_no_counts_not_zero(reg):
+    """Review of #1204: the file_systems counts defaulted to 0, which reads "none found"."""
+    from resource_explorer.registry import FileSystemEntity
+
+    reg.register_filesystem(FileSystemEntity(slug="brandnew", display_name="New", local_mount_point="/tmp/new"))
+    got = reg.get_filesystem("brandnew")
+    assert got.file_count is None and got.data_file_count is None
+
+
+def test_the_database_scouting_steps_are_the_catalogs_scouting_analyses():
+    """Review of #1205: the quick overview's steps are written in start_summary; they must be the database analyses
+    the catalog files under Scouting, so neither drifts from the other."""
+    from pathlib import Path
+
+    import yaml
+
+    cat = yaml.safe_load((Path(ss.__file__).parent / "configdata" / "analysis_catalog.yaml").read_text())
+    scouting = {a["id"] for a in cat["database_analyses"] if a.get("intent") == "scouting"}
+    assert {a for a, _ in ss.DATABASE_SCOUTING_STEPS} == scouting

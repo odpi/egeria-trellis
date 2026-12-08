@@ -815,3 +815,13 @@ test('the card says "last activity", what it counts, not "last looked at"', asyn
   assert.equal(START_WORDS.lookedAt(''), 'no activity yet');
   assert.match(START_WORDS.lookedAt('2026-12-01T10:00:00Z'), /^last activity /);
 });
+
+test('a count kept from an older survey says when it was counted', async () => {
+  await env('');
+  const { numberHtml } = await import('/static/next/start-view.js');
+  const host = document.createElement('div');
+  host.innerHTML = numberHtml({ label: 'files', label_one: 'file', value: 12, state: 'counted', words: '12', as_of: '2026-12-01T10:00:00' });
+  assert.equal(text(host.querySelector('[data-start-as-of]')), '(counted 2026-12-01)');
+  host.innerHTML = numberHtml({ label: 'files', label_one: 'file', value: 12, state: 'counted', words: '12' });
+  assert.equal(host.querySelector('[data-start-as-of]'), null, 'a count from the newest survey needs no date');
+});

@@ -185,8 +185,9 @@ class FileSystemEntity:
     egeria_server: str = ""
     egeria_user: str = ""
     egeria_password: str = ""
-    file_count: int = 0
-    data_file_count: int = 0
+    # None until a survey counts them: 0 would read "none found" (review of #1204). Rows stored 0 before this stay 0.
+    file_count: int | None = None
+    data_file_count: int | None = None
     governance_state: str = "certified"
     group_slug: str = ""  # slug of the umbrella project group this filesystem belongs to
     # Remote reach (outcome 3, S3 slice 2026-11-02; FILE_SYSTEMS_REMOTE_REACH_COLUMNS). A local mount reads "local".
@@ -3878,8 +3879,8 @@ class ProjectRegistry:
                     egeria_server TEXT DEFAULT '',
                     egeria_user TEXT DEFAULT '',
                     egeria_password TEXT DEFAULT '',
-                    file_count INTEGER DEFAULT 0,
-                    data_file_count INTEGER DEFAULT 0,
+                    file_count INTEGER DEFAULT NULL,
+                    data_file_count INTEGER DEFAULT NULL,
                     governance_state TEXT DEFAULT 'certified',
                     group_slug TEXT DEFAULT ''
                 )
@@ -15631,7 +15632,8 @@ class ProjectRegistry:
                     egeria_user, egeria_password, governance_state, group_slug,
                     protocol, endpoint_url, region, bucket, root_prefix, path_style, tls_verify,
                     credential_kind, credential_ref, access_key_id,
-                    reach_mode, reach_host, mount_kind, copied_at, copy_source, lab_no_egeria
+                    reach_mode, reach_host, mount_kind, copied_at, copy_source, lab_no_egeria,
+                    file_count, data_file_count
                 ) VALUES (
                     :slug, :display_name, :local_mount_point, :canonical_mount_point,
                     :description, :status, :registered_at, :last_surveyed_at,
@@ -15639,7 +15641,8 @@ class ProjectRegistry:
                     :egeria_user, :egeria_password, :governance_state, :group_slug,
                     :protocol, :endpoint_url, :region, :bucket, :root_prefix, :path_style, :tls_verify,
                     :credential_kind, :credential_ref, :access_key_id,
-                    :reach_mode, :reach_host, :mount_kind, :copied_at, :copy_source, :lab_no_egeria
+                    :reach_mode, :reach_host, :mount_kind, :copied_at, :copy_source, :lab_no_egeria,
+                    :file_count, :data_file_count
                 )""",
                 data,
             )
@@ -16237,6 +16240,20 @@ class ProjectRegistry:
                 (normalized,),
             ).fetchone()
         return int(row["id"]) if row else None
+
+    def filesystem_counted_at(self, fs_slug: str) -> dict[str, str]:
+        """When each of the file system row's counts was last taken: the newest survey row that took `file_count`, and
+        the one that took `data_file_count` ("" when none did). A count a later survey did not take is kept on the row
+        (`add_filesystem_survey`); this says which survey it came from. One query, no survey blob read."""
+        normalized = self._normalize_slug(fs_slug)
+        with self._conn() as conn:
+            row = conn.execute(
+                """SELECT MAX(CASE WHEN file_count IS NOT NULL THEN surveyed_at END) AS file_count,
+                          MAX(CASE WHEN data_file_count IS NOT NULL THEN surveyed_at END) AS data_file_count
+                   FROM filesystem_surveys WHERE filesystem_slug = ?""",
+                (normalized,),
+            ).fetchone()
+        return {k: str((dict(row) if row else {}).get(k) or "") for k in ("file_count", "data_file_count")}
 
     def list_filesystem_surveys(self, fs_slug: str) -> list[dict]:
         """List all survey runs for a filesystem, newest first; rows with the same surveyed_at come measurement rows first

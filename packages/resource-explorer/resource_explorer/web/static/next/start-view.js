@@ -53,6 +53,7 @@ export const START_WORDS = {
   // A button that cannot run here is never drawn disabled: its reason is said, and the workbench is offered instead.
   instead: (state) => (state === 'reimport' || state === 'could_not_read' ? 'Open it in the workbench' : 'Survey it in the workbench'),
   lastFailed: (why) => `The last run failed: ${why}`,
+  countedOn: (iso) => `(counted ${String(iso || '').slice(0, 10)})`,
   started: 'started; this card updates when it finishes',
   noNeeds: 'Nothing needs you right now.',
   // A card that has never been surveyed: one line saying what a survey would count, not three "not surveyed yet".
@@ -109,7 +110,9 @@ export function numberHtml(n) {
   const label = esc(n.label);
   if (n.state === 'counted') {
     const shown = n.value === 1 && n.label_one ? esc(n.label_one) : label;
-    return `<div data-start-number="${label}" data-number-state="counted" class="text-answer"><span class="tnum text-ink">${esc(n.words)}</span> <span class="text-ink-muted">${shown}</span></div>`;
+    // A count kept from an older survey than the newest says when it was counted, never reading as current.
+    const asOf = n.as_of ? ` <span data-start-as-of class="text-provenance text-ink-muted">${esc(START_WORDS.countedOn(n.as_of))}</span>` : '';
+    return `<div data-start-number="${label}" data-number-state="counted" class="text-answer"><span class="tnum text-ink">${esc(n.words)}</span> <span class="text-ink-muted">${shown}</span>${asOf}</div>`;
   }
   return `<div data-start-number="${label}" data-number-state="${esc(n.state)}" class="text-answer"><span class="text-ink-muted">${label}:</span> <span class="${n.state === 'could_not_read' ? 'text-state-warn' : 'text-ink-muted'}">${esc(n.words)}</span></div>`;
 }

@@ -7,7 +7,8 @@ exist yet) the test writes the recording to the system temp folder (never into t
 it) and skips, naming the file; that file is then copied into the patch as the fixture. With the fixture present it compares. The declared differences are
 exactly: six keys on each summary row (`reach_mode`, `reach_host`, `mount_kind`, `copied_at`, `copy_source`,
 `lab_no_egeria`) and one key on the reach answer (`provenance`). Everything else must be equal, byte for byte, keys and
-order included.
+order included, with one declared change of value: a summary row never surveyed has `file_count` and
+`data_file_count` null, where main had 0 ("not counted", not "none found"; review of #1204, `SUMMARY_NULL_UNTIL_SURVEYED`).
 
 Deterministic: fixed registration time, fixed file times, the walk's measured duration and ctimes pinned before it is
 stored, and the tree's temporary path replaced by `<TREE>`.
@@ -34,6 +35,8 @@ pytestmark = pytest.mark.usefixtures("signed_in_caller")
 EXPECTED = Path(__file__).parent / "fixtures" / "reach_bytes_base_7f7b96c9.json"
 SUMMARY_KEYS_ADDED = ("reach_mode", "reach_host", "mount_kind", "copied_at", "copy_source", "lab_no_egeria")
 REACH_KEYS_ADDED = ("provenance",)
+#: A never-surveyed row's counts: null now, 0 on main (review of #1204). Asserted null, then compared as main's 0.
+SUMMARY_NULL_UNTIL_SURVEYED = ("file_count", "data_file_count")
 #: The folder-survey card's read gained the stage surveys and Start's lines that need Analysis; the rest is byte for byte.
 CARD_KEYS_ADDED = ("stage_surveys", "start_lines")
 FIXED = 1764496800                       # every file and folder in the tree
@@ -204,7 +207,14 @@ def test_nothing_recorded_renders_the_bytes_main_rendered(rendered):
         now = rendered[key]
         if key == "summary":
             # the declared difference: six keys at the end of each row; the rest is equal, keys and order included
-            assert json.dumps(_without(now, SUMMARY_KEYS_ADDED)) == json.dumps(json.loads(base)), key
+            rows_now = json.loads(now)
+            for row in rows_now:
+                if not row.get("last_surveyed_at"):
+                    for k in SUMMARY_NULL_UNTIL_SURVEYED:
+                        assert row[k] is None, (key, row["slug"], k)
+                        row[k] = 0                      # main's bytes for the comparison below
+            now_as_main = json.dumps(rows_now)
+            assert json.dumps(_without(now_as_main, SUMMARY_KEYS_ADDED)) == json.dumps(json.loads(base)), key
             for row in json.loads(now):
                 assert {k: row[k] for k in SUMMARY_KEYS_ADDED} == {
                     "reach_mode": "", "reach_host": "", "mount_kind": "", "copied_at": "", "copy_source": "",
