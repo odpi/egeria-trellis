@@ -61,8 +61,10 @@ def not_walked_words(limits: dict) -> str:
 def walk_scope(limits: dict, envelope: dict | None = None) -> str:
     """How much of the tree a walk measured, as a measurementScope: "whole tree" only when it skipped no folder and
     was not capped; otherwise what it skipped and where it stopped ("capped walk: ... · 12 directories not walked:
-    .git, node_modules")."""
-    limits = limits or {}
+    .git, node_modules"). A walk that recorded no limits (older stored survey data) says "not recorded", as the
+    envelope's walkLimits does: `whole_walk` does not count it as whole either."""
+    if not limits:
+        return "not recorded"
     envelope = envelope or {}
     parts = []
     if limits.get("capped"):

@@ -103,9 +103,10 @@ _EGERIA_NAME_OF = {re_name(n, builtin=b, partial=w): n for n in (CAPTURE_FILE_CO
 
 def whole_walk(sd: dict) -> bool:
     """Did the walk measure what Egeria's folder survey measures: every folder, uncapped? Only a walk that says so
-    (`walk_limits` present, not capped, no folder skipped) is whole; a walk that does not say is not proven whole."""
+    (`walk_limits` present, not capped, no folder skipped) is whole; a walk that does not say, or records empty limits,
+    is not proven whole (its scope reads "not recorded": egeria_filesystem_surveyor.walk_scope)."""
     lim = sd.get("walk_limits")
-    if not isinstance(lim, dict):
+    if not isinstance(lim, dict) or not lim:
         return False
     return not lim.get("capped") and not int(lim.get("not_walked_directories") or 0)
 

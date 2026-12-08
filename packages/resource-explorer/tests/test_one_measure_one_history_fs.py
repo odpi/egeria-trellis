@@ -146,7 +146,8 @@ def _names(limits: dict | None, reference_data: str = "egeria") -> set:
     return {a.annotation_type_name for a in fsa.to_annotations(fsa.folder_specs(sd, directory_name=FOLDER))}
 
 
-@pytest.mark.parametrize("limits", [SKIPPED, CAPPED, None], ids=["skipped noise folders", "capped", "not recorded"])
+@pytest.mark.parametrize("limits", [SKIPPED, CAPPED, None, {}],
+                         ids=["skipped noise folders", "capped", "not recorded", "recorded empty"])
 def test_a_walk_that_was_not_whole_never_uses_egerias_names(limits):
     names = _names(limits)
     assert not names & EGERIA_FOLDER_MEASURES, "each engine's survey would rewrite the other's counts"
@@ -186,6 +187,10 @@ def test_the_scope_says_what_the_walk_skipped_and_where_it_stopped():
     from resource_explorer.surveyors.filesystem.egeria_filesystem_surveyor import walk_scope
 
     assert walk_scope(WHOLE) == "whole tree"
+    # A walk that recorded no limits is not called whole: its scope agrees with its "(partial walk)" name.
+    for unrecorded in ({}, None):
+        assert walk_scope(unrecorded) == "not recorded"
+        assert walk_scope(unrecorded, {"walkLimits": "not recorded"}) == "not recorded"
     assert walk_scope(SKIPPED) == "3 directories not walked: .git, node_modules"
     both = walk_scope({**CAPPED, "capped_words": "capped at 10,000 entries", "not_walked_directories": 1,
                        "not_walked_names_found": [".git"]}, {"walkCappedBy": "max entries"})
