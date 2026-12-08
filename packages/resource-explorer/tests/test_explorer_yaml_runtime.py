@@ -112,3 +112,28 @@ def test_the_start_limits_are_config_py_defaults_not_yaml():
     assert C.StartSettings not in YAML_BACKED and not hasattr(C.StartSettings, "yaml_path")
     assert C.StartSettings.model_fields["dormancy_days"].default == 90
     assert C.StartSettings.model_fields["stale_survey_repo_days"].default == 30
+
+
+def test_a_setting_says_which_layer_gave_its_value(yaml_says, clean_env, monkeypatch, tmp_path):
+    """Review of #1207: a settings view shows "yaml" beside a value that came from the file, next to the environment,
+    .env and the default."""
+    yaml_says({"rag": {"min_score": 0.3}})
+    rag = C.RAGConfig()
+    assert C.setting_source(rag, "min_score") == C.SOURCE_YAML
+    assert C.setting_source(rag, "top_k") == C.SOURCE_DEFAULT
+    monkeypatch.setenv("MIN_SCORE", "0.4")
+    assert C.setting_source(C.RAGConfig(), "min_score") == C.SOURCE_ENV
+    monkeypatch.delenv("MIN_SCORE")
+    env = tmp_path / "x.env"
+    env.write_text("TOP_K=7\n")
+    monkeypatch.setitem(C.RAGConfig.model_config, "env_file", str(env))
+    got = C.RAGConfig()
+    assert got.top_k == 7 and C.setting_source(got, "top_k") == C.SOURCE_DOTENV
+    assert C.setting_source(got, "min_score") == C.SOURCE_YAML
+
+
+def test_the_quality_settings_view_uses_the_shared_source_words(monkeypatch):
+    from resource_explorer.web.routes import quality_checks
+
+    rows = quality_checks.describe_settings()["settings"]
+    assert rows and all(r["source"] in (C.SOURCE_ENV, C.SOURCE_DOTENV, C.SOURCE_YAML, C.SOURCE_DEFAULT) for r in rows)

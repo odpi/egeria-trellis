@@ -116,6 +116,36 @@ class _YamlBacked(BaseSettings):
         return init_settings, env_settings, dotenv_settings, file_secret_settings, YamlSectionSource(settings_cls)
 
 
+#: Where a setting's value came from, in the words a settings view shows (`setting_source`).
+SOURCE_ENV, SOURCE_DOTENV, SOURCE_YAML, SOURCE_DEFAULT = (
+    "set in the environment", "set in .env", "set in explorer.yaml", "default")
+
+
+def setting_source(section: BaseSettings, name: str) -> str:
+    """Which layer gave `section.name` its value: the environment, .env, explorer.yaml or the default written here,
+    in the order they win (the module docstring). A settings view shows it beside the value (review of the
+    explorer.yaml change: a value from the file must say so, not "default" or "set in the environment").
+    Reads names only, never prints a value."""
+    if name not in section.model_fields_set:
+        return SOURCE_DEFAULT
+    field = type(section).model_fields[name]
+    names = {n.lower() for n in (name, field.alias) if n}
+    if any(k.lower() in names for k in os.environ):
+        return SOURCE_ENV
+    env_files = section.model_config.get("env_file") or ()
+    for path in ([env_files] if isinstance(env_files, (str, Path)) else env_files):
+        try:
+            from dotenv import dotenv_values
+
+            if Path(path).is_file() and any(k.lower() in names for k in dotenv_values(path)):
+                return SOURCE_DOTENV
+        except Exception:
+            continue
+    if isinstance(section, _YamlBacked) and name in yaml_section(type(section).yaml_path):
+        return SOURCE_YAML
+    return SOURCE_ENV
+
+
 def parse_str_list(value: Any, setting: str = "setting") -> list[str]:
     """Read a list-of-names setting from an env value without ever raising.
 
