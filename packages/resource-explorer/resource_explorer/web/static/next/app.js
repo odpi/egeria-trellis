@@ -115,7 +115,8 @@ import { toggleRfaDrawer } from '/static/next/rfa.js';
 import { openActivityPanel } from '/static/next/stages/activity.js';
 import { noticeActivity } from '/static/next/stages/activity.js';
 import { startActivityWatch } from '/static/next/activity-unread.js';
-import { startRequested, mountStart, scrollToSection } from '/static/next/start-view.js';
+import { startRequested, mountStart, scrollToSection, filtersFromSearch as startFiltersFromSearch,
+  filtersToSearch as startFiltersToSearch } from '/static/next/start-view.js';
 import { installHealthBanner, installBootstrapBanner, openConnectionPopover } from '/static/next/shell-status.js';
 import { renderAutomate } from '/static/next/stages/automate.js';
 // Admin (PLAN-FINISH-REPOS.md item 5) — chrome-level, same pattern as
@@ -280,6 +281,9 @@ export const state = {
   // T71-4: 'start' while the Start page is open (`view=start`), '' in the workbench. Start is a view, not a stage:
   // `stage`/`subTab` keep what the workbench was on, so "Open in the workbench" goes back to it.
   view: '',
+  // Start's own filters (slice d): kept here so a remount of the pane opens where the person left it, and in the URL.
+  // null is Start's default (start-view.js DEFAULT_FILTERS; not read here, as that module loads after this one).
+  startFilters: null,
   profileTable: '',            // the Value profile tab's open card, "schema.table" (`table=` in the URL)
   perspectives: [],            // the vocabulary, from the API — never hardcoded
   activePerspectives: new Set(),  // empty means all
@@ -2349,6 +2353,9 @@ export function renderSidebar() {
     ${investigationBarHtml()}
     ${workListsSidebarHtml()}
 
+    ${state.view === 'start' ? `<div data-sidebar-start-note class="mb-s2 text-caps text-chrome-muted"
+      >Start's own bar filters the page while Start is showing.</div>` : ''}
+    <div data-sidebar-filters ${state.view === 'start' ? 'hidden' : ''}>
     <input id="resource-filter" placeholder="Filter ${kindWord(state.resourceType, 2)}…" value="${esc(state.filter)}"
       class="mb-s2 w-full rounded-sm border border-chrome-line bg-transparent px-[9px] py-[5px]
              text-chip text-chrome-ink placeholder:text-chrome-muted">
@@ -2379,6 +2386,7 @@ export function renderSidebar() {
           ? `<button data-act="show-empty-facets" class="cursor-pointer bg-transparent text-chrome-muted underline"
               ><span class="tnum">${absent.length}</span> more…</button>`
           : ''}
+    </div>
     </div>
 
     <div class="mb-s3 flex flex-wrap items-baseline gap-s2 text-caps text-chrome-muted">
@@ -3419,8 +3427,13 @@ export function openCurrentInvestigationStage() {
 
 let startCtl = null;   // the mounted Start page's timers (start-view.js), stopped when the pane moves on
 
-/** Leave Start for the workbench; the workbench's own stage and tab are as they were. */
-function leaveStart() { state.view = ''; }
+/** Leave Start for the workbench; the workbench's own stage and tab are as they were. The sidebar's own filter box and
+ *  disposition chips come back (Start's bar replaces them while Start is showing). */
+function leaveStart() {
+  const was = state.view === 'start';
+  state.view = '';
+  if (was && $('sidebar')) renderSidebar();
+}
 
 /** The header's "Start" (index.html): bound once, and marked as the current page while Start is open. */
 function markStartButton() {
@@ -3434,6 +3447,7 @@ function markStartButton() {
 export function showStart() {
   state.view = 'start';
   writeUrl();
+  if ($('sidebar')) renderSidebar();
   renderIntentNav();
   renderTopBar();
   return loadPane();
@@ -3443,6 +3457,8 @@ function renderStartPane(el) {
   startCtl?.stop();
   startCtl = mountStart(el, {
     investigation: state.investigation || '',
+    filters: state.startFilters || {},
+    onFilters: (f) => { state.startFilters = f; writeUrl(); },
     onOpen: (link) => openFromStart(link),
     onAdd: (kind) => addResourceOfKind(kind),
   });
@@ -3492,7 +3508,8 @@ export async function openFromStart(link) {
 function writeUrl() {
   if (_restoringUrl) return;
   // Start names nothing else: the workbench's place is kept in `state`, not in Start's link.
-  if (state.view === 'start') { history.replaceState(null, '', `${location.pathname}?view=start`); return; }
+  // Start's own filters and order are its link (slice d): `view=start` and whatever differs from the default.
+  if (state.view === 'start') { history.replaceState(null, '', `${location.pathname}${startFiltersToSearch(state.startFilters || {})}`); return; }
   const p = new URLSearchParams();
   if (state.resourceType !== 'repo') p.set('type', state.resourceType);
   if (state.selectedSlug) p.set('resource', state.selectedSlug);
@@ -3556,6 +3573,7 @@ export function readUrl() {
   let rewriteUrl = false;
   // T71-4: Start is the default only when the URL names nothing; any deep link opens where it points.
   state.view = startRequested(location.search) ? 'start' : '';
+  if (state.view === 'start') state.startFilters = startFiltersFromSearch(location.search);
   _restoringUrl = true;
   try {
     // An unknown `type=` ('database' for 'db') is not painted over the list's state: it is said, then treated as

@@ -53,7 +53,10 @@ LABEL_ONE = {"files": "file", "data files": "data file", "kinds of data found": 
 # Activity statuses that mean a run is still going (registry ActivityEntry, fs-press-queue.js:47).
 LIVE_STATUSES = frozenset({"running", "queued", "claimed", "pending", "submitted"})
 
-REPO_HIDDEN_DISPOSITIONS = {"ignored", "abandoned"}   # as GET /api/projects/ leaves them out
+#: Dispositions Start hides until asked (slice d): the page lists them, and its disposition chips leave them off by
+#: default, as the sidebar's list leaves them out.
+HIDDEN_BY_DEFAULT_DISPOSITIONS = ("abandoned", "ignored")
+UNDECIDED = "undecided"
 
 
 # ── numbers ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -96,8 +99,13 @@ def _attr(obj, name: str, default=""):
 
 
 def _head(kind: str, slug: str, name: str, *, owner: str = "", owner_words: str = "", looked_at: str = "",
-          description: str | None = "") -> dict:
+          description: str | None = "", disposition: str | None = UNDECIDED, surveyed_at: str = "") -> dict:
     return {"kind": kind, "slug": slug, "name": name or slug,
+            # The resource's disposition as the sidebar shows it (no row is "undecided"); None for open data, which
+            # has none.
+            "disposition": disposition,
+            # When it was last surveyed, None for never (Start's "time since last survey" order).
+            "surveyed_at": surveyed_at or None,
             # No resource kind records an owner yet; open data records who imported it.
             "owner": owner or None, "owner_words": owner_words or owner or "no owner recorded",
             "last_looked_at": looked_at or None,
@@ -125,16 +133,29 @@ def cards(registry, *, user_id: str | None = None, members: list[dict] | None = 
             return {}
         return registry.get_working_set_hidden_for_entities(ENTITY_TYPE[kind], slugs, user_id=user_id)
 
+    def dispositions(kind: str, slugs: list[str]) -> dict:
+        """slug -> disposition, one read per kind. A read that fails leaves every disposition unknown (None), so
+        no resource is filed under a disposition it may not have; the list itself still shows."""
+        if not slugs:
+            return {}
+        try:
+            got = registry.get_dispositions_for_entities(ENTITY_TYPE[kind], slugs)
+        except Exception:
+            log.warning("Start: the %s dispositions could not be read", kind, exc_info=True)
+            return {s: None for s in slugs}
+        return {s: ((got.get(s) or {}).get("disposition") or UNDECIDED) for s in slugs}
+
     try:
         repos = [p for p in registry.list_all() if wanted("repo", p.slug)]
         slugs = [p.slug for p in repos]
-        disp = registry.get_dispositions_for_entities("repo", slugs) if slugs else {}
+        disp = dispositions("repo", slugs)
         hide = hidden("repo", slugs)
         for p in repos:
-            if (disp.get(p.slug) or {}).get("disposition") in REPO_HIDDEN_DISPOSITIONS or hide.get(p.slug):
+            if hide.get(p.slug):
                 continue
             out.append(_head("repo", p.slug, _attr(p, "display_name"), description=_attr(p, "description"),
-                             looked_at=_attr(p, "last_surveyed_at") or _attr(p, "last_indexed_at")))
+                             looked_at=_attr(p, "last_surveyed_at") or _attr(p, "last_indexed_at"),
+                             disposition=disp.get(p.slug), surveyed_at=_attr(p, "last_surveyed_at")))
     except Exception:  # named in `unread`, so the page says it could not be listed
         log.warning("Start: the repositories could not be listed", exc_info=True)
         unread.append("repo")
@@ -142,10 +163,12 @@ def cards(registry, *, user_id: str | None = None, members: list[dict] | None = 
         try:
             rows = [r for r in lister() if wanted(kind, r.slug)]
             hide = hidden(kind, [r.slug for r in rows])
+            disp = dispositions(kind, [r.slug for r in rows])
             for r in rows:
                 if not hide.get(r.slug):
                     out.append(_head(kind, r.slug, _attr(r, "display_name"), description=_attr(r, "description"),
-                                     looked_at=_attr(r, "last_surveyed_at")))
+                                     looked_at=_attr(r, "last_surveyed_at"), disposition=disp.get(r.slug),
+                                     surveyed_at=_attr(r, "last_surveyed_at")))
         except Exception:  # named in `unread`
             log.warning("Start: the %s list could not be read", kind, exc_info=True)
             unread.append(kind)
@@ -160,7 +183,9 @@ def cards(registry, *, user_id: str | None = None, members: list[dict] | None = 
                 by = d.get("imported_by") or ""
                 out.append(_head("open_data", d["slug"], d.get("title") or "", owner=by,
                                  owner_words=f"imported by {by}" if by else "",
-                                 looked_at=d.get("imported_at") or "", description=None))
+                                 looked_at=d.get("imported_at") or "", description=None, disposition=None,
+                                 # Open data is imported, never surveyed: no survey time (its import is not one).
+                                 surveyed_at=""))
     except Exception:  # named in `unread`
         log.warning("Start: the open data could not be listed", exc_info=True)
         unread.append("open_data")
