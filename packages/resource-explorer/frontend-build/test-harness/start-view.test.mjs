@@ -425,3 +425,38 @@ test('while Start shows, its bar replaces the sidebar\'s filter box and disposit
   assert.equal(app.state.view, '');
   assert.equal(box().hidden, false, 'back in the workbench, the sidebar filters return');
 });
+
+test('the disposition chips never hide open data, or a resource whose disposition could not be read', async () => {
+  const list = { cards: [head('repo', 'a', { disposition: 'undecided' }), head('repo', 'old', { disposition: 'abandoned' }),
+    head('open_data', 'rain', { disposition: null }), head('db', 'unread', { disposition: null })],
+  unread: [], unread_words: [], scope_words: 'x' };
+  const cards = { 'repo/a': DONE, 'repo/old': DONE, 'open_data/rain': DONE, 'db/unread': DONE };
+  const { host } = await mount({ list, cards, filters: { state: 'all' } });
+  const keys = () => [...host.querySelectorAll('[data-start-card]')].map((e) => e.dataset.startCard).sort();
+  assert.deepEqual(keys(), ['db/unread', 'open_data/rain', 'repo/a']);
+  host.querySelector('[data-start-disp="abandoned"]').click();          // widen: show abandoned too
+  await tick();
+  assert.deepEqual(keys(), ['db/unread', 'open_data/rain', 'repo/a', 'repo/old'], 'widening never makes anything vanish');
+  for (const d of ['undecided', 'tracking', 'investigating', 'recommended', 'using', 'abandoned']) {
+    host.querySelector(`[data-start-disp="${d}"]`).click();             // narrow to no disposition at all
+    await tick();
+  }
+  assert.deepEqual(keys(), ['db/unread', 'open_data/rain'], 'only what has a disposition follows the chips');
+  assert.match(host.querySelector('[data-start-disps]').getAttribute('title'), /Open data has no disposition/);
+});
+
+test('in the survey order, open data says when it was imported and is never called surveyed', async () => {
+  const imported = new Date(Date.now() - 3 * 86400000).toISOString();
+  const list = { cards: [head('open_data', 'rain', { disposition: null, surveyed_at: null, last_looked_at: imported }),
+    head('repo', 'a', { disposition: 'undecided', surveyed_at: '2026-12-01T00:00:00Z' }),
+    head('repo', 'new', { disposition: 'undecided', surveyed_at: null })], unread: [], unread_words: [], scope_words: 'x' };
+  const cards = { 'open_data/rain': DONE, 'repo/a': DONE, 'repo/new': NEW };
+  const { host } = await mount({ list, cards, filters: { state: 'all', order: 'survey' } });
+  const words = (k) => text(cardOf(host, k).querySelector('[data-start-surveyed]'));
+  assert.match(words('open_data/rain'), /^not surveyed · imported /);
+  assert.doesNotMatch(words('open_data/rain'), /^surveyed/);
+  assert.equal(words('repo/new'), 'never surveyed');
+  assert.match(words('repo/a'), /^surveyed /);
+  const order = [...host.querySelectorAll('[data-start-card]')].map((e) => e.dataset.startCard);
+  assert.equal(order.at(-1), 'repo/a', 'no survey time sorts before the oldest survey: an import is not a survey');
+});

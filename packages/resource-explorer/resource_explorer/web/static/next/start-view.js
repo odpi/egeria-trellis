@@ -213,9 +213,14 @@ export function matchesQuery(head, q) {
   return words.every((w) => hay.includes(w));
 }
 
-/** A disposition read that failed (null) is in no chip: shown while the chips are at their default, and left out
- *  once someone narrows them, as is open data, which has no disposition. */
-const passesDisposition = (head, set, narrowed) => (head.disposition == null ? !narrowed : set.has(head.disposition));
+/** A resource with no disposition is in no chip and the chips never hide it: open data has none, and one whose
+ *  disposition could not be read (null) is not known to be abandoned or ignored. Pressing a chip only ever shows or
+ *  hides the resources that carry that disposition. */
+const passesDisposition = (head, set) => (head.disposition == null ? true : set.has(head.disposition));
+
+/** The disposition chips' help: what they leave alone. */
+export const DISPOSITION_HELP = 'Open data has no disposition, and a resource whose disposition could not be read '
+  + 'shows none: the disposition chips never hide either.';
 
 const byName = (a, b) => String(a.head.name).toLowerCase().localeCompare(String(b.head.name).toLowerCase()) || a.head.slug.localeCompare(b.head.slug);
 const at = (iso) => { const t = Date.parse(iso || ''); return Number.isNaN(t) ? null : t; };
@@ -246,9 +251,8 @@ export function orderItems(items, order) {
  *  count on every tab and chip (over what the other filters leave), how many show, and how many are still reading. */
 export function arrange(items, f) {
   const set = dispSet(f);
-  const narrowed = f.disp != null;
   const okKind = (it) => f.kind === 'all' || it.head.kind === f.kind;
-  const okDisp = (it) => passesDisposition(it.head, set, narrowed);
+  const okDisp = (it) => passesDisposition(it.head, set);
   const okQ = (it) => matchesQuery(it.head, f.q);
   const okState = (it) => f.state === 'all' || it.state === f.state;
   const counts = { kind: { all: 0 }, state: { all: 0 }, disp: {} };
@@ -301,8 +305,17 @@ export function kindBadgeHtml(kind) {
 const dispositionHtml = (d) => (d ? `<span data-start-disposition="${esc(d)}" title="${esc(`Disposition: ${d}`)}"
   class="rounded-pill border border-rule-strong px-2 text-caps text-ink-muted">${esc(d)}</span>` : '');
 
-/** When it was last surveyed, for the "time since last survey" order: never surveyed says so. */
-const surveyedWords = (iso) => (iso ? `surveyed ${ago(iso) || String(iso).slice(0, 10)}` : 'never surveyed');
+/** When it was last surveyed, for the "time since last survey" order: never surveyed says so. Open data is imported,
+ *  never surveyed (the list sends it no survey time, so it sorts with the never surveyed): it says when it was
+ *  imported instead, never "surveyed". */
+const surveyedWords = (head) => {
+  if (head.kind === 'open_data') {
+    const when = head.last_looked_at ? (ago(head.last_looked_at) || String(head.last_looked_at).slice(0, 10)) : '';
+    return when ? `not surveyed · imported ${when}` : 'not surveyed · imported';
+  }
+  const iso = head.surveyed_at;
+  return iso ? `surveyed ${ago(iso) || String(iso).slice(0, 10)}` : 'never surveyed';
+};
 
 /** What a card is, from the list: drawn before its detail arrives. `order` "survey" also shows when it was surveyed. */
 export function cardHeadHtml(head, { order = '' } = {}) {
@@ -310,7 +323,7 @@ export function cardHeadHtml(head, { order = '' } = {}) {
       <span data-start-name class="font-heading text-subtab font-semibold text-ink">${esc(head.name)}</span>
       ${kindBadgeHtml(head.kind)}${dispositionHtml(head.disposition)}</div>
     <div data-start-what class="mt-[2px] text-provenance text-ink-muted">${esc(START_WORDS.owner(head.owner_words || 'no owner recorded'))} · <span data-start-looked>${esc(START_WORDS.lookedAt(head.last_looked_at))}</span>${
-      order === 'survey' ? ` · <span data-start-surveyed>${esc(surveyedWords(head.surveyed_at))}</span>` : ''}</div>`;
+      order === 'survey' ? ` · <span data-start-surveyed>${esc(surveyedWords(head))}</span>` : ''}</div>`;
 }
 
 /** The detail part of a card. `ui` = { line, error } from a press this page started. */
@@ -399,7 +412,7 @@ export function chipsHtml(f, counts) {
   const disps = VALID_DISPOSITIONS.map((d) => `<button type="button" data-start-disp="${esc(d)}" ${pressed(set.has(d))}
       title="${esc(set.has(d) ? `Showing ${d}: press to hide` : `Hidden: press to show ${d}`)}" class="${set.has(d) ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">${esc(d)} ${countHtml(counts.disp[d])}</button>`).join('');
   return `<div data-start-states role="group" aria-label="State" class="flex flex-wrap items-center gap-s1">${states}</div>
-    <div data-start-disps role="group" aria-label="Disposition" class="flex flex-wrap items-center gap-s1">
+    <div data-start-disps role="group" aria-label="Disposition" title="${esc(DISPOSITION_HELP)}" class="flex flex-wrap items-center gap-s1">
       <span class="text-caps uppercase tracking-caps text-ink-muted">Disposition</span>${disps}</div>`;
 }
 

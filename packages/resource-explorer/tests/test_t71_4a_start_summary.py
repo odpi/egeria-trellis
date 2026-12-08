@@ -216,6 +216,8 @@ def test_open_data_cards_carry_who_imported_them_and_no_description_question(reg
                       imported_by="steward1", work_list_slug="wl", datacite=None)
     card_head = next(c for c in _cards(reg, open_data_store=store) if c["kind"] == "open_data")
     assert card_head["owner"] == "steward1" and card_head["owner_words"] == "imported by steward1"
+    assert card_head["surveyed_at"] is None, "an import is not a survey"
+    assert card_head["disposition"] is None and card_head["last_looked_at"]
     assert card_head["described"] is None
     card = ss.card(reg, "open_data", "od1", open_data_store=store)
     assert card["numbers"][0]["state"] in (ss.NOT_REPORTED, ss.COUNTED, ss.NONE_FOUND)

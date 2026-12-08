@@ -184,7 +184,8 @@ def cards(registry, *, user_id: str | None = None, members: list[dict] | None = 
                 out.append(_head("open_data", d["slug"], d.get("title") or "", owner=by,
                                  owner_words=f"imported by {by}" if by else "",
                                  looked_at=d.get("imported_at") or "", description=None, disposition=None,
-                                 surveyed_at=d.get("imported_at") or ""))
+                                 # Open data is imported, never surveyed: no survey time (its import is not one).
+                                 surveyed_at=""))
     except Exception:  # named in `unread`
         log.warning("Start: the open data could not be listed", exc_info=True)
         unread.append("open_data")
