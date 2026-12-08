@@ -292,11 +292,28 @@ def fork_for(registry, fs) -> ForkState:
     return fork_from_row(fs, registry.get_latest_reachability(fs.slug))
 
 
+#: A path that starts with `~` is never checked as a folder: Python does not expand it, so "not a folder" would be the
+#: wrong reason. Paths are taken as typed (check-mount never expands one), so registration refuses it with these words
+#: (`refuse_home`), and an older row that still holds one says them at survey time.
+TILDE_WORDS = "the path starts with ~, which this server does not expand: use the full path, for example /Users/you/folder"
+
+
+def refuse_home(path: str) -> str:
+    """The path as typed, or ValueError(TILDE_WORDS) when it starts with `~`: refused at registration, never left to
+    be found at survey time."""
+    path = (path or "").strip()
+    if path.startswith("~"):
+        raise ValueError(TILDE_WORDS)
+    return path
+
+
 def re_can_read(path: str) -> tuple[bool, str]:
     """Can THIS server open the folder? A stat and an access check; no file is read."""
     path = (path or "").strip()
     if not path:
         return False, "no path"
+    if path.startswith("~"):
+        return False, TILDE_WORDS
     if not os.path.isdir(path):
         return False, "not a folder on this server"
     if not os.access(path, os.R_OK | os.X_OK):

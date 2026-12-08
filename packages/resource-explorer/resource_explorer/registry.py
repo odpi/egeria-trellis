@@ -15896,10 +15896,14 @@ class ProjectRegistry:
         egeria_report_guid: str = "",
         source: str = "local",
     ) -> None:
-        """Add a survey run to the database and update file counts on the filesystem row."""
+        """Add a survey run to the database and update file counts on the filesystem row.
+
+        A count the survey did not take is stored as NULL on its survey row, never 0: 0 reads "none found", where the
+        truth is "not counted". The file system row keeps its last taken count for a count this survey did not take
+        (Start's read-back review, T71-4 Part 2: unmeasured counts defaulted to 0)."""
         normalized = self._normalize_slug(fs_slug)
-        file_count = survey_data.get("total_files", 0)
-        data_file_count = survey_data.get("total_data_files", 0)
+        file_count = survey_data.get("total_files")
+        data_file_count = survey_data.get("total_data_files")
         total_size_bytes = survey_data.get("total_size_bytes", 0)
 
         with self._conn() as conn:
@@ -15923,9 +15927,13 @@ class ProjectRegistry:
             # Keep the file_systems row in sync so API responses reflect current counts
             conn.execute(
                 """UPDATE file_systems
-                   SET file_count = ?, data_file_count = ?, last_surveyed_at = ?
+                   SET file_count = CASE WHEN ? IS NOT NULL THEN ? WHEN COALESCE(last_surveyed_at, '') = '' THEN NULL
+                                         ELSE file_count END,
+                       data_file_count = CASE WHEN ? IS NOT NULL THEN ? WHEN COALESCE(last_surveyed_at, '') = ''
+                                              THEN NULL ELSE data_file_count END,
+                       last_surveyed_at = ?
                    WHERE slug = ?""",
-                (file_count, data_file_count, surveyed_at, normalized),
+                (file_count, file_count, data_file_count, data_file_count, surveyed_at, normalized),
             )
         # Structured detail rows from the same blob — see the equivalent note
         # in record_database_survey for why this lives here and why a failure

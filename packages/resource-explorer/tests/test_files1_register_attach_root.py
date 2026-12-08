@@ -453,6 +453,25 @@ def test_a_mount_of_the_filesystem_root_is_refused_with_a_clear_message(reg):
     assert reg.list_filesystems() == []
 
 
+
+def test_a_leading_tilde_is_refused_at_registration_not_left_for_survey_time(reg, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / "data").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    c = _client()
+    for key in ("local_mount_point", "canonical_mount_point"):
+        body = {"slug": "tilde", "display_name": "Tilde", "local_mount_point": str(home / "data"), key: "~/data"}
+        r = c.post("/api/filesystems/", json=body, headers=_headers())
+        assert r.status_code == 400 and "use the full path, for example /Users/" in r.json()["detail"], (key, r.text)
+    assert reg.list_filesystems() == []
+
+
+def test_the_reach_check_names_a_tilde_as_the_reason_not_not_a_folder():
+    from resource_explorer.file_reach import TILDE_WORDS, re_can_read
+
+    ok, why = re_can_read("~/localGit")
+    assert ok is False and why == TILDE_WORDS and "not a folder" not in why
+
 # ── 5. the root folder state: held GUID, reset marker ───────────────────
 
 def test_a_held_guid_with_no_proof_row_reads_held_not_not_attached(fs):

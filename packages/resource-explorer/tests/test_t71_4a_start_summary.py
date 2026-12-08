@@ -6,6 +6,8 @@ working set when one is named (as the caller may see it), else to everything the
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -122,7 +124,7 @@ def test_the_overview_button_uses_the_scouting_press_words_and_run():
     repo = ss.button("repo", surveyed=False, to_review=0, to_send=0, published=None, in_flight=False)
     assert repo["run"] == "repo_scouting_scan"
     db = ss.button("db", surveyed=False, to_review=0, to_send=0, published=None, in_flight=False)
-    assert db["run"] is None and db["enabled"] is False and "workbench" in db["why"]
+    assert db["run"] == "database_scouting_survey" and db["enabled"] is True
 
 
 def test_a_run_in_flight_keeps_the_state_and_is_not_offered_twice(reg):
@@ -301,9 +303,25 @@ def test_the_survey_line_carries_its_times_for_the_page(reg):
     assert fresh["status"] == [{"words": "not surveyed yet", "at": None}]
 
 
-def test_the_database_overview_reason_points_at_the_workbench():
+def test_a_database_gets_its_quick_overview_its_five_scouting_analyses():
     b = ss.button("db", surveyed=False, to_review=0, to_send=0, published=None, in_flight=False)
-    assert b["enabled"] is False and b["why"] == ss.NO_OVERVIEW_WORDS
+    assert b["enabled"] is True and b["run"] == "database_scouting_survey" and "why" not in b
+    assert [s["analysis_id"] for s in b["steps"]] == ["schema_inventory", "row_count_snapshot", "db_activity_signals",
+                                                      "credential_capability", "db_resilience"]
+    assert all(s["kind"] == "analysis" and s["label"] for s in b["steps"])
+
+
+def test_each_database_scouting_step_runs_on_the_workbench_route():
+    from resource_explorer.surveyors.database.database_surveyor import database_analysis_has_runner
+
+    for analysis_id, _label in ss.DATABASE_SCOUTING_STEPS:
+        assert database_analysis_has_runner(analysis_id), analysis_id
+
+
+def test_a_kind_with_no_quick_overview_still_says_why(monkeypatch):
+    monkeypatch.setitem(ss.OVERVIEW_RUNS, "db", None)
+    b = ss.button("db", surveyed=False, to_review=0, to_send=0, published=None, in_flight=False)
+    assert b["enabled"] is False and b["why"] == ss.NO_OVERVIEW_WORDS and "workbench" in b["why"]
 
 
 # ── slice d: what Start filters and orders on ───────────────────────────────────────────────────────────────────
@@ -441,7 +459,7 @@ def test_a_stale_card_offers_its_fix_when_nothing_more_urgent_applies():
     fs = ss.button("filesystem", surveyed=True, to_review=0, to_send=0, published=True, in_flight=False, stale=stale_survey)
     assert fs["state"] == ss.SURVEY_AGAIN and fs["words"] == "Survey again" and fs["run"] == "filesystem_scouting_survey"
     db = ss.button("db", surveyed=True, to_review=0, to_send=0, published=True, in_flight=False, stale=stale_survey)
-    assert db["enabled"] is False and db["why"] == ss.NO_SURVEY_AGAIN_WORDS            # disabled with its reason
+    assert db["state"] == ss.SURVEY_AGAIN and db["enabled"] is True and db["run"] == "database_scouting_survey"
     review = ss.button("filesystem", surveyed=True, to_review=2, to_send=0, published=True, in_flight=False,
                        stale=stale_survey)
     assert review["state"] == ss.REVIEW                                                # more urgent wins
@@ -606,3 +624,93 @@ def test_the_open_data_list_route_carries_each_disposition(reg, monkeypatch):
 
     monkeypatch.setattr(reg, "get_dispositions_for_entities", broken)
     assert [r["disposition"] for r in route.list_datasets()] == ["could_not_read"]
+
+
+def test_a_failed_last_run_stays_on_the_card_until_a_newer_run():
+    rows = [{"status": "error", "summary": "x", "detail": json.dumps({"error": "the server refused the connection"}),
+             "ts": "2026-12-08T10:00:00"}]
+
+    class Reg:
+        def list_activity(self, **_):
+            return rows
+
+    act = ss._activity(Reg(), "db", "aw")
+    assert act["last_run_failed"] == "the server refused the connection" and act["in_flight"] is False
+    rows.insert(0, {"status": "running", "summary": "Running 'schema_inventory'", "ts": "2026-12-08T11:00:00"})
+    assert ss._activity(Reg(), "db", "aw")["last_run_failed"] == ""            # in flight: not said while it runs
+    rows[0] = {"status": "ok", "summary": "done", "ts": "2026-12-08T11:05:00"}
+    assert ss._activity(Reg(), "db", "aw")["last_run_failed"] == ""            # a newer run succeeded
+    rows[0] = {"status": "failed", "summary": "the scan stopped", "detail": "not json", "ts": "2026-12-08T11:09:00"}
+    assert ss._activity(Reg(), "db", "aw")["last_run_failed"] == "the scan stopped"
+
+
+# ── read-back fixes (T71-4 Part 2) ────────────────────────────────────────────────────────────────────────────────
+
+def test_a_failed_review_read_is_said_and_never_up_to_date(reg, monkeypatch):
+    from resource_explorer import fs_review
+
+    _match_run(reg, matches=[_m("/y/a.csv", "email", "Email")])
+
+    def boom(*a, **k):
+        raise RuntimeError("registry busy")
+
+    monkeypatch.setattr(fs_review, "current_verdicts", boom)
+    c = ss.card(reg, "filesystem", "walked")
+    assert c["could_not_read"] == ["the data-class review"]
+    assert c["needs_you"][0]["words"] == "the data-class review could not be read" and c["needs_you"][0]["could_not_read"]
+    assert c["needs_attention"] is True and c["button"]["state"] != ss.UP_TO_DATE
+
+
+def test_a_failed_publish_state_read_is_could_not_read_not_up_to_date(reg, monkeypatch):
+    _match_run(reg, matches=[])
+
+    def boom(*a, **k):
+        raise RuntimeError("Egeria down")
+
+    monkeypatch.setattr(ss, "_published", boom)
+    c = ss.card(reg, "filesystem", "walked")
+    assert "the publish state" in c["could_not_read"]
+    assert c["button"]["state"] == ss.UNREAD and c["button"]["enabled"] is False
+    assert c["button"]["why"] == ss.UNREAD_WORDS and "workbench" in c["button"]["why"]
+
+
+def test_surveyed_but_never_matched_offers_the_match(reg, monkeypatch):
+    monkeypatch.setattr(ss, "_published", lambda *a, **k: True)
+    c = ss.card(reg, "filesystem", "walked")
+    assert c["numbers"][2]["state"] == ss.NOT_MATCHED
+    b = c["button"]
+    assert b["state"] == ss.MATCH and b["words"] == "Match data classes" and b["enabled"] is True
+    assert b["run"] == "filesystem_match" and b["steps"] == [{"kind": "press", "press": "match-classes",
+                                                               "label": "Match data classes"}]
+    db = ss.button("db", surveyed=True, to_review=0, to_send=0, published=True, in_flight=False, matched=False)
+    assert db["run"] == "database_match" and db["steps"][0]["analysis_id"] == "data_class_match"
+    assert ss.button("repo", surveyed=True, to_review=0, to_send=0, published=True, in_flight=False,
+                     matched=False)["state"] == ss.UP_TO_DATE        # a kind with no match is not offered one
+
+
+def test_a_repository_read_for_search_is_surveyed_on_its_line_too(reg):
+    with reg._conn() as conn:
+        conn.execute("UPDATE projects SET last_indexed_at = ? WHERE slug = ?", ("2026-12-04T10:00:00", "arepo"))
+    c = ss.card(reg, "repo", "arepo")
+    assert c["button"]["state"] != ss.OVERVIEW
+    words = [p["words"] for p in c["status"]]
+    assert "not surveyed yet" not in words and "read for search" in words
+
+
+def test_kinds_of_data_found_counts_proposed_classes_as_a_database_does(reg):
+    _match_run(reg, matches=[_m("/y/a.csv", "email", "Email", established=False),
+                             _m("/y/b.csv", "mail", "Email", established=False),
+                             _m("/y/a.csv", "phone", "Phone")])
+    c = ss.card(reg, "filesystem", "walked")
+    assert c["numbers"][2]["value"] == 2            # two classes proposed, whether or not established
+
+
+def test_a_count_no_survey_took_is_not_counted_yet_never_none_found(reg):
+    reg.add_filesystem_survey("fresh", "2026-12-07T10:00:00", {"total_files": 12})          # files taken, data files not
+    c = ss.card(reg, "filesystem", "fresh")
+    assert c["numbers"][0]["value"] == 12
+    assert c["numbers"][1]["state"] == ss.NOT_COUNTED_YET
+    reg.add_filesystem_survey("fresh", "2026-12-08T10:00:00", {})                             # a run that took neither
+    c = ss.card(reg, "filesystem", "fresh")
+    assert c["numbers"][0]["value"] == 12, "the last taken count stands"
+    assert c["numbers"][1]["state"] == ss.NOT_COUNTED_YET

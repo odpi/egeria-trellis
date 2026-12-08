@@ -20,7 +20,8 @@
  * app.js owns navigation: `mountStart(host, deps)` is given `onOpen(link)` (open the workbench at a link) and
  * `onAdd(kind)` (open that kind's existing register flow). Pure functions are exported for the tests. */
 import { getStartCards, getStartCard, queueRepoScoutingScan, getFolderSurvey, checkFilesystemReach,
-  queueFilesystemPress, runFilesystemAnalysis, pollActivity, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData } from '/static/re-api.js';
+  queueFilesystemPress, runFilesystemAnalysis, pollActivity, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData,
+  runAnalysis } from '/static/re-api.js';
 import { kindNoun, kindTitle } from '/static/next/kind-names.js';
 import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { QUEUE_WORDS, pressLineOf, followPress } from '/static/next/fs-press-queue.js';
@@ -42,9 +43,16 @@ export const START_WORDS = {
   none: 'No resources here yet. Add one to get started.',
   noMatch: 'Nothing here matches these filters.',
   owner: (words) => words,
-  lookedAt: (iso) => (iso ? `last looked at ${ago(iso)}` : 'not looked at yet'),
+  // Says what it counts: any run on the resource (its newest activity row), not a survey, so "last activity 15d ago"
+  // beside "Not surveyed yet" is no contradiction (the project owner's walk).
+  lookedAt: (iso) => (iso ? `last activity ${ago(iso)}` : 'no activity yet'),
   inFlight: (words) => `Running now: ${words}`,
   runFailed: (why) => `the quick overview did not start: ${why}`,
+  busy: 'Working…',
+  busyHelp: 'A run is in progress; this card follows it.',
+  // A button that cannot run here is never drawn disabled: its reason is said, and the workbench is offered instead.
+  instead: (state) => (state === 'reimport' || state === 'could_not_read' ? 'Open it in the workbench' : 'Survey it in the workbench'),
+  lastFailed: (why) => `The last run failed: ${why}`,
   started: 'started; this card updates when it finishes',
   noNeeds: 'Nothing needs you right now.',
   // A card that has never been surveyed: one line saying what a survey would count, not three "not surveyed yet".
@@ -77,7 +85,8 @@ export function startRequested(search) {
 export const SECTION_SELECTORS = {
   'data-classes': '[data-review-list], [data-fs-send-classes], [data-db-send-classes], [data-db-review-feedback]',
   description: '[data-curate-describe-head]',
-  publish: '[data-publish-status]',
+  // An open dataset's page has its own publish block (open-data-kind.js), with no Curate publish status.
+  publish: '[data-publish-status], [data-od-publish]',
 };
 
 /** Wait for a section to be drawn (the pane loads its parts on their own), then bring it into view. Gives up quietly
@@ -107,13 +116,23 @@ export function numberHtml(n) {
 
 /** One "needs you" line: a link to where it is done. */
 export function needHtml(need) {
-  return `<li><button type="button" data-start-need data-start-link="${linkAttr(need.link)}"
-    class="cursor-pointer bg-transparent p-0 text-left text-caveat text-accent-ink underline">${esc(need.words)}</button></li>`;
+  return `<li><button type="button" data-start-need${need.could_not_read ? ' data-start-need-unread' : ''} data-start-link="${linkAttr(need.link)}"
+    class="cursor-pointer bg-transparent p-0 text-left text-caveat ${need.could_not_read ? 'text-state-warn' : 'text-accent-ink'} underline">${esc(need.words)}</button></li>`;
 }
 
-/** The card's one primary button, from the server's `button` (start_summary.button). */
+/** The card's one primary button, from the server's `button` (start_summary.button). Never a silent disabled button:
+ *  while a run is in flight it says so (busy); one that cannot run here becomes "Survey it in the workbench" (or "Open
+ *  it in the workbench"), and the card says why (`data-start-why`). Up to date is a state, not an action. */
 export function buttonHtml(b) {
   if (!b) return '';
+  if (b.busy || b.in_flight) {
+    return `<button type="button" data-start-button="${esc(b.state)}" disabled aria-busy="true" title="${esc(START_WORDS.busyHelp)}"
+    class="shrink-0 cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink disabled:cursor-default">${esc(START_WORDS.busy)}</button>`;
+  }
+  if (!b.enabled && b.why) {
+    return `<button type="button" data-start-button="${esc(b.state)}" data-start-open data-start-instead title="${esc(b.why)}"
+    class="shrink-0 cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[2px] text-caveat text-accent-ink">${esc(START_WORDS.instead(b.state))}</button>`;
+  }
   const on = !!b.enabled;
   const attrs = b.run ? `data-start-run="${esc(b.run)}"`
     : b.link ? `data-start-link="${linkAttr(b.link)}"` : '';
@@ -132,11 +151,13 @@ export const KIND_ORDER = ['repo', 'db', 'filesystem', 'open_data'];
 /** themes.css token per kind: --c-kind-<token> (text and border) and --c-kind-<token>-tint (the badge fill). */
 const KIND_TOKEN = { repo: 'repo', db: 'db', filesystem: 'filesystem', open_data: 'open-data' };
 
-/** The state chips. Each card has one state (`cardState`); "Not published" and "Stale" are facts a card may have
- *  beside its state, so their chips count every card with that fact (`FACT_CHIPS`), whatever its state. `reading`
- *  is the state until a card's detail comes back; it is in no chip. */
+/** The state chips. Each card has one state (`cardState`); "Not published", "Stale" and "Could not read" are facts a
+ *  card may have beside its state, so their chips count every card with that fact (`FACT_CHIPS`), whatever its state.
+ *  A card part of which could not be read is in Needs you (its "could not be read" lines count) and under Could not
+ *  read; a card whose summary could not be read at all is under Could not read only. `reading` is the state until a
+ *  card's detail comes back; it is in no chip. */
 export const STATES = ['needs', 'not_published', 'stale', 'not_surveyed', 'in_progress', 'up_to_date', 'could_not_read'];
-export const FACT_CHIPS = ['not_published', 'stale'];
+export const FACT_CHIPS = ['not_published', 'stale', 'could_not_read'];
 export const STATE_LABELS = { all: 'All', needs: 'Needs you', not_published: 'Not published', stale: 'Stale',
   not_surveyed: 'Not surveyed', in_progress: 'In progress', up_to_date: 'Up to date', could_not_read: 'Could not read' };
 export const STATE_HELP = {
@@ -147,7 +168,7 @@ export const STATE_HELP = {
   not_surveyed: 'Never surveyed: no numbers yet',
   in_progress: 'A survey or scan is running now',
   up_to_date: 'Surveyed, reviewed and published: nothing waiting',
-  could_not_read: 'Its summary could not be read; open it in the workbench',
+  could_not_read: 'Its summary, or part of it, could not be read; open it in the workbench',
 };
 /** Dispositions Start leaves off until asked, as the sidebar's list does (start_summary.HIDDEN_BY_DEFAULT_DISPOSITIONS). */
 export const HIDDEN_DISPOSITIONS = ['abandoned', 'ignored'];
@@ -163,7 +184,7 @@ export function dispositionKey(head) {
 /** The disposition order (brief: investigating, using, tracking, undecided, then the rest). */
 const DISPOSITION_RANK = { investigating: 0, using: 1, tracking: 2, undecided: 3, recommended: 4, abandoned: 5, ignored: 6 };
 export const ORDERS = { needs: 'Needs attention first', name: 'Name', survey: 'Time since last survey',
-  imported: 'Time since last import', disposition: 'Disposition', looked: 'Last looked at' };
+  imported: 'Time since last import', disposition: 'Disposition', looked: 'Last activity' };
 const STATE_RANK = { needs: 0, stale: 1, in_progress: 2, not_surveyed: 3, could_not_read: 4, reading: 5, up_to_date: 6 };
 /** A section shows this many cards, then "Show all N". */
 export const SECTION_LIMIT = 24;
@@ -226,8 +247,10 @@ export function cardState(detail, ui = {}) {
 
 /** The facts a card has beside its state, for the "Not published" and "Stale" chips. */
 export function cardFacts(detail) {
-  if (!detail || detail.error) return { not_published: false, stale: false };
-  return { not_published: detail.not_published === true, stale: !!(detail.stale && detail.stale.stale) };
+  if (!detail) return { not_published: false, stale: false, could_not_read: false };
+  if (detail.error) return { not_published: false, stale: false, could_not_read: true };
+  return { not_published: detail.not_published === true, stale: !!(detail.stale && detail.stale.stale),
+    could_not_read: (detail.could_not_read || []).length > 0 };
 }
 
 /** Is an item under state chip `s`? A fact chip asks the fact; the others ask the card's one state. */
@@ -388,13 +411,16 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const line = statusLine(card);
   const needs = (card.needs_you || []).slice(0, 3);
   const flight = card.in_flight ? `<div data-start-inflight class="mt-s1 text-provenance text-ink">${esc(START_WORDS.inFlight(card.in_flight_words || 'running'))}</div>` : '';
-  const why = card.button && card.button.why && !never ? `<div data-start-why class="mt-[2px] text-provenance text-ink-muted">${esc(card.button.why)}</div>` : '';
+  const why = card.button && card.button.why && !card.button.enabled && !never
+    ? `<div data-start-why class="mt-[2px] text-provenance text-ink-muted">${esc(card.button.why)}</div>` : '';
+  const lastFailed = card.last_run_failed && !card.in_flight
+    ? `<div data-start-last-failed class="mt-s1 text-provenance text-state-warn">${esc(START_WORDS.lastFailed(card.last_run_failed))}</div>` : '';
   const status = line && !never ? `<div data-start-status class="mt-s1 text-provenance text-ink-muted">${esc(line)}</div>` : '';
   const st = card.stale || {};
   const stale = (st.stale ? `<div data-start-stale class="mt-[2px] text-provenance text-state-warn">${esc(`Stale: ${st.why}`)}</div>` : '')
     + (st.source_words ? `<div data-start-source class="mt-[2px] text-provenance text-ink-muted">${esc(st.source_words)}</div>` : '');
   const needsList = `<ul data-start-needs class="mt-s2">${needs.length ? needs.map(needHtml).join('') : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>`;
-  const lines = `${flight}
+  const lines = `${flight}${lastFailed}
     ${ui.line ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
     ${ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}`;
   const actions = `<div class="mt-s2 flex flex-wrap items-baseline gap-s2">${buttonHtml(card.button)}
@@ -540,16 +566,9 @@ export function startPageHtml(list, f = DEFAULT_FILTERS) {
 const cardKey = (kind, slug) => `${kind}/${slug}`;
 
 /** A file system's quick overview: the Scouting stage survey, the same steps and calls as the workbench press. */
-async function fileSystemOverview(slug, onLine) {
-  const view = await getFolderSurvey(slug);
-  const p = stagePlanOf(view && view.stage_surveys, 'scouting');
-  if (!p) throw new Error('this file system has no Scouting survey to run');
-  if (asksFirst(p)) {
-    const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.askTitle(p.label),
-      message: STAGE_SURVEY_WORDS.ask(p.estimate.words, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
-    if (!ok) return { cancelled: true, failed: [] };
-  }
-  return runStageSurvey(p, {
+/** A file system's own calls for a step list: the queued presses, followed to their end, and the library steps. */
+function fileSystemIo(slug, onLine) {
+  return {
     check: (chain) => checkFilesystemReach(slug, chain),
     queue: (act, body) => queueFilesystemPress(slug, act, body),
     follow: async (id) => {
@@ -562,13 +581,53 @@ async function fileSystemOverview(slug, onLine) {
     poll: (id) => pollActivity(id, { intervalMs: 500 }),
     failureOf: (entry) => { const f = activityFailure(entry); return f ? failureText(f) : ''; },
     onLine,
-  });
+  };
+}
+
+/** A database's own calls for a step list: each analysis on the workbench's per-card route, followed to its end. */
+function databaseIo(slug, onLine) {
+  return {
+    analysis: (id) => runAnalysis(slug, id, 'database', { pressedOn: 'Start' }),
+    poll: (id) => pollActivity(id, { intervalMs: 500 }),
+    failureOf: (entry) => { const f = activityFailure(entry); return f ? failureText(f) : ''; },
+    onLine,
+  };
+}
+
+/** "Match data classes" on a surveyed card that was never matched: the workbench's own match press (start_summary
+ *  MATCH_STEPS), one step, followed to its end. */
+const MATCH_RUN_KINDS = { filesystem_match: 'filesystem', database_match: 'db' };
+function matchClasses(kind, slug, steps, onLine) {
+  const p = { stage: 'analysis', label: 'Data class match', steps: steps || [] };
+  if (!p.steps.length) throw new Error('there is no data-class match to run');
+  return runStageSurvey(p, kind === 'db' ? databaseIo(slug, onLine) : fileSystemIo(slug, onLine));
+}
+
+async function fileSystemOverview(slug, onLine) {
+  const view = await getFolderSurvey(slug);
+  const p = stagePlanOf(view && view.stage_surveys, 'scouting');
+  if (!p) throw new Error('this file system has no Scouting survey to run');
+  if (asksFirst(p)) {
+    const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.askTitle(p.label),
+      message: STAGE_SURVEY_WORDS.ask(p.estimate.words, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
+    if (!ok) return { cancelled: true, failed: [] };
+  }
+  return runStageSurvey(p, fileSystemIo(slug, onLine));
+}
+
+/** A database's quick overview: its Scouting analyses in turn (`steps`, start_summary.DATABASE_SCOUTING_STEPS), each
+ *  a queued run on the workbench's per-card route, followed to its end. A failed step never stops the rest. */
+function databaseOverview(slug, steps, onLine) {
+  const p = { stage: 'scouting', label: 'Scouting', steps: steps || [] };
+  if (!p.steps.length) throw new Error('this database has no Scouting steps to run');
+  return runStageSurvey(p, databaseIo(slug, onLine));
 }
 
 /** Run a card's button: the quick overview, "Survey again" (the same press) or "Re-import". Repositories queue their
  *  Scouting Scan and open data its re-read, and return at once (the card follows the activity row on its own timer);
- *  file systems run the stage survey's steps in turn. */
-export async function runOverview(kind, slug, onLine = () => {}, run = '') {
+ *  file systems and databases run their Scouting steps in turn. */
+export async function runOverview(kind, slug, onLine = () => {}, run = '', steps = []) {
+  if (MATCH_RUN_KINDS[run] === kind) return matchClasses(kind, slug, steps, onLine);
   if (kind === 'open_data' || run === 'open_data_reimport') {
     // Re-import: the existing one-dataset re-read from its portal, queued; the card follows its activity row.
     const out = await reimportOpenData(slug);
@@ -581,6 +640,7 @@ export async function runOverview(kind, slug, onLine = () => {}, run = '') {
     return { failed: [], activity_id: out && out.activity_id };
   }
   if (kind === 'filesystem') return fileSystemOverview(slug, onLine);
+  if (kind === 'db') return databaseOverview(slug, steps, onLine);
   throw new Error(`no quick overview for a ${kindNoun(kind)} yet`);
 }
 
@@ -625,7 +685,7 @@ export function mountStart(host, deps = {}) {
     }
     const u = ui.get(key) || {};
     el.querySelector('[data-start-body]').innerHTML = cardBodyHtml(u.busy ? { ...card, in_flight: true, in_flight_words: card.in_flight_words || u.line || 'running',
-      button: { ...card.button, enabled: false } } : card, u, { layout: f.layout });
+      button: { ...card.button, enabled: false, busy: true } } : card, u, { layout: f.layout });
     bindCard(key);
   };
 
@@ -669,6 +729,11 @@ export function mountStart(host, deps = {}) {
     const head = heads.get(key);
     if (!head) return;
     try { details.set(key, await getStartCard(head.kind, head.slug)); } catch (e) { details.set(key, { error: (e && e.message) || String(e) }); }
+    // A queued press's "started" line stays until the card says the run is no longer in flight; then the card's own
+    // result (or its "last run failed" line) speaks.
+    const u = ui.get(key);
+    const d = details.get(key);
+    if (u && !u.busy && u.line === START_WORDS.started && d && !d.error && !d.in_flight) u.line = '';
     if (alive()) { paint(key); scheduleRender(); }
   };
 
@@ -678,7 +743,8 @@ export function mountStart(host, deps = {}) {
     ui.set(key, u);
     paint(key);
     try {
-      const out = await runOverview(head.kind, head.slug, (words) => { u.line = words; if (alive()) paint(key); }, run);
+      const steps = ((details.get(key) || {}).button || {}).steps || [];
+      const out = await runOverview(head.kind, head.slug, (words) => { u.line = words; if (alive()) paint(key); }, run, steps);
       if (out && out.failed && out.failed.length) u.error = out.failed.join(' · ');
     } catch (e) {
       u.error = START_WORDS.runFailed((e && e.message) || String(e));
@@ -791,5 +857,16 @@ export function mountStart(host, deps = {}) {
   if (flightMs) timers.push(setInterval(() => { if (alive()) refreshFlights(); else stop(); }, flightMs));
   if (listMs) timers.push(setInterval(() => { if (alive()) refreshList(); else stop(); }, listMs));
 
-  return { ready, refreshCard: readCard, refreshFlights, refreshList, stop, key: cardKey, filters: () => ({ ...f }), setFilters };
+  /** Keep this page instead of mounting a new one (Start's read-back review: the perspective row and the sidebar chips
+   *  remounted Start, so every card was read again). True when it is still on screen in `el` for the same
+   *  investigation; the filters from the URL are taken as they are, without writing the URL again. */
+  const reuse = (el, { investigation: inv = '', filters = {} } = {}) => {
+    if (!alive() || !el.contains(page) || inv !== investigation) return false;
+    f = { ...DEFAULT_FILTERS, ...filters };
+    render();
+    return true;
+  };
+
+  return { ready, refreshCard: readCard, refreshFlights, refreshList, stop, key: cardKey, filters: () => ({ ...f }), setFilters,
+    reuse };
 }
