@@ -72,6 +72,9 @@ def _real_folder_surveyor(sent):
     s._metadata_expert.get_metadata_element_by_unique_name.side_effect = (
         lambda name=None, property_name="qualifiedName", body=None, **k:
         sent.setdefault("lookups", []).append((name, property_name)) or "No elements found")
+    s._metadata_expert.find_metadata_elements_with_string.side_effect = (
+        lambda search_string=None, **k:
+        sent.setdefault("lookups", []).append((search_string, "pathName")) or "No elements found")
     s._automated_curation = ac
     return s
 
@@ -90,8 +93,9 @@ def test_the_root_folder_body_carries_every_placeholder_the_template_declares():
     assert ph["fileSystemName"] == "lake" and ph["directoryName"] == "Lake"
     assert all(isinstance(v, str) and v.strip() and "~{" not in v for v in ph.values())   # none empty, none unfilled
     assert ph["deployedImplementationType"] == "File System Directory" and ph["versionIdentifier"] == "1.0"
-    # the look-up the attach path keeps is still by the template's qualifiedName, now the unique-name read
-    assert sent["lookups"] == [(f"FileFolder::lake:{CANON}", "qualifiedName")]
+    # the attach path looks up the template's qualifiedName (the unique-name read), then a FileFolder whose
+    # pathName is the canonical mount (a folder made outside RE), and only then creates
+    assert sent["lookups"] == [(f"FileFolder::lake:{CANON}", "qualifiedName"), (CANON, "pathName")]
 
 
 def test_a_data_file_body_carries_every_placeholder_its_template_declares():

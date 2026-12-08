@@ -36,6 +36,36 @@ def newest_re_walk(registry, slug: str) -> dict | None:
     return best
 
 
+def newest_egeria_folder_survey(registry, slug: str) -> dict | None:
+    """Newest Egeria Folder Survey whose report RE has read back: {"at", "kind": "egeria_folder_survey", "report_guid"}
+    or None. A read that fails is logged and is None: the tile falls back to what it had; the list is unaffected."""
+    try:
+        from resource_explorer.folder_survey_view import newest_egeria_report
+
+        egeria = newest_egeria_report(registry, slug)
+    except Exception:  # the tile falls back to what it had
+        log.warning("%s: could not read Egeria's newest Folder Survey for the tile", slug, exc_info=True)
+        return None
+    if not egeria or not egeria.get("at"):
+        return None
+    return {"at": egeria["at"], "kind": "egeria_folder_survey", "report_guid": egeria.get("report_guid") or ""}
+
+
+def folder_surveys_for_tile(registry, slug: str) -> dict:
+    """A file system's folder surveys for the "last survey" tile: `re_walk` (RE's own walk, TR-106b) and
+    `egeria_folder_survey` (Egeria's Folder Survey read back), each only when there is one; the tile shows the newer.
+    The Egeria one is new: an Egeria-led file system has no walk of RE's own, so the tile said "not yet run" beside
+    the Files line's "surveyed by Egeria's Folder Survey" (laz run of #1188, 2026-12-07)."""
+    out = {}
+    walk = newest_re_walk(registry, slug)
+    if walk:
+        out["re_walk"] = walk
+    egeria = newest_egeria_folder_survey(registry, slug)
+    if egeria:
+        out["egeria_folder_survey"] = egeria
+    return out
+
+
 def _newer(a: str, b: str) -> bool:
     """Whether ISO time `a` is later than `b` (a stamp with no zone is UTC, as the registry writes it)."""
     from datetime import datetime, timezone
@@ -757,9 +787,7 @@ async def list_candidates(
         }
         # TR-106b: add re_walk only for filesystem and when there's a Resource Explorer walk
         if entity_type == "filesystem":
-            walk = newest_re_walk(_reg, slug)
-            if walk:
-                result["re_walk"] = walk
+            result.update(folder_surveys_for_tile(_reg, slug))
         return result
 
     try:

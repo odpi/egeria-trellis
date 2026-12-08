@@ -2,7 +2,7 @@
   "name": "resource-explorer-frontend-build",
   "private": true,
   "version": "1.0.0",
-  "description": "Build step for bundled (non-CDN) frontend assets — Tailwind CSS plus vendored marked/plotly.js/svg-pan-zoom — for the UI under resource_explorer/web/static/next (Tailwind entry: tailwind-next.config.js). Mermaid renders server-side via Kroki instead (see diagrams.py), so it isn't vendored here.",
+  "description": "Build step for bundled (non-CDN) frontend assets — Tailwind CSS plus vendored marked/plotly.js/svg-pan-zoom — for the UI under resource_explorer/web/static/next (Tailwind entry: tailwind-next.config.js). Mermaid renders server-side via Kroki instead (see diagrams.py), so it isn't vendored here; pele is vendored for a trial renderer a browser opts into (see README.md).",
   "scripts": {
     "build:css:next": "tailwindcss -c tailwind-next.config.js -i ./input.css -o ../resource_explorer/web/static/next/tailwind-next.css --minify",
     "build:vendor": "node build-vendor.js",
@@ -13,6 +13,7 @@
     "@tailwindcss/typography": "^0.5.15",
     "jsdom": "^25.0.1",
     "marked": "^18.0.9",
+    "pele": "1.13.0",
     "plotly.js-dist-min": "^3.7.0",
     "svg-pan-zoom": "^3.6.2",
     "tailwindcss": "^3.4.0"

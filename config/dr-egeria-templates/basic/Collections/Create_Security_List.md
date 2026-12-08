@@ -80,7 +80,7 @@ ___
 
 >	**Attribute Type**: Simple
 
->	**Description**: The purpose of this collection — a short description of why it exists or what it is used for.
+>	**Description**: The purpose of this element - a short description of why it exists or what it is used for (for a collection, why it was made; for a branch, what the branch is for).
 
 
 ### Search Keywords
@@ -89,6 +89,14 @@ ___
 >	**Attribute Type**: Simple List
 
 >	**Description**: A list of search keywords.
+
+
+### Zone Membership
+>	**Input Required**: False
+
+>	**Attribute Type**: Simple List
+
+>	**Description**: Zones scope visibility of elements to different users.
 
 
 ### GUID

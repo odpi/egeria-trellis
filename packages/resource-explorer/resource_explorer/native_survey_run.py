@@ -2182,13 +2182,28 @@ def _log_folder_survey_settled(registry, slug: str, run: dict, derived: dict) ->
         from resource_explorer.activity_logger import log_press
 
         done = derived.get("state") == COMPLETE
-        outcome = ("complete · report " + str(derived.get("survey_report_guid") or run.get("survey_report_guid") or "")[:8]
-                   + " read back" if done else "did not complete · " + (derived.get("message") or derived.get("state") or "")[:160])
+        # `run` is the row as it stood BEFORE the report was read in, so its report GUID is usually still empty: the
+        # stored row for this engine action holds it now. No GUID anywhere: the words say so, never "report  read back".
+        report = str(derived.get("survey_report_guid") or run.get("survey_report_guid")
+                     or _stored_report_guid(registry, slug, run.get("engine_action_guid") or "") or "")[:8]
+        outcome = ((f"complete · report {report} read back" if report else "complete · report read back") if done
+                   else "did not complete · " + (derived.get("message") or derived.get("state") or "")[:160])
         log_press(registry, "filesystem", slug, slug, what="Egeria's Folder Survey", outcome=outcome,
                   by=run.get("submitted_by") or "", status="ok" if done else "error",
                   detail={"engine_action_guid": derived.get("engine_action_guid") or ""})
     except Exception as exc:  # noqa: BLE001
         log.warning("%s: could not write the settled-survey activity row: %s", slug, exc)
+
+
+def _stored_report_guid(registry, slug: str, engine_action_guid: str) -> str:
+    """The report GUID the stored Folder Survey run of this engine action holds now, or ''. A failed read raises to
+    the caller (`_log_folder_survey_settled`), whose own handler says the row could not be written."""
+    if not engine_action_guid:
+        return ""
+    for row in registry.list_native_survey_runs("filesystem", slug, FOLDER_SURVEY_QN):
+        if row.get("engine_action_guid") == engine_action_guid:
+            return row.get("survey_report_guid") or ""
+    return ""
 
 
 def _read_report_in(registry, port, run, action, *, entity_type, slug, process_qn) -> None:

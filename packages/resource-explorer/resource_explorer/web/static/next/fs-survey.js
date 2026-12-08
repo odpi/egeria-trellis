@@ -38,7 +38,7 @@ import { inPageConfirm } from '/static/next/confirm-dialog.js';
 import { LAYOUT_STEP, LAYOUT_WORDS, layoutStepOf, layoutAnswer, layoutRows, layoutBodyHtml, wireLayoutPicks } from '/static/next/fs-layout-profiles.js';
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
 import { fmtBytesDecimal as fmtBytes } from '/static/next/stages/native-report.js';
-import { whenMs } from '/static/next/format.js';
+import { whenMs, localTime, daysSince } from '/static/next/format.js';
 import { readSectionPref, writeSectionPref, sectionStartsOpen } from '/static/next/sections.js';
 
 /** Placeholder words, in one table, for the designer. */
@@ -112,12 +112,14 @@ export const FOLDER_SURVEY_WORDS = {
   profiledAt: (date) => `profiled${date ? ` · ${date}` : ''}`,
   sampled: 'sampled',
   // TR-70 + D8: one line for the CSV profiles Egeria has not answered yet: the count and the time while nothing has come
-  // back, the files by name (at most three) once some have; `failed` is the last read-back's own count.
-  submitted: (c, since, failed) => [
+  // back, the files by name (at most three) once some have; `failed` is the last read-back's own count. `since` carries
+  // the date with the time, and a wait of a day or more says how long, so a stale wait reads as one (laz run of #1188).
+  submitted: (c, since, failed, days = null) => [
     (c.submitted_names || []).length
       ? `no report from Egeria yet: ${c.submitted_names.join(', ')}${c.submitted_more ? ` (+${num(c.submitted_more)} more)` : ''}`
       : `waiting for ${num(c.submitted)} report${c.submitted === 1 ? '' : 's'} from Egeria`,
-    since ? `since ${since}` : '', failed ? `${num(failed)} could not be read` : ''].filter(Boolean).join(' · '),
+    since ? `since ${since}` : '', typeof days === 'number' && days >= 1 ? `no answer for ${num(days)} day${days === 1 ? '' : 's'}` : '',
+    failed ? `${num(failed)} could not be read` : ''].filter(Boolean).join(' · '),
   notInstalled: (n) => `not installed · Egeria's CSV Survey Service is not installed where its engine host runs · ${num(n)} CSV file${n === 1 ? '' : 's'} not profiled`,
   egeriaUnchecked: (n) => `could not check whether Egeria's CSV Survey Service is installed · ${num(n)} CSV file${n === 1 ? '' : 's'} not profiled`,
   submitFailed: (n) => `${num(n)} CSV file${n === 1 ? '' : 's'} refused by Egeria`,
@@ -168,6 +170,8 @@ export const clock = (iso) => {
   const ms = whenMs(iso);
   return Number.isNaN(ms) ? '' : new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 };
+/** Whole days since a stored time, or null when it cannot be read. */
+const wholeDays = (iso) => { const d = daysSince(iso); return d == null ? null : Math.floor(d); };
 const num = (n) => (typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('en-US') : dash);
 const MONTHS = { Jan: '01', Feb: '02', Mar: '03', Apr: '04', May: '05', Jun: '06', Jul: '07', Aug: '08', Sep: '09', Oct: '10', Nov: '11', Dec: '12' };
 /** The date part of a stored time: ISO ("2026-10-19T08:00:00") or Egeria's Java `Date.toString()` ("Mon Oct 19 08:00:00 UTC 2026"). */
@@ -465,7 +469,7 @@ export function fileProfilesHtml(fp, fold = null, read = null) {
     <div data-fp-price class="text-caveat text-ink">${esc(price.words || '')}${pointer}</div>`;
   if (!run) return `<div data-fp data-fp-state="none" class="mt-s3">${head}<div class="text-provenance text-ink-muted">${esc(W.noProfiles)}</div></div>`;
   const c = run.counts || {};
-  const egeriaLines = [c.submitted ? W.submitted(c, clock(run.run_id), read && read.failed) : '', c.not_installed ? W.notInstalled(c.not_installed) : '',
+  const egeriaLines = [c.submitted ? W.submitted(c, localTime(run.run_id), read && read.failed, wholeDays(run.run_id)) : '', c.not_installed ? W.notInstalled(c.not_installed) : '',
     c.egeria_unchecked ? W.egeriaUnchecked(c.egeria_unchecked) : '', c.submit_failed ? W.submitFailed(c.submit_failed) : '',
     c.file_system_name_unknown ? W.fsNameUnknown(c.file_system_name_unknown) : '']
     .filter(Boolean);
@@ -825,7 +829,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     error = ''; queuedLine = ''; stageUi.error = ''; stageUi.last = ''; stageUi.line = '';
     paint('stage');
     const out = await runStageSurvey(p, {
-      check: () => checkFilesystemReach(slug),
+      check: (chain) => checkFilesystemReach(slug, chain),
       queue: (act, body) => queueFilesystemPress(slug, act, body),
       follow: async (id) => {
         const { entry, unclaimed } = await followPress(id, { onTick: (e) => { stageUi.line = pressLineOf(e); paint('stage'); } });

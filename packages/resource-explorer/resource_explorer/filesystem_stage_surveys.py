@@ -243,6 +243,25 @@ def sensitive_line(class_match: dict | None) -> dict:
             f"no column matched a personal or sensitive data class · match of {str(run.get('ran_at') or '')[:10]}"}
 
 
+def egeria_reports_read_back(registry, slug: str) -> set[str]:
+    """The GUIDs of Egeria's own survey reports RE has read back for this file system, each once. Two stores hold them:
+    an Egeria-led Folder Survey's run, completed with its report read in (`native_survey_run`, what the folder-survey
+    card and the stage header read), and a file-system survey row whose source is Egeria. Counting only the second
+    said "none read back yet" beside a Folder Survey report read back minutes before (laz run of #1188, 2026-12-07)."""
+    from resource_explorer import native_survey_run as nsr
+
+    guids: set[str] = set()
+    for run in registry.list_native_survey_runs("filesystem", slug, nsr.FOLDER_SURVEY_QN):
+        report = run.get("survey_report_guid") or ""
+        if report and nsr.derive_native_state(
+                run, stored_annotation_count=registry.count_native_survey_annotations(report)).get("state") == nsr.COMPLETE:
+            guids.add(report)
+    for row in registry.list_filesystem_surveys(slug):
+        if row.get("source") == "egeria":
+            guids.add(row.get("egeria_report_guid") or f"row:{row.get('id')}")
+    return guids
+
+
 def known_lines(registry, slug: str) -> list[str]:
     """Discovery's "already known to the catalog" lines, from stored rows only (read only; nothing is asked of Egeria)."""
     out = []
@@ -255,9 +274,9 @@ def known_lines(registry, slug: str) -> list[str]:
         log.warning("%s: could not read whether the file system is cataloged", slug, exc_info=True)
         out.append("whether the file system is cataloged in Egeria could not be read")
     try:
-        rows = [r for r in registry.list_filesystem_surveys(slug) if r.get("source") == "egeria"]
-        out.append(f"Egeria's own surveys: {len(rows):,} report{'' if len(rows) == 1 else 's'} read back"
-                   if rows else "Egeria's own surveys: none read back yet")
+        n = len(egeria_reports_read_back(registry, slug))
+        out.append(f"Egeria's own surveys: {n:,} report{'' if n == 1 else 's'} read back"
+                   if n else "Egeria's own surveys: none read back yet")
     except Exception:
         log.warning("%s: could not read Egeria's own surveys", slug, exc_info=True)
         out.append("Egeria's own surveys: could not be read")

@@ -1,7 +1,7 @@
 /** Behavior: a file system's survey for each stage (SYNTHETIC data only).
  *
  *  Real fs-survey.js, fs-stage-survey.js, fs-press-queue.js and re-api.js against a jsdom DOM; only fetch is stubbed.
- *  - each stage shows its own survey: what it costs before it starts, then the one press (Scouting's is "Get the picture");
+ *  - each stage shows its own survey: what it costs before it starts, then the one press (Scouting's is "Get a quick overview");
  *  - the press runs the steps in turn, one queued run each, each posted with its place in the survey (step N of M);
  *  - a failed step is said with its reason and the rest still run;
  *  - above the measured threshold it asks once; Cancel starts nothing;
@@ -80,7 +80,7 @@ test('each stage shows its own survey: the cost before it starts, then one press
   const s = await setUp('scouting');
   const block = s.host.querySelector('[data-fs-stage-survey="scouting"]');
   assert.ok(block, 'the Scouting survey is drawn');
-  assert.equal(text(runBtn(s.host, 'scouting')), 'Get the picture');
+  assert.equal(text(runBtn(s.host, 'scouting')), 'Get a quick overview');
   assert.match(text(block.querySelector('[data-fs-stage-cost]')), /^before it starts: not measured yet$/);
   assert.equal(s.host.querySelectorAll('[data-fs-stage-survey]').length, 1, 'only this stage\'s survey');
   assert.ok(s.host.querySelector('[data-fs-act="survey"]'), 'the single Survey press stays on the card');

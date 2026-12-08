@@ -2,7 +2,7 @@
 
 Builds the bundled (non-CDN) frontend assets the UI loads:
 `../resource_explorer/web/static/next/tailwind-next.css` and
-`../resource_explorer/web/static/vendor/{marked,plotly,svg-pan-zoom}.min.js`.
+`../resource_explorer/web/static/vendor/{marked,plotly,svg-pan-zoom,pele}.min.js`.
 
 Replaces `<script src="https://cdn....">`/`<link>` tags that previously
 loaded these at runtime from external CDNs:
@@ -22,6 +22,14 @@ loaded these at runtime from external CDNs:
   `resource_explorer/web/routes/diagrams.py`). The browser never loads
   mermaid.js at all now; `mermaid` was removed from this package's
   `devDependencies` and `build-vendor.js`'s copy list.
+- **pele** (MIT, pinned at 1.13.0) is vendored for a trial, not as a
+  replacement: it draws Mermaid source to SVG in the browser. A browser
+  opts in with `?diagrams=pele` on any /next URL and back out with
+  `?diagrams=kroki` (the choice is kept in that browser's local storage).
+  Opted in, `renderMermaidSvg` in `re-api.js` (today only the database
+  Views flowchart) loads `vendor/pele.min.js` on first use and draws with
+  it; a source Pele cannot draw goes to the Kroki route as before. Nobody
+  else's page loads it.
 
 ## Usage
 
@@ -30,7 +38,7 @@ cd frontend-build
 npm install
 npm run build          # builds both CSS and vendor JS
 npm run build:css:next # Tailwind only
-npm run build:vendor   # marked/plotly/svg-pan-zoom only
+npm run build:vendor   # marked/plotly/svg-pan-zoom/pele only
 ```
 
 The build outputs are checked into the repo like any other static asset —

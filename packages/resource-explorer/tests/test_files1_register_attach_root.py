@@ -123,6 +123,17 @@ def _boundary(monkeypatch, *, lookup=None, read_back=None, created=GUID):
     # scripted lookup returns a GUID, an element dict (to set its type), the miss sentence, or raises.
     mx.get_metadata_element_by_unique_name.side_effect = (
         lambda name=None, property_name="qualifiedName", body=None, **k: convert_answer(answer_for(name)))
+
+    def path_search(search_string=None, **k):
+        # After a qualifiedName miss, the typed pathName search for a folder made outside RE answers what the scripted
+        # lookup answers for that path (a GUID becomes the one element found).
+        answer = answer_for(search_string)
+        if isinstance(answer, str) and len(answer) == 36 and answer.count("-") == 4:
+            return [{"elementGUID": answer, "type": {"typeName": k.get("metadata_element_type") or "FileFolder"},
+                     "elementProperties": {"propertiesAsStrings": {"pathName": search_string}}}]
+        return answer
+
+    mx.find_metadata_elements_with_string.side_effect = path_search
     _boundary.mx = mx
     ac.get_template_guid_for_technology_type.return_value = TEMPLATE_GUID
     ac.create_folder_element_from_template.return_value = created

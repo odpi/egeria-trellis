@@ -14,11 +14,13 @@ const OUT_DIR = path.join(__dirname, '..', 'resource_explorer', 'web', 'static',
 
 // mermaid is NOT vendored — diagrams render server-side via the shared
 // Kroki container (POST /api/diagrams/mermaid) instead of client-side
-// mermaid.js. See diagrams.py.
+// mermaid.js. See diagrams.py. pele is the one exception: a trial renderer
+// a browser opts into (re-api.js, renderMermaidSvg), loaded only then.
 const FILES = [
   ['node_modules/marked/lib/marked.umd.js', 'marked.min.js'],
   ['node_modules/plotly.js-dist-min/plotly.min.js', 'plotly.min.js'],
   ['node_modules/svg-pan-zoom/dist/svg-pan-zoom.min.js', 'svg-pan-zoom.min.js'],
+  ['node_modules/pele/dist/pele.global.js', 'pele.min.js'],
 ];
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
