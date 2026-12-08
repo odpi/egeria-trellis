@@ -560,8 +560,12 @@ def test_end_to_end_the_press_walks_keeps_rows_publishes_and_reads_back(api, reg
     # not published (zero would read as "found none"); every other extension is.
     unread = {we.CAPTURE_FOLDER_NARRATIVES, we.PROFILE_NARRATIVE_LICENCES}
     assert set(we.EXTENSION_NAMES) - unread <= set(types) and not unread & set(types) and len(types) == len(set(types))
-    assert "Capture File Counts" in types and "Profile File Names to External Log" not in types
+    # The tree has .git and node_modules, which the walk skips and Egeria's folder survey does not: not Egeria's
+    # measure, so RE's own name (review of 2026-12-08), and no Egeria name at all.
+    assert "Capture File Counts (partial walk)" in types and "Capture File Counts" not in types
+    assert "Profile File Names to External Log" not in types
     props = maker.create_asset.call_args.kwargs["body"]["properties"]
+    assert props["additionalProperties"]["measurementScope"].startswith("3 directories not walked: ")
     assert props["additionalProperties"]["walkExtensions"] == "true" and props["additionalProperties"]["hashAlgorithm"] == "SHA-256"
 
     view = client.get("/api/filesystems/walkme/folder-survey", headers=headers).json()

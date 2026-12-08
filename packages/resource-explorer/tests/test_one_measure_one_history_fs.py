@@ -19,8 +19,12 @@ FOLDER = "/data/trial-share"
 ENVELOPE = {"surveyor": "Resource Explorer", "walkCapped": "false"}
 
 
-def _sd(reference_data: str) -> dict:
-    return {"total_files": 4, "inaccessible_file_count": 1, "classification": {
+WHOLE = {"capped": False, "not_walked_directories": 0}
+
+
+def _sd(reference_data: str, limits: dict | None = None) -> dict:
+    return {"total_files": 4, "inaccessible_file_count": 1, "walk_limits": dict(WHOLE if limits is None else limits),
+            "classification": {
         "reference_data": reference_data, "extension_counts": {"csv": 4}, "file_type_counts": {"CSV Data File": 4},
         "asset_type_counts": {"DataFile": 4}, "deployed_type_counts": {"CSV File": 4}, "unclassified_count": 1,
         "file_type_count": 1, "asset_type_count": 1, "deployed_type_count": 1}}
@@ -68,9 +72,10 @@ def test_the_envelope_rides_only_on_res_own_annotations():
             assert ann.additional_properties == ENVELOPE, name
 
 
-def test_every_section_is_about_the_folder_and_says_its_scope():
-    for ann in _published(fsa.EGERIA_REFERENCE_DATA).values():
-        assert ann.measured_path == FOLDER and ann.measurement_scope == "whole tree"
+def test_every_section_is_about_the_folder_and_res_own_say_their_scope():
+    for name, ann in _published(fsa.EGERIA_REFERENCE_DATA).items():
+        assert ann.measured_path == FOLDER
+        assert ann.measurement_scope == ("" if name in EGERIA_FOLDER_MEASURES else "whole tree"), name
 
 
 def test_the_reader_reads_res_names_as_egerias_sections():
@@ -126,3 +131,67 @@ def test_res_data_file_fingerprint_has_its_own_name():
 
     assert DATA_FILE_CONTENT_FINGERPRINT == "Data File Content Fingerprint"
     assert DATA_FILE_CONTENT_FINGERPRINT not in EGERIA_FOLDER_MEASURES
+
+
+# ── review of 2026-12-08: a walk that skipped folders, or was capped, is not Egeria's measure ─────────────────────
+
+SKIPPED = {"capped": False, "not_walked_directories": 3, "not_walked_names_found": [".git", "node_modules"]}
+CAPPED = {"capped": True, "capped_reasons": ["max entries"], "not_walked_directories": 0}
+
+
+def _names(limits: dict | None, reference_data: str = "egeria") -> set:
+    sd = _sd(reference_data, limits)
+    if limits is None:
+        sd.pop("walk_limits")
+    return {a.annotation_type_name for a in fsa.to_annotations(fsa.folder_specs(sd, directory_name=FOLDER))}
+
+
+@pytest.mark.parametrize("limits", [SKIPPED, CAPPED, None, {}],
+                         ids=["skipped noise folders", "capped", "not recorded", "recorded empty"])
+def test_a_walk_that_was_not_whole_never_uses_egerias_names(limits):
+    names = _names(limits)
+    assert not names & EGERIA_FOLDER_MEASURES, "each engine's survey would rewrite the other's counts"
+    assert {"Capture File Counts (partial walk)", "Profile File Extensions (partial walk)",
+            "Profile File Types (partial walk)"} <= names
+
+
+def test_only_a_whole_walk_classified_from_egerias_reference_data_uses_egerias_names():
+    assert {"Capture File Counts", "Profile File Extensions", "Profile File Types"} <= _names(WHOLE)
+    assert "Profile File Types (built-in reference data, partial walk)" in _names(SKIPPED, "built-in")
+    assert "Capture File Counts (partial walk)" in _names(SKIPPED, "built-in")
+
+
+def test_every_published_name_reads_back_as_its_section_and_keeps_its_check():
+    for limits in (WHOLE, SKIPPED, CAPPED):
+        for ref in ("egeria", "built-in"):
+            for s in fsa.folder_specs(_sd(ref, limits), directory_name=FOLDER):
+                section = fsa.egeria_section(s["annotation_type_name"])
+                assert section in fsa.EMITTED_NAMES, s["annotation_type_name"]
+                assert s["check_name"] == fsa.check_name_of(section)
+
+
+def test_no_measurement_scope_on_a_measure_both_engines_update():
+    anns = fsa.to_annotations(fsa.folder_specs(_sd("egeria"), directory_name=FOLDER), additional=ENVELOPE,
+                              scope="whole tree")
+    for a in anns:
+        if a.annotation_type_name in EGERIA_FOLDER_MEASURES:
+            assert a.measurement_scope == "", "Egeria never sets one; RE's would outlive RE's version"
+        else:
+            assert a.measurement_scope == "whole tree"
+    partial = fsa.to_annotations(fsa.folder_specs(_sd("egeria", SKIPPED), directory_name=FOLDER),
+                                 scope="3 directories not walked: .git, node_modules")
+    assert all(a.measurement_scope == "3 directories not walked: .git, node_modules" for a in partial)
+
+
+def test_the_scope_says_what_the_walk_skipped_and_where_it_stopped():
+    from resource_explorer.surveyors.filesystem.egeria_filesystem_surveyor import walk_scope
+
+    assert walk_scope(WHOLE) == "whole tree"
+    # A walk that recorded no limits is not called whole: its scope agrees with its "(partial walk)" name.
+    for unrecorded in ({}, None):
+        assert walk_scope(unrecorded) == "not recorded"
+        assert walk_scope(unrecorded, {"walkLimits": "not recorded"}) == "not recorded"
+    assert walk_scope(SKIPPED) == "3 directories not walked: .git, node_modules"
+    both = walk_scope({**CAPPED, "capped_words": "capped at 10,000 entries", "not_walked_directories": 1,
+                       "not_walked_names_found": [".git"]}, {"walkCappedBy": "max entries"})
+    assert both == "capped walk: capped at 10,000 entries (max entries) · 1 directory not walked: .git"
