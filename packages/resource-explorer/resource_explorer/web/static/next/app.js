@@ -1082,7 +1082,11 @@ export function renderIntentNav() {
     .join(NAV_CHEVRON);
   const crossHtml = crossItems.map((s) => navItemHtml(s)).join(NAV_MIDDOT);
 
-  const items = `${frameHtml}${runHtml}${crossHtml ? `${NAV_MIDDOT}${crossHtml}` : ''}`;
+  // T71-4 Part 1: the way back to Start, at the start of the row, when this workbench was reached from a Start card.
+  const fromStart = state.view !== 'start' && history.state && typeof history.state === 'object' && history.state.fromStart;
+  const backHtml = fromStart ? `<button id="back-to-start" type="button" title="Back to Start, where you were"
+      class="cursor-pointer bg-transparent px-3 py-[9px] font-heading text-accent-on-dark underline">← Start</button>${NAV_MIDDOT}` : '';
+  const items = `${backHtml}${frameHtml}${runHtml}${crossHtml ? `${NAV_MIDDOT}${crossHtml}` : ''}`;
 
   nav.innerHTML = `${items}${NAV_MIDDOT}
     <!-- Work lists sit at the end of the frame row because, like
@@ -1105,6 +1109,7 @@ export function renderIntentNav() {
   renderWorkListNav();
 
   $('rfa-drawer-toggle').addEventListener('click', () => toggleRfaDrawer(state.selectedSlug || ''));
+  $('back-to-start')?.addEventListener('click', () => backToStart());
 
   $('chat-toggle').addEventListener('click', () => {
     const nowOpen = !$('app-grid').classList.contains('rail-closed');
@@ -3368,6 +3373,23 @@ function setRailOpen(open, { persist = true } = {}) {
 
 let _restoringUrl = false;
 
+/* T71-4 Part 1, getting back. The browser's Back moves between Start and the workbench: writeUrl() pushes a history
+ * entry when the view changes between the two (a Start card, the header's Start link, Add a resource landing in the
+ * workbench, any way into a stage), and replaces the entry for every change within one view (a tab, a stage, Start's
+ * filters), so Back is not flooded. Each entry's state is { view, fromStart, startScroll }: `fromStart` marks a
+ * workbench entry reached from Start (its "← Start" goes Back), `startScroll` is where Start's pane was scrolled when
+ * it was left. The popstate handler (restoreFromHistory) redraws whatever view the URL names. */
+
+/** The view of the history entry the page is on ('start' or ''); null before the URL has been read. */
+let _entryView = null;
+
+/** Keep where Start's pane is scrolled on Start's own history entry, before the page leaves it. */
+function rememberStartScroll() {
+  const pane = $('content');
+  const kept = history.state && typeof history.state === 'object' ? history.state : {};
+  history.replaceState({ ...kept, view: 'start', startScroll: pane ? pane.scrollTop : 0 }, '', location.href);
+}
+
 /** Go to Enrichment's Context tab (the `data-goto-context` links: the questions rows, Curate's "What we know"). */
 export function openContext() {
   leaveStart();
@@ -3507,9 +3529,25 @@ export async function openFromStart(link) {
 
 function writeUrl() {
   if (_restoringUrl) return;
+  const url = urlForState();
+  const view = state.view === 'start' ? 'start' : '';
+  if (_entryView !== null && view !== _entryView) {
+    // From one view to the other: a new entry, so Back returns. Start's scroll is kept on its own entry first.
+    if (_entryView === 'start') rememberStartScroll();
+    history.pushState({ view, fromStart: _entryView === 'start' }, '', url);
+  } else {
+    // Within one view: the same entry, keeping what it already holds (fromStart, startScroll).
+    const kept = history.state && typeof history.state === 'object' ? history.state : {};
+    history.replaceState({ ...kept, view }, '', url);
+  }
+  _entryView = view;
+}
+
+/** The URL for where the page is now. */
+function urlForState() {
   // Start names nothing else: the workbench's place is kept in `state`, not in Start's link.
   // Start's own filters and order are its link (slice d): `view=start` and whatever differs from the default.
-  if (state.view === 'start') { history.replaceState(null, '', `${location.pathname}${startFiltersToSearch(state.startFilters || {})}`); return; }
+  if (state.view === 'start') return `${location.pathname}${startFiltersToSearch(state.startFilters || {})}`;
   const p = new URLSearchParams();
   if (state.resourceType !== 'repo') p.set('type', state.resourceType);
   if (state.selectedSlug) p.set('resource', state.selectedSlug);
@@ -3525,8 +3563,59 @@ function writeUrl() {
   if (state.subTab === 'value_profile' && state.profileTable) p.set('table', state.profileTable);
   if (state.workListSlug) p.set('worklist', state.workListSlug);
   if (state.activePerspectives.size) p.set('perspectives', [...state.activePerspectives].join(','));
-  const url = `${location.pathname}${p.toString() ? `?${p}` : ''}`;
-  history.replaceState(null, '', url);
+  return `${location.pathname}${p.toString() ? `?${p}` : ''}`;
+}
+
+/** Back or Forward: draw the view the URL names. A workbench URL names only what differs from the defaults, so
+ *  what it leaves out is set back to them first (the stage, a work list); a resource it names without a kind is
+ *  resolved as on a fresh load. Back to Start puts its pane where it was scrolled. */
+export async function restoreFromHistory(entryState = history.state) {
+  const p = new URLSearchParams(location.search);
+  const typeBefore = state.resourceType;
+  if (!startRequested(location.search)) {
+    state.stage = p.get('stage') || 'scouting';
+    if (!p.get('worklist')) { state.workListSlug = null; state.workListIndex = false; }
+    if (!p.get('type')) state.resourceType = 'repo';
+  }
+  readUrl();
+  if (state.view !== 'start') {
+    await resolveUrlKind();
+    if (state.resourceType !== typeBefore) {
+      state.selected.clear();
+      state.selectMode = false;
+      await ensureResourceListLoaded(state.resourceType);
+      state.analyses = await listAnalyses(apiEntityType(state.resourceType)).catch(() => state.analyses);
+    }
+  }
+  if ($('sidebar')) renderSidebar();
+  renderTopBar();
+  renderIntentNav();
+  await loadPane();
+  if (state.view === 'start') {
+    await startCtl?.ready;
+    const pane = $('content');
+    const y = entryState && typeof entryState === 'object' ? Number(entryState.startScroll) || 0 : 0;
+    if (pane) pane.scrollTop = y;
+  }
+}
+
+const _historyInstalled = new WeakSet();
+
+/** Installed once per window, at start(). */
+export function installHistory(win = window) {
+  if (_historyInstalled.has(win)) return;
+  _historyInstalled.add(win);
+  win.addEventListener('popstate', (ev) => { restoreFromHistory(ev.state); });
+}
+
+/** "← Start": shown on the workbench when it was reached from a Start card. It goes Back, so Start returns with the
+ *  same filters and scroll; with no such entry it opens Start. */
+export function backToStart() {
+  if (history.state && typeof history.state === 'object' && history.state.fromStart && state.view !== 'start') {
+    history.back();
+    return;
+  }
+  showStart();
 }
 
 /** A URL with `resource=` and no `type=` (a pasted slug) is resolved against the lists the sidebar uses: a slug in
@@ -3574,6 +3663,7 @@ export function readUrl() {
   // T71-4: Start is the default only when the URL names nothing; any deep link opens where it points.
   state.view = startRequested(location.search) ? 'start' : '';
   if (state.view === 'start') state.startFilters = startFiltersFromSearch(location.search);
+  _entryView = state.view;
   _restoringUrl = true;
   try {
     // An unknown `type=` ('database' for 'db') is not painted over the list's state: it is said, then treated as
@@ -11302,6 +11392,7 @@ async function start() {
   applyWidths();
   initSeams();
   readUrl();
+  installHistory();
   renderIntentNav();
   renderRail();
   renderTopBar();
