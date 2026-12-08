@@ -75,7 +75,39 @@ INACCESSIBLE_FILES_COUNT = "Count of Inaccessible Files"
 #: Egeria's name -> RE's own name for the same section, measured RE's way.
 RE_NAMES = {MISSING_REF_DATA: MISSING_REF_DATA_COUNT, INACCESSIBLE_FILES: INACCESSIBLE_FILES_COUNT,
             **{n: f"{n}{BUILTIN_SUFFIX}" for n in CLASSIFIER_PROFILES}}
-_EGERIA_NAME_OF = {v: k for k, v in RE_NAMES.items()}
+#: Egeria's folder survey walks every folder (nothing in FolderSurveyService skips by name). RE's walk skips its noise
+#: folders (.git, node_modules, .venv: `egeria_filesystem_surveyor.not_walked_words`) and can be capped, so a walk
+#: that skipped or stopped measured less than Egeria's: every folder section of it goes out under RE's own name, named
+#: for how it differs, so it never updates Egeria's (review of 2026-12-08).
+PARTIAL_WALK = "partial walk"
+BUILTIN_REFERENCE_WORDS = "built-in reference data"
+
+
+def re_name(name: str, *, builtin: bool = False, partial: bool = False) -> str:
+    """The name a section is published under. Egeria's own name only when RE measured what Egeria measures: a whole
+    walk (`partial` False) and, for the three classifier profiles, Egeria's reference data (`builtin` False). The two
+    requests for action are always RE's counts (RE_NAMES). Otherwise Egeria's name with what differs, in brackets."""
+    if name in (MISSING_REF_DATA, INACCESSIBLE_FILES):
+        return RE_NAMES[name]
+    parts = ([BUILTIN_REFERENCE_WORDS] if builtin and name in CLASSIFIER_PROFILES else []) \
+        + ([PARTIAL_WALK] if partial else [])
+    return f"{name} ({', '.join(parts)})" if parts else name
+
+
+_EGERIA_NAME_OF = {re_name(n, builtin=b, partial=w): n for n in (CAPTURE_FILE_COUNTS, PROFILE_FILE_EXTENSIONS,
+                                                                   PROFILE_FILE_TYPES, PROFILE_ASSET_TYPES,
+                                                                   PROFILE_DEP_IMPL_TYPES, MISSING_REF_DATA,
+                                                                   INACCESSIBLE_FILES)
+                   for b in (False, True) for w in (False, True)}
+
+
+def whole_walk(sd: dict) -> bool:
+    """Did the walk measure what Egeria's folder survey measures: every folder, uncapped? Only a walk that says so
+    (`walk_limits` present, not capped, no folder skipped) is whole; a walk that does not say is not proven whole."""
+    lim = sd.get("walk_limits")
+    if not isinstance(lim, dict):
+        return False
+    return not lim.get("capped") and not int(lim.get("not_walked_directories") or 0)
 
 
 def egeria_section(name: str) -> str:
@@ -244,6 +276,7 @@ def folder_specs(sd: dict, *, directory_name: str = "", include_paths: bool = Fa
     # reference data classified every file; otherwise RE's names (RE_NAMES), and the publish's "Capture File Counts",
     # which Egeria shares, leaves out the four counts a classifier decides. RE's own reader keeps them.
     egeria_classified = cls.get("reference_data") == EGERIA_REFERENCE_DATA
+    partial = not whole_walk(sd)
     if not egeria_classified and not include_paths:
         metrics = {k: v for k, v in metrics.items() if k not in CLASSIFIER_COUNTS}
     json_props = {JSON_NAME[k]: v for k, v in metrics.items() if k in JSON_NAME}
@@ -252,8 +285,7 @@ def folder_specs(sd: dict, *, directory_name: str = "", include_paths: bool = Fa
 
     def spec(name: str, kind: str, **extra) -> dict:
         summary, explanation = _TEXT[name]
-        published = name if (name not in RE_NAMES or (name in CLASSIFIER_PROFILES and egeria_classified)) \
-            else RE_NAMES[name]
+        published = re_name(name, builtin=not egeria_classified, partial=partial)
         # The subject of every section is the surveyed folder's path, as Egeria's folder survey writes it
         # (FolderSurveyService :1903). The project owner ruled on 2026-12-08 that this path may go to Egeria, as
         # the subject only: the folder's own element already holds it. No other path or name does.
@@ -289,8 +321,10 @@ def to_annotations(specs: list[dict], *, additional: dict | None = None, scope: 
     `additional` (RE's envelope: surveyor, walk limits, capped) rides in the `additionalProperties` of RE's OWN
     annotations only. A measure Egeria's folder survey also writes (`annotation_props.EGERIA_FOLDER_MEASURES`) is one
     annotation that both engines update, and an update changes only the properties sent, so an envelope there would
-    sit stale beside Egeria's newer counts: it goes on the report instead, which already carries it. `scope` is each
-    annotation's measurementScope ("whole tree", or how the walk was capped)."""
+    sit stale beside Egeria's newer counts: it goes on the report instead, which already carries it. `scope` (how much
+    of the tree the walk measured) is the measurementScope of RE's own annotations only, for the same reason: Egeria's
+    folder survey never sets one, so a scope RE wrote on a shared measure would outlive RE's version and describe
+    Egeria's. The caller puts it on the report too."""
     from resource_explorer.surveyors.annotation_props import EGERIA_FOLDER_MEASURES
     from resource_explorer.surveyors.survey_report import (
         RequestForActionAnnotation, ResourceMeasureAnnotation, ResourceProfileAnnotation,
@@ -304,7 +338,7 @@ def to_annotations(specs: list[dict], *, additional: dict | None = None, scope: 
         common = dict(analysis_step=s["analysis_step"], annotation_type_name=s["annotation_type_name"],
                       summary=s["summary"], explanation=s["explanation"],
                       additional_properties={} if shared else dict(additional or {}),
-                      measured_path=s.get("measured_path", ""), measurement_scope=scope)
+                      measured_path=s.get("measured_path", ""), measurement_scope="" if shared else scope)
         if s["kind"] == "measure":
             out.append(ResourceMeasureAnnotation(check_name=cname, **common,
                                                  resource_properties=dict(s["resource_properties"]),

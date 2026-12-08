@@ -246,7 +246,7 @@ def test_a_folder_surveyed_by_egeria_then_re_then_egeria_has_one_annotation_per_
     native = {"class": "ResourceMeasureAnnotationProperties", "annotationType": "Capture File Counts",
               ANNOTATION_SUBJECT_KEY: FOLDER, "resourceProperties": {"Number of files": "3"}}
     guid = egeria.hold("report-1", native)
-    sd = {"total_files": 4, "classification": {"reference_data": "egeria"}}
+    sd = {"total_files": 4, "classification": {"reference_data": "egeria"}, "walk_limits": {"capped": False, "not_walked_directories": 0}}
     [counts] = [a for a in to_annotations(folder_specs(sd, directory_name=FOLDER))
                 if a.annotation_type_name == "Capture File Counts"]
     outcome: dict = {}
@@ -267,7 +267,7 @@ def test_re_s_built_in_classification_does_not_update_egerias_profile():
     native = {"class": "ResourceProfileAnnotationProperties", "annotationType": "Profile File Types",
               ANNOTATION_SUBJECT_KEY: FOLDER, "valueCount": {"CSV Data File": 2}}
     guid = egeria.hold("report-1", native)
-    sd = {"total_files": 4, "classification": {"reference_data": "built-in", "file_type_counts": {"Text": 4}}}
+    sd = {"total_files": 4, "classification": {"reference_data": "built-in", "file_type_counts": {"Text": 4}}, "walk_limits": {"capped": False, "not_walked_directories": 0}}
     profiles = [a for a in to_annotations(folder_specs(sd, directory_name=FOLDER))
                 if a.check_name == "profile_file_types"]
     assert [a.annotation_type_name for a in profiles] == ["Profile File Types (built-in reference data)"]

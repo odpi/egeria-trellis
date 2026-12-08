@@ -58,6 +58,22 @@ def not_walked_words(limits: dict) -> str:
     return f"{n} director{'y' if n == 1 else 'ies'} not walked" + (f": {names}" if names else "")
 
 
+def walk_scope(limits: dict, envelope: dict | None = None) -> str:
+    """How much of the tree a walk measured, as a measurementScope: "whole tree" only when it skipped no folder and
+    was not capped; otherwise what it skipped and where it stopped ("capped walk: ... · 12 directories not walked:
+    .git, node_modules")."""
+    limits = limits or {}
+    envelope = envelope or {}
+    parts = []
+    if limits.get("capped"):
+        parts.append(f"capped walk: {limits.get('capped_words') or envelope.get('walkLimits') or 'capped'}"
+                     + (f" ({envelope['walkCappedBy']})" if envelope.get("walkCappedBy") else ""))
+    skipped = not_walked_words(limits)
+    if skipped:
+        parts.append(skipped)
+    return " · ".join(parts) if parts else "whole tree"
+
+
 def _published_count(made):
     """How many annotations Egeria returned a GUID for; None when no per-annotation answer came back."""
     return sum(1 for g in made if g) if isinstance(made, list) else None
@@ -557,10 +573,10 @@ class EgeriaFileSystemSurveyor:
             if limits.get("capped_words"):
                 envelope["walkCappedAt"] = limits["capped_words"]
         specs = ([] if extensions_only else folder_specs(survey_data, directory_name=canonical_mount)) + extension_specs(survey_data)
-        # measurementScope: how much of the tree this walk measured, on every annotation (one measure, one history).
-        scope = (f"capped walk: {limits.get('capped_words') or envelope['walkLimits']}"
-                 + (f" ({envelope['walkCappedBy']})" if envelope.get("walkCappedBy") else "")
-                 if limits.get("capped") else "whole tree")
+        # measurementScope: how much of the tree this walk measured. On RE's own annotations and on the report; never
+        # on a measure Egeria's folder survey also writes (`to_annotations`).
+        scope = walk_scope(limits, envelope)
+        envelope["measurementScope"] = scope
         annotations = to_annotations(specs, additional=envelope, scope=scope)
 
         # Data profiling failures — RE-specific (no Egeria native equivalent),
