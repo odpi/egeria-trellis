@@ -768,6 +768,12 @@ def _newest_run_with_guid(registry, entity_type: str, slug: str, process_qn: str
 
 
 def _refuse_if_earlier_still_running(registry, port, entity, entity_type, slug, process_qn) -> None:
+    """Start again is refused while Egeria says the earlier process is still active, or when RE cannot ask.
+
+    Egeria's "not known" answer for the earlier process (a typed 404, OMRS-REPOSITORY-404-002: the instance was
+    never stored, or is gone) means it is not running, so Start again proceeds. Absence is read the strict, shared
+    way (`egeria_absence.is_absent`): a typed 404 only, never a 404 about the SERVER (OMAG-MULTI-TENANT-404-*), never
+    the exception's text. Any other failure still refuses, in one plain sentence; the full error goes to the log."""
     run = _newest_run_with_guid(registry, entity_type, slug, process_qn)    # not just the newest row
     guid = (run or {}).get("engine_action_guid") or ""
     if not guid:
@@ -775,12 +781,41 @@ def _refuse_if_earlier_still_running(registry, port, entity, entity_type, slug, 
     try:
         action = port.read_process(guid)
     except Exception as exc:  # noqa: BLE001
-        raise nsr.NativeSurveyBusy(
-            f"RE cannot tell whether the earlier registration (process {guid}) is still running: "
-            f"{_egeria_sentence(exc, entity)}") from exc
+        if egeria_absence.is_absent(exc) == egeria_absence.ABSENT:
+            _log_write(f"start again for {slug}: Egeria does not know the earlier process {guid} "
+                       f"({egeria_absence.egeria_message_id(exc) or 'a typed not-found'}), so it is not running")
+            return
+        log.warning("start again for %s: could not read the earlier process %s: %s", slug, guid,
+                    nsr.scrub_secret(str(exc), entity))
+        raise nsr.NativeSurveyBusy(_could_not_ask_words(guid, exc, entity)) from exc
     if action.status in nsr.ACTIVE_STATUSES:
         raise nsr.NativeSurveyBusy(
             f"The earlier registration (process {guid}) is still running: Egeria says {action.status}.")
+
+
+def _could_not_ask_words(guid: str, exc: BaseException, entity=None) -> str:
+    """One plain sentence for a Start again that RE could not check: what RE could not do, and Egeria's message id
+    and first sentence when it answered (else the kind of failure). Never the raw exception text."""
+    said = ""
+    msg_id = egeria_absence.egeria_message_id(exc)
+    if msg_id:
+        text = str(getattr(exc, "response_egeria_msg", "") or "")
+        if not text:
+            info = getattr(exc, "additional_info", None)
+            text = str((info or {}).get("exceptionErrorMessage") or "") if isinstance(info, dict) else ""
+        first = re.split(r"(?<=[.!?])\s", " ".join(text.split()), maxsplit=1)[0] if text else ""
+        if first.startswith(msg_id):
+            first = first[len(msg_id):].strip()
+        said = f" Egeria answered {msg_id}" + (f": {nsr.scrub_secret(first[:200], entity)}" if first else ".")
+        if not said.endswith("."):
+            said += "."
+    else:
+        lines = [ln.strip() for ln in str(exc).splitlines() if ln.strip()]
+        short = lines[0] if len(lines) == 1 and len(lines[0]) <= 160 else ""
+        said = (f" The read failed: {nsr.scrub_secret(short, entity).rstrip('.')}." if short
+                else f" The read failed ({type(exc).__name__}).")
+    return (f"Start again is refused: RE could not ask Egeria whether the earlier registration (process {guid}) "
+            f"is still running.{said} Try again when Egeria can be read.")
 
 
 def _register_steps(registry, port, entity_type, slug, technology_type, submitted_by, entity, process,
