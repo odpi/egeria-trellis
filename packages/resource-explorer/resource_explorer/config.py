@@ -17,7 +17,7 @@ from pathlib import Path
 import json
 from typing import Annotated, Any, ClassVar, Optional
 
-from pydantic import AliasChoices, BaseModel, BeforeValidator, Field, model_validator
+from pydantic import AliasChoices, BaseModel, BeforeValidator, Field, field_validator, model_validator
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, NoDecode, PydanticBaseSettingsSource, SettingsConfigDict
 
@@ -920,6 +920,26 @@ class StartSettings(BaseSettings):
         return getattr(self, f"stale_{fact}_{kind}_days", None)
 
 
+class LayoutSettings(BaseSettings):
+    """Layout profiles (F1; RE layout L1). Project owner's decision, 2026-12-09: "One dir per RE install now but goal will be
+    to move to Egeria later, keeping the local dir too".
+
+    `profiles_dir` (`LAYOUT_PROFILES_DIR`): ONE folder of this install's own layout profiles, one `<id>.yaml` each. They are
+    listed beside the shipped profiles, marked as the owner's own, and the fs_layout_conformance step can run them. Empty
+    (the default): the shipped profiles only. A leading `~` is expanded here, once. A profile whose id is also shipped, or
+    that does not load, is listed with its reason and cannot be chosen."""
+
+    profiles_dir: str = Field(default="", alias="LAYOUT_PROFILES_DIR")
+
+    model_config = _ENV_FILE_CONFIG
+
+    @field_validator("profiles_dir")
+    @classmethod
+    def _expand_home(cls, v: str) -> str:
+        v = (v or "").strip()
+        return os.path.expanduser(v) if v else ""
+
+
 class RuntimeConfig(BaseSettings):
     """Process-role runtime settings — see docs/process-model.md and
     docs/runtime-architecture-plan.md §2.
@@ -1130,6 +1150,7 @@ class ExplorerConfig(BaseSettings):
     value_profile: ValueProfileSettings = Field(default_factory=ValueProfileSettings)
     quality_checks: QualityChecksSettings = Field(default_factory=QualityChecksSettings)
     start: StartSettings = Field(default_factory=StartSettings)
+    layout: LayoutSettings = Field(default_factory=LayoutSettings)
 
     model_config = SettingsConfigDict(
         env_file=_ENV_FILES,
