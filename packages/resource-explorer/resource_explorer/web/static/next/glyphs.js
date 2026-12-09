@@ -146,11 +146,12 @@ export const STATES = {
   // `no-surveyor` MOVES here from ○ per the reply -- it used to share a
   // glyph with `unrun`, told apart (in worklist.js's CELL) by colour alone,
   // which is exactly the thing the reply's palette rule forbids.
-  'no-surveyor': { glyph: '◌', family: 'no-answer-here', word: 'no reader yet', tone: 'text-state-gap' },
+  // Steward words, not a builder's gap marker (T71-4 Part 4): no step reads this yet, and it is no fault in the data.
+  'no-surveyor': { glyph: '◌', family: 'no-answer-here', word: "RE can't answer this yet", tone: 'text-state-gap' },
   // A count of things still awaiting a choice (Contents tab "33 undecided"): ✓ would say the opposite.
   undecided_count: { glyph: '◌', family: 'no-answer-here', word: 'undecided', tone: 'text-ink-muted' },
   // RESERVED for G2/G3.
-  no_reader:               { glyph: '◌', family: 'no-answer-here', word: 'no reader yet', tone: 'text-state-gap' },
+  no_reader:               { glyph: '◌', family: 'no-answer-here', word: "RE can't answer this yet", tone: 'text-state-gap' },
   containment_undeclared:  { glyph: '◌', family: 'no-answer-here', word: "this engine's grouping isn't declared yet", tone: 'text-state-gap' },
   // A proof row older than the latest Egeria reset (architect ruling (b), 2026-10-23): what it proved is not in
   // Egeria now. Never ✓; the server's words ("published before the <date> reset · not in Egeria now") carry it.
@@ -236,6 +237,21 @@ const FALLBACK = STATES.unclassified;
 /** The full entry for a state, or the `unclassified` fallback for an
  *  unrecognized one -- never `undefined`, so every caller can read
  *  `.glyph`/`.tone`/`.word` unconditionally. */
+/** What each question state means, in one hover line of about 12 words or fewer (T71-4 Part 4). A row's glyph shows
+ *  it as its `title` and its accessible description; the state's `word` stays its name. */
+export const STATE_HELP = {
+  answered: 'A step read this; the answer is shown.',
+  automatic: 'Answered from what RE already holds, with no run needed.',
+  nothing: 'A step looked and found none: an answer, not a gap.',
+  partial: 'A step ran, but not at the level this question asks.',
+  unrun: 'A step can answer this; it is not yet run.',
+  'no-surveyor': "No step reads this yet. It isn't a problem with your data.",
+  no_reader: "No step reads this yet. It isn't a problem with your data.",
+  human: 'A person answers this, not a survey.',
+  'needs-lens': 'A person must declare a lens before this can be answered.',
+  unclassified: 'The catalog does not say how this would be answered.',
+};
+
 export function stateEntry(state) {
   return STATES[state] || FALLBACK;
 }

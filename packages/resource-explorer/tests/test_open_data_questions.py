@@ -146,7 +146,7 @@ def test_the_served_text_has_the_section_the_glyph_words_and_no_bare_zero():
     js = (NEXT / "open-data-questions.js").read_text(encoding="utf-8")
     assert "Open data questions" in js and "No mechanism exists for this yet" in js
     assert "glyphSpan(q.state)" in js and "data-od-stage-strip" in js
-    assert "none of ${total} answered yet · no reader yet" in js and "0 of" not in js
+    assert "none of ${total} answered yet · RE can't answer these yet" in js and "0 of" not in js
     kind = (NEXT / "open-data-kind.js").read_text(encoding="utf-8")
     assert "mountQuestions(" in kind and "data-od-questions" in kind
     api = (ROOT / "resource_explorer/web/static/re-api.js").read_text(encoding="utf-8")

@@ -20,7 +20,7 @@ export function questionsCountWords(res) {
   if (res.answered) return `${res.answered} of ${total} answered${res.partial ? ` · ${res.partial} in part` : ''}`;
   if (res.partial) return `none of ${total} answered in full · ${res.partial} in part from the publisher's record`;
   if (notRun) return `none of ${total} answered yet · not yet run`;
-  return `none of ${total} answered yet · no reader yet`;
+  return `none of ${total} answered yet · RE can't answer these yet`;
 }
 
 /** One stage's words: the answered count where there is one, then the partial one, then why nothing is answered. */
@@ -28,7 +28,7 @@ export function stageWords(res, s) {
   const rows = (res.questions || []).filter((q) => String(q.stage).split('/')[0].trim() === s.stage);
   if (s.answered) return `${s.answered} of ${s.total} answered${s.partial ? ` · ${s.partial} in part` : ''}`;
   if (s.partial) return `${s.partial} of ${s.total} in part`;
-  return rows.length && rows.every((q) => q.state === 'no_reader') ? `${s.total} · no reader yet` : `${s.total} · not answered yet`;
+  return rows.length && rows.every((q) => q.state === 'no_reader') ? `${s.total} · RE can't answer these yet` : `${s.total} · not answered yet`;
 }
 
 export function questionsHtml(res) {

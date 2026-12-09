@@ -191,13 +191,14 @@ test('doc-source rows say who added them, and "unknown" (not blank) for an unsig
   assert.match(rows[1].textContent, /added by unknown/);
 });
 
-test('one word for the ◌ glyph: no-surveyor and no_reader share it, and it is "no reader yet"', async () => {
+test('one word for the ◌ glyph: no-surveyor and no_reader share it, in steward words (T71-4 Part 4)', async () => {
   makeDomEnvironment();
   ensureLoaderRegistered();
   const { STATES } = await import('/static/next/glyphs.js').then((m) => ({ STATES: m.STATES || m.GLYPH_STATES || null }));
   const g = await import('/static/next/glyphs.js');
-  assert.equal(g.wordOf('no-surveyor'), 'no reader yet');
-  assert.equal(g.wordOf('no_reader'), 'no reader yet');
+  assert.equal(g.wordOf('no-surveyor'), "RE can't answer this yet");
+  assert.equal(g.wordOf('no_reader'), "RE can't answer this yet");
+  assert.equal(g.STATE_HELP['no-surveyor'], "No step reads this yet. It isn't a problem with your data.");
   assert.equal(g.stateEntry('no-surveyor').glyph, g.stateEntry('no_reader').glyph);
   void STATES;
 });
