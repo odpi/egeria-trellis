@@ -438,7 +438,7 @@ export const datesWords = (head) => (head.kind === 'open_data' || head.imported_
 /** What a card is, from the list: drawn before its detail arrives. `order` "survey" also shows when it was surveyed. */
 export function cardHeadHtml(head, { order = '' } = {}) {
   return `<div class="flex flex-wrap items-baseline gap-s2">
-      <span data-start-name class="font-heading text-subtab font-semibold text-ink">${esc(head.name)}</span>
+      <span data-start-name class="font-heading text-question font-bold text-ink">${esc(head.name)}</span>
       ${kindBadgeHtml(head.kind)}${dispositionHtml(head)}</div>
     <div data-start-what class="mt-[2px] text-provenance text-ink-muted">${esc(START_WORDS.owner(head.owner_words || 'no owner recorded'))} · <span data-start-looked>${esc(START_WORDS.lookedAt(head.last_looked_at))}</span></div>
     <div data-start-dates class="text-provenance text-ink-muted">${datesWords(head).map((w) => `<span data-start-date>${esc(w)}</span>`).join(' · ')}</div>`;
