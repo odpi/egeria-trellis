@@ -349,3 +349,21 @@ test('the folder of the owner\'s own profiles is said in words: unset, missing, 
     assert.ok(line.classList.contains(cls), `${dir.state}: ${line.className}`);
   }
 });
+
+test('a shipped row whose id a profile of the owner\'s own reuses says so, and can still be ticked', async () => {
+  const note = "a profile of your own uses this id too (/synthetic/profiles/beta-dataset.yaml); yours is refused, and this shipped profile is the one used";
+  const available = [
+    PROFILES[0],
+    { ...PROFILES[1], source: 'shipped', ok: true, reason: '', shadowed_by: ['/synthetic/profiles/beta-dataset.yaml'], note },
+    { id: 'beta-dataset', source: 'user', path: '/synthetic/profiles/beta-dataset.yaml', ok: false,
+      reason: "profile id 'beta-dataset' is also a shipped profile; a profile of your own needs an id of its own", version: '', status: '',
+      applies_to: '', declares_conformance: false, words: '', shadowed_by: [], note: '' },
+  ];
+  const { host } = await setUp({ layouts: [{ ...DATA(), available, profiles_dir: DIR_OK }] });
+  const sec = open(host);
+  const shipped = sec.querySelector('[data-fs-layout-profile-row="beta-dataset"][data-fs-layout-source="shipped"]');
+  assert.equal(text(shipped.querySelector('[data-fs-layout-note]')), note);
+  assert.ok(shipped.querySelector('[data-fs-layout-pick="beta-dataset"]'), 'the shipped profile can still be ticked');
+  assert.ok(sec.querySelector('[data-fs-layout-profile-row="beta-dataset"][data-fs-layout-source="user"][data-fs-layout-unavailable]'));
+  assert.equal(sec.querySelector('[data-fs-layout-profile-row="alpha-sweep"] [data-fs-layout-note]'), null, 'no note where nothing reuses the id');
+});
