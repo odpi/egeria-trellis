@@ -1,24 +1,29 @@
+# Resource Explorer settings, read at runtime (config.py `_YamlBacked`, project owner's decision, 2026-12-08).
+# For each setting, an environment variable or .env wins over this file, and this file wins over the default in
+# config.py. The values here match those defaults, so editing this file is how to change one without the environment.
+# Keys are the settings' field names. A "${NAME:default}" value names the environment variable that setting reads.
+
 llm:
-  backend: "${LLM_BACKEND:ollama}"       # ollama | openai | anthropic
+  backend: ollama                        # ollama | openai | anthropic
   ollama:
-    base_url: "${OLLAMA_BASE_URL:http://localhost:11434}"
-    model: "${OLLAMA_MODEL:llama3.1:8b}"
+    base_url: "http://localhost:11434"
+    model: "llama3.1:8b"
     temperature: 0.1
   openai:
-    model: "${OPENAI_MODEL:gpt-4o-mini}"
+    model: gpt-4o-mini
     temperature: 0.1
   anthropic:
-    model: "${ANTHROPIC_MODEL:claude-haiku-4-5-20251001}"
+    model: claude-haiku-4-5-20251001
     temperature: 0.1
 
 embeddings:
-  model: "${EMBEDDING_MODEL:all-MiniLM-L6-v2}"
-  device: "${EMBEDDING_DEVICE:auto}"     # auto | mps | cuda | cpu
+  model: all-MiniLM-L6-v2
+  device: auto                           # auto | mps | cuda | cpu
   dimension: 384
 
 rag:
   top_k: 10
-  min_score: 0.30
+  min_score: 0.15
   max_collections_per_query: 3
 
 cache:
@@ -33,11 +38,11 @@ github:
 observability:
   mlflow:
     enabled: true
-    tracking_uri: "${MLFLOW_TRACKING_URI:http://localhost:5025}"
-    experiment_name: resource-explorer
+    tracking_uri: "http://localhost:5025"
+    experiment_name: project-explorer
   phoenix:
     enabled: true
-    collector_endpoint: "${PHOENIX_COLLECTOR_ENDPOINT:http://localhost:6006/v1/traces}"
+    collector_endpoint: "http://localhost:6006/v1/traces"
   metrics_db: data/metrics.db
 
 agents:
@@ -45,15 +50,5 @@ agents:
   max_retries: 10
   stream_responses: true
 
-# The Start page's stale limits and the catalogue scope's dormancy (config.py StartSettings). For reference: RE does
-# not read this file at runtime; set the environment names to change them.
-start:
-  stale_days:
-    survey:
-      repo: "${START_STALE_DAYS_SURVEY_REPO:30}"
-      db: "${START_STALE_DAYS_SURVEY_DB:30}"
-      filesystem: "${START_STALE_DAYS_SURVEY_FILESYSTEM:30}"
-      open_data: "${START_STALE_DAYS_SURVEY_OPEN_DATA:30}"
-    import:
-      open_data: "${START_STALE_DAYS_IMPORT_OPEN_DATA:30}"
-  dormancy_days: "${DORMANCY_DAYS:90}"
+# The Start page's stale limits and the catalogue scope's dormancy are not here: their defaults are in config.py
+# (StartSettings), each set by its environment name (project owner's decision, 2026-12-08).
