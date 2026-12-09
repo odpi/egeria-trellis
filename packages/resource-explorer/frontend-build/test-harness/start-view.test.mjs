@@ -838,3 +838,12 @@ test('every Start hover line is short and also the accessible description', asyn
   host.innerHTML = sv.numberHtml({ label: 'files', state: 'not_counted_yet', words: 'not counted yet' });
   assert.equal(host.firstElementChild.title, sv.NUMBER_HELP.not_counted_yet);
 });
+
+test('a card title is bigger and bold (the project owner, 2026-12-08)', async () => {
+  const { host } = await mount({ list: { cards: [head('repo', 'demo')], unread: [], unread_words: [], scope_words: 'x' },
+    cards: { 'repo/demo': REPO_NEW } });
+  const name = cardOf(host, 'repo/demo').querySelector('[data-start-name]');
+  assert.ok(name.classList.contains('text-question'), 'the question size (17px), up from the sub-tab size (14px)');
+  assert.ok(name.classList.contains('font-bold'));
+  assert.ok(!name.classList.contains('text-subtab') && !name.classList.contains('font-semibold'));
+});
