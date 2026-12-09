@@ -316,7 +316,7 @@ def folder_specs(sd: dict, *, directory_name: str = "", include_paths: bool = Fa
     return specs
 
 
-def to_annotations(specs: list[dict], *, additional: dict | None = None, scope: str = "") -> list:
+def to_annotations(specs: list[dict], *, additional: dict | None = None, scope: str = "", root_path: str = "") -> list:
     """Neutral specs -> `survey_report` annotation objects for the publish.
 
     `additional` (RE's envelope: surveyor, walk limits, capped) rides in the `additionalProperties` of RE's OWN
@@ -325,7 +325,11 @@ def to_annotations(specs: list[dict], *, additional: dict | None = None, scope: 
     sit stale beside Egeria's newer counts: it goes on the report instead, which already carries it. `scope` (how much
     of the tree the walk measured) is the measurementScope of RE's own annotations only, for the same reason: Egeria's
     folder survey never sets one, so a scope RE wrote on a shared measure would outlive RE's version and describe
-    Egeria's. The caller puts it on the report too."""
+    Egeria's. The caller puts it on the report too.
+
+    `root_path` is the path of the whole tree the walk measured (the file system's root). A spec with no path of its
+    own (the walk's extensions measure the whole tree, `walk_extensions.extension_specs`) gets it as `measured_path`,
+    so its subject is "<root path> [check]", as Egeria's folder survey names the folder it measured, never the slug."""
     from resource_explorer.surveyors.annotation_props import EGERIA_FOLDER_MEASURES
     from resource_explorer.surveyors.survey_report import (
         RequestForActionAnnotation, ResourceMeasureAnnotation, ResourceProfileAnnotation,
@@ -339,7 +343,7 @@ def to_annotations(specs: list[dict], *, additional: dict | None = None, scope: 
         common = dict(analysis_step=s["analysis_step"], annotation_type_name=s["annotation_type_name"],
                       summary=s["summary"], explanation=s["explanation"],
                       additional_properties={} if shared else dict(additional or {}),
-                      measured_path=s.get("measured_path", ""), measurement_scope="" if shared else scope)
+                      measured_path=s.get("measured_path") or root_path, measurement_scope="" if shared else scope)
         if s["kind"] == "measure":
             out.append(ResourceMeasureAnnotation(check_name=cname, **common,
                                                  resource_properties=dict(s["resource_properties"]),

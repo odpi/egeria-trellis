@@ -105,6 +105,45 @@ export async function scrollToSection(doc, section, { tries = 20, intervalMs = 2
 
 const linkAttr = (link) => esc(JSON.stringify(link || {}));
 
+/** One hover line, given to both the mouse (`title`) and the keyboard and screen reader (`aria-description`), so no
+ *  one gets the meaning by hover alone (T71-4 Part 4). Each line is about 12 words or fewer. */
+export const helpAttr = (text) => (text ? `title="${esc(text)}" aria-description="${esc(text)}"` : '');
+
+/** What the card's one button does, by its state (start_summary.BUTTON_WORDS). */
+export const BUTTON_HELP = {
+  // Not "changes nothing in Egeria": where Egeria leads a file system's survey, this starts Egeria's Folder Survey,
+  // which records a report and annotations in Egeria (review of #1208).
+  overview: 'Runs the Scouting steps; usually takes minutes.',
+  survey_again: 'Runs the quick overview again to bring the numbers up to date.',
+  match: "Matches the profiled columns to Egeria's data classes. Nothing is sent.",
+  review: 'Opens the data classes to confirm or reject each one.',
+  publish: 'Opens Publish, where you send this resource and its classes to Egeria.',
+  reimport: 'Reads this dataset again from its portal.',
+  up_to_date: 'Surveyed, reviewed and published: nothing is waiting.',
+  could_not_read: 'Part of this card could not be read.',
+};
+/** What each kind of line on a card means, and where its links go. */
+export const LINE_HELP = {
+  open: 'Opens this resource in the workbench.',
+  need: 'Opens the workbench where this is done.',
+  unread: 'Opens the workbench, where this can be read again.',
+  stale: 'The last survey or import is out of date.',
+  lastFailed: 'The newest run on this resource failed; the reason is shown.',
+  inFlight: 'A run is in progress; this card follows it.',
+  status: 'When this resource was last surveyed, matched or read.',
+};
+/** What a number's state means, beside its words. */
+export const NUMBER_HELP = {
+  counted: 'Counted by the last survey.',
+  kept: 'Counted by an earlier survey; the newest did not count this.',
+  none_found: 'Counted by the last survey: there are none.',
+  not_surveyed: 'No survey has run yet, so nothing is counted.',
+  not_counted_yet: 'A survey ran but did not count this.',
+  not_matched: 'No data-class match has run yet.',
+  could_not_read: 'This number could not be read.',
+  not_reported: 'The publisher does not say.',
+};
+
 /** One number. Counted: the figure then its label. Anything else: the label then its state words, muted, never 0. */
 export function numberHtml(n) {
   const label = esc(n.label);
@@ -112,14 +151,15 @@ export function numberHtml(n) {
     const shown = n.value === 1 && n.label_one ? esc(n.label_one) : label;
     // A count kept from an older survey than the newest says when it was counted, never reading as current.
     const asOf = n.as_of ? ` <span data-start-as-of class="text-provenance text-ink-muted">${esc(START_WORDS.countedOn(n.as_of))}</span>` : '';
-    return `<div data-start-number="${label}" data-number-state="counted" class="text-answer"><span class="tnum text-ink">${esc(n.words)}</span> <span class="text-ink-muted">${shown}</span>${asOf}</div>`;
+    return `<div data-start-number="${label}" data-number-state="counted" ${helpAttr(n.as_of ? NUMBER_HELP.kept : NUMBER_HELP.counted)} class="text-answer"><span class="tnum text-ink">${esc(n.words)}</span> <span class="text-ink-muted">${shown}</span>${asOf}</div>`;
   }
-  return `<div data-start-number="${label}" data-number-state="${esc(n.state)}" class="text-answer"><span class="text-ink-muted">${label}:</span> <span class="${n.state === 'could_not_read' ? 'text-state-warn' : 'text-ink-muted'}">${esc(n.words)}</span></div>`;
+  return `<div data-start-number="${label}" data-number-state="${esc(n.state)}" ${helpAttr(NUMBER_HELP[n.state])} class="text-answer"><span class="text-ink-muted">${label}:</span> <span class="${n.state === 'could_not_read' ? 'text-state-warn' : 'text-ink-muted'}">${esc(n.words)}</span></div>`;
 }
 
 /** One "needs you" line: a link to where it is done. */
 export function needHtml(need) {
   return `<li><button type="button" data-start-need${need.could_not_read ? ' data-start-need-unread' : ''} data-start-link="${linkAttr(need.link)}"
+    ${helpAttr(need.could_not_read ? LINE_HELP.unread : LINE_HELP.need)}
     class="cursor-pointer bg-transparent p-0 text-left text-caveat ${need.could_not_read ? 'text-state-warn' : 'text-accent-ink'} underline">${esc(need.words)}</button></li>`;
 }
 
@@ -129,17 +169,18 @@ export function needHtml(need) {
 export function buttonHtml(b) {
   if (!b) return '';
   if (b.busy || b.in_flight) {
-    return `<button type="button" data-start-button="${esc(b.state)}" disabled aria-busy="true" title="${esc(START_WORDS.busyHelp)}"
+    return `<button type="button" data-start-button="${esc(b.state)}" disabled aria-busy="true" ${helpAttr(START_WORDS.busyHelp)}
     class="shrink-0 cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink disabled:cursor-default">${esc(START_WORDS.busy)}</button>`;
   }
   if (!b.enabled && b.why) {
-    return `<button type="button" data-start-button="${esc(b.state)}" data-start-open data-start-instead title="${esc(b.why)}"
+    // The reason is said as text on the card (`data-start-why`); the hover says what this button does.
+    return `<button type="button" data-start-button="${esc(b.state)}" data-start-open data-start-instead ${helpAttr(LINE_HELP.open)}
     class="shrink-0 cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[2px] text-caveat text-accent-ink">${esc(START_WORDS.instead(b.state))}</button>`;
   }
   const on = !!b.enabled;
   const attrs = b.run ? `data-start-run="${esc(b.run)}"`
     : b.link ? `data-start-link="${linkAttr(b.link)}"` : '';
-  const why = b.why ? ` title="${esc(b.why)}"` : '';
+  const why = ` ${helpAttr(BUTTON_HELP[b.state] || b.why || '')}`;
   return `<button type="button" data-start-button="${esc(b.state)}" ${attrs} ${on ? '' : 'disabled'}${why}
     class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(b.words)}</button>`;
 }
@@ -165,13 +206,13 @@ export const STATE_LABELS = { all: 'All', needs: 'Needs you', not_published: 'No
   not_surveyed: 'Not surveyed', in_progress: 'In progress', up_to_date: 'Up to date', could_not_read: 'Could not read' };
 export const STATE_HELP = {
   all: 'Every resource, whatever its state',
-  needs: 'Something here waits for you: a review, a description, or a publish of a resource being investigated, used or tracked',
+  needs: 'Waiting for you: a review, a description, or a publish.',
   not_published: 'Not yet published, whatever its disposition',
-  stale: 'Its last survey or import is out of date: surveyed before the data came in, imported before the source changed, or older than the limit',
+  stale: 'Its last survey or import is out of date.',
   not_surveyed: 'Never surveyed: no numbers yet',
   in_progress: 'A survey or scan is running now',
   up_to_date: 'Surveyed, reviewed and published: nothing waiting',
-  could_not_read: 'Its summary, or part of it, could not be read; open it in the workbench',
+  could_not_read: 'Its summary, or part of it, could not be read.',
 };
 /** Dispositions Start leaves off until asked, as the sidebar's list does (start_summary.HIDDEN_BY_DEFAULT_DISPOSITIONS). */
 export const HIDDEN_DISPOSITIONS = ['abandoned', 'ignored'];
@@ -274,8 +315,7 @@ export function matchesQuery(head, q) {
 const passesDisposition = (head, set) => set.has(dispositionKey(head));
 
 /** The disposition chips' help. */
-export const DISPOSITION_HELP = 'With none chosen, every resource shows but the abandoned and ignored. Choose chips to '
-  + 'show only those: "no disposition" and "could not read" can be chosen like the others.';
+export const DISPOSITION_HELP = 'Show resources by your decision about them. Abandoned and ignored start hidden.';
 
 const byName = (a, b) => String(a.head.name).toLowerCase().localeCompare(String(b.head.name).toLowerCase()) || a.head.slug.localeCompare(b.head.slug);
 const at = (iso) => { const t = Date.parse(iso || ''); return Number.isNaN(t) ? null : t; };
@@ -371,7 +411,7 @@ const kindColour = (kind, { fill = true } = {}) => {
 
 /** The coloured kind badge: the kind word inside it, so colour is never the only signal. */
 export function kindBadgeHtml(kind) {
-  return `<span data-start-kind data-start-kind-badge="${esc(kind)}" title="${esc(`This is a ${kindNoun(kind)}`)}"
+  return `<span data-start-kind data-start-kind-badge="${esc(kind)}" ${helpAttr(`This is a ${kindNoun(kind)}`)}
     class="inline-block rounded-pill border px-2 text-caps"${kindColour(kind)}>${esc(kindNoun(kind))}</span>`;
 }
 
@@ -380,7 +420,7 @@ const dispositionHtml = (head) => {
   const k = dispositionKey(head);
   if (k === 'none') return '';
   const warn = k === 'could_not_read';
-  return `<span data-start-disposition="${esc(k)}" title="${esc(warn ? 'The disposition could not be read' : `Disposition: ${k}`)}"
+  return `<span data-start-disposition="${esc(k)}" ${helpAttr(warn ? 'The disposition could not be read' : `Disposition: ${k}`)}
   class="rounded-pill border border-rule-strong px-2 text-caps ${warn ? 'text-state-warn' : 'text-ink-muted'}">${esc(dispLabel(k))}</span>`;
 };
 
@@ -413,21 +453,21 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
     : nums.map(numberHtml).join('');
   const line = statusLine(card);
   const needs = (card.needs_you || []).slice(0, 3);
-  const flight = card.in_flight ? `<div data-start-inflight class="mt-s1 text-provenance text-ink">${esc(START_WORDS.inFlight(card.in_flight_words || 'running'))}</div>` : '';
+  const flight = card.in_flight ? `<div data-start-inflight ${helpAttr(LINE_HELP.inFlight)} class="mt-s1 text-provenance text-ink">${esc(START_WORDS.inFlight(card.in_flight_words || 'running'))}</div>` : '';
   const why = card.button && card.button.why && !card.button.enabled && !never
     ? `<div data-start-why class="mt-[2px] text-provenance text-ink-muted">${esc(card.button.why)}</div>` : '';
   const lastFailed = card.last_run_failed && !card.in_flight
-    ? `<div data-start-last-failed class="mt-s1 text-provenance text-state-warn">${esc(START_WORDS.lastFailed(card.last_run_failed))}</div>` : '';
-  const status = line && !never ? `<div data-start-status class="mt-s1 text-provenance text-ink-muted">${esc(line)}</div>` : '';
+    ? `<div data-start-last-failed ${helpAttr(LINE_HELP.lastFailed)} class="mt-s1 text-provenance text-state-warn">${esc(START_WORDS.lastFailed(card.last_run_failed))}</div>` : '';
+  const status = line && !never ? `<div data-start-status ${helpAttr(LINE_HELP.status)} class="mt-s1 text-provenance text-ink-muted">${esc(line)}</div>` : '';
   const st = card.stale || {};
-  const stale = (st.stale ? `<div data-start-stale class="mt-[2px] text-provenance text-state-warn">${esc(`Stale: ${st.why}`)}</div>` : '')
+  const stale = (st.stale ? `<div data-start-stale ${helpAttr(LINE_HELP.stale)} class="mt-[2px] text-provenance text-state-warn">${esc(`Stale: ${st.why}`)}</div>` : '')
     + (st.source_words ? `<div data-start-source class="mt-[2px] text-provenance text-ink-muted">${esc(st.source_words)}</div>` : '');
   const needsList = `<ul data-start-needs class="mt-s2">${needs.length ? needs.map(needHtml).join('') : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>`;
   const lines = `${flight}${lastFailed}
     ${ui.line ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
     ${ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}`;
   const actions = `<div class="mt-s2 flex flex-wrap items-baseline gap-s2">${buttonHtml(card.button)}
-      <button type="button" data-start-open class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button></div>`;
+      <button type="button" data-start-open ${helpAttr(LINE_HELP.open)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button></div>`;
   if (layout === 'list') {
     // One row: the numbers, then the survey line and what needs you, then the button. The row's grid (cardShellHtml)
     // lays these out; at a narrow width they wrap under the name.
@@ -452,7 +492,7 @@ export function cardShellHtml(head, { error = '', layout = 'cards', order = '' }
   const list = layout === 'list';
   const body = error
     ? `<div data-start-error class="mt-s2 text-provenance text-state-warn">${esc(START_WORDS.readFailed(error))}</div>
-       <div class="mt-s2"><button type="button" data-start-open class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button></div>`
+       <div class="mt-s2"><button type="button" data-start-open ${helpAttr(LINE_HELP.open)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button></div>`
     : `<div class="mt-s2 text-provenance text-ink-muted">${esc(START_WORDS.reading)}</div>`;
   return `<article data-start-card="${esc(head.kind)}/${esc(head.slug)}" data-start-kind-id="${esc(head.kind)}" data-start-slug="${esc(head.slug)}"
       data-start-layout="${list ? 'list' : 'cards'}"
@@ -468,7 +508,7 @@ export function addMenuHtml() {
   return `<details data-start-add class="relative">
     <summary class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[2px] text-caveat text-accent-ink">${esc(START_WORDS.add)}</summary>
     <div class="absolute z-50 mt-s1 flex flex-col gap-s1 rounded-sm border border-rule-strong bg-paper p-s2 shadow-lg">
-      ${kinds.map((k) => `<button type="button" data-start-add-kind="${k}" title="${esc(kindTitle(k))}"
+      ${kinds.map((k) => `<button type="button" data-start-add-kind="${k}" ${helpAttr(kindTitle(k))}
         class="cursor-pointer whitespace-nowrap bg-transparent p-0 text-left text-caveat text-accent-ink">${esc(START_WORDS.addKind(k))}</button>`).join('')}
     </div></details>`;
 }
@@ -486,7 +526,7 @@ export function kindTabsHtml(f, counts, of = { kind: {} }) {
   const tab = (id, label) => {
     const on = f.kind === id;
     const colour = id === 'all' ? '' : kindColour(id, { fill: on });
-    return `<button type="button" data-start-kind-tab="${id}" ${pressed(on)} title="${esc(id === 'all' ? 'Every kind of resource' : `Only ${kindNoun(id, 2)}`)}"
+    return `<button type="button" data-start-kind-tab="${id}" ${pressed(on)} ${helpAttr(id === 'all' ? 'Every kind of resource' : `Only ${kindNoun(id, 2)}`)}
       class="${on ? 'cursor-pointer rounded-sm border px-2 py-[2px] text-caveat font-semibold' : 'cursor-pointer rounded-sm border bg-transparent px-2 py-[2px] text-caveat'}"${
       colour || (on ? ' style="border-color: currentColor;"' : '')}>${esc(label)} ${countHtml(counts.kind[id], of.kind[id])}</button>`;
   };
@@ -498,13 +538,13 @@ export function kindTabsHtml(f, counts, of = { kind: {} }) {
 export function chipsHtml(f, counts, of = { state: {}, disp: {} }) {
   const set = dispSet(f);
   const states = ['all', ...STATES].map((s) => `<button type="button" data-start-state="${s}" ${pressed(f.state === s)}
-      title="${esc(STATE_HELP[s])}" class="${f.state === s ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">${esc(STATE_LABELS[s])} ${countHtml(counts.state[s], of.state[s])}</button>`).join('');
+      ${helpAttr(STATE_HELP[s])} class="${f.state === s ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">${esc(STATE_LABELS[s])} ${countHtml(counts.state[s], of.state[s])}</button>`).join('');
   // "could not read" is offered only when some disposition could not be read; "no disposition" always.
   const keys = DISPOSITION_KEYS.filter((d) => d !== 'could_not_read' || (of.disp[d] || counts.disp[d]));
   const disps = keys.map((d) => `<button type="button" data-start-disp="${esc(d)}" ${pressed(set.has(d))}
-      title="${esc(set.has(d) ? `Showing ${dispLabel(d)}: press to hide` : `Hidden: press to show ${dispLabel(d)}`)}" class="${set.has(d) ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">${esc(dispLabel(d))} ${countHtml(counts.disp[d], of.disp[d])}</button>`).join('');
+      ${helpAttr(set.has(d) ? `Showing ${dispLabel(d)}: press to hide` : `Hidden: press to show ${dispLabel(d)}`)} class="${set.has(d) ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">${esc(dispLabel(d))} ${countHtml(counts.disp[d], of.disp[d])}</button>`).join('');
   return `<div data-start-states role="group" aria-label="State" class="flex flex-wrap items-center gap-s1">${states}</div>
-    <div data-start-disps role="group" aria-label="Disposition" title="${esc(DISPOSITION_HELP)}" class="flex flex-wrap items-center gap-s1">
+    <div data-start-disps role="group" aria-label="Disposition" ${helpAttr(DISPOSITION_HELP)} class="flex flex-wrap items-center gap-s1">
       <span class="text-caps uppercase tracking-caps text-ink-muted">Disposition</span>${disps}</div>`;
 }
 
@@ -512,15 +552,15 @@ export function chipsHtml(f, counts, of = { state: {}, disp: {} }) {
 export function controlsHtml(f) {
   return `<div data-start-controls class="flex flex-wrap items-center gap-s2">
     <input type="search" data-start-search value="${esc(f.q)}" aria-label="Search resources by name, kind or owner"
-      placeholder="Search by name, kind or owner" title="Filters as you type" style="flex: 1 1 34ch; min-width: 34ch; max-width: 48rem;"
+      placeholder="Search by name, kind or owner" ${helpAttr('Filters as you type')} style="flex: 1 1 34ch; min-width: 34ch; max-width: 48rem;"
       class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink placeholder:text-ink-muted">
     <label class="flex items-center gap-s1 text-caveat text-ink-muted">Order
-      <select data-start-order title="How the cards are ordered" class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink">
+      <select data-start-order ${helpAttr('How the cards are ordered')} class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink">
         ${Object.entries(ORDERS).map(([id, label]) => `<option value="${id}" ${f.order === id ? 'selected' : ''}>${esc(label)}</option>`).join('')}
       </select></label>
     <div role="group" aria-label="Layout" class="flex items-center gap-s1">
-      <button type="button" data-start-layout-choice="cards" ${pressed(f.layout === 'cards')} title="One card per resource" class="${f.layout === 'cards' ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">Cards</button>
-      <button type="button" data-start-layout-choice="list" ${pressed(f.layout === 'list')} title="One row per resource" class="${f.layout === 'list' ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">List</button>
+      <button type="button" data-start-layout-choice="cards" ${pressed(f.layout === 'cards')} ${helpAttr('One card per resource')} class="${f.layout === 'cards' ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">Cards</button>
+      <button type="button" data-start-layout-choice="list" ${pressed(f.layout === 'list')} ${helpAttr('One row per resource')} class="${f.layout === 'list' ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">List</button>
     </div></div>`;
 }
 

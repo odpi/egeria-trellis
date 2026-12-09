@@ -70,7 +70,7 @@ def describe_settings() -> dict:
     """The value profile's and quality checks' settings in force, each with its value, unit, environment name, whether
     it was set or is the default, and what it means, in a person's words (architect, 2026-10-24: a setting a person
     must be able to read on the Admin page, not only as an env name)."""
-    from resource_explorer.config import get_config
+    from resource_explorer.config import get_config, setting_source
 
     config = get_config()
     rows = []
@@ -90,7 +90,7 @@ def describe_settings() -> dict:
           "baseline. A person can change it on any one check before accepting it.")),
     ):
         rows.append({"name": name, "setting": setting, "value": getattr(section, name), "unit": unit,
-                     "source": "set in the environment" if name in section.model_fields_set else "default",
+                     "source": setting_source(section, name),
                      "means": means})
     return {"settings": rows}
 

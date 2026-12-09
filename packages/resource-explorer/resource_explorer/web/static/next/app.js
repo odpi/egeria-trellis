@@ -31,7 +31,7 @@ import { showMarkdown } from '/static/trellis-ui/markdown.js';
 // The one glyph table (REPLY-DESIGNER-ROUND2-DATABASE-SCREENS.md §1). `GLYPH`
 // and `factGlyph` below are thin views over `GLYPH_STATES` -- this file
 // declares no glyph-to-meaning mapping of its own any more.
-import { STATES as GLYPH_STATES, stateEntry } from '/static/next/glyphs.js';
+import { STATES as GLYPH_STATES, stateEntry, STATE_HELP as QUESTION_STATE_HELP } from '/static/next/glyphs.js';
 import { watchTables } from '/static/trellis-ui/colresize.js';
 import { barChartHeight, PIE_TOP_MARGIN } from '/static/next/chart-labels.js';
 import { publishProofHtml } from '/static/next/publish-proof.js';
@@ -9911,13 +9911,13 @@ export function rowInner(entry, i, env) {
     : '';
   const tag = st === 'no-surveyor'
     ? `<span class="ml-auto flex flex-wrap justify-end gap-[4px]">
-        <span class="rounded-pill border border-dashed border-state-gap px-2 py-[1px] text-caps text-state-gap">no reader yet</span>
+        <span data-q-no-reader class="rounded-pill border border-dashed border-state-gap px-2 py-[1px] text-caps text-state-gap" title="${esc(QUESTION_STATE_HELP['no-surveyor'])}" aria-description="${esc(QUESTION_STATE_HELP['no-surveyor'])}">RE can't answer this yet</span>
         ${perspectives.map((pv) => `<span class="rounded-pill border border-rule-strong px-2 py-[1px] text-caps text-ink-muted"
           >${esc(pv)}</span>`).join('')}
       </span>`
     : st === 'no_reader'
     ? `<span class="ml-auto flex flex-wrap justify-end gap-[4px]">
-        <span class="rounded-pill border border-dashed border-state-gap px-2 py-[1px] text-caps text-state-gap">no reader yet</span>
+        <span data-q-no-reader class="rounded-pill border border-dashed border-state-gap px-2 py-[1px] text-caps text-state-gap" title="${esc(QUESTION_STATE_HELP['no-surveyor'])}" aria-description="${esc(QUESTION_STATE_HELP['no-surveyor'])}">RE can't answer this yet</span>
         ${perspectives.map((pv) => `<span class="rounded-pill border border-rule-strong px-2 py-[1px] text-caps text-ink-muted"
           >${esc(pv)}</span>`).join('')}
       </span>`
@@ -9926,7 +9926,8 @@ export function rowInner(entry, i, env) {
   const glyphWord = (GLYPH_STATES[st] || {}).word || '';
   const head = `<div class="flex flex-wrap items-baseline gap-[9px]">
       <span class="w-[13px] ${glyphColor} font-glyph text-question"${
-        st === 'loading' ? '' : ` title="${esc(glyphWord)}" aria-label="${esc(glyphWord)}"`
+        st === 'loading' ? '' : ` title="${esc(QUESTION_STATE_HELP[st] || glyphWord)}" aria-label="${esc(glyphWord)}"${
+          QUESTION_STATE_HELP[st] ? ` aria-description="${esc(QUESTION_STATE_HELP[st])}"` : ''}`
       }>${st === 'loading' ? '' : glyph}</span>
       <span ${st === 'loading' ? '' : `data-ask-chat="${i}" title="Answer this in the chat panel"`}
         class="font-heading text-question font-semibold text-ink ${st === 'loading' ? '' : 'cursor-pointer'}">${esc(entry.question)}</span>
@@ -11197,13 +11198,13 @@ const STATE_LABEL = {
   answered: 'answered', automatic: 'automatic', nothing: 'nothing found', unrun: 'not yet run',
   partial: 'ran, but not at this level',
   human: 'needs human input', 'needs-lens': 'needs a person: declare a lens',
-  'no-surveyor': 'no reader yet',
+  'no-surveyor': "RE can't answer this yet",
   unclassified: 'unclassified',
 };
 const STATE_SENTENCE = {
   unrun: 'Not yet run.',
   human: 'Answered by a person, not by a survey.',
-  'no-surveyor': 'No reader yet for this question.',
+  'no-surveyor': "RE can't answer this yet: no step reads it. It isn't a problem with your data.",
   unclassified: 'The catalog does not state how this would be answered.',
 };
 

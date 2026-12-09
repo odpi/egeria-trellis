@@ -419,7 +419,7 @@ these changes.
 ### 4.2 Embeddings device
 
 The apps auto-detect `cuda`, `mps` or `cpu` for the sentence-transformer embeddings. Set
-`EMBEDDING_DEVICE` (RE, read by `explorer.yaml`) and `embeddings.device` in EA's `advisor.yaml` explicitly if detection picks the wrong one.
+`embeddings.device` in RE's `configdata/explorer.yaml` and in EA's `advisor.yaml` explicitly if detection picks the wrong one.
 
 ### 4.3 Expectations
 

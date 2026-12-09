@@ -610,6 +610,14 @@ def test_beside_an_egeria_led_survey_only_the_extensions_are_measured_and_publis
     types = {a.annotation_type_name for a in built}
     assert types == set(we.EXTENSION_NAMES)                          # none of Egeria's own types: Egeria keeps those
     assert body["published"] is True
+    # Each measures the whole tree, so its subject is the root's path and its check, never the file system's slug.
+    from resource_explorer.surveyors.annotation_props import annotation_subject
+    from resource_explorer.surveyors.survey_report import annotation_qualified_name
+
+    prefix = "Annotation::FileSystem::walkme::2026-12-08T20:13:00"
+    for i, a in enumerate(built):
+        assert a.measured_path == "/x/walkme", a.annotation_type_name
+        assert annotation_subject(a, annotation_qualified_name(prefix, i, a)) == f"/x/walkme [{a.check_name}]"
     props = maker.create_asset.call_args.kwargs["body"]["properties"]
     assert "beside Egeria's Folder Survey" in props["description"]
     rows = registry.list_filesystem_walk_files("walkme", body["run_id"])
