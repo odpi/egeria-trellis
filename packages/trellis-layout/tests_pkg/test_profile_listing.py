@@ -18,7 +18,7 @@ from trellis_layout.recognizer.layout_profile import (
     shipped_profiles,
 )
 
-SAMPLE = SHIPPED_DIR / "samples" / "user-preferences-example.yaml"
+SAMPLE = Path(__file__).resolve().parent.parent / "trellis_layout" / "profiles" / "samples" / "user-preferences-example.yaml"
 
 
 def own_profile(folder: Path, pid: str, extends: str = "code-repo-conventions") -> Path:

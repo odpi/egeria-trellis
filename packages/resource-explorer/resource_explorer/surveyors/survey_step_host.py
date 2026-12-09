@@ -423,8 +423,7 @@ def _serve(database_url: str, requests, ready) -> None:
         def layout_profile_dirs(self) -> list[str]:
             from resource_explorer import layout_profile_choice
 
-            state = layout_profile_choice.profiles_dir_state()
-            return [state["path"]] if state["state"] == "ok" else []
+            return layout_profile_choice.profile_dirs()
 
     reader = _ThreadReader()
     ready.put("")

@@ -97,9 +97,27 @@ def profiles_dir_state(profiles_dir: str | None = None) -> dict:
     return {"state": "ok", "path": d, "words": f"your own profiles are read from {d}"}
 
 
+def trellis_profiles_dir() -> Path:
+    """trellis's own layout profiles (trellis-layout's `TRELLIS_PROFILES_DIR`: this workspace's worktree names), listed
+    after pyegeria's shipped ones and before the install's own folder."""
+    from trellis_layout import TRELLIS_PROFILES_DIR
+
+    return Path(TRELLIS_PROFILES_DIR)
+
+
+def profile_dirs() -> list[str]:
+    """The folders profiles are looked up in besides pyegeria's shipped ones: trellis's own, then the install's own when
+    it is in use. What the fs_layout_conformance step is handed (the `layout_profile_dirs` read)."""
+    state = profiles_dir_state()
+    return [str(trellis_profiles_dir())] + ([state["path"]] if state["state"] == "ok" else [])
+
+
 def _entry_dict(e) -> dict:
     p = e.profile
-    out = {"id": e.profile_id, "source": e.source, "path": str(e.path) if e.source == "user" else "", "ok": e.ok,
+    source = e.source
+    if source == "user" and Path(e.path).resolve().parent == trellis_profiles_dir().resolve():
+        source = "trellis"                 # trellis's own profiles: not the owner's ("yours")
+    out = {"id": e.profile_id, "source": source, "path": str(e.path) if source == "user" else "", "ok": e.ok,
            "reason": e.error or ""}
     if p is None:
         out.update({"version": "", "status": "", "applies_to": "", "declares_conformance": False, "words": ""})
@@ -110,12 +128,12 @@ def _entry_dict(e) -> dict:
 
 
 def available_profiles(profiles_dir: str | None = None) -> list[dict]:
-    """Every profile file: the shipped ones, then the install's own (when the folder is in use), each with `ok` and, when
-    it does not load, `reason`. Nothing is skipped."""
+    """Every profile file: pyegeria's shipped ones, trellis's own (`source` trellis), then the install's own (when the
+    folder is in use), each with `ok` and, when it does not load, `reason`. Nothing is skipped."""
     from trellis_layout.recognizer.layout_profile import available_profiles as listing
 
     state = profiles_dir_state(profiles_dir)
-    extra = [state["path"]] if state["state"] == "ok" else []
+    extra = [str(trellis_profiles_dir())] + ([state["path"]] if state["state"] == "ok" else [])
     return [_entry_dict(e) for e in listing(extra)]
 
 

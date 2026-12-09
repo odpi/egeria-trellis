@@ -2,16 +2,14 @@
 Known limits (kept by Dan, stated in the README): a PUBLISHED test library named test-* is excluded; a composite build that includes a real product build is mis-classed;
 `tools` stays an internal-tooling segment."""
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from recognizer import manifests as mf
 from recognizer.layout_profile import load_profile
 from recognizer.recognize import Recognizer
 
-PROFILES = Path(__file__).resolve().parent.parent / "profiles"
+PROFILES = __import__("recognizer.layout_profile", fromlist=["SHIPPED_DIR"]).SHIPPED_DIR
 
 
 def survey(tmp_path, files, out="out", name="tree", source=True):
@@ -167,9 +165,9 @@ def test_the_new_rules_carry_provenance_and_the_known_limits_are_stated():
     p = load_profile("code-repo-conventions", PROFILES)
     by = {r.id: r for r in p.rules}
     assert p.version == "0.12.0" and "Known limit" in by["R-fx-test-project"].evidence and by["R-fx-benchmark-project"].role == "test-support"
-    assert by["R-fx-benchmark-project"].tuned_on == ("kafka (N7, spent)",) and ids_in_order(p, "R-fx-sample-project", "R-fx-benchmark-project", "R-conv-docs")
+    assert by["R-fx-benchmark-project"].tuned_on == ("repository path lists (names and sizes only)",) and ids_in_order(p, "R-fx-sample-project", "R-fx-benchmark-project", "R-conv-docs")
     m = load_profile("code-repo", PROFILES).manifest_reading.included_build_rule
-    assert m.id == "M-included-build" and m.role == "tooling" and "Known limit" in m.evidence and m.tuned_on == ("kafka (N7, spent)",)
+    assert m.id == "M-included-build" and m.role == "tooling" and "Known limit" in m.evidence and m.tuned_on == ("repository path lists (names and sizes only)",)
 
 
 def ids_in_order(p, *ids):

@@ -10,7 +10,7 @@ import yaml
 from recognizer.layout_profile import ProfileError, load_profile, parse_profile
 from recognizer.recognize import Recognizer
 
-PROFILES = Path(__file__).resolve().parent.parent / "profiles"
+PROFILES = __import__("recognizer.layout_profile", fromlist=["SHIPPED_DIR"]).SHIPPED_DIR
 
 
 def run(tmp_path, rows, profile="docs-site", out="out", profiles_dir=PROFILES, copies=()):
@@ -32,7 +32,7 @@ def test_profile_loads_with_evidence_and_tuned_on():
     p = load_profile("docs-site", PROFILES)
     own = [r for r in p.rules if r.origin == "docs-site"]
     assert [r.id for r in own][0] == "R-docs-site-mkdocs"                       # the mkdocs.yml rule is first
-    assert all(r.evidence and r.tuned_on and {t for t in r.tuned_on if not t.startswith("Phase 1g ")} <= {"mkdocs-sample", "trellis", "note 568fc678 (no repository looked at)"} for r in own)
+    assert all(r.evidence and r.tuned_on and set(r.tuned_on) <= {"a public tutorial sample", "repository path lists (names and sizes only)", "a closed list, not fitted to a repository", "documentation-tool conventions, no repository fitted"} for r in own)
     assert [pid for pid, _ in p.composed_of] == ["docs-site", "generic-relevance"]
 
 
@@ -75,7 +75,7 @@ def test_only_a_folder_named_archive_is_archived(tmp_path, name):
 
 def test_the_archive_rule_is_exactly_the_archive_folder_and_one_tuning_tree_motivates_it():
     r = {x.id: x for x in load_profile("docs-site", PROFILES).rules}["R-docs-archive-folder"]
-    assert sorted(r.match["path_glob"]) == ["doc/archive/**", "docs/archive/**"] and r.tuned_on == ("trellis",)
+    assert sorted(r.match["path_glob"]) == ["doc/archive/**", "docs/archive/**"] and r.tuned_on == ("repository path lists (names and sizes only)",)
     assert "old" not in r.evidence.split() and "legacy" not in r.evidence and "saved" not in r.evidence
 
 

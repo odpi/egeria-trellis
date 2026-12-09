@@ -368,7 +368,7 @@ def test_a_profile_of_the_owners_own_runs_and_its_block_records_the_configuratio
     (b,) = _profiles(r)
     assert b["state"] == "checked" and b["default_configuration"] is False and b["overlays"] == ["my-bids"]
     assert [c["profile_id"] for c in b["chain"]][:2] == ["my-bids", "bids-dataset"] and len(b["config_sha256"]) == 64
-    assert "non-default configuration: your own my-bids" in r["summary"]
+    assert "non-default configuration: my-bids" in r["summary"]
 
 
 def test_a_host_with_no_folders_read_runs_the_shipped_profiles_as_before():

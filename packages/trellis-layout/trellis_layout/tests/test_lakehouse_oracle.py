@@ -19,7 +19,7 @@ from recognizer.recognize import Recognizer
 DATA = os.environ.get("LAYOUT_CAE_TESTBED_DIR")
 NAMES = ("tier2", "tier3_t0", "tier3_t1", "tier3_t2", "tier4_t0", "tier4_t1", "tier4_t2")
 VISIBLE = "MIXED_PARTITION_KEY"
-PROF = load_profile("lakehouse-partitions", Path(__file__).resolve().parent.parent / "profiles")
+PROF = load_profile("lakehouse-partitions", __import__("recognizer.layout_profile", fromlist=["SHIPPED_DIR"]).SHIPPED_DIR)
 
 pytestmark = pytest.mark.skipif(not DATA or not Path(DATA).is_dir(), reason="LAYOUT_CAE_TESTBED_DIR (lists from samples/cae_testbed_lists.py --lakehouse) not set")
 

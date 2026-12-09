@@ -13,3 +13,5 @@ generic-relevance: "Any tree: sets aside build output, vendored code and runtime
 workspace-repo: "A repository whose parts are deployments, notebooks, templates and documents rather than packages."
 workspace-runtime-data: "The data that running services wrote inside a workspace of repositories, set aside as runtime output."
 worktree-copies: "The working copies of other trees that pile up beside the real ones in a workspace of repositories."
+trellis-workspace: "This workspace of repositories, with its own worktree folder names set aside as copies (trellis's own profile)."
+trellis-worktree-copies: "The working copies this workspace makes, by its own folder names as well as the generic ones (trellis's own profile)."

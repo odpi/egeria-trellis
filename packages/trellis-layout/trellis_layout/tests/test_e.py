@@ -10,8 +10,8 @@ from recognizer import manifests as mf
 from recognizer.layout_profile import ProfileError, load_profile
 from recognizer.recognize import Recognizer
 
-PROFILES = Path(__file__).resolve().parent.parent / "profiles"
-RECOGNIZER = Path(__file__).resolve().parent.parent / "recognizer"
+PROFILES = __import__("recognizer.layout_profile", fromlist=["SHIPPED_DIR"]).SHIPPED_DIR
+RECOGNIZER = Path(__import__("pyegeria.layout", fromlist=["__file__"]).__file__).resolve().parent   # the recognizer is pyegeria.layout
 
 
 def survey(tmp_path, files, out="out", name="tree", source=True, profile="code-repo-conventions"):
@@ -205,5 +205,5 @@ def test_the_e1_rules_are_structural_and_carry_provenance_and_the_known_limit():
     ids = [r.id for r in p.rules]
     assert p.version == "0.12.0" and ids.index("R-conv-tests") < ids.index("R-conv-test-group") < ids.index("R-fx-test-project") < ids.index("R-fx-test-group-project") < ids.index("R-fx-sample-project")
     for rid in ("R-conv-test-group", "R-fx-test-group-project"):
-        assert by[rid].tuned_on == ("spring-boot (D6, spent)",) and "Known limit" in by[rid].evidence and by[rid].group_min == 2
+        assert by[rid].tuned_on == ("repository path lists (names and sizes only)",) and "Known limit" in by[rid].evidence and by[rid].group_min == 2
     assert by["R-conv-test-group"].kind == "test-suite" and by["R-conv-test-group"].grain == "component" and by["R-fx-test-group-project"].role == "fixture"

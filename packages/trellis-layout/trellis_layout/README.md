@@ -1,3 +1,7 @@
+> **Moved (2026-12-09).** The recognizer and the shipped profiles now live in pyegeria (`pyegeria.layout`, pyegeria 6.3.11 and
+> later); `trellis_layout.recognizer` is a shim over it (see `../README.md`). This file is the history of how the recognizer was
+> built and tuned, kept for reference; the commands below that name `recognizer/...` run through the shim.
+
 # layout-profiles: layout profile model v0 and the repo recognizer (Phase 1, milestone M0)
 
 Today the Resource Explorer treats every folder as an asset (2.6 million "assets" in egeria-v6). This folder holds, standalone and with no
