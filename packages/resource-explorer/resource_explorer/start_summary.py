@@ -351,16 +351,43 @@ def _need(count: int, one: str, many: str, link: dict) -> dict:
     return {"count": count, "words": f"{count:,} {one if count == 1 else many}", "link": link}
 
 
-def _failure_words(row: dict) -> str:
-    """Why one finished activity row failed, in its own words (`detail.error`, else its summary)."""
+def _detail_of(row: dict) -> dict:
     detail = row.get("detail")
     if isinstance(detail, str):
         try:
             detail = json.loads(detail)
         except ValueError:
             detail = None
-    why = str((detail or {}).get("error") or "").strip() if isinstance(detail, dict) else ""
+    return detail if isinstance(detail, dict) else {}
+
+
+def _failure_words(row: dict) -> str:
+    """Why one finished activity row failed, in its own words (`detail.error`, else its summary)."""
+    why = str(_detail_of(row).get("error") or "").strip()
     return why or str(row.get("summary") or "").strip() or "no reason recorded"
+
+
+def _overview_failures(rows: list[dict], steps: tuple) -> str:
+    """The newest step-by-step overview's failures, when the newest row is one of its steps: "N of M steps failed:
+    <step>: <why>; ...", or "" when none failed. The overview is several runs, one per step; reading only the newest
+    row lost a failed middle step once a later step succeeded (review of #1205). The newest overview is the run of
+    newest rows that are its steps, each step once and in step order read backwards (the steps run in order), so a
+    part-finished overview is never joined to an older one's later steps."""
+    labels = dict(steps)
+    order = {a: i for i, (a, _) in enumerate(steps)}
+    batch: list[dict] = []
+    last = len(steps)
+    for r in rows:
+        aid = str(_detail_of(r).get("analysis_id") or "")
+        if aid not in labels or order[aid] >= last:
+            break
+        last = order[aid]
+        batch.append(r)
+    failed = [r for r in batch if (r.get("status") or "") in FAILED_STATUSES]
+    if not failed:
+        return ""
+    parts = [f"{labels[str(_detail_of(r).get('analysis_id'))]}: {_failure_words(r)}" for r in reversed(failed)]
+    return f"{len(failed)} of {len(steps)} steps failed: " + "; ".join(parts)
 
 
 def _activity(registry, kind: str, slug: str) -> dict:
@@ -369,7 +396,12 @@ def _activity(registry, kind: str, slug: str) -> dict:
     the run ends instead of the card falling back to how it looked before."""
     rows = registry.list_activity(entity_type=ENTITY_TYPE[kind], entity_slug=slug, limit=10)
     live = [r for r in rows if (r.get("status") or "") in LIVE_STATUSES]
-    failed = "" if live or not rows or (rows[0].get("status") or "") not in FAILED_STATUSES else _failure_words(rows[0])
+    failed = ""
+    if not live and rows:
+        if kind == "db" and str(_detail_of(rows[0]).get("analysis_id") or "") in dict(DATABASE_SCOUTING_STEPS):
+            failed = _overview_failures(rows, DATABASE_SCOUTING_STEPS)
+        elif (rows[0].get("status") or "") in FAILED_STATUSES:
+            failed = _failure_words(rows[0])
     return {"in_flight": bool(live), "in_flight_words": (live[0].get("summary") or live[0].get("operation") or "running")
             if live else "", "last_activity_at": (rows[0].get("ts") if rows else None), "last_run_failed": failed}
 
@@ -411,13 +443,23 @@ def _filesystem(registry, slug: str) -> dict:
         return {}
     surveyed = bool(_attr(fs, "last_surveyed_at"))
 
+    counted: dict = {}
+
     def row_number(field: str):
         v = getattr(fs, field, None)
         if not surveyed and not v:          # a stored 0 before any survey is "not looked", not "none found"
             return number("", state=NOT_SURVEYED)
         if v is None:                       # surveyed, but this number was not taken
             return number("", state=NOT_COUNTED_YET)
-        return v
+        # A count the newest survey did not take is kept from an older one: it says when (`as_of`), never reading as
+        # current (review of #1204). One query for both counts.
+        if not counted:
+            counted.update(registry.filesystem_counted_at(slug) or {"_": ""})
+        n = number("", v)
+        at = counted.get(field) or ""
+        if at and at[:19] != str(fs.last_surveyed_at or "")[:19]:
+            n["as_of"] = at
+        return n
 
     unread: list[str] = []
     # One read of the newest match run, for the number, the status line and the review (it used to be decoded up to

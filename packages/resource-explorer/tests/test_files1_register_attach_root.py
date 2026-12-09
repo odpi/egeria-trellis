@@ -73,6 +73,8 @@ def test_register_answers_with_the_stored_slug_and_the_list_agrees(reg):
         "canonical_mount_point": "file://nas/mydata", "group_slug": ""}, headers=_headers())
     assert r.status_code == 200, r.text
     assert r.json()["slug"] == "my_data"
+    # Review of #1209: a new file system is not counted yet, so its counts are null, not 0 ("none found").
+    assert r.json()["file_count"] is None and r.json()["data_file_count"] is None
     listed = c.get("/api/filesystems/", headers=_headers()).json()
     assert [row["slug"] for row in listed] == ["my_data"]
     assert listed[0]["canonical_mount_point"] == "file://nas/mydata"
@@ -471,6 +473,23 @@ def test_the_reach_check_names_a_tilde_as_the_reason_not_not_a_folder():
 
     ok, why = re_can_read("~/localGit")
     assert ok is False and why == TILDE_WORDS and "not a folder" not in why
+
+
+def test_a_stored_tilde_row_says_register_again_whatever_its_stored_answer(reg):
+    """Review of #1204: a file system registered with ~ before registration refused it kept its stored "not a folder"
+    answer, and no re-check replaced it. Its reach now says the path is the problem, with the full-path words."""
+    from resource_explorer import file_reach as fr
+    from resource_explorer.registry import FileSystemEntity
+
+    reg.register_filesystem(FileSystemEntity(slug="homey", display_name="Homey", local_mount_point="~/localGit"))
+    reg.record_reachability_check("homey", probed_at="2026-12-08T13:40:00", outcome="nobody_can_read",
+                                  probed_from="resource-explorer", error_code="", latency_ms=None,
+                                  error_detail='{"path": "~/localGit", "re_why": "not a folder on this server"}',
+                                  engine_action_guid="")
+    got = fr.fork_for(reg, reg.get_filesystem("homey"))
+    assert got.state == fr.NOBODY and got.sentence == fr.TILDE_ROW_WORDS
+    assert "register it again with the full path" in got.sentence and "not a folder" not in got.sentence
+    assert fr.ensure_checked("homey", reg).sentence == fr.TILDE_ROW_WORDS
 
 # ── 5. the root folder state: held GUID, reset marker ───────────────────
 

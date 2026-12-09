@@ -690,7 +690,71 @@ def test_a_count_no_survey_took_is_not_counted_yet_never_none_found(reg):
     c = ss.card(reg, "filesystem", "fresh")
     assert c["numbers"][0]["value"] == 12
     assert c["numbers"][1]["state"] == ss.NOT_COUNTED_YET
+    assert "as_of" not in c["numbers"][0]                                                       # taken by the newest survey
     reg.add_filesystem_survey("fresh", "2026-12-08T10:00:00", {})                             # a run that took neither
     c = ss.card(reg, "filesystem", "fresh")
     assert c["numbers"][0]["value"] == 12, "the last taken count stands"
+    assert c["numbers"][0]["as_of"] == "2026-12-07T10:00:00", "and says which survey it came from"
     assert c["numbers"][1]["state"] == ss.NOT_COUNTED_YET
+
+
+def test_a_failed_middle_step_of_a_database_overview_stays_on_the_card():
+    """Review of #1205: the overview is five runs; reading only the newest row lost a failed middle step once the last
+    step succeeded."""
+    def row(aid, status, why="", ts="2026-12-08T10:00:00"):
+        d = {"analysis_id": aid, **({"error": why} if why else {})}
+        return {"status": status, "summary": f"ran {aid}", "detail": json.dumps(d), "ts": ts}
+
+    newest_first = [row("db_resilience", "ok"), row("credential_capability", "ok"), row("db_activity_signals", "ok"),
+                     row("row_count_snapshot", "error", "permission denied for table orders"),
+                     row("schema_inventory", "error", "timeout"),
+                     row("db_resilience", "error", "an older overview's failure")]
+
+    class Reg:
+        def list_activity(self, **_):
+            return newest_first
+
+    got = ss._activity(Reg(), "db", "aw")["last_run_failed"]
+    assert got == ("2 of 5 steps failed: Schema inventory: timeout; "
+                   "Row counts: permission denied for table orders")
+    assert "older overview" not in got                       # the newest overview only
+    newest_first[3] = row("row_count_snapshot", "ok")
+    newest_first[4] = row("schema_inventory", "ok")
+    assert ss._activity(Reg(), "db", "aw")["last_run_failed"] == ""      # all five green: no failure
+
+
+def test_a_newly_registered_file_system_has_no_counts_not_zero(reg):
+    """Review of #1204: the file_systems counts defaulted to 0, which reads "none found"."""
+    from resource_explorer.registry import FileSystemEntity
+
+    reg.register_filesystem(FileSystemEntity(slug="brandnew", display_name="New", local_mount_point="/tmp/new"))
+    got = reg.get_filesystem("brandnew")
+    assert got.file_count is None and got.data_file_count is None
+
+
+def test_the_database_scouting_steps_are_the_catalogs_scouting_analyses():
+    """Review of #1205: the quick overview's steps are written in start_summary; they must be the database analyses
+    the catalog files under Scouting, so neither drifts from the other."""
+    from pathlib import Path
+
+    import yaml
+
+    cat = yaml.safe_load((Path(ss.__file__).parent / "configdata" / "analysis_catalog.yaml").read_text())
+    scouting = {a["id"] for a in cat["database_analyses"] if a.get("intent") == "scouting"}
+    assert {a for a, _ in ss.DATABASE_SCOUTING_STEPS} == scouting
+
+
+def test_a_part_finished_overview_is_not_joined_to_an_older_ones_steps():
+    """Review of #1209: the newest overview stopped after two steps; the older overview's later steps are not its own."""
+    def row(aid, status, why=""):
+        return {"status": status, "summary": aid, "ts": "2026-12-08T10:00:00",
+                "detail": json.dumps({"analysis_id": aid, **({"error": why} if why else {})})}
+
+    newest_first = [row("row_count_snapshot", "ok"), row("schema_inventory", "ok"),
+                    row("db_resilience", "error", "an older overview's failure"), row("credential_capability", "ok")]
+
+    class Reg:
+        def list_activity(self, **_):
+            return newest_first
+
+    assert ss._activity(Reg(), "db", "aw")["last_run_failed"] == ""

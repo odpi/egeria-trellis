@@ -527,8 +527,8 @@ def register_filesystem(registration: FileSystemRegistration):
         status=stored.status.value,
         last_surveyed_at="",
         egeria_asset_guid="",
-        file_count=0,
-        data_file_count=0,
+        file_count=stored.file_count,           # None until a survey counts (review of #1209), not 0
+        data_file_count=stored.data_file_count,
         egeria_url=stored.egeria_url or "",
         egeria_server=stored.egeria_server or "",
         group_slug=getattr(stored, "group_slug", "") or "",
@@ -583,7 +583,7 @@ def _register_s3(registry: ProjectRegistry, registration: FileSystemRegistration
     return FileSystemSummary(
         slug=stored.slug, display_name=stored.display_name, local_mount_point=stored.local_mount_point,
         canonical_mount_point=stored.canonical_mount_point or "", description=stored.description,
-        status=stored.status.value, last_surveyed_at="", egeria_asset_guid="", file_count=0, data_file_count=0,
+        status=stored.status.value, last_surveyed_at="", egeria_asset_guid="", file_count=None, data_file_count=None,
         egeria_url=stored.egeria_url or "", egeria_server=stored.egeria_server or "",
         group_slug=stored.group_slug or "", **_remote_summary(stored), **_provenance_summary(stored))
 
