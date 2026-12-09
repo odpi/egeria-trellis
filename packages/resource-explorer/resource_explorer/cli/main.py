@@ -2763,8 +2763,10 @@ def filesystem_survey(
 
     # Show results
     console.print(f"[green]✓ Survey completed successfully.[/green]")
-    console.print(f"  Total Files: {results['total_files']}")
-    console.print(f"  Data Files: {results['total_data_files']}")
+    # A count this survey did not take reads "not counted", never "None".
+    files, data_files = results.get("total_files"), results.get("total_data_files")
+    console.print(f"  Total Files: {'not counted' if files is None else files}")
+    console.print(f"  Data Files: {'not counted' if data_files is None else data_files}")
     console.print(f"  Total Size: {results['total_size']}")
     
     # Log successful walk in activity log — annotations only present for

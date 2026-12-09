@@ -73,6 +73,8 @@ def test_register_answers_with_the_stored_slug_and_the_list_agrees(reg):
         "canonical_mount_point": "file://nas/mydata", "group_slug": ""}, headers=_headers())
     assert r.status_code == 200, r.text
     assert r.json()["slug"] == "my_data"
+    # Review of #1209: a new file system is not counted yet, so its counts are null, not 0 ("none found").
+    assert r.json()["file_count"] is None and r.json()["data_file_count"] is None
     listed = c.get("/api/filesystems/", headers=_headers()).json()
     assert [row["slug"] for row in listed] == ["my_data"]
     assert listed[0]["canonical_mount_point"] == "file://nas/mydata"

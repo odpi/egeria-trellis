@@ -762,3 +762,19 @@ def test_the_database_scouting_steps_are_the_catalogs_scouting_analyses():
     cat = yaml.safe_load((Path(ss.__file__).parent / "configdata" / "analysis_catalog.yaml").read_text())
     scouting = {a["id"] for a in cat["database_analyses"] if a.get("intent") == "scouting"}
     assert {a for a, _ in ss.DATABASE_SCOUTING_STEPS} == scouting
+
+
+def test_a_part_finished_overview_is_not_joined_to_an_older_ones_steps():
+    """Review of #1209: the newest overview stopped after two steps; the older overview's later steps are not its own."""
+    def row(aid, status, why=""):
+        return {"status": status, "summary": aid, "ts": "2026-12-08T10:00:00",
+                "detail": json.dumps({"analysis_id": aid, **({"error": why} if why else {})})}
+
+    newest_first = [row("row_count_snapshot", "ok"), row("schema_inventory", "ok"),
+                    row("db_resilience", "error", "an older overview's failure"), row("credential_capability", "ok")]
+
+    class Reg:
+        def list_activity(self, **_):
+            return newest_first
+
+    assert ss._activity(Reg(), "db", "aw")["last_run_failed"] == ""

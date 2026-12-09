@@ -371,15 +371,17 @@ def _overview_failures(rows: list[dict], steps: tuple) -> str:
     """The newest step-by-step overview's failures, when the newest row is one of its steps: "N of M steps failed:
     <step>: <why>; ...", or "" when none failed. The overview is several runs, one per step; reading only the newest
     row lost a failed middle step once a later step succeeded (review of #1205). The newest overview is the run of
-    newest rows that are its steps, each step once."""
+    newest rows that are its steps, each step once and in step order read backwards (the steps run in order), so a
+    part-finished overview is never joined to an older one's later steps."""
     labels = dict(steps)
+    order = {a: i for i, (a, _) in enumerate(steps)}
     batch: list[dict] = []
-    seen: set[str] = set()
+    last = len(steps)
     for r in rows:
         aid = str(_detail_of(r).get("analysis_id") or "")
-        if aid not in labels or aid in seen:
+        if aid not in labels or order[aid] >= last:
             break
-        seen.add(aid)
+        last = order[aid]
         batch.append(r)
     failed = [r for r in batch if (r.get("status") or "") in FAILED_STATUSES]
     if not failed:
