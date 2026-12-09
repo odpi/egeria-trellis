@@ -53,14 +53,27 @@ _OK_CATEGORIES = {sc.CATEGORY_DIGIT, sc.CATEGORY_NOT_DIGIT}
 
 
 def _raw_problem(rx: str) -> str | None:
-    """What the parsed form cannot show: an unescaped brace that is not a quantifier, or a nested class / class intersection, which
-    Java reads as set operations and Python as literal characters."""
+    """What the parsed form cannot show: an unescaped brace that is not a quantifier, a nested class / class intersection, which
+    Java reads as set operations and Python as literal characters, and the escapes and comment group the two read differently
+    or one refuses (Java 21 against Python, probed side by side): `(?#...)`, `\\v`, `[\\b]`, `\\0` and other numeric escapes,
+    and `\\U`."""
     i, in_class = 0, False
     while i < len(rx):
         ch = rx[i]
         if ch == "\\":
+            nxt = rx[i + 1:i + 2]
+            if nxt == "v":
+                return "\\v (Java also matches a newline with it)"
+            if nxt == "U":
+                return "\\U (Java has no such escape)"
+            if nxt.isdigit():
+                return "a numeric escape (\\0, an octal escape or a back-reference)"
+            if nxt == "b" and in_class:
+                return "[\\b] (Java refuses it)"
             i += 2
             continue
+        if ch == "(" and not in_class and rx.startswith("(?#", i):
+            return "a comment group (?#...) (Java refuses it)"
         if in_class:
             if ch == "]":
                 in_class = False
@@ -123,9 +136,11 @@ def _walk(items) -> str | None:
 
 
 def shared_regex_problem(rx: str) -> str | None:
-    """None when `rx` is in the subset Java and Python read the same way; otherwise what is outside it. Note: Python's \\d on a str also
-    matches non-ASCII digits, which Java's does not; the subset keeps \\d (REV-1 row 9), so a name with such digits is the one case where
-    the two can differ."""
+    """None when `rx` is in the subset Java and Python read the same way; otherwise what is outside it.
+
+    \\d and \\D stay in the subset: a token is compiled with re.ASCII (`Segment`), so they match ASCII digits only, as Java's do.
+    `.` stays too, with one known difference: Java's `.` matches none of \\n, \\r, U+0085, U+2028 and U+2029, while Python's
+    misses only \\n. A file or folder name holding one of the other four is the one case where the two can differ."""
     if re.match(r".*\(\?<[A-Za-z]", rx):
         return "a named group"                            # Java's (?<name>...); Python does not parse it
     p = _raw_problem(rx)
@@ -154,7 +169,7 @@ class Segment:
 
     def __post_init__(self):
         self.variable = "{" in self.pattern
-        self.rx = re.compile(_compile(self.pattern))
+        self.rx = re.compile(_compile(self.pattern), re.ASCII)      # \d and \D as Java reads them: ASCII digits only
 
     def matches(self, name: str) -> bool:
         return self.rx.fullmatch(name) is not None
