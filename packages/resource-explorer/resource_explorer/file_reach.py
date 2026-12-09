@@ -197,7 +197,14 @@ def read_detail(row: dict) -> dict:
 def fork_from_row(fs, row: dict | None, *,
                   read_check: Callable[[str], tuple[bool, str]] | None = None) -> ForkState:
     """The state the newest probe row proves: a row (or none) in, a state out. Pure, except for a lab file system whose
-    row would let Egeria lead (see `_lab_fork`)."""
+    row would let Egeria lead (see `_lab_fork`).
+
+    A file system stored with a path that starts with `~` (registered before registration refused one) says so,
+    whatever its stored answer says: a stored "not a folder" was the wrong reason, and no re-check fixes it, because
+    the path itself is the problem (review of #1204). Its words ask for a new registration with the full path."""
+    tilde = _tilde_fork(fs, row)
+    if tilde is not None:
+        return tilde
     state = _fork_from_row(fs, row)
     if getattr(fs, "lab_no_egeria", False) is True and state.state in _EGERIA_LEADS:
         return _lab_fork(fs, state, read_check or re_can_read)
@@ -292,11 +299,43 @@ def fork_for(registry, fs) -> ForkState:
     return fork_from_row(fs, registry.get_latest_reachability(fs.slug))
 
 
+#: A path that starts with `~` is never checked as a folder: Python does not expand it, so "not a folder" would be the
+#: wrong reason. Paths are taken as typed (check-mount never expands one), so registration refuses it with these words
+#: (`refuse_home`), and an older row that still holds one says them at survey time.
+TILDE_WORDS = "the path starts with ~, which this server does not expand: use the full path, for example /Users/you/folder"
+
+
+#: What a file system already stored with a `~` path says, in place of its stored answer: no check can read it.
+TILDE_ROW_WORDS = ("this file system's path starts with ~, which this server does not expand: register it again with "
+                   "the full path, for example /Users/you/folder")
+
+
+def _tilde_fork(fs, row: dict | None) -> ForkState | None:
+    """NOBODY with TILDE_ROW_WORDS when the stored local or canonical mount starts with `~`; else None."""
+    paths = [str(getattr(fs, k, "") or "").strip() for k in ("local_mount_point", "canonical_mount_point")]
+    bad = next((p for p in paths if p.startswith("~")), "")
+    if not bad:
+        return None
+    return ForkState(state=NOBODY, sentence=TILDE_ROW_WORDS, why=TILDE_WORDS, path=bad,
+                     checked_at=(row or {}).get("probed_at") or "")
+
+
+def refuse_home(path: str) -> str:
+    """The path as typed, or ValueError(TILDE_WORDS) when it starts with `~`: refused at registration, never left to
+    be found at survey time."""
+    path = (path or "").strip()
+    if path.startswith("~"):
+        raise ValueError(TILDE_WORDS)
+    return path
+
+
 def re_can_read(path: str) -> tuple[bool, str]:
     """Can THIS server open the folder? A stat and an access check; no file is read."""
     path = (path or "").strip()
     if not path:
         return False, "no path"
+    if path.startswith("~"):
+        return False, TILDE_WORDS
     if not os.path.isdir(path):
         return False, "not a folder on this server"
     if not os.access(path, os.R_OK | os.X_OK):

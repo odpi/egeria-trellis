@@ -104,6 +104,8 @@ ANN_PROFILE_ASSET_TYPES = "Profile Asset Types"
 ANN_PROFILE_DEP_IMPL_TYPES = "Profile Deployed Implementation Types"
 ANN_MISSING_REF_DATA = "Missing File Reference Data"
 ANN_INACCESSIBLE_FILES = "Inaccessible files"
+#: RE's own name for its count of inaccessible files (folder_survey_annotations.INACCESSIBLE_FILES_COUNT).
+ANN_INACCESSIBLE_FILES_COUNT = "Count of Inaccessible Files"
 
 # ── Metric keys (Relational*Metric, File*Metric) ───────────────────────────
 
@@ -614,7 +616,9 @@ def filesystem_rows_from_annotations(annotations: list[dict]) -> dict[str, list[
     """
     entries: list[dict] = []
 
-    for ann in _annotations_of_type(annotations, ANN_INACCESSIBLE_FILES):
+    # Egeria's own name, or RE's for the same section measured RE's way (a count, no names): one measure, one history.
+    for ann in (_annotations_of_type(annotations, ANN_INACCESSIBLE_FILES)
+                + _annotations_of_type(annotations, ANN_INACCESSIBLE_FILES_COUNT)):
         # An inaccessible file is a measured fact about a path: it exists and
         # could not be read. Recorded as an entry whose state says so, rather
         # than omitted — omitting it is how an unreadable file becomes

@@ -27,7 +27,8 @@ export function openDataRowsHtml(rows, loaded, selectedSlug) {
   if (!loaded) return '<div class="px-1 py-2 text-chip text-chrome-muted">reading the datasets…</div>';
   if (!rows.length) return `<div data-od-empty class="px-1 py-2 text-chip text-chrome-muted">${esc(NO_DATASETS_WORDS)}</div>`;
   const inner = (d) => `<span class="block truncate">${show(d.title)}</span>
-      <span class="block truncate text-provenance text-chrome-muted">${show(d.publisher)} · ${esc(d.licence_id === 'not_reported' ? 'license not reported' : d.licence_id)}</span>`;
+      <span class="block truncate text-provenance text-chrome-muted">${show(d.publisher)} · ${esc(d.licence_id === 'not_reported' ? 'license not reported' : d.licence_id)}${
+        d.disposition ? ` · <span data-od-disposition-word>${esc(d.disposition === 'could_not_read' ? 'disposition could not be read' : d.disposition)}</span>` : ''}</span>`;
   // Literal class strings per state (the Tailwind scan reads literals, not interpolations).
   return rows.map((d) => (d.slug === selectedSlug
     ? `<button type="button" data-slug="${esc(d.slug)}" class="mb-[2px] block w-full cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[3px] text-left text-accent-on-dark">${inner(d)}</button>`
@@ -43,7 +44,9 @@ export async function renderOpenDataPane(el, slug, rows) {
   el.innerHTML = '<p class="text-answer text-ink-muted">Reading the dataset…</p>';
   try {
     const dataset = await getOpenData(slug);
-    el.innerHTML = `${datasetPageHtml(dataset)}<div data-od-questions></div><div data-od-publish></div><div data-od-shortlist></div>`;
+    // `data-od-disposition`: the disposition picker, mounted by app.js (the same picker and write path as the other
+    // kinds, keyed on the dataset's slug).
+    el.innerHTML = `<div data-od-disposition class="mb-s2"></div>${datasetPageHtml(dataset)}<div data-od-questions></div><div data-od-publish></div><div data-od-shortlist></div>`;
     watchTables(el);
     mountQuestions(el.querySelector('[data-od-questions]'), slug);
     mountPublish(el.querySelector('[data-od-publish]'), slug);

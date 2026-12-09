@@ -415,6 +415,11 @@
             title="This resource's menu: hide, remove"
             class="cursor-pointer rounded-sm border border-accent-deep bg-transparent px-2 py-[2px] font-mono text-provenance text-accent-on-dark disabled:cursor-default"></button>
     <span class="ml-auto flex items-center gap-s4 text-[12px] text-chrome-muted">
+      <!-- T71-4: the way back to Start from anywhere in the workbench, at the right of the bar just left of Activity
+           (Part 1b), not part of the title. Drawn as a button, a size up from the bar's text (walk 2, 2026-12-08).
+           app.js markStartButton() binds it. -->
+      <button id="start-open-btn" type="button" aria-current="false" title="Start: every resource in scope, and what needs you"
+        class="cursor-pointer rounded-sm border border-accent-deep bg-transparent px-3 py-[2px] text-subtab font-semibold text-accent-on-dark hover:border-accent hover:text-chrome-ink">Start</button>
       <button id="activity-open-btn" type="button" title="Recent activity — scouting, survey, publish, RFA"
         class="cursor-pointer bg-transparent text-chrome-muted hover:text-chrome-ink">📋 Activity
         <span id="activity-count" class="tnum text-accent-on-dark">–</span>

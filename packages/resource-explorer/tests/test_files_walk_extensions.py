@@ -560,8 +560,12 @@ def test_end_to_end_the_press_walks_keeps_rows_publishes_and_reads_back(api, reg
     # not published (zero would read as "found none"); every other extension is.
     unread = {we.CAPTURE_FOLDER_NARRATIVES, we.PROFILE_NARRATIVE_LICENCES}
     assert set(we.EXTENSION_NAMES) - unread <= set(types) and not unread & set(types) and len(types) == len(set(types))
-    assert "Capture File Counts" in types and "Profile File Names to External Log" not in types
+    # The tree has .git and node_modules, which the walk skips and Egeria's folder survey does not: not Egeria's
+    # measure, so RE's own name (review of 2026-12-08), and no Egeria name at all.
+    assert "Capture File Counts (partial walk)" in types and "Capture File Counts" not in types
+    assert "Profile File Names to External Log" not in types
     props = maker.create_asset.call_args.kwargs["body"]["properties"]
+    assert props["additionalProperties"]["measurementScope"].startswith("3 directories not walked: ")
     assert props["additionalProperties"]["walkExtensions"] == "true" and props["additionalProperties"]["hashAlgorithm"] == "SHA-256"
 
     view = client.get("/api/filesystems/walkme/folder-survey", headers=headers).json()
@@ -606,6 +610,14 @@ def test_beside_an_egeria_led_survey_only_the_extensions_are_measured_and_publis
     types = {a.annotation_type_name for a in built}
     assert types == set(we.EXTENSION_NAMES)                          # none of Egeria's own types: Egeria keeps those
     assert body["published"] is True
+    # Each measures the whole tree, so its subject is the root's path and its check, never the file system's slug.
+    from resource_explorer.surveyors.annotation_props import annotation_subject
+    from resource_explorer.surveyors.survey_report import annotation_qualified_name
+
+    prefix = "Annotation::FileSystem::walkme::2026-12-08T20:13:00"
+    for i, a in enumerate(built):
+        assert a.measured_path == "/x/walkme", a.annotation_type_name
+        assert annotation_subject(a, annotation_qualified_name(prefix, i, a)) == f"/x/walkme [{a.check_name}]"
     props = maker.create_asset.call_args.kwargs["body"]["properties"]
     assert "beside Egeria's Folder Survey" in props["description"]
     rows = registry.list_filesystem_walk_files("walkme", body["run_id"])

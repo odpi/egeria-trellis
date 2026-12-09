@@ -518,6 +518,13 @@ def _refresh_adopted_annotation(clients: "OutboxClients", guid: str, row: dict) 
     want_asof, have_asof = want_rp.get("as_of"), have_rp.get("as_of")
     if want_rp == have_rp:
         return False
+    # The subject was set when the annotation was created and never changes; leaving it and the measurement properties
+    # out of the merge update keeps an Egeria without odpi/egeria #9500, which refuses them in strict mode, able to
+    # take the update.
+    from resource_explorer.surveyors.annotation_props import NEW_IN_9500_KEYS
+
+    for key in NEW_IN_9500_KEYS:
+        props.pop(key, None)
     discovery.update_annotation(guid, {"class": "UpdateElementRequestBody", "mergeUpdate": True,
                                        "properties": props})
     log.info("Outbox row %s: %s updated (newer contributor list, as_of %s -> %s)",
@@ -527,12 +534,20 @@ def _refresh_adopted_annotation(clients: "OutboxClients", guid: str, row: dict) 
 
 def _create_annotation(clients: "OutboxClients", payload: dict) -> str:
     # A ClassificationAnnotation enqueued before 2026-10-15 carries its proposal in a field Egeria drops;
-    # it is sent in Egeria's own fields instead (annotation_props.upgrade_classification_payload).
+    # it is sent in Egeria's own fields instead (annotation_props.upgrade_classification_payload). One enqueued before
+    # annotations carried a subject is given one, so Egeria #9500 does not merge it (ensure_annotation_subject).
+    # The GUID is read back (#9500 answers a reuse with the reused annotation's GUID): one Egeria merged into an
+    # annotation that was already there is recorded with its GUID and counted as merged, not as a new one.
     from resource_explorer.surveyors.annotation_props import (
-        create_annotation_in_egeria, upgrade_classification_payload,
+        MERGED, create_annotation_in_egeria, created_or_merged, ensure_annotation_subject, upgrade_classification_payload,
     )
 
-    return _guid_of(create_annotation_in_egeria(clients.require("discovery"), upgrade_classification_payload(payload)))
+    discovery = clients.require("discovery")
+    body = ensure_annotation_subject(upgrade_classification_payload(payload))
+    guid = _guid_of(create_annotation_in_egeria(discovery, body))
+    if guid and created_or_merged(discovery, guid) == MERGED:
+        raise OutboxAnnotationMerged(guid)
+    return guid
 
 
 def _create_collection_membership(clients: "OutboxClients", payload: dict) -> str:
@@ -1377,6 +1392,21 @@ def enqueue_publish_read_back(registry, entity_type: str, entity_slug: str, publ
 READ_BACK_UNVERIFIED = "could not verify"
 
 
+class OutboxAnnotationMerged(RuntimeError):
+    """Egeria (#9500) answered an annotation's create by updating one it already held with the same subject (the same
+    measure or finding): read back at a later version than a new annotation. Not a failure, and how a re-survey is
+    meant to land: the drain records the row done with the GUID and these words, and counts it as merged (updated),
+    so a row answered by an existing element is not counted as a new one."""
+
+    def __init__(self, guid: str):
+        self.guid = guid
+        super().__init__(f"{MERGED_WORDS} (GUID {guid})")
+
+
+#: The note on an annotation row Egeria merged into an existing annotation.
+MERGED_WORDS = "updated an annotation Egeria already held (a new version of the same measure or finding)"
+
+
 class OutboxReadBackUnverified(RuntimeError):
     """The read-back reached its paging bound with annotations still unseen. Not a failure of any write and not a
     proof: the drain marks the row done with `READ_BACK_UNVERIFIED` and these words."""
@@ -1644,6 +1674,12 @@ def _drain_outbox(registry, clients: "OutboxClients | None" = None, find_element
                 with time_egeria_call(registry, "outbox:collection_membership:read_back", "query"), \
                         _row_identity(row, identity):
                     done_note = verify_membership_landed(row, clients)
+        except OutboxAnnotationMerged as exc:
+            registry.mark_outbox_done(row["id"], exc.guid, note=str(exc))
+            summary["done"] += 1
+            summary["merged"] = summary.get("merged", 0) + 1
+            log.info("Outbox row %s (%s) %s", row["id"], row["qualified_name"], exc)
+            continue
         except OutboxReadBackUnverified as exc:
             # Neither published nor failed: done, with its words, so the drain never re-reads it.
             registry.mark_outbox_done(row["id"], "", note=str(exc))

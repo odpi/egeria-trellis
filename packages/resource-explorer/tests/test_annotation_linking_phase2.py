@@ -423,7 +423,9 @@ class TestCreateAnnotationsDirectPath:
         pub._discovery = MagicMock()
         pub._metadata_expert = MagicMock()
         pub._find_element_guid = lambda qn: ""
-        pub._discovery.create_annotation.side_effect = lambda body: "g"
+        # Two annotations, two GUIDs: one GUID for both would be one element to Egeria (#9500 reuse), counted once.
+        guids = iter(["g1", "g2"])
+        pub._discovery.create_annotation.side_effect = lambda body: next(guids)
         pub._metadata_expert.create_related_elements.side_effect = RuntimeError("boom")
 
         summary = ResourceMeasureAnnotation(summary="agg", analysis_step="s")

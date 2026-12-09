@@ -181,6 +181,10 @@ def _annotation_dict(guid: str, type_name: str, props: dict) -> dict:
         "annotation_type": annotation_type,
         "type_name": type_name,
         "qualified_name": props.get("qualifiedName", ""),
+        # odpi/egeria #9500: which measure or finding this is (with the annotationType). A re-survey updates the
+        # annotation with the same subject, which keeps its FIRST survey's qualifiedName, so a read-back matches on
+        # this when the name is an earlier run's (`annotation_props.match_read_back`).
+        "annotation_subject": props.get("annotationSubject", "") or "",
         "display_name": props.get("displayName", ""),
         "summary": props.get("summary", ""),
         "confidence": _safe_int(props.get("confidence", 100)),

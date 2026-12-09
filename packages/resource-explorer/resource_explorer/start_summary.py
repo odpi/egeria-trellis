@@ -1,0 +1,790 @@
+"""T71-4 slice a: what the Start page says about each resource, from reads RE already makes.
+
+Start (design TR-71 §2A) opens after sign-in with one card per resource in scope. This module answers it in two
+calls, so the page can draw before the slower numbers arrive:
+
+- `cards()` lists the resources in scope with what each one is. It makes one query per kind, plus one batched
+  "hidden from my working set" read per kind, and never anything per resource.
+- `card()` fills one card: at most 3 numbers, the survey status line, at most 3 "needs you" lines (each a count
+  and the place it is done), the one primary button, and whether a run is in flight. Every number comes from one
+  existing read (TR-107 P1). A number that would cost more is "not counted yet"; a reader that fails says "could
+  not be read" on its own line and never blocks the others.
+
+Absence is never a zero (design C1, TR-107 P1): a number's `state` is one of `counted`, `none_found` (counted, and
+it is 0), `not_surveyed` (the step that would count it never ran), `not_counted_yet` (it is not read here, as it
+would cost more than one read), `not_reported` (open data: the publisher did not say) or `could_not_read`. Each state has its own words.
+
+No new store and no new tables: every read below is an existing registry or module reader.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import UTC, datetime
+
+log = logging.getLogger(__name__)
+
+# The UI's kind words (kind-names.js) and the registry's entity_type for each.
+KINDS = ("repo", "db", "filesystem", "open_data")
+ENTITY_TYPE = {"repo": "repo", "db": "database", "filesystem": "filesystem", "open_data": "open_data"}
+UI_KIND = {v: k for k, v in ENTITY_TYPE.items()}
+KIND_PLURAL = {"repo": "repositories", "db": "databases", "filesystem": "file systems", "open_data": "open data"}
+
+# Number states and their words.
+COUNTED, NONE_FOUND, NOT_SURVEYED, NOT_COUNTED_YET, NOT_MATCHED, COULD_NOT_READ, NOT_REPORTED = (
+    "counted", "none_found", "not_surveyed", "not_counted_yet", "not_matched", "could_not_read", "not_reported")
+# Each absence says which step has not happened, so it reads as an answer and points at what would fill it:
+# not surveyed (no survey at all), not counted yet (surveyed, this number not taken), not matched yet (surveyed,
+# data classes not matched), none found (looked, and there were none).
+STATE_WORDS = {NONE_FOUND: "none found", NOT_SURVEYED: "not surveyed yet", NOT_COUNTED_YET: "not counted yet",
+               NOT_MATCHED: "data classes not matched yet", COULD_NOT_READ: "could not be read",
+               NOT_REPORTED: "not reported by the publisher"}
+
+# Button states. The overview press uses the same words as the Scouting press (fs-stage-survey.js), by the project
+# owner's decision of 2026-12-07.
+OVERVIEW, REVIEW, PUBLISH, SURVEY_AGAIN, REIMPORT, UP_TO_DATE = (
+    "overview", "review", "publish", "survey_again", "reimport", "up_to_date")
+MATCH, UNREAD = "match", "could_not_read"
+BUTTON_WORDS = {OVERVIEW: "Get a quick overview", REVIEW: "Review", PUBLISH: "Publish", SURVEY_AGAIN: "Survey again",
+                REIMPORT: "Re-import", UP_TO_DATE: "Up to date", MATCH: "Match data classes", UNREAD: "Could not read"}
+#: A card part of which could not be read is never "Up to date": it says so, and offers the workbench.
+UNREAD_WORDS = "Part of this card could not be read, so it may not be up to date. Open it in the workbench."
+#: Surveyed but never matched: the card's "data classes not matched yet" and its button say the same thing. The match is
+#: the workbench's own press: a file system's queued "match-classes" press, a database's `data_class_match` analysis.
+MATCH_RUNS = {"filesystem": "filesystem_match", "db": "database_match"}
+MATCH_STEPS = {"filesystem": [{"kind": "press", "press": "match-classes", "label": "Match data classes"}],
+               "db": [{"kind": "analysis", "analysis_id": "data_class_match", "label": "Match data classes"}]}
+NO_OVERVIEW_WORDS = "There is no quick overview for this kind yet. Survey it in the workbench."
+NO_SURVEY_AGAIN_WORDS = "This kind cannot be surveyed again from Start yet. Survey it in the workbench."
+NO_REIMPORT_WORDS = ("This dataset was not imported from a portal, so there is no portal to re-import it from. "
+                     "Open it in the workbench.")
+#: What a stale card's button runs: the same press as the overview for a repository or file system, and for open data
+#: the existing one-dataset re-read from its portal (`external_data_scout`, open_data/queued.py).
+REIMPORT_RUN = "open_data_reimport"
+
+# The singular of each number's label, so a count of 1 reads "1 file", not "1 files".
+LABEL_ONE = {"files": "file", "data files": "data file", "kinds of data found": "kind of data found",
+             "tables": "table", "columns": "column", "files written here": "file written here",
+             "formats offered": "format offered"}
+
+# Activity statuses that mean a run is still going (registry ActivityEntry, fs-press-queue.js:47).
+LIVE_STATUSES = frozenset({"running", "queued", "claimed", "pending", "submitted"})
+FAILED_STATUSES = frozenset({"error", "failed"})
+
+#: Dispositions Start hides until asked (slice d): the page lists them, and its disposition chips leave them off by
+#: default, as the sidebar's list leaves them out.
+HIDDEN_BY_DEFAULT_DISPOSITIONS = ("abandoned", "ignored")
+UNDECIDED = "undecided"
+#: The dispositions that mean someone has taken the resource on. Only for these does "not published yet" put a card
+#: in Needs you (the project owner's walk of 2026-12-08); for the rest it stays a plain line on the card. Review
+#: items and a card that could not be read count whatever the disposition.
+TAKEN_ON_DISPOSITIONS = ("investigating", "using", "tracking")
+#: A head's `disposition_state`: a disposition was read, the read failed, or the kind has none.
+DISPOSITION_SET, DISPOSITION_UNREAD, DISPOSITION_NONE = "set", "could_not_read", "none"
+SURVEY, IMPORT = "survey", "import"
+
+
+# ── when it was last imported and surveyed, and whether that is stale ──────────────────────────────────────────
+
+def parse_time(value) -> datetime | None:
+    """A stored time as an aware UTC datetime, or None for anything that is not a date ("not_reported", empty, junk).
+    A date with no zone is read as UTC."""
+    text = str(value or "").strip()
+    if not text or text[0] not in "0123456789":
+        return None
+    try:
+        got = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return got if got.tzinfo else got.replace(tzinfo=UTC)
+
+
+def _day(t: datetime) -> str:
+    return t.strftime("%Y-%m-%d")
+
+
+def staleness(kind: str, *, surveyed_at=None, imported_at=None, source_modified_at=None, now: datetime | None = None,
+              limits=None, import_unread: bool = False) -> dict:
+    """Whether a resource's survey or import is out of date, and why, in this order (brief T71-4 walk-2 §5):
+
+    - surveyed before the current data arrived (survey older than the import): survey again;
+    - imported before the source last changed, where the source reports a modified date: re-import;
+    - older than the limit for that fact and kind (`StartSettings`, 30 days by default): survey again or re-import.
+
+    A fact that never happened is never stale (never surveyed is the "not surveyed" state, not a stale one). Where
+    the source reports no modified date, `source_words` says so; nothing is guessed.
+
+    For open data, the stored `modified` is refreshed by a look at the portal: the re-import (external_data_scout) and
+    the refresh look (external_change), both through `OpenDataStore.update_scouted`. The import time is the import or
+    the last re-import (`imported_at`), never the refresh look, so a refresh that finds the source changed since the
+    last import makes the dataset stale, with Re-import as the fix.
+
+    `import_unread`: the last re-import could not be read, so `imported_at` is the original import. Only "the source
+    changed after it" is said (Re-import stays offered); the import's age is not known, so no age rule applies to it.
+    Returns
+    `{"stale", "fix" ("survey"|"import"|None), "why", "source_words"}`."""
+    if limits is None:
+        from resource_explorer.config import get_config
+
+        limits = get_config().start
+    now = now or datetime.now(UTC)
+    surveyed, imported, source = parse_time(surveyed_at), parse_time(imported_at), parse_time(source_modified_at)
+    out = {"stale": False, "fix": None, "why": "", "source_words": ""}
+    if imported is not None and source is None:
+        out["source_words"] = "the source gives no modified date"
+
+    def stale(fix: str, why: str) -> dict:
+        return {**out, "stale": True, "fix": fix, "why": why}
+
+    if surveyed is not None and imported is not None and surveyed < imported:
+        return stale(SURVEY, f"surveyed {_day(surveyed)}, before the data imported {_day(imported)}")
+    if imported is not None and source is not None and imported < source:
+        if import_unread:
+            return stale(IMPORT, f"the source changed {_day(source)}, after the original import {_day(imported)}; "
+                                 "the last re-import could not be read")
+        return stale(IMPORT, f"the source changed {_day(source)}, after the last import {_day(imported)}")
+    for fact, at in ((IMPORT, None if import_unread else imported), (SURVEY, surveyed)):
+        limit = limits.stale_days(fact, kind) if at is not None else None
+        if limit and (now - at).days > limit:
+            verb = "imported" if fact == IMPORT else "surveyed"
+            return stale(fact, f"{verb} {(now - at).days} days ago, more than {limit} days")
+    return out
+
+
+# ── numbers ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def number(label: str, value: int | None = None, state: str = COUNTED) -> dict:
+    """One card number. A counted 0 is `none_found`, never a bare 0 standing in for "not looked". `label_one` is the
+    label for a count of exactly 1."""
+    if state == COUNTED:
+        if value is None:
+            state = NOT_SURVEYED
+        elif int(value) == 0:
+            state = NONE_FOUND
+    words = f"{int(value):,}" if state == COUNTED else STATE_WORDS[state]
+    return {"label": label, "label_one": LABEL_ONE.get(label, label),
+            "value": int(value) if state in (COUNTED, NONE_FOUND) else None, "state": state, "words": words}
+
+
+def _read(label: str, fn, kind: str, slug: str):
+    """Run one reader; a failure is said on its own line (state could_not_read), never raised."""
+    try:
+        return fn()
+    except Exception:
+        log.warning("Start: %s for %s %s could not be read", label, kind, slug, exc_info=True)
+        return COULD_NOT_READ
+
+
+def _num(label: str, fn, kind: str, slug: str) -> dict:
+    got = _read(label, fn, kind, slug)
+    if got == COULD_NOT_READ:
+        return number(label, state=COULD_NOT_READ)
+    if isinstance(got, dict):           # a reader that already chose its state
+        return got
+    return number(label, got)
+
+
+# ── the card list ───────────────────────────────────────────────────────────────────────────────────────────────
+
+def _attr(obj, name: str, default=""):
+    return (getattr(obj, name, None) if not isinstance(obj, dict) else obj.get(name)) or default
+
+
+def _head(kind: str, slug: str, name: str, *, owner: str = "", owner_words: str = "", looked_at: str = "",
+          description: str | None = "", disposition: str | None = UNDECIDED, disposition_state: str = DISPOSITION_SET,
+          surveyed_at: str = "", imported_at: str = "", source_modified_at: str = "", import_unread: bool = False) -> dict:
+    return {"kind": kind, "slug": slug, "name": name or slug,
+            # The resource's disposition as the sidebar shows it (no row is "undecided"); None when it could not be
+            # read (`disposition_state` "could_not_read") or the kind has none ("none").
+            "disposition": disposition,
+            "disposition_state": disposition_state if disposition is None else DISPOSITION_SET,
+            # When it was last surveyed, None for never (Start's "time since last survey" order).
+            "surveyed_at": surveyed_at or None,
+            # When its data was last imported (open data: imported, or read again from its portal since), None for a
+            # kind with no import (Start's "time since last import" order). Never merged with the survey time.
+            "imported_at": None if import_unread else (imported_at or None),
+            # The last re-import could not be read: the screen says so (IMPORT_UNREAD_WORDS), never "not imported".
+            "import_unread": import_unread,
+            # When the source says it last changed, where it says (open data portals often do), else None.
+            "source_modified_at": source_modified_at if parse_time(source_modified_at) else None,
+            # No resource kind records an owner yet; open data records who imported it.
+            "owner": owner or None, "owner_words": owner_words or owner or "no owner recorded",
+            "last_looked_at": looked_at or None,
+            "described": None if description is None else bool((description or "").strip()),
+            "workbench": {"type": kind, "resource": slug}}
+
+
+def cards(registry, *, user_id: str | None = None, members: list[dict] | None = None, open_data_store=None) -> dict:
+    """`{"cards": [...], "unread": [...]}`: the resources in scope, what each one is, in kind order then name, and the
+    kinds whose list could not be read (each logged, and named so the page says so rather than showing none).
+    `members` is the current investigation's working set (`list_investigation_members`), None for everything the
+    viewer may see."""
+    unread: list[str] = []
+    scope = None
+    if members is not None:
+        scope = {(UI_KIND.get(m.get("entity_type"), ""), m.get("entity_slug")) for m in members}
+
+    def wanted(kind: str, slug: str) -> bool:
+        return scope is None or (kind, slug) in scope
+
+    out: list[dict] = []
+
+    def hidden(kind: str, slugs: list[str]) -> dict:
+        if scope is not None or not slugs:      # an investigation's own working set is shown whole
+            return {}
+        return registry.get_working_set_hidden_for_entities(ENTITY_TYPE[kind], slugs, user_id=user_id)
+
+    def dispositions(kind: str, slugs: list[str]) -> dict:
+        """slug -> disposition, one read per kind. A read that fails leaves every disposition unknown (None), so
+        no resource is filed under a disposition it may not have; the list itself still shows."""
+        if not slugs:
+            return {}
+        try:
+            got = registry.get_dispositions_for_entities(ENTITY_TYPE[kind], slugs)
+        except Exception:
+            log.warning("Start: the %s dispositions could not be read", kind, exc_info=True)
+            return {s: None for s in slugs}
+        return {s: ((got.get(s) or {}).get("disposition") or UNDECIDED) for s in slugs}
+
+    try:
+        repos = [p for p in registry.list_all() if wanted("repo", p.slug)]
+        slugs = [p.slug for p in repos]
+        disp = dispositions("repo", slugs)
+        hide = hidden("repo", slugs)
+        for p in repos:
+            if hide.get(p.slug):
+                continue
+            out.append(_head("repo", p.slug, _attr(p, "display_name"), description=_attr(p, "description"),
+                             looked_at=_attr(p, "last_surveyed_at") or _attr(p, "last_indexed_at"),
+                             disposition=disp.get(p.slug), disposition_state=DISPOSITION_UNREAD,
+                             surveyed_at=_attr(p, "last_surveyed_at")))
+    except Exception:  # named in `unread`, so the page says it could not be listed
+        log.warning("Start: the repositories could not be listed", exc_info=True)
+        unread.append("repo")
+    for kind, lister in (("db", registry.list_databases), ("filesystem", registry.list_filesystems)):
+        try:
+            rows = [r for r in lister() if wanted(kind, r.slug)]
+            hide = hidden(kind, [r.slug for r in rows])
+            disp = dispositions(kind, [r.slug for r in rows])
+            for r in rows:
+                if not hide.get(r.slug):
+                    out.append(_head(kind, r.slug, _attr(r, "display_name"), description=_attr(r, "description"),
+                                     looked_at=_attr(r, "last_surveyed_at"), disposition=disp.get(r.slug),
+                                     disposition_state=DISPOSITION_UNREAD, surveyed_at=_attr(r, "last_surveyed_at")))
+        except Exception:  # named in `unread`
+            log.warning("Start: the %s list could not be read", kind, exc_info=True)
+            unread.append(kind)
+    try:
+        if open_data_store is None:
+            from resource_explorer.open_data.store import OpenDataStore
+
+            open_data_store = OpenDataStore(registry)
+        rows = [d for d in open_data_store.list_datasets() if wanted("open_data", d.get("slug"))]
+        # Open data has dispositions like every other kind (project owner, 2026-12-08), in the same store; a dataset
+        # nobody has decided on is undecided.
+        disp = dispositions("open_data", [d["slug"] for d in rows])
+        again = reimported_at(registry, [d["slug"] for d in rows])
+        for d in rows:
+            # Open data has no description field: `described` is None (not asked), never False.
+            by = d.get("imported_by") or ""
+            out.append(_head("open_data", d["slug"], d.get("title") or "", owner=by,
+                             owner_words=f"imported by {by}" if by else "",
+                             looked_at=d.get("imported_at") or "", description=None, disposition=disp.get(d["slug"]),
+                             disposition_state=DISPOSITION_UNREAD,
+                             # Open data is imported, never surveyed: no survey time (its import is not one).
+                             surveyed_at="", import_unread=again is None,
+                             imported_at=imported_at(d, None if again is None else again.get(d["slug"], "")),
+                             source_modified_at=str(d.get("modified") or "")))
+    except Exception:  # named in `unread`
+        log.warning("Start: the open data could not be listed", exc_info=True)
+        unread.append("open_data")
+    order = {k: i for i, k in enumerate(KINDS)}
+    out.sort(key=lambda c: (order[c["kind"]], c["name"].lower()))
+    return {"cards": out, "unread": unread}
+
+
+#: The re-import's stored result: a successful run of the one-dataset re-read keeps one (a failed one raises).
+REIMPORT_STEP = "external_data_scout"
+
+
+def reimported_at(registry, slugs: list[str]) -> dict | None:
+    """slug -> the last re-import's time, one read for all; None when the read fails (`imported_at` then falls back)."""
+    try:
+        return registry.latest_step_measured_at("open_data", REIMPORT_STEP, slugs)
+    except Exception:
+        log.warning("Start: open data's last re-imports could not be read", exc_info=True)
+        return None
+
+
+IMPORT_UNREAD_WORDS = "import time could not be read"
+
+
+def imported_at(d: dict, reimported: str | None = "") -> str:
+    """When a dataset's data last came in: its import or its last re-import (project owner, 2026-12-08), whichever is
+    later. Not `retrieved_at`: the refresh look (external_change) moves that too, with the stored `modified`, and a
+    look is not an import. `reimported` is "" for a dataset never re-imported and None when that could not be read:
+    then this is the original import only, and callers say the import time could not be read (IMPORT_UNREAD_WORDS)
+    rather than show it, or the last look's time, as the last import."""
+    times = [(parse_time(d.get("imported_at")), str(d.get("imported_at")))]
+    if reimported:
+        times.append((parse_time(reimported), str(reimported)))
+    times = [t for t in times if t[0] is not None]
+    return max(times)[1] if times else ""
+
+
+# ── one card's detail ───────────────────────────────────────────────────────────────────────────────────────────
+
+def _link(kind: str, slug: str, *, stage: str = "curate", tab: str | None = "curate_describe",
+          section: str = "") -> dict:
+    """Where a "needs you" line is done: the workbench URL parts (`type`, `resource`, `stage`, `tab`) and the section
+    on that tab. open_data has no Curate tabs, so its links name the stage only."""
+    link = {"type": kind, "resource": slug, "stage": stage}
+    if tab and kind != "open_data":
+        link["tab"] = tab
+    if section:
+        link["section"] = section
+    return link
+
+
+def _need(count: int, one: str, many: str, link: dict) -> dict:
+    return {"count": count, "words": f"{count:,} {one if count == 1 else many}", "link": link}
+
+
+def _detail_of(row: dict) -> dict:
+    detail = row.get("detail")
+    if isinstance(detail, str):
+        try:
+            detail = json.loads(detail)
+        except ValueError:
+            detail = None
+    return detail if isinstance(detail, dict) else {}
+
+
+def _failure_words(row: dict) -> str:
+    """Why one finished activity row failed, in its own words (`detail.error`, else its summary)."""
+    why = str(_detail_of(row).get("error") or "").strip()
+    return why or str(row.get("summary") or "").strip() or "no reason recorded"
+
+
+def _overview_failures(rows: list[dict], steps: tuple) -> str:
+    """The newest step-by-step overview's failures, when the newest row is one of its steps: "N of M steps failed:
+    <step>: <why>; ...", or "" when none failed. The overview is several runs, one per step; reading only the newest
+    row lost a failed middle step once a later step succeeded (review of #1205). The newest overview is the run of
+    newest rows that are its steps, each step once and in step order read backwards (the steps run in order), so a
+    part-finished overview is never joined to an older one's later steps."""
+    labels = dict(steps)
+    order = {a: i for i, (a, _) in enumerate(steps)}
+    batch: list[dict] = []
+    last = len(steps)
+    for r in rows:
+        aid = str(_detail_of(r).get("analysis_id") or "")
+        if aid not in labels or order[aid] >= last:
+            break
+        last = order[aid]
+        batch.append(r)
+    failed = [r for r in batch if (r.get("status") or "") in FAILED_STATUSES]
+    if not failed:
+        return ""
+    parts = [f"{labels[str(_detail_of(r).get('analysis_id'))]}: {_failure_words(r)}" for r in reversed(failed)]
+    return f"{len(failed)} of {len(steps)} steps failed: " + "; ".join(parts)
+
+
+def _activity(registry, kind: str, slug: str) -> dict:
+    """One read of the resource's newest activity rows: whether a run is in flight, when it was last looked at, and,
+    when nothing is in flight and the newest run failed, why (`last_run_failed`), so a failure stays on the card after
+    the run ends instead of the card falling back to how it looked before."""
+    rows = registry.list_activity(entity_type=ENTITY_TYPE[kind], entity_slug=slug, limit=10)
+    live = [r for r in rows if (r.get("status") or "") in LIVE_STATUSES]
+    failed = ""
+    if not live and rows:
+        if kind == "db" and str(_detail_of(rows[0]).get("analysis_id") or "") in dict(DATABASE_SCOUTING_STEPS):
+            failed = _overview_failures(rows, DATABASE_SCOUTING_STEPS)
+        elif (rows[0].get("status") or "") in FAILED_STATUSES:
+            failed = _failure_words(rows[0])
+    return {"in_flight": bool(live), "in_flight_words": (live[0].get("summary") or live[0].get("operation") or "running")
+            if live else "", "last_activity_at": (rows[0].get("ts") if rows else None), "last_run_failed": failed}
+
+
+def _review_counts(proposals: list[dict], verdicts: dict, confirm: str, reject: str) -> tuple[int, list[str]]:
+    """(how many proposals have no verdict, the keys a person confirmed)."""
+    to_review, confirmed = 0, []
+    for p in proposals:
+        choice = (verdicts.get(p["key"]) or {}).get("choice")
+        if choice == confirm:
+            confirmed.append(p["key"])
+        elif choice != reject:
+            to_review += 1
+    return to_review, confirmed
+
+
+def _published(registry, kind: str, slug: str, guid: str) -> bool:
+    from resource_explorer.egeria_linkage import describe_publish_status
+
+    return bool(describe_publish_status(registry, ENTITY_TYPE[kind], slug, guid or "")["is_published"])
+
+
+def _date(at) -> str:
+    return str(at or "")[:16].replace("T", " ")
+
+
+def _part(words: str, at=None) -> dict:
+    """One piece of the survey line. `at` is the stored time, so the page can say "2d ago" as it is read; the
+    plain `status_words` carries the date instead."""
+    return {"words": words, "at": str(at) if at else None}
+
+
+def _filesystem(registry, slug: str) -> dict:
+    from resource_explorer import fs_review
+    from resource_explorer.surveyors.filesystem import file_class_match as fcm
+
+    fs = registry.get_filesystem(slug)
+    if fs is None:
+        return {}
+    surveyed = bool(_attr(fs, "last_surveyed_at"))
+
+    counted: dict = {}
+
+    def row_number(field: str):
+        v = getattr(fs, field, None)
+        if not surveyed and not v:          # a stored 0 before any survey is "not looked", not "none found"
+            return number("", state=NOT_SURVEYED)
+        if v is None:                       # surveyed, but this number was not taken
+            return number("", state=NOT_COUNTED_YET)
+        # A count the newest survey did not take is kept from an older one: it says when (`as_of`), never reading as
+        # current (review of #1204). One query for both counts.
+        if not counted:
+            counted.update(registry.filesystem_counted_at(slug) or {"_": ""})
+        n = number("", v)
+        at = counted.get(field) or ""
+        if at and at[:19] != str(fs.last_surveyed_at or "")[:19]:
+            n["as_of"] = at
+        return n
+
+    unread: list[str] = []
+    # One read of the newest match run, for the number, the status line and the review (it used to be decoded up to
+    # three times a card, every 10 s while a run was in flight).
+    match = _read("the data-class matches", lambda: fs_review.class_proposals(registry, slug), "filesystem", slug)
+    if match == COULD_NOT_READ:
+        unread.append("the data-class matches")
+    ran_at = "" if match == COULD_NOT_READ else match[0]
+
+    def kinds_found():
+        # The same thing a database's card counts: the data classes proposed by the newest match, confirmed or not.
+        if match == COULD_NOT_READ:
+            return number("kinds of data found", state=COULD_NOT_READ)
+        if not ran_at:
+            return number("kinds of data found", state=NOT_MATCHED if surveyed else NOT_SURVEYED)
+        return len({p.get("data_class_guid") or p.get("data_class") for p in match[1]} - {None, ""})
+
+    numbers = [_num("files", lambda: row_number("file_count"), "filesystem", slug),
+               _num("data files", lambda: row_number("data_file_count"), "filesystem", slug),
+               _num("kinds of data found", kinds_found, "filesystem", slug)]
+    for n, label in zip(numbers, ("files", "data files")):
+        n["label"] = label
+
+    status = [_part("surveyed", fs.last_surveyed_at) if surveyed else _part("not surveyed yet")]
+    if ran_at:
+        status.append(_part("data classes matched", ran_at))
+
+    needs: list[dict] = []
+    to_review = to_send = 0
+
+    def review():
+        verdicts = fs_review.current_verdicts(registry, slug, (fs_review.KIND_CLASS,))[fs_review.KIND_CLASS]
+        return _review_counts(match[1], verdicts, fs_review.CONFIRM, fs_review.REJECT)
+
+    got = _read("the data-class review", review, "filesystem", slug) if match != COULD_NOT_READ and match[1] else (0, [])
+    if got == COULD_NOT_READ:
+        unread.append("the data-class review")
+    else:
+        to_review, confirmed = got
+        if to_review:
+            needs.append(_need(to_review, "data class to review", "data classes to review",
+                               _link("filesystem", slug, section="data-classes")))
+        if confirmed:
+            sent = _read("the data-class publish", lambda: registry.query_step_runs(
+                slug=slug, step_key="file_data_class_match_publish", entity_type="filesystem", limit=1),
+                "filesystem", slug)
+            if sent == COULD_NOT_READ:
+                unread.append("what has been published")
+            else:
+                held = {a.get("key") for a in ((sent[0].get("metrics") or {}).get("annotations") or [])
+                        if a.get("guid")} if sent else set()
+                to_send = sum(1 for k in confirmed if k not in held)
+                if to_send:
+                    needs.append(_need(to_send, "confirmed data class to publish",
+                                       "confirmed data classes to publish",
+                                       _link("filesystem", slug, section="data-classes")))
+    return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
+            "to_send": to_send, "guid": _attr(fs, "egeria_asset_guid"), "description": _attr(fs, "description"),
+            "surveyed_at": _attr(fs, "last_surveyed_at"), "unread": unread,
+            "matched": None if match == COULD_NOT_READ else bool(ran_at)}
+
+
+def _database(registry, slug: str) -> dict:
+    from resource_explorer import db_review
+
+    db = registry.get_database(slug)
+    if db is None:
+        return {}
+    surveyed = bool(_attr(db, "last_surveyed_at"))
+    survey = _read("the latest survey", lambda: registry.get_latest_database_survey(slug), "db", slug)
+
+    def from_survey(field: str):
+        if survey == COULD_NOT_READ:
+            return number("", state=COULD_NOT_READ)
+        if not survey:
+            return number("", state=NOT_SURVEYED)
+        return survey.get(field)
+
+    proposals = _read("the data-class matches", lambda: db_review.class_proposals(registry, slug), "db", slug)
+    unread: list[str] = ["the data-class matches"] if proposals == COULD_NOT_READ else []
+
+    def kinds_found():
+        if proposals == COULD_NOT_READ:
+            return number("", state=COULD_NOT_READ)
+        batch, items = proposals
+        if not batch:
+            return number("", state=NOT_MATCHED if surveyed else NOT_SURVEYED)
+        return len({p["data_class_qn"] for p in items})
+
+    numbers = []
+    for label, fn in (("tables", lambda: from_survey("table_count")), ("columns", lambda: from_survey("column_count")),
+                      ("kinds of data found", kinds_found)):
+        n = _num(label, fn, "db", slug)
+        n["label"] = label
+        numbers.append(n)
+
+    status = [_part("surveyed", db.last_surveyed_at) if surveyed else _part("not surveyed yet")]
+    if proposals not in (COULD_NOT_READ,) and proposals[0]:
+        status.append(_part("data classes matched", proposals[0]))
+
+    needs: list[dict] = []
+    to_review = to_send = 0
+    if proposals != COULD_NOT_READ and proposals[1]:
+        got = _read("the data-class verdicts", lambda: _review_counts(
+            proposals[1], db_review.current_verdicts(registry, slug), db_review.CONFIRM, db_review.REJECT), "db", slug)
+        if got == COULD_NOT_READ:
+            unread.append("the data-class review")
+        else:
+            to_review, confirmed = got
+            if to_review:
+                needs.append(_need(to_review, "data class to review", "data classes to review",
+                                   _link("db", slug, section="data-classes")))
+            if confirmed:
+                sent = _read("what Egeria holds", lambda: db_review.sent_state(registry, slug), "db", slug)
+                if sent == COULD_NOT_READ:
+                    unread.append("what has been published")
+                else:
+                    to_send = sum(1 for k in confirmed
+                                  if (sent.get(k) or {}).get("state") != db_review.SENT_VALIDATED)
+                    if to_send:
+                        needs.append(_need(to_send, "confirmed data class to publish", "confirmed data classes to publish",
+                                           _link("db", slug, section="data-classes")))
+    return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
+            "to_send": to_send, "guid": _attr(db, "egeria_asset_guid"), "description": _attr(db, "description"),
+            "surveyed_at": _attr(db, "last_surveyed_at"), "unread": unread,
+            "matched": None if proposals == COULD_NOT_READ else bool(proposals[0])}
+
+
+def _repo(registry, slug: str) -> dict:
+    p = registry.get(slug)
+    if p is None:
+        return {}
+    surveyed = bool(_attr(p, "last_surveyed_at") or _attr(p, "last_indexed_at"))
+    inv = _read("the file inventory", lambda: registry.file_inventory_summary(slug), "repo", slug)
+
+    def from_inv(field: str):
+        if inv == COULD_NOT_READ:
+            return number("", state=COULD_NOT_READ)
+        if not inv or not inv.get("indexed_at"):
+            return number("", state=NOT_SURVEYED)
+        return inv.get(field)
+
+    numbers = []
+    for label, field in (("files", "total"), ("files written here", "own")):
+        n = _num(label, lambda f=field: from_inv(f), "repo", slug)
+        n["label"] = label
+        numbers.append(n)
+    when = _attr(p, "last_surveyed_at")
+    # One meaning of "surveyed" for the button and the line: a repository read for search has its file counts, so it
+    # is surveyed, and its line says what was done ("read for search"), never "not surveyed yet" beside the counts.
+    status = [_part("surveyed", when)] if when else ([] if surveyed else [_part("not surveyed yet")])
+    if _attr(p, "last_indexed_at"):
+        status.append(_part("read for search", p.last_indexed_at))
+    return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": [], "to_review": 0, "to_send": 0,
+            "guid": _attr(p, "egeria_asset_guid"), "description": _attr(p, "description"), "surveyed_at": when}
+
+
+def _open_data(registry, slug: str, store=None) -> dict:
+    from resource_explorer.open_data import publish
+
+    if store is None:
+        from resource_explorer.open_data.store import OpenDataStore
+
+        store = OpenDataStore(registry)
+    d = store.get_dataset(slug)
+    if not d:
+        return {}
+    formats = d.get("formats")
+    n = (number("formats offered", len(formats)) if isinstance(formats, list)
+         else number("formats offered", state=NOT_REPORTED))
+    proof = _read("the publish proof", lambda: publish.latest_proof(registry, slug), "open_data", slug)
+    again = reimported_at(registry, [slug])
+    unread = again is None
+    when = imported_at(d, None if unread else again.get(slug, ""))
+    status = [_part(IMPORT_UNREAD_WORDS) if unread else _part("imported", when), _part("not surveyed")]
+    return {"surveyed": True, "numbers": [n], "status": status, "needs": [], "to_review": 0, "to_send": 0,
+            "published": None if proof == COULD_NOT_READ else bool(proof), "description": None,
+            "unread": ["the publish state"] if proof == COULD_NOT_READ else [],
+            "imported_at": when, "import_unread": unread, "source_modified_at": str(d.get("modified") or ""),
+            # Re-import reads the dataset again from its portal; a dataset with no portal has nothing to read from.
+            "can_reimport": bool(d.get("portals"))}
+
+
+READERS = {"filesystem": _filesystem, "db": _database, "repo": _repo, "open_data": _open_data}
+
+# What the overview button runs per kind. A file system has the Scouting survey (fs-stage-survey.js); a repository
+# has the queued scouting scan (POST /api/projects/{slug}/scouting-scan); a database has no Scouting survey yet, so
+# its never-surveyed card offers the workbench instead (open question 3 of the T71-4 brief).
+OVERVIEW_RUNS = {"filesystem": "filesystem_scouting_survey", "repo": "repo_scouting_scan", "db": "database_scouting_survey"}
+#: A database's quick overview: its Scouting-stage analyses, each its own queued run, in turn, with the registered
+#: connection (project owner, 2026-12-08, Start Part 5: "Scouting analyses"). The same route as the workbench's per-card
+#: Run (`POST /api/databases/{slug}/analyses/{id}/run`); no Survey Definition is chosen and no credential is asked for.
+DATABASE_SCOUTING_STEPS = (("schema_inventory", "Schema inventory"), ("row_count_snapshot", "Row counts"),
+                           ("db_activity_signals", "Activity signals"),
+                           ("credential_capability", "What the credential can do"), ("db_resilience", "Resilience"))
+
+
+def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published: bool | None,
+           in_flight: bool, taken_on: bool = True, stale: dict | None = None, can_reimport: bool = True,
+           matched: bool | None = None, unread: bool = False) -> dict:
+    """The card's one primary button, from its state, in the design's order: never surveyed → Get a quick overview,
+    proposals waiting → Review, confirmed but not sent → Publish, the resource itself not published and taken on
+    (`taken_on`: investigating, using or tracking) → Publish, stale → Survey again or Re-import, else Up to date. A
+    run in flight keeps the state and says so (`in_flight`); the button is not offered twice. A button that cannot
+    run here carries its reason (`why`): the screen says it as text and offers the workbench instead, never a silent
+    disabled button. A database's overview carries its `steps` (DATABASE_SCOUTING_STEPS).
+
+    Two more states, from the read-back review: surveyed but never matched (`matched` False) → Match data classes,
+    before Survey again; and a card part of which could not be read (`unread`) is never Up to date → Could not read,
+    with its reason and the workbench."""
+    stale = stale or {}
+    if not surveyed:
+        state = OVERVIEW
+    elif to_review:
+        state = REVIEW
+    elif to_send or (published is False and taken_on):
+        state = PUBLISH
+    elif matched is False and kind in MATCH_RUNS:
+        state = MATCH
+    elif stale.get("stale"):
+        state = REIMPORT if stale.get("fix") == IMPORT else SURVEY_AGAIN
+    elif unread:
+        state = UNREAD
+    else:
+        state = UP_TO_DATE
+    out = {"state": state, "words": BUTTON_WORDS[state], "in_flight": in_flight,
+           "enabled": state not in (UP_TO_DATE, UNREAD) and not in_flight}
+    if state == UNREAD:
+        out["why"] = UNREAD_WORDS
+    if state == MATCH:
+        out["run"] = MATCH_RUNS[kind]
+        out["steps"] = MATCH_STEPS[kind]
+    if state in (OVERVIEW, SURVEY_AGAIN):
+        out["run"] = OVERVIEW_RUNS.get(kind)
+        if kind == "db":
+            out["steps"] = [{"kind": "analysis", "analysis_id": a, "label": label} for a, label in DATABASE_SCOUTING_STEPS]
+        if out["run"] is None:
+            out["enabled"] = False
+            out["why"] = NO_OVERVIEW_WORDS if state == OVERVIEW else NO_SURVEY_AGAIN_WORDS
+    elif state == REIMPORT:
+        out["run"] = REIMPORT_RUN if can_reimport else None
+        if not can_reimport:
+            out["enabled"] = False
+            out["why"] = NO_REIMPORT_WORDS
+    elif state == REVIEW:
+        out["link"] = _link(kind, "", section="data-classes")
+    elif state == PUBLISH:
+        out["link"] = _link(kind, "", section="publish")
+    return out
+
+
+def _disposition(registry, kind: str, slug: str) -> str | None:
+    """The resource's current disposition (undecided when nobody has decided), None when it could not be read."""
+    got = _read("the disposition", lambda: registry.get_disposition_for_entity(ENTITY_TYPE[kind], slug), kind, slug)
+    if got == COULD_NOT_READ:
+        return None
+    return (got or {}).get("disposition") or UNDECIDED
+
+
+def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime | None = None,
+         limits=None) -> dict | None:
+    """One card's numbers, status line, needs-you lines, button and in-flight state. None when the resource is not
+    there. Every reader is guarded: a failure shows on its own line.
+
+    `needs_attention` is whether the card belongs in Needs you: a needs line that counts (each line says, `counts`),
+    or the button asking for a review or a publish. "Not published yet" counts only for a resource someone has taken
+    on (TAKEN_ON_DISPOSITIONS), or whose disposition could not be read: unknown is not "not taken on", so a failed
+    read never drops a card out of Needs you, and the line says why it counts (`taken_on` is then None, not False).
+    `not_published` says it whatever the disposition, for the "Not published" chip.
+    `stale` says whether the last survey or import is out of date (`staleness`). `now` and `limits` are for tests."""
+    if kind not in READERS:
+        raise ValueError(f"unknown kind {kind!r}")
+    reader = READERS[kind]
+    got = reader(registry, slug, open_data_store) if kind == "open_data" else reader(registry, slug)
+    if not got:
+        return None
+    act = _read("the activity log", lambda: _activity(registry, kind, slug), kind, slug)
+    if act == COULD_NOT_READ:
+        act = {"in_flight": False, "in_flight_words": "", "last_activity_at": None, "last_run_failed": "",
+               "activity": COULD_NOT_READ}
+    disposition = _disposition(registry, kind, slug)
+    unread = disposition is None
+    taken_on = None if unread else disposition in TAKEN_ON_DISPOSITIONS
+    counts_unpublished = unread or bool(taken_on)
+
+    published = got.get("published")
+    unread_parts = list(got.get("unread") or [])
+    if kind != "open_data":
+        pub = _read("the publish state", lambda: _published(registry, kind, slug, got.get("guid")), kind, slug)
+        published = None if pub == COULD_NOT_READ else pub
+        if pub == COULD_NOT_READ and got["surveyed"]:
+            unread_parts.append("the publish state")
+    # A failed read is said first, as a line that counts: a card never says "Nothing needs you" over a gap.
+    needs = [{"count": None, "words": f"{w} could not be read", "counts": True, "could_not_read": True,
+              "link": _link(kind, slug)} for w in unread_parts]
+    needs += [{**n, "counts": True} for n in got["needs"]]
+    if kind != "open_data":
+        if got.get("description") is not None and not (got.get("description") or "").strip():
+            needs.append({"count": None, "words": "no description yet", "counts": True,
+                          "link": _link(kind, slug, section="description")})
+    if published is False and got["surveyed"]:
+        needs.append({"count": None, "counts": counts_unpublished, "not_published": True,
+                      "words": "not published yet" + (" (disposition could not be read)" if unread else ""),
+                      "link": _link(kind, slug, section="publish") if kind != "open_data"
+                      else _link(kind, slug, stage="curate", tab=None, section="publish")})
+
+    stale = staleness(kind, surveyed_at=got.get("surveyed_at"), imported_at=got.get("imported_at"),
+                      source_modified_at=got.get("source_modified_at"), now=now, limits=limits,
+                      import_unread=bool(got.get("import_unread")))
+    b = button(kind, surveyed=got["surveyed"], to_review=got["to_review"], to_send=got["to_send"],
+               published=published, in_flight=act["in_flight"], taken_on=counts_unpublished, stale=stale,
+               can_reimport=got.get("can_reimport", True), matched=got.get("matched"), unread=bool(unread_parts))
+    if "link" in b:
+        b["link"]["resource"] = slug
+    parts = got["status"]
+    attention = any(n["counts"] for n in needs) or b["state"] in (REVIEW, PUBLISH)
+    return {"kind": kind, "slug": slug, "numbers": got["numbers"][:3], "status": parts,
+            "status_words": " · ".join(f"{x['words']} {_date(x['at'])}" if x["at"] else x["words"] for x in parts), "needs_you": needs[:3], "button": b,
+            "in_flight": act["in_flight"], "in_flight_words": act["in_flight_words"],
+            "last_activity_at": act["last_activity_at"], "last_run_failed": act.get("last_run_failed", ""),
+            "published": published,
+            "disposition": disposition, "taken_on": taken_on,
+            "needs_attention": attention,
+            "not_published": published is False, "stale": stale, "could_not_read": unread_parts,
+            "surveyed_at": got.get("surveyed_at") or None,
+            "imported_at": None if got.get("import_unread") else (got.get("imported_at") or None),
+            "import_unread": bool(got.get("import_unread")),
+            "source_modified_at": got.get("source_modified_at") if parse_time(got.get("source_modified_at")) else None}

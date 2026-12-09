@@ -16,7 +16,7 @@ What may be PROPOSED (designer section 2, exactly): only a measured fact that
 decides ALONE. Three rules, one function each, and nothing else may propose:
 
 - `empty_schema`   a schema with 0 tables, measured (never "no access")  -> leave out
-- `dormant`        0 writes in cumulative counters covering >= `DORMANCY_DAYS` -> leave out
+- `dormant`        0 writes in cumulative counters covering >= `dormancy_days()` -> leave out
 
 (Slice A2, the designer's round-2 reply: the old two-survey `no_writes` rule and the
 name-matching `data_lens_match` proposal are gone. A lens term found in table names is a
@@ -83,10 +83,14 @@ RULE_EMPTY_SCHEMA = "empty_schema"
 RULE_DORMANT = "dormant"
 PROPOSAL_RULES = (RULE_EMPTY_SCHEMA, RULE_DORMANT)
 
-#: Dormancy threshold (designer round 2, 2026-10-05): zero writes counted in a window of
-#: at least this many days of cumulative-counter evidence. Shown in the activity column
-#: header. Per-scope settability is a later slice; the default is the designer's 90.
-DORMANCY_DAYS = 90
+def dormancy_days() -> int:
+    """Dormancy threshold (designer round 2, 2026-10-05): zero writes counted in a window of
+    at least this many days of cumulative-counter evidence. Shown in the activity column
+    header. Set by `DORMANCY_DAYS` (config.py `StartSettings.dormancy_days`, default the
+    designer's 90; project owner's decision 2026-12-08). Per-scope settability is a later slice."""
+    from resource_explorer.config import get_config
+
+    return int(get_config().start.dormancy_days)
 
 
 class ScopeError(Exception):
@@ -773,10 +777,10 @@ def activity_for(c: dict | None, *, threshold: int | None = None) -> dict:
 
     Evidence is the cumulative counters since `stats_reset`, window = reset -> the
     survey's date. active: writes counted. dormant: zero writes in a window of at
-    least `DORMANCY_DAYS`. Everything else is "can't tell" with its reason (counters
+    least `dormancy_days()`. Everything else is "can't tell" with its reason (counters
     not measured, reset date not recorded, or too few days of evidence), and a
     can't-tell proposes nothing."""
-    threshold = DORMANCY_DAYS if threshold is None else threshold
+    threshold = dormancy_days() if threshold is None else threshold
     base = {"state": "cant_tell", "writes": None, "reset": "", "window_days": None, "reason": ""}
     if not c or c.get("writes") is None:
         return {**base, "reason": "counters not measured",
@@ -1178,7 +1182,7 @@ def build_scope_view(registry, slug: str, *, tree: dict | None = None,
         "survey": resolved["egeria"],
         "sources": sources_view(resolved),
         "tree_surveyed_at": survey_at, "suggested_rules": suggested,
-        "dormancy_days": DORMANCY_DAYS,
+        "dormancy_days": dormancy_days(),
         "declared": ({"declared": True, "by": baseline["declared_by"], "at": baseline["declared_at"],
                       "kind": baseline["kind"], "baseline_survey_at": baseline["survey_at"],
                       "baseline_source": base_keys.get("source") or ""}

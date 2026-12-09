@@ -119,6 +119,9 @@ def test_egeria_keeps_every_key_and_the_body_is_what_pyegeria_sends(registry, tm
         "properties": {
             "class": "DataClassAnnotationProperties",
             "qualifiedName": f"Annotation::FileSystem::walkme::class_match::{RUN}::data_class_match::df-people › email",
+            # A finding: its check and item, no run (one measure, one history), so a later match run updates it.
+            "annotationSubject": "data_class_match::df-people › email",
+            "measurementTime": body["properties"]["measurementTime"],
             "annotationType": "DataClassMatch", "summary": "column email matches the data class Email Address",
             "analysisStep": "data_class_match", "confidence": 90,
             "explanation": f"Confirmed on {held['confirmedAt']} from Resource Explorer's match run {RUN}.",

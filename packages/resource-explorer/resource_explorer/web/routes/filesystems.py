@@ -24,8 +24,8 @@ class FileSystemSummary(BaseModel):
     status: str
     last_surveyed_at: str
     egeria_asset_guid: str
-    file_count: int
-    data_file_count: int
+    file_count: int | None          # None: not counted yet (never 0 for a count no survey took)
+    data_file_count: int | None
     egeria_url: str = ""
     egeria_server: str = ""
     group_slug: str = ""
@@ -472,6 +472,15 @@ def register_filesystem(registration: FileSystemRegistration):
         raise HTTPException(status_code=400, detail=f"No reach mechanism speaks {protocol!r} on this server.")
     if not registration.local_mount_point.strip():
         raise HTTPException(status_code=400, detail="A local file system needs its mount point.")
+    # A leading ~ is refused here, with the full-path words: stored as typed it is never a folder at survey time, and
+    # paths are taken as typed (check-mount does not expand one either).
+    from resource_explorer.file_reach import refuse_home
+
+    try:
+        refuse_home(registration.local_mount_point)
+        refuse_home(registration.canonical_mount_point)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     for what, mount in (("local mount point", registration.local_mount_point),
                         ("canonical mount point", registration.canonical_mount_point)):
         if mount.strip() and not mount.strip().rstrip("/"):
@@ -518,8 +527,8 @@ def register_filesystem(registration: FileSystemRegistration):
         status=stored.status.value,
         last_surveyed_at="",
         egeria_asset_guid="",
-        file_count=0,
-        data_file_count=0,
+        file_count=stored.file_count,           # None until a survey counts (review of #1209), not 0
+        data_file_count=stored.data_file_count,
         egeria_url=stored.egeria_url or "",
         egeria_server=stored.egeria_server or "",
         group_slug=getattr(stored, "group_slug", "") or "",
@@ -574,7 +583,7 @@ def _register_s3(registry: ProjectRegistry, registration: FileSystemRegistration
     return FileSystemSummary(
         slug=stored.slug, display_name=stored.display_name, local_mount_point=stored.local_mount_point,
         canonical_mount_point=stored.canonical_mount_point or "", description=stored.description,
-        status=stored.status.value, last_surveyed_at="", egeria_asset_guid="", file_count=0, data_file_count=0,
+        status=stored.status.value, last_surveyed_at="", egeria_asset_guid="", file_count=None, data_file_count=None,
         egeria_url=stored.egeria_url or "", egeria_server=stored.egeria_server or "",
         group_slug=stored.group_slug or "", **_remote_summary(stored), **_provenance_summary(stored))
 

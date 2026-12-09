@@ -29,8 +29,11 @@ DIGITAL_RESOURCE_ORIGIN = frozenset({
     "organization", "organizationPropertyName", "otherOriginValues", "typeName"})
 
 #: RelationshipAdviceAnnotationProperties > DataFieldAnnotationProperties > AnnotationProperties >
-#: AuthoredReferenceableProperties > ReferenceableProperties > OpenMetadataRootProperties > EntityProperties (39 keys).
+#: AuthoredReferenceableProperties > ReferenceableProperties > OpenMetadataRootProperties > EntityProperties (39 keys),
+#: plus the four odpi/egeria #9500 (b66fa79c) added to AnnotationProperties: annotationSubject, measurementScope,
+#: measurementState and measurementTime (AnnotationProperties.java setters, lines 139-207).
 RELATIONSHIP_ADVICE_ANNOTATION = frozenset({
+    "annotationSubject", "measurementScope", "measurementState", "measurementTime",
     "absoluteUncertainty", "additionalProperties", "analysisStep", "annotationType", "authors", "category", "confidence",
     "contentStatus", "dataType", "description", "displayName", "effectiveFrom", "effectiveTo", "explanation", "expression",
     "extendedProperties", "fingerprint", "fingerprintAlgorithm", "hash", "hashAlgorithm", "identifier", "jsonProperties",

@@ -20,8 +20,15 @@ _FIXTURE = Path(__file__).parent / "fixtures" / "egeria_6_2" / "annotation_prope
 _TABLE = json.loads(_FIXTURE.read_text(encoding="utf-8"))
 SOURCE = _TABLE.pop("_source")
 
+#: The four fields odpi/egeria #9500 (b66fa79c) added to AnnotationProperties (its setters, AnnotationProperties.java
+#: lines 139-207). Every class in the table extends AnnotationProperties (its `chain`), so every one keeps them.
+#: RE sends annotationSubject on every annotation (annotation_props.SUBJECT_KINDS), and measurementTime (and measurementScope/State when stated).
+EGERIA_9500_FIELDS = frozenset({"annotationSubject", "measurementScope", "measurementState", "measurementTime"})
+
 #: Egeria property class -> the JSON fields its bean keeps.
-ACCEPTED_FIELDS: dict[str, frozenset[str]] = {cls: frozenset(v["fields"]) for cls, v in _TABLE.items()}
+ACCEPTED_FIELDS: dict[str, frozenset[str]] = {
+    cls: frozenset(v["fields"]) | (EGERIA_9500_FIELDS if "AnnotationProperties" in v["chain"] else frozenset())
+    for cls, v in _TABLE.items()}
 
 
 def accepted_fields(egeria_class: str) -> frozenset[str]:

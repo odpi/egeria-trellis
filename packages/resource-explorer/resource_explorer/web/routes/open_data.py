@@ -353,8 +353,18 @@ def put_data_request(slug: str, body: DataRequestBody, request: Request) -> dict
 
 @router.get("/datasets")
 def list_datasets() -> list[dict]:
-    return [{k: d[k] for k in ("slug", "identifier", "title", "publisher", "licence_id", "portals", "work_list_slug",
+    """Every imported dataset, each with its disposition (one batched read; undecided when nobody has decided, and
+    "could_not_read" for every row when the read fails, so none is filed under a disposition it may not have)."""
+    rows = [{k: d[k] for k in ("slug", "identifier", "title", "publisher", "licence_id", "portals", "work_list_slug",
                                "imported_at")} for d in _store().list_datasets()]
+    try:
+        got = ProjectRegistry().get_dispositions_for_entities("open_data", [r["slug"] for r in rows])
+    except Exception:
+        log.warning("the open data dispositions could not be read", exc_info=True)
+        got = None
+    for r in rows:
+        r["disposition"] = "could_not_read" if got is None else ((got.get(r["slug"]) or {}).get("disposition") or "undecided")
+    return rows
 
 
 @router.get("/datasets/{slug}")

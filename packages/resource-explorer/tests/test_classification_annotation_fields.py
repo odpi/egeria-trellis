@@ -215,6 +215,7 @@ def test_an_outbox_row_enqueued_before_the_fix_drains_in_egerias_fields(candidat
 
 
 def test_an_outbox_row_already_in_egerias_fields_drains_unchanged():
+    """Unchanged apart from the annotationSubject a row queued before it is given (annotation_props.ensure_annotation_subject)."""
     from resource_explorer.egeria_outbox import OutboxClients, apply_element
 
     egeria = StrictEgeria()
@@ -222,7 +223,8 @@ def test_an_outbox_row_already_in_egerias_fields_drains_unchanged():
     row = {"id": 1, "egeria_guid": None, "qualified_name": "Annotation::x::0", "element_kind": "annotation",
            "payload_json": json.dumps(body)}
     apply_element(row, OutboxClients(discovery=egeria.discovery), lambda qn: "")
-    egeria.discovery.create_annotation.assert_called_once_with(body=body)
+    sent = {**body, "properties": {**body["properties"], "annotationSubject": "Annotation::x::0"}}
+    egeria.discovery.create_annotation.assert_called_once_with(body=sent)
 
 
 def test_a_malformed_properties_value_does_not_break_the_read():

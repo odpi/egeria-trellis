@@ -185,8 +185,9 @@ class FileSystemEntity:
     egeria_server: str = ""
     egeria_user: str = ""
     egeria_password: str = ""
-    file_count: int = 0
-    data_file_count: int = 0
+    # None until a survey counts them: 0 would read "none found" (review of #1204). Rows stored 0 before this stay 0.
+    file_count: int | None = None
+    data_file_count: int | None = None
     governance_state: str = "certified"
     group_slug: str = ""  # slug of the umbrella project group this filesystem belongs to
     # Remote reach (outcome 3, S3 slice 2026-11-02; FILE_SYSTEMS_REMOTE_REACH_COLUMNS). A local mount reads "local".
@@ -3878,8 +3879,8 @@ class ProjectRegistry:
                     egeria_server TEXT DEFAULT '',
                     egeria_user TEXT DEFAULT '',
                     egeria_password TEXT DEFAULT '',
-                    file_count INTEGER DEFAULT 0,
-                    data_file_count INTEGER DEFAULT 0,
+                    file_count INTEGER DEFAULT NULL,
+                    data_file_count INTEGER DEFAULT NULL,
                     governance_state TEXT DEFAULT 'certified',
                     group_slug TEXT DEFAULT ''
                 )
@@ -9908,6 +9909,29 @@ class ProjectRegistry:
             out.append(raw if isinstance(raw, dict) else json.loads(raw or "{}"))
         return (run, total, out) if total else ("", 0, [])
 
+    def latest_step_measured_at(self, entity_type: str, step_key: str, slugs: list[str]) -> dict[str, str]:
+        """slug -> when one step last stored a result on it, for many resources in ONE query; a slug the step has
+        never stored a result for is absent. Start reads open data's last re-import with it (`external_data_scout`
+        stores a result only when the dataset was read again)."""
+        if not slugs:
+            return {}
+        by_norm: dict[str, list[str]] = {}
+        for s in dict.fromkeys(slugs):
+            by_norm.setdefault(self._normalize_slug(s), []).append(s)
+        placeholders = ",".join(["?"] * len(by_norm))
+        with self._conn() as conn:
+            rows = conn.execute(
+                f"SELECT slug, MAX(measured_at) AS measured_at FROM step_annotations WHERE entity_type = ? "
+                f"AND step_key = ? AND slug IN ({placeholders}) GROUP BY slug",
+                (entity_type, step_key, *by_norm),
+            ).fetchall()
+        out: dict[str, str] = {}
+        for r in rows:
+            d = dict(r)
+            for original in by_norm.get(d["slug"], []):
+                out[original] = str(d["measured_at"] or "")
+        return out
+
     def query_step_annotations(self, entity_type: str, slug: str, step_key: str,
                                state: str | None = None) -> tuple[str, list[dict]]:
         """(run, rows) for the latest stored run of one step on one resource;
@@ -15608,7 +15632,8 @@ class ProjectRegistry:
                     egeria_user, egeria_password, governance_state, group_slug,
                     protocol, endpoint_url, region, bucket, root_prefix, path_style, tls_verify,
                     credential_kind, credential_ref, access_key_id,
-                    reach_mode, reach_host, mount_kind, copied_at, copy_source, lab_no_egeria
+                    reach_mode, reach_host, mount_kind, copied_at, copy_source, lab_no_egeria,
+                    file_count, data_file_count
                 ) VALUES (
                     :slug, :display_name, :local_mount_point, :canonical_mount_point,
                     :description, :status, :registered_at, :last_surveyed_at,
@@ -15616,7 +15641,8 @@ class ProjectRegistry:
                     :egeria_user, :egeria_password, :governance_state, :group_slug,
                     :protocol, :endpoint_url, :region, :bucket, :root_prefix, :path_style, :tls_verify,
                     :credential_kind, :credential_ref, :access_key_id,
-                    :reach_mode, :reach_host, :mount_kind, :copied_at, :copy_source, :lab_no_egeria
+                    :reach_mode, :reach_host, :mount_kind, :copied_at, :copy_source, :lab_no_egeria,
+                    :file_count, :data_file_count
                 )""",
                 data,
             )
@@ -15873,10 +15899,14 @@ class ProjectRegistry:
         egeria_report_guid: str = "",
         source: str = "local",
     ) -> None:
-        """Add a survey run to the database and update file counts on the filesystem row."""
+        """Add a survey run to the database and update file counts on the filesystem row.
+
+        A count the survey did not take is stored as NULL on its survey row, never 0: 0 reads "none found", where the
+        truth is "not counted". The file system row keeps its last taken count for a count this survey did not take
+        (Start's read-back review, T71-4 Part 2: unmeasured counts defaulted to 0)."""
         normalized = self._normalize_slug(fs_slug)
-        file_count = survey_data.get("total_files", 0)
-        data_file_count = survey_data.get("total_data_files", 0)
+        file_count = survey_data.get("total_files")
+        data_file_count = survey_data.get("total_data_files")
         total_size_bytes = survey_data.get("total_size_bytes", 0)
 
         with self._conn() as conn:
@@ -15900,9 +15930,13 @@ class ProjectRegistry:
             # Keep the file_systems row in sync so API responses reflect current counts
             conn.execute(
                 """UPDATE file_systems
-                   SET file_count = ?, data_file_count = ?, last_surveyed_at = ?
+                   SET file_count = CASE WHEN ? IS NOT NULL THEN ? WHEN COALESCE(last_surveyed_at, '') = '' THEN NULL
+                                         ELSE file_count END,
+                       data_file_count = CASE WHEN ? IS NOT NULL THEN ? WHEN COALESCE(last_surveyed_at, '') = ''
+                                              THEN NULL ELSE data_file_count END,
+                       last_surveyed_at = ?
                    WHERE slug = ?""",
-                (file_count, data_file_count, surveyed_at, normalized),
+                (file_count, file_count, data_file_count, data_file_count, surveyed_at, normalized),
             )
         # Structured detail rows from the same blob — see the equivalent note
         # in record_database_survey for why this lives here and why a failure
@@ -16206,6 +16240,20 @@ class ProjectRegistry:
                 (normalized,),
             ).fetchone()
         return int(row["id"]) if row else None
+
+    def filesystem_counted_at(self, fs_slug: str) -> dict[str, str]:
+        """When each of the file system row's counts was last taken: the newest survey row that took `file_count`, and
+        the one that took `data_file_count` ("" when none did). A count a later survey did not take is kept on the row
+        (`add_filesystem_survey`); this says which survey it came from. One query, no survey blob read."""
+        normalized = self._normalize_slug(fs_slug)
+        with self._conn() as conn:
+            row = conn.execute(
+                """SELECT MAX(CASE WHEN file_count IS NOT NULL THEN surveyed_at END) AS file_count,
+                          MAX(CASE WHEN data_file_count IS NOT NULL THEN surveyed_at END) AS data_file_count
+                   FROM filesystem_surveys WHERE filesystem_slug = ?""",
+                (normalized,),
+            ).fetchone()
+        return {k: str((dict(row) if row else {}).get(k) or "") for k in ("file_count", "data_file_count")}
 
     def list_filesystem_surveys(self, fs_slug: str) -> list[dict]:
         """List all survey runs for a filesystem, newest first; rows with the same surveyed_at come measurement rows first

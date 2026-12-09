@@ -42,6 +42,12 @@ class EgeriaFileSystemSurveyorError(RuntimeError):
 # that's a different, unverified concern from the one this fix addresses.
 
 
+#: RE's content fingerprint of one data file (a FingerprintAnnotation on the DataFile). Egeria's folder survey writes a
+#: "Content Fingerprint" too, but of a whole directory, as a measure on the folder: a different measure of a different
+#: element, so RE's has its own annotationType (one measure, one history: project owner, 2026-12-08).
+DATA_FILE_CONTENT_FINGERPRINT = "Data File Content Fingerprint"
+
+
 def not_walked_words(limits: dict) -> str:
     """"12 directories not walked: .git, node_modules, .venv": the noise folders the walk met and skipped, counted and
     named (the names are the walk's fixed noise list, not names found in the tree). '' when none were skipped."""
@@ -50,6 +56,24 @@ def not_walked_words(limits: dict) -> str:
         return ""
     names = ", ".join((limits or {}).get("not_walked_names_found") or [])
     return f"{n} director{'y' if n == 1 else 'ies'} not walked" + (f": {names}" if names else "")
+
+
+def walk_scope(limits: dict, envelope: dict | None = None) -> str:
+    """How much of the tree a walk measured, as a measurementScope: "whole tree" only when it skipped no folder and
+    was not capped; otherwise what it skipped and where it stopped ("capped walk: ... · 12 directories not walked:
+    .git, node_modules"). A walk that recorded no limits (older stored survey data) says "not recorded", as the
+    envelope's walkLimits does: `whole_walk` does not count it as whole either."""
+    if not limits:
+        return "not recorded"
+    envelope = envelope or {}
+    parts = []
+    if limits.get("capped"):
+        parts.append(f"capped walk: {limits.get('capped_words') or envelope.get('walkLimits') or 'capped'}"
+                     + (f" ({envelope['walkCappedBy']})" if envelope.get("walkCappedBy") else ""))
+    skipped = not_walked_words(limits)
+    if skipped:
+        parts.append(skipped)
+    return " · ".join(parts) if parts else "whole tree"
 
 
 def _published_count(made):
@@ -551,7 +575,11 @@ class EgeriaFileSystemSurveyor:
             if limits.get("capped_words"):
                 envelope["walkCappedAt"] = limits["capped_words"]
         specs = ([] if extensions_only else folder_specs(survey_data, directory_name=canonical_mount)) + extension_specs(survey_data)
-        annotations = to_annotations(specs, additional=envelope)
+        # measurementScope: how much of the tree this walk measured. On RE's own annotations and on the report; never
+        # on a measure Egeria's folder survey also writes (`to_annotations`).
+        scope = walk_scope(limits, envelope)
+        envelope["measurementScope"] = scope
+        annotations = to_annotations(specs, additional=envelope, scope=scope, root_path=canonical_mount)
 
         # Data profiling failures — RE-specific (no Egeria native equivalent),
         # surfaced so a run with many malformed files doesn't read as silent.
@@ -647,19 +675,21 @@ class EgeriaFileSystemSurveyor:
             log.info(f"Published SurveyReport in Egeria: {report_guid}")
         else:
             log.info(f"Reusing the SurveyReport already in Egeria for this walk: {report_guid}")
-        held = self._held_annotation_names(report_guid) if reused else None
         names = self._annotation_names(annotations, fs_entity.slug, surveyed_at)
-        pending = len(annotations) if held is None else sum(1 for n in names if n not in held)
+        # What a reused report already holds of this publish, by name or by subject (`match_read_back`): an
+        # annotation Egeria updated keeps its first survey's name, so a name alone would read it as missing.
+        held = self._held_annotations(report_guid, annotations, names) if reused else None
+        pending = len(annotations) if held is None else sum(1 for i in range(len(annotations)) if i not in held)
         nothing_new = reused and held is not None and pending == 0
         if nothing_new:
-            made = [held[n] for n in names]
+            made = [held[i] for i in range(len(annotations))]
         else:
             made = self._create_annotations(annotations, report_guid, fs_entity.slug, surveyed_at)
         landed = _published_count(made)
         # "Published" is what landed, read back: the SurveyReport must read back from Egeria by its GUID, and the count is
         # the GUIDs Egeria returned (`annotations_in_egeria`), not the number RE built.
         read_back = self._read_back_by_guid(report_guid, expect_type="SurveyReport")
-        guids = self._read_back_guids(report_guid, annotations, fs_entity.slug, surveyed_at)
+        guids = self._read_back_guids(report_guid, annotations, fs_entity.slug, surveyed_at, created=made)
         proof = {"report_guid": report_guid, "report_reused": reused, "nothing_new": nothing_new,
                  # what this press asked Egeria to add: all of it for a new report; None when a reused report could not be read
                  "added": len(annotations) if not reused else (0 if nothing_new else (None if held is None else pending)),
@@ -702,11 +732,23 @@ class EgeriaFileSystemSurveyor:
 
     def _held_annotation_names(self, report_guid: str) -> dict[str, str] | None:
         """{qualifiedName: GUID} of every annotation the report holds, or None when it could not be read to its end
-        (unknown, never "holds none")."""
+        (unknown, never "holds none"). A press that finds one of its names missing creates it again; when Egeria already
+        holds that measure or finding under an earlier name, #9500 updates it, so nothing is duplicated."""
         every = self._report_annotations(report_guid)
         if every is None:
             return None
         return {a.get("qualified_name"): a.get("guid") or "" for a in every}
+
+    def _held_annotations(self, report_guid: str, annotations: list, names: list[str]) -> dict[int, str] | None:
+        """{index: GUID} of each of these annotations the report already holds, by name or by subject
+        (`annotation_props.match_read_back`), or None when it could not be read to its end (unknown, never "holds
+        none")."""
+        from resource_explorer.surveyors.annotation_props import match_read_back
+
+        every = self._report_annotations(report_guid)
+        if every is None:
+            return None
+        return match_read_back(every, annotations, names)
 
     def _report_annotations(self, report_guid: str) -> list[dict] | None:
         """Every annotation under the report (`egeria_survey_reader.reported_annotations`), paged to its end, or None
@@ -719,19 +761,20 @@ class EgeriaFileSystemSurveyor:
             log.warning("could not read every annotation under report %s: %s", report_guid, exc)
             return None
 
-    def _read_back_guids(self, report_guid: str, annotations: list, fs_slug: str, surveyed_at: str) -> dict | None:
-        """{index: GUID} for every annotation of this publish a READ of the report found by its published name
-        (`annotation_qualified_name`, the name `_create_annotations` gave it); None when the report could not be read.
-        Never the GUIDs the creates returned: a create that answered has not proved the element is there."""
-        from resource_explorer.surveyors.survey_report import annotation_qualified_name
+    def _read_back_guids(self, report_guid: str, annotations: list, fs_slug: str, surveyed_at: str, *,
+                         created: list | None = None) -> dict | None:
+        """{index: GUID} for every annotation of this publish a READ of the report found: by its published name, by the
+        GUID its create returned when the report holds it, or by its annotationType and subject
+        (`annotation_props.match_read_back`); None when the report could not be read. A GUID a create returned counts
+        only when the report read holds it: a create that answered has not proved the element is there. By name alone,
+        an annotation Egeria updated (one measure, one history) would read as missing: it keeps its first name."""
+        from resource_explorer.surveyors.annotation_props import match_read_back
 
         every = self._report_annotations(report_guid) if report_guid else None
         if every is None:
             return None
-        by_name = {a.get("qualified_name"): a.get("guid") or "" for a in every}
-        prefix = f"Annotation::FileSystem::{fs_slug}::{egeria_name_time(surveyed_at)}"
-        return {i: by_name[n] for i, a in enumerate(annotations)
-                if (n := annotation_qualified_name(prefix, i, a)) in by_name}
+        return match_read_back(every, annotations, self._annotation_names(annotations, fs_slug, surveyed_at),
+                               created=created)
 
     @staticmethod
     def _with_guids(rows: list[dict], annotations: list, start: int, guids: dict | None, fs_slug: str,
@@ -856,7 +899,7 @@ class EgeriaFileSystemSurveyor:
             def fingerprint(f: dict, data_file: str):
                 return FingerprintAnnotation(
                     summary="SHA-256 fingerprint of a data file's content", analysis_step="content_hash",
-                    annotation_type_name="Content Fingerprint", confidence=100, check_name="content_hash",
+                    annotation_type_name=DATA_FILE_CONTENT_FINGERPRINT, confidence=100, check_name="content_hash",
                     item_key=data_file, fingerprint=f["fingerprint"], fingerprint_algorithm=wf.ALGORITHM,
                     explanation=wf.BASIS, described_element_guid=data_file,
                     additional_properties={"surveyor": "Resource Explorer", "derivedFromWalk": run_id, "hashAsOf": run_id})

@@ -82,26 +82,49 @@ def test_unresolvable_questions_are_dropped_not_paired_with_none():
 
 
 def test_resolution_is_concurrent_not_serial():
-    """The point of the change. Asserted as a bound well clear of both outcomes
-    so it cannot fail on a slow machine: 20 lookups of 50ms are 1.0s serially
-    and ~0.15s at 8 workers."""
+    """The point of the change, asserted as concurrency rather than time: each pooled lookup holds until a second one
+    is in flight at the same moment, and the test records the peak number in flight. Serial resolution never has two
+    in flight, so its peak stays 1. A wall-clock bound (it was "under 0.6s") failed whenever a CI runner stalled;
+    the 30s wait is only a hang guard, never the measure.
+
+    The first question is resolved on the calling thread before the pool starts (the warm-up pinned below), so it
+    does not wait."""
+    import threading
+
     qs = [f"Q{i}" for i in range(20)]
+    main = threading.get_ident()
+    lock = threading.Lock()
+    two_at_once = threading.Event()
+    gave_up = threading.Event()
+    in_flight = 0
+    peak = 0
 
     def fake(q):
-        time.sleep(0.05)
-        return "guid-" + q
+        nonlocal in_flight, peak
+        if threading.get_ident() == main:
+            return "guid-" + q
+        with lock:
+            in_flight += 1
+            peak = max(peak, in_flight)
+            if in_flight >= 2:
+                two_at_once.set()
+        try:
+            if not two_at_once.wait(timeout=30):          # hang guard: serial resolution gets here
+                gave_up.set()
+                two_at_once.set()                         # let any later lookup through at once
+            return "guid-" + q
+        finally:
+            with lock:
+                in_flight -= 1
 
     with patch.object(SurveyDefinitionReader, "resolve_question_guid", side_effect=fake), \
          patch.object(SurveyDefinitionReader, "_resolve_one_pooled", side_effect=fake), \
          patch.object(SurveyDefinitionReader, "_connect_classification_explorer", return_value=None):
-        start = time.monotonic()
-        _reader()._resolve_question_guids(qs)
-        elapsed = time.monotonic() - start
+        out = _reader()._resolve_question_guids(qs)
 
-    assert elapsed < 0.6, (
-        f"resolution took {elapsed:.2f}s for 20x50ms lookups — serial would be "
-        "~1.0s, so this has regressed to one-at-a-time"
-    )
+    assert out == [(q, "guid-" + q) for q in qs]
+    assert not gave_up.is_set() and peak >= 2, (
+        f"at most {peak} lookup(s) were in flight at once: resolution has regressed to one-at-a-time")
 
 
 def test_the_client_is_warmed_before_the_pool_starts():

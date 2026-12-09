@@ -31,7 +31,7 @@ import { showMarkdown } from '/static/trellis-ui/markdown.js';
 // The one glyph table (REPLY-DESIGNER-ROUND2-DATABASE-SCREENS.md §1). `GLYPH`
 // and `factGlyph` below are thin views over `GLYPH_STATES` -- this file
 // declares no glyph-to-meaning mapping of its own any more.
-import { STATES as GLYPH_STATES, stateEntry } from '/static/next/glyphs.js';
+import { STATES as GLYPH_STATES, stateEntry, STATE_HELP as QUESTION_STATE_HELP } from '/static/next/glyphs.js';
 import { watchTables } from '/static/trellis-ui/colresize.js';
 import { barChartHeight, PIE_TOP_MARGIN } from '/static/next/chart-labels.js';
 import { publishProofHtml } from '/static/next/publish-proof.js';
@@ -115,6 +115,8 @@ import { toggleRfaDrawer } from '/static/next/rfa.js';
 import { openActivityPanel } from '/static/next/stages/activity.js';
 import { noticeActivity } from '/static/next/stages/activity.js';
 import { startActivityWatch } from '/static/next/activity-unread.js';
+import { startRequested, mountStart, scrollToSection, filtersFromSearch as startFiltersFromSearch,
+  filtersToSearch as startFiltersToSearch } from '/static/next/start-view.js';
 import { installHealthBanner, installBootstrapBanner, openConnectionPopover } from '/static/next/shell-status.js';
 import { renderAutomate } from '/static/next/stages/automate.js';
 // Admin (PLAN-FINISH-REPOS.md item 5) — chrome-level, same pattern as
@@ -276,6 +278,12 @@ export const state = {
   workingSetUnknown: false,
   stage: 'scouting',
   subTab: 'questions',
+  // T71-4: 'start' while the Start page is open (`view=start`), '' in the workbench. Start is a view, not a stage:
+  // `stage`/`subTab` keep what the workbench was on, so "Open in the workbench" goes back to it.
+  view: '',
+  // Start's own filters (slice d): kept here so a remount of the pane opens where the person left it, and in the URL.
+  // null is Start's default (start-view.js DEFAULT_FILTERS; not read here, as that module loads after this one).
+  startFilters: null,
   profileTable: '',            // the Value profile tab's open card, "schema.table" (`table=` in the URL)
   perspectives: [],            // the vocabulary, from the API — never hardcoded
   activePerspectives: new Set(),  // empty means all
@@ -914,6 +922,7 @@ export function renderTopBar() {
       : '';
     scopeEl.title = inv?.egeria_project_qualified_name || '';
   }
+  markStartButton();
   $('whoami').textContent =
     (state.me && (state.me.user_id || state.me.username || state.me.egeria_user)) || unconfirmedWord();
   $('activity-count').textContent =
@@ -1032,7 +1041,7 @@ const navSubHtml = (id, sub) => (sub ? `<span id="nav-sub-${id}" style="${NAV_SU
  *  it is what puts "1 " ahead of "Scouting", never a second, independently
  *  maintained ordering. */
 function navItemHtml(s, { number } = {}) {
-  const active = s.id === state.stage;
+  const active = s.id === state.stage && state.view !== 'start';
   const label = `${number ? `${number} ` : ''}${esc(s.label)}`;
   if (s.class === 'frame') {
     return `<button data-stage="${s.id}"${navSubAttrs(s.id, s.sub)} class="cursor-pointer bg-transparent px-3 py-[9px] font-heading
@@ -1073,7 +1082,11 @@ export function renderIntentNav() {
     .join(NAV_CHEVRON);
   const crossHtml = crossItems.map((s) => navItemHtml(s)).join(NAV_MIDDOT);
 
-  const items = `${frameHtml}${runHtml}${crossHtml ? `${NAV_MIDDOT}${crossHtml}` : ''}`;
+  // T71-4 Part 1: the way back to Start, at the start of the row, when this workbench was reached from a Start card.
+  const fromStart = state.view !== 'start' && history.state && typeof history.state === 'object' && history.state.fromStart;
+  const backHtml = fromStart ? `<button id="back-to-start" type="button" title="Back to Start, where you were"
+      class="cursor-pointer bg-transparent px-3 py-[9px] font-heading text-accent-on-dark underline">← Start</button>${NAV_MIDDOT}` : '';
+  const items = `${backHtml}${frameHtml}${runHtml}${crossHtml ? `${NAV_MIDDOT}${crossHtml}` : ''}`;
 
   nav.innerHTML = `${items}${NAV_MIDDOT}
     <!-- Work lists sit at the end of the frame row because, like
@@ -1096,12 +1109,13 @@ export function renderIntentNav() {
   renderWorkListNav();
 
   $('rfa-drawer-toggle').addEventListener('click', () => toggleRfaDrawer(state.selectedSlug || ''));
+  $('back-to-start')?.addEventListener('click', () => backToStart());
 
   $('chat-toggle').addEventListener('click', () => {
     const nowOpen = !$('app-grid').classList.contains('rail-closed');
-    setRailOpen(!nowOpen, { persist: !shellIsNarrow() });
+    setRailOpen(!nowOpen, { persist: !railCrowdsPage() });
   });
-  setRailOpen(railIsOpen() && !shellIsNarrow(), { persist: false });
+  setRailOpen(railIsOpen() && !railCrowdsPage(), { persist: false });
 
   wireSidebarDrawer();
   wireTextSize();
@@ -1113,6 +1127,7 @@ export function renderIntentNav() {
       // A stage with leading tabs (stage-tabs.js) always opens on its first one, never on a sub-tab carried
       // over from another stage (owner, 2026-10-11: no landing preference).
       const enteringTabbed = b.dataset.stage !== state.stage && stageTabsOn(b.dataset.stage, state.resourceType);
+      leaveStart();
       state.stage = b.dataset.stage;
       if (stageClassOf(state.stage) === 'run') state.lastRunStage = state.stage;
       // ENRICHMENT-E1-CONTEXT-TAB: "Enrichment opens on Context, Context tab
@@ -1282,11 +1297,13 @@ function renderWorkListNav() {
       style="border-bottom:1px dashed currentColor">↩ ${esc(last.display_name)}</button>` : ''}`;
 
   el.querySelector('[data-act="worklists"]').addEventListener('click', () => {
+    leaveStart();
     state.workListSlug = null;
     state.workListIndex = true;
     writeUrl(); renderSidebar(); loadPane();
   });
   el.querySelector('[data-act="back-to-matrix"]')?.addEventListener('click', () => {
+    leaveStart();
     state.workListSlug = state.lastWorkListSlug;
     state.workListIndex = false;
     ensureRunStageForList();
@@ -2341,6 +2358,9 @@ export function renderSidebar() {
     ${investigationBarHtml()}
     ${workListsSidebarHtml()}
 
+    ${state.view === 'start' ? `<div data-sidebar-start-note class="mb-s2 text-caps text-chrome-muted"
+      >Start's own bar filters the page while Start is showing.</div>` : ''}
+    <div data-sidebar-filters ${state.view === 'start' ? 'hidden' : ''}>
     <input id="resource-filter" placeholder="Filter ${kindWord(state.resourceType, 2)}…" value="${esc(state.filter)}"
       class="mb-s2 w-full rounded-sm border border-chrome-line bg-transparent px-[9px] py-[5px]
              text-chip text-chrome-ink placeholder:text-chrome-muted">
@@ -2371,6 +2391,7 @@ export function renderSidebar() {
           ? `<button data-act="show-empty-facets" class="cursor-pointer bg-transparent text-chrome-muted underline"
               ><span class="tnum">${absent.length}</span> more…</button>`
           : ''}
+    </div>
     </div>
 
     <div class="mb-s3 flex flex-wrap items-baseline gap-s2 text-caps text-chrome-muted">
@@ -2447,6 +2468,7 @@ export async function selectResourceFromChat(type, slug) {
   if (state.resourceType !== type) await switchResourceType(type);
   const rows = currentResourceRows();
   if (!rows.some((r) => r.slug === slug)) return false;
+  leaveStart();
   state.workListSlug = null;
   state.selectedSlug = slug;
   renderSidebar();
@@ -2768,6 +2790,7 @@ function bindSidebar() {
     renderSidebar();
   });
   el.querySelectorAll('button[data-worklist]').forEach((b) => b.addEventListener('click', () => {
+    leaveStart();
     state.workListSlug = b.dataset.worklist;
     ensureRunStageForList();
     renderSidebar();
@@ -2794,6 +2817,7 @@ function bindSidebar() {
     if (state.workListSlug) state.lastWorkListSlug = state.workListSlug;
     state.workListSlug = null;
     // Selecting a resource preserves stage and perspectives, deliberately.
+    leaveStart();
     state.selectedSlug = b.dataset.slug;
     rerender();
     renderTopBar();
@@ -3238,7 +3262,7 @@ function railIsShowing() {
 /** Open the rail if it is not showing. On a narrow shell this is a tap that
  *  is not written back over the wide-screen preference. */
 export function ensureRailShowing() {
-  if (!railIsShowing()) setRailOpen(true, { persist: !shellIsNarrow() });
+  if (!railIsShowing()) setRailOpen(true, { persist: !railCrowdsPage() });
 }
 
 /* The evidence slot has three writers -- showEvidence, openMembers and the
@@ -3321,8 +3345,12 @@ export function railFrame(kind, forWhat, bodyHtml, { sub = '', actions = '' } = 
  * screen on a phone. So a narrow shell starts closed regardless, and opening
  * it there is a deliberate tap that is not written back over the preference.
  */
-function shellIsNarrow() {
-  return window.matchMedia('(max-width: 780px)').matches;
+/** At 1100px and below an open Ask rail covers the page (Start's read-back review: it overlapped from 781 to 1100px),
+ *  so it starts closed there, whatever was saved; one press opens it. Opening or closing it there is not saved, so a
+ *  wide window keeps its own choice. Exported for the harness. */
+export const RAIL_CROWDS_AT = 1100;
+export function railCrowdsPage() {
+  return window.matchMedia(`(max-width: ${RAIL_CROWDS_AT}px)`).matches;
 }
 
 function setRailOpen(open, { persist = true } = {}) {
@@ -3349,8 +3377,26 @@ function setRailOpen(open, { persist = true } = {}) {
 
 let _restoringUrl = false;
 
+/* T71-4 Part 1, getting back. The browser's Back moves between Start and the workbench: writeUrl() pushes a history
+ * entry when the view changes between the two (a Start card, the header's Start link, Add a resource landing in the
+ * workbench, any way into a stage), and replaces the entry for every change within one view (a tab, a stage, Start's
+ * filters), so Back is not flooded. Each entry's state is { view, fromStart, startScroll }: `fromStart` marks a
+ * workbench entry reached from Start (its "← Start" goes Back), `startScroll` is where Start's pane was scrolled when
+ * it was left. The popstate handler (restoreFromHistory) redraws whatever view the URL names. */
+
+/** The view of the history entry the page is on ('start' or ''); null before the URL has been read. */
+let _entryView = null;
+
+/** Keep where Start's pane is scrolled on Start's own history entry, before the page leaves it. */
+function rememberStartScroll() {
+  const pane = $('content');
+  const kept = history.state && typeof history.state === 'object' ? history.state : {};
+  history.replaceState({ ...kept, view: 'start', startScroll: pane ? pane.scrollTop : 0 }, '', location.href);
+}
+
 /** Go to Enrichment's Context tab (the `data-goto-context` links: the questions rows, Curate's "What we know"). */
 export function openContext() {
+  leaveStart();
   state.stage = 'enrichment';
   state.subTab = 'context';
   writeUrl();
@@ -3370,7 +3416,8 @@ export function openCurateStage() {
 export function openCurate({ tab, section } = {}) {
   // From one of Curate's own tabs to another, the panels are already in the document: switch in place (the plan
   // is not read again, a running commit keeps its line).
-  const inPlace = curatePanelsMounted();
+  const inPlace = curatePanelsMounted() && state.view !== 'start';
+  leaveStart();
   state.stage = 'curate';
   state.subTab = stageTabsOn('curate', state.resourceType)
     ? (stageTabIds('curate', state.resourceType).includes(tab) ? tab : STAGE_TAB_IDS.curate[0])
@@ -3393,14 +3440,120 @@ export function openCurate({ tab, section } = {}) {
  *  its list is where one is made. */
 export function openCurrentInvestigationStage() {
   if (state.investigation) openInvestigationDetail(state.investigation);
+  leaveStart();
   state.stage = 'investigation';
   writeUrl();
   renderIntentNav();
   loadPane();
 }
 
+/* ── Start (T71-4) ─────────────────────────────────────────────────────────
+ * A top-level view, not a stage: it takes the content pane while `state.view` is 'start'. Every way into the
+ * workbench (a stage, a resource, a work list, a link) calls leaveStart() first. */
+
+let startCtl = null;   // the mounted Start page's timers (start-view.js), stopped when the pane moves on
+
+/** Leave Start for the workbench; the workbench's own stage and tab are as they were. The sidebar's own filter box and
+ *  disposition chips come back (Start's bar replaces them while Start is showing). */
+function leaveStart() {
+  const was = state.view === 'start';
+  state.view = '';
+  if (was && $('sidebar')) renderSidebar();
+}
+
+/** The header's "Start" (index.html): bound once, and marked as the current page while Start is open. */
+function markStartButton() {
+  const b = $('start-open-btn');
+  if (!b) return;
+  if (!b.dataset.wired) { b.dataset.wired = '1'; b.addEventListener('click', () => showStart()); }
+  b.setAttribute('aria-current', state.view === 'start' ? 'page' : 'false');
+}
+
+/** The header's "Start": back to the Start page from anywhere. */
+export function showStart() {
+  state.view = 'start';
+  writeUrl();
+  if ($('sidebar')) renderSidebar();
+  renderIntentNav();
+  renderTopBar();
+  return loadPane();
+}
+
+function renderStartPane(el) {
+  // A repaint of the shell (a perspective, a sidebar chip) keeps the Start already showing: no card is read again.
+  if (startCtl?.reuse?.(el, { investigation: state.investigation || '', filters: state.startFilters || {} })) return;
+  startCtl?.stop();
+  startCtl = mountStart(el, {
+    investigation: state.investigation || '',
+    filters: state.startFilters || {},
+    onFilters: (f) => { state.startFilters = f; writeUrl(); },
+    onOpen: (link) => openFromStart(link),
+    onAdd: (kind) => addResourceOfKind(kind),
+  });
+}
+
+/** "Add a resource": the kind's existing register flow, the same one the sidebar's Find button opens. */
+function addResourceOfKind(kind) {
+  if (kind === 'repo') return openFindReposDialog();
+  if (kind === 'db') return openFindDbServersDialog();
+  if (kind === 'filesystem') return openRegisterFileSystemDialog();
+  if (kind === 'open_data') return openFindOpenDataDialog({ investigation: state.investigation });
+  return null;
+}
+
+/** Open the workbench from a Start card. `link` = { type, resource, stage?, tab?, section? } (start_summary._link):
+ *  without a stage the workbench opens on the stage it was last on; with a section, that section is brought into
+ *  view once the pane has drawn it. */
+export async function openFromStart(link) {
+  if (!link || !link.type || !link.resource) return;
+  leaveStart();
+  if (state.resourceType !== link.type) {
+    state.resourceType = link.type;
+    state.unknownType = '';
+    state.selected.clear();
+    state.selectMode = false;
+    await ensureResourceListLoaded(link.type);
+    state.analyses = await listAnalyses(apiEntityType(link.type)).catch(() => state.analyses);
+  }
+  state.workListSlug = null;
+  state.workListIndex = false;
+  state.unknownResource = '';
+  state.otherKinds = [];
+  state.selectedSlug = link.resource;
+  if (link.stage) state.stage = link.stage;
+  const tabs = visibleSubTabs().map((t) => t.id);
+  if (link.tab && tabs.includes(link.tab)) state.subTab = link.tab;
+  else if (link.stage || !tabs.includes(state.subTab)) state.subTab = stageDefaultSubTab();
+  writeUrl();
+  renderSidebar();
+  renderTopBar();
+  renderRailScope();
+  renderIntentNav();
+  await loadPane();
+  if (link.section) await scrollToSection(document, link.section);
+}
+
 function writeUrl() {
   if (_restoringUrl) return;
+  const url = urlForState();
+  const view = state.view === 'start' ? 'start' : '';
+  if (_entryView !== null && view !== _entryView) {
+    // From one view to the other: a new entry, so Back returns. Start's scroll is kept on its own entry first.
+    if (_entryView === 'start') rememberStartScroll();
+    history.pushState({ view, fromStart: _entryView === 'start' }, '', url);
+  } else {
+    // Within one view: the same entry, keeping what it already holds (fromStart, startScroll).
+    const kept = history.state && typeof history.state === 'object' ? history.state : {};
+    history.replaceState({ ...kept, view }, '', url);
+  }
+  _entryView = view;
+}
+
+/** The URL for where the page is now. */
+function urlForState() {
+  // Start names nothing else: the workbench's place is kept in `state`, not in Start's link.
+  // Start's own filters and order are its link (slice d): `view=start` and whatever differs from the default.
+  if (state.view === 'start') return `${location.pathname}${startFiltersToSearch(state.startFilters || {})}`;
   const p = new URLSearchParams();
   if (state.resourceType !== 'repo') p.set('type', state.resourceType);
   if (state.selectedSlug) p.set('resource', state.selectedSlug);
@@ -3416,8 +3569,59 @@ function writeUrl() {
   if (state.subTab === 'value_profile' && state.profileTable) p.set('table', state.profileTable);
   if (state.workListSlug) p.set('worklist', state.workListSlug);
   if (state.activePerspectives.size) p.set('perspectives', [...state.activePerspectives].join(','));
-  const url = `${location.pathname}${p.toString() ? `?${p}` : ''}`;
-  history.replaceState(null, '', url);
+  return `${location.pathname}${p.toString() ? `?${p}` : ''}`;
+}
+
+/** Back or Forward: draw the view the URL names. A workbench URL names only what differs from the defaults, so
+ *  what it leaves out is set back to them first (the stage, a work list); a resource it names without a kind is
+ *  resolved as on a fresh load. Back to Start puts its pane where it was scrolled. */
+export async function restoreFromHistory(entryState = history.state) {
+  const p = new URLSearchParams(location.search);
+  const typeBefore = state.resourceType;
+  if (!startRequested(location.search)) {
+    state.stage = p.get('stage') || 'scouting';
+    if (!p.get('worklist')) { state.workListSlug = null; state.workListIndex = false; }
+    if (!p.get('type')) state.resourceType = 'repo';
+  }
+  readUrl();
+  if (state.view !== 'start') {
+    await resolveUrlKind();
+    if (state.resourceType !== typeBefore) {
+      state.selected.clear();
+      state.selectMode = false;
+      await ensureResourceListLoaded(state.resourceType);
+      state.analyses = await listAnalyses(apiEntityType(state.resourceType)).catch(() => state.analyses);
+    }
+  }
+  if ($('sidebar')) renderSidebar();
+  renderTopBar();
+  renderIntentNav();
+  await loadPane();
+  if (state.view === 'start') {
+    await startCtl?.ready;
+    const pane = $('content');
+    const y = entryState && typeof entryState === 'object' ? Number(entryState.startScroll) || 0 : 0;
+    if (pane) pane.scrollTop = y;
+  }
+}
+
+const _historyInstalled = new WeakSet();
+
+/** Installed once per window, at start(). */
+export function installHistory(win = window) {
+  if (_historyInstalled.has(win)) return;
+  _historyInstalled.add(win);
+  win.addEventListener('popstate', (ev) => { restoreFromHistory(ev.state); });
+}
+
+/** "← Start": shown on the workbench when it was reached from a Start card. It goes Back, so Start returns with the
+ *  same filters and scroll; with no such entry it opens Start. */
+export function backToStart() {
+  if (history.state && typeof history.state === 'object' && history.state.fromStart && state.view !== 'start') {
+    history.back();
+    return;
+  }
+  showStart();
 }
 
 /** A URL with `resource=` and no `type=` (a pasted slug) is resolved against the lists the sidebar uses: a slug in
@@ -3462,6 +3666,10 @@ const RESOURCE_KINDS = ['repo', 'db', 'filesystem', 'open_data'];
 export function readUrl() {
   const p = new URLSearchParams(location.search);
   let rewriteUrl = false;
+  // T71-4: Start is the default only when the URL names nothing; any deep link opens where it points.
+  state.view = startRequested(location.search) ? 'start' : '';
+  if (state.view === 'start') state.startFilters = startFiltersFromSearch(location.search);
+  _entryView = state.view;
   _restoringUrl = true;
   try {
     // An unknown `type=` ('database' for 'db') is not painted over the list's state: it is said, then treated as
@@ -3917,6 +4125,26 @@ function wireDispositionPicker(host, p, { note, onSet }, entityType, entitySlug 
     input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') go(); });
     box.querySelector('[data-reversal-cancel]').addEventListener('click', () => box.remove());
   }));
+}
+
+/** Open data's disposition (project owner, 2026-12-08: the same set, words and store as the other kinds): the
+ *  same picker, keyed on the dataset's slug. A dataset nobody has decided on is undecided. Exported for the tests. */
+export function mountOpenDataDisposition(slot, slug) {
+  const row = (state.openData || []).find((d) => d.slug === slug);
+  if (!slot || !row) return;
+  // The row itself: the write sets its disposition before the sidebar redraws. A row whose disposition could not
+  // be read matches no button, and choosing one sets it.
+  const p = row;
+  const draw = () => {
+    const unread = row.disposition === 'could_not_read';
+    slot.innerHTML = `${dispositionPickerHtml(p)}<div data-od-disposition-note class="mt-[2px] text-provenance text-ink-muted">${
+      unread ? 'The disposition could not be read; choosing one sets it.' : ''}</div>`;
+    wireDispositionPicker(slot, p, {
+      note: (html) => { const n = slot.querySelector('[data-od-disposition-note]'); if (n) n.innerHTML = html; },
+      onSet: async () => { draw(); },
+    }, 'open_data', slug);
+  };
+  draw();
 }
 
 /** The header's write path: the disposition pill. (`hide` and `remove` moved
@@ -9083,6 +9311,15 @@ async function loadPane() {
   renderWorkListNav();
   renderKindChooser();
 
+  markStartButton();
+  // T71-4: the Start page takes the whole pane; the workbench's own state is left as it was.
+  if (state.view === 'start') {
+    renderStartPane(el);
+    return;
+  }
+  startCtl?.stop();
+  startCtl = null;
+
   // A link to a slug no list holds: say so plainly, rather than a repo's checklist error.
   if (state.unknownResource && state.unknownResource === state.selectedSlug) {
     el.innerHTML = unknownResourcePaneHtml();
@@ -9093,6 +9330,7 @@ async function loadPane() {
   // The open_data kind: a dataset's page. No stage strip, no checklist: nothing is asked of a dataset yet.
   if (state.resourceType === 'open_data' && !state.workListSlug && !state.workListIndex) {
     await renderOpenDataPane(el, state.selectedSlug, state.openData);
+    mountOpenDataDisposition(el.querySelector('[data-od-disposition]'), state.selectedSlug);
     return;
   }
 
@@ -9673,13 +9911,13 @@ export function rowInner(entry, i, env) {
     : '';
   const tag = st === 'no-surveyor'
     ? `<span class="ml-auto flex flex-wrap justify-end gap-[4px]">
-        <span class="rounded-pill border border-dashed border-state-gap px-2 py-[1px] text-caps text-state-gap">no reader yet</span>
+        <span data-q-no-reader class="rounded-pill border border-dashed border-state-gap px-2 py-[1px] text-caps text-state-gap" title="${esc(QUESTION_STATE_HELP['no-surveyor'])}" aria-description="${esc(QUESTION_STATE_HELP['no-surveyor'])}">RE can't answer this yet</span>
         ${perspectives.map((pv) => `<span class="rounded-pill border border-rule-strong px-2 py-[1px] text-caps text-ink-muted"
           >${esc(pv)}</span>`).join('')}
       </span>`
     : st === 'no_reader'
     ? `<span class="ml-auto flex flex-wrap justify-end gap-[4px]">
-        <span class="rounded-pill border border-dashed border-state-gap px-2 py-[1px] text-caps text-state-gap">no reader yet</span>
+        <span data-q-no-reader class="rounded-pill border border-dashed border-state-gap px-2 py-[1px] text-caps text-state-gap" title="${esc(QUESTION_STATE_HELP['no-surveyor'])}" aria-description="${esc(QUESTION_STATE_HELP['no-surveyor'])}">RE can't answer this yet</span>
         ${perspectives.map((pv) => `<span class="rounded-pill border border-rule-strong px-2 py-[1px] text-caps text-ink-muted"
           >${esc(pv)}</span>`).join('')}
       </span>`
@@ -9688,7 +9926,8 @@ export function rowInner(entry, i, env) {
   const glyphWord = (GLYPH_STATES[st] || {}).word || '';
   const head = `<div class="flex flex-wrap items-baseline gap-[9px]">
       <span class="w-[13px] ${glyphColor} font-glyph text-question"${
-        st === 'loading' ? '' : ` title="${esc(glyphWord)}" aria-label="${esc(glyphWord)}"`
+        st === 'loading' ? '' : ` title="${esc(QUESTION_STATE_HELP[st] || glyphWord)}" aria-label="${esc(glyphWord)}"${
+          QUESTION_STATE_HELP[st] ? ` aria-description="${esc(QUESTION_STATE_HELP[st])}"` : ''}`
       }>${st === 'loading' ? '' : glyph}</span>
       <span ${st === 'loading' ? '' : `data-ask-chat="${i}" title="Answer this in the chat panel"`}
         class="font-heading text-question font-semibold text-ink ${st === 'loading' ? '' : 'cursor-pointer'}">${esc(entry.question)}</span>
@@ -10959,13 +11198,13 @@ const STATE_LABEL = {
   answered: 'answered', automatic: 'automatic', nothing: 'nothing found', unrun: 'not yet run',
   partial: 'ran, but not at this level',
   human: 'needs human input', 'needs-lens': 'needs a person: declare a lens',
-  'no-surveyor': 'no reader yet',
+  'no-surveyor': "RE can't answer this yet",
   unclassified: 'unclassified',
 };
 const STATE_SENTENCE = {
   unrun: 'Not yet run.',
   human: 'Answered by a person, not by a survey.',
-  'no-surveyor': 'No reader yet for this question.',
+  'no-surveyor': "RE can't answer this yet: no step reads it. It isn't a problem with your data.",
   unclassified: 'The catalog does not state how this would be answered.',
 };
 
@@ -11181,6 +11420,7 @@ async function start() {
   applyWidths();
   initSeams();
   readUrl();
+  installHistory();
   renderIntentNav();
   renderRail();
   renderTopBar();
