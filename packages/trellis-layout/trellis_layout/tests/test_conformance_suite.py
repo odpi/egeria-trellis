@@ -149,6 +149,9 @@ def test_flags_comments_and_a_variable_without_a_regex():
     ("(?P<n>a)", False), ("(?<n>a)", False), ("(?i)a", False), ("a++", False), ("(?>a)", False), ("(?<=a)b", False),
     ("\\w+", False), ("\\s", False), ("^a$", False), ("a\\b", False), ("[a-z&&[^b]]", False), ("[[a]]", False), ("a{", False),
     ("x}", False), ("(a)\\1", False), ("(", False),
+    # the Java 21 / Python probe's gaps: Java refuses, or reads them differently
+    ("a(?#note)b", False), ("a\\vb", False), ("[\\b]", False), ("\\0", False), ("[\\1]", False), ("\\101", False),
+    ("\\U00000041", False), ("\\\\v", True), ("[(?#)]", True), ("a\\.b", True),
 ])
 def test_the_shared_regex_subset(rx, ok):
     assert (el.shared_regex_problem(rx) is None) is ok
@@ -193,3 +196,11 @@ def test_listpaths_entries_from_a_real_folder_give_the_symbolic_links_case(tmp_p
 def test_an_re_path_list_reads_as_entries():
     t = el.read_entries(["a/b.txt\t12", "c.txt\t0"])
     assert t.dirs[""] == {"a": (True, False), "c.txt": (False, False)} and t.dirs["a"] == {"b.txt": (False, False)}
+
+
+def test_a_token_reads_digit_classes_as_java_does():
+    """\\d and \\D match ASCII digits only (re.ASCII), as Java's do: a non-ASCII digit is not a \\d."""
+    [seg] = el.parse_template("run-{n:\\d+}.txt\n")
+    assert seg.matches("run-42.txt") and not seg.matches("run-\u0664\u0662.txt")      # Arabic-Indic 42
+    [other] = el.parse_template("v{x:\\D}.txt\n")
+    assert other.matches("v\u0664.txt") and not other.matches("v4.txt")
