@@ -119,14 +119,34 @@ def _rules(findings: list[dict]) -> tuple[list[dict], int]:
     return shown, max(0, len(ordered) - RULE_CAP)
 
 
-def check_profile(profile_id: str, listing: Path, work: Path) -> dict:
-    """One chosen profile over the path list: its block of the result. Never raises for a profile it cannot run."""
+def profile_dirs(ods) -> list[str]:
+    """The host's own layout profile folders (RE layout L1), [] when it has none or cannot say (an older host)."""
+    read = getattr(ods, "layout_profile_dirs", None)
+    if read is None:
+        return []
+    try:
+        dirs = read()
+    except Exception:  # noqa: BLE001 - a host that cannot say has none; the shipped profiles still run
+        return []
+    return [str(d) for d in (dirs or []) if isinstance(d, str) and d]
+
+
+def _configuration(classes: dict) -> dict:
+    """What the run used, from the recognizer's own record (classes.json `configuration`): the hash of the effective
+    configuration, whether it is the default, the profiles that were not shipped, and the chain (id, version, shipped)."""
+    conf = classes.get("configuration") or {}
+    return {k: conf[k] for k in ("config_sha256", "default_configuration", "overlays", "chain") if k in conf}
+
+
+def check_profile(profile_id: str, listing: Path, work: Path, dirs: list[str] | tuple = ()) -> dict:
+    """One chosen profile over the path list: its block of the result. Never raises for a profile it cannot run. `dirs`:
+    the host's own profile folders; the profile id is then looked up across the shipped profiles and them (one file per id)."""
     from trellis_layout.recognizer import conformance
     from trellis_layout.recognizer.layout_profile import SHIPPED_DIR, ProfileError, load_profile
     from trellis_layout.recognizer.recognize import Recognizer
 
     try:
-        profile = load_profile(profile_id, SHIPPED_DIR)
+        profile = load_profile(profile_id, search_dirs=dirs) if dirs else load_profile(profile_id, SHIPPED_DIR)
     except (ProfileError, OSError) as exc:
         return {"profile_id": profile_id, "state": "unreadable", "reason": f"the profile could not be loaded: {str(exc)[:200]}"}
     out = work / f"out-{profile_id}"
@@ -135,7 +155,7 @@ def check_profile(profile_id: str, listing: Path, work: Path) -> dict:
     except (ValueError, ProfileError, OSError) as exc:
         return {"profile_id": profile_id, "version": profile.version, "state": "unreadable",
                 "reason": f"the rows could not be read by the recognizer: {str(exc)[:200]}"}
-    block = {"profile_id": profile.profile_id, "version": profile.version}
+    block = {"profile_id": profile.profile_id, "version": profile.version, **_configuration(classes)}
     if not (profile.allowed_only or profile.required or profile.content_checks):
         shares = classes.get("shares") or {}
         block.update({"declares_conformance": False, "state": "recognised_only",
@@ -167,6 +187,10 @@ def _summary(blocks: list[dict]) -> str:
             parts.append(f"{pid}: recognised only (declares no conformance checks)")
         else:
             parts.append(f"{pid}: unreadable")
+            continue
+        if b.get("default_configuration") is False:
+            own = ", ".join(b.get("overlays") or [])
+            parts[-1] += f" (non-default configuration{': your own ' + own if own else ''})"
     return " · ".join(parts)
 
 
@@ -199,9 +223,10 @@ def run(inputs) -> list[dict]:
         except ValueError as exc:
             return [_absent(slug, f"the walk's rows could not be read as a path list: {exc}", "unreadable rows")]
         blocks = []
+        dirs = profile_dirs(inputs.ods)
         for pid in chosen:
             os.utime(work)         # a live run keeps its folder fresh, so another run's sweep never takes it
-            blocks.append(check_profile(pid, listing, work))
+            blocks.append(check_profile(pid, listing, work, dirs))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     checked = [b for b in blocks if b["state"] == "checked"]

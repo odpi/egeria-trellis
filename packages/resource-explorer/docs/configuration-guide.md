@@ -687,6 +687,7 @@ value in the environment wins over `.env`. Nested settings use two underscores b
 | `VALUE_PROFILE_STATEMENT_TIMEOUT_SECONDS`, `VALUE_PROFILE_TABLE_BUDGET_SECONDS` | Longest single quality-check statement; the time a table's value profile may take in total. | `60`, `300` |
 | `VALUE_PROFILE_LIVE_WRITE_TABLE_SHARE`, `VALUE_PROFILE_HASHES` | When a repeat publish finds row counts moved on more than this share of tables, the run card says the database is written live; whether to take each column's value hashes (whole-table reads). | `0.25`, `false` |
 | `QUALITY_CHECKS_ROW_CT_PCT_DEFAULT_THRESHOLD` | The row-count change, in percent, a proposed quality check starts with. | `10` |
+| `LAYOUT_PROFILES_DIR` | One folder of this install's own layout profiles (one `<id>.yaml` each, usually extending a shipped profile). They are listed on a file system's Survey card, marked "yours", and the layout conformance step can run them. A profile that does not load, or whose id is also shipped, is listed with its reason and cannot be chosen. A leading `~` is expanded. See [Your own layout profiles](#your-own-layout-profiles). | empty: shipped profiles only |
 | `RE_SECRET_SCAN_MAX_FILE_BYTES`, `RE_SECRET_SCAN_FILE_BUDGET_SECONDS`, `RE_SECRET_SCAN_TOTAL_BUDGET_SECONDS` | The secret scan: largest file read, time per file, time per scan. | 5 MiB, `30`, `900` |
 | `RE_WALK_HASH_MAX_BYTES`, `RE_WALK_HASH_BUDGET_BYTES`, `RE_WALK_HASH_BUDGET_SECONDS` | File-system hashing: largest file hashed, total bytes and time per run. | 10 MiB, 2 GiB, `300` |
 | `ARTIFACT_TREE_ENABLED`, `ARTIFACT_TREE_SCHEMA` | The artifact tree, and its schema. | `false`, `artifact_tree` |
@@ -697,6 +698,35 @@ value in the environment wins over `.env`. Nested settings use two underscores b
 | `RE_DR_EGERIA_DOCS_DIR` | Where the Dr.Egeria runner reads documents from. | the shipped folder |
 | `RE_ISSUE_117_BLOCK_OFF` | Lifts the archive-cascade block for one database for an hour. See [Admin gating](#admin-gating-who-may-do-admin-actions). | unset: the block is on |
 | `RE_OFFLINE` | Stops RE checking documentation links over the network. | off |
+
+#### Your own layout profiles
+
+Set `LAYOUT_PROFILES_DIR` to a folder and put your profiles in it, one `<id>.yaml` each. A profile of your own usually
+extends a shipped one and changes only what it must: a setting, a named list, a rule it disables or replaces, or rules of
+its own. It can narrow what is read, never widen it. For example:
+
+```yaml
+schema_version: 1
+profile_id: my-conventions
+version: 0.1.0
+status: proposed
+applies_to: code-repo
+extends: [code-repo-conventions]
+roles: [component]
+relevance: {primary: [component], supporting: [], hidden: []}
+settings:
+  scripts-are-tooling: false
+rules: []
+```
+
+- The Survey card's **Layout profiles** list shows it after the shipped profiles, marked **yours**. A line above the list
+  says where your profiles are read from, or that no folder is set, or that the folder is missing or cannot be read.
+- A profile that does not load is listed with the reason, and cannot be chosen. So is one whose id is also a shipped
+  profile: give it an id of its own.
+- A run with one of your profiles records it: each profile's block in the stored result carries `config_sha256`,
+  `default_configuration` (false for yours) and `overlays`, and the summary says "non-default configuration".
+- One folder per RE install for now. Keeping layout profiles in Egeria comes later, as report specs did; the local folder
+  stays.
 
 ### Diagrams, logs and tracing
 

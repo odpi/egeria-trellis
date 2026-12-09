@@ -296,7 +296,10 @@ STEP_ODS_METHODS = ("row_count_snapshots", "commit_proofs", "catalogue_scope_eve
                     # the Delta Lake commit-log counts the file-profile run of a walk stored (fs_layout_signals)
                     "filesystem_delta_logs",
                     # the tables and columns of the latest column survey, with types (schema_comparison, CMP1)
-                    "schema_inventory")
+                    "schema_inventory",
+                    # the folder of the install's own layout profiles, from config.py, not the registry (RE layout L1:
+                    # fs_layout_conformance runs a profile the owner chose from it; project owner's decision, 2026-12-09)
+                    "layout_profile_dirs")
 
 #: How long a step's read may wait for its answer.
 READ_TIMEOUT_SECONDS = 120
@@ -416,6 +419,12 @@ def _serve(database_url: str, requests, ready) -> None:
 
         def query(self, sql: str, params: tuple = ()) -> list[dict]:
             return _execute_read_only(conn, is_pg, sql, params)
+
+        def layout_profile_dirs(self) -> list[str]:
+            from resource_explorer import layout_profile_choice
+
+            state = layout_profile_choice.profiles_dir_state()
+            return [state["path"]] if state["state"] == "ok" else []
 
     reader = _ThreadReader()
     ready.put("")

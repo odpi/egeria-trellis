@@ -21,6 +21,9 @@ export const LAYOUT_WORDS = {
   basis: "Checks the names and sizes on the newest walk against the layout profiles you choose. No file is opened and no content is read; the result stays here and is never published.",
   choose: (cap) => `Choose how this file system should be laid out (up to ${cap})`,
   scored: 'checks conformance',
+  yours: 'yours',
+  yoursHelp: (path) => `one of your own profiles${path ? `: ${path}` : ''}`,
+  cannotChoose: 'cannot be chosen',
   recogniseOnly: 'recognises only',
   save: 'Save choice',
   saving: 'Saving…',
@@ -107,17 +110,32 @@ function profileListHtml(data, draft, signedIn) {
   const W = LAYOUT_WORDS;
   const full = draft.size >= LAYOUT_PROFILE_CAP;
   const rows = (data.available || []).map((p) => {
+    const mine = p.source === 'user';
+    const yours = mine ? ` <span class="text-provenance text-accent-ink" data-fs-layout-yours title="${esc(W.yoursHelp(p.path))}">${esc(W.yours)}</span>` : '';
+    if (p.ok === false) {
+      // Never hidden: listed with the recognizer's own reason, with no checkbox, so it cannot be chosen.
+      return `<li class="py-[1px] text-caveat text-ink-muted" data-fs-layout-profile-row="${esc(p.id)}" data-fs-layout-source="${esc(p.source || '')}" data-fs-layout-unavailable>
+        <span>${esc(p.id)}</span>${yours} <span class="text-state-warn">· ${esc(W.cannotChoose)}</span>
+        <div class="ml-s3 text-provenance" data-fs-layout-reason>${esc(p.reason || '')}</div></li>`;
+    }
     const on = draft.has(p.id);
     const off = !signedIn || (!on && full);
-    return `<li class="flex flex-wrap items-baseline gap-x-s2 py-[1px] text-caveat" data-fs-layout-profile-row="${esc(p.id)}">
+    return `<li class="flex flex-wrap items-baseline gap-x-s2 py-[1px] text-caveat" data-fs-layout-profile-row="${esc(p.id)}" data-fs-layout-source="${esc(p.source || 'shipped')}">
       <label class="flex cursor-pointer flex-wrap items-baseline gap-x-s2">
         <input type="checkbox" data-fs-layout-pick="${esc(p.id)}"${on ? ' checked' : ''}${off ? ' disabled' : ''}>
-        <span class="text-ink">${esc(p.id)}${p.version ? ` ${esc(p.version)}` : ''}</span>
+        <span class="text-ink">${esc(p.id)}${p.version ? ` ${esc(p.version)}` : ''}</span>${yours}
         <span class="text-ink-muted">${esc(p.words || '')}</span>
         <span class="text-provenance text-ink-muted" data-fs-layout-mark="${p.declares_conformance ? 'scored' : 'recognises'}">${esc(p.declares_conformance ? W.scored : W.recogniseOnly)}</span>
       </label></li>`;
   }).join('');
   return `<ul class="m-0 mt-s2 list-none p-0" data-fs-layout-list>${rows}</ul>`;
+}
+
+/** The install's own profiles folder, in words (GET /layout-profiles `profiles_dir`): never an empty list with no words. */
+const DIR_WARN = new Set(['missing', 'not_a_folder', 'unreadable']);
+export function profilesDirHtml(dir) {
+  if (!dir || !dir.words) return '';
+  return `<div data-fs-layout-dir="${esc(dir.state || '')}" class="mt-[2px] text-provenance ${DIR_WARN.has(dir.state) ? 'text-state-warn' : 'text-ink-muted'}">${esc(dir.words)}</div>`;
 }
 
 const ruleHtml = (r) => `<div class="ml-s3" data-fs-layout-rule="${esc(r.rule_id)}">
@@ -194,6 +212,7 @@ export function layoutBodyHtml(ui) {
     class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(label)}</button>`;
   return `<div data-fs-layout>${basis}
     <div class="mt-s2 text-caveat text-ink">${esc(W.choose(LAYOUT_PROFILE_CAP))}</div>
+    ${profilesDirHtml(data.profiles_dir)}
     ${profileListHtml(data, draft, signedIn)}
     <div class="mt-s2 flex flex-wrap items-baseline gap-s2">
       <span data-fs-layout-status class="text-caveat text-ink-muted">${esc(status)}</span>

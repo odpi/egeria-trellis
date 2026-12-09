@@ -1512,21 +1512,25 @@ class LayoutProfilesBody(BaseModel):
 
 @router.get("/{slug}/layout-profiles")
 def get_filesystem_layout_profiles(slug: str) -> dict:
-    """The profiles available (from trellis-layout) and the ones chosen for this file system. RE's own rows: no Egeria call."""
+    """The profiles available (trellis-layout's shipped ones and the install's own, each with `source`, `ok` and its
+    `reason` when it does not load), the state of the install's own profiles folder in words (`profiles_dir`), and the ones
+    chosen for this file system. RE's own rows and settings: no Egeria call."""
     from resource_explorer import layout_profile_choice as lpc
 
     registry = ProjectRegistry()
     if not registry.filesystem_exists(slug):
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
-    return {"slug": slug, "chosen": lpc.chosen(registry, slug), "available": lpc.available_profiles(),
-            "changed_at": lpc.last_change(registry, slug)}
+    state = lpc.profiles_dir_state()
+    return {"slug": slug, "chosen": lpc.chosen(registry, slug), "available": lpc.available_profiles(state["path"]),
+            "profiles_dir": state, "changed_at": lpc.last_change(registry, slug)}
 
 
 @router.put("/{slug}/layout-profiles")
 def put_filesystem_layout_profiles(slug: str, body: LayoutProfilesBody, request: Request) -> dict:
     """Replace the chosen set (an empty list clears it). Signed out is 401, then an unknown file system 404, then no write
-    permission 403, then the ids are validated against the shipped list as it is now: an unknown id (or a composed one) is
-    a 400 that lists every available id, and nothing is stored. Nothing leaves Resource Explorer."""
+    permission 403, then the ids are validated against the list as it is now: an unknown id (or a composed one), or one
+    whose profile does not load, is a 400 that lists every id that can be chosen and every one that cannot, with its reason;
+    nothing is stored. Nothing leaves Resource Explorer."""
     from resource_explorer import layout_profile_choice as lpc
     from resource_explorer.web.routes.catalogue_scope import _require_author
     from resource_explorer.web.routes.curate import require_resource_write
@@ -1539,10 +1543,12 @@ def put_filesystem_layout_profiles(slug: str, body: LayoutProfilesBody, request:
     try:
         saved = lpc.save(registry, slug, body.profile_ids, author=author)
     except lpc.ChoiceRefused as exc:
-        if exc.kind == "unknown_profile_ids":
+        if exc.kind in ("unknown_profile_ids", "unavailable_profile_ids"):
+            listed = lpc.available_profiles()
             raise HTTPException(status_code=400, detail={
-                "error": "unknown_profile_ids", "message": str(exc), "unknown": exc.unknown,
-                "available": [p["id"] for p in lpc.available_profiles()]}) from exc
+                "error": exc.kind, "message": str(exc), "unknown": exc.unknown, "reasons": exc.reasons,
+                "available": sorted({p["id"] for p in listed if p["ok"]}),
+                "unavailable": [{"id": p["id"], "source": p["source"], "reason": p["reason"]} for p in listed if not p["ok"]]}) from exc
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"slug": slug, **saved}
 

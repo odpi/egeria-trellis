@@ -298,3 +298,54 @@ test('the section counts toward the card: SECTION_KEYS has layout before derived
   assert.equal(fs.PRESS_FILLS['layout-save'], 'layout');
   assert.equal(fs.PRESS_FILLS['layout-check'], 'layout');
 });
+
+// ── RE layout L1: profiles of the owner's own, from one folder; never hidden when they do not load ──────────────
+
+const OWN = [
+  ...PROFILES.slice(0, 2),
+  { id: 'my-layout', source: 'user', path: '/synthetic/profiles/my-layout.yaml', ok: true, reason: '', version: '0.1.0', status: 'proposed',
+    applies_to: 'any', declares_conformance: true, words: 'A synthetic profile of the owner\'s own.' },
+  { id: 'half-done', source: 'user', path: '/synthetic/profiles/half-done.yaml', ok: false,
+    reason: '/synthetic/profiles/half-done.yaml: missing key(s) roles', version: '', status: '', applies_to: '', declares_conformance: false, words: '' },
+  { id: 'alpha-sweep', source: 'user', path: '/synthetic/profiles/alpha-sweep.yaml', ok: false,
+    reason: "profile id 'alpha-sweep' is also a shipped profile; a profile of your own needs an id of its own", version: '', status: '',
+    applies_to: '', declares_conformance: false, words: '' },
+];
+const DIR_OK = { state: 'ok', path: '/synthetic/profiles', words: 'your own profiles are read from /synthetic/profiles' };
+
+test('a profile of the owner\'s own is marked "yours" and can be ticked', async () => {
+  const { host } = await setUp({ layouts: [{ ...DATA(), available: OWN, profiles_dir: DIR_OK }] });
+  const sec = open(host);
+  const row = sec.querySelector('[data-fs-layout-profile-row="my-layout"]');
+  assert.equal(row.dataset.fsLayoutSource, 'user');
+  assert.equal(text(row.querySelector('[data-fs-layout-yours]')), 'yours');
+  assert.match(row.querySelector('[data-fs-layout-yours]').getAttribute('title'), /\/synthetic\/profiles\/my-layout\.yaml/);
+  assert.ok(row.querySelector('[data-fs-layout-pick="my-layout"]'), 'it can be ticked');
+  assert.equal(sec.querySelector('[data-fs-layout-profile-row="beta-dataset"] [data-fs-layout-yours]'), null, 'a shipped one is not marked');
+});
+
+test('a profile that does not load is listed with its reason and has no tick box', async () => {
+  const { host } = await setUp({ layouts: [{ ...DATA(), available: OWN, profiles_dir: DIR_OK }] });
+  const sec = open(host);
+  const half = sec.querySelector('[data-fs-layout-profile-row="half-done"]');
+  assert.ok(half.hasAttribute('data-fs-layout-unavailable'));
+  assert.match(text(half), /cannot be chosen/);
+  assert.match(text(half.querySelector('[data-fs-layout-reason]')), /missing key\(s\) roles/);
+  assert.equal(sec.querySelector('[data-fs-layout-pick="half-done"]'), null);
+  const clash = sec.querySelector('[data-fs-layout-profile-row="alpha-sweep"][data-fs-layout-source="user"]');
+  assert.match(text(clash.querySelector('[data-fs-layout-reason]')), /also a shipped profile/);
+  assert.ok(sec.querySelector('[data-fs-layout-profile-row="alpha-sweep"][data-fs-layout-source="shipped"] [data-fs-layout-pick="alpha-sweep"]'),
+    'the shipped profile of that id can still be ticked');
+});
+
+test('the folder of the owner\'s own profiles is said in words: unset, missing, in use', async () => {
+  for (const [dir, cls] of [[{ state: 'not_set', path: '', words: 'no user profiles directory set (LAYOUT_PROFILES_DIR): only the shipped profiles are listed' }, 'text-ink-muted'],
+    [{ state: 'missing', path: '/synthetic/gone', words: 'the user profiles directory /synthetic/gone is set but does not exist' }, 'text-state-warn'],
+    [DIR_OK, 'text-ink-muted']]) {
+    const { host } = await setUp({ layouts: [{ ...DATA(), profiles_dir: dir }] });
+    const line = open(host).querySelector('[data-fs-layout-dir]');
+    assert.equal(line.dataset.fsLayoutDir, dir.state);
+    assert.equal(text(line), dir.words);
+    assert.ok(line.classList.contains(cls), `${dir.state}: ${line.className}`);
+  }
+});

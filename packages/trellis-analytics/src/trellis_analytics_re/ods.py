@@ -356,6 +356,12 @@ class OdsReader:
             "mode_octal, world_readable, content_hash, hash_state FROM filesystem_walk_files "
             "WHERE filesystem_slug = ? AND run_id = ? ORDER BY file_path", (normalize_slug(slug), str(run_id)))
 
+    def layout_profile_dirs(self) -> list[str]:
+        """The folders of the host's own layout profiles (RE layout L1), for the fs_layout_conformance step: [] when there
+        are none. Not a registry read: the host answers it from its own settings (Resource Explorer: `layout.profiles_dir`
+        in config.py, overriding this). A reader with no host settings has none."""
+        return []
+
     def filesystem_walk_not_walked(self, slug: str, run_id: str) -> dict | None:
         """The directories one walk run did not enter, by noise name (`{".git": 3, "node_modules": 12}`), from the stored
         walk row whose time is the run's. `{}` when the walk recorded the count and skipped nothing; None when no stored

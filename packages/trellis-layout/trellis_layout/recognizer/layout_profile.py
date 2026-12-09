@@ -11,7 +11,9 @@ Only PyYAML and the standard library are used. Nothing here reads a repository.
 from __future__ import annotations
 
 import fnmatch  # noqa: F401  (documents that globs are fnmatch-like; the translation below is our own, to give `**` a meaning)
+import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -35,7 +37,7 @@ COMPONENT_SCOPES = ("within", "root")                  # file rules only: under 
 FILE_ONLY_KEYS = ("extension",)                        # meaningful only for a file name
 ASSIGN_KEYS = ("role", "relevance", "kind")
 TOP_KEYS = ("profile_id", "version", "status", "applies_to", "extends", "roles", "relevance", "rules", "file_roles", "manifest_reading", "structural_rules", "path_grammar", "name_grammar",
-            "required", "allowed_only", "content_checks", "states", "lists", "disable", "settings")   # required, allowed_only, content_checks, states: conformance (recognizer/grammar.py, Phase 2 notebook 05; states: 04a)
+            "required", "allowed_only", "content_checks", "states", "lists", "disable", "settings", "schema_version")   # required, allowed_only, content_checks, states: conformance (recognizer/grammar.py, Phase 2 notebook 05; states: 04a)
 LIST_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")                     # J0: a named list (`lists:`), referred to as `$name` (a whole value or list element) or `{$name}` in a regex
 LIST_REF = re.compile(r"^\$([a-z0-9][a-z0-9-]*)$")
 LIST_INTERP = re.compile(r"\{\$([a-z0-9][a-z0-9-]*)\}")
@@ -53,6 +55,7 @@ MANIFEST_RULE_KEYS = ("id", "role", "kind", "basis", "confidence", "evidence")
 STRUCTURAL_OPS = ("sibling-manifests-top-level", "compose-deployment", "notebook-folder", "mostly-extension-folder")
 STRUCTURAL_OPTIONAL = ("tuned_on", "kind", "share", "extensions", "no_code", "name_regex", "yaml_key")
 STRUCTURAL_KEYS = ("id", "op", "min", "basis", "confidence", "evidence")
+SCHEMA_VERSIONS = (1,)                               # the profile format versions read (pyegeria.layout ships its profiles with schema_version: 1)
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 COMPOSITE_ID = re.compile(r"^[a-z0-9][a-z0-9._-]*(\+[a-z0-9][a-z0-9._-]*)+$")      # `a+b`: a composition made at run time, never a file name
@@ -837,10 +840,13 @@ def _no_refs_in_reading(source: str, raw: Any) -> None:
 
 
 def parse_profile(doc: Any, source: str = "<profile>", profiles_dir: Path | None = None, _stack: tuple = (), _composite: bool = False,
-                  _shipped: bool | None = None) -> Profile:
+                  _shipped: bool | None = None, _search: tuple | None = None) -> Profile:
     """Validate a parsed YAML document and return the composed Profile (its `extends` resolved from `profiles_dir`)."""
     _check_keys(source, doc, TOP_KEYS, ("profile_id", "version", "status", "applies_to", "roles", "relevance", "rules"))
     pid = doc["profile_id"]
+    sv = doc.get("schema_version", 1)
+    if isinstance(sv, bool) or not isinstance(sv, int) or sv not in SCHEMA_VERSIONS:
+        raise ProfileError(f"{source}: schema_version {sv!r} is not one this loader reads ({', '.join(map(str, SCHEMA_VERSIONS))})")
     if not isinstance(pid, str) or not (SLUG.match(pid) or (_composite and COMPOSITE_ID.match(pid))):
         raise ProfileError(f"{source}: profile_id must be a lowercase slug")
     if pid in _stack:
@@ -879,6 +885,9 @@ def parse_profile(doc: Any, source: str = "<profile>", profiles_dir: Path | None
     own_lists, overrides = _own_lists(source, doc.get("lists"))
     bases = []
     for base_id in extends:                                  # J0: the extended profiles are loaded FIRST, so this profile's rules can refer to their lists
+        if _search is not None:                              # L1: resolved across the shipped profiles and the search directories, one file per id
+            bases.append(_load_found(base_id, _search, _stack + (pid,)))
+            continue
         if profiles_dir is None:
             raise ProfileError(f"{source}: extends {base_id!r} but no profiles directory was given")
         bases.append(load_profile(base_id, profiles_dir, _stack + (pid,)))
@@ -1132,21 +1141,8 @@ def parse_profile(doc: Any, source: str = "<profile>", profiles_dir: Path | None
                    shipped_readers=frozenset(s_readers), shipped_skip=frozenset(s_skip), shipped_caps=s_caps or ())
 
 
-def load_profile(profile_id_or_path: str, profiles_dir: Path | str | None = None, _stack: tuple = ()) -> Profile:
-    """Load `profiles_dir/<profile_id>.yaml` (or a path to a .yaml file) and validate it."""
-    p = Path(profile_id_or_path)
-    if p.suffix not in (".yaml", ".yml"):
-        if profiles_dir is None:
-            raise ProfileError(f"profile id {profile_id_or_path!r} needs a profiles directory")
-        p = Path(profiles_dir) / f"{profile_id_or_path}.yaml"
-        base_dir = Path(profiles_dir)
-    else:
-        base_dir = Path(profiles_dir) if profiles_dir else p.parent
-    if not p.is_file() and p.suffix in (".yaml", ".yml") and Path(profile_id_or_path).suffix not in (".yaml", ".yml") \
-            and (SHIPPED_DIR / p.name).is_file():
-        p, base_dir = SHIPPED_DIR / p.name, SHIPPED_DIR          # J3b: an overlay folder may extend a SHIPPED profile it does not hold a copy of
-    if not p.is_file():
-        raise ProfileError(f"profile file not found: {p}")
+def _read_profile_file(p: Path, base_dir: Path | None, _stack: tuple, name_or_path, _search: tuple | None = None) -> Profile:
+    """Read and validate one profile file (the shared tail of every load)."""
     text = p.read_text(encoding="utf-8")
     try:
         doc = yaml.safe_load(text)
@@ -1160,24 +1156,155 @@ def load_profile(profile_id_or_path: str, profiles_dir: Path | str | None = None
                 dup = sorted({x for x in names if names.count(x) > 1})
                 if dup:
                     raise ProfileError(f"{p}: list name(s) {dup} defined twice in this profile")
-    prof = parse_profile(doc, str(p), base_dir, _stack, _shipped=p.resolve().parent == SHIPPED_DIR)
-    if p.stem != prof.profile_id and p.suffix in (".yaml", ".yml") and not str(profile_id_or_path).endswith((".yaml", ".yml")):
+    prof = parse_profile(doc, str(p), base_dir, _stack, _shipped=p.resolve().parent == SHIPPED_DIR, _search=_search)
+    if p.stem != prof.profile_id and p.suffix in (".yaml", ".yml") and not str(name_or_path).endswith((".yaml", ".yml")):
         raise ProfileError(f"{p}: profile_id {prof.profile_id!r} does not match the file name")
     return prof
 
 
-def compose_profiles(spec: str, profiles_dir: Path | str | None = None) -> Profile:
+def _search_set(search_dirs: Iterable, also: Path | None = None) -> tuple:
+    """The shipped profiles' folder, then each search directory in order (and `also`), each once, resolved."""
+    out = [SHIPPED_DIR]
+    for d in list(search_dirs) + ([also] if also is not None else []):
+        r = Path(d).expanduser().resolve()
+        if r not in out:
+            out.append(r)
+    return tuple(out)
+
+
+def _load_found(profile_id: str, search: tuple, _stack: tuple = ()) -> Profile:
+    """L1: load the ONE file named `<profile_id>.yaml` across `search`. Two files with the same id is an error naming both: never a silent override."""
+    found = [d / f"{profile_id}.yaml" for d in search if (d / f"{profile_id}.yaml").is_file()]
+    if not found:
+        raise ProfileError(f"profile {profile_id!r} not found in the shipped profiles or in {', '.join(str(d) for d in search[1:]) or 'any other folder'}")
+    if len(found) > 1:
+        raise ProfileError(f"profile id {profile_id!r} is defined by more than one file: {', '.join(str(f) for f in found)}; "
+                           f"a profile of your own needs an id of its own")
+    return _read_profile_file(found[0], found[0].parent, _stack, profile_id, _search=search)
+
+
+def load_profile(name_or_path: str | os.PathLike, profiles_dir: Path | str | None = None, _stack: tuple = (), *,
+                 search_dirs: Iterable[str | os.PathLike] = ()) -> Profile:
+    """Load a profile by id or by a path to a .yaml file, and validate it.
+
+    * `profiles_dir` given: `profiles_dir/<id>.yaml`, its `extends` resolved from that folder, falling back to the shipped profiles (J3b: a copy of a
+      shipped profile in another folder loads as an overlay). This is the original behaviour, unchanged.
+    * `search_dirs` given (keyword only): the id is looked up in the shipped profiles and in every search directory, and so is every profile it extends.
+      An id that more than one file defines is refused, naming the files (never a silent override). A path's own folder joins the search.
+    * Neither, with an id: the shipped profiles only. Neither, with a path: its `extends` are resolved from its own folder, as before.
+    """
+    search_dirs = tuple(search_dirs)
+    if profiles_dir is not None and search_dirs:
+        raise ProfileError("give profiles_dir or search_dirs, not both")
+    p = Path(name_or_path)
+    is_path = p.suffix in (".yaml", ".yml")
+    if search_dirs or (profiles_dir is None and not is_path):
+        if not is_path:
+            return _load_found(str(name_or_path), _search_set(search_dirs), _stack)
+        if not p.is_file():
+            raise ProfileError(f"profile file not found: {p}")
+        return _read_profile_file(p, p.parent, _stack, name_or_path, _search=_search_set(search_dirs, also=p.parent))
+    if not is_path:
+        p = Path(profiles_dir) / f"{name_or_path}.yaml"
+        base_dir = Path(profiles_dir)
+    else:
+        base_dir = Path(profiles_dir) if profiles_dir else p.parent
+    if not p.is_file() and p.suffix in (".yaml", ".yml") and not is_path and (SHIPPED_DIR / p.name).is_file():
+        p, base_dir = SHIPPED_DIR / p.name, SHIPPED_DIR          # J3b: an overlay folder may extend a SHIPPED profile it does not hold a copy of
+    if not p.is_file():
+        raise ProfileError(f"profile file not found: {p}")
+    return _read_profile_file(p, base_dir, _stack, name_or_path)
+
+
+def compose_profiles(spec: str, profiles_dir: Path | str | None = None, *, search_dirs: Iterable[str | os.PathLike] = ()) -> Profile:
     """`a` loads one profile; `a,b,c` composes several in the order given: the FIRST-listed profile's rules are checked first, so it wins a conflict, a directory is
-    claimed once, and a profile that two of them extend (generic-relevance) is loaded once. The composite is named `a+b+c` (its parts and versions are in `composed_of`)."""
+    claimed once, and a profile that two of them extend (generic-relevance) is loaded once. The composite is named `a+b+c` (its parts and versions are in `composed_of`).
+    `profiles_dir` and `search_dirs` mean what they mean for load_profile; with neither, the parts are shipped profiles."""
+    search_dirs = tuple(search_dirs)
+    if profiles_dir is not None and search_dirs:
+        raise ProfileError("give profiles_dir or search_dirs, not both")
     ids = [x.strip() for x in str(spec).split(",") if x.strip()]
     if not ids:
         raise ProfileError("no profile named")
     if len(set(ids)) != len(ids):
         raise ProfileError(f"a profile is listed twice in {spec!r}")
     if len(ids) == 1:
-        return load_profile(ids[0], profiles_dir)
-    if profiles_dir is None:
-        raise ProfileError("composing profiles needs a profiles directory")
+        return load_profile(ids[0], profiles_dir, search_dirs=search_dirs)
     doc = {"profile_id": "+".join(ids), "version": "0.0.0", "status": "proposed", "applies_to": "any", "roles": ["component"],
            "relevance": {"primary": ["component"], "supporting": [], "hidden": []}, "extends": ids, "rules": []}
+    if profiles_dir is None:
+        return parse_profile(doc, f"<composition {spec}>", None, (), _composite=True, _search=_search_set(search_dirs))
     return parse_profile(doc, f"<composition {spec}>", Path(profiles_dir), (), _composite=True)
+
+
+@dataclass(frozen=True)
+class ProfileEntry:
+    """One profile file in a listing: what it is, where it is, and either the loaded profile or why it did not load (in words). Never hidden."""
+    profile_id: str                 # the file's stem (the profile's own id when it loaded)
+    source: str                     # "shipped" or "user"
+    path: Path
+    profile: Profile | None = None
+    error: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None and self.profile is not None
+
+
+def _readable_dir(d: Path) -> None:
+    if not d.is_dir():
+        raise ProfileError(f"profiles directory not found: {d}")
+    try:
+        next(iter(os.scandir(d)), None)
+    except OSError as exc:
+        raise ProfileError(f"profiles directory cannot be read: {d}: {exc.strerror or exc}") from exc
+
+
+def available_profiles(extra_dirs: Iterable[str | os.PathLike] = ()) -> list[ProfileEntry]:
+    """Every profile file: the shipped ones first (by id), then each extra directory's in the order given (by id). `*.yaml` only, not recursive.
+
+    A file that does not load is listed with its reason, never skipped. A user file whose id is also shipped, or that two extra directories both
+    define, is listed with an error naming both files. A missing or unreadable extra directory raises ProfileError naming it (the caller says so,
+    and can still list the shipped profiles)."""
+    dirs = []
+    for d in extra_dirs:
+        r = Path(d).expanduser()
+        _readable_dir(r)
+        r = r.resolve()
+        if r != SHIPPED_DIR and r not in dirs:
+            dirs.append(r)
+    shipped_files = {f.stem: f for f in sorted(SHIPPED_DIR.glob("*.yaml"))}
+    user_files: dict[str, list[Path]] = {}
+    for d in dirs:
+        for f in sorted(d.glob("*.yaml")):
+            user_files.setdefault(f.stem, []).append(f)
+    out: list[ProfileEntry] = []
+    for pid, f in shipped_files.items():
+        try:
+            out.append(ProfileEntry(pid, "shipped", f, profile=load_profile(pid, SHIPPED_DIR)))
+        except (OSError, ValueError) as exc:
+            out.append(ProfileEntry(pid, "shipped", f, error=str(exc)))
+    search = tuple(dirs)
+    for d in dirs:
+        for f in sorted(d.glob("*.yaml")):
+            pid = f.stem
+            if pid in shipped_files:
+                out.append(ProfileEntry(pid, "user", f, error=f"profile id {pid!r} is also a shipped profile ({shipped_files[pid]}); "
+                                                                  f"a profile of your own needs an id of its own ({f})"))
+                continue
+            if len(user_files[pid]) > 1:
+                others = ", ".join(str(x) for x in user_files[pid] if x != f)
+                out.append(ProfileEntry(pid, "user", f, error=f"profile id {pid!r} is defined by more than one file: {f}, {others}"))
+                continue
+            try:
+                out.append(ProfileEntry(pid, "user", f, profile=load_profile(pid, search_dirs=search)))
+            except (OSError, ValueError) as exc:
+                out.append(ProfileEntry(pid, "user", f, error=str(exc)))
+        for f in sorted(d.glob("*.yml")):
+            out.append(ProfileEntry(f.stem, "user", f, error=f"{f}: layout profiles are read as <id>.yaml; rename it to {f.stem}.yaml"))
+    return out
+
+
+def shipped_profiles() -> list[ProfileEntry]:
+    """The shipped profiles, as available_profiles() lists them."""
+    return available_profiles()
