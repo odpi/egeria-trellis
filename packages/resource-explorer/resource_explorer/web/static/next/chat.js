@@ -50,7 +50,7 @@ import {
   state, esc, icon, tnum, $, selectResourceFromChat,
   ensureRailShowing, railFrame, railClaim, openMembers,
   promoteToPane, answerForm, copyAsEvidence, apiEntityType,
-  feedbackVotesHtml,
+  feedbackVotesHtml, listInView, chatSlug,
 } from '/static/next/app.js';
 
 /* A browser-generated id, so the agent can keep cross-turn memory.
@@ -85,6 +85,8 @@ function sessionId() {
  * that is not marked as such is worse than no answer.
  */
 function railScopeText() {
+  const list = listInView();
+  if (list) return `work list: ${esc(list.display_name)} · not about one resource`;
   return state.selectedSlug ? `scoped to ${esc(state.selectedSlug)}` : 'no resource selected';
 }
 
@@ -429,7 +431,7 @@ function renderTurnList() {
   // is still copyable) but is folded into one closed group below, so the rail
   // never opens on a different resource's conversation.
   const turnHtml = (t, i) => {
-    const offScope = Boolean(t.slug) && t.slug !== state.selectedSlug;
+    const offScope = Boolean(t.slug) && t.slug !== chatSlug();
     const isOpen = state.promoted === t;
     // A done turn with neither text nor error says so; it never falls back to listing fields.
     const noAnswer = !t.pending && !t.answer && !t.error;
@@ -451,9 +453,9 @@ function renderTurnList() {
   const here = [];
   const elsewhere = [];
   state.chat.forEach((t, i) => {
-    (t.slug && t.slug !== state.selectedSlug ? elsewhere : here).push(turnHtml(t, i));
+    (t.slug && t.slug !== chatSlug() ? elsewhere : here).push(turnHtml(t, i));
   });
-  const holdsPromoted = state.chat.some((t) => state.promoted === t && t.slug && t.slug !== state.selectedSlug);
+  const holdsPromoted = state.chat.some((t) => state.promoted === t && t.slug && t.slug !== chatSlug());
   log.innerHTML = here.join('') + (elsewhere.length
     ? `<details data-other-resources class="text-caps text-chrome-muted"${holdsPromoted ? ' open' : ''}>
         <summary class="cursor-pointer">${elsewhere.length} turn${elsewhere.length === 1 ? '' : 's'} on other resources</summary>
@@ -745,7 +747,7 @@ function compileGaps(compiled) {
  *  box, shown in the rail with its gaps and a run button per gap. Nothing is asked and no turn is added. */
 async function previewCompile() {
   const q = ($('ask-input')?.value || '').trim();
-  const slug = state.selectedSlug;
+  const slug = chatSlug();
   ensureRailShowing();
   railClaim();
   if (!q) {
@@ -753,7 +755,10 @@ async function previewCompile() {
     return;
   }
   if (!slug) {
-    railFrame('Compile', '—', `<div data-compile-note class="text-chip text-chrome-muted">Select a resource first: a compile reads one resource's stored results.</div>`, { sub: 'no resource' });
+    const why = listInView()
+      ? 'A work list is open: a compile reads one resource\'s stored results, so open a resource first.'
+      : 'Select a resource first: a compile reads one resource\'s stored results.';
+    railFrame('Compile', '—', `<div data-compile-note class="text-chip text-chrome-muted">${esc(why)}</div>`, { sub: 'no resource' });
     return;
   }
   const turn = { question: q, slug, entityType: apiEntityType(state.resourceType), compiled: null, pre: true };
@@ -1350,7 +1355,7 @@ function renderPromotedFooter(turn, i) {
 
   footer.querySelector('[data-act="journal-turn"]')?.addEventListener('click', () => openJournalForm(turn, footer));
   footer.querySelectorAll('[data-list-source]').forEach((b) => b.addEventListener('click', () => {
-    const slug = b.dataset.listSlug || state.selectedSlug;
+    const slug = b.dataset.listSlug || chatSlug();
     if (!slug) return;
     openMembers({ slug, analysisId: b.dataset.listSource, title: b.dataset.listSource.replace(/_/g, ' ') });
   }));
@@ -1430,7 +1435,7 @@ export async function submitAsk({ question = '', skipResourceCheck = false } = {
   // pane), and a feedback POST must attribute the disagreement to the
   // resource type the question was actually asked about.
   const turn = {
-    question: q, slug: state.selectedSlug, entityType: apiEntityType(state.resourceType),
+    question: q, slug: chatSlug() || null, entityType: apiEntityType(state.resourceType),
     pending: true, streaming: true, answer: '',
   };
   state.chat.push(turn);
@@ -1442,7 +1447,7 @@ export async function submitAsk({ question = '', skipResourceCheck = false } = {
   if (placeholder) placeholder.innerHTML = `<div class="text-answer text-ink-muted">Answering…</div>`;
 
   const opts = {
-    resourceSlug: state.selectedSlug,
+    resourceSlug: turn.slug,           // none while a work list is open: chat is not about the last resource selected
     entityType: apiEntityType(state.resourceType),
     perspectives: state.activePerspectives,
     sessionId: sessionId(),
