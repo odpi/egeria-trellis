@@ -131,6 +131,13 @@ def profile_dirs(ods) -> list[str]:
     return [str(d) for d in (dirs or []) if isinstance(d, str) and d]
 
 
+def _shipped_ids() -> set[str]:
+    """The ids of the profiles shipped with pyegeria (the ones that load)."""
+    from trellis_layout.recognizer.layout_profile import shipped_profiles
+
+    return {e.profile_id for e in shipped_profiles() if e.profile is not None}
+
+
 def _configuration(classes: dict) -> dict:
     """What the run used, from the recognizer's own record (classes.json `configuration`): the hash of the effective
     configuration, whether it is the default, the profiles that were not shipped, and the chain (id, version, shipped)."""
@@ -140,13 +147,18 @@ def _configuration(classes: dict) -> dict:
 
 def check_profile(profile_id: str, listing: Path, work: Path, dirs: list[str] | tuple = ()) -> dict:
     """One chosen profile over the path list: its block of the result. Never raises for a profile it cannot run. `dirs`:
-    the host's own profile folders; the profile id is then looked up across the shipped profiles and them (one file per id)."""
+    the host's own profile folders; any other id is looked up across the shipped profiles and them (one file per id).
+    A shipped id is loaded from the shipped profiles only, so a file in `dirs` that reuses it (which the host lists as
+    refused) never stops the shipped profile from running."""
     from trellis_layout.recognizer import conformance
     from trellis_layout.recognizer.layout_profile import SHIPPED_DIR, ProfileError, load_profile
     from trellis_layout.recognizer.recognize import Recognizer
 
     try:
-        profile = load_profile(profile_id, search_dirs=dirs) if dirs else load_profile(profile_id, SHIPPED_DIR)
+        if dirs and profile_id not in _shipped_ids():
+            profile = load_profile(profile_id, search_dirs=dirs)
+        else:
+            profile = load_profile(profile_id, SHIPPED_DIR)
     except (ProfileError, OSError) as exc:
         return {"profile_id": profile_id, "state": "unreadable", "reason": f"the profile could not be loaded: {str(exc)[:200]}"}
     out = work / f"out-{profile_id}"
