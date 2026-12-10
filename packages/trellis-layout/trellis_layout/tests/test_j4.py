@@ -7,7 +7,7 @@ import pytest
 from recognizer.layout_profile import load_profile
 from scoring.effective_key import KeyFormatError, effective_key, governed_rules, read_findings, shipped_defaults
 
-PROFILES = Path(__file__).resolve().parent.parent / "profiles"
+PROFILES = __import__("recognizer.layout_profile", fromlist=["SHIPPED_DIR"]).SHIPPED_DIR
 PROF = load_profile("code-repo-conventions", PROFILES)
 DEF = shipped_defaults(PROF)
 GOV = governed_rules(PROF)

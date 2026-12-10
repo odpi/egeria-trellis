@@ -8,7 +8,7 @@ import pytest
 from recognizer.layout_profile import load_profile
 from recognizer.recognize import Recognizer
 
-PROFILES = Path(__file__).resolve().parent.parent / "profiles"
+PROFILES = __import__("recognizer.layout_profile", fromlist=["SHIPPED_DIR"]).SHIPPED_DIR
 
 
 def run(profile_name, tmp_path, rows, out="out", per_file=False):

@@ -77,7 +77,7 @@ def test_a_hidden_role_file_is_a_parity_finding_that_re_conformance_does_not_see
     (tmp_path / "paths.tsv").write_text("".join(f"{p}\t1\n" for p in sorted(files)), encoding="utf-8")
     out = tmp_path / "out"
     out.mkdir()
-    Recognizer(load_profile("cae-sweep", ROOT / "profiles")).run(tmp_path / "paths.tsv", out)
+    Recognizer(load_profile("cae-sweep", __import__("recognizer.layout_profile", fromlist=["SHIPPED_DIR"]).SHIPPED_DIR)).run(tmp_path / "paths.tsv", out)
     found = [json.loads(x) for x in (out / "findings.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
     assert stray not in {f["path"] for f in found if f.get("grain") == "conformance"}     # RE's own measure is unchanged
 
@@ -89,7 +89,7 @@ def test_re_conformance_on_the_faulty_campaign_is_unchanged(tmp_path):
     (tmp_path / "paths.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
     out = tmp_path / "out"
     out.mkdir()
-    Recognizer(load_profile("cae-sweep", ROOT / "profiles")).run(tmp_path / "paths.tsv", out)
+    Recognizer(load_profile("cae-sweep", __import__("recognizer.layout_profile", fromlist=["SHIPPED_DIR"]).SHIPPED_DIR)).run(tmp_path / "paths.tsv", out)
     c = json.loads((out / "classes.json").read_text(encoding="utf-8"))["conformance"]
     assert c["checked"]["entries"] == 38 and c["findings_total"] == 5
     assert c["findings"]["naming"] == {"misnamed": 1}
@@ -97,7 +97,7 @@ def test_re_conformance_on_the_faulty_campaign_is_unchanged(tmp_path):
 
 # ---- the misnamed hint (row 2) ----------------------------------------------------------------------------------------------------------------
 def test_a_misnamed_design_point_is_unexpected_with_a_hint():
-    prof = load_profile("cae-sweep", ROOT / "profiles")
+    prof = load_profile("cae-sweep", __import__("recognizer.layout_profile", fromlist=["SHIPPED_DIR"]).SHIPPED_DIR)
     v = _run("cae-sweep-faulty")
     files = [f for a in prof.allowed_only for f in a.files]
     hints = el.misnamed_hints(v.violations, prof.path_grammar, prof.name_grammar, files)

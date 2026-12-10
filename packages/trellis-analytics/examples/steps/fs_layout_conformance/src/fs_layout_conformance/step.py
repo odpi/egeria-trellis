@@ -190,7 +190,7 @@ def _summary(blocks: list[dict]) -> str:
             continue
         if b.get("default_configuration") is False:
             own = ", ".join(b.get("overlays") or [])
-            parts[-1] += f" (non-default configuration{': your own ' + own if own else ''})"
+            parts[-1] += f" (non-default configuration{': ' + own if own else ''})"
     return " · ".join(parts)
 
 

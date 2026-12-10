@@ -29,6 +29,9 @@ def _shipped() -> set:
 
 
 ALL_ELEVEN = _shipped()
+#: trellis's own profiles (trellis-layout's TRELLIS_PROFILES_DIR), listed after pyegeria's shipped ones.
+TRELLIS = {"trellis-workspace", "trellis-worktree-copies"}
+LISTED = ALL_ELEVEN | TRELLIS
 #: Known to declare conformance rules / known to only recognise (a later profile may be either).
 CONFORMANCE = {"bids-dataset", "cae-sweep", "fea-sweep", "lakehouse-partitions"}
 RECOGNISE_ONLY = KNOWN - CONFORMANCE
@@ -76,14 +79,14 @@ def test_the_list_is_every_shipped_profile_with_its_facts():
     ids = {p["id"] for p in lpc.available_profiles()}
     from trellis_layout.recognizer.layout_profile import SHIPPED_DIR
 
-    assert ids == {p.stem for p in Path(SHIPPED_DIR).glob("*.yaml")} == ALL_ELEVEN and KNOWN <= ids
+    assert ids - TRELLIS == {p.stem for p in Path(SHIPPED_DIR).glob("*.yaml")} == ALL_ELEVEN and KNOWN <= ids and TRELLIS <= ids
     by = {p["id"]: p for p in lpc.available_profiles()}
     declared = {i for i, p in by.items() if p["declares_conformance"]}
     assert CONFORMANCE <= declared and not (RECOGNISE_ONLY & declared)
     for p in by.values():
         assert set(p) == {"id", "source", "path", "ok", "reason", "version", "status", "applies_to", "declares_conformance", "words"}
         assert p["version"] and p["words"].strip(), "never blank"
-        assert p["source"] == "shipped" and p["ok"] is True and p["reason"] == "" and p["path"] == ""
+        assert p["source"] == ("trellis" if p["id"] in TRELLIS else "shipped") and p["ok"] is True and p["reason"] == "" and p["path"] == ""
 
 
 def test_a_profile_with_no_line_gets_a_derived_line_never_blank(monkeypatch):
@@ -95,7 +98,7 @@ def test_a_profile_with_no_line_gets_a_derived_line_never_blank(monkeypatch):
 
 def test_every_known_profile_has_its_own_line_in_the_words_file():
     words = lpc._words_table()
-    assert KNOWN <= set(words) and set(words) <= ALL_ELEVEN, "every known profile has a line; no line is for a profile that is gone"
+    assert KNOWN <= set(words) and set(words) <= LISTED, "every known profile has a line; no line is for a profile that is gone"
 
 
 # ── the routes ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -105,7 +108,7 @@ def test_get_and_put_round_trip_and_make_no_egeria_call(api, registry, monkeypat
     client, headers = api
     _no_egeria(monkeypatch)
     r = client.get(f"/api/filesystems/{SLUG}/layout-profiles")
-    assert r.status_code == 200 and r.json()["chosen"] == [] and len(r.json()["available"]) == len(ALL_ELEVEN)
+    assert r.status_code == 200 and r.json()["chosen"] == [] and len(r.json()["available"]) == len(LISTED)
     r = client.put(f"/api/filesystems/{SLUG}/layout-profiles", headers=headers,
                    json={"profile_ids": ["code-repo", "bids-dataset"]})
     assert r.status_code == 200 and r.json()["chosen"] == ["bids-dataset", "code-repo"]
@@ -143,7 +146,7 @@ def test_an_unknown_or_composed_id_is_a_400_that_lists_every_id_and_stores_nothi
     r = client.put(f"/api/filesystems/{SLUG}/layout-profiles", headers=headers, json={"profile_ids": bad})
     d = r.json()["detail"]
     assert r.status_code == 400 and d["error"] == "unknown_profile_ids"
-    assert set(d["unknown"]) == {i.strip() for i in bad} - {"code-repo"} and set(d["available"]) == ALL_ELEVEN
+    assert set(d["unknown"]) == {i.strip() for i in bad} - {"code-repo"} and set(d["available"]) == LISTED
     assert _events(registry) == before, "a refused save changes nothing, not even the valid ids in it"
 
 
@@ -429,7 +432,7 @@ def test_an_unset_folder_says_so_in_words_and_lists_the_shipped_profiles(monkeyp
     monkeypatch.setattr(lpc, "profiles_dir_setting", lambda: "")
     state = lpc.profiles_dir_state()
     assert state["state"] == "not_set" and "no user profiles directory set" in state["words"]
-    assert {p["id"] for p in lpc.available_profiles()} == ALL_ELEVEN
+    assert {p["id"] for p in lpc.available_profiles()} == LISTED
 
 
 def test_a_missing_folder_says_so_in_words_and_lists_the_shipped_profiles(tmp_path, monkeypatch):
@@ -437,7 +440,7 @@ def test_a_missing_folder_says_so_in_words_and_lists_the_shipped_profiles(tmp_pa
     monkeypatch.setattr(lpc, "profiles_dir_setting", lambda: str(gone))
     state = lpc.profiles_dir_state()
     assert state["state"] == "missing" and str(gone) in state["words"] and "does not exist" in state["words"]
-    assert {p["id"] for p in lpc.available_profiles()} == ALL_ELEVEN
+    assert {p["id"] for p in lpc.available_profiles()} == LISTED
     (tmp_path / "a-file").write_text("x")
     assert lpc.profiles_dir_state(str(tmp_path / "a-file"))["state"] == "not_a_folder"
 
@@ -520,4 +523,49 @@ def test_a_profile_of_ones_own_runs_through_the_host_and_the_run_records_its_con
     assert mine["state"] == "checked" and mine["default_configuration"] is False and mine["overlays"] == ["my-bids"]
     assert shipped["default_configuration"] is True and shipped["overlays"] == []
     assert len(mine["config_sha256"]) == 64 and mine["config_sha256"] != shipped["config_sha256"]
-    assert "non-default configuration: your own my-bids" in row["summary"]
+    assert "non-default configuration: my-bids" in row["summary"]
+
+
+# ── trellis's own profiles (trellis-layout's TRELLIS_PROFILES_DIR): listed as "trellis", never as the owner's ─────────
+
+def test_trellis_profiles_are_listed_as_trellis_and_can_be_chosen(api, registry):
+    client, headers = api
+    body = client.get(f"/api/filesystems/{SLUG}/layout-profiles").json()
+    mine = {p["id"]: p for p in body["available"] if p["id"] in TRELLIS}
+    assert set(mine) == TRELLIS and all(p["source"] == "trellis" and p["ok"] and p["path"] == "" for p in mine.values())
+    r = client.put(f"/api/filesystems/{SLUG}/layout-profiles", json={"profile_ids": ["trellis-workspace"]}, headers=headers)
+    assert r.status_code == 200, r.text
+
+
+def test_a_profile_of_ones_own_with_a_trellis_id_refuses_both_naming_both_files(own_dir):
+    """Two extra folders define the id: both are listed with an error naming both files (never a silent override), until
+    the owner renames theirs."""
+    import trellis_layout
+
+    src = Path(trellis_layout.TRELLIS_PROFILES_DIR) / "trellis-worktree-copies.yaml"
+    _own(own_dir, "trellis-worktree-copies", src.read_text(encoding="utf-8"))
+    rows = [p for p in lpc.available_profiles() if p["id"] == "trellis-worktree-copies"]
+    assert [p["source"] for p in rows] == ["trellis", "user"] and not rows[0]["ok"] and not rows[1]["ok"]
+    for p in rows:
+        assert str(src) in p["reason"] and str(own_dir / "trellis-worktree-copies.yaml") in p["reason"]
+
+
+def test_the_step_is_handed_the_trellis_folder_then_the_owners(own_dir):
+    import trellis_layout
+
+    assert lpc.profile_dirs() == [str(trellis_layout.TRELLIS_PROFILES_DIR), str(own_dir)]
+
+
+def test_a_trellis_profile_runs_through_the_host(registry, attached, monkeypatch, tmp_path):
+    from resource_explorer.workflows.analysis import run_filesystem_analysis
+
+    monkeypatch.setattr(lpc, "profiles_dir_setting", lambda: "")
+    monkeypatch.setenv("RE_LAYOUT_WORK_DIR", str(tmp_path))
+    _walk(registry, ["ews-x/.git", "ews-x/a.py", "repo/README.md", "repo/src/x.py"])
+    lpc.save(registry, SLUG, ["trellis-workspace"], author="d")
+    _no_egeria(monkeypatch)
+    assert run_filesystem_analysis(SLUG, STEP, registry=registry).status == "ok"
+    _, (row,) = _stored(registry)
+    (block,) = json.loads(row["detail"]["resourceProperties"]["Profiles"])
+    assert block["profile_id"] == "trellis-workspace" and block["state"] == "recognised_only"
+    assert block["default_configuration"] is False and "trellis-workspace" in block["overlays"]

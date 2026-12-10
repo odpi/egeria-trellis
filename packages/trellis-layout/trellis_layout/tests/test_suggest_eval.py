@@ -43,7 +43,7 @@ _cache: dict = {}
 
 def top(tree):
     if tree not in _cache:
-        _cache[tree] = sg.suggest(Path(LISTS) / f"{tree}.paths.tsv", ROOT / "profiles")["top"]
+        _cache[tree] = sg.suggest(Path(LISTS) / f"{tree}.paths.tsv", __import__("recognizer.layout_profile", fromlist=["SHIPPED_DIR"]).SHIPPED_DIR)["top"]
     return _cache[tree]
 
 
