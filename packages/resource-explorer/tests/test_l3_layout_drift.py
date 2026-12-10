@@ -52,6 +52,10 @@ def work_dir(tmp_path, monkeypatch):
 # ── the step: what it hands the host ─────────────────────────────────────────────────────────────────────────────
 
 class FakeOds:
+    #: A host that keeps the findings and strips them (SurveyStepHost.run's reader answers this read True).
+    def keeps_layout_findings(self):
+        return True
+
     def __init__(self, paths, chosen=("bids-dataset",), files=None):
         self.rows = [{"file_path": p, "size_bytes": 10} for p in paths]
         self.events = [{"id": i, "locator": p, "kind": S.CHOICE_KIND, "choice": "chosen", "action": "set"}
@@ -68,9 +72,51 @@ class FakeOds:
         return list(self.rows)
 
 
-def _run(paths, chosen=("bids-dataset",), files=None):
-    (r,) = S.run(SimpleNamespace(slug=SLUG, ods=FakeOds(paths, chosen, files)))
+def _run(paths, chosen=("bids-dataset",), files=None, ods=None):
+    (r,) = S.run(SimpleNamespace(slug=SLUG, ods=ods or FakeOds(paths, chosen, files)))
     return r
+
+
+class OlderHostOds(FakeOds):
+    """A host from before L3: no `keeps_layout_findings` read at all."""
+    keeps_layout_findings = None
+
+    def __getattribute__(self, name):
+        if name == "keeps_layout_findings":
+            raise AttributeError(name)
+        return object.__getattribute__(self, name)
+
+
+@pytest.mark.parametrize("answer", ["older host", False, "yes", 1, "raises"])
+def test_a_host_that_does_not_say_it_keeps_them_is_never_handed_the_findings(answer):
+    """Version skew (review of #1218): a host whose store does not strip the key would store the paths in the result and
+    pass them on. Only an answer of exactly True hands them over."""
+    if answer == "older host":
+        ods = OlderHostOds(BIDS + ["stray.txt"])
+        assert not hasattr(ods, "keeps_layout_findings")
+    else:
+        ods = FakeOds(BIDS + ["stray.txt"])
+
+        def read():
+            if answer == "raises":
+                raise RuntimeError("cannot say")
+            return answer
+
+        ods.keeps_layout_findings = read
+    r = _run([], ods=ods)
+    assert r["state"] == "measured" and S.KEPT_VALUE_KEY not in r["value"]
+    assert "_kept" not in json.dumps(r), "nothing of them anywhere in the result"
+
+
+def test_the_reader_says_it_keeps_them_only_where_it_was_opened_to(tmp_path):
+    from resource_explorer.surveyors.survey_step_host import step_reader
+
+    url = f"sqlite:///{tmp_path / 'r.db'}"
+    ProjectRegistry(db_path=str(tmp_path / "r.db"))
+    with step_reader(url) as ods:
+        assert ods.keeps_layout_findings() is False, "the default, and the set-step and every other reader"
+    with step_reader(url, keeps_layout_findings=True) as ods:
+        assert ods.keeps_layout_findings() is True
 
 
 def test_a_checked_profile_hands_over_its_slimmed_findings_and_configuration():

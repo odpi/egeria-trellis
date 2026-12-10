@@ -219,7 +219,7 @@ def test_the_work_folder_holds_names_and_sizes_only_is_private_and_is_removed(wo
     seen = {}
     real = S.check_profile
 
-    def spy(pid, listing, work, dirs=()):
+    def spy(pid, listing, work, dirs=(), keep=False):
         seen["mode"] = stat.S_IMODE(os.stat(work).st_mode)
         seen["name"] = work.name
         seen["lines"] = listing.read_text().splitlines()
@@ -335,7 +335,7 @@ def test_a_sweep_by_another_run_never_takes_the_folder_of_a_run_in_progress(work
 
     real_check = S.check_profile
 
-    def spy(pid, listing, work, dirs=()):
+    def spy(pid, listing, work, dirs=(), keep=False):
         seen["swept"] = S.sweep_stale(work_dir)                    # another run starts now
         seen["still_there"] = work.exists()
         return real_check(pid, listing, work, dirs)

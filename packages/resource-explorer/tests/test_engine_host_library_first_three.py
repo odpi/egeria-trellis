@@ -240,7 +240,7 @@ def test_each_step_reads_only_through_the_typed_reads(install_steps, reg, egeria
     """What the step's code is handed is the typed reads and nothing else; a call to anything else is refused."""
     import importlib
 
-    from resource_explorer.surveyors.survey_step_host import STEP_ODS_METHODS
+    from resource_explorer.surveyors.survey_step_host import STEP_ODS_FLAGS, STEP_ODS_METHODS
 
     install_steps(step)
     user_code = importlib.import_module(f"{step}.step")
@@ -260,5 +260,5 @@ def test_each_step_reads_only_through_the_typed_reads(install_steps, reg, egeria
     egeria.add_action("ea-spy", request_type=request_type)
     _sweep(reg)
     _run_queue_once(reg)
-    assert seen["attrs"] == set(STEP_ODS_METHODS) and "query" in seen["query"]
+    assert seen["attrs"] == set(STEP_ODS_METHODS) | set(STEP_ODS_FLAGS) and "query" in seen["query"]
     assert egeria.actions["ea-spy"]["completion"]["guards"] == ["survey-completed"]

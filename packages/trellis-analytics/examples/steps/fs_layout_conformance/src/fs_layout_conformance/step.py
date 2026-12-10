@@ -13,7 +13,8 @@ Two kinds of chosen profile, never confused:
   no score.
 
 For drift between runs (RE layout L3), each checked profile's conformance and part findings (slimmed, at most
-`MAX_KEPT_FINDINGS`) and its configuration record go to the host under `KEPT_VALUE_KEY`. The host keeps them in
+`MAX_KEPT_FINDINGS`) and its configuration record go to the host under `KEPT_VALUE_KEY`, only when the host says it
+keeps them (`inputs.ods.keeps_layout_findings()` answers True: a host flag, not a registry read). The host keeps them in
 Resource Explorer and takes the key out of the result before it is stored: they are never part of the stored or
 published result.
 
@@ -132,6 +133,18 @@ def _rules(findings: list[dict]) -> tuple[list[dict], int]:
     return shown, max(0, len(ordered) - RULE_CAP)
 
 
+def host_keeps_findings(ods) -> bool:
+    """Does the host keep the findings for drift and strip them from the result (RE layout L3)? Only an answer of exactly
+    True; an older host (no such read), one that cannot say, or any other answer is no, and nothing is handed over."""
+    read = getattr(ods, "keeps_layout_findings", None)
+    if read is None:
+        return False
+    try:
+        return read() is True
+    except Exception:  # noqa: BLE001 - a host that cannot say does not keep them
+        return False
+
+
 def profile_dirs(ods) -> list[str]:
     """The host's own layout profile folders (RE layout L1), [] when it has none or cannot say (an older host)."""
     read = getattr(ods, "layout_profile_dirs", None)
@@ -158,7 +171,7 @@ def _configuration(classes: dict) -> dict:
     return {k: conf[k] for k in ("config_sha256", "default_configuration", "overlays", "chain") if k in conf}
 
 
-def check_profile(profile_id: str, listing: Path, work: Path, dirs: list[str] | tuple = ()) -> dict:
+def check_profile(profile_id: str, listing: Path, work: Path, dirs: list[str] | tuple = (), keep: bool = False) -> dict:
     """One chosen profile over the path list: its block of the result. Never raises for a profile it cannot run. `dirs`:
     the host's own profile folders; any other id is looked up across the shipped profiles and them (one file per id).
     A shipped id is loaded from the shipped profiles only, so a file in `dirs` that reuses it (which the host lists as
@@ -194,10 +207,11 @@ def check_profile(profile_id: str, listing: Path, work: Path, dirs: list[str] | 
     except (conformance.ConformanceError, OSError, ValueError) as exc:
         return {**block, "state": "unreadable", "reason": f"the conformance report could not be read: {str(exc)[:200]}"}
     rules, rules_more = _rules(s["findings"])
-    try:
-        block["_kept"] = kept_findings(out)
-    except (OSError, ValueError) as exc:
-        block["_kept"] = {"profile": None, "configuration": None, "findings": None, "unreadable": str(exc)[:200]}
+    if keep:                            # only for a host that keeps them (host_keeps_findings)
+        try:
+            block["_kept"] = kept_findings(out)
+        except (OSError, ValueError) as exc:
+            block["_kept"] = {"profile": None, "configuration": None, "findings": None, "unreadable": str(exc)[:200]}
     block.update({"declares_conformance": True, "state": "checked", "score": s["score"], "headline": conformance.headline(s),
                   "checked": s["checked"]["total"], "conformant": s["conformant"], "findings_total": s["findings_total"],
                   "by_kind_status": s["findings_by_kind_status"], "not_checked_files": s["not_checked_files"],
@@ -274,9 +288,10 @@ def run(inputs) -> list[dict]:
             return [_absent(slug, f"the walk's rows could not be read as a path list: {exc}", "unreadable rows")]
         blocks = []
         dirs = profile_dirs(inputs.ods)
+        keep = host_keeps_findings(inputs.ods)
         for pid in chosen:
             os.utime(work)         # a live run keeps its folder fresh, so another run's sweep never takes it
-            blocks.append(check_profile(pid, listing, work, dirs))
+            blocks.append(check_profile(pid, listing, work, dirs, keep))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     checked = [b for b in blocks if b["state"] == "checked"]
@@ -284,7 +299,7 @@ def run(inputs) -> list[dict]:
     if not checked and not recognised:
         why = "; ".join(f"{b['profile_id']}: {b.get('reason', 'unreadable')}" for b in blocks)
         return [_absent(slug, why, "unreadable: " + why)]
-    kept = {b["profile_id"]: b.pop("_kept") for b in blocks if "_kept" in b}
+    kept = {b["profile_id"]: b.pop("_kept") for b in blocks if "_kept" in b}     # empty unless the host keeps them
     capped = walk.get("capped")
     findings = sum(b.get("findings_total", 0) for b in checked)
     value = {"asOf": walk["run_id"], "Files Walked": len(rows), "Walk Capped": {1: "yes", 0: "no"}.get(capped, "not recorded"),

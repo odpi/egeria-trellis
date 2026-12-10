@@ -468,7 +468,7 @@ def test_f2_a_step_gets_no_registry_no_dsn_and_no_egeria_identity(staleness_inst
                              "table_keys", "filesystem_walk_runs", "filesystem_walk_files",
                              "filesystem_hash_matches", "filesystem_walk_not_walked",
                              "filesystem_own_reads", "filesystem_delta_logs", "schema_inventory",
-                             "layout_profile_dirs"}, seen["attrs"]   # no `query`; layout_profile_dirs: RE layout L1, from config.py
+                             "layout_profile_dirs", "keeps_layout_findings"}, seen["attrs"]   # no `query`; layout_profile_dirs: RE layout L1, from config.py; keeps_layout_findings: L3, the host's flag, not a read
     assert all(b is None for b in seen["bound"]), "a method is bound to the reader object"
     assert seen["identity"] == "none"
     # publishing still happened as the daemon, after the step returned
