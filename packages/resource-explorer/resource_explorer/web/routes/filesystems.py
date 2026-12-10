@@ -1525,6 +1525,19 @@ def get_filesystem_layout_profiles(slug: str) -> dict:
             "profiles_dir": state, "changed_at": lpc.last_change(registry, slug)}
 
 
+@router.get("/{slug}/layout-drift")
+def get_filesystem_layout_drift(slug: str) -> dict:
+    """Drift between the two newest layout conformance checks kept for this file system (RE layout L3): per profile of
+    the newest check, new, resolved, unchanged and changed findings (lists capped, secret-looking names withheld), or in
+    words why it is not compared. RE's own rows: no Egeria call, no file of the tree opened."""
+    from resource_explorer import layout_drift
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return layout_drift.compare(registry, slug)
+
+
 @router.put("/{slug}/layout-profiles")
 def put_filesystem_layout_profiles(slug: str, body: LayoutProfilesBody, request: Request) -> dict:
     """Replace the chosen set (an empty list clears it). Signed out is 401, then an unknown file system 404, then no write

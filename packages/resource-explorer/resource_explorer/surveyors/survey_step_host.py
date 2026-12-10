@@ -301,6 +301,10 @@ STEP_ODS_METHODS = ("row_count_snapshots", "commit_proofs", "catalogue_scope_eve
                     # fs_layout_conformance runs a profile the owner chose from it; project owner's decision, 2026-12-09)
                     "layout_profile_dirs")
 
+#: Names a step's reader carries that are NOT reads: the host's own answers, never sent to the reader's thread and not
+#: among the library's declared reads (`ODS_READS`). `keeps_layout_findings`: RE layout L3, see `StepOds`.
+STEP_ODS_FLAGS = ("keeps_layout_findings",)
+
 #: How long a step's read may wait for its answer.
 READ_TIMEOUT_SECONDS = 120
 
@@ -457,12 +461,18 @@ class StepOds:
     """What a step's `inputs.ods` is: RE's typed read methods (`STEP_ODS_METHODS`) and nothing else. No `query`,
     no registry, no URL, no connection: each method sends its name and arguments to the reader's own thread, which
     owns the read-only connection. Trusted in-process code can still reach RE internals (the thread list, the call
-    stack): this narrows what a step is handed, it is not a sandbox."""
-    __slots__ = STEP_ODS_METHODS
+    stack): this narrows what a step is handed, it is not a sandbox.
 
-    def __init__(self, requests, allow_slug_lists: bool = False):
+    One more name that is not a read: `keeps_layout_findings()`, the host's own answer (never the registry's) to whether
+    its store keeps fs_layout_conformance's findings for drift and strips them from the result (RE layout L3). It is not
+    one of the library's declared reads (`ODS_READS`); a host that does not have it is read as "no"."""
+    __slots__ = (*STEP_ODS_METHODS, *STEP_ODS_FLAGS)
+
+    def __init__(self, requests, allow_slug_lists: bool = False, keeps_layout_findings: bool = False):
         for name in STEP_ODS_METHODS:
             object.__setattr__(self, name, _remote(requests, name, allow_slug_lists))
+        keeps = bool(keeps_layout_findings)
+        object.__setattr__(self, "keeps_layout_findings", lambda: keeps)
 
     def __setattr__(self, name, value):
         raise AttributeError("a step's ODS reader is read-only")
@@ -538,9 +548,11 @@ class _Requests:
 
 
 @contextmanager
-def step_reader(database_url: str, *, allow_slug_lists: bool = False):
+def step_reader(database_url: str, *, allow_slug_lists: bool = False, keeps_layout_findings: bool = False):
     """A step's read-only ODS (`StepOds`) for the duration of the block. The connection is opened and used only in
-    the reader's own thread; the block's end stops the thread and closes it, and the reader refuses after that."""
+    the reader's own thread; the block's end stops the thread and closes it, and the reader refuses after that.
+    `keeps_layout_findings`: the caller's store keeps fs_layout_conformance's findings and strips them from the result
+    (`StepOds.keeps_layout_findings`, a flag, not a read); every other caller leaves it False, so the step never hands them over there."""
     import queue
     import threading
 
@@ -555,7 +567,7 @@ def step_reader(database_url: str, *, allow_slug_lists: bool = False):
             from trellis_analytics_re.ods import OdsUnreadable
 
             raise OdsUnreadable(problem)
-        yield StepOds(requests, allow_slug_lists)
+        yield StepOds(requests, allow_slug_lists, keeps_layout_findings)
     finally:
         requests.closed = True
         requests.put(None)
@@ -598,8 +610,14 @@ class SurveyStepHost:
 
         def store(annotations) -> int:
             if step == "fs_layout_conformance":
-                from resource_explorer import layout_conformance_host
+                from resource_explorer import layout_conformance_host, layout_drift
 
+                try:                                                      # drift between runs (RE layout L3): kept in RE,
+                    layout_drift.keep(registry, entity.slug, run, annotations)   # taken out of the result first
+                except Exception as exc:                                  # the result is stored regardless, saying so
+                    log.warning("layout findings for %s not kept", entity.slug, exc_info=True)
+                    for a in annotations:
+                        a.resource_properties[layout_drift.NOT_KEPT_KEY] = f"{type(exc).__name__}: {str(exc)[:200]}"
                 layout_conformance_host.apply(annotations, entity)       # the reach and the secret-name rule (F1 step 2)
             # One stored set per measure: the step's own under its name, each further declared measure under
             # `<step>:<measure>`, so a reader of the step's results never sees another measure's rows as its own.
@@ -614,7 +632,8 @@ class SurveyStepHost:
                 for key, group in groups.items())
 
         with contextlib.ExitStack() as stack:
-            ods = stack.enter_context(step_reader(registry.database_url))
+            # Only this store keeps (and strips) the layout findings, so only here does the step hand them over.
+            ods = stack.enter_context(step_reader(registry.database_url, keeps_layout_findings=step == "fs_layout_conformance"))
             # `source_report`: the previous process step's report as plain data, read by the engine host (step 4).
             host = HostContext(resource_type=self.entity_type, slug=entity.slug, producing_run=run,
                                ods=ods, connect=None, store=store,
@@ -623,6 +642,9 @@ class SurveyStepHost:
             # store and anything after it run as the host does.
             code = SurveyStep(self.manifest).code
             annotations = SurveyStep(self.manifest, code=_without_identity(code, stack.close)).run(host)
+        if step == "fs_layout_conformance":
+            for a in annotations:                                         # never returned, whether or not store ran
+                a.resource_properties.pop("Layout Findings", None)
         counts: dict[str, int] = {}
         for a in annotations:
             counts[a.envelope.result_state.value] = counts.get(a.envelope.result_state.value, 0) + 1

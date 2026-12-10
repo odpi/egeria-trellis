@@ -635,6 +635,40 @@ ANALYSIS_TABLE_ROWS_DDL = (
 )
 
 
+#: DDL for what a layout conformance run keeps for drift between runs (RE layout L3; record: docs/ddl-layout-findings-runs.md).
+#: Same rules as RESOURCE_SCOPE_EVENTS_DDL: ONE additive, idempotent block, CREATE ... IF NOT EXISTS only, no ALTER of an
+#: existing table, no data migration, no foreign keys, no question mark or colon-name token.
+#:
+#: One row per (file system, run of the `fs_layout_conformance` step, chosen profile), and one row with profile_id '' for a
+#: run that checked nothing (too many files, no walk, no profile chosen, unreadable rows). `run_id` is the run's own time,
+#: as in step_annotations. `record_json` holds, for a checked profile, its `profile` and `configuration` records and its
+#: slimmed conformance and part findings (paths among them: kept in RE, never published). Only the latest
+#: LAYOUT_FINDINGS_KEEP_RUNS runs per file system are kept; older rows are deleted when a run is recorded.
+LAYOUT_FINDINGS_RUNS_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS layout_findings_runs (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        slug             TEXT NOT NULL,
+        run_id           TEXT NOT NULL,
+        profile_id       TEXT NOT NULL DEFAULT '',
+        state            TEXT NOT NULL,
+        reason           TEXT NOT NULL DEFAULT '',
+        profile_version  TEXT NOT NULL DEFAULT '',
+        config_sha256    TEXT NOT NULL DEFAULT '',
+        findings_count   INTEGER,
+        record_json      TEXT NOT NULL DEFAULT '{}',
+        created_at       TEXT NOT NULL,
+        UNIQUE (slug, run_id, profile_id)
+    )
+    """,
+    ("CREATE INDEX IF NOT EXISTS idx_layout_findings_runs_slug "
+     "ON layout_findings_runs(slug, run_id)"),
+)
+
+#: Runs of the layout conformance step kept per file system for drift (RE layout L3): the newest and the one before it.
+LAYOUT_FINDINGS_KEEP_RUNS = 2
+
+
 #: DDL for a repository's contributor lists (REVIEW-QUESTIONS-AND-ANALYTICS-2026-10-22.md, addendum 1 (b); the project owner's go 2026-10-23, "Yes,
 #: build it"). Same rules as RESOURCE_SCOPE_EVENTS_DDL: ONE additive, idempotent CREATE TABLE IF NOT EXISTS, no ALTER of
 #: an existing table, no data migration, no foreign key, no question mark or colon-name token (the Postgres translator
@@ -4153,6 +4187,9 @@ class ProjectRegistry:
                 conn.execute(_ddl)
             # analysis_table_rows: ONE additive, idempotent block (see ANALYSIS_TABLE_ROWS_DDL; B1, owner's go 2026-11-02).
             for _ddl in ANALYSIS_TABLE_ROWS_DDL:
+                conn.execute(_ddl)
+            # layout_findings_runs: ONE additive, idempotent block (see LAYOUT_FINDINGS_RUNS_DDL; RE layout L3).
+            for _ddl in LAYOUT_FINDINGS_RUNS_DDL:
                 conn.execute(_ddl)
             # api_reference_*: ONE additive, idempotent block (see API_REFERENCE_DDL).
             for _ddl in API_REFERENCE_DDL:
@@ -9863,6 +9900,50 @@ class ProjectRegistry:
     #
     # `analysis_table_rows` (ANALYSIS_TABLE_ROWS_DDL). Written through `result_materializer.write_table_rows`, which
     # checks the rows against the declaration; read through `table_result.table_rows`, which applies it.
+
+    # ── Layout findings kept for drift (RE layout L3) ─────────────────────────────────────────────────────────────
+    #
+    # `layout_findings_runs` (LAYOUT_FINDINGS_RUNS_DDL). Written through `layout_drift.keep`, read through
+    # `layout_drift.compare`.
+
+    def record_layout_findings_run(self, slug: str, run: str, rows: list[dict],
+                                   keep_runs: int = LAYOUT_FINDINGS_KEEP_RUNS) -> list[str]:
+        """Keep one run's rows (each {profile_id, state, reason, profile_version, config_sha256, findings_count, record}),
+        replacing any the same run stored before, then remove every run of this file system but the newest `keep_runs`.
+        Returns the run ids removed."""
+        slug = self._normalize_slug(slug)
+        created_at = datetime.now(UTC).isoformat()
+        with self._conn() as conn:
+            conn.execute("DELETE FROM layout_findings_runs WHERE slug = ? AND run_id = ?", (slug, run))
+            conn.executemany(
+                "INSERT INTO layout_findings_runs (slug, run_id, profile_id, state, reason, profile_version, config_sha256, "
+                "findings_count, record_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [(slug, run, r.get("profile_id") or "", r["state"], r.get("reason") or "", r.get("profile_version") or "",
+                  r.get("config_sha256") or "", r.get("findings_count"), json.dumps(r.get("record") or {}, sort_keys=True),
+                  created_at) for r in rows])
+            runs = [dict(x)["run_id"] for x in conn.execute(
+                "SELECT DISTINCT run_id FROM layout_findings_runs WHERE slug = ? ORDER BY run_id DESC", (slug,)).fetchall()]
+            gone = runs[max(1, int(keep_runs)):]
+            for old in gone:
+                conn.execute("DELETE FROM layout_findings_runs WHERE slug = ? AND run_id = ?", (slug, old))
+            return gone
+
+    def layout_findings_runs(self, slug: str) -> list[dict]:
+        """The kept runs of this file system, newest first: [{run_id, rows: [{profile_id, state, reason, profile_version,
+        config_sha256, findings_count, record}]}]."""
+        slug = self._normalize_slug(slug)
+        with self._conn() as conn:
+            got = [dict(x) for x in conn.execute(
+                "SELECT run_id, profile_id, state, reason, profile_version, config_sha256, findings_count, record_json "
+                "FROM layout_findings_runs WHERE slug = ? ORDER BY run_id DESC, profile_id", (slug,)).fetchall()]
+        out: list[dict] = []
+        for g in got:
+            if not out or out[-1]["run_id"] != g["run_id"]:
+                out.append({"run_id": g["run_id"], "rows": []})
+            raw = g.pop("record_json")
+            g["record"] = raw if isinstance(raw, dict) else json.loads(raw or "{}")
+            out[-1]["rows"].append({k: v for k, v in g.items() if k != "run_id"})
+        return out
 
     def record_table_rows(self, resource_kind: str, slug: str, analysis_id: str, *, run: str,
                           rows: list[tuple[str, dict]]) -> int:

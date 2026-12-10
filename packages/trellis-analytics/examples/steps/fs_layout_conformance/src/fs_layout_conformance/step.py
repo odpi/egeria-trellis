@@ -12,6 +12,12 @@ Two kinds of chosen profile, never confused:
 - a profile that declares none: recognised only. Its recognition shares are reported; it is never "conformant" and has
   no score.
 
+For drift between runs (RE layout L3), each checked profile's conformance and part findings (slimmed, at most
+`MAX_KEPT_FINDINGS`) and its configuration record go to the host under `KEPT_VALUE_KEY`, only when the host says it
+keeps them (`inputs.ods.keeps_layout_findings()` answers True: a host flag, not a registry read). The host keeps them in
+Resource Explorer and takes the key out of the result before it is stored: they are never part of the stored or
+published result.
+
 Never a silent zero or a silent pass (the result's state is the library's four; the words say which absence it is):
 - no profile chosen: ``not_established``, "not measured · no profile chosen", nothing measured;
 - no walk: ``not_established``, "not measured · walk first";
@@ -42,6 +48,14 @@ RULE_CAP = 50
 MAX_ROWS = 1_000_000
 #: At most this many chosen profiles are run at once.
 PROFILE_CAP = 5
+#: What a run keeps per checked profile for drift between runs (RE layout L3): the conformance findings (and part
+#: findings), at most this many; above it the run keeps none and says how many there were. Measured on real trees: at most
+#: 91 conformance findings per profile (folder-level, not per file), about 15 KB.
+MAX_KEPT_FINDINGS = 100_000
+#: The finding keys kept: pyegeria.layout.findings.FINDING_KEYS, and what drift.diff reads to tell parts apart.
+KEPT_KEYS = ("finding_id", "path", "kind", "status", "rule_id", "reason", "grain", "part_of")
+#: The value key that carries the kept findings to the host, which takes it out before anything is stored or published.
+KEPT_VALUE_KEY = "Layout Findings"
 #: Folders this step makes are named with this prefix; a stale one (a killed worker) is removed at the next start.
 WORK_PREFIX = "re-layout-conformance-"
 STALE_AFTER_SECONDS = 3600
@@ -119,6 +133,18 @@ def _rules(findings: list[dict]) -> tuple[list[dict], int]:
     return shown, max(0, len(ordered) - RULE_CAP)
 
 
+def host_keeps_findings(ods) -> bool:
+    """Does the host keep the findings for drift and strip them from the result (RE layout L3)? Only an answer of exactly
+    True; an older host (no such read), one that cannot say, or any other answer is no, and nothing is handed over."""
+    read = getattr(ods, "keeps_layout_findings", None)
+    if read is None:
+        return False
+    try:
+        return read() is True
+    except Exception:  # noqa: BLE001 - a host that cannot say does not keep them
+        return False
+
+
 def profile_dirs(ods) -> list[str]:
     """The host's own layout profile folders (RE layout L1), [] when it has none or cannot say (an older host)."""
     read = getattr(ods, "layout_profile_dirs", None)
@@ -145,7 +171,7 @@ def _configuration(classes: dict) -> dict:
     return {k: conf[k] for k in ("config_sha256", "default_configuration", "overlays", "chain") if k in conf}
 
 
-def check_profile(profile_id: str, listing: Path, work: Path, dirs: list[str] | tuple = ()) -> dict:
+def check_profile(profile_id: str, listing: Path, work: Path, dirs: list[str] | tuple = (), keep: bool = False) -> dict:
     """One chosen profile over the path list: its block of the result. Never raises for a profile it cannot run. `dirs`:
     the host's own profile folders; any other id is looked up across the shipped profiles and them (one file per id).
     A shipped id is loaded from the shipped profiles only, so a file in `dirs` that reuses it (which the host lists as
@@ -181,12 +207,38 @@ def check_profile(profile_id: str, listing: Path, work: Path, dirs: list[str] | 
     except (conformance.ConformanceError, OSError, ValueError) as exc:
         return {**block, "state": "unreadable", "reason": f"the conformance report could not be read: {str(exc)[:200]}"}
     rules, rules_more = _rules(s["findings"])
+    if keep:                            # only for a host that keeps them (host_keeps_findings)
+        try:
+            block["_kept"] = kept_findings(out)
+        except (OSError, ValueError) as exc:
+            block["_kept"] = {"profile": None, "configuration": None, "findings": None, "unreadable": str(exc)[:200]}
     block.update({"declares_conformance": True, "state": "checked", "score": s["score"], "headline": conformance.headline(s),
                   "checked": s["checked"]["total"], "conformant": s["conformant"], "findings_total": s["findings_total"],
                   "by_kind_status": s["findings_by_kind_status"], "not_checked_files": s["not_checked_files"],
                   "content_fields": "not checked: no file content is read",
                   "rules": rules, "rules_more": rules_more})
     return block
+
+
+def kept_findings(out: Path) -> dict:
+    """What drift between two runs needs from one checked profile's outdir (RE layout L3): its `profile` and
+    `configuration` records (classes.json) and its conformance and part findings, slimmed to KEPT_KEYS. When there are more
+    than MAX_KEPT_FINDINGS, no findings are kept and `too_many` says how many there were."""
+    classes = json.loads((out / "classes.json").read_text(encoding="utf-8"))
+    kept, n = [], 0
+    with open(out / "findings.jsonl", encoding="utf-8") as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            f = json.loads(line)
+            if f.get("grain") == "conformance" or (f.get("grain") == "component" and f.get("part_of")):
+                n += 1
+                if n <= MAX_KEPT_FINDINGS:
+                    kept.append({k: f[k] for k in KEPT_KEYS if k in f})
+    record = {"profile": classes.get("profile"), "configuration": classes.get("configuration")}
+    if n > MAX_KEPT_FINDINGS:
+        return {**record, "findings": None, "too_many": n}
+    return {**record, "findings": kept}
 
 
 def _summary(blocks: list[dict]) -> str:
@@ -236,9 +288,10 @@ def run(inputs) -> list[dict]:
             return [_absent(slug, f"the walk's rows could not be read as a path list: {exc}", "unreadable rows")]
         blocks = []
         dirs = profile_dirs(inputs.ods)
+        keep = host_keeps_findings(inputs.ods)
         for pid in chosen:
             os.utime(work)         # a live run keeps its folder fresh, so another run's sweep never takes it
-            blocks.append(check_profile(pid, listing, work, dirs))
+            blocks.append(check_profile(pid, listing, work, dirs, keep))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     checked = [b for b in blocks if b["state"] == "checked"]
@@ -246,11 +299,14 @@ def run(inputs) -> list[dict]:
     if not checked and not recognised:
         why = "; ".join(f"{b['profile_id']}: {b.get('reason', 'unreadable')}" for b in blocks)
         return [_absent(slug, why, "unreadable: " + why)]
+    kept = {b["profile_id"]: b.pop("_kept") for b in blocks if "_kept" in b}     # empty unless the host keeps them
     capped = walk.get("capped")
     findings = sum(b.get("findings_total", 0) for b in checked)
     value = {"asOf": walk["run_id"], "Files Walked": len(rows), "Walk Capped": {1: "yes", 0: "no"}.get(capped, "not recorded"),
              "Profiles Chosen": len(chosen), "Profiles Checked": len(checked), "Findings": findings,
              "Profiles": json.dumps(blocks, sort_keys=True), "Rules Note": NAME_AND_DEPTH_WORDS, "basis": BASIS}
+    if kept:
+        value[KEPT_VALUE_KEY] = json.dumps(kept, sort_keys=True)     # the host keeps it in RE and takes it out of the result
     caveat = "; the walk was capped, so this is the walked part only" if capped == 1 else ""
     if not checked:
         # Only recognition-only profiles were chosen: said as such, never as conformant, never with a score.
