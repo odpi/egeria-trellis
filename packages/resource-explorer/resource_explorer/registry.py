@@ -17774,7 +17774,10 @@ class ProjectRegistry:
         # DVA: a person's verdict on a database column's data-class match (db_review.py). Sent to Egeria only on Send.
         "db_data_class": ("confirm", "reject"),
         # F1 step 2: the layout profiles a file system's owner chose (layout_profile_choice.py); one row per profile.
-        "fs_layout_profile": ("chosen",)}
+        "fs_layout_profile": ("chosen",),
+        # RE layout L4: a person's publish or withdraw of a chosen profile to Egeria (layout_publish.py). RE's record of
+        # the press; what exists is always read from Egeria.
+        "fs_layout_publish": ("published", "withdrawn")}
 
     def append_resource_scope_event(self, resource_type: str, slug: str, *, locator: str, kind: str,
                                     choice: str = "", action: str = "set", source: str = "person",

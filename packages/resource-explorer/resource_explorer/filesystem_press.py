@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 
 log = logging.getLogger(__name__)
@@ -31,9 +32,10 @@ RUN_KIND = "filesystem_press_run"
 
 #: press id (the card's `data-fs-act`) -> the press's label in the activity log.
 WHAT = {"survey": "Survey", "measure": "Measure beside Egeria's survey", "read-narratives": "Read narrative files",
-        "profile": "Profile data files", "match-classes": "Match data classes", "fingerprints": "Publish fingerprints"}
+        "profile": "Profile data files", "match-classes": "Match data classes", "fingerprints": "Publish fingerprints",
+        "layout-publish": "Publish layout to Egeria"}
 #: The presses that need the person's own Egeria session while they run.
-NEEDS_SESSION = frozenset({"profile", "match-classes", "fingerprints"})
+NEEDS_SESSION = frozenset({"profile", "match-classes", "fingerprints", "layout-publish"})
 #: A walk press's content work, said in its label: the walk that reads heads (Discovery) or hashes (Assessment).
 CONTENT_WORDS = {"heads": "narrative heads", "hashes": "content hashes"}
 
@@ -44,6 +46,8 @@ def label(target: dict) -> str:
     from resource_explorer.filesystem_stage_surveys import chain_label, chain_of
 
     what = WHAT.get(target.get("press"), "Press")
+    if target.get("press") == "layout-publish" and target.get("profile_id"):
+        what = f"{what} ({target['profile_id']}, {target.get('mode') or 'advisory'})"
     content = target.get("content") or ""
     if content in CONTENT_WORDS and (target.get("press"), content) in (("survey", "heads"), ("survey", "hashes"),
                                                                        ("measure", "hashes")):
@@ -132,7 +136,7 @@ def _open_activity(registry, slug: str, press: str, by: str, target: dict | None
 
 
 def enqueue(registry, slug: str, press: str, *, publish: bool = False, content: str = "",
-            chain: dict | None = None) -> dict | None:
+            chain: dict | None = None, extra: dict | None = None) -> dict | None:
     """Queue one press. Returns the route's answer, or None when this press cannot be queued HERE (it needs the person's
     Egeria session and this process cannot hold it): the caller then answers exactly as it always did. Raises
     `HTTPException(409)` with the in-flight words when the press (or, for narratives, any narrative read) is in flight."""
@@ -155,6 +159,8 @@ def enqueue(registry, slug: str, press: str, *, publish: bool = False, content: 
         target["content"] = content
     if chain_of(chain):
         target["chain"] = chain_of(chain)
+    for k, v in (extra or {}).items():
+        target.setdefault(k, v)            # a press's own request fields (a layout publish's profile and mode)
     held = False
     if press in NEEDS_SESSION:
         caller = current_caller.get()
@@ -198,7 +204,8 @@ def _route_function(press: str):
 
     return {"survey": r.run_filesystem_folder_survey, "measure": r.run_filesystem_walk_extensions,
             "read-narratives": r.run_filesystem_narrative_docs, "profile": r.run_filesystem_file_profiles,
-            "match-classes": r.run_filesystem_class_match, "fingerprints": r.publish_filesystem_fingerprints}[press]
+            "match-classes": r.run_filesystem_class_match, "fingerprints": r.publish_filesystem_fingerprints,
+            "layout-publish": r.queued_layout_publish}[press]
 
 
 def _request_for(press: str, target: dict):
@@ -209,7 +216,23 @@ def _request_for(press: str, target: dict):
         return r.FolderSurveyRequest(publish=bool(target.get("publish")), content=target.get("content") or "")
     if press == "measure":
         return r.WalkExtensionsRequest(publish=bool(target.get("publish")), content=target.get("content") or "heads")
+    if press == "layout-publish":
+        return r.LayoutPublishBody(profile_id=target.get("profile_id") or "", mode=target.get("mode") or "advisory")
     return None
+
+
+#: The running press's progress line, set by `run` around the press: `say_progress(words)` puts the words on the run's
+#: activity row ("<press> · by <who> · <words>"), so the card's following line shows how far a long press has got.
+_progress: ContextVar = ContextVar("filesystem_press_progress", default=None)
+
+
+def say_progress(words: str) -> None:
+    sink = _progress.get()
+    if sink is not None:
+        try:
+            sink(words)
+        except Exception:  # progress is best effort; the press goes on
+            log.debug("progress line not written", exc_info=True)
 
 
 def _close(registry, entry_id: str, what: str, by: str, status: str, words: str, publish: bool, press: str,
@@ -254,7 +277,12 @@ def run(target: dict, result_ref: str):
                 inner = getattr(fn, "__wrapped__", fn)
                 req = _request_for(press, target)
                 started = time.monotonic()
-                result = inner(slug, req) if req is not None else inner(slug)
+                token = _progress.set(lambda words: registry.update_activity_status(
+                    result_ref, "running", summary=f"{what} · by {by or 'an unnamed caller'} · {words}"))
+                try:
+                    result = inner(slug, req) if req is not None else inner(slug)
+                finally:
+                    _progress.reset(token)
                 seconds = time.monotonic() - started
     except presser_hold.PresserSignInExpired as exc:
         words = f"not done · {exc}"

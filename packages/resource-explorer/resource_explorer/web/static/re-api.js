@@ -348,6 +348,15 @@ export const runFilesystemAnalysis = (slug, analysisId, { chain = null } = {}) =
  *  `{ slug, chosen: [id], available: [{ id, version, status, applies_to, declares_conformance, words }], changed_at }`. */
 export const getFilesystemLayoutProfiles = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-profiles`);
 export const getFilesystemLayoutDrift = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-drift`);
+/** RE layout L4: per chosen profile, its state in Egeria and what a publish would write. Reads only. */
+export const getFilesystemLayoutPublish = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-publish`);
+/** RE layout L4: WRITES TO EGERIA. Publish one chosen profile's layout and bind the root folder to it, in `mode`.
+ *  Queued: answers `{ status: 'started', activity_id }` (follow the row), or, where it cannot be queued, the outcome. */
+export const publishFilesystemLayout = (slug, profileId, mode) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/layout-publish`, { profile_id: profileId, mode, queued: true });
+/** RE layout L4: WRITES TO EGERIA. Detach the root folder from the profile's rule; never deletes. */
+export const withdrawFilesystemLayout = (slug, profileId) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/layout-withdraw`, { profile_id: profileId });
 /** Replace the chosen set (an empty list clears it): `{ slug, chosen, added, removed }`. */
 export const putFilesystemLayoutProfiles = (slug, profileIds) =>
   put(`/api/filesystems/${encodeURIComponent(slug)}/layout-profiles`, { profile_ids: profileIds });
