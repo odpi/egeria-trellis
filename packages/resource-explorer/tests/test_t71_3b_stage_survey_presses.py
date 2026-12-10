@@ -102,7 +102,7 @@ def test_four_stage_surveys_each_a_chain_of_existing_steps(world):
     assert [p["stage"] for p in plan["stages"]] == ["scouting", "discovery", "assessment", "analysis"]
     assert _ids(plan, "scouting") == ["check", "walk"]                          # "Get a quick overview": Check, then the walk
     assert _ids(plan, "discovery") == ["heads"]
-    assert _ids(plan, "assessment") == ["hashes", "layout", "permissions", "duplicates", "activity"]
+    assert _ids(plan, "assessment") == ["hashes", "suggest", "layout", "permissions", "duplicates", "activity"]
     assert _ids(plan, "analysis") == ["profile", "match", "narratives", "signals", "change"]
     scouting = plan["stages"][0]
     assert scouting["default"] is True and not any(p["default"] for p in plan["stages"][1:])

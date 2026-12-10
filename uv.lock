@@ -37,6 +37,7 @@ members = [
     "trellis-step-fs-duplicates",
     "trellis-step-fs-layout-conformance",
     "trellis-step-fs-layout-signals",
+    "trellis-step-fs-layout-suggest",
     "trellis-step-fs-permissions",
     "trellis-step-hub-tables",
     "trellis-step-schema-comparison",
@@ -11112,6 +11113,22 @@ dependencies = [
 requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.6.1,<0.8" }]
 
 [[package]]
+name = "trellis-step-fs-layout-suggest"
+source = { editable = "packages/trellis-analytics/examples/steps/fs_layout_suggest" }
+dependencies = [
+    { name = "egeria-trellis-analytics" },
+    { name = "trellis-layout" },
+    { name = "trellis-step-fs-layout-conformance" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "egeria-trellis-analytics", specifier = ">=0.7,<0.8" },
+    { name = "trellis-layout" },
+    { name = "trellis-step-fs-layout-conformance" },
+]
+
+[[package]]
 name = "trellis-step-fs-permissions"
 source = { editable = "packages/trellis-analytics/examples/steps/fs_permissions" }
 dependencies = [
@@ -11248,6 +11265,7 @@ dev = [
     { name = "trellis-step-fs-duplicates" },
     { name = "trellis-step-fs-layout-conformance" },
     { name = "trellis-step-fs-layout-signals" },
+    { name = "trellis-step-fs-layout-suggest" },
     { name = "trellis-step-fs-permissions" },
     { name = "trellis-step-hub-tables" },
     { name = "trellis-step-schema-comparison" },
@@ -11280,6 +11298,7 @@ dev = [
     { name = "trellis-step-fs-duplicates", editable = "packages/trellis-analytics/examples/steps/fs_duplicates" },
     { name = "trellis-step-fs-layout-conformance", editable = "packages/trellis-analytics/examples/steps/fs_layout_conformance" },
     { name = "trellis-step-fs-layout-signals", editable = "packages/trellis-analytics/examples/steps/fs_layout_signals" },
+    { name = "trellis-step-fs-layout-suggest", editable = "packages/trellis-analytics/examples/steps/fs_layout_suggest" },
     { name = "trellis-step-fs-permissions", editable = "packages/trellis-analytics/examples/steps/fs_permissions" },
     { name = "trellis-step-hub-tables", editable = "packages/trellis-analytics/examples/steps/hub_tables" },
     { name = "trellis-step-schema-comparison", editable = "packages/trellis-analytics/examples/steps/schema_comparison" },

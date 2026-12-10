@@ -211,6 +211,7 @@ export function layoutBodyHtml(ui) {
   const btn = (act, label, on, help) => `<button type="button" data-fs-act="${act}" ${on ? '' : 'disabled'} title="${esc(help)}"
     class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(label)}</button>`;
   return `<div data-fs-layout>${basis}
+    ${suggestionsHtml(ui)}
     <div class="mt-s2 text-caveat text-ink">${esc(W.choose(LAYOUT_PROFILE_CAP))}</div>
     ${profilesDirHtml(data.profiles_dir)}
     ${profileListHtml(data, draft, signedIn)}
@@ -249,4 +250,120 @@ export function wireLayoutPicks(host, { data, draft, signedIn, step, walkKept })
     if (p.checked) draft.add(p.dataset.fsLayoutPick); else draft.delete(p.dataset.fsLayoutPick);
     refresh();
   }));
+}
+
+/* ── RE layout L2: profiles suggested from the walk's names (the `fs_layout_suggest` step) ──────────────────────────────
+ *
+ * Shown above the chooser. Nothing is chosen until the owner presses Choose, and Choose saves through the same
+ * PUT /layout-profiles as Save (the same choice event, the same validation). The words say "suggested from names", never
+ * "detected" or "is a"; the generic fallback is never offered as a fit; building blocks never appear (the step drops
+ * them). Profiles a pyegeria without `search_dirs` cannot rank are named as "not suggested yet", never left out. */
+
+export const SUGGEST_STEP = 'fs_layout_suggest';
+
+export const SUGGEST_WORDS = {
+  heading: 'Suggested from names',
+  press: 'Suggest from names',
+  pressing: 'Suggesting…',
+  pressHelp: "Ranks the layout profiles against the newest walk's file names. Opens no file; chooses nothing; publishes nothing.",
+  pressOffWalk: 'Suggest is off: no walk has kept its per-file rows yet',
+  notRun: 'not suggested yet: press Suggest from names',
+  notRead: 'the stored suggestions could not be read',
+  namesRead: (date) => `names read from the walk of ${date}`,
+  choose: 'Choose',
+  chosen: 'chosen',
+  chooseHelp: (ids) => `Add ${ids.join(' and ')} to this file system's saved choice (nothing else changes)`,
+  chooseOffSignIn: 'sign in to choose',
+  chooseOffFull: (cap) => `at most ${cap} profiles can be chosen; remove one below first`,
+  fit: (word) => `fit: ${word}`,
+  composition: 'together',
+  yours: 'yours',
+  trellis: 'trellis',
+  fallback: (id) => `${id} is the fallback, not a fit`,
+  notYetYours: (ids) => `your own profiles are not suggested yet (${ids.join(', ')}): choose them by hand below`,
+  notYetTrellis: (ids) => `trellis's own profiles are not suggested yet (${ids.join(', ')}): choose them by hand below`,
+  notLoaded: (id, why) => `not ranked: ${id} · ${why}`,
+};
+
+const FIT_BARS = { strong: '▮▮▮', some: '▮▮▯', weak: '▮▯▯' };
+
+/** The step's entry in the card's `view.derived`, or null. */
+export function suggestStepOf(derived) {
+  return ((derived && derived.steps) || []).find((s) => s.step === SUGGEST_STEP || s.analysis_id === SUGGEST_STEP) || null;
+}
+
+const parseJson = (raw, empty) => {
+  if (raw === undefined || raw === null || raw === '') return empty;
+  try { return typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return undefined; }
+};
+
+/** The stored suggestions: { suggestions, fallback, notYet, notLoaded }, or null when any part cannot be read. */
+export function parseSuggestions(result) {
+  const v = (result && result.values) || {};
+  const out = { suggestions: parseJson(v.Suggestions, []), fallback: parseJson(v.Fallback, null),
+    notYet: parseJson(v['Not Suggested Yet'], {}), notLoaded: parseJson(v['Not Loaded'], []) };
+  if (!Array.isArray(out.suggestions) || !Array.isArray(out.notLoaded) || out.notYet === undefined || out.fallback === undefined) return null;
+  return out;
+}
+
+function suggestionHtml(s, chosen, signedIn, busy) {
+  const W = SUGGEST_WORDS;
+  const ids = Array.isArray(s.choose) ? s.choose : [];
+  const already = ids.length && ids.every((i) => chosen.has(i));
+  const adds = ids.filter((i) => !chosen.has(i)).length;
+  const full = chosen.size + adds > LAYOUT_PROFILE_CAP;
+  const off = !!busy || already || !signedIn || full || !ids.length;
+  const why = already ? '' : !signedIn ? W.chooseOffSignIn : full ? W.chooseOffFull(LAYOUT_PROFILE_CAP) : W.chooseHelp(ids);
+  const badge = s.source === 'yours' ? W.yours : s.source === 'trellis' ? W.trellis : s.kind === 'composition' ? W.composition : '';
+  const version = s.version ? ` ${s.version}` : '';
+  return `<li class="py-[1px] text-caveat" data-fs-suggest-row="${esc(s.profile_id)}" data-fs-suggest-kind="${esc(s.kind || 'profile')}" data-fs-suggest-source="${esc(s.source || '')}">
+    <span class="font-glyph text-accent-ink" aria-hidden="true">${esc(FIT_BARS[s.fit] || '▯▯▯')}</span>
+    <span class="text-ink">${esc(s.profile_id)}${esc(version)}</span>${badge ? ` <span class="text-provenance text-accent-ink" data-fs-suggest-badge>${esc(badge)}</span>` : ''}
+    <span class="text-provenance text-ink-muted" data-fs-suggest-fit>${esc(W.fit(s.fit || 'weak'))}</span>
+    <button type="button" data-fs-act="layout-choose" data-fs-layout-choose="${esc(ids.join(','))}" ${off ? 'disabled' : ''} title="${esc(why)}"
+      class="ml-s2 shrink-0 cursor-pointer rounded-sm border ${off ? 'border-rule-strong text-ink-muted' : 'border-accent text-accent-ink'} bg-transparent px-2 py-[1px] text-caveat disabled:cursor-default">${esc(already ? W.chosen : W.choose)}</button>
+    <div class="ml-s3 text-provenance text-ink-muted" data-fs-suggest-reasons>${(s.reasons || []).map((r) => esc(r)).join(' · ')}</div></li>`;
+}
+
+/** The suggestions block. `ui` = { suggest (the step's derived entry), data (GET /layout-profiles), signedIn, busy,
+ *  suggestWalkKept (a walk has kept rows the step can read) }. */
+export function suggestionsHtml(ui) {
+  const W = SUGGEST_WORDS;
+  const { suggest: step, data, signedIn, busy } = ui || {};
+  const walkKept = ui && ui.suggestWalkKept !== undefined ? ui.suggestWalkKept : !!(ui && ui.walkKept);
+  if (!step) return '';
+  const pressOn = !busy && step.installed && walkKept;
+  const press = `<button type="button" data-fs-act="layout-suggest" ${pressOn ? '' : 'disabled'} title="${esc(walkKept ? W.pressHelp : W.pressOffWalk)}"
+    class="shrink-0 cursor-pointer rounded-sm border ${pressOn ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(busy === 'layout-suggest' ? W.pressing : W.press)}</button>`;
+  const head = `<div class="flex flex-wrap items-baseline gap-s2"><span class="text-caveat text-ink">${esc(W.heading)}</span>${press}</div>`;
+  let body;
+  if (!step.installed) {
+    body = `<div class="text-provenance text-state-warn" data-fs-suggest-state="not_installed">${esc(step.missing_reason || '')}</div>`;
+  } else if (!step.run || !(step.results || []).length) {
+    body = `<div class="text-provenance text-ink-muted" data-fs-suggest-state="not_run">${esc(walkKept ? W.notRun : W.pressOffWalk)}</div>`;
+  } else {
+    const r = step.results[0];
+    const v = r.values || {};
+    const parsed = parseSuggestions(r);
+    const when = dayOf(v.asOf);
+    const frame = `<div class="text-provenance text-ink-muted" data-fs-suggest-frame>${esc([r.summary || '', when ? W.namesRead(when) : '',
+      v['Walk Capped'] === 'yes' ? LAYOUT_WORDS.cappedNote : ''].filter(Boolean).join(' · '))}</div>`;
+    if (r.state === 'not_established' || r.state === 'not_applicable') {
+      body = `<div data-fs-suggest-state="${esc(r.state)}">${frame}${r.reason ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(r.reason)}</div>` : ''}</div>`;
+    } else if (parsed === null) {
+      body = `<div data-fs-suggest-state="unreadable">${frame}<div class="text-provenance text-state-warn">${esc(W.notRead)}</div></div>`;
+    } else {
+      const chosen = new Set((data && data.chosen) || []);
+      const list = parsed.suggestions.length
+        ? `<ul class="m-0 list-none p-0" data-fs-suggest-list>${parsed.suggestions.map((s) => suggestionHtml(s, chosen, signedIn, busy)).join('')}</ul>` : '';
+      const fb = !parsed.suggestions.length && parsed.fallback
+        ? `<div class="ml-s3 text-provenance text-ink-muted" data-fs-suggest-fallback>${esc(W.fallback(parsed.fallback.profile_id))}</div>` : '';
+      const ny = parsed.notYet || {};
+      const notYet = [(ny.yours || []).length ? W.notYetYours(ny.yours) : '', (ny.trellis || []).length ? W.notYetTrellis(ny.trellis) : '']
+        .filter(Boolean).map((t) => `<div class="ml-s3 text-provenance text-state-warn" data-fs-suggest-not-yet>${esc(t)}</div>`).join('');
+      const gone = parsed.notLoaded.map((x) => `<div class="ml-s3 text-provenance text-ink-muted" data-fs-suggest-not-loaded="${esc(x.profile_id)}">${esc(W.notLoaded(x.profile_id, x.reason || ''))}</div>`).join('');
+      body = `<div data-fs-suggest-state="${esc(r.state)}">${frame}${list}${fb}${notYet}${gone}</div>`;
+    }
+  }
+  return `<div class="mt-s2" data-fs-suggest>${head}${body}</div>`;
 }

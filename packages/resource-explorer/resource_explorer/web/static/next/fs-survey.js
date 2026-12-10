@@ -35,7 +35,7 @@ import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystem
 import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, findRunningPress } from '/static/next/fs-press-queue.js';
 import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, stoppedWords, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
-import { LAYOUT_STEP, LAYOUT_WORDS, layoutStepOf, layoutAnswer, layoutRows, layoutBodyHtml, wireLayoutPicks } from '/static/next/fs-layout-profiles.js';
+import { LAYOUT_STEP, LAYOUT_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, layoutAnswer, layoutRows, layoutBodyHtml, wireLayoutPicks } from '/static/next/fs-layout-profiles.js';
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
 import { fmtBytesDecimal as fmtBytes } from '/static/next/stages/native-report.js';
 import { whenMs, localTime, daysSince } from '/static/next/format.js';
@@ -651,7 +651,8 @@ export function sectionRows(view) {
 export const SECTION_KEYS = ['files', 'measures', 'profiles', 'classes', 'layout', 'derived'];
 /** The section a press fills, opened once for the paint after it (no preference written). */
 export const PRESS_FILLS = { survey: 'files', measure: 'measures', profile: 'profiles', 'read-egeria': 'profiles',
-  'match-classes': 'classes', derive: 'derived', 'layout-save': 'layout', 'layout-check': 'layout' };
+  'match-classes': 'classes', derive: 'derived', 'layout-save': 'layout', 'layout-check': 'layout', 'layout-suggest': 'layout',
+  'layout-choose': 'layout' };
 
 /** The whole card. `busy` is 'survey' | 'check' | 'publish' | 'measure' | 'publish-measures' | 'profile' | 'read-egeria' |
  *  'publish-profiles' | 'derive' | 'read-narratives' | 'match-classes' | ''. */
@@ -732,7 +733,8 @@ function layoutSectionHtml(view, fold, layout) {
   const step = layoutStepOf(view.derived);
   const data = view.layout_profiles || null;
   const ui = { data, error: (layout && layout.error) || view.layout_profiles_error || '', draft: (layout && layout.draft) || new Set((data && data.chosen) || []),
-    signedIn: !!whoAmI(), busy: (layout && layout.busy) || '', step, walkKept: derivable(view).includes(LAYOUT_STEP) };
+    signedIn: !!whoAmI(), busy: (layout && layout.busy) || '', step, walkKept: derivable(view).includes(LAYOUT_STEP),
+    suggest: suggestStepOf(view.derived), suggestWalkKept: derivable(view).includes(SUGGEST_STEP) };
   return sectionHtml('layout', fold.open, LAYOUT_WORDS.heading, layoutAnswer(data, step), 'data-fs-layout-section', layoutBodyHtml(ui));
 }
 
@@ -776,7 +778,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     const open = openMap();
     host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote, queuedLine, stage, stageUi,
       layout: { draft: layoutDraft, error: layoutError, busy: busy && busy.startsWith('layout-') ? busy : '' } });
-    host.querySelectorAll('[data-fs-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsAct)));
+    host.querySelectorAll('[data-fs-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsAct, b)));
     host.querySelectorAll('[data-fs-stage-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsStageAct)));
     host.querySelectorAll('[data-fs-stage-run]').forEach((b) => b.addEventListener('click', () => runStage(b.dataset.fsStageRun)));
     if (view && view.layout_profiles) {
@@ -852,7 +854,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     if (out && out.status === 'started' && out.activity_id) await follow(out.activity_id, act);
     return out;
   };
-  const press = async (act) => {
+  const press = async (act, el = null) => {
     error = '';
     layoutError = '';
     queuedLine = '';
@@ -885,6 +887,23 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
         // The draft replaces the saved set; the server refuses an unknown id (with the list) and a missing permission.
         try {
           await putFilesystemLayoutProfiles(slug, [...(layoutDraft || [])]);
+          layoutDraft = null;                      // re-seeded from what was saved
+        } catch (e) { layoutError = e.message || String(e); }
+      }
+      else if (act === 'layout-suggest') {
+        try {
+          const started = await runFilesystemAnalysis(slug, SUGGEST_STEP);
+          const f = activityFailure(await pollActivity(started.activity_id, { intervalMs: 500 }));
+          if (f) layoutError = `${SUGGEST_STEP}: ${failureText(f)}`;
+        } catch (e) { layoutError = e.message || String(e); }
+      }
+      else if (act === 'layout-choose') {
+        // L2: one click adds the suggested profile(s) to the SAVED choice, through the same PUT as Save (the same event,
+        // the same validation). The saved set is what is added to; ticks not yet saved are dropped with the repaint.
+        const ids = String((el && el.dataset && el.dataset.fsLayoutChoose) || '').split(',').filter(Boolean);
+        const saved = (view && view.layout_profiles && view.layout_profiles.chosen) || [];
+        try {
+          if (ids.length) await putFilesystemLayoutProfiles(slug, [...new Set([...saved, ...ids])]);
           layoutDraft = null;                      // re-seeded from what was saved
         } catch (e) { layoutError = e.message || String(e); }
       }
