@@ -48,12 +48,13 @@ function backend() {
     if (method === 'GET' && /\/layout-publish$/.test(u)) return ok(STATE.read);
     if (method === 'POST' && /\/layout-publish$/.test(u)) return ok(STATE.press);
     if (method === 'POST' && /\/layout-withdraw$/.test(u)) return ok(STATE.withdraw);
+    if (method === 'GET' && /\/api\/activity\/act-1$/.test(u)) return ok(STATE.activity);
     return ok({});
   };
 }
 
-async function setUp(read, { press = null, withdraw = null } = {}) {
-  STATE = { read, press, withdraw };
+async function setUp(read, { press = null, withdraw = null, activity = null } = {}) {
+  STATE = { read, press, withdraw, activity };
   const { document, window } = makeDomEnvironment();
   backend();
   ensureLoaderRegistered();
@@ -110,7 +111,7 @@ test('the press sends the mode chosen on its row, then the card re-reads and sho
   await tick(120);
   const [sent] = writes();
   assert.match(sent.u, /\/api\/filesystems\/lab\/layout-publish$/);
-  assert.deepEqual(sent.body, { profile_id: 'alpha-sweep', mode: 'enforced' });
+  assert.deepEqual(sent.body, { profile_id: 'alpha-sweep', mode: 'enforced', queued: true }, 'the press is always asked to be queued');
   const a = row(host, 'alpha-sweep');
   assert.equal(a.dataset.fsPublishState, 'published');
   assert.match(text(a), /published \(enforced\) by tester/);
@@ -163,4 +164,16 @@ test('a publish state that cannot be read is said, and the rest of the section s
   await tick();
   assert.match(text(host2.querySelector('[data-fs-publish-read-failed]')), /what is published could not be read: .*synthetic: Egeria down/);
   assert.ok(host2.querySelector('[data-fs-layout-profile-row="alpha-sweep"]'), 'the profiles list still draws');
+});
+
+test('a queued publish is followed on its activity row, and a run that stopped part way says so', async () => {
+  const words = 'Not published: the layout was created in zone(s) a-default, not none as asked. In Egeria now: the layout (created).';
+  const { host } = await setUp(PUB([ALPHA]), {
+    press: { status: 'started', slug: 'lab', press: 'layout-publish', activity_id: 'act-1', run_id: 'r-1' },
+    activity: { id: 'act-1', status: 'error', summary: `Publish layout to Egeria (alpha-sweep, advisory) · by tester · ${words}`,
+      detail: JSON.stringify({ press: 'Publish layout to Egeria (alpha-sweep, advisory)', press_id: 'layout-publish', stage: 'finished', error: words }) } });
+  row(host, 'alpha-sweep').querySelector('[data-fs-act="layout-publish"]').click();
+  await tick(200);
+  assert.ok(CALLS.some((c) => c.method === 'GET' && /\/api\/activity\/act-1$/.test(c.u)), 'the run is followed');
+  assert.match(text(host.querySelector('[data-fs-publish-error]')), /created in zone\(s\) a-default, not none as asked/);
 });

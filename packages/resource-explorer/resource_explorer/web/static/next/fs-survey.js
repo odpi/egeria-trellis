@@ -937,7 +937,14 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
           const out = act === 'layout-publish'
             ? await publishFilesystemLayout(slug, id, (pick && pick.value) || 'advisory')
             : await withdrawFilesystemLayout(slug, id);
-          if (out && out.state !== 'published' && out.state !== 'withdrawn') layoutPublishError = out.words || '';
+          if (out && out.status === 'started' && out.activity_id) {
+            // A queued publish: its row says how far it has got (segments n of m); its end says how it came out.
+            const { entry, unclaimed } = await followPress(out.activity_id, { onTick: (e) => { queuedLine = pressLineOf(e); paint(act); } });
+            queuedLine = pressLineOf(entry);
+            const f = unclaimed ? null : activityFailure(entry);
+            if (unclaimed) layoutPublishError = QUEUE_WORDS.unclaimed;
+            else if (f) layoutPublishError = failureText(f);
+          } else if (out && out.state !== 'published' && out.state !== 'withdrawn') layoutPublishError = out.words || '';
         } catch (e) { layoutPublishError = e.message || String(e); }
         layoutPublishBusy = '';
       }

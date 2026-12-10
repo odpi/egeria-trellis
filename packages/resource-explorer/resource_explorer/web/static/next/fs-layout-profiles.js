@@ -237,7 +237,7 @@ export const PUBLISH_WORDS = {
   publish: 'Publish to Egeria', publishing: 'Publishing…',
   withdraw: 'Withdraw', withdrawing: 'Withdrawing…',
   publishHelp: 'Writes to Egeria: the layout, the layout-standard rule and the binding listed here, each only if it is not there already',
-  withdrawHelp: "Writes to Egeria: detaches this folder from the layout-standard rule; that layout-standard rule is marked deprecated when no folder is left on it. Nothing is deleted",
+  withdrawHelp: 'Writes to Egeria: detaches this folder from the layout-standard rule. The layout and the layout-standard rule stay for other folders; nothing is deleted or deprecated',
   signIn: 'sign in to publish',
   modeLabel: 'mode',
   modes: { advisory: 'advisory', enforced: 'enforced' },
@@ -248,7 +248,7 @@ export const PUBLISH_WORDS = {
 };
 const zonesWords = (z) => (Array.isArray(z) ? (z.length ? z.join(', ') : 'none, so every Egeria user can read it') : 'not read');
 const TWO = 'two layout-standard rules';
-const CAN_PUBLISH = new Set(['not published', 'published', 'withdrawn', TWO]);
+const CAN_PUBLISH = new Set(['not published', 'published', 'withdrawn', TWO, 'partly published']);
 const CAN_WITHDRAW = new Set(['published', TWO]);
 
 function publishRowHtml(p, { signedIn, busy, modes, defaultMode }) {

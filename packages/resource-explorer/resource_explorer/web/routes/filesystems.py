@@ -1571,6 +1571,8 @@ def put_filesystem_layout_profiles(slug: str, body: LayoutProfilesBody, request:
 class LayoutPublishBody(BaseModel):
     profile_id: str
     mode: str = "advisory"
+    #: Queue the publish as one run in the person's session (the card always does); false runs it in the request.
+    queued: bool = False
 
 
 class LayoutWithdrawBody(BaseModel):
@@ -1646,24 +1648,14 @@ def _layout_publish_words(r: dict) -> tuple[str, str]:
     return ("ok" if r.get("state") == "published" else "error"), str(r.get("words") or "")[:200]
 
 
-@router.post("/{slug}/layout-publish")
-@_logged_press("Publish layout to Egeria", publish=True, outcome=_layout_publish_words)
-def publish_filesystem_layout(slug: str, body: LayoutPublishBody, request: Request) -> dict:
-    """WRITES TO EGERIA, on the person's press only: the profile's layout (shared), the rule for this mode and the
-    folder's zones, ImplementedBy, and the root folder's GovernedBy, each found before it is created (a second press
-    creates nothing). Signed out 401, unknown 404, no write permission 403; then 409 when publishing cannot help
-    (#1219's refusal) or a press of this profile is running, 400 for a profile that is not chosen or a mode that is not
-    one, 422 for a profile that cannot be published (with why), 403 when a zone would hide what is written or the
-    person could not see it (nothing is created). A press that stops part way answers its state, "partly published",
-    and which parts exist."""
+def _layout_publish_checked(registry: ProjectRegistry, slug: str, body: LayoutPublishBody, author: str):
+    """Every refusal of a layout publish, before anything is written; the same checks when the press is made and
+    again when its queued run starts. Answers (prep, folder_guid, folder_zones)."""
     from resource_explorer import layout_profile_choice as lpc
     from resource_explorer import layout_publish as lp
-    from resource_explorer.web.routes.catalogue_scope import _require_author
     from resource_explorer.web.routes.curate import require_resource_write
     from resource_explorer.zone_access import AccessUnreadable, EgeriaAccessReader
 
-    author = _require_author(request, "publish a layout to Egeria")
-    registry = ProjectRegistry()
     if not registry.filesystem_exists(slug):
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
     require_resource_write(registry, "filesystem", slug, "decision")
@@ -1685,14 +1677,23 @@ def publish_filesystem_layout(slug: str, body: LayoutPublishBody, request: Reque
         folder_zones = _layout_folder_zones(folder_guid, reader)
     except AccessUnreadable as exc:
         raise HTTPException(status_code=409, detail=f"the folder's zones could not be read ({exc}); nothing was written") from exc
-    for zones, what in ((prep.profile_zones, f"the layout of {prep.profile_id}"), (folder_zones, "the folder's rule")):
+    for zones, what in ((prep.profile_zones, f"the layout of {prep.profile_id}"),
+                        (folder_zones, "the folder's layout-standard rule")):
         refused = lp.zone_refusal(author, zones, what=what, control_for=reader.control,
                                   account_for=lambda: reader.account(author))
         if refused:
             raise HTTPException(status_code=403, detail=refused)
+    return prep, folder_guid, folder_zones
+
+
+def _layout_publish_run(registry: ProjectRegistry, slug: str, body: LayoutPublishBody, author: str,
+                        progress=None) -> dict:
+    from resource_explorer import layout_publish as lp
+
+    prep, folder_guid, folder_zones = _layout_publish_checked(registry, slug, body, author)
     try:
         out = lp.publish(prep, mode=body.mode, folder_guid=folder_guid, folder_zones=folder_zones,
-                         gateway=lp.egeria_gateway())
+                         gateway=lp.egeria_gateway(), progress=progress)
     except lp.Busy as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if out.state == lp.PUBLISHED:
@@ -1700,12 +1701,54 @@ def publish_filesystem_layout(slug: str, body: LayoutPublishBody, request: Reque
     return {"slug": slug, **out.as_dict()}
 
 
+@router.post("/{slug}/layout-publish")
+@_logged_press("Publish layout to Egeria", publish=True, outcome=_layout_publish_words)
+def publish_filesystem_layout(slug: str, body: LayoutPublishBody, request: Request) -> dict:
+    """WRITES TO EGERIA, on the person's press only: the profile's layout (shared), the layout-standard rule for this
+    mode and the folder's zones, ImplementedBy, and the root folder's GovernedBy, each found before it is created (a
+    second press creates nothing). Signed out 401, unknown 404, no write permission 403; then 409 when publishing cannot
+    help (#1219's refusal) or a press of this profile is running, 400 for a profile that is not chosen or a mode that is
+    not one, 422 for a profile that cannot be published (with why), 403 when a zone would hide what is written, the
+    person could not see it, or Egeria would add the person's default zones (nothing is created). A press that stops
+    part way answers its state, "partly published", and which parts exist.
+
+    `queued: true` (the card's press): every check above runs now, then the publish is ONE queued run in the person's
+    own Egeria session (a large profile is hundreds of Egeria calls), answering `{status: started, activity_id}`; its
+    activity row says how far it has got. Where this process cannot hold the session it runs here, as before."""
+    from resource_explorer.web.routes.catalogue_scope import _require_author
+
+    author = _require_author(request, "publish a layout to Egeria")
+    registry = ProjectRegistry()
+    if body.queued:
+        from resource_explorer import filesystem_press
+
+        _layout_publish_checked(registry, slug, body, author)
+        queued = filesystem_press.enqueue(registry, slug, "layout-publish",
+                                          extra={"profile_id": body.profile_id, "mode": body.mode})
+        if queued is not None:
+            return queued
+    return _layout_publish_run(registry, slug, body, author)
+
+
+def queued_layout_publish(slug: str, req: LayoutPublishBody) -> dict:
+    """The queued run of a layout publish (`filesystem_press.run`), as the person who pressed, inside their held
+    session: the checks again (anything may have changed since the press), then the publish, its progress said on
+    the run's activity row."""
+    from resource_explorer import filesystem_press
+    from resource_explorer.run_queue import requested_by
+
+    return _layout_publish_run(ProjectRegistry(), slug, req, requested_by(), progress=filesystem_press.say_progress)
+
+
+queued_layout_publish.press_meta = ("Publish layout to Egeria", _layout_publish_words, True)
+
+
 @router.post("/{slug}/layout-withdraw")
 @_logged_press("Withdraw layout from Egeria", publish=True,
                outcome=lambda r: ("ok", str(r.get("words") or "")[:200]))
 def withdraw_filesystem_layout(slug: str, body: LayoutWithdrawBody, request: Request) -> dict:
-    """WRITES TO EGERIA, on the press only: detaches the root folder's GovernedBy from the profile's rule(s); a rule no
-    folder is left on is marked DEPRECATED. Never deleted. 409 when publishing cannot help here, 502 when Egeria fails
+    """WRITES TO EGERIA, on the press only: detaches the root folder's GovernedBy from the profile's layout-standard
+    rule(s), and nothing else: no rule is deprecated or deleted (project owner, 2026-12-10). 409 when publishing cannot help here, 502 when Egeria fails
     part way (the words say what was done)."""
     from resource_explorer import layout_publish as lp
     from resource_explorer.web.routes.catalogue_scope import _require_author

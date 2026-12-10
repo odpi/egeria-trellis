@@ -26,6 +26,7 @@ class FakeEgeria:
         self.writes: list[tuple] = []
         self.fail: dict[str, Exception] = {}
         self.hidden: set[str] = set()
+        self.default_zones: list[str] = []       # what Egeria's access connector adds to every create
         self._n = 0
 
     def _new(self, kind: str, qn: str, **props) -> str:
@@ -49,7 +50,8 @@ class FakeEgeria:
     def create_layout(self, qualified_name, *, display_name, description, version, additional_properties, zones):
         self._maybe_fail("create_layout")
         self.writes.append(("create_layout", qualified_name, tuple(zones)))
-        return self._new("layout", qualified_name, zones=list(zones), additionalProperties=additional_properties)
+        return self._new("layout", qualified_name, zones=sorted({*zones, *self.default_zones}),
+                         additionalProperties=additional_properties)
 
     def create_segment(self, parent_guid, position, segment, *, parent_is_schema_type, qualified_name, anchor_guid):
         self._maybe_fail("create_segment")
@@ -78,7 +80,7 @@ class FakeEgeria:
     def create_rule(self, qualified_name, *, display_name, mode, description, version, additional_properties, zones):
         self._maybe_fail("create_rule")
         self.writes.append(("create_rule", qualified_name, tuple(zones)))
-        return self._new("rule", qualified_name, mode=mode, zones=list(zones), contentStatus="ACTIVE",
+        return self._new("rule", qualified_name, mode=mode, zones=sorted({*zones, *self.default_zones}), contentStatus="ACTIVE",
                          createdBy="person-a", createTime="2026-12-10T21:00:00Z")
 
     def read_rule(self, rule_guid):
@@ -116,6 +118,15 @@ class FakeEgeria:
     def deprecate_rule(self, rule_guid):
         self.writes.append(("deprecate_rule", rule_guid))
         self.elements[rule_guid]["contentStatus"] = lp.DEPRECATED
+
+    def activate_rule(self, rule_guid):
+        self._maybe_fail("activate_rule")
+        self.writes.append(("activate_rule", rule_guid))
+        self.elements[rule_guid]["contentStatus"] = lp.ACTIVE
+
+    def zones_of(self, guid):
+        self._maybe_fail("zones_of")
+        return list(self.elements[guid].get("zones") or [])
 
 
 @pytest.fixture(scope="module")
@@ -282,25 +293,25 @@ def test_a_second_press_of_the_same_profile_while_one_runs_is_refused(cae):
         lock.release()
 
 
-# ── withdraw: detach, and deprecate only when no folder is left; never purge ─────────────────────────────────────
+# ── withdraw: detach only (project owner, 2026-12-10); never deprecate, never purge ─────────────────────────────────
 
-def test_withdraw_detaches_and_deprecates_a_rule_no_folder_is_left_on(cae):
+def test_withdraw_only_detaches_never_deprecates_or_deletes(cae):
+    """Project owner, 2026-12-10: detach only. The person may not see every folder a shared rule governs."""
     eg = FakeEgeria()
     out = lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
     w = lp.withdraw("cae-sweep", folder_guid=FOLDER, gateway=eg)
     rule = eg.by_qn[out.rule_qn]
-    assert w["state"] == lp.WITHDRAWN and w["deprecated"] == [out.rule_qn] and "nothing was deleted" in w["words"]
-    assert eg.elements[rule]["contentStatus"] == lp.DEPRECATED and rule in eg.elements
+    assert w["state"] == lp.WITHDRAWN and w["detached"] == [out.rule_qn] and "nothing was deleted or deprecated" in w["words"]
+    assert eg.elements[rule]["contentStatus"] == lp.ACTIVE and (FOLDER, rule) not in eg.governed
+    assert not any(k[0] == "deprecate_rule" for k in eg.writes)
     assert eg.by_qn[cae.layout_qn] in eg.elements, "the layout stays"
 
 
-def test_withdraw_keeps_a_rule_other_folders_still_use(cae):
+def test_withdraw_leaves_other_folders_bound(cae):
     eg = FakeEgeria()
     out = lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
     lp.publish(cae, mode=lp.ADVISORY, folder_guid=OTHER_FOLDER, folder_zones=[], gateway=eg)
-    w = lp.withdraw("cae-sweep", folder_guid=FOLDER, gateway=eg)
-    assert w["kept"] == [out.rule_qn] and w["deprecated"] == []
-    assert eg.elements[eg.by_qn[out.rule_qn]]["contentStatus"] != lp.DEPRECATED
+    lp.withdraw("cae-sweep", folder_guid=FOLDER, gateway=eg)
     assert (OTHER_FOLDER, eg.by_qn[out.rule_qn]) in eg.governed
 
 
@@ -384,3 +395,67 @@ def test_zone_refusal(monkeypatch):
     assert "no security control that grants reading" in hidden and "survey engine" in hidden
     assert "cannot both create in and see" in refusal(["team-zone"])
     assert refusal(["team-zone"], _account(securityGroups=["team"])) == ""
+
+
+# ── after review: republish after withdraw, zones Egeria adds, progress ──────────────────────────────────────────────
+
+def test_publish_onto_a_deprecated_rule_makes_it_active_again_and_creates_nothing(cae):
+    eg = FakeEgeria()
+    out = lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
+    lp.withdraw("cae-sweep", folder_guid=FOLDER, gateway=eg)
+    rule = eg.by_qn[out.rule_qn]
+    eg.deprecate_rule(rule)          # as someone in Egeria (or this branch's first build) may have left it
+    creates = [w for w in eg.writes if w[0].startswith("create")]
+    again = lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
+    assert again.state == lp.PUBLISHED and again.parts["rule"]["state"] == "found deprecated, made active again"
+    assert eg.elements[rule]["contentStatus"] == lp.ACTIVE and (FOLDER, rule) in eg.governed
+    assert [w for w in eg.writes if w[0].startswith("create")] == creates, "no second rule, no second layout"
+    s = lp.profile_state(cae, folder_guid=FOLDER, gateway=eg, record=None)
+    assert s["state"] == lp.PUBLISHED
+
+
+def test_a_rule_that_cannot_be_made_active_again_is_never_bound(cae):
+    eg = FakeEgeria()
+    lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
+    lp.withdraw("cae-sweep", folder_guid=FOLDER, gateway=eg)
+    eg.deprecate_rule(eg.by_qn[cae.rule_qn(lp.ADVISORY, [])])
+    eg.fail["activate_rule"] = lp.LayoutGatewayError("update: 403")
+    out = lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
+    assert out.state == lp.PARTLY and "could not be made active again" in out.words
+    assert not eg.governed
+
+
+def test_a_folder_bound_to_a_deprecated_rule_is_not_shown_as_published(cae):
+    eg = FakeEgeria()
+    out = lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
+    eg.elements[eg.by_qn[out.rule_qn]]["contentStatus"] = lp.DEPRECATED
+    s = lp.profile_state(cae, folder_guid=FOLDER, gateway=eg, record=None)
+    assert s["state"] == lp.PARTLY and "DEPRECATED" in s["words"]
+
+
+def test_zones_egeria_adds_on_create_stop_the_press_and_are_named(cae):
+    eg = FakeEgeria()
+    eg.default_zones = ["publisher-default"]
+    out = lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
+    assert out.state == lp.PARTLY
+    assert "the layout was created in zone(s) publisher-default, not none as asked" in out.words
+    assert not any(w[0] == "create_segment" for w in eg.writes), "nothing is built on an element in the wrong zones"
+
+
+def test_the_press_says_how_far_it_has_got(cae):
+    said = []
+    lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=FakeEgeria(), progress=said.append)
+    assert said[0] == "the layout" and "segments 25 of 27" in said and "segments 27 of 27" in said
+    assert said[-1] == "the layout-standard rule and the folder's binding"
+
+
+def test_an_account_with_default_zones_is_refused_before_any_write(monkeypatch):
+    monkeypatch.delenv("RE_ZONE_RULE", raising=False)
+    controls = {"open-zone": {"associatedSecurityList": {"DEFAULT": ["allUsers"]}}}
+    acct = _account(otherProperties={"defaultZones": ["publisher-default"]})
+    refused = lp.zone_refusal("person-a", [], what="the layout", control_for=controls.get, account_for=lambda: acct)
+    assert "default zones (publisher-default)" in refused and "Nothing was created" in refused
+    same = _account(otherProperties={"defaultZones": ["open-zone"]})
+    assert lp.zone_refusal("person-a", ["open-zone"], what="x", control_for=controls.get, account_for=lambda: same) == ""
+    assert "could not be read" in lp.zone_refusal("person-a", [], what="x", control_for=controls.get,
+                                                   account_for=lambda: None)

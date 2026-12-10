@@ -35,6 +35,7 @@ ADVISORY, ENFORCED = "advisory", "enforced"
 MODES = (ADVISORY, ENFORCED)
 DEFAULT_MODE = ADVISORY
 DEPRECATED = "DEPRECATED"
+ACTIVE = "ACTIVE"
 
 #: ImplementedBy: the rule is the design (end 1) and the layout its implementation (end 2), as notebook 05 links it
 #: (`link_design_to_implementation(rule, layout)`) and pyegeria's `get_directory_layout` reads it (layout at end 2).
@@ -267,7 +268,8 @@ class LayoutGateway(Protocol):
     def governed_folders(self, rule_guid: str) -> list[str]: ...
     def link_governed_by(self, folder_guid: str, rule_guid: str) -> None: ...
     def unlink_governed_by(self, folder_guid: str, rule_guid: str) -> None: ...
-    def deprecate_rule(self, rule_guid: str) -> None: ...
+    def activate_rule(self, rule_guid: str) -> None: ...
+    def zones_of(self, guid: str) -> list[str]: ...
 
 
 # ── once only: one press of a profile at a time ──────────────────────────────────────────────────────────────────
@@ -311,7 +313,7 @@ class _Stop(Exception):
 
 
 def publish(prep: Prepared, *, mode: str, folder_guid: str, folder_zones: list[str],
-            gateway: LayoutGateway) -> Outcome:
+            gateway: LayoutGateway, progress=None) -> Outcome:
     """Publish `prep` and bind `folder_guid` to it, once only. Each part is found before it is created and read back
     after; the first part that fails stops the press, and the outcome says which parts exist (never "published").
     Raises Busy when another press of this profile is running, ValueError for a profile that cannot be published."""
@@ -323,12 +325,12 @@ def publish(prep: Prepared, *, mode: str, folder_guid: str, folder_zones: list[s
     if not lock.acquire(blocking=False):
         raise Busy(f"a publish of {prep.profile_id} is already running")
     try:
-        return _publish(prep, mode, folder_guid, list(folder_zones or []), gateway)
+        return _publish(prep, mode, folder_guid, list(folder_zones or []), gateway, progress or (lambda words: None))
     finally:
         lock.release()
 
 
-def _publish(prep: Prepared, mode: str, folder_guid: str, folder_zones: list[str], gateway) -> Outcome:
+def _publish(prep: Prepared, mode: str, folder_guid: str, folder_zones: list[str], gateway, progress) -> Outcome:
     from pyegeria.core.directory_layout import segments_to_template
 
     rule_qn = prep.rule_qn(mode, folder_zones)
@@ -336,10 +338,13 @@ def _publish(prep: Prepared, mode: str, folder_guid: str, folder_zones: list[str
     out = Outcome(prep.profile_id, PARTLY, "", mode=mode, layout_qn=prep.layout_qn, rule_qn=rule_qn, parts=parts,
                   not_carried=prep.not_carried_words())
     try:
+        progress("the layout")
         layout_guid = _once(parts, "layout", gateway, prep.layout_qn, "DirectorySchemaType", lambda: gateway.create_layout(
             prep.layout_qn, display_name=f"{prep.profile_id} {prep.version} layout", description=prep.description,
-            version=prep.version, additional_properties=prep.additional_properties, zones=prep.profile_zones))
-        _segments(parts, prep, layout_guid, gateway)
+            version=prep.version, additional_properties=prep.additional_properties, zones=prep.profile_zones),
+            zones=prep.profile_zones)
+        _segments(parts, prep, layout_guid, gateway, progress)
+        progress("reading the layout back")
         stored = _guard(parts, "check", "the layout could not be read back", lambda: gateway.read_layout(layout_guid))
         unlinked = _not_linked(prep, stored)
         if unlinked:
@@ -352,10 +357,13 @@ def _publish(prep: Prepared, mode: str, folder_guid: str, folder_zones: list[str
             raise _Stop("the layout stored in Egeria under this name differs from this profile's; a changed profile "
                         "needs a new version")
         parts["check"] = {"ok": True}
+        progress("the layout-standard rule and the folder's binding")
         rule_guid = _once(parts, "rule", gateway, rule_qn, "LayoutStandardRule", lambda: gateway.create_rule(
             rule_qn, display_name=f"{prep.profile_id} {prep.version} layout ({mode})", mode=mode,
             description=prep.description, version=prep.version, additional_properties=prep.additional_properties,
-            zones=folder_zones))
+            zones=folder_zones), zones=folder_zones)
+        if parts["rule"]["state"] == "found":
+            _active(parts, gateway, rule_guid)
         _implemented_by(parts, gateway, rule_guid, layout_guid)
         _bind(parts, prep, gateway, folder_guid, rule_guid)
     except _Stop as stop:
@@ -375,8 +383,10 @@ def _guard(parts: dict, part: str, what: str, call):
         raise _Stop(f"{what} ({exc})") from exc
 
 
-def _once(parts: dict, part: str, gateway, qn: str, type_name: str, create) -> str:
-    """Find `qn`, else create it; never a second one. "Not visible" is a refusal, never a create."""
+def _once(parts: dict, part: str, gateway, qn: str, type_name: str, create, *, zones: list[str]) -> str:
+    """Find `qn`, else create it; never a second one. "Not visible" is a refusal, never a create. What is created has
+    its zones read back: Egeria's access connector adds the creator's account `defaultZones` to the zones asked for
+    (OpenMetadataAccessSecurityConnector.getZonesForUser), so an element in other zones than these stops the press."""
     try:
         guid = gateway.find(qn, type_name)
     except NotVisible as exc:
@@ -391,7 +401,36 @@ def _once(parts: dict, part: str, gateway, qn: str, type_name: str, create) -> s
         return guid
     guid = _guard(parts, part, f"{_PART_WORDS[part]} could not be created", create)
     parts[part] = {"state": "created", "guid": guid, "qualified_name": qn}
+    got = _guard(parts, part, f"the zones of {_PART_WORDS[part]} could not be read back", lambda: gateway.zones_of(guid))
+    if set(got) != {z for z in zones if z}:
+        parts[part].update(zones=sorted(got))
+        raise _Stop(f"{_PART_WORDS[part]} was created in zone(s) {_zone_words(got)}, not {_zone_words(zones)} as asked "
+                    "(Egeria adds the creator's default zones); people outside those zones cannot see it and would make "
+                    "a second copy. Ask an Egeria administrator to correct its zones before publishing again")
     return guid
+
+
+def _zone_words(zones) -> str:
+    zones = sorted({z for z in zones or [] if z})
+    return ", ".join(zones) if zones else "none"
+
+
+def _active(parts: dict, gateway, rule_guid: str) -> None:
+    """A found rule that a withdraw marked DEPRECATED is made ACTIVE again before it is bound, and read back; a
+    publish never binds a folder to a deprecated rule."""
+    rule = _guard(parts, "rule", "the layout-standard rule could not be read", lambda: gateway.read_rule(rule_guid))
+    if rule is None:
+        parts["rule"].update(state="failed", error="not readable")
+        raise _Stop("the layout-standard rule was found but could not be read")
+    if rule.content_status != DEPRECATED:
+        return
+    _guard(parts, "rule", "the deprecated layout-standard rule could not be made active again",
+           lambda: gateway.activate_rule(rule_guid))
+    back = _guard(parts, "rule", "the layout-standard rule could not be read back", lambda: gateway.read_rule(rule_guid))
+    if back is None or back.content_status != ACTIVE:
+        parts["rule"].update(state="failed", error=f"reads back as {getattr(back, 'content_status', 'nothing')}")
+        raise _Stop("the deprecated layout-standard rule did not read back as ACTIVE")
+    parts["rule"]["state"] = "found deprecated, made active again"
 
 
 def _walk(segments, parent_path: str = ""):
@@ -402,7 +441,11 @@ def _walk(segments, parent_path: str = ""):
         yield from _walk(seg.get("children") or [], path)
 
 
-def _segments(parts: dict, prep: Prepared, layout_guid: str, gateway) -> None:
+#: How often the segment walk says where it is (a large profile is hundreds of Egeria calls).
+PROGRESS_EVERY = 25
+
+
+def _segments(parts: dict, prep: Prepared, layout_guid: str, gateway, progress=lambda words: None) -> None:
     tally = {"total": prep.segment_count(), "created": 0, "found": 0}
     parts["segments"] = tally
     guids = {"": layout_guid}
@@ -424,6 +467,9 @@ def _segments(parts: dict, prep: Prepared, layout_guid: str, gateway) -> None:
                 raise _Stop(f"the segment {path} could not be created ({exc})") from exc
             tally["created"] += 1
         guids[path] = guid
+        done = tally["created"] + tally["found"]
+        if done % PROGRESS_EVERY == 0 or done == tally["total"]:
+            progress(f"segments {done} of {tally['total']}")
     tally["state"] = "found" if not tally["created"] else "created"
 
 
@@ -520,34 +566,27 @@ def _existing(parts: dict) -> str:
 # ── withdraw ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def withdraw(profile_id: str, *, folder_guid: str, gateway: LayoutGateway) -> dict:
-    """Detach this folder's GovernedBy from every rule of `profile_id`; a rule no folder is left on is set DEPRECATED
-    and read back. Never purged. {"state", "words", "detached", "deprecated", "kept"}."""
+    """Detach this folder's GovernedBy from every layout-standard rule of `profile_id`, and read the folder back.
+    Nothing else: no rule is marked DEPRECATED and nothing is deleted.
+
+    **Decision (project owner, 2026-12-10):** withdraw is detach only. A rule may govern folders the person
+    withdrawing cannot read (Egeria hides them), so "no folder is left on it" cannot be known, and deprecating it
+    could change what Egeria checks for someone else. A rule no folder uses stays ACTIVE and governs nothing.
+    {"state", "words", "detached"}."""
     rules = [r for r in gateway.folder_rules(folder_guid) if _same_profile(r, profile_id)]
     if not rules:
         return {"state": NOT_PUBLISHED, "words": f"{profile_id} is not bound to this folder in Egeria; nothing to withdraw",
-                "detached": [], "deprecated": [], "kept": []}
-    detached, deprecated, kept = [], [], []
+                "detached": []}
+    detached = []
     for r in rules:
         gateway.unlink_governed_by(folder_guid, r.guid)
         detached.append(r.qualified_name)
-        if gateway.governed_folders(r.guid):
-            kept.append(r.qualified_name)          # other folders still use it
-            continue
-        if r.content_status != DEPRECATED:
-            gateway.deprecate_rule(r.guid)
-        back = gateway.read_rule(r.guid)
-        if back is None or back.content_status != DEPRECATED:
-            raise LayoutGatewayError(f"the layout-standard rule {r.qualified_name} did not read back as DEPRECATED")
-        deprecated.append(r.qualified_name)
     left = [r for r in gateway.folder_rules(folder_guid) if _same_profile(r, profile_id)]
     if left:
         raise LayoutGatewayError(f"{len(left)} layout-standard rule(s) of {profile_id} are still on the folder after the detach")
-    words = f"Withdrawn: {profile_id} no longer governs this folder"
-    if deprecated:
-        words += "; its layout-standard rule is marked DEPRECATED (no folder is left on it; nothing was deleted)"
-    if kept:
-        words += "; its layout-standard rule stays for the other folders bound to it"
-    return {"state": WITHDRAWN, "words": words + ".", "detached": detached, "deprecated": deprecated, "kept": kept}
+    return {"state": WITHDRAWN, "detached": detached,
+            "words": (f"Withdrawn: {profile_id} no longer governs this folder. The layout and its layout-standard rule "
+                      "stay in Egeria for any other folder bound to them; nothing was deleted or deprecated.")}
 
 
 # ── the card's state per chosen profile ──────────────────────────────────────────────────────────────────────────
@@ -572,6 +611,9 @@ def profile_state(prep: Prepared, *, folder_guid: str, gateway: LayoutGateway | 
         r = rules[0]
         p = parse_rule_qualified_name(r.qualified_name) or {}
         current = (p.get("version"), p.get("cfg8")) == (prep.version, prep.cfg8)
+        if r.content_status == DEPRECATED:
+            return {**base, "state": PARTLY, "rule": r.qualified_name,
+                    "words": "bound to a layout-standard rule that is marked DEPRECATED. Publish again to make it active"}
         return {**base, "state": PUBLISHED, "mode": p.get("mode", ""), "rule": r.qualified_name, "current": current,
                 "published_by": r.created_by, "published_at": r.create_time,
                 "words": f"published ({p.get('mode', '')}) by {r.created_by or 'someone'}"
@@ -600,6 +642,18 @@ def record(registry, slug: str, profile_id: str, choice: str, *, author: str) ->
 
 # ── zones: never create what would be hidden, never duplicate what cannot be seen ────────────────────────────────
 
+def default_zones_of(account) -> list[str]:
+    """The `defaultZones` of an Egeria user account (its `otherProperties`), which Egeria's access connector adds to
+    the zones of everything the account creates. Raises AccessUnreadable when there is no account to read."""
+    from resource_explorer import zone_access as za
+
+    if not isinstance(account, dict):
+        raise za.AccessUnreadable("no account was returned")
+    other = account.get("otherProperties") or {}
+    zones = other.get("defaultZones") if isinstance(other, dict) else None
+    return [str(z) for z in zones if z] if isinstance(zones, list) else []
+
+
 def zone_refusal(user_id: str, zones: list[str], *, what: str, control_for, account_for) -> str:
     """Why `user_id` may not create `what` in `zones`, or "" when they may. No zones: nothing is checked (every
     active user sees the element). Otherwise every zone must have a security control that grants READ (a zone with
@@ -609,6 +663,15 @@ def zone_refusal(user_id: str, zones: list[str], *, what: str, control_for, acco
     from resource_explorer import zone_access as za
 
     zones = [z for z in zones or [] if z]
+    try:
+        added = sorted(set(default_zones_of(account_for())) - set(zones))
+    except za.AccessUnreadable as exc:
+        return f"your Egeria account could not be read to check the zones of {what} ({exc}). Nothing was created"
+    if added:
+        return (f"Egeria puts everything you create in your account's default zones ({', '.join(added)}), so {what} "
+                f"would be in {_zone_words(zones + added)}, not {_zone_words(zones)}; people outside those zones could "
+                "not see it and would make a second copy. Nothing was created; ask an Egeria administrator to "
+                "publish it from an account with no default zones")
     if not zones:
         return ""
     try:
@@ -668,7 +731,8 @@ class PyegeriaLayoutGateway:
         from resource_explorer.egeria_identity import zone_membership_initial_classification
 
         properties = {"class": props_class, "typeName": type_name, **{k: v for k, v in props.items() if v}}
-        # Zones ALWAYS explicit, the empty list included: otherwise the element takes the creator's default zones.
+        # Zones ALWAYS explicit, the empty list included. Egeria's access connector still adds the creator's account
+        # defaultZones (refused before any write by zone_refusal, and read back after the create by _once).
         return {"class": "NewElementRequestBody", "isOwnAnchor": True, "properties": properties,
                 "initialClassifications": zone_membership_initial_classification(zones)}
 
@@ -781,13 +845,24 @@ class PyegeriaLayoutGateway:
     def unlink_governed_by(self, folder_guid, rule_guid):
         self._call("detach the folder's GovernedBy", self._go.detach_governed_by_definition, folder_guid, rule_guid)
 
-    def deprecate_rule(self, rule_guid):
+    def _content_status(self, rule_guid, status: str):
         from pyegeria.core.directory_layout import names
 
         body = {"class": "UpdateElementRequestBody", "mergeUpdate": True,
                 "properties": {"class": names.LAYOUT_STANDARD_RULE_PROPERTIES, "typeName": names.LAYOUT_STANDARD_RULE,
-                               "contentStatus": DEPRECATED}}
-        self._call("mark the rule DEPRECATED", self._go.update_governance_definition, rule_guid, body)
+                               "contentStatus": status}}
+        self._call(f"mark the layout-standard rule {status}", self._go.update_governance_definition, rule_guid, body)
+
+    def activate_rule(self, rule_guid):
+        self._content_status(rule_guid, ACTIVE)
+
+    def zones_of(self, guid) -> list[str]:
+        from resource_explorer.zone_access import AccessUnreadable, EgeriaAccessReader
+
+        try:
+            return list(EgeriaAccessReader().element(guid).zones or [])
+        except AccessUnreadable as exc:
+            raise LayoutGatewayError(f"read the zones of {guid}: {exc}") from exc
 
     def _link_once(self, rel: str, read_guid: str, read_end: int, far_guid: str, create) -> None:
         from resource_explorer.egeria_link_once import link_once

@@ -127,3 +127,60 @@ def test_a_folder_egeria_cannot_check_is_refused_in_1219s_words(api, registry, m
     assert r.status_code == 409 and r.json()["detail"] == FS_NEEDS_ROOT_ASSET
     body = client.get(f"/api/filesystems/{bare}/layout-publish").json()
     assert body["blocked"] == FS_NEEDS_ROOT_ASSET and body["profiles"][0]["state"] == lp.NOT_PUBLISHED
+
+
+# ── after review: the card's press is queued, in the person's session ───────────────────────────────────────────
+
+@pytest.mark.usefixtures("signed_in_caller")
+def test_a_queued_press_checks_everything_first_then_queues_one_run_and_writes_nothing(api, registry, egeria, monkeypatch):
+    from resource_explorer import filesystem_press
+
+    client, headers = api
+    _choose(registry, "cae-sweep", "bids-dataset")
+    queued = []
+    monkeypatch.setattr(filesystem_press, "enqueue", lambda registry, slug, press, **k: queued.append((slug, press, k))
+                        or {"status": "started", "slug": slug, "press": press, "activity_id": "a-1", "run_id": "r-1"})
+    r = client.post(f"{BASE}/layout-publish", headers=headers,
+                    json={"profile_id": "cae-sweep", "mode": "enforced", "queued": True})
+    assert r.status_code == 200 and r.json()["status"] == "started" and egeria.writes == []
+    assert queued == [(SLUG, "layout-publish", {"extra": {"profile_id": "cae-sweep", "mode": "enforced"}})]
+    r = client.post(f"{BASE}/layout-publish", headers=headers, json={"profile_id": "bids-dataset", "queued": True})
+    assert r.status_code == 422 and len(queued) == 1, "a refusal is said at the press, never queued"
+
+
+@pytest.mark.usefixtures("signed_in_caller")
+def test_a_press_that_cannot_be_queued_here_runs_in_the_request(api, registry, egeria, monkeypatch):
+    from resource_explorer import filesystem_press
+
+    client, headers = api
+    _choose(registry, "cae-sweep")
+    monkeypatch.setattr(filesystem_press, "enqueue", lambda *a, **k: None)
+    r = client.post(f"{BASE}/layout-publish", headers=headers, json={"profile_id": "cae-sweep", "queued": True})
+    assert r.status_code == 200 and r.json()["state"] == lp.PUBLISHED
+
+
+def test_the_queued_run_publishes_as_the_presser_and_says_its_progress(registry, egeria, monkeypatch):
+    from resource_explorer import filesystem_press
+    from resource_explorer.web.routes import filesystems
+
+    monkeypatch.setattr("resource_explorer.registry.ProjectRegistry.__init__",
+                        lambda self, db_path=None, **k: setattr(self, "__dict__", registry.__dict__) or None)
+    monkeypatch.setattr("resource_explorer.run_queue.requested_by", lambda: "l4-tester")
+    monkeypatch.setattr("resource_explorer.web.routes.curate.require_resource_write", lambda *a, **k: None)
+    monkeypatch.setattr("resource_explorer.zone_access.EgeriaAccessReader.account",
+                        lambda self, user: {"userId": user, "userAccountStatus": "AVAILABLE"})
+    _choose(registry, "cae-sweep")
+    target = {"slug": SLUG, "press": "layout-publish", "profile_id": "cae-sweep", "mode": "enforced"}
+    assert filesystem_press.label(target) == "Publish layout to Egeria (cae-sweep, enforced)"
+    req = filesystem_press._request_for("layout-publish", target)
+    assert (req.profile_id, req.mode) == ("cae-sweep", "enforced")
+    assert filesystem_press._route_function("layout-publish") is filesystems.queued_layout_publish
+    said = []
+    token = filesystem_press._progress.set(said.append)
+    try:
+        out = filesystems.queued_layout_publish(SLUG, req)
+    finally:
+        filesystem_press._progress.reset(token)
+    assert out["state"] == lp.PUBLISHED and "segments 27 of 27" in said
+    assert lp.last_records(registry, SLUG)["cae-sweep"]["author"] == "l4-tester"
+    assert filesystems.queued_layout_publish.press_meta[2] is True
