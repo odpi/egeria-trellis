@@ -4499,6 +4499,15 @@ export function visibleSubTabs() {
     .filter((t) => !t.kinds || t.kinds.includes(state.resourceType));
 }
 
+/** The per-resource tabs a work list's strip names in `stage`. The leading tabs (stage-tabs.js) are not columns of
+ *  the work-list grid. The stage gate is visibleSubTabs()'s own (Context off Enrichment is absent, not greyed); the
+ *  type gate needs the list's member kinds, which worklist.js holds, so each tab carries its resourceTypes there
+ *  (workListSubTabs). */
+export function workListTabsFor(stage) {
+  return SUB_TABS.filter((t) => !t.stageTab && (!t.stages || t.stages.includes(stage)))
+    .map((t) => ({ id: t.id, label: t.label, resourceTypes: t.resourceTypes || null }));
+}
+
 /** The ONE place a stage's default sub-tab is decided (it replaces four "enrichment ? context : questions"
  *  ternaries): Enrichment opens on Context; a stage whose leading tabs are on for this kind opens on its first
  *  (no landing preference); every other stage on Questions. */
@@ -9387,8 +9396,7 @@ async function loadPane() {
     try {
       await openWorkList({
         el,
-        // The leading tabs (stage-tabs.js) are not columns of the work-list grid.
-        subTabs: SUB_TABS.filter((t) => !t.stageTab).map((t) => ({ id: t.id, label: t.label })),
+        subTabs: workListTabsFor(state.stage),
         stage: state.stage,
         stageLabel: STAGES.find((s) => s.id === state.stage)?.label || state.stage,
         perspectives: state.activePerspectives,
