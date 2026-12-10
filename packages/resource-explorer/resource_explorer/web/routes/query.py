@@ -56,8 +56,9 @@ def _get_or_create_session(session_id: str, resource_slug: str | None,
     else:
         agent, _ = _sessions[session_id]
         _sessions[session_id] = (agent, now)
-        if resource_slug:
-            agent.resource_slug = resource_slug
+        # The scope follows every request, "none" included: a question sent with no resource (a work list open, or
+        # nothing selected) was compiled against the resource the session last had (header/chat PR 1).
+        agent.resource_slug = resource_slug or None
         if resource_type:
             agent.resource_type = resource_type
 
