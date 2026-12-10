@@ -223,7 +223,75 @@ export function layoutBodyHtml(ui) {
     <div data-fs-layout-why class="mt-[2px] text-provenance text-ink-muted">${esc(whyOf(signedIn, checkWhy))}</div>
     ${error ? `<div data-fs-layout-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}
     ${layoutResultHtml(step)}
-    ${driftHtml(ui.drift, ui.driftError)}</div>`;
+    ${driftHtml(ui.drift, ui.driftError)}
+    ${layoutPublishHtml(ui)}</div>`;
+}
+
+// ── RE layout L4: publish a chosen profile to Egeria and bind the root folder (GET/POST /layout-publish) ───────────────
+
+export const PUBLISH_WORDS = {
+  heading: 'Publish to Egeria',
+  basis: "writes to Egeria: the profile's layout and a layout-standard rule, and binds this file system's root folder to it, so Egeria's "
+    + 'folder survey checks the folder against it · only the patterns go, never the paths',
+  readFailed: (why) => `what is published could not be read: ${why}`,
+  publish: 'Publish to Egeria', publishing: 'Publishing…',
+  withdraw: 'Withdraw', withdrawing: 'Withdrawing…',
+  publishHelp: 'Writes to Egeria: the layout, the layout-standard rule and the binding listed here, each only if it is not there already',
+  withdrawHelp: "Writes to Egeria: detaches this folder from the layout-standard rule; that layout-standard rule is marked deprecated when no folder is left on it. Nothing is deleted",
+  signIn: 'sign in to publish',
+  modeLabel: 'mode',
+  modes: { advisory: 'advisory', enforced: 'enforced' },
+  notCarried: 'Egeria will not check',
+  willWrite: (w) => `will write: the layout ${w.layout} (${num(w.segments)} segments; zones: ${zonesWords(w.layout_zones)}) `
+    + `and a layout-standard rule for the chosen mode (zones: ${zonesWords(w.rule_zones)})`,
+  runSurvey: "Run Egeria's folder survey above to have Egeria check the folder against it",
+};
+const zonesWords = (z) => (Array.isArray(z) ? (z.length ? z.join(', ') : 'none, so every Egeria user can read it') : 'not read');
+const TWO = 'two layout-standard rules';
+const CAN_PUBLISH = new Set(['not published', 'published', 'withdrawn', TWO]);
+const CAN_WITHDRAW = new Set(['published', TWO]);
+
+function publishRowHtml(p, { signedIn, busy, modes, defaultMode }) {
+  const W = PUBLISH_WORDS;
+  const id = p.profile_id || '';
+  const warn = ['not publishable', 'could not read', TWO, 'partly published'].includes(p.state);
+  const carried = (p.not_carried || []).length
+    ? `<div class="ml-s3 text-provenance text-ink-muted" data-fs-publish-not-carried="${esc(id)}">${esc(W.notCarried)}:
+        <ul class="ml-s3 list-disc">${p.not_carried.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : '';
+  const will = p.will_write ? `<div class="ml-s3 text-provenance text-ink-muted" data-fs-publish-will="${esc(id)}">${esc(W.willWrite(p.will_write))}</div>` : '';
+  let controls = '';
+  if (CAN_PUBLISH.has(p.state)) {
+    const on = signedIn && !busy;
+    const mine = p.mode || defaultMode;
+    const select = `<label class="text-caveat text-ink-muted">${esc(W.modeLabel)}
+      <select data-fs-layout-mode="${esc(id)}" ${on ? '' : 'disabled'}>${modes.map((m) => `<option value="${esc(m)}"${m === mine ? ' selected' : ''}>${esc(W.modes[m] || m)}</option>`).join('')}</select></label>`;
+    const btn = (act, label, help, enabled) => `<button type="button" data-fs-act="${act}" data-fs-layout-publish="${esc(id)}" ${enabled ? '' : 'disabled'} title="${esc(help)}"
+      class="shrink-0 cursor-pointer rounded-sm border ${enabled ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(label)}</button>`;
+    controls = `<div class="ml-s3 mt-[2px] flex flex-wrap items-baseline gap-s2">${select}
+      ${btn('layout-publish', busy === `layout-publish:${id}` ? W.publishing : W.publish, W.publishHelp, on)}
+      ${CAN_WITHDRAW.has(p.state) ? btn('layout-withdraw', busy === `layout-withdraw:${id}` ? W.withdrawing : W.withdraw, W.withdrawHelp, on) : ''}
+      ${signedIn ? '' : `<span class="text-provenance text-ink-muted">${esc(W.signIn)}</span>`}</div>`;
+  }
+  const after = p.state === 'published' ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(W.runSurvey)}</div>` : '';
+  return `<div data-fs-publish-row="${esc(id)}" data-fs-publish-state="${esc(p.state || '')}" class="mt-[2px]">
+    <span class="text-caveat text-ink">${esc(id)} ${esc(p.version || '')}</span>
+    <span class="text-provenance ${warn ? 'text-state-warn' : 'text-ink-muted'}" data-fs-publish-words> · ${esc(p.state || '')} · ${esc(p.words || '')}</span>
+    ${will}${carried}${controls}${after}</div>`;
+}
+
+/** The "Publish to Egeria" part of the layout section: one row per chosen profile, with what it will write and what
+ *  Egeria will not check said BEFORE the press, and its state after. Nothing is written until the press. */
+export function layoutPublishHtml(ui) {
+  const W = PUBLISH_WORDS;
+  const pub = ui.publish;
+  const head = `<div class="mt-s3 text-caveat text-ink">${esc(W.heading)}</div><div class="text-provenance text-ink-muted">${esc(W.basis)}</div>`;
+  const err = ui.publishError ? `<div data-fs-publish-error class="mt-[2px] text-provenance text-state-warn">${esc(ui.publishError)}</div>` : '';
+  if (!pub) return ui.publishReadError
+    ? `<div data-fs-publish>${head}<div data-fs-publish-read-failed class="mt-[2px] text-provenance text-state-warn">${esc(W.readFailed(ui.publishReadError))}</div></div>` : '';
+  if (!(pub.profiles || []).length) return '';
+  if (pub.blocked) return `<div data-fs-publish data-fs-publish-blocked>${head}<div class="mt-[2px] text-provenance text-state-warn">${esc(pub.blocked)}</div>${err}</div>`;
+  const opts = { signedIn: ui.signedIn, busy: ui.publishBusy || '', modes: pub.modes || ['advisory', 'enforced'], defaultMode: pub.default_mode || 'advisory' };
+  return `<div data-fs-publish>${head}${pub.profiles.map((p) => publishRowHtml(p, opts)).join('')}${err}</div>`;
 }
 
 // ── RE layout L3: drift between the two newest kept checks (GET /layout-drift) ────────────────────────────────────────

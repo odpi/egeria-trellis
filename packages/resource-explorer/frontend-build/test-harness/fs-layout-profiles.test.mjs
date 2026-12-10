@@ -185,7 +185,7 @@ test('Check layout queues the one step, polls it and repaints from the re-read; 
   assert.equal(runs.length, 1);
   assert.match(runs[0].url, /\/analyses\/fs_layout_conformance\/run$/);
   assert.match(text(host.querySelector('[data-fs-layout-result]')), /measured/);
-  assert.ok(!calls.some((c) => /publish/.test(c.url)), 'no publish route is touched');
+  assert.ok(!calls.some((c) => c.method !== 'GET' && /publish/.test(c.url)), 'no publish route is written to (the card only reads what is published)');
   assert.equal(calls.filter((c) => c.method === 'PUT').length, 0, 'Check layout never changes the choice');
 });
 

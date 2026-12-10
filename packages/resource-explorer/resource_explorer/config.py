@@ -930,8 +930,17 @@ class LayoutSettings(BaseSettings):
     that does not load, is listed with its reason and cannot be chosen."""
 
     profiles_dir: str = Field(default="", alias="LAYOUT_PROFILES_DIR")
+    #: RE layout L4 (Step 0 Amendments 2-3, project owner's decisions of 2026-12-10): the Egeria zones a layout made
+    #: from one of this install's own profiles is created in, comma-separated. Empty (the default): NO zones, an
+    #: explicit empty list, so every active user can read it. Never "public": a zone with no security control grants
+    #: no one. Each zone named must have a control that grants reading; a publish into one that has none is refused.
+    #: Shipped and trellis profiles always get no zones.
+    profiles_zones: str = Field(default="", alias="LAYOUT_PROFILES_ZONES")
 
     model_config = _ENV_FILE_CONFIG
+
+    def profiles_zone_list(self) -> list[str]:
+        return [z.strip() for z in (self.profiles_zones or "").split(",") if z.strip()]
 
     @field_validator("profiles_dir")
     @classmethod
