@@ -15,7 +15,7 @@ const EGERIA = { state: 'expected_reachable', sentence: 'Egeria can read this pa
 const VIEW = (over = {}) => ({ reach: EGERIA, leads: EGERIA.surveyor, state: 'none', surveyor: '', surveyed_at: '', report_guid: '',
   published: false, results: null, limits: null, detail_lines: [], extensions: null, file_profiles: null, price: null,
   derived: { steps: [] }, egeria_asset: false, ...over });
-const REFUSAL = 'Egeria has no asset for this folder yet, so its Folder Survey has nothing to act on. Attach the root folder to Egeria first (the press above), then Survey.';
+const REFUSAL = 'Egeria has no asset for this folder yet, so its Folder Survey has nothing to act on. Attach the root folder to Egeria first, then Survey.';
 
 async function setUp(view, { postStatus = 200 } = {}) {
   const { document, window } = makeDomEnvironment();

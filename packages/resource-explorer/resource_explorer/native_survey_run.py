@@ -865,7 +865,19 @@ _NEEDS_CATALOGUING = (
 #: A file system's Egeria asset is its ROOT FOLDER asset, made by the Folder survey card's attach-root press (W39).
 FS_NEEDS_ROOT_ASSET = (
     "Egeria has no asset for this folder yet, so its Folder Survey has nothing to act on. "
+    "Attach the root folder to Egeria first, then Survey.")
+#: The same refusal as runs before the W3 re-walk (2026-12-10) stored it: "(the press above)" pointed at a place that
+#: is not above it on Start. Start rewords a stored failure as it draws it (`current_refusal_words`); the stored text is
+#: left as it is.
+FS_NEEDS_ROOT_ASSET_BEFORE = (
+    "Egeria has no asset for this folder yet, so its Folder Survey has nothing to act on. "
     "Attach the root folder to Egeria first (the press above), then Survey.")
+
+
+def current_refusal_words(text: str) -> str:
+    """A stored failure's words as they are shown now: an earlier wording of a refusal is replaced by today's, in the
+    returned text only. Display-time: nothing is written, the stored row keeps its words."""
+    return (text or "").replace(FS_NEEDS_ROOT_ASSET_BEFORE, FS_NEEDS_ROOT_ASSET)
 
 
 #: Egeria's Folder Survey row where Resource Explorer leads (W44): the card above runs RE's walk, and needs no asset.

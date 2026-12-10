@@ -42,6 +42,7 @@ export const START_WORDS = {
   listFailed: (why) => `The resources could not be listed: ${why}`,
   none: 'No resources here yet. Add one to get started.',
   noMatch: 'Nothing here matches these filters.',
+  showAllStates: 'Show all',
   // After Register (from Start): the new resource is shown at the top once, whatever the filters, and brought into view.
   justAdded: 'Just added',
   justAddedHelp: 'Shown here once, whatever the filters. Change a filter and it takes its usual place.',
@@ -132,7 +133,9 @@ export const BUTTON_HELP = {
   review: 'Opens the data classes to confirm or reject each one.',
   publish: 'Opens Publish, where you send this resource and its classes to Egeria.',
   reimport: 'Reads this dataset again from its portal.',
-  up_to_date: 'Surveyed, reviewed and published: nothing is waiting.',
+  // "Published" on Start is the resource itself in Egeria (start_summary._published), not its survey results, which the
+  // workbench says are "kept here" (W3 re-walk, 2026-12-10): the words say which.
+  up_to_date: 'Surveyed, reviewed, and the resource is in Egeria: nothing is waiting.',
   could_not_read: 'Part of this card could not be read.',
 };
 /** What each kind of line on a card means, and where its links go. */
@@ -221,11 +224,11 @@ export const STATE_LABELS = { all: 'All', needs: 'Needs you', not_published: 'No
 export const STATE_HELP = {
   all: 'Every resource, whatever its state',
   needs: 'Waiting for you: a review, a description, or a publish.',
-  not_published: 'Not yet published, whatever its disposition',
+  not_published: 'The resource itself is not in Egeria yet, whatever its disposition',
   stale: 'Its last survey or import is out of date.',
   not_surveyed: 'Never surveyed: no numbers yet',
   in_progress: 'A survey or scan is running now',
-  up_to_date: 'Surveyed, reviewed and published: nothing waiting',
+  up_to_date: 'Surveyed, reviewed, and in Egeria: nothing waiting',
   could_not_read: 'Its summary, or part of it, could not be read.',
 };
 /** Dispositions Start leaves off until asked, as the sidebar's list does (start_summary.HIDDEN_BY_DEFAULT_DISPOSITIONS). */
@@ -608,7 +611,10 @@ export function sectionsHtml(a, f, expanded = new Set()) {
     + sectionHtml('needs', STATE_LABELS.needs, a.needs, f, { expanded: expanded.has('needs') })
     + sectionHtml('rest', restTitle, a.rest, f, { expanded: expanded.has('rest') });
   if (body) return body;
-  return `<p data-start-empty class="mt-s3 text-answer text-ink-muted">${esc(a.total ? (a.reading ? START_WORDS.reading : START_WORDS.noMatch) : START_WORDS.none)}</p>`;
+  // Nothing matches, but there are resources: offer the way back to all of them, never a dead end (W3 re-walk).
+  const all = a.total && !a.reading
+    ? ` <button type="button" data-start-empty-all class="cursor-pointer bg-transparent p-0 text-accent-ink underline">${esc(START_WORDS.showAllStates)}</button>` : '';
+  return `<p data-start-empty class="mt-s3 text-answer text-ink-muted">${esc(a.total ? (a.reading ? START_WORDS.reading : START_WORDS.noMatch) : START_WORDS.none)}${all}</p>`;
 }
 
 /** The page frame: heading, what is showing, Add a resource, any kinds that could not be listed, the bar, then the
@@ -793,6 +799,7 @@ export function mountStart(host, deps = {}) {
     drawnSig = sig;
     const sections = page.querySelector('[data-start-sections]');
     sections.innerHTML = sectionsHtml(a, f, expanded);
+    sections.querySelector('[data-start-empty-all]')?.addEventListener('click', () => setFilters({ state: 'all', kind: 'all', q: '' }));
     sections.querySelectorAll('[data-start-show-all]').forEach((b) => b.addEventListener('click', () => {
       expanded.add(b.dataset.startShowAll);
       render();
