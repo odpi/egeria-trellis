@@ -245,7 +245,8 @@ def test_the_list_and_one_card_over_http(client):
     assert body["investigation"] is None and body["scope_words"] == "every resource you can see"
     assert {c["slug"] for c in body["cards"]} >= {"arepo", "adb", "fresh", "walked"}
     card = client.get("/api/start/filesystem/fresh").json()
-    assert card["button"]["words"] == "Get a quick overview"
+    # Never checked and no root folder in Egeria: the one press attaches first, and says so (test_start_fs_first_overview).
+    assert card["button"]["words"] == "Attach to Egeria, then get a quick overview" and card["button"]["attach_first"] is True
     assert client.get("/api/start/nonsense/x").status_code == 404
     assert client.get("/api/start/filesystem/nope").status_code == 404
 

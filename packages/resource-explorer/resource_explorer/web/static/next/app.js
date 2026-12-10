@@ -3492,13 +3492,20 @@ function renderStartPane(el) {
   });
 }
 
-/** "Add a resource": the kind's existing register flow, the same one the sidebar's Find button opens. */
+/** "Add a resource": the kind's existing register flow, the same one the sidebar's Find button opens. A file system
+ *  registered from here comes back to Start with its card at the top and in view (project owner, 2026-12-10). */
 function addResourceOfKind(kind) {
   if (kind === 'repo') return openFindReposDialog();
   if (kind === 'db') return openFindDbServersDialog();
-  if (kind === 'filesystem') return openRegisterFileSystemDialog();
+  if (kind === 'filesystem') return openRegisterFileSystemDialog({ onRegistered: (slug) => showNewOnStart('filesystem', slug) });
   if (kind === 'open_data') return openFindOpenDataDialog({ investigation: state.investigation });
   return null;
+}
+
+/** Start, with a just-registered resource's card shown at the top whatever the filters and brought into view. */
+async function showNewOnStart(kind, slug) {
+  if (state.view !== 'start' || !startCtl) await showStart();
+  return startCtl ? startCtl.spotlight(kind, slug) : false;
 }
 
 /** Open the workbench from a Start card. `link` = { type, resource, stage?, tab?, section? } (start_summary._link):

@@ -21,7 +21,7 @@
  * `onAdd(kind)` (open that kind's existing register flow). Pure functions are exported for the tests. */
 import { getStartCards, getStartCard, queueRepoScoutingScan, getFolderSurvey, checkFilesystemReach,
   queueFilesystemPress, runFilesystemAnalysis, pollActivity, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData,
-  runAnalysis } from '/static/re-api.js';
+  runAnalysis, attachFilesystemRoot } from '/static/re-api.js';
 import { kindNoun, kindTitle } from '/static/next/kind-names.js';
 import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { QUEUE_WORDS, pressLineOf, followPress } from '/static/next/fs-press-queue.js';
@@ -42,6 +42,9 @@ export const START_WORDS = {
   listFailed: (why) => `The resources could not be listed: ${why}`,
   none: 'No resources here yet. Add one to get started.',
   noMatch: 'Nothing here matches these filters.',
+  // After Register (from Start): the new resource is shown at the top once, whatever the filters, and brought into view.
+  justAdded: 'Just added',
+  justAddedHelp: 'Shown here once, whatever the filters. Change a filter and it takes its usual place.',
   owner: (words) => words,
   // Says what it counts: any run on the resource (its newest activity row), not a survey, so "last activity 15d ago"
   // beside "Not surveyed yet" is no contradiction (the project owner's walk).
@@ -57,6 +60,13 @@ export const START_WORDS = {
   started: 'started; this card updates when it finishes',
   noNeeds: 'Nothing needs you right now.',
   // A card that has never been surveyed: one line saying what a survey would count, not three "not surveyed yet".
+  // The combined press (a file system Egeria would survey, with no root folder in Egeria yet): attach, then the overview.
+  attaching: 'Attaching the root folder to Egeria · starting',
+  attached: 'Root folder attached in Egeria · read back',
+  attachNotConfirmed: (why) => `The root folder was not confirmed in Egeria${why ? `: ${why}` : ''}. Nothing was surveyed.`,
+  reachRefused: (sentence) => `The reach check says: ${sentence}. Nothing was surveyed.`,
+  reachNotRun: (why) => `The reach check could not run (${why}). Nothing was surveyed.`,
+  openSurveyStep: 'Open the Survey card in the workbench',
   notSurveyed: (labels, canOverview) => `Not surveyed yet. ${canOverview ? 'Get a quick overview' : 'Survey it in the workbench'} to count ${labels}.`,
 };
 
@@ -114,6 +124,9 @@ export const BUTTON_HELP = {
   // Not "changes nothing in Egeria": where Egeria leads a file system's survey, this starts Egeria's Folder Survey,
   // which records a report and annotations in Egeria (review of #1208).
   overview: 'Runs the Scouting steps; usually takes minutes.',
+  // The first press on Start that writes to Egeria: the register dialog said nothing is sent, so the hover says so plainly.
+  attach_overview: 'Writes the root folder to Egeria, then runs the Scouting steps.',
+  lab_overview: 'Runs the Scouting steps. Lab: nothing is sent to Egeria.',
   survey_again: 'Runs the quick overview again to bring the numbers up to date.',
   match: "Matches the profiled columns to Egeria's data classes. Nothing is sent.",
   review: 'Opens the data classes to confirm or reject each one.',
@@ -180,7 +193,8 @@ export function buttonHtml(b) {
   const on = !!b.enabled;
   const attrs = b.run ? `data-start-run="${esc(b.run)}"`
     : b.link ? `data-start-link="${linkAttr(b.link)}"` : '';
-  const why = ` ${helpAttr(BUTTON_HELP[b.state] || b.why || '')}`;
+  const help = b.attach_first ? BUTTON_HELP.attach_overview : b.lab && b.state === 'overview' ? BUTTON_HELP.lab_overview : BUTTON_HELP[b.state];
+  const why = ` ${helpAttr(help || b.why || '')}${b.attach_first ? ' data-start-attach-first' : ''}`;
   return `<button type="button" data-start-button="${esc(b.state)}" ${attrs} ${on ? '' : 'disabled'}${why}
     class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(b.words)}</button>`;
 }
@@ -389,6 +403,15 @@ export function arrange(items, f) {
     reading: f.state === 'all' ? 0 : reading };
 }
 
+/** `a` (arrange's answer) with the just-added card `key` lifted out of its sections into `added`, whatever the filters:
+ *  a resource registered from Start is shown at once, never behind "Nothing here matches these filters". */
+export function withJustAdded(a, items, key) {
+  if (!key) return a;
+  const it = items.find((x) => x.key === key);
+  if (!it) return a;
+  return { ...a, added: [it], needs: a.needs.filter((x) => x.key !== key), rest: a.rest.filter((x) => x.key !== key) };
+}
+
 /** The line under the heading: what is showing, e.g. "12 of 151 resources (3 hidden) · repositories · needs you".
  *  "(3 hidden)" is what the default disposition view leaves off (abandoned and ignored). */
 export function headerWords(a, f) {
@@ -465,7 +488,8 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const needsList = `<ul data-start-needs class="mt-s2">${needs.length ? needs.map(needHtml).join('') : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>`;
   const lines = `${flight}${lastFailed}
     ${ui.line ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
-    ${ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}`;
+    ${ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}${ui.link
+    ? `<div class="mt-[2px]"><button type="button" data-start-link="${linkAttr(ui.link)}" data-start-step-link ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.openSurveyStep)}</button></div>` : ''}`;
   const actions = `<div class="mt-s2 flex flex-wrap items-baseline gap-s2">${buttonHtml(card.button)}
       <button type="button" data-start-open ${helpAttr(LINE_HELP.open)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button></div>`;
   if (layout === 'list') {
@@ -580,7 +604,8 @@ export function sectionHtml(id, title, items, f, { expanded = false } = {}) {
 /** The sections for an arrangement: "Needs you" first, then the rest in the chosen order. */
 export function sectionsHtml(a, f, expanded = new Set()) {
   const restTitle = f.state === 'all' || f.state === 'needs' ? 'Everything else' : STATE_LABELS[f.state];
-  const body = sectionHtml('needs', STATE_LABELS.needs, a.needs, f, { expanded: expanded.has('needs') })
+  const body = sectionHtml('added', START_WORDS.justAdded, a.added || [], f)
+    + sectionHtml('needs', STATE_LABELS.needs, a.needs, f, { expanded: expanded.has('needs') })
     + sectionHtml('rest', restTitle, a.rest, f, { expanded: expanded.has('rest') });
   if (body) return body;
   return `<p data-start-empty class="mt-s3 text-answer text-ink-muted">${esc(a.total ? (a.reading ? START_WORDS.reading : START_WORDS.noMatch) : START_WORDS.none)}</p>`;
@@ -646,7 +671,25 @@ function matchClasses(kind, slug, steps, onLine) {
   return runStageSurvey(p, kind === 'db' ? databaseIo(slug, onLine) : fileSystemIo(slug, onLine));
 }
 
-async function fileSystemOverview(slug, onLine) {
+/** The combined press's first half: attach the root folder (attach-root, which also runs the reach probe). Returns ''
+ *  when the overview may follow, else the words the card shows in its place: the root folder was not confirmed, or
+ *  nobody can read the path, or the probe could not run. Never retried here. */
+export async function attachThenMayOverview(slug, onLine) {
+  onLine(START_WORDS.attaching);
+  const r = await attachFilesystemRoot(slug);
+  if (!r || r.state !== 'attached') return START_WORDS.attachNotConfirmed((r && r.why) || '');
+  onLine(START_WORDS.attached);
+  if (r.reach_error) return START_WORDS.reachNotRun(r.reach_error);
+  const reach = r.reach || null;
+  if (reach && reach.decided && !reach.surveyor) return START_WORDS.reachRefused(reach.sentence || reach.state);
+  return '';
+}
+
+async function fileSystemOverview(slug, onLine, { attachFirst = false } = {}) {
+  if (attachFirst) {
+    const stop = await attachThenMayOverview(slug, onLine);
+    if (stop) return { failed: [stop], stopped: true, link: { type: 'filesystem', resource: slug, stage: 'scouting' } };
+  }
   const view = await getFolderSurvey(slug);
   const p = stagePlanOf(view && view.stage_surveys, 'scouting');
   if (!p) throw new Error('this file system has no Scouting survey to run');
@@ -669,7 +712,7 @@ function databaseOverview(slug, steps, onLine) {
 /** Run a card's button: the quick overview, "Survey again" (the same press) or "Re-import". Repositories queue their
  *  Scouting Scan and open data its re-read, and return at once (the card follows the activity row on its own timer);
  *  file systems and databases run their Scouting steps in turn. */
-export async function runOverview(kind, slug, onLine = () => {}, run = '', steps = []) {
+export async function runOverview(kind, slug, onLine = () => {}, run = '', steps = [], { attachFirst = false } = {}) {
   if (MATCH_RUN_KINDS[run] === kind) return matchClasses(kind, slug, steps, onLine);
   if (kind === 'open_data' || run === 'open_data_reimport') {
     // Re-import: the existing one-dataset re-read from its portal, queued; the card follows its activity row.
@@ -682,7 +725,7 @@ export async function runOverview(kind, slug, onLine = () => {}, run = '', steps
     onLine(START_WORDS.started);
     return { failed: [], activity_id: out && out.activity_id };
   }
-  if (kind === 'filesystem') return fileSystemOverview(slug, onLine);
+  if (kind === 'filesystem') return fileSystemOverview(slug, onLine, { attachFirst: attachFirst && run === 'filesystem_scouting_survey' });
   if (kind === 'db') return databaseOverview(slug, steps, onLine);
   throw new Error(`no quick overview for a ${kindNoun(kind)} yet`);
 }
@@ -704,6 +747,7 @@ export function mountStart(host, deps = {}) {
   let page = null;
   let drawnSig = '';
   let pending = null;
+  let spot = '';                // the card just registered from Start: shown once at the top, whatever the filters
   const alive = () => !!page && page.isConnected && host.contains(page);
   const stop = () => { while (timers.length) clearInterval(timers.pop()); };
   const cardEl = (key) => page && [...page.querySelectorAll('[data-start-card]')].find((el) => el.dataset.startCard === key);
@@ -736,13 +780,14 @@ export function mountStart(host, deps = {}) {
    *  how) has changed, so a card's read arriving does not move the page under the reader. */
   const render = ({ force = false } = {}) => {
     if (!alive()) return;
-    const a = arrange(items(), f);
+    const all = items();
+    const a = withJustAdded(arrange(all, f), all, spot);
     page.querySelector('[data-start-showing]').textContent = headerWords(a, f);
     page.querySelector('[data-start-tabs-host]').innerHTML = kindTabsHtml(f, a.counts, a.of);
     page.querySelector('[data-start-chips-host]').innerHTML = chipsHtml(f, a.counts, a.of);
     bindBar();
     const shownKeys = (xs, id) => (expanded.has(id) ? xs : xs.slice(0, SECTION_LIMIT)).map((it) => it.key);
-    const sig = JSON.stringify([f.layout, f.order, f.state, shownKeys(a.needs, 'needs'), shownKeys(a.rest, 'rest'),
+    const sig = JSON.stringify([spot, f.layout, f.order, f.state, shownKeys(a.needs, 'needs'), shownKeys(a.rest, 'rest'),
       a.needs.length, a.rest.length, a.total ? a.reading > 0 : null]);
     if (!force && sig === drawnSig) return;
     drawnSig = sig;
@@ -752,7 +797,12 @@ export function mountStart(host, deps = {}) {
       expanded.add(b.dataset.startShowAll);
       render();
     }));
-    for (const it of [...a.needs, ...a.rest]) {
+    const added = page.querySelector('[data-start-section="added"]');
+    if (added) {
+      added.setAttribute('data-start-just-added', '');
+      added.querySelector('h2')?.setAttribute('title', START_WORDS.justAddedHelp);
+    }
+    for (const it of [...(a.added || []), ...a.needs, ...a.rest]) {
       if (details.has(it.key)) paint(it.key); else bindCard(it.key);
     }
   };
@@ -763,6 +813,7 @@ export function mountStart(host, deps = {}) {
   };
 
   const setFilters = (next) => {
+    spot = '';                  // shown once: a filter change puts it in its usual place
     f = { ...f, ...next };
     onFilters({ ...f });
     render();
@@ -786,9 +837,11 @@ export function mountStart(host, deps = {}) {
     ui.set(key, u);
     paint(key);
     try {
-      const steps = ((details.get(key) || {}).button || {}).steps || [];
-      const out = await runOverview(head.kind, head.slug, (words) => { u.line = words; if (alive()) paint(key); }, run, steps);
+      const b = (details.get(key) || {}).button || {};
+      const out = await runOverview(head.kind, head.slug, (words) => { u.line = words; if (alive()) paint(key); }, run, b.steps || [],
+        { attachFirst: !!b.attach_first });
       if (out && out.failed && out.failed.length) u.error = out.failed.join(' · ');
+      if (out && out.stopped) { u.link = out.link || null; u.line = ''; }
     } catch (e) {
       u.error = START_WORDS.runFailed((e && e.message) || String(e));
     }
@@ -910,6 +963,23 @@ export function mountStart(host, deps = {}) {
     return true;
   };
 
+  /** A resource was just registered from Start: read the list again (it gets a card and a read), show its card at the
+   *  top whatever the filters, and bring it into view. Resolves whether the card was found. */
+  const spotlight = async (kind, slug) => {
+    await ready;
+    if (!alive()) return false;
+    spot = cardKey(kind, slug);
+    await refreshList();
+    if (!heads.has(spot)) { spot = ''; return false; }
+    if (!details.has(spot)) await readCard(spot);
+    render({ force: true });
+    const el = cardEl(spot);
+    if (!el) return false;
+    el.setAttribute('data-start-spot', '');
+    el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    return true;
+  };
+
   return { ready, refreshCard: readCard, refreshFlights, refreshList, stop, key: cardKey, filters: () => ({ ...f }), setFilters,
-    reuse };
+    reuse, spotlight };
 }

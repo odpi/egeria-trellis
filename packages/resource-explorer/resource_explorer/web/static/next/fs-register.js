@@ -16,7 +16,9 @@
  *   mount this server can't read ⚠  a WARNING: registering is still allowed (the server may see another path)
  * The word beside the glyph says which one applies. Words here are placeholders for the designer.
  *
- * On success the file system is in the sidebar under FS and selected, read back from the re-fetched list.
+ * On success the file system is in the sidebar under FS and selected, read back from the re-fetched list. Opened from
+ * Start ("Add a resource"), it goes back to Start instead, with the new card shown at the top and brought into view
+ * (`onRegistered`; project owner, 2026-12-10).
  *
  * Remote reach (outcome 3, S3 slice 2026-11-02): "Where it is" chooses a local mount or an S3 bucket. The S3 fields
  * are endpoint URL (blank = AWS), region, bucket, root prefix, path style, TLS verify, and the credential source:
@@ -397,12 +399,18 @@ async function submit(host) {
     paintCues(host);
     return;
   }
-  // Registered. What follows is showing it: the list is re-read and the new row selected from that read.
+  // Registered. What follows is showing it: the list is re-read and the new row selected from that read, or (opened
+  // from Start) Start shows the new card.
   let selected = false;
   try {
     await ensureResourceListLoaded('filesystem');
     await refreshGroupsAndSidebar();
-    selected = await selectResourceFromChat('filesystem', out.slug);
+    if (view.onRegistered) {
+      closeCellDetail();
+      selected = (await view.onRegistered(out.slug)) !== false;
+    } else {
+      selected = await selectResourceFromChat('filesystem', out.slug);
+    }
   } catch (_) { selected = false; }
   if (selected) {
     view.f = blank();
@@ -411,7 +419,8 @@ async function submit(host) {
     closeCellDetail();
     return;
   }
-  view.reg = { phase: 'error', error: 'registered, but the list could not be re-read' };
+  view.reg = { phase: 'error', error: view.onRegistered ? 'registered, but Start could not show it yet: it appears there on the next read'
+    : 'registered, but the list could not be re-read' };
   const line = host.querySelector('[data-fsr-state]');
   if (line) line.textContent = view.reg.error;
   const b = host.querySelector('[data-act="fsr-register"]');
@@ -419,9 +428,11 @@ async function submit(host) {
   paintCues(host);
 }
 
-/** Open the dialog from a clean form. */
-export async function openRegisterFileSystemDialog() {
+/** Open the dialog from a clean form. `onRegistered(slug)`: what to show once it is registered (Start passes its own);
+ *  without it, the new file system is selected in the workbench as before. */
+export async function openRegisterFileSystemDialog({ onRegistered = null } = {}) {
   const el = openDialog(FS_REGISTER_WORDS.title, FS_REGISTER_WORDS.sub);
+  view.onRegistered = onRegistered;
   view.f = blank();
   view.mount = { state: 'unchecked', path: '' };
   view.takenByServer = '';
