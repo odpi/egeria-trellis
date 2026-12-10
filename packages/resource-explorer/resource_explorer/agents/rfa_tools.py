@@ -50,7 +50,12 @@ def create_rfa_from_finding_raw(
 ) -> str:
     from resource_explorer.registry import ProjectRegistry
     from resource_explorer.activity_logger import log_rfa
+    from resource_explorer.work_list_chat import refusal_for_rfa
 
+    # In a work-list chat an RFA names one member: never the list, never a resource off it (header/chat PR 2).
+    refused = refusal_for_rfa(resource_slug)
+    if refused:
+        return refused
     if not summary or not summary.strip():
         return "Error: summary must not be empty when filing a RequestForAction."
     summary = summary.strip()

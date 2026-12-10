@@ -121,7 +121,7 @@ test('opening a list from the sidebar: the header names the list, with no resour
   assert.equal(h.disabled, true, 'the resource menu acts on one resource: it is off');
   assert.equal(h.dataset.slug, '', 'feedback.js reads no resource from the header');
   assert.equal(h.dataset.workList, LIST.slug);
-  assert.equal(railScope(document), 'work list: Old Postgres · not about one resource');
+  assert.equal(railScope(document), 'scoped to work list Old Postgres', 'PR 2: chat is about the list (its row here carries no kinds)');
 });
 
 test('a question asked while a list is open is sent with no resource, not the last one selected', async () => {

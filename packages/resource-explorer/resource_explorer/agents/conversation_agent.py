@@ -298,6 +298,13 @@ class ConversationAgent(BaseExplorerAgent):
         self._journal_proposal = None
         self._journal_written = []
         self._answered_from = None
+        # A work list open on the page: the turn is about the list (header/chat PR 2). Set for every turn, cleared
+        # when there is none, so one turn's list never reaches the next turn's tools.
+        from resource_explorer import work_list_chat
+
+        work_list = kwargs.get("work_list")
+        work_list_chat.set_turn_scope(work_list)
+        self.work_list_read = None
         if self.allow_writes and journal_tool.is_journal_request(query):
             # A verb the pane has a control for goes to the tool, not to the model: a small model answered "I don't
             # know" to "save this to the journal". Confirm stays with the person.
@@ -305,6 +312,8 @@ class ConversationAgent(BaseExplorerAgent):
             self._journal_proposal = journal_tool.turn_proposal()
             self._last_compiled = None
             return words
+        if work_list is not None:
+            return self._handle_work_list(query, work_list, kwargs.get("perspectives"), turn_log)
         slug = resource_slug or self.resource_slug or self._infer_project_slug(query)
         if slug and not (resource_slug or self.resource_slug) and _bare_word_binding(query, slug):
             slug = None
@@ -386,6 +395,62 @@ class ConversationAgent(BaseExplorerAgent):
 
         lead = turn_fact_lead()
         return f"{lead}\n\n{answer}" if lead else answer
+
+    def _handle_work_list(self, query: str, scope, perspectives, turn_log) -> str:
+        """A question asked while a work list is open: answered about the list. The prompt names its members (up to
+        50, the rest counted) and carries the stored evidence of the first 8 compilable ones, and says which were read
+        and which were not (work_list_chat). No resource is inferred from the question's words: the scope is the list.
+        A compile that fails is said in the prompt and the answer, never dropped."""
+        from resource_explorer import work_list_chat
+
+        self._last_compiled = None
+        lines = work_list_chat.prompt_lines(scope)
+        compile_failed = ""
+        if self.compiled_evidence:
+            try:
+                from resource_explorer.config import get_llm_tier_config
+
+                compiled = work_list_chat.compile_evidence(
+                    self.registry if hasattr(self, "registry") else _registry(), scope, query,
+                    perspectives=perspectives, budget=get_llm_tier_config().compile_evidence_budget_chars,
+                    session_id=getattr(self, "session_id", None), instructions_variant=self.instructions_variant)
+            except Exception as exc:
+                logger.warning("work-list evidence for %s could not be compiled", scope.slug, exc_info=True)
+                compiled, compile_failed = None, f"{type(exc).__name__}: {exc}"
+            if compiled is not None and compiled.text.strip():
+                self._last_compiled = compiled
+                lines += ["Evidence (compiled from stored analysis results of the members read):", compiled.text]
+        if compile_failed:
+            lines.append(f"The members' stored evidence could not be read ({compile_failed}): say so, and answer only "
+                         "from the names above.")
+        self.work_list_read = {
+            "slug": scope.slug, "display_name": scope.display_name, "total": scope.total,
+            "read": [m["entity_slug"] for m in scope.read] if not compile_failed else [],
+            "not_read": [m["entity_slug"] for m in scope.not_read],
+            "datasets": [m["entity_slug"] for m in scope.datasets],
+            "named": len(scope.named), "more": scope.more, "compile_failed": compile_failed,
+        }
+        lines.append(f"Question: {query}")
+        try:
+            answer = self._run_persistent("\n".join(lines))
+            from resource_explorer.agents import journal_tool
+
+            self._journal_written = journal_tool.turn_written()
+        except Exception as exc:
+            # The agent failed: the answer comes from document search, which did NOT read the members' evidence, so
+            # the turn must not say it did.
+            logger.warning("work-list chat for %s fell back to document search", scope.slug, exc_info=True)
+            self.work_list_read["read"] = []
+            self.work_list_read["compile_failed"] = (
+                f"the chat agent failed ({type(exc).__name__}); answered from document search without them")
+            if self._rag is None:
+                from resource_explorer.rag_system import RAGSystem
+
+                self._rag = RAGSystem()
+            if turn_log is not None:
+                turn_log["logged_by_rag"] = True
+            return self._rag.query(query, resource_slug=None)
+        return answer
 
     @staticmethod
     def _doc_evidence(query: str, slug: str) -> list[str]:
