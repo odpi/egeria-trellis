@@ -191,3 +191,21 @@ def test_a_report_time_in_javas_date_form_is_read_and_counted(registry):
 @pytest.mark.parametrize("text", ["Tue Oct 20 11:00:00 PST 2026", "Tue Oct 20 2026", "not_reported", ""])
 def test_a_java_date_in_another_zone_or_junk_is_not_a_date(text):
     assert ss.parse_time(text) is None
+
+
+def test_the_list_reads_only_the_surveys_time_never_its_annotations(registry, monkeypatch):
+    """Start's list runs on every load for every file system: it takes the time from the light read and leaves the
+    report's annotations to the card (review of #1221)."""
+    from resource_explorer.surveyors.filesystem import survey_definition_adapter as fs_adapter
+
+    port = _Port()
+    _submit(registry, port)
+    _complete(registry, port)
+
+    def loaded(*a, **k):
+        raise AssertionError("the list loaded a report")
+
+    monkeypatch.setattr(registry, "query_native_survey_annotations", loaded)
+    monkeypatch.setattr(fs_adapter, "_egeria_led_inventory", loaded)
+    row = next(c for c in ss.cards(registry)["cards"] if c["slug"] == SLUG)
+    assert row["surveyed_at"] == REPORT_AT

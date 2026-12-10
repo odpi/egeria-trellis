@@ -293,10 +293,10 @@ def cards(registry, *, user_id: str | None = None, members: list[dict] | None = 
                     if kind == "filesystem":
                         # The same newest survey the card shows (an Egeria-led one never moves the row); a failed read
                         # keeps the row's own time, and the card says what could not be read.
-                        eg = _read("Egeria's Folder Survey", lambda s=r.slug: egeria_folder_survey(registry, s),
-                                   kind, r.slug)
-                        if isinstance(eg, dict) and _newer(eg["at"], at):
-                            at = eg["at"]
+                        eg_at = _read("Egeria's Folder Survey", lambda s=r.slug: egeria_folder_survey_at(registry, s),
+                                      kind, r.slug)
+                        if eg_at != COULD_NOT_READ and _newer(eg_at, at):
+                            at = eg_at
                     out.append(_head(kind, r.slug, _attr(r, "display_name"), description=_attr(r, "description"),
                                      looked_at=at, disposition=disp.get(r.slug),
                                      disposition_state=DISPOSITION_UNREAD, surveyed_at=at))
@@ -522,6 +522,16 @@ def egeria_folder_survey(registry, slug: str) -> dict | None:
         return None
     inventory = _egeria_led_inventory(registry, slug) or {}
     return {"at": report["at"], "file_count": inventory.get("file_count"), "counted": bool(inventory)}
+
+
+def egeria_folder_survey_at(registry, slug: str) -> str:
+    """Only the time of the newest completed Egeria Folder Survey, for the list: newest_egeria_report counts annotations
+    and never loads them, so a Start load does not read every surveyed file system's report (review of #1221). The card
+    reads the counts (egeria_folder_survey). "" when there is none; raises on a failed read."""
+    from resource_explorer.folder_survey_view import newest_egeria_report
+
+    report = newest_egeria_report(registry, slug)
+    return (report or {}).get("at") or ""
 
 
 def egeria_folder_survey_in_flight(registry, slug: str) -> dict | None:
