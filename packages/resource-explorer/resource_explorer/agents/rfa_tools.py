@@ -47,10 +47,18 @@ def create_rfa_from_finding_raw(
     analysis_name: str = "",
     status: str = "local",
     confirm: bool = True,
+    work_list=None,
 ) -> str:
+    """`work_list`: the ListScope of the chat this RFA is raised from, if it is about a work list (passed by the
+    agent's own bound tool, ConversationAgent._write_tools); None for a resource chat or a direct call."""
     from resource_explorer.registry import ProjectRegistry
     from resource_explorer.activity_logger import log_rfa
+    from resource_explorer.work_list_chat import refusal_for_rfa
 
+    # In a work-list chat an RFA names one member: never the list, never a resource off it (header/chat PR 2).
+    refused = refusal_for_rfa(resource_slug, work_list)
+    if refused:
+        return refused
     if not summary or not summary.strip():
         return "Error: summary must not be empty when filing a RequestForAction."
     summary = summary.strip()
@@ -125,8 +133,7 @@ def create_rfa_from_finding_raw(
         return f"Error creating RequestForAction: {e}"
 
 
-@tool(
-    description=(
+RFA_TOOL_DESCRIPTION = (
         "Propose or file a Request For Action (RFA) in the RFA drawer for a registered resource (repo, "
         "database, or filesystem) when an architectural gap, schema mismatch, missing documentation, or "
         "governance action item is discovered. summary is a concise title (max 200 chars); detail gives "
@@ -134,8 +141,10 @@ def create_rfa_from_finding_raw(
         "a person must handle, so it is two-step: with confirm=false (the default) nothing is written and "
         "you get a preview to show the user; call again with confirm=true only after the user agrees. "
         "An open RFA with the same summary on the same resource is never duplicated."
-    )
 )
+
+
+@tool(description=RFA_TOOL_DESCRIPTION)
 def create_rfa_from_finding(
     resource_slug: str,
     summary: str,

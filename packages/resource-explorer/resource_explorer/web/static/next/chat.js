@@ -84,9 +84,24 @@ function sessionId() {
  * transcript outlives the selection and an answer about a different repo
  * that is not marked as such is worse than no answer.
  */
+/** "1 dataset", "3 databases, 2 repositories": a list's members by kind (the list row's `kinds`), as the server says
+ *  them (work_list_chat.kind_words). */
+const KIND_WORDS = { repo: ['repository', 'repositories'], database: ['database', 'databases'],
+  filesystem: ['file system', 'file systems'], open_data: ['dataset', 'datasets'] };
+export function kindsWords(kinds) {
+  const parts = Object.entries(kinds || {}).filter(([, n]) => n > 0)
+    .map(([k, n]) => { const [one, many] = KIND_WORDS[k] || [k, `${k}s`]; return `${n} ${n === 1 ? one : many}`; });
+  return parts.join(', ');
+}
+
 function railScopeText() {
   const list = listInView();
-  if (list) return `work list: ${esc(list.display_name)} · not about one resource`;
+  if (list) {
+    // Chat is about the list (header/chat PR 2): its members' names, and stored evidence for the first 8.
+    const row = (state.workLists || []).find((w) => w.slug === list.slug);
+    const kinds = kindsWords(row && row.kinds);
+    return `scoped to work list ${esc(list.display_name)}${kinds ? ` · ${esc(kinds)}` : ''}`;
+  }
   return state.selectedSlug ? `scoped to ${esc(state.selectedSlug)}` : 'no resource selected';
 }
 
@@ -152,6 +167,23 @@ export function renderRail() {
  *  and an answer retrieved from embeddings must not look alike. When the
  *  response does not say which, this says THAT — it never guesses, and it
  *  never quietly implies retrieval. */
+/** For an answer about a work list: whose stored results went into it, said before the sources. The answer is only as
+ *  wide as what was read: "Read 6 of 61 members' stored results · 2 with no stored results · 52 not read · 1 dataset
+ *  with no stored evidence yet · ". `wl` is the server's `work_list_chat.outcome`, worked out after the compile. */
+export function workListReadLine(wl) {
+  if (!wl || typeof wl !== 'object') return '';
+  const n = (k) => (Array.isArray(wl[k]) ? wl[k].length : 0);
+  let head;
+  if (wl.compile_failed) head = `Members' stored results could not be read (${wl.compile_failed})`;
+  else if (wl.evidence_off) head = "Members' stored results were not read (compiled evidence is off)";
+  else head = `Read ${n('read')} of ${wl.total ?? n('read')} members' stored results`;
+  const parts = [head];
+  if (n('no_results')) parts.push(`${n('no_results')} with no stored results`);
+  if (n('not_read')) parts.push(`${n('not_read')} not read`);
+  if (n('datasets')) parts.push(`${n('datasets')} dataset${n('datasets') === 1 ? '' : 's'} with no stored evidence yet`);
+  return parts.join(' · ') + ' · ';
+}
+
 export function sourceLine(body) {
   const manifest = body.compiled && body.compiled.manifest;
   if (manifest && typeof manifest === 'object') {
@@ -440,7 +472,7 @@ function renderTurnList() {
       class="block w-full cursor-pointer border-l-2 ${isOpen ? 'border-accent bg-chrome-line/20' : offScope ? 'border-chrome-line' : 'border-accent'}
              bg-transparent pl-s2 py-[2px] text-left">
       <div class="text-caps uppercase tracking-caps text-chrome-muted">
-        You${t.slug ? ` · ${esc(t.slug)}` : ''}${offScope ? ' · not the current resource' : ''}
+        You${t.slug ? ` · ${esc(t.slug)}` : t.workList ? ` · work list ${esc(t.workList)}` : ''}${offScope ? ' · not the current resource' : ''}
       </div>
       <div class="mb-s1 text-subtab text-chrome-ink">${esc(t.question)}</div>
       ${t.pending ? `<div data-turn-pending class="text-chip text-chrome-muted">${cue('running', t.streaming ? 'Answering…' : 'Asking…', '', 'chrome')}</div>` : ''}
@@ -1383,7 +1415,7 @@ function applyAnswer(turn, body) {
   turn.answer = body.response ?? turn.answer ?? '';
   turn.intent = body.intent || '';
   turn.cached = Boolean(body.cached);
-  turn.source = sourceLine(body);
+  turn.source = workListReadLine(body.work_list) + sourceLine(body);
   // Never computed here — the hash always comes off a server response, so
   // a vote lands under the same key however the answer was produced.
   turn.queryHash = body.query_hash || '';
@@ -1436,6 +1468,7 @@ export async function submitAsk({ question = '', skipResourceCheck = false } = {
   // resource type the question was actually asked about.
   const turn = {
     question: q, slug: chatSlug() || null, entityType: apiEntityType(state.resourceType),
+    workList: listInView()?.slug || null,
     pending: true, streaming: true, answer: '',
   };
   state.chat.push(turn);
@@ -1448,6 +1481,7 @@ export async function submitAsk({ question = '', skipResourceCheck = false } = {
 
   const opts = {
     resourceSlug: turn.slug,           // none while a work list is open: chat is not about the last resource selected
+    workListSlug: turn.workList,       // the list instead: the server answers about it (header/chat PR 2)
     entityType: apiEntityType(state.resourceType),
     perspectives: state.activePerspectives,
     sessionId: sessionId(),
@@ -1467,6 +1501,7 @@ export async function submitAsk({ question = '', skipResourceCheck = false } = {
           chart: evt.chart, compiled: evt.compiled, symbol_table: evt.symbol_table,
           compare_symbols: evt.compare_symbols, alias_suggestion: evt.alias_suggestion,
           resource_question: evt.resource_question, held: evt.held, journal_proposal: evt.journal_proposal, exchange_id: evt.exchange_id, journal_written: evt.journal_written, resource_check_error: evt.resource_check_error,
+          work_list: evt.work_list, work_list_error: evt.work_list_error,
         });
       }
     }

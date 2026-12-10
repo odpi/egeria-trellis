@@ -1079,7 +1079,7 @@ export const getInvestigationNextSteps = (slug) =>
  * filesystem question always got repo-shaped sections (`foss_scorecard`,
  * `chaoss_metrics`, ...) and reported its real answer as a gap.
  */
-export const ask = (query, { resourceSlug, entityType, perspectives = [], sessionId, investigation } = {}) =>
+export const ask = (query, { resourceSlug, entityType, perspectives = [], sessionId, investigation, workListSlug } = {}) =>
   post('/api/query/', {
     query,
     project_slug: resourceSlug || null,   // the wire key is still the old name
@@ -1087,6 +1087,8 @@ export const ask = (query, { resourceSlug, entityType, perspectives = [], sessio
     perspectives: [...perspectives],
     session_id: sessionId || null,
     investigation: investigation || null,
+    // The work list open on the page: the question is answered about the list (header/chat PR 2).
+    work_list_slug: workListSlug || null,
   });
 
 /**
@@ -1164,7 +1166,7 @@ export const listFoundations = () => cached('discovery-foundations', () => get('
  * old browser, a proxy that buffers SSE) should catch and retry with the
  * plain `ask()` above rather than this function pretending to stream.
  */
-export async function* askStream(query, { resourceSlug, entityType, perspectives = [], sessionId, skipResourceCheck = false, investigation } = {}) {
+export async function* askStream(query, { resourceSlug, entityType, perspectives = [], sessionId, skipResourceCheck = false, investigation, workListSlug } = {}) {
   requireKind('askStream', entityType);
   const res = await fetch('/api/query/stream', {
     method: 'POST',
@@ -1179,6 +1181,8 @@ export async function* askStream(query, { resourceSlug, entityType, perspectives
       skip_resource_check: Boolean(skipResourceCheck),
       // Which investigation the chat's journal tool writes to; it never changes how the question is answered.
       investigation: investigation || null,
+      // The work list open on the page: the question is answered about the list (header/chat PR 2).
+      work_list_slug: workListSlug || null,
     }),
   });
   if (!res.ok || !res.body) throw await apiErrorFrom(res, '/api/query/stream');
