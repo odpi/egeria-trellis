@@ -211,6 +211,22 @@ function kindWords(kind, n) {
   return n === 1 ? names[0] : names[1];
 }
 
+/** A work-list entity_type as the shell's resource type (`state.resourceType`: 'repo' | 'db' | 'filesystem'), the
+ *  vocabulary SUB_TABS' `resourceTypes` gate is written in. A kind the shell has no type for is itself. */
+const RESOURCE_TYPE_OF_KIND = { database: 'db' };
+
+/** The per-resource tabs a work list's strip shows: a tab gated to resource types (Schema Inventory, Value profile,
+ *  Table preview: databases only) shows only when a member of the list is of one of them, the same gate
+ *  visibleSubTabs() applies to one resource. The stage gate is applied by the caller (app.js). */
+export function workListSubTabs(subTabs, wl) {
+  const kinds = new Set();
+  for (const m of (wl && wl.members) || []) {
+    const k = (m && m.entity_type) || (wl && wl.entity_type);
+    if (k) kinds.add(RESOURCE_TYPE_OF_KIND[k] || k);
+  }
+  return (subTabs || []).filter((t) => !t.resourceTypes || t.resourceTypes.some((r) => kinds.has(r)));
+}
+
 /** The open list's kind, in words, for the title line ("9 databases"). */
 function kindPlural(wl, n) {
   return kindWords(wl && wl.entity_type, n);
@@ -869,7 +885,7 @@ export async function renderWorkListPane(ctx) {
   // present and marked, and the title says how to reach them.
   el.innerHTML = `
     <div class="mb-s4 flex flex-wrap items-baseline gap-s3 font-heading text-subtab">
-      ${(ctx.subTabs || []).map((t) => `<span class="text-ink-muted" title="${esc(t.label)} is per resource — pick one from the sidebar"
+      ${workListSubTabs(ctx.subTabs, wl).map((t) => `<span class="text-ink-muted" title="${esc(t.label)} is per resource — pick one from the sidebar"
         style="border-bottom:1px dashed currentColor;padding-bottom:1px">${esc(t.label)}</span>`).join('')}
       <span class="border-b border-accent pb-[2px] text-ink">Work list</span>
       <button data-act="exit" class="cursor-pointer bg-transparent text-ink-muted hover:text-ink">← back to questions</button>

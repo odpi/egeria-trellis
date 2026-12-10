@@ -250,9 +250,14 @@ test('jumpToCurateSection with the gate off does not switch anything', async () 
 });
 
 test('the work-list grid does not get the leading tabs', async () => {
+  const { app, tabs } = await setUp('repo');
+  tabs.setStageTabsKinds('curate', ['repo']);
+  for (const stage of ['curate', 'understanding', 'scouting']) {
+    assert.ok(!app.workListTabsFor(stage).some((t) => tabs.isStageTabId(t.id)), stage);
+  }
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(new URL('../../resource_explorer/web/static/next/app.js', import.meta.url), 'utf8');
-  assert.match(src, /subTabs: SUB_TABS\.filter\(\(t\) => !t\.stageTab\)/);
+  assert.match(src, /subTabs: workListTabsFor\(state\.stage\)/);
 });
 
 /* ── the count cue ───────────────────────────────────────────────────── */
