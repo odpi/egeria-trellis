@@ -199,7 +199,7 @@ export function layoutBodyHtml(ui) {
   const { data, error, draft, signedIn, busy, step, walkKept } = ui;
   const basis = `<div class="text-provenance text-ink-muted">${esc(W.basis)}</div>`;
   if (!data) {
-    return `<div data-fs-layout>${basis}<div data-fs-layout-error class="mt-s2 text-provenance text-state-warn">${esc(W.readFailed(error || 'unreadable'))}</div>${layoutResultHtml(step)}</div>`;
+    return `<div data-fs-layout>${basis}<div data-fs-layout-error class="mt-s2 text-provenance text-state-warn">${esc(W.readFailed(error || 'unreadable'))}</div>${layoutResultHtml(step)}${driftHtml(ui.drift, ui.driftError)}</div>`;
   }
   const dirty = layoutDirty(data, draft);
   const saved = (data.chosen || []).length;
@@ -222,7 +222,61 @@ export function layoutBodyHtml(ui) {
     </div>
     <div data-fs-layout-why class="mt-[2px] text-provenance text-ink-muted">${esc(whyOf(signedIn, checkWhy))}</div>
     ${error ? `<div data-fs-layout-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}
-    ${layoutResultHtml(step)}</div>`;
+    ${layoutResultHtml(step)}
+    ${driftHtml(ui.drift, ui.driftError)}</div>`;
+}
+
+// ── RE layout L3: drift between the two newest kept checks (GET /layout-drift) ────────────────────────────────────────
+
+export const DRIFT_WORDS = {
+  heading: 'Since the earlier check',
+  readFailed: (why) => `drift could not be read: ${why}`,
+  more: (n) => `and ${num(n)} more`,
+  newLabel: 'new', resolvedLabel: 'resolved', changedLabel: 'changed',
+  basis: 'paths stay in Resource Explorer · nothing published',
+};
+/** How many entries of each list the card draws; the route caps at 200 and the counts are always whole. */
+export const DRIFT_SHOWN = 20;
+
+function driftListHtml(label, items, more, kind) {
+  const W = DRIFT_WORDS;
+  if (!(items || []).length) return '';
+  const shown = items.slice(0, DRIFT_SHOWN);
+  const rest = (items.length - shown.length) + (Number(more) || 0);
+  const li = shown.map((f) => `<li>${esc(f.path || '')}${f.rule_id ? ` <span class="text-ink-muted">· ${esc(f.rule_id)}</span>` : ''}${f.status ? ` <span class="text-ink-muted">· ${esc(f.status)}</span>` : ''}</li>`).join('');
+  return `<div data-fs-drift-list="${kind}" class="ml-s3"><span class="text-ink">${esc(label)}</span>
+    <ul class="ml-s3 list-none">${li}${rest > 0 ? `<li class="text-ink-muted" data-fs-drift-more>${esc(W.more(rest))}</li>` : ''}</ul></div>`;
+}
+
+/** One profile's drift row: its id, version and words; for a compared profile with changes, the new, resolved and changed
+ *  lists. The words come from the route and name each reason the two checks were not compared. */
+export function driftProfileHtml(p) {
+  const W = DRIFT_WORDS;
+  const head = `<span class="text-ink">${esc(p.profile_id || '')}</span>${p.version ? ` <span class="text-ink-muted">${esc(p.version)}</span>` : ''}`;
+  const warn = p.state !== 'compared' && p.state !== 'first' && p.state !== 'recognised_only';
+  const words = `<span class="${warn ? 'text-state-warn' : 'text-ink-muted'}">${esc(p.words || '')}</span>`;
+  const lists = p.state === 'compared'
+    ? driftListHtml(W.newLabel, p.new, p.new_more, 'new') + driftListHtml(W.resolvedLabel, p.resolved, p.resolved_more, 'resolved')
+      + driftListHtml(W.changedLabel, p.changed_items, 0, 'changed')
+    : '';
+  return `<div data-fs-drift-profile="${esc(p.profile_id || '')}" data-fs-drift-state="${esc(p.state || '')}" class="mt-[2px]">${head} · ${words}${lists}</div>`;
+}
+
+/** The drift block under the stored result. `drift` = GET /layout-drift, or null when it could not be read (`error` says
+ *  why). Never an empty block with no words. */
+export function driftHtml(drift, error) {
+  const W = DRIFT_WORDS;
+  if (!drift) {
+    if (!error) return '';
+    return `<div data-fs-drift data-fs-drift-state="unreadable" class="mt-s2 text-provenance text-state-warn">${esc(W.readFailed(error))}</div>`;
+  }
+  const when = [drift.earlier_run ? `the check of ${dayOf(drift.earlier_run)}` : '', drift.latest_run ? `the check of ${dayOf(drift.latest_run)}` : '']
+    .filter(Boolean).join(' to ');
+  const frame = [when, drift.retention || '', W.basis].filter(Boolean).join(' · ');
+  const top = drift.words ? `<div data-fs-drift-words class="ml-s3 ${drift.state === 'first' ? 'text-ink-muted' : 'text-state-warn'}">${esc(drift.words)}</div>` : '';
+  const rows = (drift.profiles || []).map(driftProfileHtml).join('');
+  return `<div data-fs-drift data-fs-drift-state="${esc(drift.state || '')}" class="mt-s2 text-provenance">
+    <div class="text-caveat text-ink">${esc(W.heading)}</div><div class="text-ink-muted">${esc(frame)}</div>${top}<div class="ml-s3">${rows}</div></div>`;
 }
 
 /** Wire the checkboxes inside `host`: a change updates `draft` (a Set, mutated), the cap, the status words and the Save and

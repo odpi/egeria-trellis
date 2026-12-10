@@ -347,6 +347,7 @@ export const runFilesystemAnalysis = (slug, analysisId, { chain = null } = {}) =
 /** F1 step 2 stage B: the layout profiles a file system can use and the ones its owner chose:
  *  `{ slug, chosen: [id], available: [{ id, version, status, applies_to, declares_conformance, words }], changed_at }`. */
 export const getFilesystemLayoutProfiles = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-profiles`);
+export const getFilesystemLayoutDrift = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-drift`);
 /** Replace the chosen set (an empty list clears it): `{ slug, chosen, added, removed }`. */
 export const putFilesystemLayoutProfiles = (slug, profileIds) =>
   put(`/api/filesystems/${encodeURIComponent(slug)}/layout-profiles`, { profile_ids: profileIds });

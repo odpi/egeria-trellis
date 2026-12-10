@@ -30,7 +30,7 @@ import { esc, state } from '/static/next/app.js';
 import { shortGuid } from '/static/next/guid-label.js';
 import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystemReach, runWalkExtensions,
   runFileProfiles, readFileProfilesFromEgeria, publishFileProfiles, publishChosenMeasures, runFilesystemAnalysis, runNarrativeDocs, runClassMatch,
-  pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, putFilesystemLayoutProfiles,
+  pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, getFilesystemLayoutDrift, putFilesystemLayoutProfiles,
   queueFilesystemPress, listActivity } from '/static/re-api.js';
 import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, findRunningPress } from '/static/next/fs-press-queue.js';
 import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, stoppedWords, runStageSurvey } from '/static/next/fs-stage-survey.js';
@@ -734,7 +734,8 @@ function layoutSectionHtml(view, fold, layout) {
   const data = view.layout_profiles || null;
   const ui = { data, error: (layout && layout.error) || view.layout_profiles_error || '', draft: (layout && layout.draft) || new Set((data && data.chosen) || []),
     signedIn: !!whoAmI(), busy: (layout && layout.busy) || '', step, walkKept: derivable(view).includes(LAYOUT_STEP),
-    suggest: suggestStepOf(view.derived), suggestWalkKept: derivable(view).includes(SUGGEST_STEP) };
+    suggest: suggestStepOf(view.derived), suggestWalkKept: derivable(view).includes(SUGGEST_STEP),
+    drift: view.layout_drift || null, driftError: view.layout_drift_error || '' };
   return sectionHtml('layout', fold.open, LAYOUT_WORDS.heading, layoutAnswer(data, step), 'data-fs-layout-section', layoutBodyHtml(ui));
 }
 
@@ -806,6 +807,10 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     if (view) {
       try { view.layout_profiles = await getFilesystemLayoutProfiles(slug); view.layout_profiles_error = ''; } catch (e) {
         view.layout_profiles = null; view.layout_profiles_error = e.message || String(e);
+      }
+      // RE layout L3: drift between the two newest kept checks. A failed read is said under the result, never "no change".
+      try { view.layout_drift = await getFilesystemLayoutDrift(slug); view.layout_drift_error = ''; } catch (e) {
+        view.layout_drift = null; view.layout_drift_error = e.message || String(e);
       }
     }
   };

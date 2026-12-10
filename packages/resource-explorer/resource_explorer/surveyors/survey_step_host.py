@@ -598,8 +598,14 @@ class SurveyStepHost:
 
         def store(annotations) -> int:
             if step == "fs_layout_conformance":
-                from resource_explorer import layout_conformance_host
+                from resource_explorer import layout_conformance_host, layout_drift
 
+                try:                                                      # drift between runs (RE layout L3): kept in RE,
+                    layout_drift.keep(registry, entity.slug, run, annotations)   # taken out of the result first
+                except Exception as exc:                                  # the result is stored regardless, saying so
+                    log.warning("layout findings for %s not kept", entity.slug, exc_info=True)
+                    for a in annotations:
+                        a.resource_properties[layout_drift.NOT_KEPT_KEY] = f"{type(exc).__name__}: {str(exc)[:200]}"
                 layout_conformance_host.apply(annotations, entity)       # the reach and the secret-name rule (F1 step 2)
             # One stored set per measure: the step's own under its name, each further declared measure under
             # `<step>:<measure>`, so a reader of the step's results never sees another measure's rows as its own.
@@ -623,6 +629,9 @@ class SurveyStepHost:
             # store and anything after it run as the host does.
             code = SurveyStep(self.manifest).code
             annotations = SurveyStep(self.manifest, code=_without_identity(code, stack.close)).run(host)
+        if step == "fs_layout_conformance":
+            for a in annotations:                                         # never returned, whether or not store ran
+                a.resource_properties.pop("Layout Findings", None)
         counts: dict[str, int] = {}
         for a in annotations:
             counts[a.envelope.result_state.value] = counts.get(a.envelope.result_state.value, 0) + 1

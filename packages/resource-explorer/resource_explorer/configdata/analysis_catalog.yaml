@@ -3900,7 +3900,7 @@ filesystem_analyses:
       package: trellis-step-fs-layout-conformance
       entry_point: fs_layout_conformance
       step: fs_layout_conformance
-      version: 0.1.1
+      version: 0.2.0
       kind: step
       source: ods
       credential_tier: none
