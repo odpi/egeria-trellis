@@ -35,6 +35,7 @@ PRICE_FOLDERS = 3
 #: the declared context leave these steps out while their own page lists them.
 NEVER_PUBLISHED: dict[str, str] = {
     "fs_layout_conformance": "its example paths stay in Resource Explorer: they are not published",
+    "fs_layout_suggest": "its suggestions and their reasons (folder names among them) stay in Resource Explorer: they are not published",
 }
 
 

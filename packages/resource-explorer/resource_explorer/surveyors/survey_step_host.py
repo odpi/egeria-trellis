@@ -721,6 +721,7 @@ STEP_COST_CLASS: dict[str, str] = {
     "fs_duplicates": "1",             # reads the stored rows and the hashes they hold; opens no file
     "fs_layout_conformance": "1",
     "fs_layout_signals": "1",
+    "fs_layout_suggest": "1",         # ranks the stored walk rows' names; opens no file
     "fs_permissions": "1",
 }
 
