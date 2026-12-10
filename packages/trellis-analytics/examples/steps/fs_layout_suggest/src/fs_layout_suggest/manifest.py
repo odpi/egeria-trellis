@@ -1,6 +1,12 @@
 """The step's manifest: the wrapper's declaration. Its version is the package's."""
-from trellis_analytics.declaration import (AbsenceSentences, AnnotationDeclaration, ConfidenceDeclaration,
-                                           Declaration, ExtentDeclaration, MeasureDeclaration)
+from trellis_analytics.declaration import (
+                                           AbsenceSentences,
+                                           AnnotationDeclaration,
+                                           ConfidenceDeclaration,
+                                           Declaration,
+                                           ExtentDeclaration,
+                                           MeasureDeclaration,
+)
 from trellis_analytics.manifest import StepManifest
 
 from fs_layout_suggest import __version__

@@ -22,7 +22,7 @@ for _pkg in ("fs_layout_conformance", "fs_layout_suggest"):
     if _src not in sys.path:
         sys.path.insert(0, _src)
 
-from fs_layout_suggest import step as S  # noqa: E402
+from fs_layout_suggest import step as S
 
 SLUG = "lab"
 CODE = ["pom.xml", "src/main/java/a/A.java", "src/main/java/a/B.java", "src/main/java/a/C.java", "README.md"]

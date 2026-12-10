@@ -31,7 +31,13 @@ import tempfile
 import time
 from pathlib import Path
 
-from fs_layout_conformance.step import MAX_ROWS, STALE_AFTER_SECONDS, WORK_DIR_ENV, _pathlist, profile_dirs
+from fs_layout_conformance.step import (
+    MAX_ROWS,
+    STALE_AFTER_SECONDS,
+    WORK_DIR_ENV,
+    _pathlist,
+    profile_dirs,
+)
 
 #: Suggestions kept and shown.
 TOP = 3
@@ -101,7 +107,10 @@ def rank(listing: Path, dirs: list[str]) -> dict:
     """suggest's result over `listing`, reduced to what the card shows: {suggestions, fallback, not_suggested_yet,
     not_loaded, own_ranked}. Never raises for a profile it cannot load: that is listed with its reason."""
     from trellis_layout import TRELLIS_PROFILES_DIR
-    from trellis_layout.recognizer.layout_profile import ProfileError, available_profiles
+    from trellis_layout.recognizer.layout_profile import (
+        ProfileError,
+        available_profiles,
+    )
     from trellis_layout.recognizer.suggest import EPSILON, suggest
 
     trellis_dir = Path(TRELLIS_PROFILES_DIR).resolve()
