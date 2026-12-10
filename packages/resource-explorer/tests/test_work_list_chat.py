@@ -37,20 +37,21 @@ def _members(n, kind="database", prefix="db"):
 def test_the_first_8_are_read_50_named_and_the_rest_counted(registry):
     slug = _make(registry, _members(60))
     scope = wlc.list_scope(slug, registry)
-    assert [m["entity_slug"] for m in scope.read] == [f"db-{i:02d}" for i in range(8)]
+    assert [m["entity_slug"] for m in scope.chosen] == [f"db-{i:02d}" for i in range(8)]
     assert len(scope.not_read) == 52 and len(scope.named) == 50 and scope.more == 10
     lines = "\n".join(wlc.prompt_lines(scope))
     assert "Work list: Trial list (60 members: 60 databases)." in lines
     assert "- db-49 (database)" in lines and "db-50 (database)" not in lines
     assert "- and 10 more, not named here." in lines
-    assert "Stored evidence read for: db-00, db-01" in lines and "Not read (only the first 8 are): db-08" in lines
+    # Nothing is said read before the compile has run.
+    assert "Stored results" not in lines and "Not read" not in lines
 
 
 def test_a_dataset_is_named_and_never_compiled_as_a_repository(registry):
     slug = _make(registry, [{"entity_slug": "trial-dataset", "entity_type": "open_data"}])
     scope = wlc.list_scope(slug, registry)
-    assert scope.read == [] and scope.scope_words() == "1 dataset"
-    assert "Datasets (trial-dataset): no stored evidence for datasets yet." in wlc.read_sentence(scope)
+    assert scope.chosen == [] and scope.scope_words() == "1 dataset"
+    assert "Datasets (trial-dataset): no stored evidence for datasets yet." in wlc.read_sentence(wlc.outcome(scope))
     assert wlc.compile_evidence(registry, scope, "q", budget=4000) is None
 
 
@@ -59,7 +60,7 @@ def test_mixed_kinds_read_only_compilable_members_and_say_the_kinds(registry):
                             *_members(1, "filesystem", "fs")])
     scope = wlc.list_scope(slug, registry)
     # The list's own order (members added together come back by kind, then slug): the first compilable ones are read.
-    assert [m["entity_slug"] for m in scope.read] == ["fs-00", "repo-00", "repo-01"]
+    assert [m["entity_slug"] for m in scope.chosen] == ["fs-00", "repo-00", "repo-01"]
     assert scope.scope_words() == "1 file system, 1 dataset, 2 repositories"
 
 
@@ -70,23 +71,50 @@ def test_an_unknown_list_is_none(registry):
 # ── the guard on writes ────────────────────────────────────────────────────────────────────────────────────────────
 
 def test_an_rfa_from_a_list_chat_names_one_member_never_the_list_or_an_outsider(registry):
-    slug = _make(registry, _members(2))
-    wlc.set_turn_scope(wlc.list_scope(slug, registry))
-    try:
-        assert wlc.refusal_for_rfa("db-01") == ""
-        assert "never the list" in wlc.refusal_for_rfa(slug)
-        assert "never the list" in wlc.refusal_for_rfa("")
-        assert "not on the work list Trial list" in wlc.refusal_for_rfa("someone-else")
-        from resource_explorer.agents.rfa_tools import create_rfa_from_finding_raw
-        assert "not on the work list" in create_rfa_from_finding_raw("someone-else", "a summary")
-    finally:
-        wlc.set_turn_scope(None)
-    assert wlc.refusal_for_rfa("someone-else") == "", "outside a list chat nothing is refused"
+    scope = wlc.list_scope(_make(registry, _members(2)), registry)
+    assert wlc.refusal_for_rfa("db-01", scope) == ""
+    assert "never the list" in wlc.refusal_for_rfa("trial-list", scope)
+    assert "never the list" in wlc.refusal_for_rfa("", scope)
+    assert "not on the work list Trial list" in wlc.refusal_for_rfa("someone-else", scope)
+    assert wlc.refusal_for_rfa("someone-else", None) == "", "outside a list chat nothing is refused"
+
+
+def _dispatch(tool, args):
+    """Run a tool the way the agent framework does (`Tool.run`), on a fresh thread with its own event loop and no
+    context copied from the caller: a guard that leaned on ambient per-turn state would fail open here."""
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+
+    async def go():
+        return (await tool.run(args)).get_text_content()
+
+    with ThreadPoolExecutor(1) as ex:
+        return ex.submit(asyncio.run, go()).result()
+
+
+def test_the_agents_own_rfa_tool_refuses_off_list_through_real_dispatch(registry, monkeypatch):
+    from resource_explorer.agents import rfa_tools
+    from resource_explorer.agents.conversation_agent import ConversationAgent
+
+    written = []
+    monkeypatch.setattr("resource_explorer.activity_logger.log_rfa", lambda *a, **k: written.append((a, k)))
+    agent = ConversationAgent(resource_slug=None)
+    [rfa] = [t for t in agent.tools() if t.name == "create_rfa_from_finding"]
+    assert rfa is not rfa_tools.create_rfa_from_finding, "the agent's RFA tool is its own, bound to the agent"
+    agent._turn_work_list = wlc.list_scope(_make(registry, _members(2)), registry)
+    out = _dispatch(rfa, {"resource_slug": "someone-else", "summary": "a gap", "confirm": True})
+    assert "not on the work list Trial list" in out
+    out = _dispatch(rfa, {"resource_slug": "trial-list", "summary": "a gap", "confirm": True})
+    assert "never the list" in out
+    assert written == []
+    # The next turn has no list: the same tool no longer refuses on list grounds.
+    agent._turn_work_list = None
+    assert "work list" not in _dispatch(rfa, {"resource_slug": "someone-else", "summary": "a gap"})
 
 
 # ── the agent: the prompt is about the list; nothing is inferred from the question ─────────────────────────────────
 
-def _agent(registry, monkeypatch, prompts, compiled_text="EVIDENCE"):
+def _agent(registry, monkeypatch, prompts, compiled_text="EVIDENCE", packed_into=("db-00", "db-01", "db-02")):
     from resource_explorer.agents.conversation_agent import ConversationAgent
 
     agent = ConversationAgent(resource_slug=None)
@@ -96,10 +124,11 @@ def _agent(registry, monkeypatch, prompts, compiled_text="EVIDENCE"):
                         lambda self, q: pytest.fail("a list chat infers no resource from the question"))
 
     class _C:
-        text, manifest, derivation, compile_id = compiled_text, {"gaps": []}, {}, "c1"
+        text, derivation, compile_id = compiled_text, {}, "c1"
+        manifest: ClassVar[dict] = {"gaps": [], "packed": [{"key": "schema", "resource_slug": s} for s in packed_into]}
 
     calls = []
-    monkeypatch.setattr(wlc, "compile_evidence", lambda reg, scope, q, **k: calls.append([m["entity_slug"] for m in scope.read]) or _C())
+    monkeypatch.setattr(wlc, "compile_evidence", lambda reg, scope, q, **k: calls.append([m["entity_slug"] for m in scope.chosen]) or _C())
     return agent, calls
 
 
@@ -110,14 +139,15 @@ def test_the_agent_answers_about_the_list_with_the_members_evidence(registry, mo
     out = agent.handle("which of these is biggest?", resource_slug=None, work_list=wlc.list_scope(slug, registry))
     assert out == "an answer" and calls == [["db-00", "db-01", "db-02"]]
     assert "Work list: Trial list" in prompts[0] and "EVIDENCE" in prompts[0]
+    assert "Stored results in this prompt for: db-00, db-01, db-02." in prompts[0]
     assert prompts[0].rstrip().endswith("Question: which of these is biggest?")
     assert agent.work_list_read["read"] == ["db-00", "db-01", "db-02"] and agent._last_compiled is not None
-    assert wlc.turn_scope() is not None
+    assert agent._turn_work_list is not None
     # The next turn with no list clears it:
     monkeypatch.setattr(type(agent), "_infer_project_slug", lambda self, q: None)
     monkeypatch.setattr(type(agent), "_compiled_evidence", lambda self, *a, **k: [])
     agent.handle("and now?", resource_slug=None)
-    assert wlc.turn_scope() is None and agent.work_list_read is None
+    assert agent._turn_work_list is None and agent.work_list_read is None
 
 
 def test_a_failed_compile_is_said_and_nothing_is_claimed_read(registry, monkeypatch):
@@ -131,7 +161,10 @@ def test_a_failed_compile_is_said_and_nothing_is_claimed_read(registry, monkeypa
     monkeypatch.setattr(wlc, "compile_evidence", boom)
     agent.handle("what are these?", resource_slug=None, work_list=wlc.list_scope(slug, registry))
     assert "could not be read (RuntimeError: store down)" in prompts[0]
-    assert agent.work_list_read["read"] == [] and agent.work_list_read["compile_failed"] == "RuntimeError: store down"
+    assert "Stored results in this prompt" not in prompts[0]
+    o = agent.work_list_read
+    assert o["read"] == [] and o["no_results"] == [] and o["not_read"] == ["db-00", "db-01"]
+    assert o["compile_failed"] == "RuntimeError: store down"
 
 
 
@@ -153,8 +186,43 @@ def test_an_agent_failure_answers_from_search_and_claims_no_member_was_read(regi
     agent._rag = _Rag()
     out = agent.handle("what are these?", resource_slug=None, work_list=wlc.list_scope(slug, registry))
     assert out == "from search"
-    assert agent.work_list_read["read"] == []
+    assert agent.work_list_read["read"] == [] and agent.work_list_read["not_read"] == ["db-00", "db-01"]
     assert agent.work_list_read["compile_failed"].startswith("the chat agent failed (RuntimeError)")
+
+
+def test_read_is_what_went_in_and_compiled_with_nothing_stored_is_said_apart(registry, monkeypatch):
+    slug = _make(registry, _members(3))
+    prompts = []
+    agent, _ = _agent(registry, monkeypatch, prompts, packed_into=("DB-01",))   # the compile normalises slugs
+    agent.handle("what are these?", resource_slug=None, work_list=wlc.list_scope(slug, registry))
+    o = agent.work_list_read
+    assert o["read"] == ["db-01"] and o["no_results"] == ["db-00", "db-02"]
+    assert "Stored results in this prompt for: db-01." in prompts[0]
+    assert "Compiled, with no stored results: db-00, db-02." in prompts[0]
+
+
+@pytest.mark.parametrize("case", ["empty_text", "returns_none", "evidence_off"])
+def test_nothing_is_claimed_read_when_nothing_went_in(registry, monkeypatch, case):
+    slug = _make(registry, _members(2))
+    prompts = []
+    agent, _ = _agent(registry, monkeypatch, prompts, compiled_text="" if case == "empty_text" else "EVIDENCE")
+    if case == "returns_none":
+        monkeypatch.setattr(wlc, "compile_evidence", lambda *a, **k: None)
+    if case == "evidence_off":
+        agent.compiled_evidence = False
+        monkeypatch.setattr(wlc, "compile_evidence", lambda *a, **k: pytest.fail("evidence is off: nothing compiles"))
+    agent.handle("what are these?", resource_slug=None, work_list=wlc.list_scope(slug, registry))
+    o = agent.work_list_read
+    assert o["read"] == []
+    assert "Stored results in this prompt for" not in prompts[0]
+    assert "No member's stored results are in this prompt" in prompts[0]
+    assert o["evidence_off"] is (case == "evidence_off")
+    if case == "evidence_off":
+        assert o["not_read"] == ["db-00", "db-01"] and "compiled evidence is off" in prompts[0]
+    elif case == "empty_text":
+        assert o["no_results"] == ["db-00", "db-01"] and o["not_read"] == []   # compiled, nothing in it
+    else:
+        assert o["no_results"] == [] and o["not_read"] == ["db-00", "db-01"]   # nothing compiled
 
 # ── the route ──────────────────────────────────────────────────────────────────────────────────────────────────────
 

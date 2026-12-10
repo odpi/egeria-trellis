@@ -16,7 +16,6 @@ member of the list, never the list and never a resource outside it (`refusal_for
 """
 from __future__ import annotations
 
-import contextvars
 import logging
 from dataclasses import dataclass, field
 
@@ -48,7 +47,7 @@ class ListScope:
     slug: str
     display_name: str
     members: list[dict]                       # {entity_slug, entity_type}, in the list's order
-    read: list[dict] = field(default_factory=list)       # compiled: the first EVIDENCE_MEMBERS compilable members
+    chosen: list[dict] = field(default_factory=list)     # sent to the compile: the first EVIDENCE_MEMBERS compilable
     not_read: list[dict] = field(default_factory=list)   # compilable, past the first EVIDENCE_MEMBERS
     datasets: list[dict] = field(default_factory=list)   # named only
 
@@ -90,39 +89,84 @@ def list_scope(slug: str, registry=None) -> ListScope | None:
                for m in wl.get("members") or [] if m.get("entity_slug")]
     compilable = [m for m in members if m["entity_type"] in COMPILED_KINDS]
     return ListScope(slug=slug, display_name=str(wl.get("display_name") or slug), members=members,
-                     read=compilable[:EVIDENCE_MEMBERS], not_read=compilable[EVIDENCE_MEMBERS:],
+                     chosen=compilable[:EVIDENCE_MEMBERS], not_read=compilable[EVIDENCE_MEMBERS:],
                      datasets=[m for m in members if m["entity_type"] == DATASET])
 
 
 def prompt_lines(scope: ListScope) -> list[str]:
-    """What the model is told about the list, before any evidence: who is on it, and what was and was not read."""
+    """What the model is told about the list before the compile: who is on it. What was read is said after the compile
+    (`read_sentence(outcome)`), from what actually went in."""
     lines = [(f"Work list: {scope.display_name} ({scope.total} member{'' if scope.total == 1 else 's'}: "
               f"{scope.scope_words()})."),
              "The question is about this list as a whole, not about one resource. Members:"]
     lines += [f"- {m['entity_slug']} ({kind_words(m['entity_type'], 1).split(' ', 1)[1]})" for m in scope.named]
     if scope.more:
         lines.append(f"- and {scope.more} more, not named here.")
-    lines.append(read_sentence(scope))
-    lines.append("Say which members your answer rests on. A member whose evidence was not read has not been looked "
-                 "at for this answer: do not describe it as having or lacking anything.")
     return lines
 
 
-def read_sentence(scope: ListScope) -> str:
-    """Which members' stored evidence was read and which was not, in one sentence."""
+#: Said in the prompt after the read sentence.
+READ_RULE = ("Say which members your answer rests on. A member whose stored results did not go into this prompt has "
+             "not been looked at for this answer: do not describe it as having or lacking anything.")
+
+
+def outcome(scope: ListScope, compiled=None, *, compile_failed: str = "", evidence_off: bool = False) -> dict:
+    """What the answer rests on, worked out AFTER the compile from what actually went in (never from what was
+    chosen): `read` = members whose stored results were packed into the prompt; `no_results` = chosen and compiled,
+    but nothing stored was packed; `not_read` = the compilable members past the first EVIDENCE_MEMBERS, plus the
+    chosen ones when nothing was compiled (evidence off, or the compile failed). Lists of member slugs."""
+    chosen = [m["entity_slug"] for m in scope.chosen]
+    packed_into = _members_packed(compiled, chosen)
+    compiled_at_all = compiled is not None and not compile_failed and not evidence_off
+    read = [s for s in chosen if s in packed_into] if compiled_at_all else []
+    no_results = [s for s in chosen if s not in packed_into] if compiled_at_all else []
+    not_read = ([] if compiled_at_all or not chosen else chosen) + [m["entity_slug"] for m in scope.not_read]
+    return {"slug": scope.slug, "display_name": scope.display_name, "total": scope.total,
+            "read": read, "no_results": no_results, "not_read": not_read,
+            "datasets": [m["entity_slug"] for m in scope.datasets],
+            "named": len(scope.named), "more": scope.more,
+            "compile_failed": compile_failed, "evidence_off": bool(evidence_off and chosen)}
+
+
+def _members_packed(compiled, chosen: list[str]) -> set[str]:
+    """The chosen members with at least one stored result packed into `compiled`. A multi-resource compile names each
+    packed entry's resource (`resource_slug`, normalised); a single-member compile's entries are all that member's."""
+    if compiled is None or not str(getattr(compiled, "text", "") or "").strip():
+        return set()
+    manifest = getattr(compiled, "manifest", None) or {}
+    packed = [p for p in (manifest.get("packed") or []) if isinstance(p, dict)]
+    if not packed:
+        return set()
+    if len(chosen) == 1:
+        return set(chosen)
+    norm = {_norm(s): s for s in chosen}
+    return {norm[_norm(p["resource_slug"])] for p in packed if _norm(p.get("resource_slug") or "") in norm}
+
+
+def _norm(slug: str) -> str:
+    return str(slug or "").strip().lower()
+
+
+def read_sentence(o: dict) -> str:
+    """Which members' stored results went into the prompt and which did not, from `outcome(...)`."""
     parts = []
-    if scope.read:
-        parts.append("Stored evidence read for: " + ", ".join(m["entity_slug"] for m in scope.read) + ".")
+    if o["read"]:
+        parts.append("Stored results in this prompt for: " + ", ".join(o["read"]) + ".")
+    elif o["compile_failed"]:
+        parts.append(f"No member's stored results are in this prompt: they could not be read ({o['compile_failed']}).")
+    elif o["evidence_off"]:
+        parts.append("No member's stored results are in this prompt: compiled evidence is off.")
     else:
-        parts.append("No member's stored evidence was read.")
-    if scope.not_read:
-        parts.append(f"Not read (only the first {EVIDENCE_MEMBERS} are): "
-                     + ", ".join(m["entity_slug"] for m in scope.not_read[:NAMED_MEMBERS])
-                     + (f" and {len(scope.not_read) - NAMED_MEMBERS} more" if len(scope.not_read) > NAMED_MEMBERS else "")
-                     + ".")
-    if scope.datasets:
-        parts.append(f"Datasets ({', '.join(m['entity_slug'] for m in scope.datasets[:NAMED_MEMBERS])}): "
-                     f"{NO_DATASET_EVIDENCE}.")
+        parts.append("No member's stored results are in this prompt.")
+    if o["no_results"]:
+        parts.append("Compiled, with no stored results: " + ", ".join(o["no_results"]) + ".")
+    if o["not_read"]:
+        shown = o["not_read"][:NAMED_MEMBERS]
+        extra = len(o["not_read"]) - len(shown)
+        parts.append("Not read: " + ", ".join(shown) + (f" and {extra} more" if extra else "")
+                     + f" (at most {EVIDENCE_MEMBERS} are read).")
+    if o["datasets"]:
+        parts.append(f"Datasets ({', '.join(o['datasets'][:NAMED_MEMBERS])}): {NO_DATASET_EVIDENCE}.")
     return " ".join(parts)
 
 
@@ -130,35 +174,23 @@ def compile_evidence(registry, scope: ListScope, question: str, *, perspectives=
                      session_id: str | None = None, instructions_variant: str = "default"):
     """The stored evidence of the members read, as one compile (compile_multi_resource_context: the budget split
     evenly between them). None when no member is compilable. Raises on a failed compile; the caller says so."""
-    if not scope.read:
+    if not scope.chosen:
         return None
     from resource_explorer.context_compile import compile_multi_resource_context
 
     return compile_multi_resource_context(
-        registry, [m["entity_slug"] for m in scope.read], question, budget=budget,
+        registry, [m["entity_slug"] for m in scope.chosen], question, budget=budget,
         perspectives=list(perspectives or []), session_id=session_id or "",
         instructions_variant=instructions_variant)
 
 
 # ── The guard on writes made from a list chat ───────────────────────────────────────────────────────────────────────
 
-#: The list the current turn is scoped to, set by the agent for the turn and read by the write tools.
-_current: contextvars.ContextVar[ListScope | None] = contextvars.ContextVar("work_list_chat_scope", default=None)
-
-
-def set_turn_scope(scope: ListScope | None) -> None:
-    _current.set(scope)
-
-
-def turn_scope() -> ListScope | None:
-    return _current.get()
-
-
-def refusal_for_rfa(resource_slug: str) -> str:
-    """Why an RFA naming `resource_slug` may not be filed from this turn, or "" when it may. Outside a list chat the
-    answer is always "". In a list chat an RFA names exactly one member: never the list itself, and never a resource
-    that is not on it."""
-    scope = turn_scope()
+def refusal_for_rfa(resource_slug: str, scope: ListScope | None) -> str:
+    """Why an RFA naming `resource_slug` may not be filed from a chat about `scope`, or "" when it may. `scope` is the
+    list the AGENT is on this turn, passed by its own RFA tool (never ambient state, which a tool run on another thread
+    would not see). No list: nothing is refused. On a list an RFA names exactly one member: never the list itself, and
+    never a resource that is not on it."""
     if scope is None:
         return ""
     slug = (resource_slug or "").strip()

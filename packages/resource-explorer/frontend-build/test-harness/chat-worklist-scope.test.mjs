@@ -67,7 +67,7 @@ function stubBackend() {
 
 async function setUp() {
   CALLS = [];
-  DONE_WORK_LIST = { slug: LIST.slug, display_name: LIST.display_name, total: 2, read: ['old-postgres-0', 'old-postgres-1'], not_read: [], datasets: [], named: 2, more: 0, compile_failed: '' };
+  DONE_WORK_LIST = { slug: LIST.slug, display_name: LIST.display_name, total: 2, read: ['old-postgres-0', 'old-postgres-1'], no_results: [], not_read: [], datasets: [], named: 2, more: 0, compile_failed: '', evidence_off: false };
   const { document, window } = makeDomEnvironment();
   window.localStorage.clear();
   stubBackend();
@@ -135,26 +135,35 @@ test('the answer says whose stored evidence it was read from', async () => {
   await openListFromSidebar(document);
   await ask(document, 'which of these is biggest?');
   const turn = s.chat[s.chat.length - 1];
-  assert.match(turn.source, /^Read 2 of 2 members' stored evidence · /);
+  assert.match(turn.source, /^Read 2 of 2 members' stored results · /);
   assert.match(text(document.getElementById('chat-log')), /work list old-postgres/);
 });
 
-test('a long list: 8 read, the rest not read, datasets said, never silently dropped', async () => {
+test('a long list: what went in, what had nothing stored, the rest not read, datasets said', async () => {
   const { document, s } = await setUp();
-  DONE_WORK_LIST = { slug: LIST.slug, total: 61, read: Array.from({ length: 8 }, (_, i) => `m${i}`),
-    not_read: Array.from({ length: 52 }, (_, i) => `n${i}`), datasets: ['d0'], compile_failed: '' };
+  DONE_WORK_LIST = { slug: LIST.slug, total: 61, read: Array.from({ length: 6 }, (_, i) => `m${i}`), no_results: ['m6', 'm7'],
+    not_read: Array.from({ length: 52 }, (_, i) => `n${i}`), datasets: ['d0'], compile_failed: '', evidence_off: false };
   await openListFromSidebar(document);
   await ask(document, 'what is in these?');
   assert.match(s.chat[s.chat.length - 1].source,
-    /^Read 8 of 61 members' stored evidence · 52 not read · 1 dataset with no stored evidence yet · /);
+    /^Read 6 of 61 members' stored results · 2 with no stored results · 52 not read · 1 dataset with no stored evidence yet · /);
+});
+
+test('evidence off: nothing is claimed read', async () => {
+  const { document, s } = await setUp();
+  DONE_WORK_LIST = { slug: LIST.slug, total: 2, read: [], no_results: [], not_read: ['old-postgres-0', 'old-postgres-1'],
+    datasets: [], compile_failed: '', evidence_off: true };
+  await openListFromSidebar(document);
+  await ask(document, 'what is in these?');
+  assert.match(s.chat[s.chat.length - 1].source, /^Members' stored results were not read \(compiled evidence is off\) · 2 not read · /);
 });
 
 test('a failed compile is said in place of what was read', async () => {
   const { document, s } = await setUp();
-  DONE_WORK_LIST = { slug: LIST.slug, total: 2, read: [], not_read: [], datasets: [], compile_failed: 'RuntimeError: store down' };
+  DONE_WORK_LIST = { slug: LIST.slug, total: 2, read: [], no_results: [], not_read: ['old-postgres-0', 'old-postgres-1'], datasets: [], compile_failed: 'RuntimeError: store down', evidence_off: false };
   await openListFromSidebar(document);
   await ask(document, 'what is in these?');
-  assert.match(s.chat[s.chat.length - 1].source, /^Members' stored evidence could not be read \(RuntimeError: store down\) · /);
+  assert.match(s.chat[s.chat.length - 1].source, /^Members' stored results could not be read \(RuntimeError: store down\) · /);
 });
 
 test('a resource question, with no list open, carries no list', async () => {

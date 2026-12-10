@@ -167,18 +167,20 @@ export function renderRail() {
  *  and an answer retrieved from embeddings must not look alike. When the
  *  response does not say which, this says THAT — it never guesses, and it
  *  never quietly implies retrieval. */
-/** For an answer about a work list: whose stored evidence it rests on, said before the sources. The answer is only as
- *  wide as what was read: "Read 8 of 60 members' stored evidence · 52 not read · 1 dataset with none yet · ". */
+/** For an answer about a work list: whose stored results went into it, said before the sources. The answer is only as
+ *  wide as what was read: "Read 6 of 61 members' stored results · 2 with no stored results · 52 not read · 1 dataset
+ *  with no stored evidence yet · ". `wl` is the server's `work_list_chat.outcome`, worked out after the compile. */
 export function workListReadLine(wl) {
   if (!wl || typeof wl !== 'object') return '';
-  const read = Array.isArray(wl.read) ? wl.read.length : 0;
-  const parts = [wl.compile_failed
-    ? `Members' stored evidence could not be read (${wl.compile_failed})`
-    : `Read ${read} of ${wl.total ?? read} members' stored evidence`];
-  const notRead = Array.isArray(wl.not_read) ? wl.not_read.length : 0;
-  if (notRead) parts.push(`${notRead} not read`);
-  const ds = Array.isArray(wl.datasets) ? wl.datasets.length : 0;
-  if (ds) parts.push(`${ds} dataset${ds === 1 ? '' : 's'} with no stored evidence yet`);
+  const n = (k) => (Array.isArray(wl[k]) ? wl[k].length : 0);
+  let head;
+  if (wl.compile_failed) head = `Members' stored results could not be read (${wl.compile_failed})`;
+  else if (wl.evidence_off) head = "Members' stored results were not read (compiled evidence is off)";
+  else head = `Read ${n('read')} of ${wl.total ?? n('read')} members' stored results`;
+  const parts = [head];
+  if (n('no_results')) parts.push(`${n('no_results')} with no stored results`);
+  if (n('not_read')) parts.push(`${n('not_read')} not read`);
+  if (n('datasets')) parts.push(`${n('datasets')} dataset${n('datasets') === 1 ? '' : 's'} with no stored evidence yet`);
   return parts.join(' · ') + ' · ';
 }
 

@@ -144,6 +144,38 @@ class ConversationAgent(BaseExplorerAgent):
         #: call. Read-after-handle() by the route, same pattern _sessions
         #: already uses to treat this agent as a stateful, reused object.
         self._last_compiled = None
+        #: The work list this turn is about (a ListScope), or None. Set by handle() every turn; read by this agent's
+        #: own RFA tool (_write_tools).
+        self._turn_work_list = None
+        #: What a list turn's answer rests on (work_list_chat.outcome), for the route's `work_list`; None otherwise.
+        self.work_list_read = None
+
+    def _write_tools(self) -> list:
+        """The write tools, with the RFA tool bound to THIS agent: it refuses an RFA that names the open work list or a
+        resource off it, reading the list from the agent. Never from a ContextVar: a tool BeeAI runs on another thread
+        would not see one, and the guard would fail open (review of header/chat PR 2)."""
+        tools = super()._write_tools()
+        if not tools:
+            return tools
+        from beeai_framework.tools import tool
+
+        from resource_explorer.agents import rfa_tools
+
+        agent = self
+
+        @tool(description=rfa_tools.RFA_TOOL_DESCRIPTION)
+        def create_rfa_from_finding(
+            resource_slug: str,
+            summary: str,
+            detail: str = "",
+            analysis_name: str = "",
+            confirm: bool = False,
+        ) -> str:
+            return rfa_tools.create_rfa_from_finding_raw(
+                resource_slug, summary, detail, analysis_name, confirm=confirm,
+                work_list=getattr(agent, "_turn_work_list", None))
+
+        return [create_rfa_from_finding if t is rfa_tools.create_rfa_from_finding else t for t in tools]
 
     def system_prompt(self) -> str:
         scope = f" for the {self.resource_slug} project/resource" if self.resource_slug else ""
@@ -298,12 +330,11 @@ class ConversationAgent(BaseExplorerAgent):
         self._journal_proposal = None
         self._journal_written = []
         self._answered_from = None
-        # A work list open on the page: the turn is about the list (header/chat PR 2). Set for every turn, cleared
-        # when there is none, so one turn's list never reaches the next turn's tools.
-        from resource_explorer import work_list_chat
-
+        # A work list open on the page: the turn is about the list (header/chat PR 2). Set on THIS agent for every
+        # turn, cleared when there is none, so one turn's list never reaches the next turn's tools. The agent's own
+        # RFA tool reads it from here (_write_tools), not from ambient state a tool thread might not see.
         work_list = kwargs.get("work_list")
-        work_list_chat.set_turn_scope(work_list)
+        self._turn_work_list = work_list
         self.work_list_read = None
         if self.allow_writes and journal_tool.is_journal_request(query):
             # A verb the pane has a control for goes to the tool, not to the model: a small model answered "I don't
@@ -398,14 +429,15 @@ class ConversationAgent(BaseExplorerAgent):
 
     def _handle_work_list(self, query: str, scope, perspectives, turn_log) -> str:
         """A question asked while a work list is open: answered about the list. The prompt names its members (up to
-        50, the rest counted) and carries the stored evidence of the first 8 compilable ones, and says which were read
-        and which were not (work_list_chat). No resource is inferred from the question's words: the scope is the list.
-        A compile that fails is said in the prompt and the answer, never dropped."""
+        50, the rest counted) and carries the stored evidence of the first 8 compilable ones. What was read is worked
+        out AFTER the compile from what actually went in (work_list_chat.outcome), and said in the prompt and the
+        answer: a member with nothing packed is "no stored results", never "read". No resource is inferred from the
+        question's words: the scope is the list. A compile that fails is said, never dropped."""
         from resource_explorer import work_list_chat
 
         self._last_compiled = None
         lines = work_list_chat.prompt_lines(scope)
-        compile_failed = ""
+        compiled, compile_failed = None, ""
         if self.compiled_evidence:
             try:
                 from resource_explorer.config import get_llm_tier_config
@@ -417,19 +449,14 @@ class ConversationAgent(BaseExplorerAgent):
             except Exception as exc:
                 logger.warning("work-list evidence for %s could not be compiled", scope.slug, exc_info=True)
                 compiled, compile_failed = None, f"{type(exc).__name__}: {exc}"
-            if compiled is not None and compiled.text.strip():
-                self._last_compiled = compiled
-                lines += ["Evidence (compiled from stored analysis results of the members read):", compiled.text]
+        self.work_list_read = work_list_chat.outcome(scope, compiled, compile_failed=compile_failed,
+                                                     evidence_off=not self.compiled_evidence)
+        lines += [work_list_chat.read_sentence(self.work_list_read), work_list_chat.READ_RULE]
+        if compiled is not None and str(compiled.text or "").strip():
+            self._last_compiled = compiled
+            lines += ["Evidence (compiled from the stored results named above):", compiled.text]
         if compile_failed:
-            lines.append(f"The members' stored evidence could not be read ({compile_failed}): say so, and answer only "
-                         "from the names above.")
-        self.work_list_read = {
-            "slug": scope.slug, "display_name": scope.display_name, "total": scope.total,
-            "read": [m["entity_slug"] for m in scope.read] if not compile_failed else [],
-            "not_read": [m["entity_slug"] for m in scope.not_read],
-            "datasets": [m["entity_slug"] for m in scope.datasets],
-            "named": len(scope.named), "more": scope.more, "compile_failed": compile_failed,
-        }
+            lines.append("Say that the members' stored results could not be read, and answer only from the names above.")
         lines.append(f"Question: {query}")
         try:
             answer = self._run_persistent("\n".join(lines))
@@ -440,8 +467,10 @@ class ConversationAgent(BaseExplorerAgent):
             # The agent failed: the answer comes from document search, which did NOT read the members' evidence, so
             # the turn must not say it did.
             logger.warning("work-list chat for %s fell back to document search", scope.slug, exc_info=True)
-            self.work_list_read["read"] = []
-            self.work_list_read["compile_failed"] = (
+            o = self.work_list_read
+            o["not_read"] = [*o["read"], *o["no_results"], *o["not_read"]]
+            o["read"], o["no_results"] = [], []
+            o["compile_failed"] = (
                 f"the chat agent failed ({type(exc).__name__}); answered from document search without them")
             if self._rag is None:
                 from resource_explorer.rag_system import RAGSystem
