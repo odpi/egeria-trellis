@@ -56,6 +56,11 @@ MATCH_RUNS = {"filesystem": "filesystem_match", "db": "database_match"}
 MATCH_STEPS = {"filesystem": [{"kind": "press", "press": "match-classes", "label": "Match data classes"}],
                "db": [{"kind": "analysis", "analysis_id": "data_class_match", "label": "Match data classes"}]}
 NO_OVERVIEW_WORDS = "There is no quick overview for this kind yet. Survey it in the workbench."
+#: A file system whose Scouting survey Egeria would lead and that has no root folder in Egeria yet: the overview alone is
+#: refused (native_survey_run.FS_NEEDS_ROOT_ASSET), so the card's one press attaches the root folder first, then runs
+#: the overview, and says so in its label (project owner, 2026-12-10: one labelled combined press). The first press on
+#: Start that writes to Egeria.
+ATTACH_OVERVIEW_WORDS = "Attach to Egeria, then get a quick overview"
 NO_SURVEY_AGAIN_WORDS = "This kind cannot be surveyed again from Start yet. Survey it in the workbench."
 NO_REIMPORT_WORDS = ("This dataset was not imported from a portal, so there is no portal to re-import it from. "
                      "Open it in the workbench.")
@@ -434,6 +439,29 @@ def _part(words: str, at=None) -> dict:
     return {"words": words, "at": str(at) if at else None}
 
 
+#: Reach states in which Egeria's Folder Survey would lead, or nobody has checked yet (a new file system): there the
+#: overview needs the root folder in Egeria. Where Resource Explorer leads (re_only, mounts unknown, Egeria cannot read,
+#: remote, lab) it needs none, and where nobody can read the path attaching would not help.
+_ATTACH_HELPS = ("egeria", "expected", "connection_broken", "not_checked", "undecided")
+
+
+def _is_lab(registry, fs) -> bool:
+    from resource_explorer.lab_mode import is_lab
+
+    return is_lab(fs, registry)
+
+
+def needs_root_attach(registry, fs) -> bool:
+    """Would the overview be refused for want of a root folder in Egeria (native_survey_run's FOLDER_SURVEY check)? True
+    for a file system with no Egeria asset, not Lab, whose stored reach is not Resource-Explorer-led. Registry only."""
+    from resource_explorer import file_reach
+    from resource_explorer.lab_mode import is_lab
+
+    if (_attr(fs, "egeria_asset_guid") or "").strip() or is_lab(fs, registry):
+        return False
+    return file_reach.fork_for(registry, fs).state in _ATTACH_HELPS
+
+
 def _filesystem(registry, slug: str) -> dict:
     from resource_explorer import fs_review
     from resource_explorer.surveyors.filesystem import file_class_match as fcm
@@ -516,7 +544,9 @@ def _filesystem(registry, slug: str) -> dict:
                     needs.append(_need(to_send, "confirmed data class to publish",
                                        "confirmed data classes to publish",
                                        _link("filesystem", slug, section="data-classes")))
+    attach = _read("the reach check", lambda: needs_root_attach(registry, fs), "filesystem", slug)
     return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
+            "attach_first": attach is True, "lab": _read("the lab flag", lambda: _is_lab(registry, fs), "filesystem", slug) is True,
             "to_send": to_send, "guid": _attr(fs, "egeria_asset_guid"), "description": _attr(fs, "description"),
             "surveyed_at": _attr(fs, "last_surveyed_at"), "unread": unread,
             "matched": None if match == COULD_NOT_READ else bool(ran_at)}
@@ -659,7 +689,7 @@ DATABASE_SCOUTING_STEPS = (("schema_inventory", "Schema inventory"), ("row_count
 
 def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published: bool | None,
            in_flight: bool, taken_on: bool = True, stale: dict | None = None, can_reimport: bool = True,
-           matched: bool | None = None, unread: bool = False) -> dict:
+           matched: bool | None = None, unread: bool = False, attach_first: bool = False, lab: bool = False) -> dict:
     """The card's one primary button, from its state, in the design's order: never surveyed → Get a quick overview,
     proposals waiting → Review, confirmed but not sent → Publish, the resource itself not published and taken on
     (`taken_on`: investigating, using or tracking) → Publish, stale → Survey again or Re-import, else Up to date. A
@@ -669,7 +699,11 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
 
     Two more states, from the read-back review: surveyed but never matched (`matched` False) → Match data classes,
     before Survey again; and a card part of which could not be read (`unread`) is never Up to date → Could not read,
-    with its reason and the workbench."""
+    with its reason and the workbench.
+
+    `attach_first` (a file system only, needs_root_attach): the overview says it attaches the root folder to Egeria
+    first (ATTACH_OVERVIEW_WORDS) and carries `attach_first`, so the one press does both. `lab`: a Lab file system's
+    overview is unchanged and carries `lab`, so its hover says nothing is sent to Egeria."""
     stale = stale or {}
     if not surveyed:
         state = OVERVIEW
@@ -694,6 +728,11 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
         out["steps"] = MATCH_STEPS[kind]
     if state in (OVERVIEW, SURVEY_AGAIN):
         out["run"] = OVERVIEW_RUNS.get(kind)
+        if state == OVERVIEW and kind == "filesystem" and attach_first:
+            out["words"] = ATTACH_OVERVIEW_WORDS
+            out["attach_first"] = True
+        elif kind == "filesystem" and lab:
+            out["lab"] = True
         if kind == "db":
             out["steps"] = [{"kind": "analysis", "analysis_id": a, "label": label} for a, label in DATABASE_SCOUTING_STEPS]
         if out["run"] is None:
@@ -771,7 +810,8 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
                       import_unread=bool(got.get("import_unread")))
     b = button(kind, surveyed=got["surveyed"], to_review=got["to_review"], to_send=got["to_send"],
                published=published, in_flight=act["in_flight"], taken_on=counts_unpublished, stale=stale,
-               can_reimport=got.get("can_reimport", True), matched=got.get("matched"), unread=bool(unread_parts))
+               can_reimport=got.get("can_reimport", True), matched=got.get("matched"), unread=bool(unread_parts),
+               attach_first=bool(got.get("attach_first")), lab=bool(got.get("lab")))
     if "link" in b:
         b["link"]["resource"] = slug
     parts = got["status"]
