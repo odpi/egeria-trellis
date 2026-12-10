@@ -126,7 +126,7 @@ function profileListHtml(data, draft, signedIn) {
         <span class="text-ink">${esc(p.id)}${p.version ? ` ${esc(p.version)}` : ''}</span>${yours}
         <span class="text-ink-muted">${esc(p.words || '')}</span>
         <span class="text-provenance text-ink-muted" data-fs-layout-mark="${p.declares_conformance ? 'scored' : 'recognises'}">${esc(p.declares_conformance ? W.scored : W.recogniseOnly)}</span>
-      </label></li>`;
+      </label>${p.note ? `<div class="basis-full ml-s3 text-provenance text-state-warn" data-fs-layout-note>${esc(p.note)}</div>` : ''}</li>`;
   }).join('');
   return `<ul class="m-0 mt-s2 list-none p-0" data-fs-layout-list>${rows}</ul>`;
 }

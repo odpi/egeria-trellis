@@ -84,7 +84,9 @@ def test_the_list_is_every_shipped_profile_with_its_facts():
     declared = {i for i, p in by.items() if p["declares_conformance"]}
     assert CONFORMANCE <= declared and not (RECOGNISE_ONLY & declared)
     for p in by.values():
-        assert set(p) == {"id", "source", "path", "ok", "reason", "version", "status", "applies_to", "declares_conformance", "words"}
+        assert set(p) == {"id", "source", "path", "ok", "reason", "version", "status", "applies_to", "declares_conformance", "words",
+                          "shadowed_by", "note"}
+        assert p["shadowed_by"] == [] and p["note"] == "", "nothing reuses a shipped id here"
         assert p["version"] and p["words"].strip(), "never blank"
         assert p["source"] == ("trellis" if p["id"] in TRELLIS else "shipped") and p["ok"] is True and p["reason"] == "" and p["path"] == ""
 
@@ -569,3 +571,40 @@ def test_a_trellis_profile_runs_through_the_host(registry, attached, monkeypatch
     (block,) = json.loads(row["detail"]["resourceProperties"]["Profiles"])
     assert block["profile_id"] == "trellis-workspace" and block["state"] == "recognised_only"
     assert block["default_configuration"] is False and "trellis-workspace" in block["overlays"]
+
+
+def test_a_shipped_row_says_when_a_profile_of_ones_own_reuses_its_id(own_dir):
+    """Both rows of the clash say so: the user's is refused, and the shipped one notes it and stays the one used."""
+    from trellis_layout.recognizer.layout_profile import SHIPPED_DIR
+
+    _own(own_dir, "worktree-copies", (Path(SHIPPED_DIR) / "worktree-copies.yaml").read_text(encoding="utf-8"))
+    rows = {p["source"]: p for p in lpc.available_profiles() if p["id"] == "worktree-copies"}
+    shipped, mine = rows["shipped"], rows["user"]
+    assert not mine["ok"] and mine["note"] == "" and mine["shadowed_by"] == []
+    assert shipped["ok"] and shipped["shadowed_by"] == [str(own_dir / "worktree-copies.yaml")]
+    assert str(own_dir / "worktree-copies.yaml") in shipped["note"] and "this shipped profile is the one used" in shipped["note"]
+    assert lpc.check(["worktree-copies"]) == ["worktree-copies"], "the shipped profile can still be chosen"
+    others = [p for p in lpc.available_profiles() if p["id"] != "worktree-copies"]
+    assert all(p["note"] == "" and p["shadowed_by"] == [] for p in others)
+
+
+def test_a_chosen_shipped_profile_runs_through_the_host_when_a_profile_of_ones_own_reuses_its_id(
+        registry, attached, own_dir, monkeypatch, tmp_path):
+    """What the shipped row's note says is what the run does: the shipped profile is the one used, not refused as unreadable
+    because the owner's folder (handed to the step) defines the same id."""
+    from resource_explorer.workflows.analysis import run_filesystem_analysis
+    from trellis_layout.recognizer.layout_profile import SHIPPED_DIR
+
+    shipped_text = (Path(SHIPPED_DIR) / "worktree-copies.yaml").read_text(encoding="utf-8")
+    _own(own_dir, "worktree-copies", shipped_text)
+    assert str(own_dir) in lpc.profile_dirs(), "the owner's folder is handed to the step"
+    monkeypatch.setenv("RE_LAYOUT_WORK_DIR", str(tmp_path / "work"))
+    _walk(registry, ["wt-x/.git", "wt-x/a.py", "repo/README.md", "repo/src/x.py"])
+    lpc.save(registry, SLUG, ["worktree-copies"], author="d")
+    _no_egeria(monkeypatch)
+    assert run_filesystem_analysis(SLUG, STEP, registry=registry).status == "ok"
+    _, (row,) = _stored(registry)
+    (block,) = json.loads(row["detail"]["resourceProperties"]["Profiles"])
+    assert block["profile_id"] == "worktree-copies" and block["state"] != "unreadable", block
+    assert block["default_configuration"] is True and block["overlays"] == [], "the shipped file, not the owner's"
+    assert block["chain"] and all(link["shipped"] is True for link in block["chain"]), block["chain"]

@@ -134,7 +134,24 @@ def available_profiles(profiles_dir: str | None = None) -> list[dict]:
 
     state = profiles_dir_state(profiles_dir)
     extra = [str(trellis_profiles_dir())] + ([state["path"]] if state["state"] == "ok" else [])
-    return [_entry_dict(e) for e in listing(extra)]
+    rows = [_entry_dict(e) for e in listing(extra)]
+    return _mark_shadowed_shipped(rows)
+
+
+def _mark_shadowed_shipped(rows: list[dict]) -> list[dict]:
+    """Both sides of a clash are said: a user file whose id is also shipped is refused on its own row, and the SHIPPED row
+    says so too (`shadowed_by` the user files, and a `note` in words). The shipped profile stays the one used, and can still
+    be chosen. Every row has both keys ('' and [] when nothing reuses its id)."""
+    user_paths: dict[str, list[str]] = {}
+    for r in rows:
+        if r["source"] == "user":
+            user_paths.setdefault(r["id"], []).append(r["path"])
+    for r in rows:
+        theirs = user_paths.get(r["id"], []) if r["source"] == "shipped" else []
+        r["shadowed_by"] = theirs
+        r["note"] = (f"a profile of your own uses this id too ({', '.join(theirs)}); yours is refused, and this shipped profile is "
+                     f"the one used" if theirs else "")
+    return rows
 
 
 def chosen(registry, slug: str) -> list[str]:
