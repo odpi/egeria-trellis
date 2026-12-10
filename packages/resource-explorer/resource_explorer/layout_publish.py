@@ -677,8 +677,11 @@ def zone_refusal(user_id: str, zones: list[str], *, what: str, control_for, acco
     try:
         hidden = [z for z in zones if za.security_list_for(control_for(z), za.READ_OPERATION) is None]
         if hidden:
-            return (f"zone(s) {', '.join(hidden)} have no security control that grants reading, so {what} would be "
-                    "hidden from everyone in Egeria, the survey engine included. Nothing was created")
+            # A zone with no control grants no one, except the user whose userId is the zone's name (the access
+            # connector's personal-zone rule, OpenMetadataAccessSecurityConnector :617-620, :1246).
+            return (f"zone(s) {', '.join(hidden)} have no security control that grants reading, so {what} could be "
+                    "seen only by a user whose userId is that zone's name: not by Egeria's survey engine, and not by "
+                    "anyone else. Nothing was created")
         verdict = za.zone_grants(user_id, zones, control_for=control_for, account_for=account_for,
                                  operations=(za.CREATE_OPERATION, za.READ_OPERATION), creating=True)
     except za.AccessUnreadable as exc:
