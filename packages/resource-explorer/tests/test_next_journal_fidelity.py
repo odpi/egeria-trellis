@@ -30,7 +30,11 @@ class TestOneTrailFormat:
         wl = (NEXT / "worklist.js").read_text(encoding="utf-8")
         assert "ctx.subTabs" in wl and "← back to questions" in wl
         app = (NEXT / "app.js").read_text(encoding="utf-8")
-        assert re.search(r"subTabs: SUB_TABS(\.filter\(\(t\) => !t\.stageTab\))?\.map", app)
+        # The rail is the stage's own tabs (workListTabsFor, built from SUB_TABS with visibleSubTabs()'s stage gate); what it
+        # shows per stage and member kind is checked by behaviour in frontend-build/test-harness/worklist-tab-gate.test.mjs.
+        assert "subTabs: workListTabsFor(state.stage)" in app
+        assert re.search(r"export function workListTabsFor\(stage\) \{\n  return SUB_TABS\.filter\(", app)
+        assert "workListSubTabs(ctx.subTabs, wl)" in wl
 
     def test_the_journal_note_names_the_list_and_stays(self):
         app = (NEXT / "app.js").read_text(encoding="utf-8")
