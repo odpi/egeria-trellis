@@ -144,7 +144,11 @@ def _members_packed(compiled, chosen: list[str]) -> set[str]:
 
 
 def _norm(slug: str) -> str:
-    return str(slug or "").strip().lower()
+    """A slug as the compile stamps it on a packed entry (`ProjectRegistry._normalize_slug`: "-" to "_", lower case),
+    so "egeria-python" on the list matches "egeria_python" in the manifest."""
+    from resource_explorer.registry import ProjectRegistry
+
+    return ProjectRegistry._normalize_slug(str(slug or "").strip())
 
 
 def read_sentence(o: dict) -> str:

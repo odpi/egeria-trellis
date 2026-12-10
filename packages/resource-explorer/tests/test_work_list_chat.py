@@ -114,7 +114,7 @@ def test_the_agents_own_rfa_tool_refuses_off_list_through_real_dispatch(registry
 
 # ── the agent: the prompt is about the list; nothing is inferred from the question ─────────────────────────────────
 
-def _agent(registry, monkeypatch, prompts, compiled_text="EVIDENCE", packed_into=("db-00", "db-01", "db-02")):
+def _agent(registry, monkeypatch, prompts, compiled_text="EVIDENCE", packed_into=("db_00", "db_01", "db_02")):
     from resource_explorer.agents.conversation_agent import ConversationAgent
 
     agent = ConversationAgent(resource_slug=None)
@@ -135,7 +135,7 @@ def _agent(registry, monkeypatch, prompts, compiled_text="EVIDENCE", packed_into
 def test_the_agent_answers_about_the_list_with_the_members_evidence(registry, monkeypatch):
     slug = _make(registry, _members(3))
     prompts = []
-    agent, calls = _agent(registry, monkeypatch, prompts)
+    agent, calls = _agent(registry, monkeypatch, prompts, packed_into=("db_00", "db_01", "db_02"))
     out = agent.handle("which of these is biggest?", resource_slug=None, work_list=wlc.list_scope(slug, registry))
     assert out == "an answer" and calls == [["db-00", "db-01", "db-02"]]
     assert "Work list: Trial list" in prompts[0] and "EVIDENCE" in prompts[0]
@@ -193,7 +193,8 @@ def test_an_agent_failure_answers_from_search_and_claims_no_member_was_read(regi
 def test_read_is_what_went_in_and_compiled_with_nothing_stored_is_said_apart(registry, monkeypatch):
     slug = _make(registry, _members(3))
     prompts = []
-    agent, _ = _agent(registry, monkeypatch, prompts, packed_into=("DB-01",))   # the compile normalises slugs
+    # Stamped as the compile stamps it (ProjectRegistry._normalize_slug): "db-01" comes back as "db_01".
+    agent, _ = _agent(registry, monkeypatch, prompts, packed_into=("db_01",))
     agent.handle("what are these?", resource_slug=None, work_list=wlc.list_scope(slug, registry))
     o = agent.work_list_read
     assert o["read"] == ["db-01"] and o["no_results"] == ["db-00", "db-02"]
