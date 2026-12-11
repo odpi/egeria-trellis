@@ -7,6 +7,8 @@
  *    with the lists on demand (closed), and both scores with their formulas, on separate lines, never blended;
  *  - an absence state is said in its own words, with no counts and never "0 disagreements"; where it helps, the card
  *    says to run Egeria's folder survey again;
+ *  - Known gap is a count only when Resource Explorer's own check ran for the profile, labelled with that check's time;
+ *    otherwise the check's own words, never "0";
  *  - a chosen profile with no stored comparison says "not compared yet" and offers the press;
  *  - the press asks for a queued run, follows its activity row, and re-reads; loading the card writes nothing;
  *  - a comparison that cannot be read is said, and the rest of the section stands.
@@ -37,6 +39,7 @@ const RESULT = {
   scores: { egeria: { score: 92, checked: 42, violations: 3, formula: EGERIA_FORMULA },
     resource_explorer_parity: { score: 95, checked: 42, violations: 2, formula: 'the same formula, over Resource Explorer\'s walk' } },
   count_note: '',
+  re_check: { state: 'checked', run_id: '2026-12-11T00:30:00+00:00', words: '' },
 };
 const STORED = { profile_id: 'alpha-sweep', stored: true, profile_version: '1.0', state: 'compared',
   compared_at: '2026-12-11T02:10:00+00:00', report_guid: 'rep-1', report_time: '2026-12-11T01:40:00+00:00',
@@ -106,7 +109,7 @@ test('a stored comparison: as of when it ran, counts with the lists on demand, b
   const counts = Object.fromEntries([...a.querySelectorAll('[data-fs-compare-count]')]
     .map((el) => [el.dataset.fsCompareCount, text(el.querySelector('summary') || el)]));
   assert.match(counts.agree, /^Agree 2 · show 2$/);
-  assert.match(counts.known_gap, /^Known gap 1 · show 1$/);
+  assert.match(counts.known_gap, /^Known gap 1 · from Resource Explorer's check of 2026-12-11 00:30 UTC · show 1$/);
   assert.match(counts.disagreement, /^Disagreement 1 · show 1$/);
   for (const d of a.querySelectorAll('details[data-fs-compare-count]')) assert.equal(d.open, false, 'the lists are on demand');
   const agree = [...a.querySelectorAll('[data-fs-compare-list="agree"] li')].map(text);
@@ -174,4 +177,15 @@ test('a comparison that cannot be read is said, and the rest of the section stan
   const { host } = await setUp(null, { readFails: true });
   assert.match(text(host.querySelector('[data-fs-compare-read-failed]')), /^the comparison could not be read: .*synthetic: registry down/);
   assert.ok(host.querySelector('[data-fs-layout-profile-row="alpha-sweep"]'), 'the profiles list still draws');
+});
+
+test('with no kept Resource Explorer check, Known gap says so instead of a count', async () => {
+  const words = "Resource Explorer's own check hasn't run for this profile";
+  const result = { ...RESULT, counts: { ...RESULT.counts, known_gap: null }, known_gap: [],
+    re_check: { state: 'no_run', run_id: '', words } };
+  const { host } = await setUp(CMP([{ ...STORED, counts: result.counts, result }]));
+  const gap = row(host, 'alpha-sweep').querySelector('[data-fs-compare-count="known_gap"]');
+  assert.ok(gap.hasAttribute('data-fs-compare-gap-unknown'));
+  assert.equal(text(gap), `Known gap · ${words}`);
+  assert.doesNotMatch(text(gap), /\b0\b/);
 });

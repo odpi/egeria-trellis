@@ -55,9 +55,9 @@ The Postgres translator rewrites `AUTOINCREMENT` to `SERIAL`, as it does for the
 | `report_guid`, `report_time` | the Egeria folder survey report compared, and when that survey ran; `''` for an absence state reached before a report |
 | `egeria_fingerprint` | the root change fingerprint, read from that same report (never from another report) |
 | `re_fingerprint` | the root fingerprint Resource Explorer's walk computed; equal to Egeria's when `state` is `compared` |
-| `state` | a `layout_compare` state: `compared`, `not_published`, `no_reach`, `mounts_unknown`, `no_survey`, `no_layout_check`, `other_layout`, `no_fingerprint`, `changed` or `re_unreadable` |
-| `counts_json` | the Agree, Known gap and Disagreement counts, for the card without the lists |
-| `result_json` | `compare()`'s whole result: the paired lists, the known gaps, both scores with their formulas, and the notes |
+| `state` | a `layout_compare` state: `compared`, `not_published`, `no_reach`, `mounts_unknown`, `no_survey`, `no_layout_check`, `other_layout`, `no_fingerprint`, `fingerprint_not_kept`, `changed`, `re_unreadable` or `two_layout_checks` |
+| `counts_json` | the Agree, Known gap and Disagreement counts, for the card without the lists. Known gap is `null` when Resource Explorer's own layout check has not run for the profile (no kept run, or none for this profile): never `0` |
+| `result_json` | `compare()`'s whole result: the paired lists, the known gaps with `re_check` (which kept run of RE's own check they come from, and whether it checked this profile), both scores with their formulas, and the notes |
 
 **What it holds, and what it never publishes:**
 - **Paths:** `result_json` holds paths. They stay in RE, like the walk's own rows, and nothing in this table is

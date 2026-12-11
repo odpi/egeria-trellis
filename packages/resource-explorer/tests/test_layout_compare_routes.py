@@ -120,7 +120,7 @@ def test_the_press_compares_keeps_the_result_and_writes_nothing_to_egeria(api, r
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["state"] == lc.COMPARED
-    assert body["counts"] == {"agree": 3, "known_gap": 0, "disagreement": 0}
+    assert body["counts"] == {"agree": 3, "known_gap": None, "disagreement": 0}, "no kept RE check: not a count"
     assert body["egeria_fingerprint"] == body["re_fingerprint"] == fp
     assert body["layout_qualified_name"] == layout_qn and body["report_guid"] == REPORT
     assert stored.read == [REPORT]
@@ -232,3 +232,29 @@ def test_the_run_module_calls_no_egeria_client():
     for client in ("pyegeria.omvs", "SchemaMaker", "GovernanceOfficer", "MetadataExpert", "AssetMaker", "EgeriaTech",
                    "egeria_gateway", "egeria_client"):
         assert client not in src
+
+
+@pytest.mark.usefixtures("signed_in_caller", "reach_egeria")
+def test_with_no_kept_re_check_the_known_gap_is_not_a_count(api, registry, tree, layout_qn, no_egeria, monkeypatch):
+    client, headers, _ = api
+    _choose_and_publish(registry)
+    Stored(monkeypatch, registry, {REPORT: _report(layout_qn, lc.walk(str(tree)).fingerprint)}, REPORT)
+    body = client.post(f"{BASE}/layout-compare", headers=headers, json={"profile_id": PROFILE}).json()
+    assert body["state"] == lc.COMPARED and body["counts"]["known_gap"] is None
+    assert body["result"]["re_check"] == {"state": lc.RE_NO_RUN, "run_id": "", "words": lc.RE_NOT_RUN_WORDS}
+    (row,) = client.get(f"{BASE}/layout-compare").json()["profiles"]
+    assert row["counts"]["known_gap"] is None
+    assert lcr.outcome_words(body)[1] == f"{PROFILE}: 3 agree · {lc.RE_NOT_RUN_WORDS} · 0 disagreement"
+
+
+@pytest.mark.usefixtures("signed_in_caller", "reach_egeria")
+def test_a_kept_re_check_gives_the_count_and_its_run(api, registry, tree, layout_qn, no_egeria, monkeypatch):
+    client, headers, _ = api
+    _choose_and_publish(registry)
+    run = "2026-12-11T00:30:00+00:00"
+    registry.record_layout_findings_run(SLUG, run, [{"profile_id": PROFILE, "state": "checked", "record": {"findings": [
+        {"finding_id": "g1", "path": "campaign=x/dp_1", "kind": "directory", "status": "duplicate", "rule_id": "PG-dp"}]}}])
+    Stored(monkeypatch, registry, {REPORT: _report(layout_qn, lc.walk(str(tree)).fingerprint)}, REPORT)
+    body = client.post(f"{BASE}/layout-compare", headers=headers, json={"profile_id": PROFILE}).json()
+    assert body["counts"]["known_gap"] == 1 and body["result"]["known_gap"][0]["gap"] == 13
+    assert body["result"]["re_check"] == {"state": lc.RE_CHECKED, "run_id": run, "words": ""}

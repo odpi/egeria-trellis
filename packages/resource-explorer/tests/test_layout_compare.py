@@ -429,3 +429,43 @@ def test_the_reader_keeps_the_layout_fields():
     assert (d["change_fingerprint"], d["change_fingerprint_algorithm"], d["conformance_score"]) == ("ab", "alg", 92)
     assert (d["offending_path"], d["expected_pattern"], d["rule_violated"]) == ("/r/x", "p", "R")
     assert d["action_properties"]["relativePath"] == "x" and d["additional_properties"]["relativePath"] == "."
+
+
+# ── the Reviewer's round 1 (PR #1226): an unrun RE check is not "0 known gaps"; an old read-back is not "no fingerprint" ──
+def test_re_check_of_says_which_run_and_never_reads_empty_as_none():
+    assert lc.re_check_of([], "p")[1]["state"] == lc.RE_NO_RUN
+    runs = [{"run_id": "2026-12-11T01:00:00+00:00", "rows": [
+        {"profile_id": "p", "state": "checked", "record": {"findings": [{"path": "a", "status": "duplicate"}]}},
+        {"profile_id": "q", "state": "checked", "reason": "too many findings to keep: 200001", "record": {"too_many": 200001}}]}]
+    found, basis = lc.re_check_of(runs, "p")
+    assert basis == {"state": lc.RE_CHECKED, "run_id": "2026-12-11T01:00:00+00:00", "words": ""} and len(found) == 1
+    _, basis = lc.re_check_of(runs, "other")
+    assert basis["state"] == lc.RE_NOT_THIS_PROFILE and basis["words"] == lc.RE_NOT_RUN_WORDS
+    assert basis["run_id"] == "2026-12-11T01:00:00+00:00"
+    _, basis = lc.re_check_of(runs, "q")
+    assert basis["state"] == lc.RE_NOT_KEPT and "too many findings to keep" in basis["words"]
+
+
+def test_an_unrun_re_check_gives_no_known_gap_count(tmp_path):
+    basis = {"state": lc.RE_NO_RUN, "run_id": "", "words": lc.RE_NOT_RUN_WORDS}
+    got, _ = compare_case(tmp_path, re_check=basis)
+    assert got["state"] == lc.COMPARED and got["counts"]["known_gap"] is None and got["known_gap"] == []
+    assert got["re_check"] == basis
+    checked = {"state": lc.RE_CHECKED, "run_id": "2026-12-11T01:00:00+00:00", "words": ""}
+    got, _ = compare_case(tmp_path / "again", re_check=checked)
+    assert got["counts"]["known_gap"] == 0 and got["re_check"] == checked
+
+
+def test_a_fingerprint_row_stored_before_re_kept_the_field_is_not_no_change_detection(tmp_path):
+    root = build_tree("cae-sweep-faulty", tmp_path / "tree", tmp_path / "outside")
+    old = {"annotation_guid": "fp-old", "annotation_type": "",
+           "detail": {"type_name": "FingerprintAnnotation", "additional_properties": {"relativePath": "."}}}
+    rows = [r for r in report("cae-sweep-faulty", "0" * 64, with_fingerprint=False)] + [old]
+    eg = lc.read_egeria(rows)
+    assert eg.fingerprint == "" and eg.fingerprint_not_kept is True
+    got = lc.compare(published=True, reach="egeria", has_survey=True, root=str(root), egeria=eg)
+    assert got["state"] == lc.FINGERPRINT_NOT_KEPT and "read Egeria's survey back again" in got["words"]
+    no_fp = lc.read_egeria(report("cae-sweep-faulty", "0" * 64, with_fingerprint=False))
+    assert no_fp.fingerprint_not_kept is False
+    got = lc.compare(published=True, reach="egeria", has_survey=True, root=str(root), egeria=no_fp)
+    assert got["state"] == lc.NO_FINGERPRINT

@@ -51,14 +51,10 @@ def hints_for_profile(profile_id: str):
     return lambda findings: misnamed_hints(findings, path_grammar, name_grammar, files)
 
 
-def kept_findings(registry, slug: str, profile_id: str) -> list[dict]:
-    """RE's own findings for the profile from the newest kept layout check run (L3), or [] when none were kept."""
-    runs = registry.layout_findings_runs(slug)
-    if not runs:
-        return []
-    row = next((r for r in runs[0]["rows"] if r.get("profile_id") == profile_id), None)
-    findings = ((row or {}).get("record") or {}).get("findings")
-    return [f for f in findings if isinstance(f, dict)] if isinstance(findings, list) else []
+def kept_findings(registry, slug: str, profile_id: str) -> tuple[list[dict], dict]:
+    """RE's own findings for the profile from the newest kept layout check run (L3), with which run and whether it
+    checked this profile (`layout_compare.re_check_of`)."""
+    return lc.re_check_of(registry.layout_findings_runs(slug), profile_id)
 
 
 def gather_and_compare(registry, slug: str, profile_id: str, *, walker=lc.walk, progress=None, hints_for=None,
@@ -108,10 +104,11 @@ def gather_and_compare(registry, slug: str, profile_id: str, *, walker=lc.walk, 
         return here
 
     if result is None:
+        kept, re_check = kept_findings(registry, slug, profile_id)
         result = lc.compare(
             published=published, reach=reach, egeria=egeria, has_survey=newest is not None,
             root=getattr(fs, "local_mount_point", "") or "", layout_qualified_name=layout_qn,
-            template_now=prep.template, re_kept_findings=kept_findings(registry, slug, profile_id),
+            template_now=prep.template, re_kept_findings=kept, re_check=re_check,
             not_carried=prep.not_carried, hints_for=hints_for or hints_for_profile(profile_id), walker=walk_and_keep)
     row["re_fingerprint"] = walked.get("fingerprint", "")
     row.update(state=result["state"], compared_at=_now_iso(), counts=result.get("counts") or {}, result=result)
@@ -125,6 +122,8 @@ def outcome_words(r: dict) -> tuple[str, str]:
     result = r.get("result") or {}
     if result.get("compared"):
         c = result.get("counts") or {}
-        return "ok", (f"{r.get('profile_id')}: {c.get('agree', 0)} agree · {c.get('known_gap', 0)} known gap · "
+        gap = (f"{c['known_gap']} known gap" if c.get("known_gap") is not None
+               else (result.get("re_check") or {}).get("words") or lc.RE_NOT_RUN_WORDS)
+        return "ok", (f"{r.get('profile_id')}: {c.get('agree', 0)} agree · {gap} · "
                       f"{c.get('disagreement', 0)} disagreement")
     return "ok", f"{r.get('profile_id')}: {result.get('words') or r.get('state') or 'not compared'}"[:200]

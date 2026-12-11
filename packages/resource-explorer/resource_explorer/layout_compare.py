@@ -41,7 +41,8 @@ Egeria's layouts do not have, gap 13 grid checks); Disagreement (one engine only
 hidden).
 
 **Absence is never agreement** (`STATE_WORDS`): not published, Egeria cannot reach the folder, no Egeria survey yet,
-no layout check in Egeria's newest survey, no change fingerprint, the folder changed, Resource Explorer cannot read the
+no layout check in Egeria's newest survey, no change fingerprint (or a report read back before Resource
+Explorer kept fingerprints), the folder changed, Resource Explorer cannot read the
 folder. "0 disagreements" is said only of a comparison that ran.
 
 Nothing here writes to Egeria.
@@ -76,6 +77,7 @@ NO_FINGERPRINT = "no_fingerprint"
 CHANGED = "changed"
 RE_UNREADABLE = "re_unreadable"
 TWO_LAYOUT_CHECKS = "two_layout_checks"
+FINGERPRINT_NOT_KEPT = "fingerprint_not_kept"
 
 STATE_WORDS = {
     NOT_PUBLISHED: "Not published: this profile has no layout bound to the folder in Egeria, so there is nothing to "
@@ -91,6 +93,9 @@ STATE_WORDS = {
                   "profile's ({ours})",
     NO_FINGERPRINT: "Not comparable: Egeria's survey ran without change detection, so it can't be shown that both "
                     "engines saw the same folder: run Egeria's folder survey again",
+    FINGERPRINT_NOT_KEPT: "Not comparable: this survey report was read back before Resource Explorer kept Egeria's "
+                          "change fingerprints, so it can't be shown that both engines saw the same folder: read "
+                          "Egeria's survey back again",
     CHANGED: "Not comparable: the folder has changed since Egeria's survey ({at}): run Egeria's folder survey again",
     RE_UNREADABLE: "Not comparable: Resource Explorer can't read the folder ({reason})",
     TWO_LAYOUT_CHECKS: "Not compared: Egeria's newest folder survey holds {n} layout checks and Resource Explorer "
@@ -188,6 +193,9 @@ class EgeriaLayout:
     score_from_counts: bool = False
     findings: list = field(default_factory=list)          # [{violationType, offendingPath, expectedPattern}]
     fingerprint: str = ""
+    #: The report's root fingerprint annotation was stored by a reader that did not keep `change_fingerprint` (before
+    #: RE layout L5): Egeria may have recorded one, so its absence is not "ran without change detection".
+    fingerprint_not_kept: bool = False
     violation_annotations: list = field(default_factory=list)   # the enforced-rule cross-check, Egeria-form findings
     conformance_guid: str = ""
 
@@ -256,7 +264,10 @@ def read_egeria(rows: list[dict], *, report_guid: str = "", report_at: str = "",
             conformance.append((row, d))
         elif type_name == FINGERPRINT_ANNOTATION or annotation_type == FINGERPRINT_ANNOTATION_TYPE:
             extra = d.get("additional_properties") or {}
-            if (d.get("change_fingerprint_algorithm") == FINGERPRINT_ALGORITHM
+            if "change_fingerprint" not in d and extra.get("relativePath") in ROOT_RELATIVE_PATHS:
+                # Stored before the reader kept the field (`_annotation_dict` since RE layout L5): not known, not absent.
+                out.fingerprint_not_kept = True
+            elif (d.get("change_fingerprint_algorithm") == FINGERPRINT_ALGORITHM
                     and extra.get("relativePath") in ROOT_RELATIVE_PATHS and d.get("change_fingerprint")):
                 out.fingerprint = str(d["change_fingerprint"])
         elif type_name == names.PATH_VIOLATION_ANNOTATION or annotation_type in VIOLATION_ANNOTATION_TYPES:
@@ -359,6 +370,33 @@ def known_gaps(re_kept_findings: list[dict], not_carried: list[dict]) -> list[di
     return sorted(out, key=lambda r: (r["gap"], r["path"], r["finding_id"]))
 
 
+# ── Resource Explorer's own check: which kept run the Known gap rows come from ─────────────────────────────────────────
+RE_CHECKED = "checked"
+RE_NO_RUN = "no_run"
+RE_NOT_THIS_PROFILE = "not_this_profile"
+RE_NOT_KEPT = "not_kept"
+RE_NOT_RUN_WORDS = "Resource Explorer's own check hasn't run for this profile"
+
+
+def re_check_of(runs: list[dict], profile_id: str) -> tuple[list[dict], dict]:
+    """(findings, basis) from the newest kept run of Resource Explorer's own layout check (`registry.layout_findings_runs`,
+    L3). The basis says which run and whether it checked this profile, so an empty list is never read as "no gaps":
+    no kept run, or no row for this profile, is "hasn't run for this profile"; a row with no kept findings says why."""
+    if not runs:
+        return [], {"state": RE_NO_RUN, "run_id": "", "words": RE_NOT_RUN_WORDS}
+    run = runs[0]
+    run_id = str(run.get("run_id") or "")
+    row = next((r for r in run.get("rows") or [] if r.get("profile_id") == profile_id), None)
+    if row is None:
+        return [], {"state": RE_NOT_THIS_PROFILE, "run_id": run_id, "words": RE_NOT_RUN_WORDS}
+    findings = (row.get("record") or {}).get("findings")
+    if row.get("state") != "checked" or not isinstance(findings, list):
+        why = row.get("reason") or row.get("state") or "no findings were kept"
+        return [], {"state": RE_NOT_KEPT, "run_id": run_id,
+                    "words": f"Resource Explorer's check kept no findings for this profile ({why})"}
+    return [f for f in findings if isinstance(f, dict)], {"state": RE_CHECKED, "run_id": run_id, "words": ""}
+
+
 # ── the comparison ────────────────────────────────────────────────────────────────────────────────────────────────────
 def _absent(state: str, **fmt) -> dict:
     return {"state": state, "words": STATE_WORDS[state].format(**fmt), "compared": False}
@@ -366,13 +404,15 @@ def _absent(state: str, **fmt) -> dict:
 
 def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_survey: bool, root: str,
             layout_qualified_name: str = "", template_now: str = "", re_kept_findings: list[dict] | None = None,
-            not_carried: list[dict] | None = None, hints_for=None, walker=walk) -> dict:
+            not_carried: list[dict] | None = None, hints_for=None, walker=walk, re_check: dict | None = None) -> dict:
     """The comparison for one bound profile of one folder, or the state that says why there is none.
 
     `egeria` is `read_egeria` of the newest completed survey report (None when that report holds no layout check),
     `has_survey` whether there is such a report at all. `template_now` is the profile's translation today: when it
     differs from what Egeria checked, the comparison still runs on Egeria's template and says so. `hints_for(findings)`
-    gives misnamed hints by offending path (pyegeria.layout.egeria_check.misnamed_hints)."""
+    gives misnamed hints by offending path (pyegeria.layout.egeria_check.misnamed_hints). `re_check` says which kept
+    run of Resource Explorer's own check `re_kept_findings` came from ({state, run_id, words}): unless its state is
+    "checked", the Known gap count is not known (None) and its words say why, never "0"."""
     from pyegeria.layout.egeria_check import check_layout
 
     if not published:
@@ -388,7 +428,7 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
     if layout_qualified_name and egeria.layout_standard and egeria.layout_standard != layout_qualified_name:
         return _absent(OTHER_LAYOUT, checked=egeria.layout_standard, ours=layout_qualified_name)
     if not egeria.fingerprint:
-        return _absent(NO_FINGERPRINT)
+        return _absent(FINGERPRINT_NOT_KEPT if egeria.fingerprint_not_kept else NO_FINGERPRINT)
     try:
         here = walker(root)
     except OSError as exc:
@@ -399,10 +439,12 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
     hints = hints_for(mine["findings"]) if hints_for else {}
     rows = pair(mine["findings"], egeria.findings, hints=hints)
     gaps = known_gaps(re_kept_findings or [], not_carried or [])
+    gap_known = re_check is None or re_check.get("state") == RE_CHECKED
     out = {"state": COMPARED, "compared": True, "report_guid": egeria.report_guid, "surveyed_at": egeria.report_at,
            "enforcement_mode": egeria.enforcement_mode,
-           "counts": {"agree": len(rows["agree"]), "known_gap": len(gaps), "disagreement": len(rows["disagreement"])},
-           **rows, "known_gap": gaps,
+           "counts": {"agree": len(rows["agree"]), "known_gap": len(gaps) if gap_known else None,
+                      "disagreement": len(rows["disagreement"])},
+           **rows, "known_gap": gaps if gap_known else [], **({"re_check": re_check} if re_check is not None else {}),
            "scores": {
                "egeria": {"score": egeria.score, "checked": egeria.checked_count,
                           "violations": egeria.violation_count,

@@ -311,16 +311,18 @@ export const COMPARE_WORDS = {
   egeriaScore: (s) => `Egeria's score ${s.score == null ? '–' : num(s.score)} (${num(s.checked)} checked, ${num(s.violations)} violations)`,
   reScore: (s) => `Resource Explorer's parity score ${s.score == null ? '–' : num(s.score)} (${num(s.checked)} checked, ${num(s.violations)} violations)`,
   only: { egeria: 'Egeria only', resource_explorer: 'Resource Explorer only' },
+  fromCheck: (when) => `from Resource Explorer's check of ${when}`,
   runSurvey: "Run Egeria's folder survey above (with layout analysis and change detection on), then compare again",
 };
 /** The states in which running Egeria's folder survey again is what helps. */
 export const COMPARE_SURVEY_STATES = new Set(['no_survey', 'no_layout_check', 'no_fingerprint', 'changed', 'two_layout_checks']);
 const whenOf = (v) => { const t = String(v || '').trim(); return /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(t) ? `${t.slice(0, 10)} ${t.slice(11, 16)} UTC` : dayOf(t); };
 
-function compareListHtml(kind, label, rows) {
+function compareListHtml(kind, label, rows, from = '') {
   const W = COMPARE_WORDS;
   const n = (rows || []).length;
-  if (!n) return `<div data-fs-compare-count="${kind}"><span class="text-ink">${esc(label)}</span> ${num(0)}</div>`;
+  const fromHtml = from ? ` <span class="text-ink-muted" data-fs-compare-from>· ${esc(from)}</span>` : '';
+  if (!n) return `<div data-fs-compare-count="${kind}"><span class="text-ink">${esc(label)}</span> ${num(0)}${fromHtml}</div>`;
   const li = rows.map((r) => {
     const path = r.offendingPath != null ? r.offendingPath : (r.path || '');
     const kindWords = r.violationType || r.kind || '';
@@ -328,8 +330,21 @@ function compareListHtml(kind, label, rows) {
       r.hint ? `looks like a misnamed ${r.hint.looks_like || ''}` : '', r.note || ''].filter(Boolean).join(' · ');
     return `<li>${esc(path)}${tail ? ` <span class="text-ink-muted">· ${esc(tail)}</span>` : ''}</li>`;
   }).join('');
-  return `<details data-fs-compare-count="${kind}"><summary class="cursor-pointer"><span class="text-ink">${esc(label)}</span> ${num(n)}
+  return `<details data-fs-compare-count="${kind}"><summary class="cursor-pointer"><span class="text-ink">${esc(label)}</span> ${num(n)}${fromHtml}
     <span class="text-ink-muted">· ${esc(W.show(n))}</span></summary><ul class="ml-s3 list-none" data-fs-compare-list="${kind}">${li}</ul></details>`;
+}
+
+/** Known gap: a count only when Resource Explorer's own check ran for this profile, labelled with that check's time (it
+ *  is not tied to the tree Egeria fingerprinted); otherwise the check's own words, never "0". */
+function knownGapHtml(r) {
+  const W = COMPARE_WORDS;
+  const basis = r.re_check;
+  const known = r.counts ? r.counts.known_gap != null : true;
+  if (basis && (basis.state !== 'checked' || !known)) {
+    return `<div data-fs-compare-count="known_gap" data-fs-compare-gap-unknown><span class="text-ink">${esc(W.knownGap)}</span>
+      <span class="text-ink-muted">· ${esc(basis.words || '')}</span></div>`;
+  }
+  return compareListHtml('known_gap', W.knownGap, r.known_gap, basis && basis.run_id ? W.fromCheck(whenOf(basis.run_id)) : '');
 }
 
 function compareRowHtml(p, { signedIn, busy }) {
@@ -359,7 +374,7 @@ function compareRowHtml(p, { signedIn, busy }) {
   const notes = ['layout_note', 'count_note', 'cross_check_note'].filter((k) => r[k])
     .map((k) => `<div class="ml-s3 text-provenance text-state-warn" data-fs-compare-note="${k}">${esc(r[k])}</div>`).join('');
   const lists = `<div class="ml-s3 text-provenance" data-fs-compare-lists>
-      ${compareListHtml('agree', W.agree, r.agree)}${compareListHtml('known_gap', W.knownGap, r.known_gap)}${compareListHtml('disagreement', W.disagreement, r.disagreement)}</div>`;
+      ${compareListHtml('agree', W.agree, r.agree)}${knownGapHtml(r)}${compareListHtml('disagreement', W.disagreement, r.disagreement)}</div>`;
   return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}${asOf}${lists}${scoreLines}${notes}${controls}</div>`;
 }
 
