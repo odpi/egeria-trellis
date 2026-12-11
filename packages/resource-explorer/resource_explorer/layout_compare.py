@@ -75,6 +75,7 @@ OTHER_LAYOUT = "other_layout"
 NO_FINGERPRINT = "no_fingerprint"
 CHANGED = "changed"
 RE_UNREADABLE = "re_unreadable"
+TWO_LAYOUT_CHECKS = "two_layout_checks"
 
 STATE_WORDS = {
     NOT_PUBLISHED: "Not published: this profile has no layout bound to the folder in Egeria, so there is nothing to "
@@ -92,6 +93,8 @@ STATE_WORDS = {
                     "engines saw the same folder: run Egeria's folder survey again",
     CHANGED: "Not comparable: the folder has changed since Egeria's survey ({at}): run Egeria's folder survey again",
     RE_UNREADABLE: "Not comparable: Resource Explorer can't read the folder ({reason})",
+    TWO_LAYOUT_CHECKS: "Not compared: Egeria's newest folder survey holds {n} layout checks and Resource Explorer "
+                       "can't tell which is this profile's: run Egeria's folder survey again",
 }
 
 #: file_reach states in which Egeria cannot read the folder (file_reach.py: re_only, egeria_cannot, nobody, remote,
@@ -216,6 +219,15 @@ def egeria_score(violations: int, checked: int) -> int:
     return max(0, checked - violations) * 100 // checked
 
 
+class TwoLayoutChecks(ValueError):
+    """A report holds more than one conformance annotation and not exactly one of them names the bound layout."""
+
+    def __init__(self, n: int, named: int, report_guid: str, layout_qualified_name: str):
+        self.n, self.named = n, named
+        super().__init__(f"report {report_guid[:8]} holds {n} layout conformance annotations, {named} of them for "
+                         f"layout {layout_qualified_name or '(none given)'}")
+
+
 def _checks_layout(d: dict, layout_qualified_name: str) -> bool:
     """Whether a conformance annotation's detail names this layout: its `layoutStandard`, or its annotation subject
     (in the survey reports read on 2026-12-11, a conformance annotation's subject is the qualified name of the layout
@@ -259,8 +271,7 @@ def read_egeria(rows: list[dict], *, report_guid: str = "", report_at: str = "",
         named = ([c for c in conformance if _checks_layout(c[1], layout_qualified_name)]
                  if layout_qualified_name else [])
         if len(named) != 1:
-            raise ValueError(f"report {report_guid[:8]} holds {len(conformance)} layout conformance annotations, "
-                             f"{len(named)} of them for layout {layout_qualified_name or '(none given)'}")
+            raise TwoLayoutChecks(len(conformance), len(named), report_guid, layout_qualified_name)
         conformance = named
     row, d = conformance[0]
     props = d.get("json_properties") or {}

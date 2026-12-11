@@ -1743,6 +1743,98 @@ def queued_layout_publish(slug: str, req: LayoutPublishBody) -> dict:
 queued_layout_publish.press_meta = ("Publish layout to Egeria", _layout_publish_words, True)
 
 
+# ── Compare Egeria's layout findings with Resource Explorer's (RE layout L5) ───────────────────────────────────────
+
+class LayoutCompareBody(BaseModel):
+    profile_id: str
+    #: Queue the comparison as one run (the card always does); false runs it in the request.
+    queued: bool = False
+
+
+#: What the card says for a chosen profile that has no stored comparison.
+NOT_COMPARED_YET_WORDS = "Not compared yet: press Compare with Egeria"
+
+
+def _layout_compare_checked(registry: ProjectRegistry, slug: str, body: LayoutCompareBody) -> None:
+    """The refusals of a comparison, before anything runs: unknown 404, no permission 403, a profile that is not
+    chosen 400."""
+    from resource_explorer import layout_profile_choice as lpc
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "start_action")
+    if body.profile_id not in lpc.chosen(registry, slug):
+        raise HTTPException(status_code=400, detail=f"{body.profile_id} is not a chosen layout profile of {slug}")
+
+
+def _layout_compare_run(registry: ProjectRegistry, slug: str, body: LayoutCompareBody, progress=None) -> dict:
+    from resource_explorer import layout_compare_run as lcr
+
+    _layout_compare_checked(registry, slug, body)
+    try:
+        return lcr.gather_and_compare(registry, slug, body.profile_id, progress=progress)
+    except lcr.NotChosen as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _layout_compare_words(r: dict):
+    from resource_explorer import layout_compare_run as lcr
+
+    return lcr.outcome_words(r)
+
+
+@router.get("/{slug}/layout-compare")
+def get_filesystem_layout_compare(slug: str) -> dict:
+    """The stored comparison of each chosen profile: a past result, as of its `compared_at`, never a walk and never an
+    Egeria call. A chosen profile with no stored comparison says "not compared yet"; a stored one of a profile no longer
+    chosen is left out."""
+    from resource_explorer import layout_profile_choice as lpc
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    stored = {r["profile_id"]: r for r in registry.layout_comparisons(slug)}
+    rows = []
+    for pid in lpc.chosen(registry, slug):
+        r = stored.get(pid)
+        rows.append({**r, "stored": True} if r else
+                    {"profile_id": pid, "stored": False, "state": "not_compared_yet", "words": NOT_COMPARED_YET_WORDS})
+    return {"slug": slug, "profiles": rows}
+
+
+@router.post("/{slug}/layout-compare")
+@_logged_press("Compare layout with Egeria", outcome=_layout_compare_words)
+def compare_filesystem_layout(slug: str, body: LayoutCompareBody) -> dict:
+    """Compare Egeria's layout findings for the folder with Resource Explorer's, for one chosen profile, and keep the
+    result (`layout_compare_run`). WRITES NOTHING TO EGERIA and calls none: it reads RE's stored copy of Egeria's newest
+    folder survey report and walks the folder. Unknown 404, no permission 403, a profile that is not chosen 400; a
+    comparison that cannot run is stored and answered with its state's own words, never as "0 disagreements".
+
+    `queued: true` (the card's press): the checks run now, then the comparison is ONE queued run (the walk of a large
+    folder takes a while), answering `{status: started, activity_id}`."""
+    registry = ProjectRegistry()
+    if body.queued:
+        from resource_explorer import filesystem_press
+
+        _layout_compare_checked(registry, slug, body)
+        queued = filesystem_press.enqueue(registry, slug, "layout-compare", extra={"profile_id": body.profile_id})
+        if queued is not None:
+            return queued
+    return _layout_compare_run(registry, slug, body)
+
+
+def queued_layout_compare(slug: str, req: LayoutCompareBody) -> dict:
+    """The queued run of a comparison (`filesystem_press.run`), as the person who pressed: the checks again, then the
+    comparison, its progress said on the run's activity row."""
+    from resource_explorer import filesystem_press
+
+    return _layout_compare_run(ProjectRegistry(), slug, req, progress=filesystem_press.say_progress)
+
+
+queued_layout_compare.press_meta = ("Compare layout with Egeria", _layout_compare_words, False)
+
+
 @router.post("/{slug}/layout-withdraw")
 @_logged_press("Withdraw layout from Egeria", publish=True,
                outcome=lambda r: ("ok", str(r.get("words") or "")[:200]))

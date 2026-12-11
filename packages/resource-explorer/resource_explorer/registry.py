@@ -669,6 +669,48 @@ LAYOUT_FINDINGS_RUNS_DDL = (
 LAYOUT_FINDINGS_KEEP_RUNS = 2
 
 
+#: DDL for the newest comparison of Egeria's layout findings with Resource Explorer's (RE layout L5; record:
+#: docs/ddl-layout-comparisons.md; cleared by the Planner and the Reviewer, 2026-12-11). Same rules as
+#: LAYOUT_FINDINGS_RUNS_DDL: ONE additive, idempotent block, CREATE ... IF NOT EXISTS only, no ALTER of an existing table,
+#: no data migration, no foreign keys. The Postgres translator rewrites every question mark and colon-name token in the
+#: WHOLE string, comments included, so the column notes live here and never inside the SQL.
+#:
+#: One row per (file system, profile): the newest press replaces it (`record_layout_comparison`, an upsert, so two
+#: overlapping presses never fail on the unique key). `compared_at` is the press run's time (UTC ISO): the row is a past
+#: result, said "as of" that time. `report_guid` and `report_time` name the Egeria survey report compared ('' for an
+#: absence state reached before a report); `egeria_fingerprint` is the root change fingerprint read from THAT report and
+#: `re_fingerprint` the one Resource Explorer's walk computed (equal when state is compared; both kept so "changed" can be
+#: explained). `layout_qualified_name` is the bound layout the reader picked, `profile_version` the profile's version.
+#: `state` is a layout_compare state, `counts_json` the agree, known gap and disagreement counts, and `result_json`
+#: compare()'s whole result (paths among it: kept in Resource Explorer, never published).
+LAYOUT_COMPARISONS_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS layout_comparisons (
+        id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+        slug                   TEXT NOT NULL,
+        profile_id             TEXT NOT NULL,
+        profile_version        TEXT NOT NULL DEFAULT '',
+        layout_qualified_name  TEXT NOT NULL DEFAULT '',
+        compared_at            TEXT NOT NULL,
+        report_guid            TEXT NOT NULL DEFAULT '',
+        report_time            TEXT NOT NULL DEFAULT '',
+        egeria_fingerprint     TEXT NOT NULL DEFAULT '',
+        re_fingerprint         TEXT NOT NULL DEFAULT '',
+        state                  TEXT NOT NULL,
+        counts_json            TEXT NOT NULL DEFAULT '{}',
+        result_json            TEXT NOT NULL DEFAULT '{}',
+        UNIQUE (slug, profile_id)
+    )
+    """,
+    ("CREATE INDEX IF NOT EXISTS idx_layout_comparisons_slug "
+     "ON layout_comparisons(slug)"),
+)
+
+#: The columns `record_layout_comparison` writes, besides slug and profile_id.
+LAYOUT_COMPARISON_FIELDS = ("profile_version", "layout_qualified_name", "compared_at", "report_guid", "report_time",
+                            "egeria_fingerprint", "re_fingerprint", "state", "counts_json", "result_json")
+
+
 #: DDL for a repository's contributor lists (REVIEW-QUESTIONS-AND-ANALYTICS-2026-10-22.md, addendum 1 (b); the project owner's go 2026-10-23, "Yes,
 #: build it"). Same rules as RESOURCE_SCOPE_EVENTS_DDL: ONE additive, idempotent CREATE TABLE IF NOT EXISTS, no ALTER of
 #: an existing table, no data migration, no foreign key, no question mark or colon-name token (the Postgres translator
@@ -4190,6 +4232,9 @@ class ProjectRegistry:
                 conn.execute(_ddl)
             # layout_findings_runs: ONE additive, idempotent block (see LAYOUT_FINDINGS_RUNS_DDL; RE layout L3).
             for _ddl in LAYOUT_FINDINGS_RUNS_DDL:
+                conn.execute(_ddl)
+            # layout_comparisons: ONE additive, idempotent block (see LAYOUT_COMPARISONS_DDL; RE layout L5).
+            for _ddl in LAYOUT_COMPARISONS_DDL:
                 conn.execute(_ddl)
             # api_reference_*: ONE additive, idempotent block (see API_REFERENCE_DDL).
             for _ddl in API_REFERENCE_DDL:
@@ -9927,6 +9972,38 @@ class ProjectRegistry:
             for old in gone:
                 conn.execute("DELETE FROM layout_findings_runs WHERE slug = ? AND run_id = ?", (slug, old))
             return gone
+
+    def record_layout_comparison(self, slug: str, profile_id: str, row: dict) -> None:
+        """Keep the newest layout comparison of this file system and profile (LAYOUT_COMPARISONS_DDL): one upsert on
+        (slug, profile_id), so two overlapping presses leave the later one and never fail on the unique key."""
+        slug = self._normalize_slug(slug)
+        values = []
+        for k in LAYOUT_COMPARISON_FIELDS:
+            v = row.get(k)
+            if k in ("counts_json", "result_json"):
+                v = v if isinstance(v, str) else json.dumps(v or {}, sort_keys=True, default=str)
+            values.append("" if v is None else str(v))
+        cols = ", ".join(("slug", "profile_id") + LAYOUT_COMPARISON_FIELDS)
+        marks = ", ".join("?" for _ in range(2 + len(LAYOUT_COMPARISON_FIELDS)))
+        updates = ", ".join(f"{k} = excluded.{k}" for k in LAYOUT_COMPARISON_FIELDS)
+        with self._conn() as conn:
+            conn.execute(f"INSERT INTO layout_comparisons ({cols}) VALUES ({marks}) "
+                         f"ON CONFLICT (slug, profile_id) DO UPDATE SET {updates}",
+                         (slug, profile_id, *values))
+
+    def layout_comparisons(self, slug: str) -> list[dict]:
+        """The stored layout comparisons of this file system, one per profile, by profile id; `counts` and `result`
+        decoded."""
+        slug = self._normalize_slug(slug)
+        with self._conn() as conn:
+            got = [dict(x) for x in conn.execute(
+                "SELECT profile_id, " + ", ".join(LAYOUT_COMPARISON_FIELDS) +
+                " FROM layout_comparisons WHERE slug = ? ORDER BY profile_id", (slug,)).fetchall()]
+        for g in got:
+            for raw, key in (("counts_json", "counts"), ("result_json", "result")):
+                v = g.pop(raw)
+                g[key] = v if isinstance(v, dict) else json.loads(v or "{}")
+        return got
 
     def layout_findings_runs(self, slug: str) -> list[dict]:
         """The kept runs of this file system, newest first: [{run_id, rows: [{profile_id, state, reason, profile_version,

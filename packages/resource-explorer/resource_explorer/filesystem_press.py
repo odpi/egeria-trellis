@@ -33,8 +33,9 @@ RUN_KIND = "filesystem_press_run"
 #: press id (the card's `data-fs-act`) -> the press's label in the activity log.
 WHAT = {"survey": "Survey", "measure": "Measure beside Egeria's survey", "read-narratives": "Read narrative files",
         "profile": "Profile data files", "match-classes": "Match data classes", "fingerprints": "Publish fingerprints",
-        "layout-publish": "Publish layout to Egeria"}
-#: The presses that need the person's own Egeria session while they run.
+        "layout-publish": "Publish layout to Egeria", "layout-compare": "Compare layout with Egeria"}
+#: The presses that need the person's own Egeria session while they run. "layout-compare" is not one: it reads only what
+#: Resource Explorer holds and walks the folder (layout_compare_run), and calls no Egeria.
 NEEDS_SESSION = frozenset({"profile", "match-classes", "fingerprints", "layout-publish"})
 #: A walk press's content work, said in its label: the walk that reads heads (Discovery) or hashes (Assessment).
 CONTENT_WORDS = {"heads": "narrative heads", "hashes": "content hashes"}
@@ -48,6 +49,8 @@ def label(target: dict) -> str:
     what = WHAT.get(target.get("press"), "Press")
     if target.get("press") == "layout-publish" and target.get("profile_id"):
         what = f"{what} ({target['profile_id']}, {target.get('mode') or 'advisory'})"
+    elif target.get("press") == "layout-compare" and target.get("profile_id"):
+        what = f"{what} ({target['profile_id']})"
     content = target.get("content") or ""
     if content in CONTENT_WORDS and (target.get("press"), content) in (("survey", "heads"), ("survey", "hashes"),
                                                                        ("measure", "hashes")):
@@ -205,7 +208,7 @@ def _route_function(press: str):
     return {"survey": r.run_filesystem_folder_survey, "measure": r.run_filesystem_walk_extensions,
             "read-narratives": r.run_filesystem_narrative_docs, "profile": r.run_filesystem_file_profiles,
             "match-classes": r.run_filesystem_class_match, "fingerprints": r.publish_filesystem_fingerprints,
-            "layout-publish": r.queued_layout_publish}[press]
+            "layout-publish": r.queued_layout_publish, "layout-compare": r.queued_layout_compare}[press]
 
 
 def _request_for(press: str, target: dict):
@@ -218,6 +221,8 @@ def _request_for(press: str, target: dict):
         return r.WalkExtensionsRequest(publish=bool(target.get("publish")), content=target.get("content") or "heads")
     if press == "layout-publish":
         return r.LayoutPublishBody(profile_id=target.get("profile_id") or "", mode=target.get("mode") or "advisory")
+    if press == "layout-compare":
+        return r.LayoutCompareBody(profile_id=target.get("profile_id") or "")
     return None
 
 
