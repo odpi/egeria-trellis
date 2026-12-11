@@ -2,16 +2,14 @@
 or demo segment is a fixture or an example (kind sample-project) and not a component; a package under a tooling segment is tooling and not a component. A top-level test
 folder keeps its convention component (kind test-suite); only the manifest projects inside it are excluded. Synthetic only."""
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from recognizer import manifests as mf
 from recognizer.layout_profile import ProfileError, load_profile, parse_profile
 from recognizer.recognize import Recognizer
 
-PROFILES = Path(__file__).resolve().parent.parent / "profiles"
+PROFILES = __import__("recognizer.layout_profile", fromlist=["SHIPPED_DIR"]).SHIPPED_DIR
 
 
 def run(tmp_path, rows, out="out", extra=None):
@@ -134,7 +132,7 @@ def test_the_new_rules_carry_their_provenance_and_the_test_folder_rule_comes_fir
     by = {r.id: r for r in p.rules}
     for rid in ("R-fx-test-project", "R-fx-sample-project", "R-tool-package"):
         assert by[rid].evidence and by[rid].tuned_on and by[rid].relevance == "supporting" and by[rid].grain == "dir"
-    assert "iceberg (M8, spent)" in by["R-fx-test-project"].tuned_on and "dagster (M8, spent)" in by["R-fx-sample-project"].tuned_on
+    assert "repository path lists (names and sizes only)" in by["R-fx-test-project"].tuned_on and "repository path lists (names and sizes only)" in by["R-fx-sample-project"].tuned_on
 
 
 def test_segment_regex_is_validated_and_fixture_is_a_known_role():

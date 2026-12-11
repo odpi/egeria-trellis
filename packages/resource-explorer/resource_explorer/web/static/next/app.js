@@ -878,21 +878,39 @@ function unconfirmedWord() {
   return state.me && state.me.authenticated === false ? 'not signed in' : 'checking sign-in…';
 }
 
+/** The work list open in the workbench, or null: {slug, display_name}. Start is not inside a list even when one was
+ *  left open behind it. While a list is open the page is about a SET, so the header and chat are not about the last
+ *  resource selected (header/chat PR 1: the header kept the last resource and chat answered about it). */
+export function listInView() {
+  if (state.view === 'start' || !state.workListSlug) return null;
+  const wl = (state.workLists || []).find((w) => w.slug === state.workListSlug);
+  return { slug: state.workListSlug, display_name: (wl && wl.display_name) || state.workListSlug };
+}
+
+/** The resource chat is about: the selected one, or none while a work list is open. */
+export function chatSlug() {
+  return listInView() ? '' : (state.selectedSlug || '');
+}
+
 export function renderTopBar() {
+  const list = listInView();
   // The name is the resource's menu button (REPLY-DESIGNER-RESOURCE-CONTROLS-
   // PLACEMENT.md §1). `data-slug` carries the bare slug for feedback.js, which
   // used to read it from the text; the text now also shows the "▾".
   const slugEl = $('scope-slug');
-  slugEl.dataset.slug = state.selectedSlug || '';
-  slugEl.textContent = state.selectedSlug ? `${state.selectedSlug} ▾` : 'no resource selected';
-  slugEl.disabled = !state.selectedSlug;
-  slugEl.onclick = state.selectedSlug ? (e) => { e.stopPropagation(); toggleResourceMenu(); } : null;
+  // While a work list is open the header names the list, with no resource menu: the menu acts on one resource.
+  const menuSlug = list ? '' : (state.selectedSlug || '');
+  slugEl.dataset.slug = menuSlug;
+  slugEl.dataset.workList = list ? list.slug : '';
+  slugEl.textContent = list ? `work list: ${list.display_name}` : menuSlug ? `${menuSlug} ▾` : 'no resource selected';
+  slugEl.disabled = !menuSlug;
+  slugEl.onclick = menuSlug ? (e) => { e.stopPropagation(); toggleResourceMenu(); } : null;
   // Whatever the menu or its panel was about is no longer on screen once the
   // selection moves: a confirmation naming resource A must never outlive the
   // switch to B.
-  if (!state.selectedSlug || $('resource-menu')?.dataset.slug !== state.selectedSlug) closeResourceMenu();
+  if (!menuSlug || $('resource-menu')?.dataset.slug !== menuSlug) closeResourceMenu();
   const panel = $('resource-controls-panel');
-  if (panel && panel.dataset.slug !== (state.selectedSlug || '')) panel.remove();
+  if (panel && panel.dataset.slug !== menuSlug) panel.remove();
   // `data-entity-type` lets feedback.js's Questions-checklist "Was this
   // right?" bar (deliberately independent of this module, plain DOM reads
   // only) attribute an answer-feedback POST to the right resource type
@@ -3492,13 +3510,20 @@ function renderStartPane(el) {
   });
 }
 
-/** "Add a resource": the kind's existing register flow, the same one the sidebar's Find button opens. */
+/** "Add a resource": the kind's existing register flow, the same one the sidebar's Find button opens. A file system
+ *  registered from here comes back to Start with its card at the top and in view (project owner, 2026-12-10). */
 function addResourceOfKind(kind) {
   if (kind === 'repo') return openFindReposDialog();
   if (kind === 'db') return openFindDbServersDialog();
-  if (kind === 'filesystem') return openRegisterFileSystemDialog();
+  if (kind === 'filesystem') return openRegisterFileSystemDialog({ onRegistered: (slug) => showNewOnStart('filesystem', slug) });
   if (kind === 'open_data') return openFindOpenDataDialog({ investigation: state.investigation });
   return null;
+}
+
+/** Start, with a just-registered resource's card shown at the top whatever the filters and brought into view. */
+async function showNewOnStart(kind, slug) {
+  if (state.view !== 'start' || !startCtl) await showStart();
+  return startCtl ? startCtl.spotlight(kind, slug) : false;
 }
 
 /** Open the workbench from a Start card. `link` = { type, resource, stage?, tab?, section? } (start_summary._link):
@@ -4490,6 +4515,15 @@ export function visibleSubTabs() {
     // that names its `kinds` shows for those only (a file system has no Contents tab).
     .filter((t) => !t.stageTab || stageTabsOn(state.stage, state.resourceType))
     .filter((t) => !t.kinds || t.kinds.includes(state.resourceType));
+}
+
+/** The per-resource tabs a work list's strip names in `stage`. The leading tabs (stage-tabs.js) are not columns of
+ *  the work-list grid. The stage gate is visibleSubTabs()'s own (Context off Enrichment is absent, not greyed); the
+ *  type gate needs the list's member kinds, which worklist.js holds, so each tab carries its resourceTypes there
+ *  (workListSubTabs). */
+export function workListTabsFor(stage) {
+  return SUB_TABS.filter((t) => !t.stageTab && (!t.stages || t.stages.includes(stage)))
+    .map((t) => ({ id: t.id, label: t.label, resourceTypes: t.resourceTypes || null }));
 }
 
 /** The ONE place a stage's default sub-tab is decided (it replaces four "enrichment ? context : questions"
@@ -9312,6 +9346,11 @@ async function loadPane() {
   renderKindChooser();
 
   markStartButton();
+  // The header and the rail's scope line follow the pane: opening or leaving a work list changes what they are about,
+  // and not every way into a list repainted them (the sidebar's list button did not). Only where the header is on the
+  // page: a pane mounted without the page's chrome (an embedding, a test) has none to repaint.
+  if ($('scope-slug')) renderTopBar();
+  renderRailScope();
   // T71-4: the Start page takes the whole pane; the workbench's own state is left as it was.
   if (state.view === 'start') {
     renderStartPane(el);
@@ -9380,8 +9419,7 @@ async function loadPane() {
     try {
       await openWorkList({
         el,
-        // The leading tabs (stage-tabs.js) are not columns of the work-list grid.
-        subTabs: SUB_TABS.filter((t) => !t.stageTab).map((t) => ({ id: t.id, label: t.label })),
+        subTabs: workListTabsFor(state.stage),
         stage: state.stage,
         stageLabel: STAGES.find((s) => s.id === state.stage)?.label || state.stage,
         perspectives: state.activePerspectives,

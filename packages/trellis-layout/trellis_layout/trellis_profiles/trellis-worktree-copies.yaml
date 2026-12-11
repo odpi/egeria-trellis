@@ -1,0 +1,34 @@
+# trellis-worktree-copies: pyegeria's worktree-copies, plus the folder names this workspace gives its own working copies
+# (ews-*, trellis-wt*, trellis-re-ui*, *-vocab<N>). pyegeria.layout ships only the generic names (wt-*, ws-*); a workspace with
+# conventions of its own keeps them here. The two rules replace pyegeria's rules of the same id in place (same order, same
+# evidence shape), so a folder these names match is judged exactly as worktree-copies 0.2.0 judged it.
+schema_version: 1
+profile_id: trellis-worktree-copies
+version: 0.1.0
+status: proposed
+applies_to: workspace-of-repos
+extends: [worktree-copies]
+roles: [worktree-copy]
+relevance:
+  primary: []
+  supporting: []
+  hidden: [worktree-copy]
+rules:
+  - id: R-copy-worktree-name
+    match: {path_glob: ["wt-*", "ws-*", "ews-*", "trellis-wt*", "trellis-re-ui*", "*-vocab[0-9]*"], has_file: .git}
+    assign: {role: worktree-copy, kind: tree-copy-by-name-and-worktree-link}
+    grain: subtree
+    basis: judgement
+    confidence: medium
+    evidence: "a top-level folder named wt-*, ws-*, ews-*, trellis-wt*, trellis-re-ui* or *-vocab<N> that also holds a .git FILE (the link of a git worktree) is, by this workspace's convention, a working copy of another tree"
+    tuned_on: ["a workspace path list (names and sizes only)"]
+  - id: R-copy-worktree-name-only
+    match: {path_glob: ["wt-*", "ws-*", "ews-*", "trellis-wt*", "trellis-re-ui*", "*-vocab[0-9]*"]}
+    assign: {role: worktree-copy, relevance: supporting, kind: tree-copy-by-name-only}
+    grain: subtree
+    basis: judgement
+    confidence: low
+    evidence: "a top-level folder with a worktree-style name but no .git file is not shown to be a worktree (it may be a clone, or a real folder with an unlucky name): it is shown, with low confidence"
+    tuned_on: ["a workspace path list (names and sizes only)"]
+path_grammar: []
+name_grammar: []

@@ -56,6 +56,11 @@ MATCH_RUNS = {"filesystem": "filesystem_match", "db": "database_match"}
 MATCH_STEPS = {"filesystem": [{"kind": "press", "press": "match-classes", "label": "Match data classes"}],
                "db": [{"kind": "analysis", "analysis_id": "data_class_match", "label": "Match data classes"}]}
 NO_OVERVIEW_WORDS = "There is no quick overview for this kind yet. Survey it in the workbench."
+#: A file system whose Scouting survey Egeria would lead and that has no root folder in Egeria yet: the overview alone is
+#: refused (native_survey_run.FS_NEEDS_ROOT_ASSET), so the card's one press attaches the root folder first, then runs
+#: the overview, and says so in its label (project owner, 2026-12-10: one labelled combined press). The first press on
+#: Start that writes to Egeria.
+ATTACH_OVERVIEW_WORDS = "Attach to Egeria, then get a quick overview"
 NO_SURVEY_AGAIN_WORDS = "This kind cannot be surveyed again from Start yet. Survey it in the workbench."
 NO_REIMPORT_WORDS = ("This dataset was not imported from a portal, so there is no portal to re-import it from. "
                      "Open it in the workbench.")
@@ -91,13 +96,28 @@ def parse_time(value) -> datetime | None:
     """A stored time as an aware UTC datetime, or None for anything that is not a date ("not_reported", empty, junk).
     A date with no zone is read as UTC."""
     text = str(value or "").strip()
-    if not text or text[0] not in "0123456789":
+    if not text:
         return None
+    if text[0] not in "0123456789":
+        return _java_date(text)
     try:
         got = datetime.fromisoformat(text)
     except ValueError:
         return None
     return got if got.tzinfo else got.replace(tzinfo=UTC)
+
+
+def _java_date(text: str) -> datetime | None:
+    """Java's Date.toString() ("Sun Nov 29 15:25:54 GMT 2026"), the form an Egeria report's times can come back in (the
+    read-back keeps a string time as given, native_survey_run._iso). Only a UTC zone (GMT/UTC) is read; any other zone
+    name is ambiguous, so it is not a date here, never a guess."""
+    parts = text.split()
+    if len(parts) != 6 or parts[4] not in ("GMT", "UTC"):
+        return None
+    try:
+        return datetime.strptime(" ".join(parts[:4] + parts[5:]) + " +0000", "%a %b %d %H:%M:%S %Y %z")
+    except ValueError:
+        return None
 
 
 def _day(t: datetime) -> str:
@@ -269,9 +289,17 @@ def cards(registry, *, user_id: str | None = None, members: list[dict] | None = 
             disp = dispositions(kind, [r.slug for r in rows])
             for r in rows:
                 if not hide.get(r.slug):
+                    at = _attr(r, "last_surveyed_at")
+                    if kind == "filesystem":
+                        # The same newest survey the card shows (an Egeria-led one never moves the row); a failed read
+                        # keeps the row's own time, and the card says what could not be read.
+                        eg_at = _read("Egeria's Folder Survey", lambda s=r.slug: egeria_folder_survey_at(registry, s),
+                                      kind, r.slug)
+                        if eg_at != COULD_NOT_READ and _newer(eg_at, at):
+                            at = eg_at
                     out.append(_head(kind, r.slug, _attr(r, "display_name"), description=_attr(r, "description"),
-                                     looked_at=_attr(r, "last_surveyed_at"), disposition=disp.get(r.slug),
-                                     disposition_state=DISPOSITION_UNREAD, surveyed_at=_attr(r, "last_surveyed_at")))
+                                     looked_at=at, disposition=disp.get(r.slug),
+                                     disposition_state=DISPOSITION_UNREAD, surveyed_at=at))
         except Exception:  # named in `unread`
             log.warning("Start: the %s list could not be read", kind, exc_info=True)
             unread.append(kind)
@@ -363,8 +391,10 @@ def _detail_of(row: dict) -> dict:
 
 def _failure_words(row: dict) -> str:
     """Why one finished activity row failed, in its own words (`detail.error`, else its summary)."""
+    from resource_explorer.native_survey_run import current_refusal_words
+
     why = str(_detail_of(row).get("error") or "").strip()
-    return why or str(row.get("summary") or "").strip() or "no reason recorded"
+    return current_refusal_words(why or str(row.get("summary") or "").strip()) or "no reason recorded"
 
 
 def _overview_failures(rows: list[dict], steps: tuple) -> str:
@@ -434,6 +464,94 @@ def _part(words: str, at=None) -> dict:
     return {"words": words, "at": str(at) if at else None}
 
 
+#: Reach states in which Egeria's Folder Survey would lead, or nobody has checked yet (a new file system): there the
+#: overview needs the root folder in Egeria. Where Resource Explorer leads (re_only, mounts unknown, Egeria cannot read,
+#: remote, lab) it needs none, and where nobody can read the path attaching would not help.
+_ATTACH_HELPS = ("egeria", "expected", "connection_broken", "not_checked", "undecided")
+
+
+def _is_lab(registry, fs) -> bool:
+    from resource_explorer.lab_mode import is_lab
+
+    return is_lab(fs, registry)
+
+
+def needs_root_attach(registry, fs) -> bool:
+    """Would the overview be refused for want of a root folder in Egeria (native_survey_run's FOLDER_SURVEY check)? True
+    for a file system with no Egeria asset, not Lab, whose stored reach is not Resource-Explorer-led. Registry only."""
+    from resource_explorer import file_reach
+    from resource_explorer.lab_mode import is_lab
+
+    if (_attr(fs, "egeria_asset_guid") or "").strip() or is_lab(fs, registry):
+        return False
+    return file_reach.fork_for(registry, fs).state in _ATTACH_HELPS
+
+
+#: Who measured a file system's numbers when Egeria's Folder Survey did, the workbench's own words (file_reach).
+EGERIA_SURVEYED_WORDS = "surveyed by Egeria's Folder Survey"
+#: A data-file count an Egeria-led survey does not take: Egeria counts files by type, not data files apart.
+NOT_COUNTED_BY_EGERIA = "not counted by Egeria's survey"
+#: The card's words while Egeria's Folder Survey of this file system is in flight.
+EGERIA_SURVEYING_WORDS = "Egeria is surveying this folder"
+
+
+def _newer(a, b) -> bool:
+    """Is stored time `a` later than `b`? Any survey is newer than none, even one whose time does not parse; between two,
+    a time that does not parse is not newer."""
+    if not b:
+        return bool(a)
+    ta, tb = parse_time(a), parse_time(b)
+    if ta is None:
+        return False
+    return tb is None or ta > tb
+
+
+def egeria_folder_survey(registry, slug: str) -> dict | None:
+    """The newest completed Egeria Folder Survey RE has read back for this file system, as the workbench reads it:
+    {at, file_count, counted}, or None when there is none. The time is folder_survey_view.newest_egeria_report's (the
+    stage header's); the counts are the Files line's (_egeria_led_inventory), so Start and the workbench say the same
+    thing. `counted` is False when the report's counts could not be taken (the fork no longer says Egeria leads): the
+    survey is still said, its numbers "not counted yet", never 0. Read-only; raises on a failed read (the caller says it)."""
+    from resource_explorer.folder_survey_view import newest_egeria_report
+    from resource_explorer.surveyors.filesystem.survey_definition_adapter import (
+        _egeria_led_inventory,
+    )
+
+    report = newest_egeria_report(registry, slug)
+    if not report or not report.get("at"):
+        return None
+    inventory = _egeria_led_inventory(registry, slug) or {}
+    return {"at": report["at"], "file_count": inventory.get("file_count"), "counted": bool(inventory)}
+
+
+def egeria_folder_survey_at(registry, slug: str) -> str:
+    """Only the time of the newest completed Egeria Folder Survey, for the list: newest_egeria_report counts annotations
+    and never loads them, so a Start load does not read every surveyed file system's report (review of #1221). The card
+    reads the counts (egeria_folder_survey). "" when there is none; raises on a failed read."""
+    from resource_explorer.folder_survey_view import newest_egeria_report
+
+    report = newest_egeria_report(registry, slug)
+    return (report or {}).get("at") or ""
+
+
+def egeria_folder_survey_in_flight(registry, slug: str) -> dict | None:
+    """Egeria's Folder Survey of this file system while it is in flight, as the workbench derives it
+    (native_survey_rows: a state in IN_FLIGHT_STATES that has not given up its read-back): {since}, else None. RE's
+    activity log has no live row for it, so without this Start said only "2 steps run" while Egeria surveyed."""
+    from resource_explorer import native_survey_run as nsr
+
+    runs = registry.list_native_survey_runs("filesystem", slug, nsr.FOLDER_SURVEY_QN)
+    if not runs:
+        return None
+    latest = runs[0]
+    report = latest.get("survey_report_guid") or ""
+    stored = registry.count_native_survey_annotations(report) if report else None
+    derived = nsr.derive_native_state(latest, stored_annotation_count=stored)
+    if derived.get("state") not in nsr.IN_FLIGHT_STATES or derived.get("read_gave_up"):
+        return None
+    return {"since": derived.get("started_at") or derived.get("submitted_at") or ""}
+
+
 def _filesystem(registry, slug: str) -> dict:
     from resource_explorer import fs_review
     from resource_explorer.surveyors.filesystem import file_class_match as fcm
@@ -441,11 +559,28 @@ def _filesystem(registry, slug: str) -> dict:
     fs = registry.get_filesystem(slug)
     if fs is None:
         return {}
-    surveyed = bool(_attr(fs, "last_surveyed_at"))
+    unread: list[str] = []
+    # The newest survey whichever engine ran it (W3 re-walk, 2026-12-10): an Egeria-led Folder Survey never moves the
+    # file system's own row (only RE's walk does), so Start said "not surveyed" beside the workbench's 151 files.
+    egeria = _read("Egeria's Folder Survey", lambda: egeria_folder_survey(registry, slug), "filesystem", slug)
+    if egeria == COULD_NOT_READ:
+        unread.append("Egeria's Folder Survey")
+        egeria = None
+    by_egeria = bool(egeria) and _newer(egeria["at"], _attr(fs, "last_surveyed_at"))
+    surveyed_at = egeria["at"] if by_egeria else _attr(fs, "last_surveyed_at")
+    surveyed = bool(surveyed_at)
 
     counted: dict = {}
 
+    def egeria_number(field: str):
+        if field == "data_file_count":
+            return {**number("", state=NOT_COUNTED_YET), "words": NOT_COUNTED_BY_EGERIA}
+        v = egeria.get(field) if egeria["counted"] else None
+        return number("", state=NOT_COUNTED_YET) if v is None else number("", v)
+
     def row_number(field: str):
+        if by_egeria:
+            return egeria_number(field)
         v = getattr(fs, field, None)
         if not surveyed and not v:          # a stored 0 before any survey is "not looked", not "none found"
             return number("", state=NOT_SURVEYED)
@@ -461,7 +596,6 @@ def _filesystem(registry, slug: str) -> dict:
             n["as_of"] = at
         return n
 
-    unread: list[str] = []
     # One read of the newest match run, for the number, the status line and the review (it used to be decoded up to
     # three times a card, every 10 s while a run was in flight).
     match = _read("the data-class matches", lambda: fs_review.class_proposals(registry, slug), "filesystem", slug)
@@ -481,9 +615,10 @@ def _filesystem(registry, slug: str) -> dict:
                _num("data files", lambda: row_number("data_file_count"), "filesystem", slug),
                _num("kinds of data found", kinds_found, "filesystem", slug)]
     for n, label in zip(numbers, ("files", "data files")):
-        n["label"] = label
+        n["label"], n["label_one"] = label, LABEL_ONE[label]     # the reader built them unlabelled: "1 file", never "1 files"
 
-    status = [_part("surveyed", fs.last_surveyed_at) if surveyed else _part("not surveyed yet")]
+    status = [_part(EGERIA_SURVEYED_WORDS if by_egeria else "surveyed", surveyed_at) if surveyed
+              else _part("not surveyed yet")]
     if ran_at:
         status.append(_part("data classes matched", ran_at))
 
@@ -516,9 +651,12 @@ def _filesystem(registry, slug: str) -> dict:
                     needs.append(_need(to_send, "confirmed data class to publish",
                                        "confirmed data classes to publish",
                                        _link("filesystem", slug, section="data-classes")))
+    attach = _read("the reach check", lambda: needs_root_attach(registry, fs), "filesystem", slug)
     return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
+            "attach_first": attach is True, "lab": _read("the lab flag", lambda: _is_lab(registry, fs), "filesystem", slug) is True,
             "to_send": to_send, "guid": _attr(fs, "egeria_asset_guid"), "description": _attr(fs, "description"),
-            "surveyed_at": _attr(fs, "last_surveyed_at"), "unread": unread,
+            "surveyed_at": surveyed_at, "surveyed_by": "egeria" if by_egeria else ("re" if surveyed else ""),
+            "unread": unread,
             "matched": None if match == COULD_NOT_READ else bool(ran_at)}
 
 
@@ -659,7 +797,7 @@ DATABASE_SCOUTING_STEPS = (("schema_inventory", "Schema inventory"), ("row_count
 
 def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published: bool | None,
            in_flight: bool, taken_on: bool = True, stale: dict | None = None, can_reimport: bool = True,
-           matched: bool | None = None, unread: bool = False) -> dict:
+           matched: bool | None = None, unread: bool = False, attach_first: bool = False, lab: bool = False) -> dict:
     """The card's one primary button, from its state, in the design's order: never surveyed → Get a quick overview,
     proposals waiting → Review, confirmed but not sent → Publish, the resource itself not published and taken on
     (`taken_on`: investigating, using or tracking) → Publish, stale → Survey again or Re-import, else Up to date. A
@@ -669,7 +807,11 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
 
     Two more states, from the read-back review: surveyed but never matched (`matched` False) → Match data classes,
     before Survey again; and a card part of which could not be read (`unread`) is never Up to date → Could not read,
-    with its reason and the workbench."""
+    with its reason and the workbench.
+
+    `attach_first` (a file system only, needs_root_attach): the overview says it attaches the root folder to Egeria
+    first (ATTACH_OVERVIEW_WORDS) and carries `attach_first`, so the one press does both. `lab`: a Lab file system's
+    overview is unchanged and carries `lab`, so its hover says nothing is sent to Egeria."""
     stale = stale or {}
     if not surveyed:
         state = OVERVIEW
@@ -694,6 +836,11 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
         out["steps"] = MATCH_STEPS[kind]
     if state in (OVERVIEW, SURVEY_AGAIN):
         out["run"] = OVERVIEW_RUNS.get(kind)
+        if state == OVERVIEW and kind == "filesystem" and attach_first:
+            out["words"] = ATTACH_OVERVIEW_WORDS
+            out["attach_first"] = True
+        elif kind == "filesystem" and lab:
+            out["lab"] = True
         if kind == "db":
             out["steps"] = [{"kind": "analysis", "analysis_id": a, "label": label} for a, label in DATABASE_SCOUTING_STEPS]
         if out["run"] is None:
@@ -740,6 +887,14 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
     if act == COULD_NOT_READ:
         act = {"in_flight": False, "in_flight_words": "", "last_activity_at": None, "last_run_failed": "",
                "activity": COULD_NOT_READ}
+    if kind == "filesystem" and not act["in_flight"]:
+        # Egeria's Folder Survey leaves no live activity row: its own run says it is in flight.
+        running = _read("Egeria's Folder Survey run", lambda: egeria_folder_survey_in_flight(registry, slug), kind, slug)
+        if running == COULD_NOT_READ:
+            got.setdefault("unread", []).append("Egeria's Folder Survey run")
+        elif running:
+            act = {**act, "in_flight": True, "in_flight_words": EGERIA_SURVEYING_WORDS,
+                   "in_flight_since": running["since"] or None}
     disposition = _disposition(registry, kind, slug)
     unread = disposition is None
     taken_on = None if unread else disposition in TAKEN_ON_DISPOSITIONS
@@ -771,7 +926,8 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
                       import_unread=bool(got.get("import_unread")))
     b = button(kind, surveyed=got["surveyed"], to_review=got["to_review"], to_send=got["to_send"],
                published=published, in_flight=act["in_flight"], taken_on=counts_unpublished, stale=stale,
-               can_reimport=got.get("can_reimport", True), matched=got.get("matched"), unread=bool(unread_parts))
+               can_reimport=got.get("can_reimport", True), matched=got.get("matched"), unread=bool(unread_parts),
+               attach_first=bool(got.get("attach_first")), lab=bool(got.get("lab")))
     if "link" in b:
         b["link"]["resource"] = slug
     parts = got["status"]
@@ -779,12 +935,13 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
     return {"kind": kind, "slug": slug, "numbers": got["numbers"][:3], "status": parts,
             "status_words": " · ".join(f"{x['words']} {_date(x['at'])}" if x["at"] else x["words"] for x in parts), "needs_you": needs[:3], "button": b,
             "in_flight": act["in_flight"], "in_flight_words": act["in_flight_words"],
+            "in_flight_since": act.get("in_flight_since"),
             "last_activity_at": act["last_activity_at"], "last_run_failed": act.get("last_run_failed", ""),
             "published": published,
             "disposition": disposition, "taken_on": taken_on,
             "needs_attention": attention,
             "not_published": published is False, "stale": stale, "could_not_read": unread_parts,
-            "surveyed_at": got.get("surveyed_at") or None,
+            "surveyed_at": got.get("surveyed_at") or None, "surveyed_by": got.get("surveyed_by") or None,
             "imported_at": None if got.get("import_unread") else (got.get("imported_at") or None),
             "import_unread": bool(got.get("import_unread")),
             "source_modified_at": got.get("source_modified_at") if parse_time(got.get("source_modified_at")) else None}

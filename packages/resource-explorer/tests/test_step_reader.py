@@ -12,7 +12,7 @@ import sqlite3
 
 import pytest
 
-from resource_explorer.surveyors.survey_step_host import STEP_ODS_METHODS, step_reader
+from resource_explorer.surveyors.survey_step_host import STEP_ODS_FLAGS, STEP_ODS_METHODS, step_reader
 from trellis_analytics_re.ods import OdsUnreadable
 
 #: The tables and columns the typed methods read (trellis_analytics_re.ods), and one row each.
@@ -115,7 +115,8 @@ def _count(url) -> int:
 def test_a_step_reader_offers_the_typed_reads_and_no_query(sqlite_url):
     with step_reader(sqlite_url) as ods:
         assert not hasattr(ods, "query")
-        assert {a for a in dir(ods) if not a.startswith("_")} == set(STEP_ODS_METHODS)
+        assert {a for a in dir(ods) if not a.startswith("_")} == set(STEP_ODS_METHODS) | set(STEP_ODS_FLAGS)
+        assert STEP_ODS_FLAGS == ("keeps_layout_findings",), "a flag, the host's own answer; not a read"
         assert "query" not in STEP_ODS_METHODS
         with pytest.raises(AttributeError):
             ods.query = lambda *a: None

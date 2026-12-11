@@ -8,7 +8,7 @@ import logging
 import time
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -56,8 +56,9 @@ def _get_or_create_session(session_id: str, resource_slug: str | None,
     else:
         agent, _ = _sessions[session_id]
         _sessions[session_id] = (agent, now)
-        if resource_slug:
-            agent.resource_slug = resource_slug
+        # The scope follows every request, "none" included: a question sent with no resource (a work list open, or
+        # nothing selected) was compiled against the resource the session last had (header/chat PR 1).
+        agent.resource_slug = resource_slug or None
         if resource_type:
             agent.resource_type = resource_type
 
@@ -151,6 +152,21 @@ class QueryRequest(BaseModel):
     #: The slug of the investigation open on the rail, if any. Only the chat's journal tool reads it ("save this to
     #: the journal" writes to THIS investigation); it never changes how a question is answered.
     investigation: str | None = None
+    #: The work list open on the page, if any (header/chat PR 2): the question is answered about the list, and
+    #: `project_slug` is ignored. Unknown slug: the route says so and answers nothing.
+    work_list_slug: str | None = None
+
+
+def _work_list_scope(slug: str | None):
+    """(scope, error words) for the request's work list: (None, "") when there is none."""
+    if not slug:
+        return None, ""
+    from resource_explorer import work_list_chat
+
+    scope = work_list_chat.list_scope(slug)
+    if scope is None:
+        return None, f"The work list {slug} was not found, so nothing was asked. Reopen the list and ask again."
+    return scope, ""
 
 
 class QueryResponse(BaseModel):
@@ -176,6 +192,9 @@ class QueryResponse(BaseModel):
     #: the turn was not stored (no session). `journal_written`: earlier exchanges the chat's journal tool just added.
     exchange_id: int | None = None
     journal_written: list[int] = []
+    #: For a question asked on a work list: which members' stored evidence was read and which were not (the answer
+    #: is only as wide as what was read). None for a resource or unscoped question.
+    work_list: dict | None = None
 
 
 def _compiled_payload(agent) -> dict | None:
@@ -285,30 +304,34 @@ async def ask(request: QueryRequest) -> QueryResponse:
     intent = QueryProcessor().classify(request.query)
     query_hash = hashlib.sha256(request.query.encode()).hexdigest()[:16]
 
+    scope, scope_error = await asyncio.to_thread(_work_list_scope, request.work_list_slug)
+    if scope_error:
+        raise HTTPException(status_code=404, detail=scope_error)
+    resource_slug = None if scope is not None else request.resource_slug
     if request.session_id:
-        agent = _get_or_create_session(request.session_id, request.resource_slug,
-                                        request.entity_type)
+        agent = _get_or_create_session(request.session_id, resource_slug, request.entity_type)
     else:
-        agent = _ephemeral_session(request.resource_slug, request.entity_type)
+        agent = _ephemeral_session(resource_slug, request.entity_type)
     agent.investigation = request.investigation
     started, turn_log = time.monotonic(), {}
     response = await asyncio.to_thread(
-        agent.handle, request.query, resource_slug=request.resource_slug,
+        agent.handle, request.query, resource_slug=resource_slug,
         resource_type=request.entity_type, perspectives=request.perspectives, turn_log=turn_log,
+        work_list=scope,
     )
-    await asyncio.to_thread(_log_chat_query, turn_log, request.query, intent.value, request.resource_slug,
+    await asyncio.to_thread(_log_chat_query, turn_log, request.query, intent.value, resource_slug,
                             response, started)
     exchange_id = None
     if request.session_id:
-        exchange_id = _persist_turn(request.session_id, request.query, response, request.resource_slug,
+        exchange_id = _persist_turn(request.session_id, request.query, response, resource_slug,
                                     compile_id=_compile_id_of(agent))
     compiled = _compiled_payload(agent)
 
-    chart = _pick_chart(request.query, intent.value, request.resource_slug or "")
+    chart = _pick_chart(request.query, intent.value, resource_slug or "")
     chips = None
     answered_from = getattr(agent, "_answered_from", None)
     if intent.value in ("comparison", "integration") and not answered_from:
-        chips = _disambiguation_chips(request.query, request.resource_slug or request.database_slug)
+        chips = _disambiguation_chips(request.query, resource_slug or request.database_slug)
 
     return QueryResponse(
         response=response,
@@ -321,6 +344,7 @@ async def ask(request: QueryRequest) -> QueryResponse:
         journal_proposal=getattr(agent, "_journal_proposal", None),
         exchange_id=exchange_id,
         journal_written=getattr(agent, "_journal_written", None) or [],
+        work_list=getattr(agent, "work_list_read", None),
     )
 
 
@@ -347,10 +371,18 @@ async def stream(request: QueryRequest) -> StreamingResponse:
         # A scoped question that names a DIFFERENT resource is held, not answered:
         # an LLM answer about the scoped resource would be the wrong answer, and
         # switching silently would be a different wrong one. The person chooses.
+        scope, scope_error = await asyncio.to_thread(_work_list_scope, request.work_list_slug)
+        if scope_error:
+            yield _sse({"t": "chunk", "v": scope_error})
+            yield _sse({"t": "done", "intent": "", "hash": "", "cached": False, "chart": None, "compiled": None,
+                        "compile_id": None, "work_list_error": scope_error})
+            return
+        # A list chat is about the list: no single resource to check the question's names against.
+        resource_slug = None if scope is not None else request.resource_slug
         checked: dict | None = None
-        if request.resource_slug and not request.skip_resource_check:
+        if resource_slug and not request.skip_resource_check:
             checked = await asyncio.to_thread(
-                _named_resource_check, request.query, request.resource_slug)
+                _named_resource_check, request.query, resource_slug)
             if checked and ("resource_question" in checked or "alias_suggestion" in checked):
                 if "resource_question" in checked:
                     rq = checked["resource_question"]
@@ -372,27 +404,27 @@ async def stream(request: QueryRequest) -> StreamingResponse:
                 from resource_explorer.query_processor import QueryProcessor
                 intent = QueryProcessor().classify(request.query).value
                 if request.session_id:
-                    agent = _get_or_create_session(request.session_id, request.resource_slug,
-                                                    request.entity_type)
+                    agent = _get_or_create_session(request.session_id, resource_slug, request.entity_type)
                 else:
-                    agent = _ephemeral_session(request.resource_slug, request.entity_type)
+                    agent = _ephemeral_session(resource_slug, request.entity_type)
                 agent.investigation = request.investigation
                 started, turn_log = time.monotonic(), {}
-                text = agent.handle(request.query, resource_slug=request.resource_slug,
+                text = agent.handle(request.query, resource_slug=resource_slug,
                                     resource_type=request.entity_type,
-                                    perspectives=request.perspectives, turn_log=turn_log)
-                _log_chat_query(turn_log, request.query, intent, request.resource_slug, text, started)
+                                    perspectives=request.perspectives, turn_log=turn_log, work_list=scope)
+                _log_chat_query(turn_log, request.query, intent, resource_slug, text, started)
                 compiled = _compiled_payload(agent)
                 exchange_id = None
                 if request.session_id:
-                    exchange_id = _persist_turn(request.session_id, request.query, text, request.resource_slug,
+                    exchange_id = _persist_turn(request.session_id, request.query, text, resource_slug,
                                                 compile_id=_compile_id_of(agent))
                 loop.call_soon_threadsafe(queue.put_nowait, text)
                 loop.call_soon_threadsafe(queue.put_nowait, {"_done": True, "intent": intent, "hash": hashlib.sha256(request.query.encode()).hexdigest()[:16], "cached": False, "compiled": compiled,
                                                                   "journal_proposal": getattr(agent, "_journal_proposal", None),
                                                                   "exchange_id": exchange_id,
                                                                   "journal_written": getattr(agent, "_journal_written", None) or [],
-                                                                  "answered_from": getattr(agent, "_answered_from", None)})
+                                                                  "answered_from": getattr(agent, "_answered_from", None),
+                                                                  "work_list": getattr(agent, "work_list_read", None)})
             finally:
                 loop.call_soon_threadsafe(queue.put_nowait, None)  # sentinel
 
@@ -414,7 +446,7 @@ async def stream(request: QueryRequest) -> StreamingResponse:
             if isinstance(item, dict) and item.get("_done"):
                 # Build the done event, attach chart if relevant
                 chart = _pick_chart(
-                    request.query, item.get("intent", ""), request.resource_slug or ""
+                    request.query, item.get("intent", ""), resource_slug or ""
                 )
                 intent_val = item.get("intent", "")
                 done: dict = {
@@ -427,17 +459,19 @@ async def stream(request: QueryRequest) -> StreamingResponse:
                     "compile_id": ((item.get("compiled") or {}).get("manifest") or {}).get("compile_id"),
                 }
                 # Structured symbol table for code_inventory queries
-                if intent_val == "code_inventory" and request.resource_slug:
-                    done["symbol_table"] = _code_inventory_table(request.query, request.resource_slug)
+                if intent_val == "code_inventory" and resource_slug:
+                    done["symbol_table"] = _code_inventory_table(request.query, resource_slug)
                 # Side-by-side symbol comparison for comparison queries about API surface
                 if intent_val == "comparison":
                     done["compare_symbols"] = _compare_symbols_table(request.query)
                 if item.get("answered_from"):
                     done["answered_from"] = item["answered_from"]
+                if item.get("work_list"):
+                    done["work_list"] = item["work_list"]
                 # Disambiguation chips for cross-resource queries with missing or ambiguous targets. Not when the
                 # answer was read from the scoped resource's own dependency list: the second name was a dependency.
-                if intent_val in ("comparison", "integration") and not item.get("answered_from"):
-                    chips = _disambiguation_chips(request.query, request.resource_slug or request.database_slug)
+                if intent_val in ("comparison", "integration") and not item.get("answered_from") and scope is None:
+                    chips = _disambiguation_chips(request.query, resource_slug or request.database_slug)
                     if chips:
                         done["disambiguation_chips"] = chips
                 if item.get("journal_proposal"):
@@ -448,8 +482,9 @@ async def stream(request: QueryRequest) -> StreamingResponse:
                     done["journal_written"] = item["journal_written"]
                 if checked and "resource_check_error" in checked:
                     done["resource_check_error"] = checked["resource_check_error"]
-                # Suggest an alias when no project was resolved but a fuzzy match exists
-                if not request.resource_slug:
+                # Suggest an alias when no project was resolved but a fuzzy match exists (never in a list chat: the
+                # scope is the list, not a resource to find)
+                if not resource_slug and scope is None:
                     alias_hint = _fuzzy_alias_suggestion(request.query)
                     if alias_hint:
                         done["alias_suggestion"] = alias_hint

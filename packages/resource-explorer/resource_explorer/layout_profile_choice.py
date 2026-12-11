@@ -1,20 +1,29 @@
 """Which layout profiles a file system's owner chose, and the profile list they choose from (F1 step 2, stage A).
 
-**The list comes from `trellis_layout`** (its shipped profiles; a new shipped profile appears here with no change to
-Resource Explorer). Each carries its id, version, status, what it applies to, whether it declares conformance rules
-(only those can be scored; the rest only recognise) and one line of plain words (`configdata/layout_profile_words.yaml`,
-else a line derived from the profile itself: never blank, never invented).
+**The list comes from `trellis_layout`**: its shipped profiles (a new shipped profile appears here with no change to
+Resource Explorer), then the install's own profiles from ONE folder, `layout.profiles_dir` in config.py (RE layout L1;
+project owner's decision, 2026-12-09). Each carries its id, `source` (`shipped` or `user`, shown as "yours"), version,
+status, what it applies to, whether it declares conformance rules (only those can be scored; the rest only recognise)
+and one line of plain words (`configdata/layout_profile_words.yaml`, else a line derived from the profile itself: never
+blank, never invented).
+
+**Absence is never an answer.** A profile that does not load is listed with the recognizer's own reason and cannot be
+chosen (shipped or not). A profile of the owner's own whose id is also shipped is listed with both files named and
+cannot be chosen. The folder's state is said in words (`profiles_dir_state`): not set, set but missing, not a folder,
+unreadable, or in use.
 
 **The choice** is a signed, append-only `resource_scope_events` row of kind `fs_layout_profile` per profile
 (locator = the profile id; choice `chosen`; a clear removes it), registered in `ProjectRegistry.OTHER_CHOICE_KINDS`
 so it never counts as scope. The effective set is each locator's latest event. No DDL.
 
 **Every save is validated here, against the list at the time of the save:** an unknown id (a composed `a,b` is unknown)
-refuses the whole save with the list, and nothing is stored. Nothing in this module calls Egeria.
+refuses the whole save with the list, and so does an id whose profile does not load; nothing is stored. Nothing in this
+module calls Egeria.
 """
 from __future__ import annotations
 
 import functools
+import os
 from pathlib import Path
 
 import yaml
@@ -27,12 +36,15 @@ WORDS_PATH = Path(__file__).resolve().parent / "configdata" / "layout_profile_wo
 
 
 class ChoiceRefused(ValueError):
-    """The save was refused; nothing was stored. `kind` is `unknown_profile_ids` or `invalid`; `unknown` lists the ids."""
+    """The save was refused; nothing was stored. `kind` is `unknown_profile_ids`, `unavailable_profile_ids` (listed, but its
+    profile does not load: `reasons` says why, per id) or `invalid`; `unknown` lists the ids."""
 
-    def __init__(self, message: str, *, kind: str = "invalid", unknown: list[str] | None = None):
+    def __init__(self, message: str, *, kind: str = "invalid", unknown: list[str] | None = None,
+                 reasons: dict[str, str] | None = None):
         super().__init__(message)
         self.kind = kind
         self.unknown = list(unknown or [])
+        self.reasons = dict(reasons or {})
 
 
 @functools.lru_cache(maxsize=1)
@@ -58,19 +70,88 @@ def words_for(profile) -> str:
     return f"applies to {profile.applies_to} · " + ("checks conformance" if declares_conformance(profile) else "recognises only")
 
 
-def available_profiles() -> list[dict]:
-    """Every shipped profile, by id."""
-    from trellis_layout.recognizer.layout_profile import SHIPPED_DIR, ProfileError, load_profile
+def profiles_dir_setting() -> str:
+    """The install's own layout profiles folder (`layout.profiles_dir`, LAYOUT_PROFILES_DIR), '' when not set."""
+    from resource_explorer.config import get_config
 
-    out = []
-    for path in sorted(Path(SHIPPED_DIR).glob("*.yaml")):
-        try:
-            p = load_profile(path.stem, SHIPPED_DIR)
-        except (ProfileError, OSError):
-            continue          # a profile that does not load is not offered
-        out.append({"id": p.profile_id, "version": p.version, "status": p.status, "applies_to": p.applies_to,
+    return get_config().layout.profiles_dir
+
+
+def profiles_dir_state(profiles_dir: str | None = None) -> dict:
+    """The folder's state, in words: `{state, path, words}`, `state` one of `not_set`, `missing`, `not_a_folder`,
+    `unreadable` or `ok`. Never an empty list with no words."""
+    d = profiles_dir_setting() if profiles_dir is None else profiles_dir
+    if not d:
+        return {"state": "not_set", "path": "",
+                "words": "no user profiles directory set (LAYOUT_PROFILES_DIR): only the shipped profiles are listed"}
+    p = Path(d)
+    if not p.exists():
+        return {"state": "missing", "path": d, "words": f"the user profiles directory {d} is set but does not exist"}
+    if not p.is_dir():
+        return {"state": "not_a_folder", "path": d, "words": f"the user profiles directory {d} is set but is not a folder"}
+    try:
+        next(iter(os.scandir(p)), None)
+    except OSError as exc:
+        return {"state": "unreadable", "path": d,
+                "words": f"the user profiles directory {d} cannot be read: {exc.strerror or exc}"}
+    return {"state": "ok", "path": d, "words": f"your own profiles are read from {d}"}
+
+
+def trellis_profiles_dir() -> Path:
+    """trellis's own layout profiles (trellis-layout's `TRELLIS_PROFILES_DIR`: this workspace's worktree names), listed
+    after pyegeria's shipped ones and before the install's own folder."""
+    from trellis_layout import TRELLIS_PROFILES_DIR
+
+    return Path(TRELLIS_PROFILES_DIR)
+
+
+def profile_dirs() -> list[str]:
+    """The folders profiles are looked up in besides pyegeria's shipped ones: trellis's own, then the install's own when
+    it is in use. What the fs_layout_conformance step is handed (the `layout_profile_dirs` read)."""
+    state = profiles_dir_state()
+    return [str(trellis_profiles_dir())] + ([state["path"]] if state["state"] == "ok" else [])
+
+
+def _entry_dict(e) -> dict:
+    p = e.profile
+    source = e.source
+    if source == "user" and Path(e.path).resolve().parent == trellis_profiles_dir().resolve():
+        source = "trellis"                 # trellis's own profiles: not the owner's ("yours")
+    out = {"id": e.profile_id, "source": source, "path": str(e.path) if source == "user" else "", "ok": e.ok,
+           "reason": e.error or ""}
+    if p is None:
+        out.update({"version": "", "status": "", "applies_to": "", "declares_conformance": False, "words": ""})
+    else:
+        out.update({"version": p.version, "status": p.status, "applies_to": p.applies_to,
                     "declares_conformance": declares_conformance(p), "words": words_for(p)})
     return out
+
+
+def available_profiles(profiles_dir: str | None = None) -> list[dict]:
+    """Every profile file: pyegeria's shipped ones, trellis's own (`source` trellis), then the install's own (when the
+    folder is in use), each with `ok` and, when it does not load, `reason`. Nothing is skipped."""
+    from trellis_layout.recognizer.layout_profile import available_profiles as listing
+
+    state = profiles_dir_state(profiles_dir)
+    extra = [str(trellis_profiles_dir())] + ([state["path"]] if state["state"] == "ok" else [])
+    rows = [_entry_dict(e) for e in listing(extra)]
+    return _mark_shadowed_shipped(rows)
+
+
+def _mark_shadowed_shipped(rows: list[dict]) -> list[dict]:
+    """Both sides of a clash are said: a user file whose id is also shipped is refused on its own row, and the SHIPPED row
+    says so too (`shadowed_by` the user files, and a `note` in words). The shipped profile stays the one used, and can still
+    be chosen. Every row has both keys ('' and [] when nothing reuses its id)."""
+    user_paths: dict[str, list[str]] = {}
+    for r in rows:
+        if r["source"] == "user":
+            user_paths.setdefault(r["id"], []).append(r["path"])
+    for r in rows:
+        theirs = user_paths.get(r["id"], []) if r["source"] == "shipped" else []
+        r["shadowed_by"] = theirs
+        r["note"] = (f"a profile of your own uses this id too ({', '.join(theirs)}); yours is refused, and this shipped profile is "
+                     f"the one used" if theirs else "")
+    return rows
 
 
 def chosen(registry, slug: str) -> list[str]:
@@ -88,16 +169,22 @@ def last_change(registry, slug: str) -> str:
 
 
 def check(profile_ids) -> list[str]:
-    """`profile_ids` as a clean list (duplicates folded, order kept), or ChoiceRefused. Validated against the shipped
-    list as it is now."""
+    """`profile_ids` as a clean list (duplicates folded, order kept), or ChoiceRefused. Validated against the list as it
+    is now: an unknown id, or one whose profile does not load, refuses the save."""
     if not isinstance(profile_ids, list) or not all(isinstance(i, str) for i in profile_ids):
         raise ChoiceRefused("profile_ids must be a list of profile id strings")
     ids = list(dict.fromkeys(i.strip() for i in profile_ids))
-    known = {p["id"] for p in available_profiles()}
-    unknown = [i for i in ids if i not in known]
+    listed = available_profiles()
+    usable = {p["id"] for p in listed if p["ok"]}
+    unknown = [i for i in ids if i not in {p["id"] for p in listed}]
     if unknown:
         raise ChoiceRefused(f"unknown layout profile id(s): {', '.join(repr(i) for i in unknown)}",
                             kind="unknown_profile_ids", unknown=unknown)
+    unusable = [i for i in ids if i not in usable]
+    if unusable:
+        reasons = {i: "; ".join(p["reason"] for p in listed if p["id"] == i and not p["ok"]) for i in unusable}
+        raise ChoiceRefused("layout profile(s) that cannot be chosen: " + "; ".join(f"{i!r}: {r}" for i, r in reasons.items()),
+                            kind="unavailable_profile_ids", unknown=unusable, reasons=reasons)
     if len(ids) > PROFILE_CAP:
         raise ChoiceRefused(f"at most {PROFILE_CAP} layout profiles can be chosen at once; {len(ids)} were sent")
     return ids

@@ -347,6 +347,22 @@ export const runFilesystemAnalysis = (slug, analysisId, { chain = null } = {}) =
 /** F1 step 2 stage B: the layout profiles a file system can use and the ones its owner chose:
  *  `{ slug, chosen: [id], available: [{ id, version, status, applies_to, declares_conformance, words }], changed_at }`. */
 export const getFilesystemLayoutProfiles = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-profiles`);
+export const getFilesystemLayoutDrift = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-drift`);
+/** RE layout L4: per chosen profile, its state in Egeria and what a publish would write. Reads only. */
+export const getFilesystemLayoutPublish = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-publish`);
+/** RE layout L4: WRITES TO EGERIA. Publish one chosen profile's layout and bind the root folder to it, in `mode`.
+ *  Queued: answers `{ status: 'started', activity_id }` (follow the row), or, where it cannot be queued, the outcome. */
+export const publishFilesystemLayout = (slug, profileId, mode) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/layout-publish`, { profile_id: profileId, mode, queued: true });
+/** RE layout L5: the stored comparison of each chosen profile with Egeria's findings (as of when it ran). Reads only. */
+export const getFilesystemLayoutCompare = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-compare`);
+/** RE layout L5: compare one chosen profile with Egeria's newest folder survey and keep the result. Writes nothing to
+ *  Egeria. Queued: answers `{ status: 'started', activity_id }` (follow the row), or, where it cannot be queued, the row. */
+export const compareFilesystemLayout = (slug, profileId) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/layout-compare`, { profile_id: profileId, queued: true });
+/** RE layout L4: WRITES TO EGERIA. Detach the root folder from the profile's rule; never deletes. */
+export const withdrawFilesystemLayout = (slug, profileId) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/layout-withdraw`, { profile_id: profileId });
 /** Replace the chosen set (an empty list clears it): `{ slug, chosen, added, removed }`. */
 export const putFilesystemLayoutProfiles = (slug, profileIds) =>
   put(`/api/filesystems/${encodeURIComponent(slug)}/layout-profiles`, { profile_ids: profileIds });
@@ -1078,7 +1094,7 @@ export const getInvestigationNextSteps = (slug) =>
  * filesystem question always got repo-shaped sections (`foss_scorecard`,
  * `chaoss_metrics`, ...) and reported its real answer as a gap.
  */
-export const ask = (query, { resourceSlug, entityType, perspectives = [], sessionId, investigation } = {}) =>
+export const ask = (query, { resourceSlug, entityType, perspectives = [], sessionId, investigation, workListSlug } = {}) =>
   post('/api/query/', {
     query,
     project_slug: resourceSlug || null,   // the wire key is still the old name
@@ -1086,6 +1102,8 @@ export const ask = (query, { resourceSlug, entityType, perspectives = [], sessio
     perspectives: [...perspectives],
     session_id: sessionId || null,
     investigation: investigation || null,
+    // The work list open on the page: the question is answered about the list (header/chat PR 2).
+    work_list_slug: workListSlug || null,
   });
 
 /**
@@ -1163,7 +1181,7 @@ export const listFoundations = () => cached('discovery-foundations', () => get('
  * old browser, a proxy that buffers SSE) should catch and retry with the
  * plain `ask()` above rather than this function pretending to stream.
  */
-export async function* askStream(query, { resourceSlug, entityType, perspectives = [], sessionId, skipResourceCheck = false, investigation } = {}) {
+export async function* askStream(query, { resourceSlug, entityType, perspectives = [], sessionId, skipResourceCheck = false, investigation, workListSlug } = {}) {
   requireKind('askStream', entityType);
   const res = await fetch('/api/query/stream', {
     method: 'POST',
@@ -1178,6 +1196,8 @@ export async function* askStream(query, { resourceSlug, entityType, perspectives
       skip_resource_check: Boolean(skipResourceCheck),
       // Which investigation the chat's journal tool writes to; it never changes how the question is answered.
       investigation: investigation || null,
+      // The work list open on the page: the question is answered about the list (header/chat PR 2).
+      work_list_slug: workListSlug || null,
     }),
   });
   if (!res.ok || !res.body) throw await apiErrorFrom(res, '/api/query/stream');

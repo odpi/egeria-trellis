@@ -21,6 +21,9 @@ export const LAYOUT_WORDS = {
   basis: "Checks the names and sizes on the newest walk against the layout profiles you choose. No file is opened and no content is read; the result stays here and is never published.",
   choose: (cap) => `Choose how this file system should be laid out (up to ${cap})`,
   scored: 'checks conformance',
+  yours: 'yours',
+  yoursHelp: (path) => `one of your own profiles${path ? `: ${path}` : ''}`,
+  cannotChoose: 'cannot be chosen',
   recogniseOnly: 'recognises only',
   save: 'Save choice',
   saving: 'Saving…',
@@ -107,17 +110,32 @@ function profileListHtml(data, draft, signedIn) {
   const W = LAYOUT_WORDS;
   const full = draft.size >= LAYOUT_PROFILE_CAP;
   const rows = (data.available || []).map((p) => {
+    const mine = p.source === 'user';
+    const yours = mine ? ` <span class="text-provenance text-accent-ink" data-fs-layout-yours title="${esc(W.yoursHelp(p.path))}">${esc(W.yours)}</span>` : '';
+    if (p.ok === false) {
+      // Never hidden: listed with the recognizer's own reason, with no checkbox, so it cannot be chosen.
+      return `<li class="py-[1px] text-caveat text-ink-muted" data-fs-layout-profile-row="${esc(p.id)}" data-fs-layout-source="${esc(p.source || '')}" data-fs-layout-unavailable>
+        <span>${esc(p.id)}</span>${yours} <span class="text-state-warn">· ${esc(W.cannotChoose)}</span>
+        <div class="ml-s3 text-provenance" data-fs-layout-reason>${esc(p.reason || '')}</div></li>`;
+    }
     const on = draft.has(p.id);
     const off = !signedIn || (!on && full);
-    return `<li class="flex flex-wrap items-baseline gap-x-s2 py-[1px] text-caveat" data-fs-layout-profile-row="${esc(p.id)}">
+    return `<li class="flex flex-wrap items-baseline gap-x-s2 py-[1px] text-caveat" data-fs-layout-profile-row="${esc(p.id)}" data-fs-layout-source="${esc(p.source || 'shipped')}">
       <label class="flex cursor-pointer flex-wrap items-baseline gap-x-s2">
         <input type="checkbox" data-fs-layout-pick="${esc(p.id)}"${on ? ' checked' : ''}${off ? ' disabled' : ''}>
-        <span class="text-ink">${esc(p.id)}${p.version ? ` ${esc(p.version)}` : ''}</span>
+        <span class="text-ink">${esc(p.id)}${p.version ? ` ${esc(p.version)}` : ''}</span>${yours}
         <span class="text-ink-muted">${esc(p.words || '')}</span>
         <span class="text-provenance text-ink-muted" data-fs-layout-mark="${p.declares_conformance ? 'scored' : 'recognises'}">${esc(p.declares_conformance ? W.scored : W.recogniseOnly)}</span>
-      </label></li>`;
+      </label>${p.note ? `<div class="basis-full ml-s3 text-provenance text-state-warn" data-fs-layout-note>${esc(p.note)}</div>` : ''}</li>`;
   }).join('');
   return `<ul class="m-0 mt-s2 list-none p-0" data-fs-layout-list>${rows}</ul>`;
+}
+
+/** The install's own profiles folder, in words (GET /layout-profiles `profiles_dir`): never an empty list with no words. */
+const DIR_WARN = new Set(['missing', 'not_a_folder', 'unreadable']);
+export function profilesDirHtml(dir) {
+  if (!dir || !dir.words) return '';
+  return `<div data-fs-layout-dir="${esc(dir.state || '')}" class="mt-[2px] text-provenance ${DIR_WARN.has(dir.state) ? 'text-state-warn' : 'text-ink-muted'}">${esc(dir.words)}</div>`;
 }
 
 const ruleHtml = (r) => `<div class="ml-s3" data-fs-layout-rule="${esc(r.rule_id)}">
@@ -181,7 +199,7 @@ export function layoutBodyHtml(ui) {
   const { data, error, draft, signedIn, busy, step, walkKept } = ui;
   const basis = `<div class="text-provenance text-ink-muted">${esc(W.basis)}</div>`;
   if (!data) {
-    return `<div data-fs-layout>${basis}<div data-fs-layout-error class="mt-s2 text-provenance text-state-warn">${esc(W.readFailed(error || 'unreadable'))}</div>${layoutResultHtml(step)}</div>`;
+    return `<div data-fs-layout>${basis}<div data-fs-layout-error class="mt-s2 text-provenance text-state-warn">${esc(W.readFailed(error || 'unreadable'))}</div>${layoutResultHtml(step)}${driftHtml(ui.drift, ui.driftError)}</div>`;
   }
   const dirty = layoutDirty(data, draft);
   const saved = (data.chosen || []).length;
@@ -193,7 +211,9 @@ export function layoutBodyHtml(ui) {
   const btn = (act, label, on, help) => `<button type="button" data-fs-act="${act}" ${on ? '' : 'disabled'} title="${esc(help)}"
     class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(label)}</button>`;
   return `<div data-fs-layout>${basis}
+    ${suggestionsHtml(ui)}
     <div class="mt-s2 text-caveat text-ink">${esc(W.choose(LAYOUT_PROFILE_CAP))}</div>
+    ${profilesDirHtml(data.profiles_dir)}
     ${profileListHtml(data, draft, signedIn)}
     <div class="mt-s2 flex flex-wrap items-baseline gap-s2">
       <span data-fs-layout-status class="text-caveat text-ink-muted">${esc(status)}</span>
@@ -202,7 +222,228 @@ export function layoutBodyHtml(ui) {
     </div>
     <div data-fs-layout-why class="mt-[2px] text-provenance text-ink-muted">${esc(whyOf(signedIn, checkWhy))}</div>
     ${error ? `<div data-fs-layout-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}
-    ${layoutResultHtml(step)}</div>`;
+    ${layoutResultHtml(step)}
+    ${driftHtml(ui.drift, ui.driftError)}
+    ${layoutPublishHtml(ui)}${layoutCompareHtml(ui)}</div>`;
+}
+
+// ── RE layout L4: publish a chosen profile to Egeria and bind the root folder (GET/POST /layout-publish) ───────────────
+
+export const PUBLISH_WORDS = {
+  heading: 'Publish to Egeria',
+  basis: "writes to Egeria: the profile's layout and a layout-standard rule, and binds this file system's root folder to it, so Egeria's "
+    + 'folder survey checks the folder against it · only the patterns go, never the paths',
+  readFailed: (why) => `what is published could not be read: ${why}`,
+  publish: 'Publish to Egeria', publishing: 'Publishing…',
+  withdraw: 'Withdraw', withdrawing: 'Withdrawing…',
+  publishHelp: 'Writes to Egeria: the layout, the layout-standard rule and the binding listed here, each only if it is not there already',
+  withdrawHelp: 'Writes to Egeria: detaches this folder from the layout-standard rule. The layout and the layout-standard rule stay for other folders; nothing is deleted or deprecated',
+  signIn: 'sign in to publish',
+  modeLabel: 'mode',
+  modes: { advisory: 'advisory', enforced: 'enforced' },
+  notCarried: 'Egeria will not check',
+  willWrite: (w) => `will write: the layout ${w.layout} (${num(w.segments)} segments; zones: ${zonesWords(w.layout_zones)}) `
+    + `and a layout-standard rule for the chosen mode (zones: ${zonesWords(w.rule_zones)})`,
+  runSurvey: "Run Egeria's folder survey above to have Egeria check the folder against it",
+};
+const zonesWords = (z) => (Array.isArray(z) ? (z.length ? z.join(', ') : 'none, so every Egeria user can read it') : 'not read');
+const TWO = 'two layout-standard rules';
+const CAN_PUBLISH = new Set(['not published', 'published', 'withdrawn', TWO, 'partly published']);
+const CAN_WITHDRAW = new Set(['published', TWO]);
+
+function publishRowHtml(p, { signedIn, busy, modes, defaultMode }) {
+  const W = PUBLISH_WORDS;
+  const id = p.profile_id || '';
+  const warn = ['not publishable', 'could not read', TWO, 'partly published'].includes(p.state);
+  const carried = (p.not_carried || []).length
+    ? `<div class="ml-s3 text-provenance text-ink-muted" data-fs-publish-not-carried="${esc(id)}">${esc(W.notCarried)}:
+        <ul class="ml-s3 list-disc">${p.not_carried.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : '';
+  const will = p.will_write ? `<div class="ml-s3 text-provenance text-ink-muted" data-fs-publish-will="${esc(id)}">${esc(W.willWrite(p.will_write))}</div>` : '';
+  let controls = '';
+  if (CAN_PUBLISH.has(p.state)) {
+    const on = signedIn && !busy;
+    const mine = p.mode || defaultMode;
+    const select = `<label class="text-caveat text-ink-muted">${esc(W.modeLabel)}
+      <select data-fs-layout-mode="${esc(id)}" ${on ? '' : 'disabled'}>${modes.map((m) => `<option value="${esc(m)}"${m === mine ? ' selected' : ''}>${esc(W.modes[m] || m)}</option>`).join('')}</select></label>`;
+    const btn = (act, label, help, enabled) => `<button type="button" data-fs-act="${act}" data-fs-layout-publish="${esc(id)}" ${enabled ? '' : 'disabled'} title="${esc(help)}"
+      class="shrink-0 cursor-pointer rounded-sm border ${enabled ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(label)}</button>`;
+    controls = `<div class="ml-s3 mt-[2px] flex flex-wrap items-baseline gap-s2">${select}
+      ${btn('layout-publish', busy === `layout-publish:${id}` ? W.publishing : W.publish, W.publishHelp, on)}
+      ${CAN_WITHDRAW.has(p.state) ? btn('layout-withdraw', busy === `layout-withdraw:${id}` ? W.withdrawing : W.withdraw, W.withdrawHelp, on) : ''}
+      ${signedIn ? '' : `<span class="text-provenance text-ink-muted">${esc(W.signIn)}</span>`}</div>`;
+  }
+  const after = p.state === 'published' ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(W.runSurvey)}</div>` : '';
+  return `<div data-fs-publish-row="${esc(id)}" data-fs-publish-state="${esc(p.state || '')}" class="mt-[2px]">
+    <span class="text-caveat text-ink">${esc(id)} ${esc(p.version || '')}</span>
+    <span class="text-provenance ${warn ? 'text-state-warn' : 'text-ink-muted'}" data-fs-publish-words> · ${esc(p.state || '')} · ${esc(p.words || '')}</span>
+    ${will}${carried}${controls}${after}</div>`;
+}
+
+/** The "Publish to Egeria" part of the layout section: one row per chosen profile, with what it will write and what
+ *  Egeria will not check said BEFORE the press, and its state after. Nothing is written until the press. */
+export function layoutPublishHtml(ui) {
+  const W = PUBLISH_WORDS;
+  const pub = ui.publish;
+  const head = `<div class="mt-s3 text-caveat text-ink">${esc(W.heading)}</div><div class="text-provenance text-ink-muted">${esc(W.basis)}</div>`;
+  const err = ui.publishError ? `<div data-fs-publish-error class="mt-[2px] text-provenance text-state-warn">${esc(ui.publishError)}</div>` : '';
+  if (!pub) return ui.publishReadError
+    ? `<div data-fs-publish>${head}<div data-fs-publish-read-failed class="mt-[2px] text-provenance text-state-warn">${esc(W.readFailed(ui.publishReadError))}</div></div>` : '';
+  if (!(pub.profiles || []).length) return '';
+  if (pub.blocked) return `<div data-fs-publish data-fs-publish-blocked>${head}<div class="mt-[2px] text-provenance text-state-warn">${esc(pub.blocked)}</div>${err}</div>`;
+  const opts = { signedIn: ui.signedIn, busy: ui.publishBusy || '', modes: pub.modes || ['advisory', 'enforced'], defaultMode: pub.default_mode || 'advisory' };
+  return `<div data-fs-publish>${head}${pub.profiles.map((p) => publishRowHtml(p, opts)).join('')}${err}</div>`;
+}
+
+// ── RE layout L5: Egeria's layout findings beside Resource Explorer's (GET/POST /layout-compare) ──────────────────────
+
+export const COMPARE_WORDS = {
+  heading: 'Compare with Egeria',
+  basis: "compares Egeria's newest folder survey of this folder with Resource Explorer's own check of the same layout · reads "
+    + 'only what Resource Explorer holds and walks the folder · writes nothing to Egeria · paths stay here',
+  readFailed: (why) => `the comparison could not be read: ${why}`,
+  compare: 'Compare with Egeria', comparing: 'Comparing…',
+  compareHelp: "Reads Egeria's newest folder survey report as Resource Explorer stored it, walks the folder, and compares the "
+    + 'findings. Writes nothing to Egeria.',
+  signIn: 'sign in to compare',
+  asOf: (when, report) => `as of ${when || 'a time not recorded'}${report ? ` · Egeria's survey of ${report}` : ''} · a past result, not the folder now`,
+  agree: 'Agree', knownGap: 'Known gap', disagreement: 'Disagreement',
+  show: (n) => `show ${num(n)}`,
+  egeriaScore: (s) => `Egeria's score ${s.score == null ? '–' : num(s.score)} (${num(s.checked)} checked, ${num(s.violations)} violations)`,
+  reScore: (s) => `Resource Explorer's parity score ${s.score == null ? '–' : num(s.score)} (${num(s.checked)} checked, ${num(s.violations)} violations)`,
+  only: { egeria: 'Egeria only', resource_explorer: 'Resource Explorer only' },
+  fromCheck: (when) => `from Resource Explorer's check of ${when}`,
+  runSurvey: "Run Egeria's folder survey above (with layout analysis and change detection on), then compare again",
+};
+/** The states in which running Egeria's folder survey again is what helps. */
+export const COMPARE_SURVEY_STATES = new Set(['no_survey', 'no_layout_check', 'no_fingerprint', 'changed', 'two_layout_checks']);
+const whenOf = (v) => { const t = String(v || '').trim(); return /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(t) ? `${t.slice(0, 10)} ${t.slice(11, 16)} UTC` : dayOf(t); };
+
+function compareListHtml(kind, label, rows, from = '') {
+  const W = COMPARE_WORDS;
+  const n = (rows || []).length;
+  const fromHtml = from ? ` <span class="text-ink-muted" data-fs-compare-from>· ${esc(from)}</span>` : '';
+  if (!n) return `<div data-fs-compare-count="${kind}"><span class="text-ink">${esc(label)}</span> ${num(0)}${fromHtml}</div>`;
+  const li = rows.map((r) => {
+    const path = r.offendingPath != null ? r.offendingPath : (r.path || '');
+    const kindWords = r.violationType || r.kind || '';
+    const tail = [kindWords, r.only ? W.only[r.only] || r.only : '', r.gap ? `gap ${r.gap} · ${r.owner || ''}` : '',
+      r.hint ? `looks like a misnamed ${r.hint.looks_like || ''}` : '', r.note || ''].filter(Boolean).join(' · ');
+    return `<li>${esc(path)}${tail ? ` <span class="text-ink-muted">· ${esc(tail)}</span>` : ''}</li>`;
+  }).join('');
+  return `<details data-fs-compare-count="${kind}"><summary class="cursor-pointer"><span class="text-ink">${esc(label)}</span> ${num(n)}${fromHtml}
+    <span class="text-ink-muted">· ${esc(W.show(n))}</span></summary><ul class="ml-s3 list-none" data-fs-compare-list="${kind}">${li}</ul></details>`;
+}
+
+/** Known gap: a count only when Resource Explorer's own check ran for this profile, labelled with that check's time (it
+ *  is not tied to the tree Egeria fingerprinted); otherwise the check's own words, never "0". */
+function knownGapHtml(r) {
+  const W = COMPARE_WORDS;
+  const basis = r.re_check;
+  const known = r.counts ? r.counts.known_gap != null : true;
+  if (basis && (basis.state !== 'checked' || !known)) {
+    return `<div data-fs-compare-count="known_gap" data-fs-compare-gap-unknown><span class="text-ink">${esc(W.knownGap)}</span>
+      <span class="text-ink-muted">· ${esc(basis.words || '')}</span></div>`;
+  }
+  return compareListHtml('known_gap', W.knownGap, r.known_gap, basis && basis.run_id ? W.fromCheck(whenOf(basis.run_id)) : '');
+}
+
+function compareRowHtml(p, { signedIn, busy }) {
+  const W = COMPARE_WORDS;
+  const id = p.profile_id || '';
+  const r = p.result || {};
+  const on = signedIn && !busy;
+  const btn = `<button type="button" data-fs-act="layout-compare" data-fs-layout-compare="${esc(id)}" ${on ? '' : 'disabled'} title="${esc(W.compareHelp)}"
+      class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(busy === `layout-compare:${id}` ? W.comparing : W.compare)}</button>`;
+  const controls = `<div class="ml-s3 mt-[2px] flex flex-wrap items-baseline gap-s2">${btn}${signedIn ? '' : `<span class="text-provenance text-ink-muted">${esc(W.signIn)}</span>`}</div>`;
+  const head = `<span class="text-caveat text-ink">${esc(id)}${p.profile_version ? ` ${esc(p.profile_version)}` : ''}</span>`;
+  if (!p.stored) {
+    return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}
+      <span class="text-provenance text-ink-muted" data-fs-compare-words> · ${esc(p.words || '')}</span>${controls}</div>`;
+  }
+  const asOf = `<div class="ml-s3 text-provenance text-ink-muted" data-fs-compare-as-of>${esc(W.asOf(whenOf(p.compared_at), whenOf(p.report_time)))}</div>`;
+  if (!r.compared) {
+    const again = COMPARE_SURVEY_STATES.has(p.state) ? `<div class="ml-s3 text-provenance text-ink-muted" data-fs-compare-run-survey>${esc(W.runSurvey)}</div>` : '';
+    return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}
+      <span class="text-provenance text-state-warn" data-fs-compare-words> · ${esc(r.words || p.state || '')}</span>${asOf}${again}${controls}</div>`;
+  }
+  const scores = r.scores || {};
+  const formula = (s) => (s && s.formula ? ` <span class="text-ink-muted">· ${esc(s.formula)}</span>` : '');
+  const scoreLines = `<div class="ml-s3 text-provenance" data-fs-compare-scores>
+      <div data-fs-compare-score="egeria">${esc(W.egeriaScore(scores.egeria || {}))}${formula(scores.egeria)}</div>
+      <div data-fs-compare-score="resource_explorer">${esc(W.reScore(scores.resource_explorer_parity || {}))}${formula(scores.resource_explorer_parity)}</div></div>`;
+  const notes = ['layout_note', 'count_note', 'cross_check_note'].filter((k) => r[k])
+    .map((k) => `<div class="ml-s3 text-provenance text-state-warn" data-fs-compare-note="${k}">${esc(r[k])}</div>`).join('');
+  const lists = `<div class="ml-s3 text-provenance" data-fs-compare-lists>
+      ${compareListHtml('agree', W.agree, r.agree)}${knownGapHtml(r)}${compareListHtml('disagreement', W.disagreement, r.disagreement)}</div>`;
+  return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}${asOf}${lists}${scoreLines}${notes}${controls}</div>`;
+}
+
+/** The "Compare with Egeria" part of the layout section: one row per chosen profile, from the STORED comparison (as of
+ *  when it ran, never the folder now). Counts first, lists on demand, both scores with their formulas and never blended,
+ *  and each absence state in its own words, never "0 disagreements". Nothing is drawn when no profile is chosen. */
+export function layoutCompareHtml(ui) {
+  const W = COMPARE_WORDS;
+  const cmp = ui.compare;
+  const head = `<div class="mt-s3 text-caveat text-ink">${esc(W.heading)}</div><div class="text-provenance text-ink-muted">${esc(W.basis)}</div>`;
+  const err = ui.compareError ? `<div data-fs-compare-error class="mt-[2px] text-provenance text-state-warn">${esc(ui.compareError)}</div>` : '';
+  if (!cmp) return ui.compareReadError
+    ? `<div data-fs-compare>${head}<div data-fs-compare-read-failed class="mt-[2px] text-provenance text-state-warn">${esc(W.readFailed(ui.compareReadError))}</div></div>` : '';
+  if (!(cmp.profiles || []).length) return '';
+  const opts = { signedIn: ui.signedIn, busy: ui.compareBusy || '' };
+  return `<div data-fs-compare>${head}${cmp.profiles.map((p) => compareRowHtml(p, opts)).join('')}${err}</div>`;
+}
+
+// ── RE layout L3: drift between the two newest kept checks (GET /layout-drift) ────────────────────────────────────────
+
+export const DRIFT_WORDS = {
+  heading: 'Since the earlier check',
+  readFailed: (why) => `drift could not be read: ${why}`,
+  more: (n) => `and ${num(n)} more`,
+  newLabel: 'new', resolvedLabel: 'resolved', changedLabel: 'changed',
+  basis: 'paths stay in Resource Explorer · nothing published',
+};
+/** How many entries of each list the card draws; the route caps at 200 and the counts are always whole. */
+export const DRIFT_SHOWN = 20;
+
+function driftListHtml(label, items, more, kind) {
+  const W = DRIFT_WORDS;
+  if (!(items || []).length) return '';
+  const shown = items.slice(0, DRIFT_SHOWN);
+  const rest = (items.length - shown.length) + (Number(more) || 0);
+  const li = shown.map((f) => `<li>${esc(f.path || '')}${f.rule_id ? ` <span class="text-ink-muted">· ${esc(f.rule_id)}</span>` : ''}${f.status ? ` <span class="text-ink-muted">· ${esc(f.status)}</span>` : ''}</li>`).join('');
+  return `<div data-fs-drift-list="${kind}" class="ml-s3"><span class="text-ink">${esc(label)}</span>
+    <ul class="ml-s3 list-none">${li}${rest > 0 ? `<li class="text-ink-muted" data-fs-drift-more>${esc(W.more(rest))}</li>` : ''}</ul></div>`;
+}
+
+/** One profile's drift row: its id, version and words; for a compared profile with changes, the new, resolved and changed
+ *  lists. The words come from the route and name each reason the two checks were not compared. */
+export function driftProfileHtml(p) {
+  const W = DRIFT_WORDS;
+  const head = `<span class="text-ink">${esc(p.profile_id || '')}</span>${p.version ? ` <span class="text-ink-muted">${esc(p.version)}</span>` : ''}`;
+  const warn = p.state !== 'compared' && p.state !== 'first' && p.state !== 'recognised_only';
+  const words = `<span class="${warn ? 'text-state-warn' : 'text-ink-muted'}">${esc(p.words || '')}</span>`;
+  const lists = p.state === 'compared'
+    ? driftListHtml(W.newLabel, p.new, p.new_more, 'new') + driftListHtml(W.resolvedLabel, p.resolved, p.resolved_more, 'resolved')
+      + driftListHtml(W.changedLabel, p.changed_items, 0, 'changed')
+    : '';
+  return `<div data-fs-drift-profile="${esc(p.profile_id || '')}" data-fs-drift-state="${esc(p.state || '')}" class="mt-[2px]">${head} · ${words}${lists}</div>`;
+}
+
+/** The drift block under the stored result. `drift` = GET /layout-drift, or null when it could not be read (`error` says
+ *  why). Never an empty block with no words. */
+export function driftHtml(drift, error) {
+  const W = DRIFT_WORDS;
+  if (!drift) {
+    if (!error) return '';
+    return `<div data-fs-drift data-fs-drift-state="unreadable" class="mt-s2 text-provenance text-state-warn">${esc(W.readFailed(error))}</div>`;
+  }
+  const when = [drift.earlier_run ? `the check of ${dayOf(drift.earlier_run)}` : '', drift.latest_run ? `the check of ${dayOf(drift.latest_run)}` : '']
+    .filter(Boolean).join(' to ');
+  const frame = [when, drift.retention || '', W.basis].filter(Boolean).join(' · ');
+  const top = drift.words ? `<div data-fs-drift-words class="ml-s3 ${drift.state === 'first' ? 'text-ink-muted' : 'text-state-warn'}">${esc(drift.words)}</div>` : '';
+  const rows = (drift.profiles || []).map(driftProfileHtml).join('');
+  return `<div data-fs-drift data-fs-drift-state="${esc(drift.state || '')}" class="mt-s2 text-provenance">
+    <div class="text-caveat text-ink">${esc(W.heading)}</div><div class="text-ink-muted">${esc(frame)}</div>${top}<div class="ml-s3">${rows}</div></div>`;
 }
 
 /** Wire the checkboxes inside `host`: a change updates `draft` (a Set, mutated), the cap, the status words and the Save and
@@ -230,4 +471,120 @@ export function wireLayoutPicks(host, { data, draft, signedIn, step, walkKept })
     if (p.checked) draft.add(p.dataset.fsLayoutPick); else draft.delete(p.dataset.fsLayoutPick);
     refresh();
   }));
+}
+
+/* ── RE layout L2: profiles suggested from the walk's names (the `fs_layout_suggest` step) ──────────────────────────────
+ *
+ * Shown above the chooser. Nothing is chosen until the owner presses Choose, and Choose saves through the same
+ * PUT /layout-profiles as Save (the same choice event, the same validation). The words say "suggested from names", never
+ * "detected" or "is a"; the generic fallback is never offered as a fit; building blocks never appear (the step drops
+ * them). Profiles a pyegeria without `search_dirs` cannot rank are named as "not suggested yet", never left out. */
+
+export const SUGGEST_STEP = 'fs_layout_suggest';
+
+export const SUGGEST_WORDS = {
+  heading: 'Suggested from names',
+  press: 'Suggest from names',
+  pressing: 'Suggesting…',
+  pressHelp: "Ranks the layout profiles against the newest walk's file names. Opens no file; chooses nothing; publishes nothing.",
+  pressOffWalk: 'Suggest is off: no walk has kept its per-file rows yet',
+  notRun: 'not suggested yet: press Suggest from names',
+  notRead: 'the stored suggestions could not be read',
+  namesRead: (date) => `names read from the walk of ${date}`,
+  choose: 'Choose',
+  chosen: 'chosen',
+  chooseHelp: (ids) => `Add ${ids.join(' and ')} to this file system's saved choice (nothing else changes)`,
+  chooseOffSignIn: 'sign in to choose',
+  chooseOffFull: (cap) => `at most ${cap} profiles can be chosen; remove one below first`,
+  fit: (word) => `fit: ${word}`,
+  composition: 'together',
+  yours: 'yours',
+  trellis: 'trellis',
+  fallback: (id) => `${id} is the fallback, not a fit`,
+  notYetYours: (ids) => `your own profiles are not suggested yet (${ids.join(', ')}): choose them by hand below`,
+  notYetTrellis: (ids) => `trellis's own profiles are not suggested yet (${ids.join(', ')}): choose them by hand below`,
+  notLoaded: (id, why) => `not ranked: ${id} · ${why}`,
+};
+
+const FIT_BARS = { strong: '▮▮▮', some: '▮▮▯', weak: '▮▯▯' };
+
+/** The step's entry in the card's `view.derived`, or null. */
+export function suggestStepOf(derived) {
+  return ((derived && derived.steps) || []).find((s) => s.step === SUGGEST_STEP || s.analysis_id === SUGGEST_STEP) || null;
+}
+
+const parseJson = (raw, empty) => {
+  if (raw === undefined || raw === null || raw === '') return empty;
+  try { return typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return undefined; }
+};
+
+/** The stored suggestions: { suggestions, fallback, notYet, notLoaded }, or null when any part cannot be read. */
+export function parseSuggestions(result) {
+  const v = (result && result.values) || {};
+  const out = { suggestions: parseJson(v.Suggestions, []), fallback: parseJson(v.Fallback, null),
+    notYet: parseJson(v['Not Suggested Yet'], {}), notLoaded: parseJson(v['Not Loaded'], []) };
+  if (!Array.isArray(out.suggestions) || !Array.isArray(out.notLoaded) || out.notYet === undefined || out.fallback === undefined) return null;
+  return out;
+}
+
+function suggestionHtml(s, chosen, signedIn, busy) {
+  const W = SUGGEST_WORDS;
+  const ids = Array.isArray(s.choose) ? s.choose : [];
+  const already = ids.length && ids.every((i) => chosen.has(i));
+  const adds = ids.filter((i) => !chosen.has(i)).length;
+  const full = chosen.size + adds > LAYOUT_PROFILE_CAP;
+  const off = !!busy || already || !signedIn || full || !ids.length;
+  const why = already ? '' : !signedIn ? W.chooseOffSignIn : full ? W.chooseOffFull(LAYOUT_PROFILE_CAP) : W.chooseHelp(ids);
+  const badge = s.source === 'yours' ? W.yours : s.source === 'trellis' ? W.trellis : s.kind === 'composition' ? W.composition : '';
+  const version = s.version ? ` ${s.version}` : '';
+  return `<li class="py-[1px] text-caveat" data-fs-suggest-row="${esc(s.profile_id)}" data-fs-suggest-kind="${esc(s.kind || 'profile')}" data-fs-suggest-source="${esc(s.source || '')}">
+    <span class="font-glyph text-accent-ink" aria-hidden="true">${esc(FIT_BARS[s.fit] || '▯▯▯')}</span>
+    <span class="text-ink">${esc(s.profile_id)}${esc(version)}</span>${badge ? ` <span class="text-provenance text-accent-ink" data-fs-suggest-badge>${esc(badge)}</span>` : ''}
+    <span class="text-provenance text-ink-muted" data-fs-suggest-fit>${esc(W.fit(s.fit || 'weak'))}</span>
+    <button type="button" data-fs-act="layout-choose" data-fs-layout-choose="${esc(ids.join(','))}" ${off ? 'disabled' : ''} title="${esc(why)}"
+      class="ml-s2 shrink-0 cursor-pointer rounded-sm border ${off ? 'border-rule-strong text-ink-muted' : 'border-accent text-accent-ink'} bg-transparent px-2 py-[1px] text-caveat disabled:cursor-default">${esc(already ? W.chosen : W.choose)}</button>
+    <div class="ml-s3 text-provenance text-ink-muted" data-fs-suggest-reasons>${(s.reasons || []).map((r) => esc(r)).join(' · ')}</div></li>`;
+}
+
+/** The suggestions block. `ui` = { suggest (the step's derived entry), data (GET /layout-profiles), signedIn, busy,
+ *  suggestWalkKept (a walk has kept rows the step can read) }. */
+export function suggestionsHtml(ui) {
+  const W = SUGGEST_WORDS;
+  const { suggest: step, data, signedIn, busy } = ui || {};
+  const walkKept = ui && ui.suggestWalkKept !== undefined ? ui.suggestWalkKept : !!(ui && ui.walkKept);
+  if (!step) return '';
+  const pressOn = !busy && step.installed && walkKept;
+  const press = `<button type="button" data-fs-act="layout-suggest" ${pressOn ? '' : 'disabled'} title="${esc(walkKept ? W.pressHelp : W.pressOffWalk)}"
+    class="shrink-0 cursor-pointer rounded-sm border ${pressOn ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(busy === 'layout-suggest' ? W.pressing : W.press)}</button>`;
+  const head = `<div class="flex flex-wrap items-baseline gap-s2"><span class="text-caveat text-ink">${esc(W.heading)}</span>${press}</div>`;
+  let body;
+  if (!step.installed) {
+    body = `<div class="text-provenance text-state-warn" data-fs-suggest-state="not_installed">${esc(step.missing_reason || '')}</div>`;
+  } else if (!step.run || !(step.results || []).length) {
+    body = `<div class="text-provenance text-ink-muted" data-fs-suggest-state="not_run">${esc(walkKept ? W.notRun : W.pressOffWalk)}</div>`;
+  } else {
+    const r = step.results[0];
+    const v = r.values || {};
+    const parsed = parseSuggestions(r);
+    const when = dayOf(v.asOf);
+    const frame = `<div class="text-provenance text-ink-muted" data-fs-suggest-frame>${esc([r.summary || '', when ? W.namesRead(when) : '',
+      v['Walk Capped'] === 'yes' ? LAYOUT_WORDS.cappedNote : ''].filter(Boolean).join(' · '))}</div>`;
+    if (r.state === 'not_established' || r.state === 'not_applicable') {
+      body = `<div data-fs-suggest-state="${esc(r.state)}">${frame}${r.reason ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(r.reason)}</div>` : ''}</div>`;
+    } else if (parsed === null) {
+      body = `<div data-fs-suggest-state="unreadable">${frame}<div class="text-provenance text-state-warn">${esc(W.notRead)}</div></div>`;
+    } else {
+      const chosen = new Set((data && data.chosen) || []);
+      const list = parsed.suggestions.length
+        ? `<ul class="m-0 list-none p-0" data-fs-suggest-list>${parsed.suggestions.map((s) => suggestionHtml(s, chosen, signedIn, busy)).join('')}</ul>` : '';
+      const fb = !parsed.suggestions.length && parsed.fallback
+        ? `<div class="ml-s3 text-provenance text-ink-muted" data-fs-suggest-fallback>${esc(W.fallback(parsed.fallback.profile_id))}</div>` : '';
+      const ny = parsed.notYet || {};
+      const notYet = [(ny.yours || []).length ? W.notYetYours(ny.yours) : '', (ny.trellis || []).length ? W.notYetTrellis(ny.trellis) : '']
+        .filter(Boolean).map((t) => `<div class="ml-s3 text-provenance text-state-warn" data-fs-suggest-not-yet>${esc(t)}</div>`).join('');
+      const gone = parsed.notLoaded.map((x) => `<div class="ml-s3 text-provenance text-ink-muted" data-fs-suggest-not-loaded="${esc(x.profile_id)}">${esc(W.notLoaded(x.profile_id, x.reason || ''))}</div>`).join('');
+      body = `<div data-fs-suggest-state="${esc(r.state)}">${frame}${list}${fb}${notYet}${gone}</div>`;
+    }
+  }
+  return `<div class="mt-s2" data-fs-suggest>${head}${body}</div>`;
 }

@@ -3900,7 +3900,7 @@ filesystem_analyses:
       package: trellis-step-fs-layout-conformance
       entry_point: fs_layout_conformance
       step: fs_layout_conformance
-      version: 0.1.1
+      version: 0.2.0
       kind: step
       source: ods
       credential_tier: none
@@ -4017,6 +4017,77 @@ filesystem_analyses:
         form: measured
       answers:
       - Q-0104
+      scope: resource
+  - id: fs_layout_suggest
+    name: File System Layout Suggestions
+    description: 'Which layout profiles fit the file system, suggested from the names on Resource Explorer''s
+      newest walk: up to three, each with how well it fits and the reasons, ready to choose with one click.
+      Nothing is chosen until the owner chooses it. Opens no file and publishes no name. With no walk it
+      is shown as "not measured", never as nothing fitting.'
+    resource_types:
+    - filesystem
+    intent: assessment
+    cost_class: '1'
+    perspectives:
+    - Data Expert
+    - Steward
+    - Architecture
+    annotation_types:
+    - ResourceProfileAnnotation
+    source: local
+    run_time: fast
+    availability: queued
+    action: survey
+    target_shape: whole_resource_only
+    recommended: false
+    egeria_registration:
+      candidate: true
+      native_process_ref: null
+    provided_by:
+      package: trellis-step-fs-layout-suggest
+      entry_point: fs_layout_suggest
+      step: fs_layout_suggest
+      version: 0.1.0
+      kind: step
+      source: ods
+      credential_tier: none
+      questions: []
+      purposes:
+      - Select
+      - Explore
+    declaration:
+      result_kind: measure
+      measures:
+      - name: fs_layout_suggest
+        unit: layout profiles suggested
+        as_of: asOf
+        value_field: Profiles Suggested
+        annotation:
+          type: ResourceProfileAnnotation
+      absence:
+        not_measured: 'Not measured: no walk has kept per-file rows, or the walk holds more files than this
+          step reads, so there were no names to suggest from.'
+        not_permitted: 'Not permitted: the walk could not list these folders, so their names are not held.'
+        not_applicable: 'Not applicable: layout suggestions are made for file systems only.'
+        nothing_found: 'Suggested from names: no profile fits these names (generic hides build output only),
+          or the newest walk holds no files.'
+      extents:
+      - name: layout_suggestions
+        fields:
+        - scope
+        - Profiles Suggested
+        - Suggestions
+        - Fallback
+        - Not Suggested Yet
+        - asOf
+        rows: 1
+        order: 'suggest''s own order: a composition or the workspace precedence first, then by score'
+        truncation: '{shown} of {total} results shown'
+        token_cost: 300
+        citation: '{analysis} · {scope} · as of {as_of}'
+      confidence:
+        form: measured
+      answers: []
       scope: resource
   - id: fs_permissions
     name: File Permissions

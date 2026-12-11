@@ -76,6 +76,7 @@ def _steps() -> dict[str, tuple[Step, ...]]:
                  lead=RE_LEADS, cost_class="2+3"),
             Step("hashes-beside", "Content hashes (beside Egeria's survey)", "press", "filesystem_inventory",
                  press="measure", content="hashes", lead=EGERIA_LEADS, cost_class="2+3"),
+            Step("suggest", "Layout suggestions (from names)", "analysis", "fs_layout_suggest", analysis_id="fs_layout_suggest"),
             Step("layout", "Layout conformance", "analysis", "fs_layout_conformance", analysis_id="fs_layout_conformance"),
             Step("permissions", "Permissions", "analysis", "fs_permissions", analysis_id="fs_permissions"),
             Step("duplicates", "Duplicate files", "analysis", "fs_duplicates", analysis_id="fs_duplicates"),

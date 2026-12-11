@@ -219,7 +219,7 @@ def test_the_work_folder_holds_names_and_sizes_only_is_private_and_is_removed(wo
     seen = {}
     real = S.check_profile
 
-    def spy(pid, listing, work):
+    def spy(pid, listing, work, dirs=(), keep=False):
         seen["mode"] = stat.S_IMODE(os.stat(work).st_mode)
         seen["name"] = work.name
         seen["lines"] = listing.read_text().splitlines()
@@ -335,12 +335,46 @@ def test_a_sweep_by_another_run_never_takes_the_folder_of_a_run_in_progress(work
 
     real_check = S.check_profile
 
-    def spy(pid, listing, work):
+    def spy(pid, listing, work, dirs=(), keep=False):
         seen["swept"] = S.sweep_stale(work_dir)                    # another run starts now
         seen["still_there"] = work.exists()
-        return real_check(pid, listing, work)
+        return real_check(pid, listing, work, dirs)
 
     monkeypatch.setattr(S, "_pathlist", aged)
     monkeypatch.setattr(S, "check_profile", spy)
     S.run(_inputs(FakeOds(rows=_bids(), chosen=("bids-dataset",))))
     assert seen == {"swept": 0, "still_there": True}
+
+
+# ── RE layout L1: the host's own profile folders (the `layout_profile_dirs` read) ───────────────────────────────
+
+class OdsWithOwnProfiles(FakeOds):
+    def __init__(self, dirs, **kw):
+        super().__init__(**kw)
+        self.dirs = [str(d) for d in dirs]
+
+    def layout_profile_dirs(self):
+        return list(self.dirs)
+
+
+def test_a_profile_of_the_owners_own_runs_and_its_block_records_the_configuration(tmp_path):
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    (mine / "my-bids.yaml").write_text("profile_id: my-bids\nversion: 0.1.0\nstatus: proposed\napplies_to: any\nextends: [bids-dataset]\n"
+                                       "roles: [component]\nrelevance: {primary: [component], supporting: [], hidden: []}\nrules: []\n",
+                                       encoding="utf-8")
+    ods = OdsWithOwnProfiles([mine], rows=_bids(extra=["stray.txt"]), chosen=("my-bids",))
+    (r,) = S.run(_inputs(ods))
+    (b,) = _profiles(r)
+    assert b["state"] == "checked" and b["default_configuration"] is False and b["overlays"] == ["my-bids"]
+    assert [c["profile_id"] for c in b["chain"]][:2] == ["my-bids", "bids-dataset"] and len(b["config_sha256"]) == 64
+    assert "non-default configuration: my-bids" in r["summary"]
+
+
+def test_a_host_with_no_folders_read_runs_the_shipped_profiles_as_before():
+    ods = FakeOds(rows=_bids(), chosen=("bids-dataset",))
+    assert not hasattr(ods, "layout_profile_dirs")
+    (r,) = S.run(_inputs(ods))
+    (b,) = _profiles(r)
+    assert b["state"] == "checked" and b["default_configuration"] is True and b["overlays"] == []
+    assert "non-default" not in r["summary"]

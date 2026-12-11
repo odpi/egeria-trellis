@@ -233,7 +233,8 @@ class TestAnOrphanAnalysisWarns:
         # fs_layout_conformance (F1 step 2) names no question yet: the question catalog is the owner's, so it is a known
         # orphan until the owner registers one for it.
         # narrative_heads (T71-3a) is read from the walk and names no question yet, for the same reason.
-        assert orphans == {"semantic_suggestions", "fs_layout_conformance", "narrative_heads"}, orphans
+        # fs_layout_suggest (RE layout L2) likewise names no question yet.
+        assert orphans == {"semantic_suggestions", "fs_layout_conformance", "fs_layout_suggest", "narrative_heads"}, orphans
 
 
 # ---------------------------------------------------------------- rule 5: retired and merged rows

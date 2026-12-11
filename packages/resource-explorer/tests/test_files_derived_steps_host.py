@@ -17,7 +17,8 @@ import yaml
 from resource_explorer.registry import FileSystemEntity, ProjectRegistry
 from resource_explorer.surveyors.filesystem import walk_extensions as we
 
-FS_STEPS = ("fs_activity", "fs_change_rates", "fs_duplicates", "fs_layout_conformance", "fs_layout_signals", "fs_permissions")
+FS_STEPS = ("fs_activity", "fs_change_rates", "fs_duplicates", "fs_layout_conformance", "fs_layout_signals", "fs_layout_suggest",
+            "fs_permissions")
 PKG = Path(__file__).resolve().parents[1]
 
 

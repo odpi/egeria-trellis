@@ -635,6 +635,82 @@ ANALYSIS_TABLE_ROWS_DDL = (
 )
 
 
+#: DDL for what a layout conformance run keeps for drift between runs (RE layout L3; record: docs/ddl-layout-findings-runs.md).
+#: Same rules as RESOURCE_SCOPE_EVENTS_DDL: ONE additive, idempotent block, CREATE ... IF NOT EXISTS only, no ALTER of an
+#: existing table, no data migration, no foreign keys, no question mark or colon-name token.
+#:
+#: One row per (file system, run of the `fs_layout_conformance` step, chosen profile), and one row with profile_id '' for a
+#: run that checked nothing (too many files, no walk, no profile chosen, unreadable rows). `run_id` is the run's own time,
+#: as in step_annotations. `record_json` holds, for a checked profile, its `profile` and `configuration` records and its
+#: slimmed conformance and part findings (paths among them: kept in RE, never published). Only the latest
+#: LAYOUT_FINDINGS_KEEP_RUNS runs per file system are kept; older rows are deleted when a run is recorded.
+LAYOUT_FINDINGS_RUNS_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS layout_findings_runs (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        slug             TEXT NOT NULL,
+        run_id           TEXT NOT NULL,
+        profile_id       TEXT NOT NULL DEFAULT '',
+        state            TEXT NOT NULL,
+        reason           TEXT NOT NULL DEFAULT '',
+        profile_version  TEXT NOT NULL DEFAULT '',
+        config_sha256    TEXT NOT NULL DEFAULT '',
+        findings_count   INTEGER,
+        record_json      TEXT NOT NULL DEFAULT '{}',
+        created_at       TEXT NOT NULL,
+        UNIQUE (slug, run_id, profile_id)
+    )
+    """,
+    ("CREATE INDEX IF NOT EXISTS idx_layout_findings_runs_slug "
+     "ON layout_findings_runs(slug, run_id)"),
+)
+
+#: Runs of the layout conformance step kept per file system for drift (RE layout L3): the newest and the one before it.
+LAYOUT_FINDINGS_KEEP_RUNS = 2
+
+
+#: DDL for the newest comparison of Egeria's layout findings with Resource Explorer's (RE layout L5; record:
+#: docs/ddl-layout-comparisons.md; cleared by the Planner and the Reviewer, 2026-12-11). Same rules as
+#: LAYOUT_FINDINGS_RUNS_DDL: ONE additive, idempotent block, CREATE ... IF NOT EXISTS only, no ALTER of an existing table,
+#: no data migration, no foreign keys. The Postgres translator rewrites every question mark and colon-name token in the
+#: WHOLE string, comments included, so the column notes live here and never inside the SQL.
+#:
+#: One row per (file system, profile): the newest press replaces it (`record_layout_comparison`, an upsert, so two
+#: overlapping presses never fail on the unique key). `compared_at` is the press run's time (UTC ISO): the row is a past
+#: result, said "as of" that time. `report_guid` and `report_time` name the Egeria survey report compared ('' for an
+#: absence state reached before a report); `egeria_fingerprint` is the root change fingerprint read from THAT report and
+#: `re_fingerprint` the one Resource Explorer's walk computed (equal when state is compared; both kept so "changed" can be
+#: explained). `layout_qualified_name` is the bound layout the reader picked, `profile_version` the profile's version.
+#: `state` is a layout_compare state, `counts_json` the agree, known gap and disagreement counts, and `result_json`
+#: compare()'s whole result (paths among it: kept in Resource Explorer, never published).
+LAYOUT_COMPARISONS_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS layout_comparisons (
+        id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+        slug                   TEXT NOT NULL,
+        profile_id             TEXT NOT NULL,
+        profile_version        TEXT NOT NULL DEFAULT '',
+        layout_qualified_name  TEXT NOT NULL DEFAULT '',
+        compared_at            TEXT NOT NULL,
+        report_guid            TEXT NOT NULL DEFAULT '',
+        report_time            TEXT NOT NULL DEFAULT '',
+        egeria_fingerprint     TEXT NOT NULL DEFAULT '',
+        re_fingerprint         TEXT NOT NULL DEFAULT '',
+        state                  TEXT NOT NULL,
+        counts_json            TEXT NOT NULL DEFAULT '{}',
+        result_json            TEXT NOT NULL DEFAULT '{}',
+        UNIQUE (slug, profile_id)
+    )
+    """,
+    ("CREATE INDEX IF NOT EXISTS idx_layout_comparisons_slug "
+     "ON layout_comparisons(slug)"),
+)
+
+#: The columns `record_layout_comparison` writes, besides slug and profile_id.
+LAYOUT_COMPARISON_FIELDS = ("profile_version", "layout_qualified_name", "compared_at", "report_guid", "report_time",
+                            "egeria_fingerprint", "re_fingerprint", "state", "counts_json", "result_json")
+
+
 #: DDL for a repository's contributor lists (REVIEW-QUESTIONS-AND-ANALYTICS-2026-10-22.md, addendum 1 (b); the project owner's go 2026-10-23, "Yes,
 #: build it"). Same rules as RESOURCE_SCOPE_EVENTS_DDL: ONE additive, idempotent CREATE TABLE IF NOT EXISTS, no ALTER of
 #: an existing table, no data migration, no foreign key, no question mark or colon-name token (the Postgres translator
@@ -4153,6 +4229,12 @@ class ProjectRegistry:
                 conn.execute(_ddl)
             # analysis_table_rows: ONE additive, idempotent block (see ANALYSIS_TABLE_ROWS_DDL; B1, owner's go 2026-11-02).
             for _ddl in ANALYSIS_TABLE_ROWS_DDL:
+                conn.execute(_ddl)
+            # layout_findings_runs: ONE additive, idempotent block (see LAYOUT_FINDINGS_RUNS_DDL; RE layout L3).
+            for _ddl in LAYOUT_FINDINGS_RUNS_DDL:
+                conn.execute(_ddl)
+            # layout_comparisons: ONE additive, idempotent block (see LAYOUT_COMPARISONS_DDL; RE layout L5).
+            for _ddl in LAYOUT_COMPARISONS_DDL:
                 conn.execute(_ddl)
             # api_reference_*: ONE additive, idempotent block (see API_REFERENCE_DDL).
             for _ddl in API_REFERENCE_DDL:
@@ -9863,6 +9945,82 @@ class ProjectRegistry:
     #
     # `analysis_table_rows` (ANALYSIS_TABLE_ROWS_DDL). Written through `result_materializer.write_table_rows`, which
     # checks the rows against the declaration; read through `table_result.table_rows`, which applies it.
+
+    # ── Layout findings kept for drift (RE layout L3) ─────────────────────────────────────────────────────────────
+    #
+    # `layout_findings_runs` (LAYOUT_FINDINGS_RUNS_DDL). Written through `layout_drift.keep`, read through
+    # `layout_drift.compare`.
+
+    def record_layout_findings_run(self, slug: str, run: str, rows: list[dict],
+                                   keep_runs: int = LAYOUT_FINDINGS_KEEP_RUNS) -> list[str]:
+        """Keep one run's rows (each {profile_id, state, reason, profile_version, config_sha256, findings_count, record}),
+        replacing any the same run stored before, then remove every run of this file system but the newest `keep_runs`.
+        Returns the run ids removed."""
+        slug = self._normalize_slug(slug)
+        created_at = datetime.now(UTC).isoformat()
+        with self._conn() as conn:
+            conn.execute("DELETE FROM layout_findings_runs WHERE slug = ? AND run_id = ?", (slug, run))
+            conn.executemany(
+                "INSERT INTO layout_findings_runs (slug, run_id, profile_id, state, reason, profile_version, config_sha256, "
+                "findings_count, record_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [(slug, run, r.get("profile_id") or "", r["state"], r.get("reason") or "", r.get("profile_version") or "",
+                  r.get("config_sha256") or "", r.get("findings_count"), json.dumps(r.get("record") or {}, sort_keys=True),
+                  created_at) for r in rows])
+            runs = [dict(x)["run_id"] for x in conn.execute(
+                "SELECT DISTINCT run_id FROM layout_findings_runs WHERE slug = ? ORDER BY run_id DESC", (slug,)).fetchall()]
+            gone = runs[max(1, int(keep_runs)):]
+            for old in gone:
+                conn.execute("DELETE FROM layout_findings_runs WHERE slug = ? AND run_id = ?", (slug, old))
+            return gone
+
+    def record_layout_comparison(self, slug: str, profile_id: str, row: dict) -> None:
+        """Keep the newest layout comparison of this file system and profile (LAYOUT_COMPARISONS_DDL): one upsert on
+        (slug, profile_id), so two overlapping presses leave the later one and never fail on the unique key."""
+        slug = self._normalize_slug(slug)
+        values = []
+        for k in LAYOUT_COMPARISON_FIELDS:
+            v = row.get(k)
+            if k in ("counts_json", "result_json"):
+                v = v if isinstance(v, str) else json.dumps(v or {}, sort_keys=True, default=str)
+            values.append("" if v is None else str(v))
+        cols = ", ".join(("slug", "profile_id") + LAYOUT_COMPARISON_FIELDS)
+        marks = ", ".join("?" for _ in range(2 + len(LAYOUT_COMPARISON_FIELDS)))
+        updates = ", ".join(f"{k} = excluded.{k}" for k in LAYOUT_COMPARISON_FIELDS)
+        with self._conn() as conn:
+            conn.execute(f"INSERT INTO layout_comparisons ({cols}) VALUES ({marks}) "
+                         f"ON CONFLICT (slug, profile_id) DO UPDATE SET {updates}",
+                         (slug, profile_id, *values))
+
+    def layout_comparisons(self, slug: str) -> list[dict]:
+        """The stored layout comparisons of this file system, one per profile, by profile id; `counts` and `result`
+        decoded."""
+        slug = self._normalize_slug(slug)
+        with self._conn() as conn:
+            got = [dict(x) for x in conn.execute(
+                "SELECT profile_id, " + ", ".join(LAYOUT_COMPARISON_FIELDS) +
+                " FROM layout_comparisons WHERE slug = ? ORDER BY profile_id", (slug,)).fetchall()]
+        for g in got:
+            for raw, key in (("counts_json", "counts"), ("result_json", "result")):
+                v = g.pop(raw)
+                g[key] = v if isinstance(v, dict) else json.loads(v or "{}")
+        return got
+
+    def layout_findings_runs(self, slug: str) -> list[dict]:
+        """The kept runs of this file system, newest first: [{run_id, rows: [{profile_id, state, reason, profile_version,
+        config_sha256, findings_count, record}]}]."""
+        slug = self._normalize_slug(slug)
+        with self._conn() as conn:
+            got = [dict(x) for x in conn.execute(
+                "SELECT run_id, profile_id, state, reason, profile_version, config_sha256, findings_count, record_json "
+                "FROM layout_findings_runs WHERE slug = ? ORDER BY run_id DESC, profile_id", (slug,)).fetchall()]
+        out: list[dict] = []
+        for g in got:
+            if not out or out[-1]["run_id"] != g["run_id"]:
+                out.append({"run_id": g["run_id"], "rows": []})
+            raw = g.pop("record_json")
+            g["record"] = raw if isinstance(raw, dict) else json.loads(raw or "{}")
+            out[-1]["rows"].append({k: v for k, v in g.items() if k != "run_id"})
+        return out
 
     def record_table_rows(self, resource_kind: str, slug: str, analysis_id: str, *, run: str,
                           rows: list[tuple[str, dict]]) -> int:
@@ -17693,7 +17851,10 @@ class ProjectRegistry:
         # DVA: a person's verdict on a database column's data-class match (db_review.py). Sent to Egeria only on Send.
         "db_data_class": ("confirm", "reject"),
         # F1 step 2: the layout profiles a file system's owner chose (layout_profile_choice.py); one row per profile.
-        "fs_layout_profile": ("chosen",)}
+        "fs_layout_profile": ("chosen",),
+        # RE layout L4: a person's publish or withdraw of a chosen profile to Egeria (layout_publish.py). RE's record of
+        # the press; what exists is always read from Egeria.
+        "fs_layout_publish": ("published", "withdrawn")}
 
     def append_resource_scope_event(self, resource_type: str, slug: str, *, locator: str, kind: str,
                                     choice: str = "", action: str = "set", source: str = "person",

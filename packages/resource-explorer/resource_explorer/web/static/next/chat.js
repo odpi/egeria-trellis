@@ -50,7 +50,7 @@ import {
   state, esc, icon, tnum, $, selectResourceFromChat,
   ensureRailShowing, railFrame, railClaim, openMembers,
   promoteToPane, answerForm, copyAsEvidence, apiEntityType,
-  feedbackVotesHtml,
+  feedbackVotesHtml, listInView, chatSlug,
 } from '/static/next/app.js';
 
 /* A browser-generated id, so the agent can keep cross-turn memory.
@@ -84,7 +84,24 @@ function sessionId() {
  * transcript outlives the selection and an answer about a different repo
  * that is not marked as such is worse than no answer.
  */
+/** "1 dataset", "3 databases, 2 repositories": a list's members by kind (the list row's `kinds`), as the server says
+ *  them (work_list_chat.kind_words). */
+const KIND_WORDS = { repo: ['repository', 'repositories'], database: ['database', 'databases'],
+  filesystem: ['file system', 'file systems'], open_data: ['dataset', 'datasets'] };
+export function kindsWords(kinds) {
+  const parts = Object.entries(kinds || {}).filter(([, n]) => n > 0)
+    .map(([k, n]) => { const [one, many] = KIND_WORDS[k] || [k, `${k}s`]; return `${n} ${n === 1 ? one : many}`; });
+  return parts.join(', ');
+}
+
 function railScopeText() {
+  const list = listInView();
+  if (list) {
+    // Chat is about the list (header/chat PR 2): its members' names, and stored evidence for the first 8.
+    const row = (state.workLists || []).find((w) => w.slug === list.slug);
+    const kinds = kindsWords(row && row.kinds);
+    return `scoped to work list ${esc(list.display_name)}${kinds ? ` · ${esc(kinds)}` : ''}`;
+  }
   return state.selectedSlug ? `scoped to ${esc(state.selectedSlug)}` : 'no resource selected';
 }
 
@@ -150,6 +167,23 @@ export function renderRail() {
  *  and an answer retrieved from embeddings must not look alike. When the
  *  response does not say which, this says THAT — it never guesses, and it
  *  never quietly implies retrieval. */
+/** For an answer about a work list: whose stored results went into it, said before the sources. The answer is only as
+ *  wide as what was read: "Read 6 of 61 members' stored results · 2 with no stored results · 52 not read · 1 dataset
+ *  with no stored evidence yet · ". `wl` is the server's `work_list_chat.outcome`, worked out after the compile. */
+export function workListReadLine(wl) {
+  if (!wl || typeof wl !== 'object') return '';
+  const n = (k) => (Array.isArray(wl[k]) ? wl[k].length : 0);
+  let head;
+  if (wl.compile_failed) head = `Members' stored results could not be read (${wl.compile_failed})`;
+  else if (wl.evidence_off) head = "Members' stored results were not read (compiled evidence is off)";
+  else head = `Read ${n('read')} of ${wl.total ?? n('read')} members' stored results`;
+  const parts = [head];
+  if (n('no_results')) parts.push(`${n('no_results')} with no stored results`);
+  if (n('not_read')) parts.push(`${n('not_read')} not read`);
+  if (n('datasets')) parts.push(`${n('datasets')} dataset${n('datasets') === 1 ? '' : 's'} with no stored evidence yet`);
+  return parts.join(' · ') + ' · ';
+}
+
 export function sourceLine(body) {
   const manifest = body.compiled && body.compiled.manifest;
   if (manifest && typeof manifest === 'object') {
@@ -429,7 +463,7 @@ function renderTurnList() {
   // is still copyable) but is folded into one closed group below, so the rail
   // never opens on a different resource's conversation.
   const turnHtml = (t, i) => {
-    const offScope = Boolean(t.slug) && t.slug !== state.selectedSlug;
+    const offScope = Boolean(t.slug) && t.slug !== chatSlug();
     const isOpen = state.promoted === t;
     // A done turn with neither text nor error says so; it never falls back to listing fields.
     const noAnswer = !t.pending && !t.answer && !t.error;
@@ -438,7 +472,7 @@ function renderTurnList() {
       class="block w-full cursor-pointer border-l-2 ${isOpen ? 'border-accent bg-chrome-line/20' : offScope ? 'border-chrome-line' : 'border-accent'}
              bg-transparent pl-s2 py-[2px] text-left">
       <div class="text-caps uppercase tracking-caps text-chrome-muted">
-        You${t.slug ? ` · ${esc(t.slug)}` : ''}${offScope ? ' · not the current resource' : ''}
+        You${t.slug ? ` · ${esc(t.slug)}` : t.workList ? ` · work list ${esc(t.workList)}` : ''}${offScope ? ' · not the current resource' : ''}
       </div>
       <div class="mb-s1 text-subtab text-chrome-ink">${esc(t.question)}</div>
       ${t.pending ? `<div data-turn-pending class="text-chip text-chrome-muted">${cue('running', t.streaming ? 'Answering…' : 'Asking…', '', 'chrome')}</div>` : ''}
@@ -451,9 +485,9 @@ function renderTurnList() {
   const here = [];
   const elsewhere = [];
   state.chat.forEach((t, i) => {
-    (t.slug && t.slug !== state.selectedSlug ? elsewhere : here).push(turnHtml(t, i));
+    (t.slug && t.slug !== chatSlug() ? elsewhere : here).push(turnHtml(t, i));
   });
-  const holdsPromoted = state.chat.some((t) => state.promoted === t && t.slug && t.slug !== state.selectedSlug);
+  const holdsPromoted = state.chat.some((t) => state.promoted === t && t.slug && t.slug !== chatSlug());
   log.innerHTML = here.join('') + (elsewhere.length
     ? `<details data-other-resources class="text-caps text-chrome-muted"${holdsPromoted ? ' open' : ''}>
         <summary class="cursor-pointer">${elsewhere.length} turn${elsewhere.length === 1 ? '' : 's'} on other resources</summary>
@@ -745,7 +779,7 @@ function compileGaps(compiled) {
  *  box, shown in the rail with its gaps and a run button per gap. Nothing is asked and no turn is added. */
 async function previewCompile() {
   const q = ($('ask-input')?.value || '').trim();
-  const slug = state.selectedSlug;
+  const slug = chatSlug();
   ensureRailShowing();
   railClaim();
   if (!q) {
@@ -753,7 +787,10 @@ async function previewCompile() {
     return;
   }
   if (!slug) {
-    railFrame('Compile', '—', `<div data-compile-note class="text-chip text-chrome-muted">Select a resource first: a compile reads one resource's stored results.</div>`, { sub: 'no resource' });
+    const why = listInView()
+      ? 'A work list is open: a compile reads one resource\'s stored results, so open a resource first.'
+      : 'Select a resource first: a compile reads one resource\'s stored results.';
+    railFrame('Compile', '—', `<div data-compile-note class="text-chip text-chrome-muted">${esc(why)}</div>`, { sub: 'no resource' });
     return;
   }
   const turn = { question: q, slug, entityType: apiEntityType(state.resourceType), compiled: null, pre: true };
@@ -1350,7 +1387,7 @@ function renderPromotedFooter(turn, i) {
 
   footer.querySelector('[data-act="journal-turn"]')?.addEventListener('click', () => openJournalForm(turn, footer));
   footer.querySelectorAll('[data-list-source]').forEach((b) => b.addEventListener('click', () => {
-    const slug = b.dataset.listSlug || state.selectedSlug;
+    const slug = b.dataset.listSlug || chatSlug();
     if (!slug) return;
     openMembers({ slug, analysisId: b.dataset.listSource, title: b.dataset.listSource.replace(/_/g, ' ') });
   }));
@@ -1378,7 +1415,7 @@ function applyAnswer(turn, body) {
   turn.answer = body.response ?? turn.answer ?? '';
   turn.intent = body.intent || '';
   turn.cached = Boolean(body.cached);
-  turn.source = sourceLine(body);
+  turn.source = workListReadLine(body.work_list) + sourceLine(body);
   // Never computed here — the hash always comes off a server response, so
   // a vote lands under the same key however the answer was produced.
   turn.queryHash = body.query_hash || '';
@@ -1430,7 +1467,8 @@ export async function submitAsk({ question = '', skipResourceCheck = false } = {
   // pane), and a feedback POST must attribute the disagreement to the
   // resource type the question was actually asked about.
   const turn = {
-    question: q, slug: state.selectedSlug, entityType: apiEntityType(state.resourceType),
+    question: q, slug: chatSlug() || null, entityType: apiEntityType(state.resourceType),
+    workList: listInView()?.slug || null,
     pending: true, streaming: true, answer: '',
   };
   state.chat.push(turn);
@@ -1442,7 +1480,8 @@ export async function submitAsk({ question = '', skipResourceCheck = false } = {
   if (placeholder) placeholder.innerHTML = `<div class="text-answer text-ink-muted">Answering…</div>`;
 
   const opts = {
-    resourceSlug: state.selectedSlug,
+    resourceSlug: turn.slug,           // none while a work list is open: chat is not about the last resource selected
+    workListSlug: turn.workList,       // the list instead: the server answers about it (header/chat PR 2)
     entityType: apiEntityType(state.resourceType),
     perspectives: state.activePerspectives,
     sessionId: sessionId(),
@@ -1462,6 +1501,7 @@ export async function submitAsk({ question = '', skipResourceCheck = false } = {
           chart: evt.chart, compiled: evt.compiled, symbol_table: evt.symbol_table,
           compare_symbols: evt.compare_symbols, alias_suggestion: evt.alias_suggestion,
           resource_question: evt.resource_question, held: evt.held, journal_proposal: evt.journal_proposal, exchange_id: evt.exchange_id, journal_written: evt.journal_written, resource_check_error: evt.resource_check_error,
+          work_list: evt.work_list, work_list_error: evt.work_list_error,
         });
       }
     }

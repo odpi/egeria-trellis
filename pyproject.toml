@@ -31,13 +31,14 @@ trellis-studio = { workspace = true }
 trellis-analytics-re = { workspace = true }
 trellis-layout = { workspace = true }
 # The Analytic Library left trellis in LS2 (odpi/egeria-trellis-analytics). It has no entry here on purpose: since
-# v0.2.0 (2026-11-05) the requirement (egeria-trellis-analytics>=0.6.1,<0.7 since 0.6.1, the Delta Lake commit-log read) resolves from PyPI like any other dependency.
+# v0.2.0 (2026-11-05) the requirement (egeria-trellis-analytics>=0.7,<0.8 since 0.7.0, the layout_profile_dirs read; 0.6.1 brought the Delta Lake commit-log read) resolves from PyPI like any other dependency.
 trellis-step-change-rates = { workspace = true }
 trellis-step-database-staleness = { workspace = true }
 trellis-step-fs-activity = { workspace = true }
 trellis-step-fs-change-rates = { workspace = true }
 trellis-step-fs-duplicates = { workspace = true }
 trellis-step-fs-layout-conformance = { workspace = true }
+trellis-step-fs-layout-suggest = { workspace = true }
 trellis-step-fs-layout-signals = { workspace = true }
 trellis-step-fs-permissions = { workspace = true }
 trellis-step-hub-tables = { workspace = true }
@@ -71,6 +72,7 @@ dev = [
     "trellis-step-fs-change-rates",
     "trellis-step-fs-duplicates",
     "trellis-step-fs-layout-conformance",
+    "trellis-step-fs-layout-suggest",
     "trellis-step-fs-layout-signals",
     "trellis-step-fs-permissions",
     "trellis-step-hub-tables",

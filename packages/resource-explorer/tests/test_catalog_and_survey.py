@@ -972,6 +972,49 @@ class TestStartAgainAndServerClaim:
                                      start_again=True)
         assert cas.claim_held(registry, "adventureworks")
 
+    def test_start_again_proceeds_when_egeria_does_not_know_the_earlier_process(self, registry, caplog):
+        """Egeria's "not known" (OMRS-REPOSITORY-404-002) for the earlier process means it is not running."""
+        port = RegPort()
+        run = stalled_run(registry, port)
+        exc = egeria_404(not_known_body(run["engine_action_guid"]))
+        port.read_process = lambda guid: (_ for _ in ()).throw(exc)
+        with caplog.at_level(logging.INFO, logger="resource_explorer.catalog_and_survey"):
+            cas.register_with_egeria(registry, port, "database", "adventureworks", technology_type=TECH,
+                                     start_again=True)
+        assert len(port.processes) == 2, "Start again went ahead"
+        assert any("OMRS-REPOSITORY-404-002" in r.getMessage() and "not running" in r.getMessage() for r in caplog.records)
+
+    def test_a_404_about_the_server_is_not_not_known_and_refuses_in_one_plain_sentence(self, registry):
+        """A typed 404 that says the SERVER is not available (OMAG-MULTI-TENANT-404-*) is "could not ask", never absent."""
+        port = RegPort()
+        run = stalled_run(registry, port)
+        body = not_known_body(run["engine_action_guid"])
+        body.update({"exceptionErrorMessageId": "OMAG-MULTI-TENANT-404-001",
+                     "exceptionErrorMessage": "OMAG-MULTI-TENANT-404-001 The OMAG Server qs-view-server is not available "
+                                              "to service a request from user erinoverview. Check the server is running.",
+                     "exceptionClassName": "org.odpi.openmetadata.frameworks.openmetadata.ffdc.InvalidParameterException"})
+        exc = egeria_404(body, server_not_available=True)
+        port.read_process = lambda guid: (_ for _ in ()).throw(exc)
+        with pytest.raises(nsr.NativeSurveyBusy) as refused:
+            cas.register_with_egeria(registry, port, "database", "adventureworks", technology_type=TECH,
+                                     start_again=True)
+        words = str(refused.value)
+        assert words.startswith("Start again is refused: RE could not ask Egeria whether the earlier registration")
+        assert "OMAG-MULTI-TENANT-404-001: The OMAG Server qs-view-server is not available to service a request" in words
+        assert "\n" not in words and "Check the server is running" not in words and "{" not in words, "one plain sentence, no dump"
+        assert cas.claim_held(registry, "adventureworks") and len(port.processes) == 1
+
+    def test_a_long_error_that_is_not_egerias_is_named_by_its_kind_only(self, registry):
+        port = RegPort()
+        stalled_run(registry, port)
+        dump = "Traceback (most recent call last):\n  File x\n    raise\nhttpx.ReadTimeout: " + "x" * 400
+        port.read_process = lambda guid: (_ for _ in ()).throw(TimeoutError(dump))
+        with pytest.raises(nsr.NativeSurveyBusy) as refused:
+            cas.register_with_egeria(registry, port, "database", "adventureworks", technology_type=TECH,
+                                     start_again=True)
+        assert str(refused.value).endswith("The read failed (TimeoutError). Try again when Egeria can be read.")
+        assert "Traceback" not in str(refused.value)
+
     def test_two_presses_on_the_same_server_create_it_once(self, registry):
         """The second press arrives while the first has created nothing yet confirmed: it holds the server claim."""
         port = RegPort()
@@ -1143,6 +1186,40 @@ def refusal(message, code=400):
             return self.args[0]
 
     return _Refusal(message)
+
+
+def not_known_body(guid: str) -> dict:
+    """Egeria's FFDC answer for an element it does not know, as it arrives in an HTTP 200 body: the fields of Egeria's
+    FFDCResponseBase, with OMRSErrorCode.ENTITY_NOT_KNOWN's id, HTTP code and text (OMRSErrorCode.java). Built from
+    Egeria's source, not a live capture."""
+    return {
+        "class": "OpenMetadataElementResponse",
+        "relatedHTTPCode": 404,
+        "exceptionClassName": "org.odpi.openmetadata.frameworks.openmetadata.ffdc.EntityUnknownException",
+        "actionDescription": "getMetadataElementByGUID",
+        "exceptionErrorMessageId": "OMRS-REPOSITORY-404-002",
+        "exceptionErrorMessage": f"OMRS-REPOSITORY-404-002 The entity identified with guid {guid} passed on the "
+                                 f"getMetadataElementByGUID call is not known to the open metadata repository qs-metadata-store",
+        "exceptionErrorMessageParameters": [guid, "getMetadataElementByGUID", "qs-metadata-store"],
+        "exceptionSystemAction": "The system cannot retrieve the properties for the requested entity because the supplied "
+                                 "guid is not recognized.",
+        "exceptionUserAction": "The guid is supplied by the caller to the server.  It may have a logic problem that has "
+                               "corrupted the guid, or the entity has been deleted since the guid was retrieved.",
+    }
+
+
+def egeria_404(body: dict, server_not_available: bool = False):
+    """The exception pyegeria itself raises for an Egeria answer with relatedHTTPCode 404 (_base_server_client: a
+    PyegeriaNotFoundException, or a PyegeriaAPIException when the message id says the SERVER is not available), built by
+    pyegeria's own constructor from a real httpx Response."""
+    import httpx
+    from pyegeria.core._exceptions import PyegeriaAPIException, PyegeriaNotFoundException
+
+    url = "https://localhost:9443/servers/qs-view-server/api/open-metadata/metadata-expert/metadata-elements/x"
+    response = httpx.Response(200, json=body, request=httpx.Request("POST", url))
+    context = {"class name": "MetadataExpert", "caller method": "_async_make_request", "operation": url}
+    cls = PyegeriaAPIException if server_not_available else PyegeriaNotFoundException
+    return cls(response, context, additional_info=body)
 
 
 def typed(name, **attrs):

@@ -11,7 +11,7 @@ from recognizer.layout_profile import load_profile
 from recognizer.recognize import Recognizer
 
 ROOT = Path(__file__).resolve().parent.parent
-PROFILES = ROOT / "profiles"
+PROFILES = __import__("recognizer.layout_profile", fromlist=["SHIPPED_DIR"]).SHIPPED_DIR
 FIXTURE = ROOT / "samples" / "cae_sweep_fixture.paths.tsv"
 PROF = load_profile("cae-sweep", PROFILES)
 
