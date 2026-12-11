@@ -702,6 +702,11 @@ value in the environment wins over `.env`. Nested settings use two underscores b
 
 #### Your own layout profiles
 
+Which layout profiles ship with pyegeria, what each recognises, whether Egeria can validate it through a published
+layout template (and what the template cannot carry), and which notebook covers it is listed in pyegeria's
+[Layout standards and formats](https://github.com/odpi/egeria-python/blob/main/docs/layout-standards-and-formats.md)
+page. It is generated from the profiles, so it is linked here rather than copied.
+
 Set `LAYOUT_PROFILES_DIR` to a folder and put your profiles in it, one `<id>.yaml` each. A profile of your own usually
 extends a shipped one and changes only what it must: a setting, a named list, a rule it disables or replaces, or rules of
 its own. It can narrow what is read, never widen it. For example:
