@@ -247,6 +247,40 @@ def test_read_egeria_refuses_two_conformance_annotations():
         lc.read_egeria([conformance_row("cae-sweep-clean"), conformance_row("cae-sweep-clean", guid="conf-2")])
 
 
+OLD_LAYOUT_QN = "Example::DirectorySchemaType::hand-layout::0.0.1"
+
+
+def test_two_conformance_rows_in_one_report_keep_the_bound_layouts():
+    """A folder that carries an older layout's conformance annotation beside the new one: the bound layout's is read."""
+    rows = [conformance_row("cae-sweep-clean", guid="conf-old", layout_qn=OLD_LAYOUT_QN),
+            *report("cae-sweep-faulty", "f" * 64)]
+    eg = lc.read_egeria(rows, report_guid="rep-1", layout_qualified_name=LAYOUT_QN)
+    assert eg.conformance_guid == "conf-1"
+    assert eg.layout_standard == LAYOUT_QN
+    assert eg.violation_count == len(expected("cae-sweep-faulty")["violations"])
+
+
+def test_two_conformance_rows_match_on_the_subject_too():
+    old = conformance_row("cae-sweep-clean", guid="conf-old", layout_qn=OLD_LAYOUT_QN)
+    new = conformance_row("cae-sweep-faulty", layout_qn="")
+    new["detail"]["annotation_subject"] = LAYOUT_QN
+    assert lc.read_egeria([old, new], layout_qualified_name=LAYOUT_QN).conformance_guid == "conf-1"
+
+
+@pytest.mark.parametrize("qn", ["", "Example::DirectorySchemaType::neither::0.0.1"])
+def test_two_conformance_rows_with_none_for_the_bound_layout_still_raise(qn):
+    rows = [conformance_row("cae-sweep-clean", guid="conf-old", layout_qn=OLD_LAYOUT_QN),
+            conformance_row("cae-sweep-faulty")]
+    with pytest.raises(ValueError):
+        lc.read_egeria(rows, layout_qualified_name=qn)
+
+
+def test_one_conformance_row_is_read_whatever_layout_it_names():
+    """The single-row case is unchanged: compare() reports another layout as OTHER_LAYOUT."""
+    eg = lc.read_egeria([conformance_row("cae-sweep-clean", layout_qn=OLD_LAYOUT_QN)], layout_qualified_name=LAYOUT_QN)
+    assert eg.layout_standard == OLD_LAYOUT_QN
+
+
 def test_a_score_read_back_before_re_kept_it_is_computed_from_egerias_counts():
     eg = lc.read_egeria([conformance_row("cae-sweep-faulty", score=False)])
     assert (eg.score, eg.score_from_counts) == (92, True)

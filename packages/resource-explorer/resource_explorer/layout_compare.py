@@ -216,9 +216,24 @@ def egeria_score(violations: int, checked: int) -> int:
     return max(0, checked - violations) * 100 // checked
 
 
-def read_egeria(rows: list[dict], *, report_guid: str = "", report_at: str = "") -> EgeriaLayout | None:
+def _checks_layout(d: dict, layout_qualified_name: str) -> bool:
+    """Whether a conformance annotation's detail names this layout: its `layoutStandard`, or its annotation subject
+    (in the survey reports read on 2026-12-11, a conformance annotation's subject is the qualified name of the layout
+    it checked)."""
+    props = d.get("json_properties") or {}
+    return layout_qualified_name in (str(props.get("layoutStandard") or ""), str(d.get("annotation_subject") or ""))
+
+
+def read_egeria(rows: list[dict], *, report_guid: str = "", report_at: str = "",
+                layout_qualified_name: str = "") -> EgeriaLayout | None:
     """Egeria's layout findings in one stored report (`registry.query_native_survey_annotations`), or None when the
-    report holds no conformance annotation. Raises ValueError when there are two (one folder, one layout)."""
+    report holds no conformance annotation.
+
+    A report links only its own run's conformance annotation (ReportedAnnotation), and a folder's older one hangs off
+    the folder alone (AssociatedAnnotation), so one row is the norm. As a guard, when a report holds more than one,
+    the one that names `layout_qualified_name` (its layoutStandard or subject) is read. Raises ValueError when more
+    than one row is present and none, or more than one, names it (or no name was given). A single row is read
+    whatever layout it names: `compare` says so as "a different layout"."""
     out = EgeriaLayout(report_guid=report_guid, report_at=report_at)
     conformance = []
     for row in rows:
@@ -241,7 +256,12 @@ def read_egeria(rows: list[dict], *, report_guid: str = "", report_at: str = "")
     if not conformance:
         return None
     if len(conformance) > 1:
-        raise ValueError(f"report {report_guid[:8]} holds {len(conformance)} layout conformance annotations")
+        named = ([c for c in conformance if _checks_layout(c[1], layout_qualified_name)]
+                 if layout_qualified_name else [])
+        if len(named) != 1:
+            raise ValueError(f"report {report_guid[:8]} holds {len(conformance)} layout conformance annotations, "
+                             f"{len(named)} of them for layout {layout_qualified_name or '(none given)'}")
+        conformance = named
     row, d = conformance[0]
     props = d.get("json_properties") or {}
     out.conformance_guid = row.get("annotation_guid") or ""
