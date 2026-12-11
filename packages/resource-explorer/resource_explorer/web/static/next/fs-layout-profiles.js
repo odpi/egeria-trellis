@@ -310,12 +310,22 @@ export const COMPARE_WORDS = {
   show: (n) => `show ${num(n)}`,
   egeriaScore: (s) => `Egeria's score ${s.score == null ? '–' : num(s.score)} (${num(s.checked)} checked, ${num(s.violations)} violations)`,
   reScore: (s) => `Resource Explorer's parity score ${s.score == null ? '–' : num(s.score)} (${num(s.checked)} checked, ${num(s.violations)} violations)`,
+  /** RE's own check (its profile's own rules), which neither score above is: said beside them so the two screens'
+   *  numbers are not read as one. Only from a kept run that checked this profile; never a zero filled in. */
+  ownCheck: (profile, c, gaps, caught) => `Resource Explorer's own check (${profile} rules): ${num(c.percent)}%, `
+    + `${num(c.findings_total)} finding${c.findings_total === 1 ? '' : 's'}`
+    + (gaps || caught ? `; ${[gaps ? `the ${num(gaps)} known gap${gaps === 1 ? '' : 's'}` : '',
+      caught ? `the ${num(caught)} caught under another layout-standard rule` : ''].filter(Boolean).join(' and ')} `
+      + `${gaps + caught === 1 ? 'is' : 'are'} not counted in either score above` : ''),
+  caught: 'Caught by Egeria under another layout-standard rule',
+  caughtBy: (c) => `${c.rule || 'a rule not named'} on ${c.folder || 'a folder not named'}`,
   only: { egeria: 'Egeria only', resource_explorer: 'Resource Explorer only' },
   fromCheck: (when) => `from Resource Explorer's check of ${when}`,
   runSurvey: "Run Egeria's folder survey above (with layout analysis and change detection on), then compare again",
 };
 /** The states in which running Egeria's folder survey again is what helps. */
-export const COMPARE_SURVEY_STATES = new Set(['no_survey', 'no_layout_check', 'no_fingerprint', 'changed', 'two_layout_checks']);
+/** Not two_layout_checks: since Egeria #9507 every survey checks each rule on the folder, so surveying again never clears it. */
+export const COMPARE_SURVEY_STATES = new Set(['no_survey', 'no_layout_check', 'no_fingerprint', 'changed']);
 const whenOf = (v) => { const t = String(v || '').trim(); return /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(t) ? `${t.slice(0, 10)} ${t.slice(11, 16)} UTC` : dayOf(t); };
 
 function compareListHtml(kind, label, rows, from = '') {
@@ -347,6 +357,17 @@ function knownGapHtml(r) {
   return compareListHtml('known_gap', W.knownGap, r.known_gap, basis && basis.run_id ? W.fromCheck(whenOf(basis.run_id)) : '');
 }
 
+/** Known gaps Egeria's own report caught under another rule on a nested folder (Egeria #9507): drawn only when there
+ *  are some, each naming the rule and its folder; neither score takes them in. */
+function caughtHtml(r) {
+  const W = COMPARE_WORDS;
+  const rows = r.caught_elsewhere || [];
+  if (!rows.length || !r.counts || r.counts.caught_elsewhere == null) return '';
+  const li = rows.map((c) => `<li>${esc(c.path || '')} <span class="text-ink-muted">· ${esc([c.kind, c.status].filter(Boolean).join(' '))} · ${esc(W.caughtBy(c.caught_by || {}))}</span></li>`).join('');
+  return `<details data-fs-compare-count="caught_elsewhere"><summary class="cursor-pointer"><span class="text-ink">${esc(W.caught)}</span> ${num(rows.length)}
+    <span class="text-ink-muted">· ${esc(W.show(rows.length))}</span></summary><ul class="ml-s3 list-none" data-fs-compare-list="caught_elsewhere">${li}</ul></details>`;
+}
+
 function compareRowHtml(p, { signedIn, busy }) {
   const W = COMPARE_WORDS;
   const id = p.profile_id || '';
@@ -368,13 +389,17 @@ function compareRowHtml(p, { signedIn, busy }) {
   }
   const scores = r.scores || {};
   const formula = (s) => (s && s.formula ? ` <span class="text-ink-muted">· ${esc(s.formula)}</span>` : '');
+  const check = r.re_check && r.re_check.state === 'checked' ? r.re_check.check : null;
+  const ownCheck = check && typeof check.percent === 'number' && typeof check.findings_total === 'number'
+    ? `<div class="text-ink-muted" data-fs-compare-score="own_check">${esc(W.ownCheck(p.profile_id, check, (r.counts || {}).known_gap || 0,
+      (r.counts || {}).caught_elsewhere || 0))}</div>` : '';
   const scoreLines = `<div class="ml-s3 text-provenance" data-fs-compare-scores>
       <div data-fs-compare-score="egeria">${esc(W.egeriaScore(scores.egeria || {}))}${formula(scores.egeria)}</div>
-      <div data-fs-compare-score="resource_explorer">${esc(W.reScore(scores.resource_explorer_parity || {}))}${formula(scores.resource_explorer_parity)}</div></div>`;
+      <div data-fs-compare-score="resource_explorer">${esc(W.reScore(scores.resource_explorer_parity || {}))}${formula(scores.resource_explorer_parity)}</div>${ownCheck}</div>`;
   const notes = ['layout_note', 'count_note', 'cross_check_note'].filter((k) => r[k])
     .map((k) => `<div class="ml-s3 text-provenance text-state-warn" data-fs-compare-note="${k}">${esc(r[k])}</div>`).join('');
   const lists = `<div class="ml-s3 text-provenance" data-fs-compare-lists>
-      ${compareListHtml('agree', W.agree, r.agree)}${knownGapHtml(r)}${compareListHtml('disagreement', W.disagreement, r.disagreement)}</div>`;
+      ${compareListHtml('agree', W.agree, r.agree)}${knownGapHtml(r)}${caughtHtml(r)}${compareListHtml('disagreement', W.disagreement, r.disagreement)}</div>`;
   return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}${asOf}${lists}${scoreLines}${notes}${controls}</div>`;
 }
 
