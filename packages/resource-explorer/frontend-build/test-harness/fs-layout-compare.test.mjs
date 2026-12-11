@@ -189,3 +189,70 @@ test('with no kept Resource Explorer check, Known gap says so instead of a count
   assert.equal(text(gap), `Known gap · ${words}`);
   assert.doesNotMatch(text(gap), /\b0\b/);
 });
+
+// ── L5 fixes: which Resource Explorer number is which; several layout rules on one folder ─────────────────────────────
+test("Resource Explorer's own check is a line of its own under the two scores, with the known gaps outside both", async () => {
+  const result = { ...RESULT, re_check: { ...RESULT.re_check, check: { percent: 91, findings_total: 5, checked: 57, conformant: 52 } } };
+  const { host } = await setUp(CMP([{ ...STORED, result }]));
+  const scores = row(host, 'alpha-sweep').querySelector('[data-fs-compare-scores]');
+  const lines = [...scores.children].map((el) => el.dataset.fsCompareScore);
+  assert.deepEqual(lines, ['egeria', 'resource_explorer', 'own_check'], 'beneath both scores, never blended into them');
+  assert.equal(text(scores.querySelector('[data-fs-compare-score="own_check"]')),
+    "Resource Explorer's own check (alpha-sweep rules): 91%, 5 findings; the 1 known gap is not counted in either score above");
+});
+
+test("the own check line says one finding, and leaves out a known gap count of none", async () => {
+  const result = { ...RESULT, counts: { ...RESULT.counts, known_gap: 0 }, known_gap: [],
+    re_check: { ...RESULT.re_check, check: { percent: 97, findings_total: 1, checked: 40, conformant: 39 } } };
+  const { host } = await setUp(CMP([{ ...STORED, counts: result.counts, result }]));
+  assert.equal(text(row(host, 'alpha-sweep').querySelector('[data-fs-compare-score="own_check"]')),
+    "Resource Explorer's own check (alpha-sweep rules): 97%, 1 finding");
+});
+
+test('no own check line without a kept check that ran for the profile, or without its score', async () => {
+  const words = "Resource Explorer's own check hasn't run for this profile";
+  for (const re_check of [{ state: 'no_run', run_id: '', words, check: { percent: 91, findings_total: 5 } },
+    { state: 'checked', run_id: 'r', words: '' }, { state: 'checked', run_id: 'r', words: '', check: { percent: null, findings_total: 5 } }]) {
+    const result = { ...RESULT, re_check };
+    const { host } = await setUp(CMP([{ ...STORED, result }]));
+    const a = row(host, 'alpha-sweep');
+    assert.equal(a.querySelector('[data-fs-compare-score="own_check"]'), null, JSON.stringify(re_check));
+    assert.doesNotMatch(text(a.querySelector('[data-fs-compare-scores]')), /own check/);
+  }
+});
+
+test('several layout rules: the rules are named and the card never sends the user to survey again', async () => {
+  const words = "Not compared: Egeria's newest folder survey checked this folder against 2 layout rules "
+    + "(trial-Nested-Campaign-Rule, trial-Nested-Readme-Rule), and none of them is this profile's";
+  const two = { ...ABSENT, state: 'two_layout_checks',
+    result: { state: 'two_layout_checks', compared: false, words, rules: ['trial-Nested-Campaign-Rule', 'trial-Nested-Readme-Rule'] } };
+  const { host } = await setUp(CMP([STORED, two]));
+  const b = row(host, 'beta-dataset');
+  assert.equal(b.dataset.fsCompareState, 'two_layout_checks');
+  assert.match(text(b.querySelector('[data-fs-compare-words]')), /trial-Nested-Campaign-Rule, trial-Nested-Readme-Rule\), and none of them is this profile's/);
+  assert.equal(b.querySelector('[data-fs-compare-run-survey]'), null);
+  assert.doesNotMatch(text(b), /survey again|Run Egeria's folder survey/);
+});
+
+test('a known gap Egeria caught under a nested rule is listed apart, naming the rule and its folder', async () => {
+  const dp4 = 'campaign=x/dp=004';
+  const result = { ...RESULT, counts: { ...RESULT.counts, caught_elsewhere: 1 },
+    caught_elsewhere: [{ gap: 1, finding_id: 'g4', path: `${dp4}/kpis.json`, kind: 'structure', status: 'missing',
+      caught_by: { rule: 'trial-Design-Point-Rule', folder: dp4, egeria: { violationType: 'MISSING_REQUIRED', offendingPath: dp4, expectedPattern: 'kpis.json' } } }],
+    re_check: { ...RESULT.re_check, check: { percent: 91, findings_total: 5 } } };
+  const { host } = await setUp(CMP([{ ...STORED, counts: result.counts, result }]));
+  const a = row(host, 'alpha-sweep');
+  const caught = a.querySelector('[data-fs-compare-count="caught_elsewhere"]');
+  assert.match(text(caught.querySelector('summary')), /^Caught by Egeria under another layout-standard rule 1 · show 1$/);
+  assert.equal(caught.open, false);
+  assert.equal(text(caught.querySelector('li')), `${dp4}/kpis.json · structure missing · trial-Design-Point-Rule on ${dp4}`);
+  assert.doesNotMatch(text(a.querySelector('[data-fs-compare-list="known_gap"]')), /kpis\.json/, 'not a known gap');
+  assert.equal(text(a.querySelector('[data-fs-compare-score="own_check"]')),
+    "Resource Explorer's own check (alpha-sweep rules): 91%, 5 findings; the 1 known gap and the 1 caught under another layout-standard rule are not counted in either score above");
+});
+
+test('nothing is drawn for caught findings when there are none', async () => {
+  const result = { ...RESULT, counts: { ...RESULT.counts, caught_elsewhere: 0 }, caught_elsewhere: [] };
+  const { host } = await setUp(CMP([{ ...STORED, counts: result.counts, result }]));
+  assert.equal(row(host, 'alpha-sweep').querySelector('[data-fs-compare-count="caught_elsewhere"]'), null);
+});

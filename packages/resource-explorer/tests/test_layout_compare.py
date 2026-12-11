@@ -291,7 +291,7 @@ def test_a_score_read_back_before_re_kept_it_is_computed_from_egerias_counts():
 def test_faulty_case_agrees_in_full(tmp_path, new_shape):
     got, _ = compare_case(tmp_path, new_shape=new_shape)
     assert got["state"] == lc.COMPARED
-    assert got["counts"] == {"agree": 3, "known_gap": 0, "disagreement": 0}
+    assert got["counts"] == {"agree": 3, "known_gap": 0, "disagreement": 0, "caught_elsewhere": 0}
     assert got["scores"]["egeria"]["score"] == got["scores"]["resource_explorer_parity"]["score"] == 92
     assert got["scores"]["egeria"]["checked"] == got["scores"]["resource_explorer_parity"]["checked"] == 42
     assert "count_note" not in got and "cross_check_note" not in got
@@ -299,7 +299,7 @@ def test_faulty_case_agrees_in_full(tmp_path, new_shape):
 
 def test_clean_case_compares_with_no_findings(tmp_path):
     got, _ = compare_case(tmp_path, "cae-sweep-clean")
-    assert got["state"] == lc.COMPARED and got["counts"] == {"agree": 0, "known_gap": 0, "disagreement": 0}
+    assert got["state"] == lc.COMPARED and got["counts"] == {"agree": 0, "known_gap": 0, "disagreement": 0, "caught_elsewhere": 0}
     assert got["scores"]["egeria"]["score"] == 100
 
 
@@ -357,7 +357,7 @@ def test_known_gaps_are_counted_beside_a_full_agreement(tmp_path):
     kept = [{"finding_id": "g1", "path": "campaign=2026-11-faulty/dp=004", "kind": "structure", "status": "missing",
              "rule_id": "RQ-kpis"}]
     got, _ = compare_case(tmp_path, re_kept_findings=kept, not_carried=[{"gap": 1, "item": "RQ-kpis"}])
-    assert got["counts"] == {"agree": 3, "known_gap": 1, "disagreement": 0}
+    assert got["counts"] == {"agree": 3, "known_gap": 1, "disagreement": 0, "caught_elsewhere": 0}
 
 
 # ── absence is never agreement ────────────────────────────────────────────────────────────────────────────────────────
@@ -469,3 +469,252 @@ def test_a_fingerprint_row_stored_before_re_kept_the_field_is_not_no_change_dete
     assert no_fp.fingerprint_not_kept is False
     got = lc.compare(published=True, reach="egeria", has_survey=True, root=str(root), egeria=no_fp)
     assert got["state"] == lc.NO_FINGERPRINT
+
+
+# ── several layout rules on one folder (Egeria #9507, c280b064ce): the conformance annotation of this profile's rule ───
+# Shapes from FolderSurveyService at c280b064ce: the subject of a conformance annotation is the rule's qualified name,
+# `jsonProperties.rule` names it too, and the qualified name is `<asset>::<type>::<subject>::<millis>` for the surveyed
+# folder, with the nested folder's relative path before the subject otherwise. A path violation's subject starts with
+# the rule's. Rule and layout names are made up in the shapes layout_publish writes.
+def _re_names(profile="cae-sweep", version="0.1.0", cfg8="abcd1234", mode="enforced"):
+    from resource_explorer import layout_publish as lp
+
+    return (lp.layout_qualified_name(profile, version, cfg8),
+            lp.rule_qualified_name(profile, version, cfg8, mode, []))
+
+
+def ruled_row(case: str, rule: str, layout_qn: str, *, guid: str, nested: str = "") -> dict:
+    row = conformance_row(case, guid=guid, layout_qn=layout_qn)
+    row["detail"]["json_properties"]["rule"] = rule
+    row["detail"]["annotation_subject"] = rule
+    row["detail"]["qualified_name"] = ("asset-guid::Directory Layout Conformance::" + (f"{nested}::" if nested else "")
+                                       + rule + "::1765400000000")
+    return row
+
+
+def ruled_violation(rule: str, path: str, *, guid: str, nested: str = "") -> dict:
+    subject = f"{rule}::/example/root/{path}"
+    return {"annotation_guid": guid, "annotation_type": lc.names.ANNOTATION_TYPE_BY_VIOLATION_TYPE["UNEXPECTED_FILE"],
+            "detail": {"type_name": "PathViolationAnnotation", "annotation_subject": subject,
+                       "qualified_name": "asset-guid::Unexpected File::" + (f"{nested}::" if nested else "") + subject
+                                         + "::1765400000000",
+                       "action_properties": {"violationType": "UNEXPECTED_FILE", "relativePath": path}}}
+
+
+TRIAL_RULE = "trial-Nested-Readme-Rule"
+TRIAL_LAYOUT = "trial-Nested-Readme-Layout"
+
+
+def test_of_several_rules_the_one_this_profile_published_is_read_with_its_own_violations():
+    layout_qn, rule_qn = _re_names()
+    rows = [ruled_row("cae-sweep-clean", TRIAL_RULE, TRIAL_LAYOUT, guid="trial"),
+            ruled_row("cae-sweep-faulty", rule_qn, layout_qn, guid="ours"),
+            ruled_violation(TRIAL_RULE, "README.md", guid="pv-trial"),
+            ruled_violation(rule_qn, "stray.txt", guid="pv-ours")]
+    eg = lc.read_egeria(rows, report_guid="rep-1", layout_qualified_name=layout_qn)
+    assert eg.conformance_guid == "ours" and eg.rule == rule_qn
+    assert [v[lc.names.OFFENDING_PATH] for v in eg.violation_annotations] == ["stray.txt"]
+
+
+def test_the_rule_decides_even_when_another_rule_checks_the_same_layout():
+    """A rule someone else made for Resource Explorer's layout is not this profile's: the published rule is read."""
+    layout_qn, rule_qn = _re_names()
+    rows = [ruled_row("cae-sweep-clean", "someone-elses-rule", layout_qn, guid="theirs"),
+            ruled_row("cae-sweep-faulty", rule_qn, layout_qn, guid="ours")]
+    assert lc.read_egeria(rows, layout_qualified_name=layout_qn).conformance_guid == "ours"
+
+
+def test_a_rule_of_another_version_of_the_profile_is_not_this_ones():
+    layout_qn, _ = _re_names()
+    _, old_rule = _re_names(version="0.0.9")
+    rows = [ruled_row("cae-sweep-clean", TRIAL_RULE, TRIAL_LAYOUT, guid="trial"),
+            ruled_row("cae-sweep-faulty", old_rule, "older-layout", guid="old")]
+    with pytest.raises(lc.TwoLayoutChecks) as got:
+        lc.read_egeria(rows, layout_qualified_name=layout_qn)
+    assert (got.value.n, got.value.named, got.value.rules) == (2, 0, [TRIAL_RULE, old_rule])
+
+
+def test_of_this_rule_on_the_folder_and_on_a_nested_folder_the_folders_own_is_read():
+    layout_qn, rule_qn = _re_names()
+    rows = [ruled_row("cae-sweep-clean", rule_qn, layout_qn, guid="nested", nested="campaign=x"),
+            ruled_row("cae-sweep-faulty", rule_qn, layout_qn, guid="root"),
+            ruled_violation(rule_qn, "campaign=x/stray.txt", guid="pv-nested", nested="campaign=x"),
+            ruled_violation(rule_qn, "stray.txt", guid="pv-root")]
+    eg = lc.read_egeria(rows, layout_qualified_name=layout_qn)
+    assert eg.conformance_guid == "root"
+    assert [v[lc.names.OFFENDING_PATH] for v in eg.violation_annotations] == ["stray.txt"]
+
+
+def test_no_rule_of_this_profile_among_several_names_the_rules_and_never_says_survey_again():
+    layout_qn, _ = _re_names()
+    rows = [ruled_row("cae-sweep-clean", "trial-Nested-Campaign-Rule", "trial-Campaign-Layout", guid="a"),
+            ruled_row("cae-sweep-faulty", TRIAL_RULE, TRIAL_LAYOUT, guid="b")]
+    with pytest.raises(lc.TwoLayoutChecks) as got:
+        lc.read_egeria(rows, layout_qualified_name=layout_qn)
+    result = lc.two_layout_checks(got.value)
+    assert result["state"] == lc.TWO_LAYOUT_CHECKS and result["compared"] is False
+    assert result["rules"] == ["trial-Nested-Campaign-Rule", TRIAL_RULE]
+    assert result["words"] == ("Not compared: Egeria's newest folder survey checked this folder against 2 layout rules "
+                               f"(trial-Nested-Campaign-Rule, {TRIAL_RULE}), and none of them is this profile's")
+    assert "survey again" not in result["words"]
+
+
+def test_two_of_this_profiles_rules_on_the_folder_itself_are_said_apart():
+    layout_qn, enforced = _re_names()
+    _, advisory = _re_names(mode="advisory")
+    rows = [ruled_row("cae-sweep-clean", enforced, layout_qn, guid="a"),
+            ruled_row("cae-sweep-faulty", advisory, layout_qn, guid="b")]
+    with pytest.raises(lc.TwoLayoutChecks) as got:
+        lc.read_egeria(rows, layout_qualified_name=layout_qn)
+    words = lc.two_layout_checks(got.value)["words"]
+    assert "2 of them this profile's" in words and "survey again" not in words
+
+
+@pytest.mark.parametrize("qn, root", [
+    ("asset::Directory Layout Conformance::R::1", True),
+    ("asset::Directory Layout Conformance::sub/dir::R::1", False),
+    ("", True), ("something else entirely", True)])
+def test_a_nested_folders_annotation_is_known_by_its_qualified_name(qn, root):
+    assert lc._of_the_root({"qualified_name": qn, "annotation_subject": "R"}) is root
+
+
+# ── Resource Explorer's own check: its score beside the comparison, never filled in ──────────────────────────────────
+def _run(check=None, state="checked"):
+    record = {"findings": []}
+    if check is not None:
+        record["check"] = check
+    return [{"run_id": "run-2", "rows": [{"profile_id": "cae-sweep", "state": state, "record": record}]}]
+
+
+def test_the_own_check_is_given_as_the_check_cards_headline_gives_it():
+    _, basis = lc.re_check_of(_run({"score": 52 / 57, "checked": 57, "conformant": 52, "findings_total": 5}),
+                              "cae-sweep")
+    assert basis["check"] == {"percent": 91, "findings_total": 5, "checked": 57, "conformant": 52}
+    _, clean = lc.re_check_of(_run({"score": 1.0, "checked": 9, "conformant": 9, "findings_total": 0}), "cae-sweep")
+    assert clean["check"]["percent"] == 100
+
+
+@pytest.mark.parametrize("check", [None, {}, {"score": None, "findings_total": 5}, {"score": 0.9, "findings_total": None},
+                                   {"score": True, "findings_total": 1}])
+def test_a_run_kept_without_its_score_gives_none(check):
+    _, basis = lc.re_check_of(_run(check), "cae-sweep")
+    assert basis["state"] == lc.RE_CHECKED and "check" not in basis
+
+
+def test_a_kept_run_keeps_the_checks_score_beside_its_findings():
+    from resource_explorer import layout_drift as ld
+
+    block = {"profile_id": "cae-sweep", "state": "checked", "version": "0.1.0", "score": 52 / 57, "checked": 57,
+             "conformant": 52, "findings_total": 5, "rules": [{"rule_id": "r"}]}
+    (row,) = ld._rows_of({"Profiles": json.dumps([block])}, {"cae-sweep": {"findings": [{"a": 1}]}}, "ok", "")
+    assert row["record"] == {"findings": [{"a": 1}],
+                             "check": {"score": 52 / 57, "checked": 57, "conformant": 52, "findings_total": 5}}
+    assert row["findings_count"] == 1
+
+
+def test_other_rules_violations_never_raise_the_cross_check_note(tmp_path):
+    """Shaped like a live report of 2026-12-11 (three rules on the folder, Resource Explorer's advisory): Egeria writes
+    path violation annotations only for an enforced rule (FolderSurveyService :1183 at c280b064ce), so every one in the
+    report is another rule's. Before, they were set against this rule's conformance list and said to differ."""
+    case = "cae-sweep-faulty"
+    root = build_tree(case, tmp_path / "tree", tmp_path / "outside")
+    layout_qn, rule_qn = _re_names(mode="advisory")
+    rows = [ruled_row("cae-sweep-clean", "trial-Nested-Campaign-Rule", "trial-Campaign-Layout", guid="a"),
+            ruled_row("cae-sweep-clean", TRIAL_RULE, TRIAL_LAYOUT, guid="b"),
+            ruled_row(case, rule_qn, layout_qn, guid="ours", nested=""),
+            *[ruled_violation(r, p, guid=f"pv-{i}") for i, (r, p) in enumerate(
+                [("trial-Nested-Campaign-Rule", "x.txt"), (TRIAL_RULE, "README.md"), (TRIAL_RULE, "y.txt")])],
+            fingerprint_row(lc.walk(str(root)).fingerprint)]
+    eg = lc.read_egeria(rows, report_guid="rep-1", layout_qualified_name=layout_qn)
+    assert eg.conformance_guid == "ours" and eg.violation_annotations == []
+    out = lc.compare(published=True, reach="egeria", egeria=eg, has_survey=True, root=str(root),
+                     layout_qualified_name=layout_qn)
+    assert out["state"] == lc.COMPARED and "cross_check_note" not in out
+    assert out["counts"]["agree"] == len(expected(case)["violations"])
+
+
+def test_before_the_filter_the_same_report_raised_the_note(tmp_path):
+    """The same violations unfiltered (one conformance annotation, so nothing is chosen) still meet the cross-check."""
+    case = "cae-sweep-faulty"
+    root = build_tree(case, tmp_path / "tree", tmp_path / "outside")
+    layout_qn, rule_qn = _re_names(mode="advisory")
+    rows = [ruled_row(case, rule_qn, layout_qn, guid="ours"), ruled_violation(TRIAL_RULE, "README.md", guid="pv"),
+            fingerprint_row(lc.walk(str(root)).fingerprint)]
+    eg = lc.read_egeria(rows, layout_qualified_name=layout_qn)
+    out = lc.compare(published=True, reach="egeria", egeria=eg, has_survey=True, root=str(root),
+                     layout_qualified_name=layout_qn)
+    assert "cross_check_note" in out
+
+
+# ── a Known gap Egeria caught under another rule on a nested folder (shaped like a live report of 2026-12-11) ────────
+DP4 = "campaign=2026-11-faulty/dp=004_pressure=160.0_cup=0.80_fric=0.10"
+DP5 = "campaign=2026-11-faulty/dp=005_pressure=170.0_cup=0.80_fric=0.10"
+DESIGN_POINT_RULE = "trial-Design-Point-Rule"
+
+
+def _nested_design_point_row(violations: list[dict]) -> dict:
+    row = ruled_row("cae-sweep-clean", DESIGN_POINT_RULE, "trial-Design-Point-Layout", guid="dp4", nested=DP4)
+    row["detail"]["json_properties"]["violations"] = violations
+    return row
+
+
+def _gap_report(tmp_path, nested_violations):
+    case = "cae-sweep-faulty"
+    root = build_tree(case, tmp_path / "tree", tmp_path / "outside")
+    layout_qn, rule_qn = _re_names(mode="advisory")
+    rows = [ruled_row(case, rule_qn, layout_qn, guid="ours"),
+            ruled_row("cae-sweep-clean", "trial-Nested-Campaign-Rule", "trial-Campaign-Layout", guid="camp"),
+            _nested_design_point_row(nested_violations), fingerprint_row(lc.walk(str(root)).fingerprint)]
+    eg = lc.read_egeria(rows, report_guid="rep-1", layout_qualified_name=layout_qn)
+    kept = [{"finding_id": "g4", "path": f"{DP4}/kpis.json", "kind": "structure", "status": "missing", "rule_id": "RQ-kpis"},
+            {"finding_id": "g5", "path": f"{DP5}/input_deck.inp", "kind": "structure", "status": "missing",
+             "rule_id": "RQ-deck"}]
+    return eg, lc.compare(published=True, reach="egeria", egeria=eg, has_survey=True, root=str(root),
+                          layout_qualified_name=layout_qn, re_kept_findings=kept,
+                          not_carried=[{"gap": 1, "item": "RQ-kpis"}, {"gap": 1, "item": "RQ-deck"}])
+
+
+def test_a_known_gap_egeria_caught_under_a_nested_rule_is_said_so_and_the_other_gap_stands(tmp_path):
+    eg, out = _gap_report(tmp_path, [{"violationType": "MISSING_REQUIRED", "offendingPath": "",
+                                      "expectedPattern": "kpis.json"}])
+    assert [(r["rule"], r["folder"]) for r in eg.nested_rules] == [(DESIGN_POINT_RULE, DP4)]
+    assert eg.nested_rules[0]["findings"][0]["offendingPath"] == DP4, "made relative to the surveyed folder"
+    assert [g["finding_id"] for g in out["known_gap"]] == ["g5"]
+    assert out["known_gap"][0]["direction"] == "Egeria to add a conditional requirement"
+    (caught,) = out["caught_elsewhere"]
+    assert caught["finding_id"] == "g4" and caught["path"] == f"{DP4}/kpis.json"
+    assert caught["caught_by"] == {"rule": DESIGN_POINT_RULE, "folder": DP4, "egeria": {
+        "violationType": "MISSING_REQUIRED", "offendingPath": DP4, "expectedPattern": "kpis.json"}}
+    assert out["counts"] == {"agree": 3, "known_gap": 1, "disagreement": 0, "caught_elsewhere": 1}
+    assert out["scores"]["egeria"]["violations"] == 3, "neither score takes it in"
+
+
+@pytest.mark.parametrize("violation", [
+    {"violationType": "MISSING_REQUIRED", "offendingPath": "", "expectedPattern": "results.frd"},   # another name
+    {"violationType": "MISSING_REQUIRED", "offendingPath": "sub", "expectedPattern": "kpis.json"},   # another folder
+    {"violationType": "UNEXPECTED_FILE", "offendingPath": "kpis.json", "expectedPattern": "x"}])    # another kind
+def test_a_nested_finding_that_is_not_the_gap_leaves_it_a_gap(tmp_path, violation):
+    _, out = _gap_report(tmp_path, [violation])
+    assert sorted(g["finding_id"] for g in out["known_gap"]) == ["g4", "g5"] and out["caught_elsewhere"] == []
+
+
+def test_a_nested_rules_pattern_with_a_variable_names_the_missing_item(tmp_path):
+    _, out = _gap_report(tmp_path, [{"violationType": "MISSING_REQUIRED", "offendingPath": "",
+                                     "expectedPattern": "{name}.json"}])
+    assert [c["finding_id"] for c in out["caught_elsewhere"]] == ["g4"]
+
+
+def test_a_gap_on_a_path_caught_by_another_kind_of_finding(tmp_path):
+    """A grid or content gap on a path Egeria's nested rule called unexpected is caught too."""
+    gaps = [{"gap": 13, "path": f"{DP4}/debug.tmp", "status": "off-grid", "finding_id": "g"}]
+    rules = [{"rule": DESIGN_POINT_RULE, "folder": DP4, "findings": [
+        {"violationType": "UNEXPECTED_FILE", "offendingPath": f"{DP4}/debug.tmp", "expectedPattern": "x"}]}]
+    left, caught = lc.caught_elsewhere(gaps, rules)
+    assert left == [] and caught[0]["caught_by"]["rule"] == DESIGN_POINT_RULE
+
+
+def test_a_rule_on_the_folder_itself_is_not_a_nested_rule():
+    layout_qn, rule_qn = _re_names()
+    rows = [ruled_row("cae-sweep-faulty", rule_qn, layout_qn, guid="ours"),
+            ruled_row("cae-sweep-clean", TRIAL_RULE, TRIAL_LAYOUT, guid="root-trial")]
+    assert lc.read_egeria(rows, layout_qualified_name=layout_qn).nested_rules == []

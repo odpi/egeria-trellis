@@ -52,6 +52,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import stat
 import unicodedata
 from dataclasses import dataclass, field
@@ -98,9 +99,12 @@ STATE_WORDS = {
                           "Egeria's survey back again",
     CHANGED: "Not comparable: the folder has changed since Egeria's survey ({at}): run Egeria's folder survey again",
     RE_UNREADABLE: "Not comparable: Resource Explorer can't read the folder ({reason})",
-    TWO_LAYOUT_CHECKS: "Not compared: Egeria's newest folder survey holds {n} layout checks and Resource Explorer "
-                       "can't tell which is this profile's: run Egeria's folder survey again",
+    TWO_LAYOUT_CHECKS: "Not compared: Egeria's newest folder survey checked this folder against {n} ({rules}), "
+                       "and none of them is this profile's",
 }
+#: TWO_LAYOUT_CHECKS when more than one of the rules is this profile's: said apart, since no survey would change it.
+TWO_OF_OURS_WORDS = ("Not compared: Egeria's newest folder survey checked this folder against {n} ({rules}), "
+                     "{ours} of them this profile's, and Resource Explorer compares one at a time")
 
 #: file_reach states in which Egeria cannot read the folder (file_reach.py: re_only, egeria_cannot, nobody, remote,
 #: remote_unreachable).
@@ -198,6 +202,9 @@ class EgeriaLayout:
     fingerprint_not_kept: bool = False
     violation_annotations: list = field(default_factory=list)   # the enforced-rule cross-check, Egeria-form findings
     conformance_guid: str = ""
+    #: The other rules of the same report on nested folders (Egeria #9507): [{rule, folder, findings}], each finding's
+    #: offendingPath made relative to the surveyed folder, as Resource Explorer's own paths are.
+    nested_rules: list = field(default_factory=list)
 
 
 def _detail(row: dict) -> dict:
@@ -228,20 +235,114 @@ def egeria_score(violations: int, checked: int) -> int:
 
 
 class TwoLayoutChecks(ValueError):
-    """A report holds more than one conformance annotation and not exactly one of them names the bound layout."""
+    """A report checked the folder against more than one layout rule and not exactly one of them is this profile's.
+    `rules` names each rule found (its qualified name, or the layout's when it has no rule)."""
 
-    def __init__(self, n: int, named: int, report_guid: str, layout_qualified_name: str):
-        self.n, self.named = n, named
+    def __init__(self, n: int, named: int, report_guid: str, layout_qualified_name: str, rules: list[str] | None = None):
+        self.n, self.named, self.rules = n, named, list(rules or [])
         super().__init__(f"report {report_guid[:8]} holds {n} layout conformance annotations, {named} of them for "
                          f"layout {layout_qualified_name or '(none given)'}")
 
 
+def two_layout_checks(exc: TwoLayoutChecks) -> dict:
+    """The not-compared result for a report with several layout rules: which rules, and whether none or more than one
+    is this profile's. Never "run the survey again": since Egeria #9507 every survey checks each rule on the folder."""
+    rules = ", ".join(exc.rules) or "not named"
+    k = len(exc.rules) or exc.n                       # distinct rules: a rule on a nested folder too is one rule
+    n = f"{k} layout rule{'' if k == 1 else 's'}"
+    if exc.named > 1:
+        out = {"state": TWO_LAYOUT_CHECKS, "compared": False,
+               "words": TWO_OF_OURS_WORDS.format(n=n, rules=rules, ours=exc.named)}
+    else:
+        out = _absent(TWO_LAYOUT_CHECKS, n=n, rules=rules)
+    return {**out, "rules": exc.rules}
+
+
+def _rule_of(d: dict) -> str:
+    """The rule a conformance annotation checked: `jsonProperties.rule`, else its subject (FolderSurveyService at Egeria
+    c280b064ce, #9507: the subject is the rule's qualified name, or its GUID, or the layout's name when there is no
+    rule), else its layout."""
+    props = d.get("json_properties") or {}
+    return str(props.get("rule") or d.get("annotation_subject") or props.get("layoutStandard") or "")
+
+
+def _profiles_rule(d: dict, layout_qualified_name: str) -> bool:
+    """Whether the annotation's rule is one Resource Explorer published for this layout: a TrellisRE LayoutStandardRule
+    whose profile, version and configuration name `layout_qualified_name` (layout_publish.rule_qualified_name)."""
+    from resource_explorer import layout_publish as lp
+
+    parts = lp.parse_rule_qualified_name(str((d.get("json_properties") or {}).get("rule") or "")) \
+        or lp.parse_rule_qualified_name(str(d.get("annotation_subject") or ""))
+    return bool(parts) and lp.layout_qualified_name(parts["profile_id"], parts["version"],
+                                                    parts["cfg8"]) == layout_qualified_name
+
+
 def _checks_layout(d: dict, layout_qualified_name: str) -> bool:
     """Whether a conformance annotation's detail names this layout: its `layoutStandard`, or its annotation subject
-    (in the survey reports read on 2026-12-11, a conformance annotation's subject is the qualified name of the layout
+    (in survey reports before Egeria #9507, a conformance annotation's subject was the qualified name of the layout
     it checked)."""
     props = d.get("json_properties") or {}
     return layout_qualified_name in (str(props.get("layoutStandard") or ""), str(d.get("annotation_subject") or ""))
+
+
+def _of_the_root(d: dict) -> bool:
+    """False only when the annotation's qualified name shows it is about a nested folder. Egeria names an annotation
+    `<asset>::<type>::<subject>::<millis>` for the surveyed folder and puts the nested folder's relative path before the
+    subject otherwise (SurveyActionServiceConnector.setUpAnnotation, FolderSurveyService.getAnnotationNameQualifier).
+    A name that shows neither is kept."""
+    qn, subject = str(d.get("qualified_name") or ""), str(d.get("annotation_subject") or "")
+    if not qn or not subject:
+        return True
+    tail = "::" + re.escape(subject) + r"::\d+"
+    return re.fullmatch(r"[^:]+::[^:]+" + tail, qn) is not None or re.fullmatch(r"[^:]+::[^:]+::.+" + tail, qn) is None
+
+
+def _nested_folder(d: dict) -> str | None:
+    """The nested folder a conformance annotation is about, relative to the surveyed folder, from its qualified name
+    (`<asset>::<type>::<relativePath>::<subject>::<millis>`); None for the surveyed folder itself or a name that shows
+    neither."""
+    qn, subject = str(d.get("qualified_name") or ""), str(d.get("annotation_subject") or "")
+    if not qn or not subject:
+        return None
+    m = re.fullmatch(r"[^:]+::[^:]+::(.+)::" + re.escape(subject) + r"::\d+", qn)
+    return m.group(1) if m else None
+
+
+def _from_root(folder: str, offending: str) -> str:
+    """A nested rule's offending path (relative to the folder its rule checked, "" being that folder: DirectoryLayout
+    :313, :366 at c280b064ce) made relative to the surveyed folder."""
+    return f"{folder}/{offending}" if offending else folder
+
+
+def _nested_rules(conformance: list, chosen_guid: str) -> list[dict]:
+    out = []
+    for row, d in conformance:
+        folder = _nested_folder(d)
+        if folder is None or (row.get("annotation_guid") or "") == chosen_guid:
+            continue
+        props = d.get("json_properties") or {}
+        out.append({"rule": _rule_of(d), "folder": folder, "findings": [
+            {names.VIOLATION_TYPE: str(v.get(names.VIOLATION_TYPE) or ""),
+             names.OFFENDING_PATH: _from_root(folder, str(v.get(names.OFFENDING_PATH) or "")),
+             names.EXPECTED_PATTERN: str(v.get(names.EXPECTED_PATTERN) or "")}
+            for v in props.get("violations") or [] if isinstance(v, dict)]})
+    return out
+
+
+def _choose(conformance: list, layout_qualified_name: str, report_guid: str) -> list:
+    """The one conformance annotation of this profile among several: the one whose rule Resource Explorer published
+    for this layout; failing any such, the one naming this layout (reports before Egeria #9507). Of several such, the
+    one about the surveyed folder itself. Raises TwoLayoutChecks when that is not exactly one."""
+    named = []
+    if layout_qualified_name:
+        named = ([c for c in conformance if _profiles_rule(c[1], layout_qualified_name)]
+                 or [c for c in conformance if _checks_layout(c[1], layout_qualified_name)])
+        if len(named) > 1:
+            named = [c for c in named if _of_the_root(c[1])] or named
+    if len(named) != 1:
+        rules = list(dict.fromkeys(_rule_of(c[1]) for c in conformance))
+        raise TwoLayoutChecks(len(conformance), len(named), report_guid, layout_qualified_name, rules)
+    return named
 
 
 def read_egeria(rows: list[dict], *, report_guid: str = "", report_at: str = "",
@@ -249,13 +350,14 @@ def read_egeria(rows: list[dict], *, report_guid: str = "", report_at: str = "",
     """Egeria's layout findings in one stored report (`registry.query_native_survey_annotations`), or None when the
     report holds no conformance annotation.
 
-    A report links only its own run's conformance annotation (ReportedAnnotation), and a folder's older one hangs off
-    the folder alone (AssociatedAnnotation), so one row is the norm. As a guard, when a report holds more than one,
-    the one that names `layout_qualified_name` (its layoutStandard or subject) is read. Raises ValueError when more
-    than one row is present and none, or more than one, names it (or no name was given). A single row is read
-    whatever layout it names: `compare` says so as "a different layout"."""
+    One row per layout rule on the folder: since Egeria #9507 (c280b064ce) a folder governed by several
+    LayoutStandardRules, and each catalogued nested folder, gets a conformance annotation per rule on every survey.
+    When a report holds more than one, the one whose rule is this profile's (`_choose`) is read, with only its own
+    path violation annotations. Raises TwoLayoutChecks (a ValueError) when none, or more than one, is (or no name was
+    given). A single row is read whatever layout it names: `compare` says so as "a different layout"."""
     out = EgeriaLayout(report_guid=report_guid, report_at=report_at)
     conformance = []
+    violation_subjects: list[tuple[str, bool]] = []
     for row in rows:
         d = _detail(row)
         type_name = d.get("type_name") or ""
@@ -272,18 +374,22 @@ def read_egeria(rows: list[dict], *, report_guid: str = "", report_at: str = "",
                 out.fingerprint = str(d["change_fingerprint"])
         elif type_name == names.PATH_VIOLATION_ANNOTATION or annotation_type in VIOLATION_ANNOTATION_TYPES:
             action = d.get("action_properties") or {}
+            violation_subjects.append((str(d.get("annotation_subject") or ""), _of_the_root(d)))
             out.violation_annotations.append({
                 names.VIOLATION_TYPE: str(action.get("violationType") or ""),
                 names.OFFENDING_PATH: str(action.get("relativePath") or ""),
                 names.EXPECTED_PATTERN: str(d.get("expected_pattern") or "")})
     if not conformance:
         return None
+    every = conformance
     if len(conformance) > 1:
-        named = ([c for c in conformance if _checks_layout(c[1], layout_qualified_name)]
-                 if layout_qualified_name else [])
-        if len(named) != 1:
-            raise TwoLayoutChecks(len(conformance), len(named), report_guid, layout_qualified_name)
-        conformance = named
+        conformance = _choose(conformance, layout_qualified_name, report_guid)
+        out.nested_rules = _nested_rules(every, conformance[0][0].get("annotation_guid") or "")
+        # Egeria's path violation annotations of the other rules (and of nested folders) are not this one's.
+        subject = str(conformance[0][1].get("annotation_subject") or "")
+        if subject:
+            out.violation_annotations = [v for v, keep in zip(out.violation_annotations, violation_subjects)
+                                         if keep[0].startswith(subject + "::") and keep[1]]
     row, d = conformance[0]
     props = d.get("json_properties") or {}
     out.conformance_guid = row.get("annotation_guid") or ""
@@ -370,6 +476,42 @@ def known_gaps(re_kept_findings: list[dict], not_carried: list[dict]) -> list[di
     return sorted(out, key=lambda r: (r["gap"], r["path"], r["finding_id"]))
 
 
+def _name_matches(pattern: str, name: str) -> bool:
+    """An Egeria segment name pattern (a directory's ends in "/"; `{n:[0-9]{3}}`-style variables) against one name, as
+    pyegeria's own check_layout compiles it. A pattern that does not compile matches only itself."""
+    from pyegeria.core.directory_layout import compile_name_pattern
+
+    pattern, name = unicodedata.normalize("NFC", pattern.rstrip("/")), unicodedata.normalize("NFC", name)
+    try:
+        return compile_name_pattern(pattern, "layout_compare").fullmatch(name) is not None
+    except Exception:  # noqa: BLE001 - a pattern Egeria wrote but pyegeria cannot read is compared as text
+        return pattern == name
+
+
+def _caught_by(gap: dict, finding: dict) -> bool:
+    """Whether Egeria's finding is Resource Explorer's gap row: a missing item is Egeria's MISSING_REQUIRED in the same
+    folder with a pattern that names it; any other is a finding of another kind on the same path."""
+    path = unicodedata.normalize("NFC", str(gap.get("path") or "").rstrip("/"))
+    kind = finding.get(names.VIOLATION_TYPE) or ""
+    theirs = unicodedata.normalize("NFC", str(finding.get(names.OFFENDING_PATH) or "").rstrip("/"))
+    if gap.get("status") == "missing":
+        folder, _, name = path.rpartition("/")
+        return (kind == names.VIOLATION_MISSING_REQUIRED and theirs == folder
+                and _name_matches(str(finding.get(names.EXPECTED_PATTERN) or ""), name))
+    return kind != names.VIOLATION_MISSING_REQUIRED and theirs == path
+
+
+def caught_elsewhere(gaps: list[dict], nested_rules: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(gaps, caught): the Known gap rows that Egeria's own report caught under another rule on a nested folder move to
+    `caught`, each naming that rule, its folder and Egeria's finding. Neither list is in either parity score."""
+    left, caught = [], []
+    for g in gaps:
+        hit = next(({"rule": r["rule"], "folder": r["folder"], "egeria": f}
+                    for r in nested_rules for f in r["findings"] if _caught_by(g, f)), None)
+        (caught.append({**g, "caught_by": hit}) if hit else left.append(g))
+    return left, caught
+
+
 # ── Resource Explorer's own check: which kept run the Known gap rows come from ─────────────────────────────────────────
 RE_CHECKED = "checked"
 RE_NO_RUN = "no_run"
@@ -394,7 +536,18 @@ def re_check_of(runs: list[dict], profile_id: str) -> tuple[list[dict], dict]:
         why = row.get("reason") or row.get("state") or "no findings were kept"
         return [], {"state": RE_NOT_KEPT, "run_id": run_id,
                     "words": f"Resource Explorer's check kept no findings for this profile ({why})"}
-    return [f for f in findings if isinstance(f, dict)], {"state": RE_CHECKED, "run_id": run_id, "words": ""}
+    basis = {"state": RE_CHECKED, "run_id": run_id, "words": ""}
+    check = (row.get("record") or {}).get("check")
+    if isinstance(check, dict):
+        score, total = check.get("score"), check.get("findings_total")
+        if (isinstance(score, (int, float)) and not isinstance(score, bool) and isinstance(total, int)
+                and not isinstance(total, bool)):
+            # Kept with each run since the L5 fixes; an older run shows no score rather than a made-up one. The
+            # percentage as the check card's headline gives it (pyegeria.layout.findings.headline: floored, and
+            # 100 only with no finding), so the two screens show the same number.
+            basis["check"] = {"percent": int(score * 100) if total else 100, "findings_total": total,
+                              "checked": check.get("checked"), "conformant": check.get("conformant")}
+    return [f for f in findings if isinstance(f, dict)], basis
 
 
 # ── the comparison ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -438,13 +591,14 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
     mine = check_layout(egeria.expression, here.entries)
     hints = hints_for(mine["findings"]) if hints_for else {}
     rows = pair(mine["findings"], egeria.findings, hints=hints)
-    gaps = known_gaps(re_kept_findings or [], not_carried or [])
+    gaps, caught = caught_elsewhere(known_gaps(re_kept_findings or [], not_carried or []), egeria.nested_rules)
     gap_known = re_check is None or re_check.get("state") == RE_CHECKED
     out = {"state": COMPARED, "compared": True, "report_guid": egeria.report_guid, "surveyed_at": egeria.report_at,
            "enforcement_mode": egeria.enforcement_mode,
            "counts": {"agree": len(rows["agree"]), "known_gap": len(gaps) if gap_known else None,
-                      "disagreement": len(rows["disagreement"])},
-           **rows, "known_gap": gaps if gap_known else [], **({"re_check": re_check} if re_check is not None else {}),
+                      "disagreement": len(rows["disagreement"]),
+                      "caught_elsewhere": len(caught) if gap_known else None},
+           **rows, "known_gap": gaps if gap_known else [], "caught_elsewhere": caught if gap_known else [], **({"re_check": re_check} if re_check is not None else {}),
            "scores": {
                "egeria": {"score": egeria.score, "checked": egeria.checked_count,
                           "violations": egeria.violation_count,

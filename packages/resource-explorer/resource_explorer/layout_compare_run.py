@@ -91,7 +91,7 @@ def gather_and_compare(registry, slug: str, profile_id: str, *, walker=lc.walk, 
             egeria = lc.read_egeria(registry.query_native_survey_annotations(report_guid), report_guid=report_guid,
                                     report_at=report_at, layout_qualified_name=layout_qn)
         except lc.TwoLayoutChecks as exc:
-            result = lc._absent(lc.TWO_LAYOUT_CHECKS, n=exc.n)
+            result = lc.two_layout_checks(exc)
         if egeria is not None:
             row["egeria_fingerprint"] = egeria.fingerprint
 

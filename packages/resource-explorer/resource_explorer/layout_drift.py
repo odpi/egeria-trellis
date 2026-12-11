@@ -57,6 +57,10 @@ WORDS = {
 
 # ── keep ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+#: What a kept run keeps of each checked profile's block besides its findings: the score and counts the check card shows.
+CHECK_SUMMARY_KEYS = ("score", "checked", "conformant", "findings_total")
+
+
 def _rows_of(props: dict, kept: dict, state: str, reason: str) -> list[dict]:
     try:
         blocks = json.loads(props.get("Profiles") or "[]")
@@ -75,7 +79,9 @@ def _rows_of(props: dict, kept: dict, state: str, reason: str) -> list[dict]:
                 row["reason"] = "the findings were not handed over"
                 row["record"] = {}
             else:
-                row["record"] = rec
+                # The check's own score and counts beside its findings (RE layout L5): the comparison shows them as
+                # Resource Explorer's own check, never as a parity score. Read by name; drift reads only its own keys.
+                row["record"] = {**rec, "check": {k: b.get(k) for k in CHECK_SUMMARY_KEYS}}
                 findings = rec.get("findings")
                 row["findings_count"] = len(findings) if isinstance(findings, list) else None
                 if rec.get("too_many"):

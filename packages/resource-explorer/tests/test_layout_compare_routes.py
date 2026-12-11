@@ -120,7 +120,7 @@ def test_the_press_compares_keeps_the_result_and_writes_nothing_to_egeria(api, r
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["state"] == lc.COMPARED
-    assert body["counts"] == {"agree": 3, "known_gap": None, "disagreement": 0}, "no kept RE check: not a count"
+    assert body["counts"] == {"agree": 3, "known_gap": None, "disagreement": 0, "caught_elsewhere": None}, "no kept RE check: not a count"
     assert body["egeria_fingerprint"] == body["re_fingerprint"] == fp
     assert body["layout_qualified_name"] == layout_qn and body["report_guid"] == REPORT
     assert stored.read == [REPORT]
@@ -180,7 +180,32 @@ def test_two_layout_checks_none_for_this_layout_is_its_own_state(api, registry, 
             conformance_row(CASE, guid="b", layout_qn="Example::other::2"), fingerprint_row("f" * 64)]
     Stored(monkeypatch, registry, {REPORT: rows}, REPORT)
     body = client.post(f"{BASE}/layout-compare", headers=headers, json={"profile_id": PROFILE}).json()
-    assert body["state"] == lc.TWO_LAYOUT_CHECKS and "2 layout checks" in body["result"]["words"]
+    assert body["state"] == lc.TWO_LAYOUT_CHECKS and "1 layout rule (" in body["result"]["words"]
+    assert "survey again" not in body["result"]["words"] and len(body["result"]["rules"]) == 1, "one rule, named once"
+
+
+@pytest.mark.usefixtures("signed_in_caller", "reach_egeria")
+def test_of_two_rules_on_the_folder_the_published_one_is_compared_with_the_checks_own_score(
+        api, registry, tree, layout_qn, no_egeria, monkeypatch):
+    """Egeria #9507: a second rule on the folder no longer stops the comparison. RE's own kept check rides along with
+    its score, and the Known gap count is not blended into either score."""
+    client, headers, _ = api
+    _choose_and_publish(registry)
+    prep = lp.prepare(PROFILE)
+    rule_qn = prep.rule_qn("enforced", [])
+    ours = conformance_row(CASE, layout_qn=layout_qn)
+    ours["detail"]["json_properties"]["rule"] = ours["detail"]["annotation_subject"] = rule_qn
+    trial = conformance_row(CASE, guid="trial", layout_qn="trial-Nested-Readme-Layout")
+    trial["detail"]["json_properties"]["rule"] = trial["detail"]["annotation_subject"] = "trial-Nested-Readme-Rule"
+    rows = violation_rows(CASE, new_shape=True) + [trial, ours, fingerprint_row(lc.walk(str(tree)).fingerprint)]
+    Stored(monkeypatch, registry, {REPORT: rows}, REPORT)
+    registry.record_layout_findings_run(SLUG, "run-1", [{
+        "profile_id": PROFILE, "state": "checked", "findings_count": 0,
+        "record": {"findings": [], "check": {"score": 52 / 57, "checked": 57, "conformant": 52, "findings_total": 5}}}])
+    body = client.post(f"{BASE}/layout-compare", headers=headers, json={"profile_id": PROFILE}).json()
+    assert body["state"] == lc.COMPARED
+    assert body["result"]["re_check"]["check"] == {"percent": 91, "findings_total": 5, "checked": 57, "conformant": 52}
+    assert set(body["result"]["scores"]) == {"egeria", "resource_explorer_parity"}
 
 
 @pytest.mark.usefixtures("signed_in_caller", "reach_egeria")
