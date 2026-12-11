@@ -1,0 +1,397 @@
+"""Egeria's layout findings beside Resource Explorer's, for one folder bound to a published profile (RE layout L5).
+
+Design: the L5 brief and its Step 0 (accepted with conditions, 2026-12-11); DESIGN-RE-EGERIA-LAYOUT-TYPES REV-1 §2 (the
+gap rows) and §6 (the shared conformance suite).
+
+**Egeria's side** is read from ONE stored survey report (`read_egeria`):
+  * the conformance annotation (DirectoryStructureAnnotation, "Directory Layout Conformance"): its `jsonProperties`
+    hold every violation, advisory or enforced, with `checkedCount` and `violationCount`; its `expression` is the layout
+    template Egeria checked; `conformanceScore` the score;
+  * the root change fingerprint (FingerprintAnnotation, "Change Fingerprint", `additionalProperties.relativePath` "."),
+    absent when the survey ran with changeDetection=NONE;
+  * the path violations (PathViolationAnnotation), written only under an enforced rule: a cross-check. Their
+    annotationType is "Path Violation" before Egeria b66fa79c67 (2026-12-07) and one value per kind after it; both are
+    read.
+Both the fingerprint and the conformance annotation come from the same report, so they describe the same run: since
+odpi/egeria #9499 an annotation is reused and linked to every report whose run made it again, and a later survey with
+layoutAnalysis=NONE refreshes the fingerprint without the conformance (Reviewer, Step 0 condition 2). Either missing
+from the report is "not comparable", never a guess from an older report.
+
+**Resource Explorer's side** is the parity path, `pyegeria.layout.egeria_check.check_layout`, run on Egeria's own
+`expression` over RE's walk of the folder now (`walk`). It already applies REV-1's normalisations: a missing finding is
+the parent plus the expected pattern (gap 3), dot entries are skipped (gap 7), a link is checked by name and never
+descended (gap 8), Egeria's score formula (gap 10), and relevance hides nothing (gap 12).
+
+**The same tree.** `walk` recomputes Egeria's change fingerprint (`DirectoryFingerprinter`, file-survey-connectors,
+origin/main 4d9badd5aa): names sorted as Java's String.compareTo sorts them (UTF-16 code units), one entry per name,
+"F|name|length|lastModifiedMillis", "D|name|<the directory's fingerprint>" or "L|name" for a symbolic link (tested
+before the directory test, as Java does), each UTF-8 and followed by a NUL byte; "unreadable" for a directory that
+cannot be listed; SHA-256 in hex. Dot entries are hashed (only check_layout skips them), and names are hashed exactly
+as they are on disk, never NFC-normalised (Step 0 condition 1). Different fingerprints are "not comparable".
+Egeria fingerprints at the START of its survey (setUpChangeDetection runs before its walk), so a change made while
+Egeria's survey ran is not caught by this test (Step 0 condition 3).
+
+**Pairing** (Step 0 item 2, accepted): NFC-normalised (violationType, offendingPath), plus expectedPattern for
+MISSING_REQUIRED only, the same as Egeria's own annotationSubject (FolderSurveyService :1046). A pair whose expected
+patterns differ still agrees, with a note.
+
+**Groups:** Agree (both engines; a misnamed hint rides on an unexpected entry, gap 2 being closed); Known gap
+(Resource Explorer's own findings that Egeria's layouts cannot make: gap 1 conditional requirements, gap 5 checks
+Egeria's layouts do not have, gap 13 grid checks); Disagreement (one engine only, with no gap to explain it; never
+hidden).
+
+**Absence is never agreement** (`STATE_WORDS`): not published, Egeria cannot reach the folder, no Egeria survey yet,
+no layout check in Egeria's newest survey, no change fingerprint, the folder changed, Resource Explorer cannot read the
+folder. "0 disagreements" is said only of a comparison that ran.
+
+Nothing here writes to Egeria.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import stat
+import unicodedata
+from dataclasses import dataclass, field
+
+from pyegeria.core import egeria_layout_names as names
+
+FINGERPRINT_ALGORITHM = "MerkleTree(name,size,lastModified)/SHA-256"
+CONFORMANCE_ANNOTATION_TYPE = "Directory Layout Conformance"
+FINGERPRINT_ANNOTATION = "FingerprintAnnotation"
+FINGERPRINT_ANNOTATION_TYPE = "Change Fingerprint"
+ROOT_RELATIVE_PATHS = (".", "")
+VIOLATION_ANNOTATION_TYPES = (names.PATH_VIOLATION_LEGACY_ANNOTATION_TYPE, *names.PATH_VIOLATION_ANNOTATION_TYPES)
+
+# ── states ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+COMPARED = "compared"
+NOT_PUBLISHED = "not_published"
+NO_REACH = "no_reach"
+MOUNTS_UNKNOWN = "mounts_unknown"
+NO_SURVEY = "no_survey"
+NO_LAYOUT_CHECK = "no_layout_check"
+OTHER_LAYOUT = "other_layout"
+NO_FINGERPRINT = "no_fingerprint"
+CHANGED = "changed"
+RE_UNREADABLE = "re_unreadable"
+
+STATE_WORDS = {
+    NOT_PUBLISHED: "Not published: this profile has no layout bound to the folder in Egeria, so there is nothing to "
+                   "compare",
+    NO_REACH: "Egeria can't reach this folder: it is not mounted in Egeria's platform, so only Resource Explorer "
+              "checks it",
+    MOUNTS_UNKNOWN: "Not compared: Egeria's mounts are unknown on this deployment, so whether Egeria can reach this "
+                    "folder is not known",
+    NO_SURVEY: "No Egeria survey yet: run Egeria's folder survey, then compare",
+    NO_LAYOUT_CHECK: "Not compared: Egeria's newest folder survey holds no layout check (it ran without layout "
+                     "analysis, or before the layout was bound): run Egeria's folder survey again",
+    OTHER_LAYOUT: "Not compared: Egeria's newest folder survey checked a different layout ({checked}), not this "
+                  "profile's ({ours})",
+    NO_FINGERPRINT: "Not comparable: Egeria's survey ran without change detection, so it can't be shown that both "
+                    "engines saw the same folder: run Egeria's folder survey again",
+    CHANGED: "Not comparable: the folder has changed since Egeria's survey ({at}): run Egeria's folder survey again",
+    RE_UNREADABLE: "Not comparable: Resource Explorer can't read the folder ({reason})",
+}
+
+#: file_reach states in which Egeria cannot read the folder (file_reach.py: re_only, egeria_cannot, nobody, remote,
+#: remote_unreachable).
+NO_REACH_STATES = ("re_only", "egeria_cannot", "nobody", "remote", "remote_unreachable")
+MOUNTS_UNKNOWN_STATES = ("mounts_unknown",)
+
+# ── the gaps Resource Explorer's own findings can stand in (REV-1 §2) ─────────────────────────────────────────────────
+GAP_ROWS = {
+    1: {"owner": "Egeria", "direction": "Egeria to add a conditional requirement"},
+    5: {"owner": "the project owner, then Egeria", "direction": "undecided, per check family"},
+    13: {"owner": "the project owner, then Egeria", "direction": "undecided: a grid declaration in Egeria's layout, "
+                                                                "or Resource Explorer findings only"},
+}
+_GRID_STATUSES = ("duplicate", "off-grid")
+
+
+# ── RE's walk: Egeria's change fingerprint and the entries check_layout reads ─────────────────────────────────────────
+@dataclass
+class Walk:
+    fingerprint: str
+    entries: list = field(default_factory=list)          # check_layout's entry lines
+    unreadable: list = field(default_factory=list)       # relative paths of directories that could not be listed
+
+
+def _java_order(name: str) -> bytes:
+    """Java's String.compareTo order: UTF-16 code units, compared as numbers (big-endian bytes compare the same)."""
+    return name.encode("utf-16-be", "surrogatepass")
+
+
+def _entry(digest, text: str) -> None:
+    digest.update(text.encode("utf-8", "surrogateescape"))
+    digest.update(b"\0")
+
+
+def walk(root: str) -> Walk:
+    """One pass over the folder: Egeria's change fingerprint of it, and the entry lines check_layout reads.
+
+    A directory that cannot be listed adds "unreadable" to its parent's hash, as Java's does when listFiles is null, and
+    its relative path is kept in `unreadable` (an empty readable directory adds nothing and is not listed there).
+    Raises OSError when the root itself is not a directory that can be listed: that is "Resource Explorer can't read the
+    folder", not a fingerprint."""
+    os.listdir(root)                                     # raises for the root, rather than hashing "unreadable"
+    out = Walk("")
+    out.fingerprint = _fingerprint(root, "", out)
+    return out
+
+
+def _fingerprint(directory: str, relative: str, out: Walk) -> str:
+    digest = hashlib.sha256()
+    try:
+        nested = os.listdir(directory)
+    except OSError:
+        _entry(digest, "unreadable")
+        out.unreadable.append(relative)
+        return digest.hexdigest()
+    for name in sorted(nested, key=_java_order):
+        path = os.path.join(directory, name)
+        child = f"{relative}/{name}" if relative else name
+        try:
+            st = os.lstat(path)
+        except OSError:
+            st = None
+        if st is not None and stat.S_ISLNK(st.st_mode):
+            _entry(digest, "L|" + name)
+            out.entries.append(child + ("/" if os.path.isdir(path) else "") + "\tsymlink")
+        elif st is not None and stat.S_ISDIR(st.st_mode):
+            out.entries.append(child + "/")
+            _entry(digest, "D|" + name + "|" + _fingerprint(path, child, out))
+        else:
+            # Java's File.length() and lastModified() give 0 for a file that cannot be read; so does this.
+            size = st.st_size if st is not None else 0
+            millis = st.st_mtime_ns // 1_000_000 if st is not None else 0
+            out.entries.append(child)
+            _entry(digest, f"F|{name}|{size}|{millis}")
+    return digest.hexdigest()
+
+
+# ── Egeria's side, from one stored report ─────────────────────────────────────────────────────────────────────────────
+@dataclass
+class EgeriaLayout:
+    report_guid: str = ""
+    report_at: str = ""
+    layout_standard: str = ""
+    rule: str = ""
+    enforcement_mode: str = ""
+    expression: str = ""
+    checked_count: int | None = None
+    violation_count: int | None = None
+    score: int | None = None
+    score_from_counts: bool = False
+    findings: list = field(default_factory=list)          # [{violationType, offendingPath, expectedPattern}]
+    fingerprint: str = ""
+    violation_annotations: list = field(default_factory=list)   # the enforced-rule cross-check, Egeria-form findings
+    conformance_guid: str = ""
+
+
+def _detail(row: dict) -> dict:
+    d = row.get("detail")
+    if isinstance(d, str):
+        try:
+            d = json.loads(d)
+        except ValueError:
+            d = {}
+    return d if isinstance(d, dict) else {}
+
+
+def _int(v) -> int | None:
+    if isinstance(v, bool):
+        return None
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def egeria_score(violations: int, checked: int) -> int:
+    """Egeria's formula (FolderSurveyService; pyegeria.layout.egeria_check): 100 with no violations or no checks, else
+    (checks - violations) * 100 // checks."""
+    if not violations or not checked:
+        return 100
+    return max(0, checked - violations) * 100 // checked
+
+
+def read_egeria(rows: list[dict], *, report_guid: str = "", report_at: str = "") -> EgeriaLayout | None:
+    """Egeria's layout findings in one stored report (`registry.query_native_survey_annotations`), or None when the
+    report holds no conformance annotation. Raises ValueError when there are two (one folder, one layout)."""
+    out = EgeriaLayout(report_guid=report_guid, report_at=report_at)
+    conformance = []
+    for row in rows:
+        d = _detail(row)
+        type_name = d.get("type_name") or ""
+        annotation_type = row.get("annotation_type") or d.get("annotation_type") or ""
+        if type_name == names.DIRECTORY_STRUCTURE_ANNOTATION or annotation_type == CONFORMANCE_ANNOTATION_TYPE:
+            conformance.append((row, d))
+        elif type_name == FINGERPRINT_ANNOTATION or annotation_type == FINGERPRINT_ANNOTATION_TYPE:
+            extra = d.get("additional_properties") or {}
+            if (d.get("change_fingerprint_algorithm") == FINGERPRINT_ALGORITHM
+                    and extra.get("relativePath") in ROOT_RELATIVE_PATHS and d.get("change_fingerprint")):
+                out.fingerprint = str(d["change_fingerprint"])
+        elif type_name == names.PATH_VIOLATION_ANNOTATION or annotation_type in VIOLATION_ANNOTATION_TYPES:
+            action = d.get("action_properties") or {}
+            out.violation_annotations.append({
+                names.VIOLATION_TYPE: str(action.get("violationType") or ""),
+                names.OFFENDING_PATH: str(action.get("relativePath") or ""),
+                names.EXPECTED_PATTERN: str(d.get("expected_pattern") or "")})
+    if not conformance:
+        return None
+    if len(conformance) > 1:
+        raise ValueError(f"report {report_guid[:8]} holds {len(conformance)} layout conformance annotations")
+    row, d = conformance[0]
+    props = d.get("json_properties") or {}
+    out.conformance_guid = row.get("annotation_guid") or ""
+    out.layout_standard = str(props.get("layoutStandard") or "")
+    out.rule = str(props.get("rule") or "")
+    out.enforcement_mode = str(props.get("enforcementMode") or "")
+    out.expression = str(d.get("expression") or "")
+    out.checked_count = _int(props.get(names.CHECKED_COUNT))
+    out.violation_count = _int(props.get(names.VIOLATION_COUNT))
+    out.findings = [{names.VIOLATION_TYPE: str(v.get(names.VIOLATION_TYPE) or ""),
+                     names.OFFENDING_PATH: str(v.get(names.OFFENDING_PATH) or ""),
+                     names.EXPECTED_PATTERN: str(v.get(names.EXPECTED_PATTERN) or "")}
+                    for v in props.get("violations") or [] if isinstance(v, dict)]
+    out.score = _int(d.get("conformance_score"))
+    if out.score is None and out.checked_count is not None:
+        # Read back before Resource Explorer kept the score: Egeria's own formula over Egeria's own counts.
+        out.score = egeria_score(out.violation_count or 0, out.checked_count)
+        out.score_from_counts = True
+    return out
+
+
+# ── pairing ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+def pair_key(finding: dict) -> tuple:
+    kind = finding.get(names.VIOLATION_TYPE) or ""
+    path = unicodedata.normalize("NFC", finding.get(names.OFFENDING_PATH) or "")
+    if kind == names.VIOLATION_MISSING_REQUIRED:
+        return (kind, path, unicodedata.normalize("NFC", finding.get(names.EXPECTED_PATTERN) or ""))
+    return (kind, path)
+
+
+def finding_id(key: tuple) -> str:
+    """A stable id of a paired finding, from its NFC key (as RE's own finding ids hash NFC paths, #1170)."""
+    return hashlib.sha256("\x1f".join(key).encode("utf-8")).hexdigest()[:16]
+
+
+def _row(key: tuple, re_f: dict | None, eg_f: dict | None, hint: dict | None = None) -> dict:
+    row = {"finding_id": finding_id(key), names.VIOLATION_TYPE: key[0], names.OFFENDING_PATH: key[1],
+           "resource_explorer": re_f, "egeria": eg_f}
+    if re_f and eg_f and re_f.get(names.EXPECTED_PATTERN) != eg_f.get(names.EXPECTED_PATTERN):
+        row["note"] = "the two engines name different expected patterns"
+    if hint:
+        row["hint"] = hint
+    return row
+
+
+def pair(re_findings: list[dict], egeria_findings: list[dict], *, hints: dict | None = None) -> dict:
+    """Agree and Disagreement rows of two Egeria-form finding lists (each finding listed once per key)."""
+    hints = hints or {}
+    mine = {pair_key(f): f for f in re_findings}
+    theirs = {pair_key(f): f for f in egeria_findings}
+    agree, disagree = [], []
+    for key in sorted(set(mine) | set(theirs)):
+        re_f, eg_f = mine.get(key), theirs.get(key)
+        hint = hints.get((re_f or eg_f or {}).get(names.OFFENDING_PATH) or "")
+        row = _row(key, re_f, eg_f, hint)
+        if re_f and eg_f:
+            agree.append(row)
+        else:
+            row["only"] = "resource_explorer" if re_f else "egeria"
+            disagree.append(row)
+    return {"agree": agree, "disagreement": disagree}
+
+
+def known_gaps(re_kept_findings: list[dict], not_carried: list[dict]) -> list[dict]:
+    """Resource Explorer's own findings (the kept layout check, `layout_drift`) that Egeria's layouts cannot make:
+    gap 1 (a required item with a condition), gap 5 (content checks, name grammars, not-checked sets), gap 13 (grid
+    duplicate and off-grid). Each row names its gap, owner and direction (REV-1 §2)."""
+    gap1_rules = {str(n.get("item") or "") for n in not_carried if n.get("gap") == 1}
+    gap5_rules = {str(n.get("item") or "").split(" ")[0] for n in not_carried if n.get("gap") == 5}
+    out = []
+    for f in re_kept_findings:
+        status, kind, rule = str(f.get("status") or ""), str(f.get("kind") or ""), str(f.get("rule_id") or "")
+        if status in _GRID_STATUSES:
+            gap = 13
+        elif kind == "content-type" or (rule and rule in gap5_rules):
+            gap = 5
+        elif status == "missing" and rule in gap1_rules:
+            gap = 1
+        else:
+            continue
+        out.append({"gap": gap, **GAP_ROWS[gap], "finding_id": str(f.get("finding_id") or ""),
+                    "path": str(f.get("path") or ""), "kind": kind, "status": status, "rule_id": rule,
+                    "reason": str(f.get("reason") or "")})
+    return sorted(out, key=lambda r: (r["gap"], r["path"], r["finding_id"]))
+
+
+# ── the comparison ────────────────────────────────────────────────────────────────────────────────────────────────────
+def _absent(state: str, **fmt) -> dict:
+    return {"state": state, "words": STATE_WORDS[state].format(**fmt), "compared": False}
+
+
+def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_survey: bool, root: str,
+            layout_qualified_name: str = "", template_now: str = "", re_kept_findings: list[dict] | None = None,
+            not_carried: list[dict] | None = None, hints_for=None, walker=walk) -> dict:
+    """The comparison for one bound profile of one folder, or the state that says why there is none.
+
+    `egeria` is `read_egeria` of the newest completed survey report (None when that report holds no layout check),
+    `has_survey` whether there is such a report at all. `template_now` is the profile's translation today: when it
+    differs from what Egeria checked, the comparison still runs on Egeria's template and says so. `hints_for(findings)`
+    gives misnamed hints by offending path (pyegeria.layout.egeria_check.misnamed_hints)."""
+    from pyegeria.layout.egeria_check import check_layout
+
+    if not published:
+        return _absent(NOT_PUBLISHED)
+    if reach in NO_REACH_STATES:
+        return _absent(NO_REACH)
+    if reach in MOUNTS_UNKNOWN_STATES:
+        return _absent(MOUNTS_UNKNOWN)
+    if not has_survey:
+        return _absent(NO_SURVEY)
+    if egeria is None or not egeria.expression:
+        return _absent(NO_LAYOUT_CHECK)
+    if layout_qualified_name and egeria.layout_standard and egeria.layout_standard != layout_qualified_name:
+        return _absent(OTHER_LAYOUT, checked=egeria.layout_standard, ours=layout_qualified_name)
+    if not egeria.fingerprint:
+        return _absent(NO_FINGERPRINT)
+    try:
+        here = walker(root)
+    except OSError as exc:
+        return _absent(RE_UNREADABLE, reason=exc.strerror or type(exc).__name__)
+    if here.fingerprint != egeria.fingerprint:
+        return _absent(CHANGED, at=egeria.report_at or "time not recorded")
+    mine = check_layout(egeria.expression, here.entries)
+    hints = hints_for(mine["findings"]) if hints_for else {}
+    rows = pair(mine["findings"], egeria.findings, hints=hints)
+    gaps = known_gaps(re_kept_findings or [], not_carried or [])
+    out = {"state": COMPARED, "compared": True, "report_guid": egeria.report_guid, "surveyed_at": egeria.report_at,
+           "enforcement_mode": egeria.enforcement_mode,
+           "counts": {"agree": len(rows["agree"]), "known_gap": len(gaps), "disagreement": len(rows["disagreement"])},
+           **rows, "known_gap": gaps,
+           "scores": {
+               "egeria": {"score": egeria.score, "checked": egeria.checked_count,
+                          "violations": egeria.violation_count,
+                          "formula": "Egeria: (checks - violations) * 100 // checks, a check being each entry and "
+                                     "each missing required segment" + (
+                                         " (computed from Egeria's counts)" if egeria.score_from_counts else "")},
+               "resource_explorer_parity": {"score": mine[names.CONFORMANCE_SCORE], "checked": mine[names.CHECKED_COUNT],
+                                            "violations": mine[names.VIOLATION_COUNT],
+                                            "formula": "the same formula, over Resource Explorer's walk"}},
+           "unreadable_directories": here.unreadable}
+    if egeria.checked_count is not None and egeria.checked_count != mine[names.CHECKED_COUNT]:
+        out["count_note"] = (f"Egeria checked {egeria.checked_count} entries and Resource Explorer "
+                             f"{mine[names.CHECKED_COUNT]}, on folders with the same fingerprint")
+    if template_now and template_now.strip() != egeria.expression.strip():
+        out["layout_note"] = ("Egeria checked the layout as it was published then; the profile translates "
+                              "differently now. Compared on the layout Egeria checked")
+    if egeria.violation_annotations:
+        listed = {pair_key(f)[:2] for f in egeria.findings}
+        annotated = {pair_key(f)[:2] for f in egeria.violation_annotations}
+        if listed != annotated:
+            out["cross_check_note"] = (f"Egeria's path violation annotations ({len(annotated)}) and its conformance "
+                                       f"list ({len(listed)}) name different findings")
+    return out
