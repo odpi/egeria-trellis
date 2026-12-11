@@ -224,7 +224,7 @@ export function layoutBodyHtml(ui) {
     ${error ? `<div data-fs-layout-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}
     ${layoutResultHtml(step)}
     ${driftHtml(ui.drift, ui.driftError)}
-    ${layoutPublishHtml(ui)}</div>`;
+    ${layoutPublishHtml(ui)}${layoutCompareHtml(ui)}</div>`;
 }
 
 // ── RE layout L4: publish a chosen profile to Egeria and bind the root folder (GET/POST /layout-publish) ───────────────
@@ -292,6 +292,105 @@ export function layoutPublishHtml(ui) {
   if (pub.blocked) return `<div data-fs-publish data-fs-publish-blocked>${head}<div class="mt-[2px] text-provenance text-state-warn">${esc(pub.blocked)}</div>${err}</div>`;
   const opts = { signedIn: ui.signedIn, busy: ui.publishBusy || '', modes: pub.modes || ['advisory', 'enforced'], defaultMode: pub.default_mode || 'advisory' };
   return `<div data-fs-publish>${head}${pub.profiles.map((p) => publishRowHtml(p, opts)).join('')}${err}</div>`;
+}
+
+// ── RE layout L5: Egeria's layout findings beside Resource Explorer's (GET/POST /layout-compare) ──────────────────────
+
+export const COMPARE_WORDS = {
+  heading: 'Compare with Egeria',
+  basis: "compares Egeria's newest folder survey of this folder with Resource Explorer's own check of the same layout · reads "
+    + 'only what Resource Explorer holds and walks the folder · writes nothing to Egeria · paths stay here',
+  readFailed: (why) => `the comparison could not be read: ${why}`,
+  compare: 'Compare with Egeria', comparing: 'Comparing…',
+  compareHelp: "Reads Egeria's newest folder survey report as Resource Explorer stored it, walks the folder, and compares the "
+    + 'findings. Writes nothing to Egeria.',
+  signIn: 'sign in to compare',
+  asOf: (when, report) => `as of ${when || 'a time not recorded'}${report ? ` · Egeria's survey of ${report}` : ''} · a past result, not the folder now`,
+  agree: 'Agree', knownGap: 'Known gap', disagreement: 'Disagreement',
+  show: (n) => `show ${num(n)}`,
+  egeriaScore: (s) => `Egeria's score ${s.score == null ? '–' : num(s.score)} (${num(s.checked)} checked, ${num(s.violations)} violations)`,
+  reScore: (s) => `Resource Explorer's parity score ${s.score == null ? '–' : num(s.score)} (${num(s.checked)} checked, ${num(s.violations)} violations)`,
+  only: { egeria: 'Egeria only', resource_explorer: 'Resource Explorer only' },
+  fromCheck: (when) => `from Resource Explorer's check of ${when}`,
+  runSurvey: "Run Egeria's folder survey above (with layout analysis and change detection on), then compare again",
+};
+/** The states in which running Egeria's folder survey again is what helps. */
+export const COMPARE_SURVEY_STATES = new Set(['no_survey', 'no_layout_check', 'no_fingerprint', 'changed', 'two_layout_checks']);
+const whenOf = (v) => { const t = String(v || '').trim(); return /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(t) ? `${t.slice(0, 10)} ${t.slice(11, 16)} UTC` : dayOf(t); };
+
+function compareListHtml(kind, label, rows, from = '') {
+  const W = COMPARE_WORDS;
+  const n = (rows || []).length;
+  const fromHtml = from ? ` <span class="text-ink-muted" data-fs-compare-from>· ${esc(from)}</span>` : '';
+  if (!n) return `<div data-fs-compare-count="${kind}"><span class="text-ink">${esc(label)}</span> ${num(0)}${fromHtml}</div>`;
+  const li = rows.map((r) => {
+    const path = r.offendingPath != null ? r.offendingPath : (r.path || '');
+    const kindWords = r.violationType || r.kind || '';
+    const tail = [kindWords, r.only ? W.only[r.only] || r.only : '', r.gap ? `gap ${r.gap} · ${r.owner || ''}` : '',
+      r.hint ? `looks like a misnamed ${r.hint.looks_like || ''}` : '', r.note || ''].filter(Boolean).join(' · ');
+    return `<li>${esc(path)}${tail ? ` <span class="text-ink-muted">· ${esc(tail)}</span>` : ''}</li>`;
+  }).join('');
+  return `<details data-fs-compare-count="${kind}"><summary class="cursor-pointer"><span class="text-ink">${esc(label)}</span> ${num(n)}${fromHtml}
+    <span class="text-ink-muted">· ${esc(W.show(n))}</span></summary><ul class="ml-s3 list-none" data-fs-compare-list="${kind}">${li}</ul></details>`;
+}
+
+/** Known gap: a count only when Resource Explorer's own check ran for this profile, labelled with that check's time (it
+ *  is not tied to the tree Egeria fingerprinted); otherwise the check's own words, never "0". */
+function knownGapHtml(r) {
+  const W = COMPARE_WORDS;
+  const basis = r.re_check;
+  const known = r.counts ? r.counts.known_gap != null : true;
+  if (basis && (basis.state !== 'checked' || !known)) {
+    return `<div data-fs-compare-count="known_gap" data-fs-compare-gap-unknown><span class="text-ink">${esc(W.knownGap)}</span>
+      <span class="text-ink-muted">· ${esc(basis.words || '')}</span></div>`;
+  }
+  return compareListHtml('known_gap', W.knownGap, r.known_gap, basis && basis.run_id ? W.fromCheck(whenOf(basis.run_id)) : '');
+}
+
+function compareRowHtml(p, { signedIn, busy }) {
+  const W = COMPARE_WORDS;
+  const id = p.profile_id || '';
+  const r = p.result || {};
+  const on = signedIn && !busy;
+  const btn = `<button type="button" data-fs-act="layout-compare" data-fs-layout-compare="${esc(id)}" ${on ? '' : 'disabled'} title="${esc(W.compareHelp)}"
+      class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(busy === `layout-compare:${id}` ? W.comparing : W.compare)}</button>`;
+  const controls = `<div class="ml-s3 mt-[2px] flex flex-wrap items-baseline gap-s2">${btn}${signedIn ? '' : `<span class="text-provenance text-ink-muted">${esc(W.signIn)}</span>`}</div>`;
+  const head = `<span class="text-caveat text-ink">${esc(id)}${p.profile_version ? ` ${esc(p.profile_version)}` : ''}</span>`;
+  if (!p.stored) {
+    return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}
+      <span class="text-provenance text-ink-muted" data-fs-compare-words> · ${esc(p.words || '')}</span>${controls}</div>`;
+  }
+  const asOf = `<div class="ml-s3 text-provenance text-ink-muted" data-fs-compare-as-of>${esc(W.asOf(whenOf(p.compared_at), whenOf(p.report_time)))}</div>`;
+  if (!r.compared) {
+    const again = COMPARE_SURVEY_STATES.has(p.state) ? `<div class="ml-s3 text-provenance text-ink-muted" data-fs-compare-run-survey>${esc(W.runSurvey)}</div>` : '';
+    return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}
+      <span class="text-provenance text-state-warn" data-fs-compare-words> · ${esc(r.words || p.state || '')}</span>${asOf}${again}${controls}</div>`;
+  }
+  const scores = r.scores || {};
+  const formula = (s) => (s && s.formula ? ` <span class="text-ink-muted">· ${esc(s.formula)}</span>` : '');
+  const scoreLines = `<div class="ml-s3 text-provenance" data-fs-compare-scores>
+      <div data-fs-compare-score="egeria">${esc(W.egeriaScore(scores.egeria || {}))}${formula(scores.egeria)}</div>
+      <div data-fs-compare-score="resource_explorer">${esc(W.reScore(scores.resource_explorer_parity || {}))}${formula(scores.resource_explorer_parity)}</div></div>`;
+  const notes = ['layout_note', 'count_note', 'cross_check_note'].filter((k) => r[k])
+    .map((k) => `<div class="ml-s3 text-provenance text-state-warn" data-fs-compare-note="${k}">${esc(r[k])}</div>`).join('');
+  const lists = `<div class="ml-s3 text-provenance" data-fs-compare-lists>
+      ${compareListHtml('agree', W.agree, r.agree)}${knownGapHtml(r)}${compareListHtml('disagreement', W.disagreement, r.disagreement)}</div>`;
+  return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}${asOf}${lists}${scoreLines}${notes}${controls}</div>`;
+}
+
+/** The "Compare with Egeria" part of the layout section: one row per chosen profile, from the STORED comparison (as of
+ *  when it ran, never the folder now). Counts first, lists on demand, both scores with their formulas and never blended,
+ *  and each absence state in its own words, never "0 disagreements". Nothing is drawn when no profile is chosen. */
+export function layoutCompareHtml(ui) {
+  const W = COMPARE_WORDS;
+  const cmp = ui.compare;
+  const head = `<div class="mt-s3 text-caveat text-ink">${esc(W.heading)}</div><div class="text-provenance text-ink-muted">${esc(W.basis)}</div>`;
+  const err = ui.compareError ? `<div data-fs-compare-error class="mt-[2px] text-provenance text-state-warn">${esc(ui.compareError)}</div>` : '';
+  if (!cmp) return ui.compareReadError
+    ? `<div data-fs-compare>${head}<div data-fs-compare-read-failed class="mt-[2px] text-provenance text-state-warn">${esc(W.readFailed(ui.compareReadError))}</div></div>` : '';
+  if (!(cmp.profiles || []).length) return '';
+  const opts = { signedIn: ui.signedIn, busy: ui.compareBusy || '' };
+  return `<div data-fs-compare>${head}${cmp.profiles.map((p) => compareRowHtml(p, opts)).join('')}${err}</div>`;
 }
 
 // ── RE layout L3: drift between the two newest kept checks (GET /layout-drift) ────────────────────────────────────────

@@ -31,7 +31,7 @@ import { shortGuid } from '/static/next/guid-label.js';
 import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystemReach, runWalkExtensions,
   runFileProfiles, readFileProfilesFromEgeria, publishFileProfiles, publishChosenMeasures, runFilesystemAnalysis, runNarrativeDocs, runClassMatch,
   pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, getFilesystemLayoutDrift, putFilesystemLayoutProfiles,
-  getFilesystemLayoutPublish, publishFilesystemLayout, withdrawFilesystemLayout,
+  getFilesystemLayoutPublish, publishFilesystemLayout, withdrawFilesystemLayout, getFilesystemLayoutCompare, compareFilesystemLayout,
   queueFilesystemPress, listActivity } from '/static/re-api.js';
 import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, findRunningPress } from '/static/next/fs-press-queue.js';
 import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, stoppedWords, runStageSurvey } from '/static/next/fs-stage-survey.js';
@@ -653,7 +653,7 @@ export const SECTION_KEYS = ['files', 'measures', 'profiles', 'classes', 'layout
 /** The section a press fills, opened once for the paint after it (no preference written). */
 export const PRESS_FILLS = { survey: 'files', measure: 'measures', profile: 'profiles', 'read-egeria': 'profiles',
   'match-classes': 'classes', derive: 'derived', 'layout-save': 'layout', 'layout-check': 'layout', 'layout-suggest': 'layout',
-  'layout-choose': 'layout', 'layout-publish': 'layout', 'layout-withdraw': 'layout' };
+  'layout-choose': 'layout', 'layout-publish': 'layout', 'layout-withdraw': 'layout', 'layout-compare': 'layout' };
 
 /** The whole card. `busy` is 'survey' | 'check' | 'publish' | 'measure' | 'publish-measures' | 'profile' | 'read-egeria' |
  *  'publish-profiles' | 'derive' | 'read-narratives' | 'match-classes' | ''. */
@@ -738,7 +738,9 @@ function layoutSectionHtml(view, fold, layout) {
     suggest: suggestStepOf(view.derived), suggestWalkKept: derivable(view).includes(SUGGEST_STEP),
     drift: view.layout_drift || null, driftError: view.layout_drift_error || '',
     publish: view.layout_publish || null, publishReadError: view.layout_publish_error || '',
-    publishError: (layout && layout.publishError) || '', publishBusy: (layout && layout.publishBusy) || '' };
+    publishError: (layout && layout.publishError) || '', publishBusy: (layout && layout.publishBusy) || '',
+    compare: view.layout_compare || null, compareReadError: view.layout_compare_error || '',
+    compareError: (layout && layout.compareError) || '', compareBusy: (layout && layout.compareBusy) || '' };
   return sectionHtml('layout', fold.open, LAYOUT_WORDS.heading, layoutAnswer(data, step), 'data-fs-layout-section', layoutBodyHtml(ui));
 }
 
@@ -766,6 +768,8 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   let layoutError = '';                            // the last Save or Check layout press's own sentence
   let layoutPublishError = '';                     // RE layout L4: the last publish or withdraw press's own sentence
   let layoutPublishBusy = '';                      // RE layout L4: '<act>:<profile id>' while that press runs
+  let layoutCompareError = '';                     // RE layout L5: the last Compare press's own sentence
+  let layoutCompareBusy = '';                      // RE layout L5: 'layout-compare:<profile id>' while that press runs
   let queuedLine = '';                             // TR-71: the one line of a queued press (its own words), until the next press
   const stageUi = { line: '', error: '', last: '' };  // the stage survey's running line, its failures, and "stopped after"
   const me = whoAmI();
@@ -784,7 +788,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     const open = openMap();
     host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote, queuedLine, stage, stageUi,
       layout: { draft: layoutDraft, error: layoutError, busy: busy && busy.startsWith('layout-') ? busy : '',
-        publishError: layoutPublishError, publishBusy: layoutPublishBusy } });
+        publishError: layoutPublishError, publishBusy: layoutPublishBusy, compareError: layoutCompareError, compareBusy: layoutCompareBusy } });
     host.querySelectorAll('[data-fs-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsAct, b)));
     host.querySelectorAll('[data-fs-stage-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsStageAct)));
     host.querySelectorAll('[data-fs-stage-run]').forEach((b) => b.addEventListener('click', () => runStage(b.dataset.fsStageRun)));
@@ -821,6 +825,10 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       // RE layout L4: what is published to Egeria per chosen profile. Reads Egeria; a failed read is said, never "not published".
       try { view.layout_publish = await getFilesystemLayoutPublish(slug); view.layout_publish_error = ''; } catch (e) {
         view.layout_publish = null; view.layout_publish_error = e.message || String(e);
+      }
+      // RE layout L5: the stored comparisons. Reads RE only; a failed read is said, never "0 disagreements".
+      try { view.layout_compare = await getFilesystemLayoutCompare(slug); view.layout_compare_error = ''; } catch (e) {
+        view.layout_compare = null; view.layout_compare_error = e.message || String(e);
       }
     }
   };
@@ -873,6 +881,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     error = '';
     layoutError = '';
     layoutPublishError = '';
+    layoutCompareError = '';
     queuedLine = '';
     filled = '';
     keptNote = '';
@@ -947,6 +956,23 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
           } else if (out && out.state !== 'published' && out.state !== 'withdrawn') layoutPublishError = out.words || '';
         } catch (e) { layoutPublishError = e.message || String(e); }
         layoutPublishBusy = '';
+      }
+      else if (act === 'layout-compare') {
+        // RE layout L5: writes nothing to Egeria. A queued run's row says how far it has got; its end, how it came out.
+        const id = (el && el.dataset && el.dataset.fsLayoutCompare) || '';
+        layoutCompareBusy = `${act}:${id}`;
+        paint(act);
+        try {
+          const out = await compareFilesystemLayout(slug, id);
+          if (out && out.status === 'started' && out.activity_id) {
+            const { entry, unclaimed } = await followPress(out.activity_id, { onTick: (e) => { queuedLine = pressLineOf(e); paint(act); } });
+            queuedLine = pressLineOf(entry);
+            const f = unclaimed ? null : activityFailure(entry);
+            if (unclaimed) layoutCompareError = QUEUE_WORDS.unclaimed;
+            else if (f) layoutCompareError = failureText(f);
+          }
+        } catch (e) { layoutCompareError = e.message || String(e); }
+        layoutCompareBusy = '';
       }
       else if (act === 'layout-check') {
         try {

@@ -1,0 +1,191 @@
+/** Behavior: RE layout L5, "Compare with Egeria" in the Layout profiles section (GET/POST /layout-compare).
+ *
+ *  Real fs-survey.js, fs-layout-profiles.js and re-api.js against a jsdom DOM; only fetch is stubbed. Every name here is
+ *  SYNTHETIC.
+ *
+ *  - a stored comparison is said as of when it ran, never as the folder now: Agree, Known gap and Disagreement counts,
+ *    with the lists on demand (closed), and both scores with their formulas, on separate lines, never blended;
+ *  - an absence state is said in its own words, with no counts and never "0 disagreements"; where it helps, the card
+ *    says to run Egeria's folder survey again;
+ *  - Known gap is a count only when Resource Explorer's own check ran for the profile, labelled with that check's time;
+ *    otherwise the check's own words, never "0";
+ *  - a chosen profile with no stored comparison says "not compared yet" and offers the press;
+ *  - the press asks for a queued run, follows its activity row, and re-reads; loading the card writes nothing;
+ *  - a comparison that cannot be read is said, and the rest of the section stands.
+ */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { makeDomEnvironment, ensureLoaderRegistered } from './dom-harness.mjs';
+
+const tick = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
+
+const REACH = { state: 'egeria', sentence: 'Egeria can read this path · checked 2026-12-10', surveyor: 'Egeria', decided: true };
+const PROFILES = ['alpha-sweep', 'beta-dataset'].map((id) => ({ id, version: '1.0', status: 'stable', applies_to: 'any',
+  declares_conformance: true, words: `A synthetic ${id} layout.`, source: 'shipped', ok: true }));
+const DATA = { slug: 'lab', chosen: ['alpha-sweep', 'beta-dataset'], available: PROFILES, changed_at: '' };
+const VIEW = { state: 'none', reach: REACH, leads: REACH.surveyor, surveyor: '', extensions: { rows: { kept: true, files: 40 }, led_by: 'egeria' },
+  file_profiles: null, price: { priced: false, words: 'not priced' }, derived: { steps: [] } };
+
+const EGERIA_FORMULA = "Egeria: (checks - violations) * 100 // checks, a check being each entry and each missing required segment";
+const RESULT = {
+  state: 'compared', compared: true, report_guid: 'rep-1', counts: { agree: 2, known_gap: 1, disagreement: 1 },
+  agree: [
+    { finding_id: 'f1', violationType: 'MISSING_REQUIRED', offendingPath: 'campaign=x', resource_explorer: {}, egeria: {} },
+    { finding_id: 'f2', violationType: 'UNEXPECTED_DIRECTORY', offendingPath: 'campaign=x/dp_7_bad', resource_explorer: {}, egeria: {},
+      hint: { hint: 'misnamed', looks_like: 'PG-dp-any' } }],
+  known_gap: [{ gap: 5, owner: 'the project owner, then Egeria', path: 'campaign=x/notes.bin', kind: 'content-type', status: 'mismatch' }],
+  disagreement: [{ finding_id: 'f3', violationType: 'UNEXPECTED_FILE', offendingPath: 'campaign=x/stray.txt', only: 'egeria' }],
+  scores: { egeria: { score: 92, checked: 42, violations: 3, formula: EGERIA_FORMULA },
+    resource_explorer_parity: { score: 95, checked: 42, violations: 2, formula: 'the same formula, over Resource Explorer\'s walk' } },
+  count_note: '',
+  re_check: { state: 'checked', run_id: '2026-12-11T00:30:00+00:00', words: '' },
+};
+const STORED = { profile_id: 'alpha-sweep', stored: true, profile_version: '1.0', state: 'compared',
+  compared_at: '2026-12-11T02:10:00+00:00', report_guid: 'rep-1', report_time: '2026-12-11T01:40:00+00:00',
+  layout_qualified_name: 'TrellisRE::DirectorySchemaType::alpha-sweep::1.0::abcd1234', egeria_fingerprint: 'a'.repeat(64),
+  re_fingerprint: 'a'.repeat(64), counts: RESULT.counts, result: RESULT };
+const NO_FP_WORDS = "Not comparable: Egeria's survey ran without change detection, so it can't be shown that both engines saw the same folder: run Egeria's folder survey again";
+const ABSENT = { profile_id: 'beta-dataset', stored: true, profile_version: '1.0', state: 'no_fingerprint',
+  compared_at: '2026-12-11T02:11:00+00:00', report_guid: 'rep-1', report_time: '2026-12-11T01:40:00+00:00', counts: {},
+  result: { state: 'no_fingerprint', words: NO_FP_WORDS, compared: false } };
+const NOT_YET = { profile_id: 'beta-dataset', stored: false, state: 'not_compared_yet', words: 'Not compared yet: press Compare with Egeria' };
+const CMP = (rows) => ({ slug: 'lab', profiles: rows });
+
+let CALLS;
+let STATE;
+function backend() {
+  CALLS = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const u = String(url);
+    const method = (options.method || 'GET').toUpperCase();
+    CALLS.push({ u, method, body: options.body ? JSON.parse(options.body) : null });
+    const ok = (b) => ({ ok: true, status: 200, json: async () => b });
+    if (method === 'GET' && /\/folder-survey$/.test(u)) return ok(VIEW);
+    if (method === 'GET' && /\/layout-profiles$/.test(u)) return ok(DATA);
+    if (method === 'GET' && /\/layout-drift$/.test(u)) return ok({ state: 'no_runs', words: 'not compared', profiles: [] });
+    if (method === 'GET' && /\/layout-publish$/.test(u)) return ok({ slug: 'lab', blocked: '', profiles: [] });
+    if (method === 'GET' && /\/layout-compare$/.test(u)) {
+      if (STATE.readFails) return { ok: false, status: 500, statusText: 'Server Error', json: async () => ({ detail: 'synthetic: registry down' }), text: async () => 'synthetic: registry down' };
+      return ok(STATE.read);
+    }
+    if (method === 'POST' && /\/layout-compare$/.test(u)) return ok(STATE.press);
+    if (method === 'GET' && /\/api\/activity\/act-9$/.test(u)) return ok(STATE.activity);
+    return ok({});
+  };
+}
+
+async function setUp(read, { press = null, activity = null, readFails = false } = {}) {
+  STATE = { read, press, activity, readFails };
+  const { document, window } = makeDomEnvironment();
+  backend();
+  ensureLoaderRegistered();
+  globalThis.location = window.location;
+  globalThis.getComputedStyle = window.getComputedStyle.bind(window);
+  globalThis.history = window.history;
+  const api = await import('/static/re-api.js');
+  api.clearCache();
+  const app = await import('/static/next/app.js');
+  app.state.me = { user_id: 'tester' };
+  const fs = await import('/static/next/fs-survey.js');
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  await fs.mountFolderSurvey(host, 'lab');
+  await tick();
+  host.querySelector('[data-fs-section="layout"]').open = true;
+  return { host };
+}
+const row = (host, id) => host.querySelector(`[data-fs-compare-row="${id}"]`);
+const writes = () => CALLS.filter((c) => c.method !== 'GET');
+
+test('a stored comparison: as of when it ran, counts with the lists on demand, both scores apart', async () => {
+  const { host } = await setUp(CMP([STORED, NOT_YET]));
+  const block = host.querySelector('[data-fs-compare]');
+  assert.match(text(block), /^Compare with Egeria\s*compares Egeria's newest folder survey .* writes nothing to Egeria/);
+  const a = row(host, 'alpha-sweep');
+  assert.equal(a.dataset.fsCompareState, 'compared');
+  assert.equal(text(a.querySelector('[data-fs-compare-as-of]')),
+    "as of 2026-12-11 02:10 UTC · Egeria's survey of 2026-12-11 01:40 UTC · a past result, not the folder now");
+  const counts = Object.fromEntries([...a.querySelectorAll('[data-fs-compare-count]')]
+    .map((el) => [el.dataset.fsCompareCount, text(el.querySelector('summary') || el)]));
+  assert.match(counts.agree, /^Agree 2 · show 2$/);
+  assert.match(counts.known_gap, /^Known gap 1 · from Resource Explorer's check of 2026-12-11 00:30 UTC · show 1$/);
+  assert.match(counts.disagreement, /^Disagreement 1 · show 1$/);
+  for (const d of a.querySelectorAll('details[data-fs-compare-count]')) assert.equal(d.open, false, 'the lists are on demand');
+  const agree = [...a.querySelectorAll('[data-fs-compare-list="agree"] li')].map(text);
+  assert.deepEqual(agree, ['campaign=x · MISSING_REQUIRED', 'campaign=x/dp_7_bad · UNEXPECTED_DIRECTORY · looks like a misnamed PG-dp-any']);
+  assert.match(text(a.querySelector('[data-fs-compare-list="disagreement"]')), /campaign=x\/stray\.txt · UNEXPECTED_FILE · Egeria only/);
+  assert.match(text(a.querySelector('[data-fs-compare-list="known_gap"]')), /campaign=x\/notes\.bin · content-type · gap 5 · the project owner, then Egeria/);
+  const eg = text(a.querySelector('[data-fs-compare-score="egeria"]'));
+  const re = text(a.querySelector('[data-fs-compare-score="resource_explorer"]'));
+  assert.equal(eg, `Egeria's score 92 (42 checked, 3 violations) · ${EGERIA_FORMULA}`);
+  assert.equal(re, "Resource Explorer's parity score 95 (42 checked, 2 violations) · the same formula, over Resource Explorer's walk");
+  assert.ok(a.querySelector('[data-fs-act="layout-compare"]'), 'the press is offered again');
+  assert.deepEqual(writes(), [], 'loading the card writes nothing');
+});
+
+test('an absence state is said in its own words, with no counts, and points at the survey', async () => {
+  const { host } = await setUp(CMP([STORED, ABSENT]));
+  const b = row(host, 'beta-dataset');
+  assert.equal(b.dataset.fsCompareState, 'no_fingerprint');
+  assert.match(text(b.querySelector('[data-fs-compare-words]')), new RegExp(NO_FP_WORDS.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.equal(b.querySelector('[data-fs-compare-count]'), null, 'no counts for a comparison that did not run');
+  assert.doesNotMatch(text(b), /0 disagreements?|Disagreement 0/);
+  assert.match(text(b.querySelector('[data-fs-compare-run-survey]')), /^Run Egeria's folder survey above/);
+  assert.match(text(b.querySelector('[data-fs-compare-as-of]')), /^as of 2026-12-11 02:11 UTC/);
+});
+
+test('a chosen profile never compared says so and offers the press', async () => {
+  const { host } = await setUp(CMP([NOT_YET]));
+  const b = row(host, 'beta-dataset');
+  assert.equal(b.dataset.fsCompareState, 'not_compared_yet');
+  assert.match(text(b), /Not compared yet: press Compare with Egeria/);
+  assert.equal(b.querySelector('[data-fs-compare-as-of]'), null);
+  assert.equal(text(b.querySelector('[data-fs-act="layout-compare"]')), 'Compare with Egeria');
+});
+
+test('the press asks for a queued run, follows it, and the card re-reads the stored result', async () => {
+  const { host } = await setUp(CMP([NOT_YET]), {
+    press: { status: 'started', slug: 'lab', press: 'layout-compare', activity_id: 'act-9', run_id: 'r-9' },
+    activity: { id: 'act-9', status: 'ok', summary: 'Compare layout with Egeria (beta-dataset) · by tester · beta-dataset: 2 agree',
+      detail: JSON.stringify({ press: 'Compare layout with Egeria (beta-dataset)', press_id: 'layout-compare', stage: 'finished' }) } });
+  STATE.read = CMP([{ ...STORED, profile_id: 'beta-dataset' }]);
+  row(host, 'beta-dataset').querySelector('[data-fs-act="layout-compare"]').click();
+  await tick(200);
+  const [sent] = writes();
+  assert.match(sent.u, /\/api\/filesystems\/lab\/layout-compare$/);
+  assert.deepEqual(sent.body, { profile_id: 'beta-dataset', queued: true });
+  assert.ok(CALLS.some((c) => c.method === 'GET' && /\/api\/activity\/act-9$/.test(c.u)), 'the run is followed');
+  assert.equal(row(host, 'beta-dataset').dataset.fsCompareState, 'compared');
+  assert.equal(host.querySelector('[data-fs-compare-error]'), null);
+});
+
+test('a refused press says the server\'s reason', async () => {
+  const { host } = await setUp(CMP([NOT_YET]));
+  globalThis.fetch = ((orig) => async (url, options = {}) => {
+    if (/\/layout-compare$/.test(String(url)) && (options.method || 'GET') === 'POST') {
+      return { ok: false, status: 400, statusText: 'Bad Request', json: async () => ({ detail: 'beta-dataset is not a chosen layout profile of lab' }), text: async () => 'beta-dataset is not a chosen layout profile of lab' };
+    }
+    return orig(url, options);
+  })(globalThis.fetch);
+  row(host, 'beta-dataset').querySelector('[data-fs-act="layout-compare"]').click();
+  await tick(120);
+  assert.match(text(host.querySelector('[data-fs-compare-error]')), /not a chosen layout profile/);
+});
+
+test('a comparison that cannot be read is said, and the rest of the section stands', async () => {
+  const { host } = await setUp(null, { readFails: true });
+  assert.match(text(host.querySelector('[data-fs-compare-read-failed]')), /^the comparison could not be read: .*synthetic: registry down/);
+  assert.ok(host.querySelector('[data-fs-layout-profile-row="alpha-sweep"]'), 'the profiles list still draws');
+});
+
+test('with no kept Resource Explorer check, Known gap says so instead of a count', async () => {
+  const words = "Resource Explorer's own check hasn't run for this profile";
+  const result = { ...RESULT, counts: { ...RESULT.counts, known_gap: null }, known_gap: [],
+    re_check: { state: 'no_run', run_id: '', words } };
+  const { host } = await setUp(CMP([{ ...STORED, counts: result.counts, result }]));
+  const gap = row(host, 'alpha-sweep').querySelector('[data-fs-compare-count="known_gap"]');
+  assert.ok(gap.hasAttribute('data-fs-compare-gap-unknown'));
+  assert.equal(text(gap), `Known gap · ${words}`);
+  assert.doesNotMatch(text(gap), /\b0\b/);
+});

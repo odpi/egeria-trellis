@@ -236,6 +236,16 @@ def _annotation_dict(guid: str, type_name: str, props: dict) -> dict:
         "value_range_to": props.get("valueRangeTo", ""),
         "average_value": props.get("averageValue", ""),
         "inferred_data_type": props.get("inferredDataType", ""),
+        # The folder survey's layout findings (RE layout L5, `layout_compare`), names verbatim from the Java property
+        # classes: DirectoryStructureAnnotation's score (its violations and counts are in `jsonProperties`),
+        # FingerprintAnnotation's change fingerprint, and PathViolationAnnotation's finding.
+        "conformance_score": props.get("conformanceScore"),
+        "change_fingerprint": props.get("changeFingerprint", "") or "",
+        "change_fingerprint_algorithm": props.get("changeFingerprintAlgorithm", "") or "",
+        "offending_path": props.get("offendingPath", "") or "",
+        "expected_pattern": props.get("expectedPattern", "") or "",
+        "rule_violated": props.get("ruleViolated", "") or "",
+        "action_properties": props.get("actionProperties") or {},
     }
 
 

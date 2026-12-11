@@ -354,6 +354,12 @@ export const getFilesystemLayoutPublish = (slug) => get(`/api/filesystems/${enco
  *  Queued: answers `{ status: 'started', activity_id }` (follow the row), or, where it cannot be queued, the outcome. */
 export const publishFilesystemLayout = (slug, profileId, mode) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/layout-publish`, { profile_id: profileId, mode, queued: true });
+/** RE layout L5: the stored comparison of each chosen profile with Egeria's findings (as of when it ran). Reads only. */
+export const getFilesystemLayoutCompare = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-compare`);
+/** RE layout L5: compare one chosen profile with Egeria's newest folder survey and keep the result. Writes nothing to
+ *  Egeria. Queued: answers `{ status: 'started', activity_id }` (follow the row), or, where it cannot be queued, the row. */
+export const compareFilesystemLayout = (slug, profileId) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/layout-compare`, { profile_id: profileId, queued: true });
 /** RE layout L4: WRITES TO EGERIA. Detach the root folder from the profile's rule; never deletes. */
 export const withdrawFilesystemLayout = (slug, profileId) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/layout-withdraw`, { profile_id: profileId });
