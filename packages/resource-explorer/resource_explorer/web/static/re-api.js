@@ -375,6 +375,16 @@ export const queueFilesystemPress = (slug, press, body = {}) => post(
   `/api/filesystems/${encodeURIComponent(slug)}/${{ survey: 'folder-survey', measure: 'walk-extensions', profile: 'file-profiles',
     'match-classes': 'class-match', 'read-narratives': 'narrative-docs', fingerprints: 'walk-extensions/publish-fingerprints' }[press]}`,
   { ...body, queued: true });
+/** T71-1: one stage's survey as ONE queued server run (its steps in turn in the worker; leaving the page stops nothing).
+ *  Answers `{ status: 'started' | 'running', activity_id, run_id }`: 'running' is the same survey already going. */
+export const runFilesystemStageSurvey = (slug, stage) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/stage-survey`, { stage });
+/** T71-1: Derive as ONE queued server run (every installed derived step in turn). Answers as the stage survey. */
+export const runFilesystemDerive = (slug) => post(`/api/filesystems/${encodeURIComponent(slug)}/derive`);
+/** T71-1: a database's multi-step press on Start as ONE queued server run: `name` 'scouting' (the quick overview) or
+ *  'match' (Match data classes). Answers as the stage survey. */
+export const runDatabaseChain = (slug, name) =>
+  post(`/api/databases/${encodeURIComponent(slug)}/chain`, { name });
 /** The Resource Locator's passage search: file systems whose pressed narrative files say something about `q`. */
 export const findFilesystemsByPassages = (q) => get(`/api/filesystems/by-passages?q=${encodeURIComponent(q)}`);
 /** Files build step 8: data_class_match over the file profiles (F7). Every match a proposal; nothing published. */

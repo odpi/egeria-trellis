@@ -32,9 +32,9 @@ import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystem
   runFileProfiles, readFileProfilesFromEgeria, publishFileProfiles, publishChosenMeasures, runFilesystemAnalysis, runNarrativeDocs, runClassMatch,
   pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, getFilesystemLayoutDrift, putFilesystemLayoutProfiles,
   getFilesystemLayoutPublish, publishFilesystemLayout, withdrawFilesystemLayout, getFilesystemLayoutCompare, compareFilesystemLayout,
-  queueFilesystemPress, listActivity } from '/static/re-api.js';
-import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, findRunningPress } from '/static/next/fs-press-queue.js';
-import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, stoppedWords, runStageSurvey } from '/static/next/fs-stage-survey.js';
+  queueFilesystemPress, listActivity, runFilesystemStageSurvey, runFilesystemDerive } from '/static/re-api.js';
+import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, followChain, findRunningPress, chainRunOf, CHAIN_PRESSES } from '/static/next/fs-press-queue.js';
+import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, lastRunWords, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
 import { LAYOUT_STEP, LAYOUT_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, layoutAnswer, layoutRows, layoutBodyHtml, wireLayoutPicks } from '/static/next/fs-layout-profiles.js';
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
@@ -771,7 +771,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   let layoutCompareError = '';                     // RE layout L5: the last Compare press's own sentence
   let layoutCompareBusy = '';                      // RE layout L5: 'layout-compare:<profile id>' while that press runs
   let queuedLine = '';                             // TR-71: the one line of a queued press (its own words), until the next press
-  const stageUi = { line: '', error: '', last: '' };  // the stage survey's running line, its failures, and "stopped after"
+  const stageUi = { line: '', error: '', last: '' };  // the stage survey's running line, its failures, and how its last run ended
   const me = whoAmI();
   // Which sections start open: the press that just filled one, else the person's choice for this resource, else rows.
   const openMap = () => {
@@ -841,8 +841,8 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     const f = activityFailure(entry);
     if (f) error = failureText(f);
   };
-  // One stage's survey: its steps in turn, one queued run each (Derive's way), asking once first when its measured cost
-  // is above the threshold. The running step's own words are the stage line; a failed step is said and the rest still run.
+  // One stage's survey: ONE queued server run whose steps run in turn in the worker (T71-1), asking once first when its
+  // measured cost is above the threshold. The run's own row is the stage line; a failed step is said and the rest still run.
   const runStage = async (which) => {
     const p = stagePlanOf(view && view.stage_surveys, which);
     if (!p) return;
@@ -853,20 +853,15 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     }
     error = ''; queuedLine = ''; stageUi.error = ''; stageUi.last = ''; stageUi.line = '';
     paint('stage');
-    const out = await runStageSurvey(p, {
-      check: (chain) => checkFilesystemReach(slug, chain),
-      queue: (act, body) => queueFilesystemPress(slug, act, body),
-      follow: async (id) => {
-        const { entry, unclaimed } = await followPress(id, { onTick: (e) => { stageUi.line = pressLineOf(e); paint('stage'); } });
-        if (unclaimed) return QUEUE_WORDS.unclaimed;
-        const f = activityFailure(entry);
-        return f ? failureText(f) : '';
-      },
-      analysis: (id, chain) => runFilesystemAnalysis(slug, id, { chain }),
-      poll: (id) => pollActivity(id, { intervalMs: 500 }),
-      failureOf: (entry) => { const f = activityFailure(entry); return f ? failureText(f) : ''; },
-      onLine: (words) => { stageUi.line = words; paint('stage'); },
-    });
+    let out;
+    try {
+      out = await runStageSurvey(p, {
+        start: () => runFilesystemStageSurvey(slug, which),
+        onLine: (words) => { stageUi.line = words; paint('stage'); },
+      });
+    } catch (e) {
+      out = { failed: [(e && e.message) || String(e)] };      // not started (refused: another press is running)
+    }
     stageUi.error = out.failed.join(' · ');
     await read();
     paint('');
@@ -982,13 +977,11 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
         } catch (e) { layoutError = e.message || String(e); }
       }
       else if (act === 'derive') {
-        // Each step is queued and polled to its end; a failed one is said with its own reason, the others still run.
-        const failed = [];
-        for (const id of derivable(view)) {
-          const started = await runFilesystemAnalysis(slug, id);
-          const f = activityFailure(await pollActivity(started.activity_id, { intervalMs: 500 }));
-          if (f) failed.push(`${id}: ${failureText(f)}`);
-        }
+        // ONE queued server run (T71-1): its steps run in turn in the worker; a failed one is said with its own reason, the
+        // others still run. The page follows the run's row; leaving the page stops nothing.
+        const out = await runFilesystemDerive(slug);
+        if (!(out && out.activity_id)) throw new Error('Derive could not be started');
+        const { failed } = await followChain(out.activity_id, { onLine: (w) => { queuedLine = w; paint(act); } });
         if (failed.length) error = failed.join(' · ');
       }
     } catch (e) {
@@ -1005,10 +998,10 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   host.innerHTML = folderSurveyReadingHtml();
   await read();
   paint('');
-  // A stage survey the person left mid-way (the page closed between its steps): said once, with the press to run it again.
+  // How this stage's last survey ended when it did not finish (a step failed, or the server lost the run): said once.
   if (stage) {
     listActivity(30, { entityType: 'filesystem', entitySlug: slug }).then((rows) => {
-      const words = stoppedWords(Array.isArray(rows) ? rows : [], stage);
+      const words = lastRunWords(Array.isArray(rows) ? rows : [], stage);
       if (words && !stageUi.line) { stageUi.last = words; paint(''); }
     }).catch(() => {});
   }
@@ -1018,6 +1011,23 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       const running = await findRunningPress(slug);
       if (!running) return;
       const act = pressIdOf(running);
+      if (CHAIN_PRESSES.includes(act)) {
+        // A chain (a stage's survey, Derive) still going on the server: follow its row to its end, as the press does.
+        const c = chainRunOf(running) || {};
+        const mine = act === 'stage-survey' && stage && c.stage === stage;
+        const onLine = (w) => { if (mine) stageUi.line = w; else queuedLine = w; paint(mine ? 'stage' : act); };
+        onLine(pressLineOf(running));
+        const { failed, stepsRun } = await followChain(running.id, { onLine });
+        if (mine) {
+          // ends with the same words the press ends with
+          stageUi.line = stepsRun === undefined && failed.length ? failed[0] : STAGE_SURVEY_WORDS.done(stepsRun ?? (c.m || 0), failed.length);
+          stageUi.error = failed.join(' · ');
+        } else if (failed.length) error = failed.join(' · ');
+        await read();
+        paint('');
+        onChange(act === 'derive' ? 'derive' : (c.stage === 'scouting' ? 'survey' : `stage-${c.stage}`), { failed: !!failed.length });
+        return;
+      }
       queuedLine = pressLineOf(running);
       paint(act);
       await follow(running.id, act);

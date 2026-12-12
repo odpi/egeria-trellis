@@ -227,6 +227,13 @@ def _handle_filesystem_press_run(target: dict, result_ref: str) -> RunOutcome:
     return filesystem_press.run(target, result_ref)
 
 
+def _handle_database_chain_run(target: dict, result_ref: str) -> RunOutcome:
+    """A database's multi-step press on Start as one run, its steps in turn (T71-1 server chain runs)."""
+    from resource_explorer import database_chain
+
+    return database_chain.run_chain(target, result_ref)
+
+
 def _handle_open_data_analysis_run(target: dict, result_ref: str) -> RunOutcome:
     """One analysis of one open data dataset (TR-54 B1): the open-data twin of `_handle_filesystem_analysis_run`. Stored,
     never published, and it executes as the person who pressed (the queue's `requested_by`)."""
@@ -478,6 +485,7 @@ HANDLERS: dict[str, Callable[[dict, str], RunOutcome]] = {
     "database_analysis_run": _handle_database_analysis_run,
     "filesystem_analysis_run": _handle_filesystem_analysis_run,
     "filesystem_press_run": _handle_filesystem_press_run,
+    "database_chain_run": _handle_database_chain_run,
     "open_data_analysis_run": _handle_open_data_analysis_run,
     "stage_batch": _handle_stage_batch,
     "scouting_scan": _handle_scouting_scan,

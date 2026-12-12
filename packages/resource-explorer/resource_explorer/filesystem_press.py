@@ -33,7 +33,11 @@ RUN_KIND = "filesystem_press_run"
 #: press id (the card's `data-fs-act`) -> the press's label in the activity log.
 WHAT = {"survey": "Survey", "measure": "Measure beside Egeria's survey", "read-narratives": "Read narrative files",
         "profile": "Profile data files", "match-classes": "Match data classes", "fingerprints": "Publish fingerprints",
-        "layout-publish": "Publish layout to Egeria", "layout-compare": "Compare layout with Egeria"}
+        "layout-publish": "Publish layout to Egeria", "layout-compare": "Compare layout with Egeria",
+        "stage-survey": "Stage survey", "derive": "Derive"}
+#: The presses that are a chain of steps run in turn by ONE queued run (T71-1 server chain runs, filesystem_chain.py):
+#: a stage's survey and Derive. The page only follows the run's rows; leaving the page stops nothing.
+CHAIN_PRESSES = frozenset({"stage-survey", "derive"})
 #: The presses that need the person's own Egeria session while they run. "layout-compare" is not one: it reads only what
 #: Resource Explorer holds and walks the folder (layout_compare_run), and calls no Egeria.
 NEEDS_SESSION = frozenset({"profile", "match-classes", "fingerprints", "layout-publish"})
@@ -47,6 +51,10 @@ def label(target: dict) -> str:
     from resource_explorer.filesystem_stage_surveys import chain_label, chain_of
 
     what = WHAT.get(target.get("press"), "Press")
+    if target.get("press") == "stage-survey":
+        from resource_explorer.filesystem_stage_surveys import STAGE_LABEL
+
+        return f"{STAGE_LABEL.get(target.get('stage') or '', 'Stage')} survey"
     if target.get("press") == "layout-publish" and target.get("profile_id"):
         what = f"{what} ({target['profile_id']}, {target.get('mode') or 'advisory'})"
     elif target.get("press") == "layout-compare" and target.get("profile_id"):
@@ -59,6 +67,20 @@ def label(target: dict) -> str:
     return f"{what} {chain_label(chain['stage'], chain['n'], chain['m'])}" if chain else what
 #: Only one of these runs anywhere in Resource Explorer at a time.
 ONE_AT_A_TIME_ACROSS_RE = frozenset({"read-narratives"})
+
+
+def _reads_narratives(t: dict) -> bool:
+    """Whether a press (or a chain, by one of its steps) reads narrative files in full: one at a time across RE."""
+    if t.get("press") in ONE_AT_A_TIME_ACROSS_RE:
+        return True
+    return any((s or {}).get("press") in ONE_AT_A_TIME_ACROSS_RE for s in (t.get("steps") or []))
+
+
+def _needs_session(t: dict) -> bool:
+    """Whether a press (or a chain, by one of its steps) needs the person's own Egeria session while it runs."""
+    if t.get("press") in NEEDS_SESSION:
+        return True
+    return any((s or {}).get("press") in NEEDS_SESSION for s in (t.get("steps") or []))
 
 
 def _hhmm(iso: str) -> str:
@@ -97,7 +119,7 @@ def expire_unclaimed(registry, slug: str, press: str, *, now: datetime | None = 
             continue
         if (row.get("enqueued_at") or "") >= cutoff:
             continue
-        if t.get("slug") != slug and not (press in ONE_AT_A_TIME_ACROSS_RE and t.get("press") in ONE_AT_A_TIME_ACROSS_RE):
+        if t.get("slug") != slug and not (press in ONE_AT_A_TIME_ACROSS_RE and _reads_narratives(t)):
             continue
         if registry.fail_queued_run(row["id"], UNCLAIMED_WORDS):
             presser_hold.release(row["id"])
@@ -111,7 +133,7 @@ def expire_unclaimed(registry, slug: str, press: str, *, now: datetime | None = 
 def in_flight_words(existing: dict, slug: str, press: str) -> str:
     """Why a press is refused: what already runs, since when, for whom. Plain words, no ids."""
     t = existing.get("target_decoded") or {}
-    what = WHAT.get(t.get("press"), "A press")
+    what = label({k: v for k, v in t.items() if k != "chain"}) if t.get("press") in WHAT else "A press"
     state = existing.get("state") or "queued"
     when = _hhmm(existing.get("claimed_at") if state != "queued" and existing.get("claimed_at") else existing.get("enqueued_at") or "")
     verb = "queued" if state == "queued" else "running"
@@ -134,15 +156,32 @@ def _open_activity(registry, slug: str, press: str, by: str, target: dict | None
         entity_name=fs.display_name if fs else slug, entity_location="", status="running",
         summary=f"{what} · by {by or 'an unnamed caller'} · queued",
         detail=json.dumps({"press": what, "press_id": press, "by": by, "stage": "queued", "queued_at": _now_iso(),
-                           **({"chain": (target or {}).get("chain")} if (target or {}).get("chain") else {})})))
+                           **({"chain": (target or {}).get("chain")} if (target or {}).get("chain") else {}),
+                           **({"chain_run": chain_run_of(target)} if press in CHAIN_PRESSES else {})})))
     return entry_id
+
+
+def chain_run_of(target: dict | None, n: int = 0, step: str = "") -> dict:
+    """A chain run's place, on its own activity row: {stage, m} and, once a step runs, {n, step}. Its own key, never
+    `chain` (that is a single step's place in a stage survey, which the stage card reads)."""
+    t = target or {}
+    out: dict = {"press_id": t.get("press") or "", "stage": t.get("stage") or "", "m": len(t.get("steps") or [])}
+    if n:
+        out.update(n=n, step=step)
+    return out
 
 
 def enqueue(registry, slug: str, press: str, *, publish: bool = False, content: str = "",
             chain: dict | None = None, extra: dict | None = None) -> dict | None:
     """Queue one press. Returns the route's answer, or None when this press cannot be queued HERE (it needs the person's
     Egeria session and this process cannot hold it): the caller then answers exactly as it always did. Raises
-    `HTTPException(409)` with the in-flight words when the press (or, for narratives, any narrative read) is in flight."""
+    `HTTPException(409)` with the in-flight words when the press (or, for narratives, any narrative read) is in flight.
+
+    A chain (CHAIN_PRESSES: a stage's survey, Derive) is ALWAYS queued, never None: it must outlive the page. Where one of
+    its steps needs the person's session it is held as for a single press when this process can; where it cannot, the
+    chain is queued without it and that step says so when its turn comes (filesystem_chain), the rest still running. A
+    second press of the SAME chain while it is in flight answers that run (`status: "running"`, its activity id) rather
+    than starting another; anything else in flight on the file system is the 409, as for any press."""
     from fastapi import HTTPException
 
     from resource_explorer import presser_hold, run_queue
@@ -165,26 +204,28 @@ def enqueue(registry, slug: str, press: str, *, publish: bool = False, content: 
     for k, v in (extra or {}).items():
         target.setdefault(k, v)            # a press's own request fields (a layout publish's profile and mode)
     held = False
-    if press in NEEDS_SESSION:
+    is_chain = press in CHAIN_PRESSES
+    if _needs_session(target):
         caller = current_caller.get()
         token = getattr(caller, "egeria_token", None)
-        if not by or not run_queue.consumes_kind_here(RUN_KIND):
-            return None
-        held = presser_hold.hold(run_id, by, token)
-        if not held:
-            return None
-        target["presser"] = by
+        if by and run_queue.consumes_kind_here(RUN_KIND):
+            held = presser_hold.hold(run_id, by, token)
         # Claim affinity: only THIS process (which holds the session) may claim the row while it is alive (non-secret;
         # `registry.claim_next_run` skips a row whose `held_by` is not the claiming process: registry.py, `claimable_by`).
-        held_by = presser_hold.held_by_for(run_id)
-        if held_by:
-            target["held_by"] = held_by
-        else:
+        held_by = presser_hold.held_by_for(run_id) if held else None
+        if held and not held_by:
             presser_hold.release(run_id)
+            held = False
+        if held:
+            target["presser"] = by
+            target["held_by"] = held_by
+        elif not is_chain:
             return None
+        else:
+            target["session"] = "not held"          # its session steps say so when their turn comes
 
     def same(t: dict) -> bool:
-        return t.get("slug") == slug or (press in ONE_AT_A_TIME_ACROSS_RE and t.get("press") in ONE_AT_A_TIME_ACROSS_RE)
+        return t.get("slug") == slug or (_reads_narratives(target) and _reads_narratives(t))
 
     try:
         out = registry.enqueue_run_once(
@@ -197,7 +238,14 @@ def enqueue(registry, slug: str, press: str, *, publish: bool = False, content: 
     if not out["created"]:
         if held:
             presser_hold.release(run_id)
-        raise HTTPException(status_code=409, detail=in_flight_words(out["existing"], slug, press))
+        existing = out["existing"]
+        t = existing.get("target_decoded") or {}
+        if (is_chain and t.get("slug") == slug and t.get("press") == press
+                and (t.get("stage") or "") == (target.get("stage") or "") and existing.get("result_ref")):
+            # The same chain is already going: the press shows that run, never a second one.
+            return {"status": "running", "slug": slug, "press": press, "activity_id": existing["result_ref"],
+                    "run_id": existing.get("id") or "", "words": in_flight_words(existing, slug, press)}
+        raise HTTPException(status_code=409, detail=in_flight_words(existing, slug, press))
     log.info("enqueued %s %s for %s (activity %s)", RUN_KIND, press, slug, out["result_ref"])
     return {"status": "started", "slug": slug, "press": press, "activity_id": out["result_ref"], "run_id": run_id}
 
@@ -259,6 +307,12 @@ def run(target: dict, result_ref: str):
     from resource_explorer.registry import ProjectRegistry
     from resource_explorer.run_queue import RunOutcome, current_run, requested_by
 
+    if target.get("press") in CHAIN_PRESSES:
+        from resource_explorer import filesystem_chain
+
+        return filesystem_chain.run_chain(target, result_ref)
+    from resource_explorer.run_reconciler import process_identity
+
     slug, press = target["slug"], target["press"]
     what = label(target)
     chain = target.get("chain")
@@ -268,7 +322,9 @@ def run(target: dict, result_ref: str):
     registry.update_activity_status(
         result_ref, "running", summary=f"{what} · by {by or 'an unnamed caller'} · started {_hhmm(_now_iso())}",
         detail=json.dumps({"press": what, "press_id": press, "by": by, "stage": "started", "started_at": _now_iso(),
-                           **({"chain": chain} if chain else {})}))
+                           # who runs it (the claim stamped it; this write keeps it), so a run lost to a restart is
+                           # found and said ("Interrupted") by the activity reconciler, never left 'running'
+                           "_runner": process_identity(), **({"chain": chain} if chain else {})}))
     fn = _route_function(press)
     meta = getattr(fn, "press_meta", None)
     outcome_of = meta[1] if meta else None

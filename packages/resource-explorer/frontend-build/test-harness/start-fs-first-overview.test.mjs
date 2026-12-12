@@ -67,6 +67,10 @@ function backend({ card = CARD(), attach = ATTACHED(), list = { cards: [ROW] } }
     if (method === 'GET' && /\/folder-survey$/.test(u)) return ok({ state: 'none', stage_surveys: STAGES });
     if (method === 'POST' && /\/folder-survey$/.test(u)) return ok({ status: 'started', activity_id: 'act-walk', run_id: 'r-walk' });
     if (method === 'GET' && /\/api\/activity\/act-walk/.test(u)) return ok({ id: 'act-walk', status: 'ok', summary: 'walked' });
+    // T71-1: the Scouting steps are ONE server run; the card follows its row to its end.
+    if (method === 'POST' && /\/stage-survey$/.test(u)) return ok({ status: 'started', press: 'stage-survey', activity_id: 'act-chain', run_id: 'r-c' });
+    if (method === 'GET' && /\/api\/activity\/act-chain/.test(u)) return ok({ id: 'act-chain', status: 'ok', summary: 'Scouting survey · by dan · 2 steps run',
+      detail: JSON.stringify({ stage: 'finished', press_id: 'stage-survey', steps_run: 2, failed: [] }) });
     return ok({});
   };
   return calls;
@@ -115,7 +119,8 @@ test('one press attaches the root folder, then runs the Scouting steps, in that 
   const { host, calls } = await mount();
   btn(host).click();
   await tick(300);
-  assert.deepEqual(posts(calls), [`filesystems/${SLUG}/attach-root`, `filesystems/${SLUG}/reach`, `filesystems/${SLUG}/folder-survey`]);
+  assert.deepEqual(posts(calls), [`filesystems/${SLUG}/attach-root`, `filesystems/${SLUG}/stage-survey`],
+    'attach, then ONE run of the Scouting steps (Check, then the walk, run by the server)');
   assert.equal(cardEl(host).querySelector('[data-start-error]'), null, 'nothing failed');
 });
 
@@ -151,7 +156,7 @@ test('an attached file system: "Get a quick overview" runs the survey only, as b
   assert.equal(btn(host).title, 'Runs the Scouting steps; usually takes minutes.');
   btn(host).click();
   await tick(300);
-  assert.deepEqual(posts(calls), [`filesystems/${SLUG}/reach`, `filesystems/${SLUG}/folder-survey`], 'no attach');
+  assert.deepEqual(posts(calls), [`filesystems/${SLUG}/stage-survey`], 'no attach: one run of the Scouting steps');
 });
 
 test('a Lab file system keeps the overview alone, and its hover says nothing is sent to Egeria', async () => {

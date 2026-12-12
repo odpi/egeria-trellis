@@ -19,9 +19,9 @@
  *
  * app.js owns navigation: `mountStart(host, deps)` is given `onOpen(link)` (open the workbench at a link) and
  * `onAdd(kind)` (open that kind's existing register flow). Pure functions are exported for the tests. */
-import { getStartCards, getStartCard, queueRepoScoutingScan, getFolderSurvey, checkFilesystemReach,
-  queueFilesystemPress, runFilesystemAnalysis, pollActivity, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData,
-  runAnalysis, attachFilesystemRoot } from '/static/re-api.js';
+import { getStartCards, getStartCard, queueRepoScoutingScan, getFolderSurvey,
+  queueFilesystemPress, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData,
+  attachFilesystemRoot, runFilesystemStageSurvey, runDatabaseChain } from '/static/re-api.js';
 import { kindNoun, kindTitle } from '/static/next/kind-names.js';
 import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { QUEUE_WORDS, pressLineOf, followPress } from '/static/next/fs-press-queue.js';
@@ -639,42 +639,28 @@ export function startPageHtml(list, f = DEFAULT_FILTERS) {
 
 const cardKey = (kind, slug) => `${kind}/${slug}`;
 
-/** A file system's quick overview: the Scouting stage survey, the same steps and calls as the workbench press. */
-/** A file system's own calls for a step list: the queued presses, followed to their end, and the library steps. */
-function fileSystemIo(slug, onLine) {
-  return {
-    check: (chain) => checkFilesystemReach(slug, chain),
-    queue: (act, body) => queueFilesystemPress(slug, act, body),
-    follow: async (id) => {
-      const { entry, unclaimed } = await followPress(id, { onTick: (e) => onLine(pressLineOf(e)) });
-      if (unclaimed) return QUEUE_WORDS.unclaimed;
-      const f = activityFailure(entry);
-      return f ? failureText(f) : '';
-    },
-    analysis: (id, chain) => runFilesystemAnalysis(slug, id, { chain }),
-    poll: (id) => pollActivity(id, { intervalMs: 500 }),
-    failureOf: (entry) => { const f = activityFailure(entry); return f ? failureText(f) : ''; },
-    onLine,
-  };
-}
+/** A file system's quick overview: the Scouting stage survey, ONE queued server run (T71-1) as the workbench's press. */
+const fileSystemIo = (slug, onLine) => ({ start: () => runFilesystemStageSurvey(slug, 'scouting'), onLine });
 
-/** A database's own calls for a step list: each analysis on the workbench's per-card route, followed to its end. */
-function databaseIo(slug, onLine) {
-  return {
-    analysis: (id) => runAnalysis(slug, id, 'database', { pressedOn: 'Start' }),
-    poll: (id) => pollActivity(id, { intervalMs: 500 }),
-    failureOf: (entry) => { const f = activityFailure(entry); return f ? failureText(f) : ''; },
-    onLine,
-  };
-}
+/** A database's multi-step press: ONE queued server run (T71-1, database_chain) whose steps run in turn in the worker,
+ *  each on the workbench's per-card route's own row. `name` 'scouting' (the quick overview) or 'match'. */
+const databaseIo = (slug, name, onLine) => ({ start: () => runDatabaseChain(slug, name), onLine });
 
 /** "Match data classes" on a surveyed card that was never matched: the workbench's own match press (start_summary
- *  MATCH_STEPS), one step, followed to its end. */
+ *  MATCH_STEPS). A database's is ONE queued server run. A file system's is its one queued press (it needs the person's
+ *  Egeria session: queued where this server can hold it, else it runs in the request), followed to its end. */
 const MATCH_RUN_KINDS = { filesystem_match: 'filesystem', database_match: 'db' };
-function matchClasses(kind, slug, steps, onLine) {
+async function matchClasses(kind, slug, steps, onLine) {
   const p = { stage: 'analysis', label: 'Data class match', steps: steps || [] };
   if (!p.steps.length) throw new Error('there is no data-class match to run');
-  return runStageSurvey(p, kind === 'db' ? databaseIo(slug, onLine) : fileSystemIo(slug, onLine));
+  if (kind === 'db') return runStageSurvey(p, databaseIo(slug, 'match', onLine));
+  const out = await queueFilesystemPress(slug, 'match-classes');
+  if (!(out && out.status === 'started' && out.activity_id)) { onLine(STAGE_SURVEY_WORDS.done(1, 0)); return { failed: [] }; }
+  const { entry, unclaimed } = await followPress(out.activity_id, { onTick: (e) => onLine(pressLineOf(e)) });
+  const f = unclaimed ? QUEUE_WORDS.unclaimed : (activityFailure(entry) ? failureText(activityFailure(entry)) : '');
+  const failed = f ? [STAGE_SURVEY_WORDS.stepFailed(p.steps[0].label || 'Match data classes', f)] : [];
+  onLine(STAGE_SURVEY_WORDS.done(1, failed.length));
+  return { failed };
 }
 
 /** The combined press's first half: attach the root folder (attach-root, which also runs the reach probe). Returns ''
@@ -707,17 +693,17 @@ async function fileSystemOverview(slug, onLine, { attachFirst = false } = {}) {
   return runStageSurvey(p, fileSystemIo(slug, onLine));
 }
 
-/** A database's quick overview: its Scouting analyses in turn (`steps`, start_summary.DATABASE_SCOUTING_STEPS), each
- *  a queued run on the workbench's per-card route, followed to its end. A failed step never stops the rest. */
+/** A database's quick overview: its Scouting analyses (`steps`, start_summary.DATABASE_SCOUTING_STEPS) as ONE queued
+ *  server run, each step in turn on the per-card route's own row, followed to its end. A failed step never stops the rest. */
 function databaseOverview(slug, steps, onLine) {
   const p = { stage: 'scouting', label: 'Scouting', steps: steps || [] };
   if (!p.steps.length) throw new Error('this database has no Scouting steps to run');
-  return runStageSurvey(p, databaseIo(slug, onLine));
+  return runStageSurvey(p, databaseIo(slug, 'scouting', onLine));
 }
 
 /** Run a card's button: the quick overview, "Survey again" (the same press) or "Re-import". Repositories queue their
  *  Scouting Scan and open data its re-read, and return at once (the card follows the activity row on its own timer);
- *  file systems and databases run their Scouting steps in turn. */
+ *  file systems and databases queue ONE server run of their Scouting steps and follow it to its end. */
 export async function runOverview(kind, slug, onLine = () => {}, run = '', steps = [], { attachFirst = false } = {}) {
   if (MATCH_RUN_KINDS[run] === kind) return matchClasses(kind, slug, steps, onLine);
   if (kind === 'open_data' || run === 'open_data_reimport') {

@@ -3,25 +3,26 @@
  * what that costs before it starts), then the one press, then the steps on demand (rules C1-C3).
  *
  * The plan is the folder-survey read's `stage_surveys` (filesystem_stage_surveys.plan): per stage its steps, each with its
- * cost words and its estimate ("about N minutes on similar size", or its caps and "not measured yet"). The press runs the
- * steps as Derive runs its steps: one queued run per step, started in turn here, each entry saying "(<Stage> survey, step N
- * of M)". A failed step is said with its own reason and the rest still run. Above the measured threshold the press asks
- * once before it starts. The stage is a suggested order, not a gate: no survey is refused because another stage has not
- * run. Every single step stays pressable on its own on the card below.
+ * cost words and its estimate ("about N minutes on similar size", or its caps and "not measured yet"). The press is ONE
+ * queued server run (T71-1, filesystem_chain): the worker runs the steps in turn, each entry saying "(<Stage> survey, step N
+ * of M)", and the page only follows the run's own row, so leaving the page stops nothing. A failed step is said with its
+ * own reason and the rest still run. Above the measured threshold the press asks once before it starts. The stage is a
+ * suggested order, not a gate: no survey is refused because another stage has not run. Every single step stays pressable
+ * on its own on the card below.
  */
 import { esc } from '/static/next/app.js';
+import { chainRunOf, followChain, pressLineOf } from '/static/next/fs-press-queue.js';
 
 export const STAGE_SURVEY_WORDS = {
   heading: (label) => `${label} survey`,
   press: (stage, label) => (stage === 'scouting' ? 'Get a quick overview' : `Run the ${label} survey`),
   running: 'Running…',
-  help: (label) => `Runs the ${label} survey's steps in turn, each as its own run; each says what it reads before it starts. Any survey can run at any stage.`,
+  help: (label) => `Runs the ${label} survey's steps in turn, as one run on the server: leaving the page does not stop it. Each step says what it reads before it starts. Any survey can run at any stage.`,
   before: (words) => `before it starts: ${words}`,
   steps: (n) => `${n} step${n === 1 ? '' : 's'}`,
   askTitle: (label) => `Run the ${label} survey?`,
   ask: (words, minutes) => `This survey's measured cost is ${words}, above the ${minutes}-minute mark set for file systems. It runs each step in turn.`,
   askYes: 'Run it',
-  stopped: (n, m) => `stopped after step ${n} of ${m}: the rest did not start (the page was closed) · press to run the survey again`,
   done: (m, failed) => `${m} step${m === 1 ? '' : 's'} run${failed ? ` · ${failed} did not finish` : ''}`,
   stepFailed: (label, why) => `${label}: ${why}`,
   known: 'already known to the catalog',
@@ -69,48 +70,25 @@ export function stageSurveyHtml(plans, stage, ui = {}) {
 /** Whether the press asks once before it starts: the plan says the measured cost is above the threshold. */
 export const asksFirst = (p) => !!(p && p.ask);
 
-/** "stopped after step N of M" when the survey's newest entry is a finished step short of the last and nothing of it is
- *  running; '' otherwise. `entries` are the file system's activity rows, newest first. */
-export function stoppedWords(entries, stage) {
-  const detailOf = (e) => { let d = e && e.detail; if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } } return d || {}; };
-  const mine = (entries || []).filter((e) => { const c = detailOf(e).chain; return c && c.stage === stage; });
+/** How the survey's newest run ended, when it did not finish (a step failed, or the server lost the run in a restart),
+ *  in that run's own words; '' when it finished, is still running, or never ran. `entries` are the file system's activity
+ *  rows, newest first. Nothing on the page drives the steps, so a closed page never stops one and is never said. */
+export function lastRunWords(entries, stage) {
+  const mine = (entries || []).filter((e) => { const c = chainRunOf(e); return c && c.press_id === 'stage-survey' && c.stage === stage; });
   if (!mine.length) return '';
-  const newest = mine[0];
-  const c = detailOf(newest).chain;
-  const status = String(newest.status || '').toLowerCase();
-  if (['running', 'queued', 'pending', 'claimed', 'submitted'].includes(status)) return '';
-  return Number(c.n) < Number(c.m) ? STAGE_SURVEY_WORDS.stopped(c.n, c.m) : '';
+  const status = String(mine[0].status || '').toLowerCase();
+  if (['running', 'queued', 'pending', 'claimed', 'submitted', 'ok', 'success', 'succeeded', 'done'].includes(status)) return '';
+  return pressLineOf(mine[0]);
 }
 
-/** Run one stage's survey: each step in turn, one queued run each. `io` = { check, queue, follow, analysis, poll,
- *  failureOf, onLine } (the card's own calls). Resolves { failed: [words] }. A failed step never stops the rest. */
+/** Run a chain of steps: ONE queued server run (`io.start()` posts it and answers `{ status, activity_id }`), whose own
+ *  row the page follows to its end. `io` = { start, onLine }. Resolves { failed: [words] }, each step that did not finish
+ *  as the run recorded it. A failed step never stops the rest; leaving the page stops nothing: the run is the server's. */
 export async function runStageSurvey(p, io) {
-  const steps = (p && p.steps) || [];
-  const m = steps.length;
-  const failed = [];
-  for (const [i, s] of steps.entries()) {
-    const chain = { stage: p.stage, n: i + 1, m };
-    io.onLine(`${s.label} (${p.label} survey, step ${i + 1} of ${m}) · starting`);
-    try {
-      if (s.kind === 'check') {
-        await io.check(chain);
-        io.onLine(`${s.label} (${p.label} survey, step ${i + 1} of ${m}) · done`);
-      } else if (s.kind === 'analysis') {
-        const started = await io.analysis(s.analysis_id, chain);
-        const f = io.failureOf(await io.poll(started.activity_id));
-        if (f) failed.push(STAGE_SURVEY_WORDS.stepFailed(s.label, f));
-      } else {
-        const body = { chain, ...(s.content ? { content: s.content } : {}) };
-        const out = await io.queue(s.press, body);
-        if (out && out.status === 'started' && out.activity_id) {
-          const f = await io.follow(out.activity_id);
-          if (f) failed.push(STAGE_SURVEY_WORDS.stepFailed(s.label, f));
-        }
-      }
-    } catch (e) {
-      failed.push(STAGE_SURVEY_WORDS.stepFailed(s.label, (e && e.message) || String(e)));
-    }
-  }
-  io.onLine(STAGE_SURVEY_WORDS.done(m, failed.length));
+  const m = ((p && p.steps) || []).length;
+  const out = await io.start();
+  if (!out || !out.activity_id) throw new Error('the survey could not be started');
+  const { failed, stepsRun } = await followChain(out.activity_id, { onLine: io.onLine });
+  io.onLine(stepsRun === undefined && failed.length ? failed[0] : STAGE_SURVEY_WORDS.done(stepsRun ?? m, failed.length));
   return { failed };
 }
