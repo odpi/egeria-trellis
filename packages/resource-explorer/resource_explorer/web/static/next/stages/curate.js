@@ -187,6 +187,18 @@ function curateSectionHtml(id, title, extraHeader, inner) {
   </details>`;
 }
 
+/** T71-6 S2: Describe's Findable and What people say, each folded behind one line that says what is in it ("2 tags ·
+ *  group Finance", "1 rating · 1 note"; painted by curate-tabs.js `paintTabSummaries`). The band itself is drawn as
+ *  before, inside the fold, so nothing is removed; the person's choice to open it is remembered like a section's. */
+const FOLD_TITLES = { findable: 'Findable', people: 'What people say' };
+function describeFoldHtml(name) {
+  const id = `curate-fold-${name}`;
+  return `<details id="${id}" data-curate-fold="${name}" ${sectionOpen(id) ? 'open' : ''} class="mb-s4 border-b border-rule pb-s2" style="scroll-margin-top:4rem">
+        <summary class="cursor-pointer text-caveat"><span class="text-caps uppercase tracking-caps text-ink">${esc(FOLD_TITLES[name])}</span>
+          <span data-fold-line="${name}" class="text-ink-muted"></span></summary>
+        <section data-curate-band="${name}" class="mt-s1"></section></details>`;
+}
+
 /** A pane's read failed. A dead session is not this pane's failure: the page banner carries the one sign-in
  *  prompt, so the pane keeps only a short word. */
 function paneError(lead, err, retryKey = '') {
@@ -528,8 +540,8 @@ function tabbedFrameHtml(active) {
       ${tabSummarySlotHtml('curate_describe')}
       <div data-curate-describe-head></div>
       <section data-curate-band="know" class="mb-s4 border-b border-rule pb-s2"></section>
-      <section id="curate-band-findable" data-curate-band="findable" class="mb-s4 border-b border-rule pb-s2"></section>
-      <section id="curate-band-people" data-curate-band="people" class="mb-s4 border-b border-rule pb-s2"></section>
+      ${describeFoldHtml('findable')}
+      ${describeFoldHtml('people')}
       <section data-curate-band="publish" class="mb-s4"></section>
     </div>
     <div data-curate-tab-panel="contents"${hid('curate_contents')}>
@@ -552,8 +564,8 @@ function tabbedFsFrameHtml(active) {
   const hid = (tab) => (tab === active ? '' : ' hidden');
   return `<div data-curate-tab-panel="describe"${hid('curate_describe')}>
       ${tabSummarySlotHtml('curate_describe')}
-      <section id="curate-band-findable" data-curate-band="findable" class="mb-s4 border-b border-rule pb-s2"></section>
-      <section id="curate-band-people" data-curate-band="people" class="mb-s4 border-b border-rule pb-s2"></section>
+      ${describeFoldHtml('findable')}
+      ${describeFoldHtml('people')}
       <section data-curate-band="measures" class="mb-s4 border-b border-rule pb-s2"></section>
       <section data-curate-band="publish" class="mb-s4"></section>
     </div>
@@ -572,8 +584,8 @@ function tabbedDbFrameHtml(active) {
   const hid = (tab) => (tab === active ? '' : ' hidden');
   return `<div data-curate-tab-panel="describe"${hid('curate_describe')}>
       ${tabSummarySlotHtml('curate_describe')}
-      <section id="curate-band-findable" data-curate-band="findable" class="mb-s4 border-b border-rule pb-s2"></section>
-      <section id="curate-band-people" data-curate-band="people" class="mb-s4 border-b border-rule pb-s2"></section>
+      ${describeFoldHtml('findable')}
+      ${describeFoldHtml('people')}
       <section data-curate-band="measures" class="mb-s4 border-b border-rule pb-s2"></section>
       <section data-curate-band="publish" class="mb-s4"></section>
     </div>
@@ -612,6 +624,7 @@ export async function renderCurate(slug) {
     : tabbedFs ? tabbedFsFrameHtml(activeCurateTab()) : bandFrameHtml(entityType === 'filesystem');
   state.curate.summary = {};                           // T71-6 S1: the summary lines start from this resource's own reads
   paintTabSummaries();
+  frame.querySelectorAll('details[data-curate-fold]').forEach((d) => d.addEventListener('toggle', () => rememberSection(d.id, d.open)));
   const host = tabbed || tabbedDb ? frame : frame.querySelector('[data-curate-band="kind"]');
   const band = (name) => frame.querySelector(`[data-curate-band="${name}"]`);
   let publishRepo = null;

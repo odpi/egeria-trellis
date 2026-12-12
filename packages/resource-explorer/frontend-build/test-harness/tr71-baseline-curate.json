@@ -14,45 +14,32 @@
    "by_tab": {
     "describe": {
      "folded": {
-      "controls": 19,
+      "controls": 6,
       "by_type": {
-       "button": 10,
-       "input": 2,
-       "select": 3,
-       "textarea": 2,
-       "summary": 2,
+       "button": 2,
+       "input": 0,
+       "select": 0,
+       "textarea": 0,
+       "summary": 4,
        "link": 0
       },
       "names": [
-       "curate-summary-goto",
-       "curate-summary-goto",
-       "curate-group-select",
-       "curate-group-save",
-       "curate-tag-remove",
-       "curate-tag-remove",
-       "curate-tag-input",
-       "curate-tag-add",
-       "curate-fb-rating",
-       "curate-fb-category",
-       "curate-fb-message",
-       "curate-fb-submit",
-       "textarea",
-       "input:text",
-       "button",
+       "summary-press",
        "summary",
        "summary",
-       "publish-go",
+       "summary",
+       "summary",
        "resurvey-go"
       ]
      },
      "opened": {
       "controls": 20,
       "by_type": {
-       "button": 11,
+       "button": 9,
        "input": 2,
        "select": 3,
        "textarea": 2,
-       "summary": 2,
+       "summary": 4,
        "link": 0
       }
      }
@@ -137,31 +124,18 @@
    "by_tab": {
     "describe": {
      "folded": {
-      "controls": 18,
+      "controls": 5,
       "by_type": {
-       "button": 10,
-       "input": 2,
-       "select": 3,
-       "textarea": 2,
-       "summary": 1,
+       "button": 2,
+       "input": 0,
+       "select": 0,
+       "textarea": 0,
+       "summary": 3,
        "link": 0
       },
       "names": [
-       "curate-summary-goto",
-       "curate-summary-goto",
-       "curate-group-select",
-       "curate-group-save",
-       "curate-tag-remove",
-       "curate-tag-remove",
-       "curate-tag-input",
-       "curate-tag-add",
-       "curate-fb-rating",
-       "curate-fb-category",
-       "curate-fb-message",
-       "curate-fb-submit",
-       "textarea",
-       "input:text",
-       "button",
+       "summary",
+       "summary",
        "summary",
        "db-goto-contents",
        "reports-refresh"
@@ -170,11 +144,11 @@
      "opened": {
       "controls": 18,
       "by_type": {
-       "button": 10,
+       "button": 8,
        "input": 2,
        "select": 3,
        "textarea": 2,
-       "summary": 1,
+       "summary": 3,
        "link": 0
       }
      }
@@ -250,43 +224,30 @@
    "by_tab": {
     "describe": {
      "folded": {
-      "controls": 17,
+      "controls": 4,
       "by_type": {
-       "button": 10,
-       "input": 2,
-       "select": 3,
-       "textarea": 2,
-       "summary": 0,
+       "button": 2,
+       "input": 0,
+       "select": 0,
+       "textarea": 0,
+       "summary": 2,
        "link": 0
       },
       "names": [
-       "curate-summary-goto",
-       "curate-summary-goto",
-       "curate-group-select",
-       "curate-group-save",
-       "curate-tag-remove",
-       "curate-tag-remove",
-       "curate-tag-input",
-       "curate-tag-add",
-       "curate-fb-rating",
-       "curate-fb-category",
-       "curate-fb-message",
-       "curate-fb-submit",
-       "textarea",
-       "input:text",
-       "button",
-       "fs-publish-go",
+       "summary-press",
+       "summary",
+       "summary",
        "reports-refresh"
       ]
      },
      "opened": {
       "controls": 17,
       "by_type": {
-       "button": 10,
+       "button": 8,
        "input": 2,
        "select": 3,
        "textarea": 2,
-       "summary": 0,
+       "summary": 2,
        "link": 0
       }
      }
@@ -324,17 +285,17 @@
  },
  "first_view": {
   "repository": {
-   "describe": 19,
+   "describe": 6,
    "contents": 5,
    "structure": 6
   },
   "database": {
-   "describe": 18,
+   "describe": 5,
    "contents": 3,
    "structure": 2
   },
   "file_system": {
-   "describe": 17,
+   "describe": 4,
    "structure": 2
   }
  },

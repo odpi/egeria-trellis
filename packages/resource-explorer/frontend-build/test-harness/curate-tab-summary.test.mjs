@@ -1,11 +1,12 @@
-/** Behavior: T71-6 S1, each Curate tab opens on one summary line (2026-12-12). Real app.js and router, the shared
+/** Behavior: T71-6 S1 and S2, each Curate tab opens on one summary line; Describe's folds (2026-12-12). Real app.js and router, the shared
  *  T71-6 stub servers (curate-kinds-kit.mjs). What is pinned:
  *    - on every tab of every kind there is exactly ONE summary line, and it is the first thing on the tab;
  *    - it carries at most three counts, and every count that was read links to where that work is done (a zero on
  *      Contents or Structure is words: there is nothing to do there);
  *    - pressing a count lands on its tab and section, with the section open (a <details> section, and the database
  *      scope's own fold);
- *    - Describe leads with the publish state the band shows, then the tags and ratings counts;
+ *    - Describe leads with the publish state the band shows and its ONE press (S2), which presses the band's own
+ *      control; Findable and What people say are folded behind one line each that says what they hold (S2);
  *    - Contents and Structure say the same numbers as their tab labels (one source: curate-counts.js);
  *    - a read that did not arrive says "not read", never 0, and is not a link. */
 import assert from 'node:assert/strict';
@@ -45,8 +46,9 @@ test('every tab of every kind opens on exactly one summary line, with at most th
   }
 });
 
-test('Describe leads with the publish state, then the tags and ratings counts', async () => {
+test('Describe leads with the publish state and its one press (S2); what Findable and What people say hold is on their folded lines', async () => {
   const want = { repository: /^in Egeria/, database: /\S/, file_system: /^root folder/ };
+  const press = { repository: '[data-publish-go]', database: null, file_system: '[data-fs-publish-go]' };
   for (const kind of Object.keys(KINDS)) {
     const { document } = await onTab(kind, 'curate_describe');
     const line = summaryOf(document, 'curate_describe');
@@ -54,19 +56,47 @@ test('Describe leads with the publish state, then the tags and ratings counts', 
     assert.ok(state, `${kind}: the line has a state`);
     assert.match(norm(state), want[kind], `${kind}: state "${norm(state)}"`);
     assert.doesNotMatch(norm(state), /Contents ›/, `${kind}: the state carries no link of its own`);
-    assert.deepEqual(links(line).map(norm).map((w) => w.replace(/^\S+ /, '')), ['2 tags', '1 rating'], kind);
+    assert.equal(links(line).length, 0, `${kind}: Describe carries no counts (they are on the folded lines)`);
+    const p = line.querySelector('[data-summary-press]');
+    if (press[kind]) {
+      assert.ok(p, `${kind}: the press is on the line`);
+      assert.equal(p.dataset.summaryPress, press[kind]);
+      const own = panelOf(document, 'curate_describe').querySelector(`[data-curate-band="publish"] ${press[kind]}`);
+      assert.ok(own && own.hidden, `${kind}: the band's own press is still there, hidden (one press on screen)`);
+      assert.equal(norm(p), norm(own), `${kind}: the same words`);
+    } else {
+      assert.equal(p, null, `${kind}: a database's press is the commit on Contents, not here`);
+    }
+    assert.equal(norm(document.querySelector('[data-fold-line="findable"]')), '· 2 tags · no group', kind);   // the kit's resources are in no group
+    assert.equal(norm(document.querySelector('[data-fold-line="people"]')), '· 1 rating · 2 notes', kind);   // one journal entry and one earlier curator note
+    for (const f of ['findable', 'people']) {
+      const d = document.getElementById(`curate-fold-${f}`);
+      assert.equal(d.tagName, 'DETAILS'); assert.equal(d.open, false, `${kind}: ${f} starts folded`);
+      assert.ok(d.querySelector(`[data-curate-band="${f}"]`), `${kind}: the band is inside its fold (nothing removed)`);
+    }
   }
 });
 
-test('a count lands on its section: tags on Findable, ratings on What people say', async () => {
+test('the line\'s press is the band\'s press: one request, the same one', async () => {
+  const { document } = await onTab('repository', 'curate_describe');
+  const calls = [];
+  const was = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => { calls.push({ url: String(url), method: opts.method || 'GET' }); return was(url, opts); };
+  summaryOf(document, 'curate_describe').querySelector('[data-summary-press]').click();
+  await wait(400);
+  const posts = calls.filter((c) => c.method === 'POST');
+  assert.deepEqual(posts.map((c) => c.url.replace(/^.*\/api\//, '/api/')), ['/api/egeria/egeria_git/publish-report']);
+});
+
+test('a fold opens from a jump and remembers being opened', async () => {
   const { document, app } = await onTab('database', 'curate_describe');
-  const [tags, ratings] = links(summaryOf(document, 'curate_describe'));
-  assert.equal(tags.dataset.curateSummaryGoto, 'curate-band-findable');
-  assert.equal(ratings.dataset.curateSummaryGoto, 'curate-band-people');
-  assert.ok(document.getElementById('curate-band-findable'), 'the Findable band is the target');
-  assert.ok(document.getElementById('curate-band-people'), 'the What people say band is the target');
-  tags.click(); await wait(200);
-  assert.equal(app.state.subTab, 'curate_describe');
+  app.openCurate({ tab: 'curate_describe', section: 'curate-fold-people' });
+  await wait(300);
+  assert.equal(document.getElementById('curate-fold-people').open, true);
+  assert.equal(globalThis.localStorage.getItem('re.curate.collapsed.curate-fold-people'), '0', 'opened is remembered for this viewer');
+  const findable = document.getElementById('curate-fold-findable');
+  findable.open = true; findable.dispatchEvent(new findable.ownerDocument.defaultView.Event('toggle'));
+  assert.equal(globalThis.localStorage.getItem('re.curate.collapsed.curate-fold-findable'), '0', 'a person opening it is remembered');
 });
 
 test('Contents: a repository\'s count opens what it holds; a database\'s opens the scope, unfolded', async () => {
@@ -137,11 +167,9 @@ test('Contents and Structure say the same numbers as their tab labels', async ()
   }
 });
 
-test('a read that did not arrive says "not read", never 0, and is not a link', async () => {
+test('a read that did not arrive says "not read", never 0', async () => {
   const { document } = await onTab('database', 'curate_describe', { fail: ['/api/curate/tags-detail/', '/api/curate/feedback/'] });
-  const line = summaryOf(document, 'curate_describe');
-  assert.match(norm(line), /tags not read/);
-  assert.match(norm(line), /ratings not read/);
-  assert.doesNotMatch(norm(line), /\b0 tags|\b0 ratings/);
-  assert.equal(links(line).length, 0, 'nothing to link to');
+  assert.match(norm(document.querySelector('[data-fold-line="findable"]')), /tags not read/);
+  assert.match(norm(document.querySelector('[data-fold-line="people"]')), /ratings not read/);
+  assert.doesNotMatch(norm(panelOf(document, 'curate_describe').querySelector('summary').parentElement.parentElement), /\b0 tags|\b0 ratings/);
 });

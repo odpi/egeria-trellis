@@ -444,7 +444,11 @@ export function repoSummaryWords(s) {
   if (!s) return 'publish state not read';
   const row = s.row || {};
   if (!s.in_egeria) return 'not in Egeria';
-  return behindCue(row, s.survey) ? 'in Egeria · a newer survey is not published' : 'in Egeria';
+  const waiting = Number((s.goes_out && s.goes_out.count) || 0);
+  const parts = ['in Egeria'];
+  if (behindCue(row, s.survey)) parts.push('a newer survey is not published');
+  if (waiting > 0) parts.push(`${waiting} change${waiting === 1 ? '' : 's'} not sent`);
+  return parts.join(' · ');
 }
 
 /** Tab 1, whole: the three lines, then (after a press) the steps behind "details ▸". */
@@ -655,6 +659,18 @@ export function fsRootStateHtml(v) {
   return `<span data-fs-root="not_attached">${cue('unrun', FS_PUBLISH_WORDS.notAttached)}</span>`;
 }
 
+/** T71-6 S2: the band's publish press goes on Describe's summary line. The line draws its own button that presses
+ *  this one (the same handler and request); this one stays in the band, hidden, so its wiring and feedback words are
+ *  unchanged. Only where the tab has a summary line: without the tabs the band keeps its press in view. */
+export function liftPress(bandEl, selector) {
+  const panel = bandEl && bandEl.closest && bandEl.closest('[data-curate-tab-panel]');
+  if (!panel || !panel.querySelector('[data-curate-tab-summary]')) return;
+  const b = bandEl.querySelector(selector);
+  if (!b) { setTabSummary('curate_describe', 'press', null); return; }
+  b.hidden = true;
+  setTabSummary('curate_describe', 'press', { target: selector, label: b.textContent.trim(), disabled: !!b.disabled, title: b.title || '' });
+}
+
 /** The Describe summary line's state for a file system (T71-6 S1): the same words the band's state line leads with. */
 export function fsSummaryWords(v) {
   if (!v) return 'root folder state not read';
@@ -682,6 +698,7 @@ export async function renderPublishFilesystem(el, slug) {
     go.textContent = v && v.state === 'attached' ? FS_PUBLISH_WORDS.buttonAttached : FS_PUBLISH_WORDS.button;
     host.innerHTML = fsRootStateHtml(v);
     setTabSummary('curate_describe', 'state', fsSummaryWords(v));
+    liftPress(el, '[data-fs-publish-go]');
     bindCopy(host);
     // A failure stays on screen until a press succeeds (a pop-up disappears).
     if (lastFailure) feedback.innerHTML = cue('error', lastFailure);
@@ -815,6 +832,7 @@ export function renderPublishRepo(hosts, slug) {
     }
     if (lastPress) dEl.querySelector('[data-publish-details-host]').innerHTML = pressDetailsHtml(lastPress);
     wire(st);
+    liftPress(dEl, '[data-publish-go]');
     // The Egeria report rows are detail on demand: they sit inside the closed "Show in Egeria ▸" disclosure
     // (read as before, so another stage can still open one report in it).
     mountEgeriaReports(dEl.querySelector('[data-egeria-reports-host]'), { entityType: 'repo', slug, inEgeria: st.in_egeria, heading: false });

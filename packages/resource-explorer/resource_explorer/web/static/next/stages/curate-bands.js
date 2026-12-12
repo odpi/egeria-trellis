@@ -579,6 +579,7 @@ export async function renderFindableBand(el, slug, entityType, status = '') {
   const me = whoAmI();
   const gslug = currentGroupSlug(slug);
   const groups = state.groups || [];
+  setTabSummary('curate_describe', 'group', gslug ? (groups.find((g) => g.slug === gslug)?.display_name || gslug) : '');
   const options = [`<option value="">— Ungrouped —</option>`]
     .concat(groups.map((g) => `<option value="${esc(g.slug)}" ${g.slug === gslug ? 'selected' : ''}>${esc(g.display_name || g.slug)}</option>`));
   if (gslug && !groups.some((g) => g.slug === gslug)) {
@@ -849,7 +850,7 @@ export async function renderClassicNotes(el, slug, entityType, status = '') {
     return;
   }
   if (stale(el, slug)) return;
-  if (!notes.length) { el.innerHTML = status ? `<div class="text-provenance text-ink-muted">${esc(status)}</div>` : ''; return; }
+  if (!notes.length) { el.innerHTML = status ? `<div class="text-provenance text-ink-muted">${esc(status)}</div>` : ''; return 0; }
   const me = whoAmI();
   const unsigned = notes.filter((n) => !n.authored).length;
   el.innerHTML = `<div class="mb-s1 text-caps uppercase tracking-caps text-ink-muted">Earlier curator notes · <span class="tnum">${notes.length}</span> · ${
@@ -880,6 +881,7 @@ export async function renderClassicNotes(el, slug, entityType, status = '') {
         rows && !rows.some((n) => n.id === id) ? 'note deleted' : 'the delete returned, but the note is still in the list');
     });
   }));
+  return notes.length;
 }
 
 /** Notes: the journal (the same component and data as Disposition's) plus
@@ -908,13 +910,23 @@ export async function renderNotesBand(el, slug, entityType) {
   state.curateOnJournal = (ev) => {
     const d = ev.detail || {};
     if (!el.isConnected) { el.ownerDocument.removeEventListener('re:journal-drawn', state.curateOnJournal); return; }
-    if (d.slug === slug && d.entityType === entityType) markJournalCues(el, slug, entityType);
+    if (d.slug === slug && d.entityType === entityType) {
+      markJournalCues(el, slug, entityType);
+      setTabSummary('curate_describe', 'notes', el.querySelectorAll('[data-journal-cue]').length + (state.curateNotesClassic || 0));
+    }
   };
   el.ownerDocument.addEventListener('re:journal-drawn', state.curateOnJournal);
-  await Promise.all([
+  const [entries, classic] = await Promise.all([
     renderJournalEntries(slug, entityType),
     renderClassicNotes(el.querySelector('[data-curate-classic-notes]'), slug, entityType),
   ]);
+  // T71-6 S2: the folded line's note count: the journal's entries and the earlier curator notes. A save re-draws the
+  // journal ('re:journal-drawn'), so the count follows it from the entries on screen.
+  if (!stale(el, slug)) {
+    const classicN = typeof classic === 'number' ? classic : 0;
+    state.curateNotesClassic = classicN;
+    setTabSummary('curate_describe', 'notes', Array.isArray(entries) ? entries.length + classicN : 'failed');
+  }
 }
 
 /** Band 3 as a whole: ratings, then notes. */

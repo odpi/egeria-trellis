@@ -155,8 +155,8 @@ test('tab 1 is ordered: header, What we know, Findable, What people say, Publish
   await openCurate(document);
   const p = document.querySelector('[data-curate-tab-panel="describe"]');
   const order = [...p.children].map((c) => c.dataset.curateTabSummary !== undefined ? 'summary'
-    : c.dataset.curateDescribeHead !== undefined ? 'head' : (c.dataset.curateBand || '?'));
-  // T71-6 S1: the tab opens on its one summary line
+    : c.dataset.curateDescribeHead !== undefined ? 'head' : (c.dataset.curateFold || c.dataset.curateBand || '?'));
+  // T71-6 S1: the tab opens on its one summary line; S2: Findable and What people say are folds
   assert.deepEqual(order, ['summary', 'head', 'know', 'findable', 'people', 'publish']);
   // the Publish band holds the state, the Publish and Re-survey presses and the reports list, and nothing after it
   const pub = p.querySelector('[data-curate-band="publish"]');
