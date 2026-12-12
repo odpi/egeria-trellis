@@ -24,7 +24,16 @@ import { test } from 'node:test';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { wait, TAB_OF, KINDS, mount, curateTabs, panelOf } from './curate-kinds-kit.mjs';
+import { wait, TAB_OF, KINDS, REAL_ROWS, mount, curateTabs, panelOf } from './curate-kinds-kit.mjs';
+
+/** The owner's gate (decision 4, 2026-12-12): fewer than this many controls at first view. */
+const GATE = 20;
+/** Tabs over the gate on the real shape, each with why, for the owner's review (2026-12-12: "we need to review").
+ *  Nothing else may be over: a new tab over the gate fails this test. */
+const KNOWN_OVER = {
+  'database structure': 'the data-class review draws Confirm and Reject on each of its first 20 rows (40 controls); '
+    + 'S5 moved per-row Accept/Reject behind hover or focus for the repository tree only',
+};
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(HERE, 'tr71-baseline-curate.json');
@@ -73,36 +82,46 @@ async function openEverything(document, id) {
   }
 }
 
-async function measure(kind) {
+async function measure(kind, shape = 'small') {
   const out = {};
   // folded: each tab as Curate opens it, pressed in a fresh mount so one tab's opened sections never fold another's
-  const tabs = curateTabs((await mount(kind)).app);
+  const tabs = curateTabs((await mount(kind, { shape })).app);
   for (const id of tabs) {
-    const { document, app } = await mount(kind);
+    const { document, app } = await mount(kind, { shape });
     if (app.state.subTab !== id) { document.querySelector(`[data-subtab="${id}"]`).click(); await wait(400); }
     assert.equal(app.state.subTab, id, `${kind}: the ${id} tab is open`);
     out[TAB_OF[id]] = { folded: count(panelOf(document, id), { names: true }) };
     await openEverything(document, id);
     out[TAB_OF[id]].opened = count(panelOf(document, id));
   }
-  return { tabs: tabs.map((id) => TAB_OF[id]), rows: KINDS[kind].rows, by_tab: out };
+  return { tabs: tabs.map((id) => TAB_OF[id]), rows: shape === 'real' ? REAL_ROWS[kind] : KINDS[kind].rows, by_tab: out };
 }
+
+/** The first-view count per kind and tab, and whether each is under the gate. */
+const firstViewOf = (kinds) => Object.fromEntries(Object.entries(kinds).map(([k, m]) =>
+  [k, Object.fromEntries(Object.entries(m.by_tab).map(([t, c]) => [t, c.folded.controls]))]));
+const underOf = (firstView) => Object.fromEntries(Object.entries(firstView).map(([k, tabs]) =>
+  [k, Object.fromEntries(Object.entries(tabs).map(([t, n]) => [t, n < GATE]))]));
 
 test('T71-6 S0: Curate\'s controls per kind and tab, folded and opened', async () => {
   const kinds = {};
   for (const kind of Object.keys(KINDS)) kinds[kind] = await measure(kind);
-  const firstView = Object.fromEntries(Object.entries(kinds).map(([k, m]) =>
-    [k, Object.fromEntries(Object.entries(m.by_tab).map(([t, c]) => [t, c.folded.controls]))]));
+  const firstView = firstViewOf(kinds);
+  const real = {};
+  for (const kind of Object.keys(KINDS)) real[kind] = await measure(kind, 'real');
+  const realFirst = firstViewOf(real);
   const result = {
     note: 'T71-6 S0 baseline of Curate: per kind and tab, folded (as Curate opens it) and opened (every section open); '
       + 'controls = buttons, visible inputs, selects, textareas, section summaries and links; synthetic fixtures with the rows '
       + 'listed per kind; rewritten with TR71_RECORD=1',
     kinds,
     first_view: firstView,
-    under_20_at_first_view: Object.fromEntries(Object.entries(firstView).map(([k, tabs]) =>
-      [k, Object.fromEntries(Object.entries(tabs).map(([t, n]) => [t, n < 20]))])),
+    under_20_at_first_view: underOf(firstView),
+    // The owner's gate (2026-12-12) is measured on the REAL shape: sizes like the resources Curate is used on.
+    real: { note: 'the same counts on the real-shape fixtures (curate-kinds-kit.mjs REAL); the gate below is asserted on these',
+      kinds: real, first_view: realFirst, under_20_at_first_view: underOf(realFirst) },
   };
-  for (const [k, m] of Object.entries(kinds)) {
+  for (const [k, m] of [...Object.entries(kinds), ...Object.entries(real)]) {
     assert.ok(m.tabs.length >= 2, `${k}: Curate has its tabs (${m.tabs.join(', ')})`);
     for (const [t, c] of Object.entries(m.by_tab)) {
       assert.ok(c.folded.controls > 0, `${k} ${t}: something is drawn`);
@@ -111,4 +130,13 @@ test('T71-6 S0: Curate\'s controls per kind and tab, folded and opened', async (
   }
   if (process.env.TR71_RECORD || !existsSync(OUT)) writeFileSync(OUT, JSON.stringify(result, null, 1) + '\n');
   assert.deepEqual(result, JSON.parse(readFileSync(OUT, 'utf8')));
+  // The gate (owner decision 4, 2026-12-12): under 20 controls at first view, every tab, every kind, on the real shape.
+  // A tab known to be over is named in KNOWN_OVER, for the owner's review; it must still be over (so a fix removes it).
+  for (const [k, tabs] of Object.entries(realFirst)) {
+    for (const [t, n] of Object.entries(tabs)) {
+      const known = KNOWN_OVER[`${k} ${t}`];
+      if (known) assert.ok(n >= GATE, `${k} ${t}: now ${n}, under ${GATE}: take it out of KNOWN_OVER`);
+      else assert.ok(n < GATE, `${k} ${t}: ${n} controls at first view, not under ${GATE}`);
+    }
+  }
 });
