@@ -1004,7 +1004,7 @@ export async function renderCurate(slug) {
         goBtn.insertAdjacentHTML('afterend', `<button type="button" data-one-publish-goto class="cursor-pointer bg-transparent p-0 text-right text-caveat text-accent-ink underline">sent by Publish on Describe ›</button>`);
       }
       const n = manifestCounts({ plan, picks, scope: scope.view, fileTypePicks: curateFileTypePicks() }).n;
-      setTabSummary('curate_describe', 'goes_commit', goBtn.disabled ? '' : n ? `${n} item${n === 1 ? '' : 's'} to catalogue` : 'the curated record');
+      setTabSummary('curate_describe', 'goes_commit', goBtn.disabled ? '' : n ? `${n} item${n === 1 ? '' : 's'} to catalog` : 'the curated record');
     }
     host.querySelector('[data-one-publish-goto]')?.addEventListener('click', goToOnePublish);
   };
