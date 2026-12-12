@@ -131,12 +131,23 @@ export function tabSummaryParts(tabId, ctx) {
     const l = state.curate.commitLine;
     words = l.state === 'running' ? `publishing · step ${l.step} of ${l.steps}` : l.state;
   }
-  return { state: words, counts, press: tabId === 'curate_describe' ? (mine.press || null) : null };
+  const describe = tabId === 'curate_describe';
+  const press = describe && mine.press ? { ...mine.press, disabled: !!mine.press.disabled || !!mine.busy } : null;
+  return { state: words, counts, press,
+    // S3 (a repository): what the one press sends, and how its last sequence went.
+    goes: describe ? goesWords(mine) : '', sequence: describe ? (mine.sequence || '') : '' };
+}
+
+/** T71-6 S3: what a repository's one Publish sends, from the parts each band set: the report, the commit's items
+ *  (Contents) and the architecture (Structure). Empty when no band has said (a database or a file system). */
+export function goesWords(mine) {
+  const parts = [mine.goes_report, mine.goes_commit, mine.goes_architecture].filter(Boolean);
+  return parts.length ? `sends ${parts.join(', ')}` : '';
 }
 
 /** The line: the state, then the counts, each count a link to where it is done. */
 export function tabSummaryHtml(tabId, ctx) {
-  const { state: words, counts, press } = tabSummaryParts(tabId, ctx);
+  const { state: words, counts, press, goes, sequence } = tabSummaryParts(tabId, ctx);
   const countHtml = counts.map((c) => {
     const e = stateEntry(c.cue);
     const glyph = `<span class="font-glyph" aria-hidden="true">${e.glyph}</span>`;
@@ -149,7 +160,11 @@ export function tabSummaryHtml(tabId, ctx) {
   const pressHtml = press
     ? `<button type="button" data-summary-press="${esc(press.target)}" title="${esc(press.title || '')}"${press.disabled ? ' disabled' : ''} class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[1px] text-caveat text-accent-ink disabled:cursor-default disabled:opacity-60">${esc(press.label)}</button>`
     : '';
-  const parts = [words ? `<span data-summary-state class="text-ink">${esc(words)}</span>` : '', ...countHtml, pressHtml].filter(Boolean);
+  const parts = [words ? `<span data-summary-state class="text-ink">${esc(words)}</span>` : '',
+    sequence ? `<span data-summary-sequence class="text-ink">${esc(sequence)}</span>` : '',
+    ...countHtml,
+    goes ? `<span data-summary-goes class="text-ink-muted">${esc(goes)}</span>` : '',
+    pressHtml].filter(Boolean);
   return parts.join(' <span class="text-ink-muted">·</span> ');
 }
 

@@ -32,6 +32,7 @@ import {
 import { mountArchitecturePublish } from '/static/next/stages/architecture-publish.js';
 import { commitStateLineHtml } from '/static/next/stages/curate-scope.js';
 import { setTabSummary } from '/static/next/stages/curate-tabs.js';
+import { holdPress, onePublishOn, runAfterReport, sequenceRunning } from '/static/next/stages/one-publish.js';
 import {
   state, esc, $, ensureRailShowing, copyAsEvidence, openCurrentInvestigationStage, openCurate,
 } from '/static/next/app.js';
@@ -662,13 +663,13 @@ export function fsRootStateHtml(v) {
 /** T71-6 S2: the band's publish press goes on Describe's summary line. The line draws its own button that presses
  *  this one (the same handler and request); this one stays in the band, hidden, so its wiring and feedback words are
  *  unchanged. Only where the tab has a summary line: without the tabs the band keeps its press in view. */
-export function liftPress(bandEl, selector) {
+export function liftPress(bandEl, selector, busy = false) {
   const panel = bandEl && bandEl.closest && bandEl.closest('[data-curate-tab-panel]');
   if (!panel || !panel.querySelector('[data-curate-tab-summary]')) return;
   const b = bandEl.querySelector(selector);
   if (!b) { setTabSummary('curate_describe', 'press', null); return; }
   b.hidden = true;
-  const copy = () => setTabSummary('curate_describe', 'press', { target: selector, label: b.textContent.trim(), disabled: !!b.disabled, title: b.title || '' });
+  const copy = () => setTabSummary('curate_describe', 'press', { target: selector, label: b.textContent.trim(), disabled: !!b.disabled || busy, title: b.title || '' });
   copy();
   // The band's handlers disable and relabel this button while a publish or a re-survey runs, without a redraw. The
   // summary's press follows every such change, so it shows the press running and cannot be pressed twice (Reviewer,
@@ -819,6 +820,9 @@ export function renderPublishRepo(hosts, slug) {
     }
     if (stale(dEl, slug)) return;
     draw(s);
+    // T71-6 S3: the summary says what the architecture step would write. Its plan is read when Structure first opens
+    // (it is not read on Describe); until then the words name it without a count.
+    if (onePublishOn(dEl)) setTabSummary('curate_describe', 'goes_architecture', 'the accepted components and blueprints');
   })();
 
   /** The project answer changed or was re-read: Curate's own plan (the commit blockers) follows it. */
@@ -838,7 +842,9 @@ export function renderPublishRepo(hosts, slug) {
     }
     if (lastPress) dEl.querySelector('[data-publish-details-host]').innerHTML = pressDetailsHtml(lastPress);
     wire(st);
-    liftPress(dEl, '[data-publish-go]');
+    // T71-6 S3: what the one press sends, first part. The report's press also sends tags, group and feedback.
+    setTabSummary('curate_describe', 'goes_report', onePublishOn(dEl) ? 'the report with tags, group and feedback' : '');
+    liftPress(dEl, '[data-publish-go]', sequenceRunning(slug));
     // The Egeria report rows are detail on demand: they sit inside the closed "Show in Egeria ▸" disclosure
     // (read as before, so another stage can still open one report in it).
     mountEgeriaReports(dEl.querySelector('[data-egeria-reports-host]'), { entityType: 'repo', slug, inEgeria: st.in_egeria, heading: false });
@@ -861,7 +867,12 @@ export function renderPublishRepo(hosts, slug) {
     const feedback = dEl.querySelector('[data-publish-feedback]');
     const gate = dEl.querySelector('[data-publish-gate]');
     const press = async (withoutProject, fromRow = false) => {
-      if (go.dataset.pending) return;                       // a second press is ignored
+      if (go.dataset.pending || sequenceRunning(slug)) return;   // a second press is ignored, as is one mid-sequence
+      // T71-6 S3: on the tabbed Curate panels this press is the one Publish: the report, then the commit, then the
+      // architecture (one-publish.js). Without the summary line it is the report alone, as before.
+      const sequence = onePublishOn(dEl);
+      const after = (outcome) => (sequence ? runAfterReport(slug, outcome) : null);
+      if (sequence) holdPress(true);
       go.dataset.pending = '1';
       go.disabled = true;
       const idle = go.textContent;
@@ -882,6 +893,8 @@ export function renderPublishRepo(hosts, slug) {
           if (fb && c.word) fb.innerHTML = cue(CONFIRM_CUE[c.state] || 'queued', c.word);
           const failures = pressFailures(out, st);
           if (failures.length) showPublishFailure(dEl.ownerDocument, failures, () => dEl.querySelector('[data-publish-go]')?.click());
+          // The next steps go only when the report's own press finished cleanly.
+          await after(failures.length ? { state: 'failed', word: 'report not finished' } : { state: 'done', word: 'report sent' });
         }
         // The word follows the re-read row, never the click.
         if (fromRow && st) tellRow(st.row && st.row.word === 'published' ? cue('measured', 'published') : cue('error', 'not published'));
@@ -901,6 +914,7 @@ export function renderPublishRepo(hosts, slug) {
             cue('unrun', 'needs a project', NO_PROJECT_SENTENCE)} ${
             linkButton('data-publish-gate-goto="curate_contents"', 'Contents ›')}</div>`;
           g2.querySelector('[data-publish-gate-goto]').addEventListener('click', () => openCurate({ tab: 'curate_contents' }));
+          await after({ state: 'failed', word: 'report needs a project' });
           return;
         }
         try { await reread(); } catch { /* the failure below is what matters */ }
@@ -920,6 +934,9 @@ export function renderPublishRepo(hosts, slug) {
             : cue('error', `not published · ${err.message}`);
         if (fromRow) tellRow(err.status === 403 ? cue('no_access', 'not permitted', err.message)
           : err.status === 409 ? cue('running', 'already running') : cue('error', 'not published', err.message));
+        await after({ state: 'failed', word: err.status === 403 ? 'report not permitted'
+          : err.status === 409 ? (err.message.startsWith('no survey') ? 'no survey kept · no report' : 'a report publish is already running')
+            : 'report not published' });
       }
     };
     go?.addEventListener('click', () => press(false));
