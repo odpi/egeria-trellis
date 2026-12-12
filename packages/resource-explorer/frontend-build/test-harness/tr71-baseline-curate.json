@@ -14,9 +14,9 @@
    "by_tab": {
     "describe": {
      "folded": {
-      "controls": 17,
+      "controls": 19,
       "by_type": {
-       "button": 8,
+       "button": 10,
        "input": 2,
        "select": 3,
        "textarea": 2,
@@ -24,6 +24,8 @@
        "link": 0
       },
       "names": [
+       "curate-summary-goto",
+       "curate-summary-goto",
        "curate-group-select",
        "curate-group-save",
        "curate-tag-remove",
@@ -44,9 +46,9 @@
       ]
      },
      "opened": {
-      "controls": 18,
+      "controls": 20,
       "by_type": {
-       "button": 9,
+       "button": 11,
        "input": 2,
        "select": 3,
        "textarea": 2,
@@ -57,9 +59,9 @@
     },
     "contents": {
      "folded": {
-      "controls": 4,
+      "controls": 5,
       "by_type": {
-       "button": 2,
+       "button": 3,
        "input": 0,
        "select": 0,
        "textarea": 0,
@@ -67,6 +69,7 @@
        "link": 0
       },
       "names": [
+       "curate-summary-goto",
        "copy-guid",
        "forget-open",
        "summary",
@@ -74,9 +77,9 @@
       ]
      },
      "opened": {
-      "controls": 19,
+      "controls": 20,
       "by_type": {
-       "button": 14,
+       "button": 15,
        "input": 3,
        "select": 0,
        "textarea": 0,
@@ -87,9 +90,9 @@
     },
     "structure": {
      "folded": {
-      "controls": 5,
+      "controls": 6,
       "by_type": {
-       "button": 1,
+       "button": 2,
        "input": 0,
        "select": 0,
        "textarea": 0,
@@ -97,6 +100,7 @@
        "link": 0
       },
       "names": [
+       "curate-summary-goto",
        "architecture-go",
        "summary",
        "summary",
@@ -105,9 +109,9 @@
       ]
      },
      "opened": {
-      "controls": 25,
+      "controls": 26,
       "by_type": {
-       "button": 15,
+       "button": 16,
        "input": 5,
        "select": 0,
        "textarea": 0,
@@ -133,9 +137,9 @@
    "by_tab": {
     "describe": {
      "folded": {
-      "controls": 16,
+      "controls": 18,
       "by_type": {
-       "button": 8,
+       "button": 10,
        "input": 2,
        "select": 3,
        "textarea": 2,
@@ -143,6 +147,8 @@
        "link": 0
       },
       "names": [
+       "curate-summary-goto",
+       "curate-summary-goto",
        "curate-group-select",
        "curate-group-save",
        "curate-tag-remove",
@@ -162,9 +168,9 @@
       ]
      },
      "opened": {
-      "controls": 16,
+      "controls": 18,
       "by_type": {
-       "button": 8,
+       "button": 10,
        "input": 2,
        "select": 3,
        "textarea": 2,
@@ -175,9 +181,9 @@
     },
     "contents": {
      "folded": {
-      "controls": 1,
+      "controls": 3,
       "by_type": {
-       "button": 1,
+       "button": 3,
        "input": 0,
        "select": 0,
        "textarea": 0,
@@ -185,13 +191,15 @@
        "link": 0
       },
       "names": [
+       "curate-summary-goto",
+       "curate-summary-goto",
        "scope-collapse"
       ]
      },
      "opened": {
-      "controls": 31,
+      "controls": 33,
       "by_type": {
-       "button": 20,
+       "button": 22,
        "input": 10,
        "select": 0,
        "textarea": 0,
@@ -242,9 +250,9 @@
    "by_tab": {
     "describe": {
      "folded": {
-      "controls": 15,
+      "controls": 17,
       "by_type": {
-       "button": 8,
+       "button": 10,
        "input": 2,
        "select": 3,
        "textarea": 2,
@@ -252,6 +260,8 @@
        "link": 0
       },
       "names": [
+       "curate-summary-goto",
+       "curate-summary-goto",
        "curate-group-select",
        "curate-group-save",
        "curate-tag-remove",
@@ -270,9 +280,9 @@
       ]
      },
      "opened": {
-      "controls": 15,
+      "controls": 17,
       "by_type": {
-       "button": 8,
+       "button": 10,
        "input": 2,
        "select": 3,
        "textarea": 2,
@@ -283,9 +293,9 @@
     },
     "structure": {
      "folded": {
-      "controls": 1,
+      "controls": 2,
       "by_type": {
-       "button": 0,
+       "button": 1,
        "input": 0,
        "select": 0,
        "textarea": 0,
@@ -293,13 +303,14 @@
        "link": 0
       },
       "names": [
+       "curate-summary-goto",
        "fs-review-line"
       ]
      },
      "opened": {
-      "controls": 9,
+      "controls": 10,
       "by_type": {
-       "button": 8,
+       "button": 9,
        "input": 0,
        "select": 0,
        "textarea": 0,
@@ -313,18 +324,18 @@
  },
  "first_view": {
   "repository": {
-   "describe": 17,
-   "contents": 4,
-   "structure": 5
+   "describe": 19,
+   "contents": 5,
+   "structure": 6
   },
   "database": {
-   "describe": 16,
-   "contents": 1,
+   "describe": 18,
+   "contents": 3,
    "structure": 2
   },
   "file_system": {
-   "describe": 15,
-   "structure": 1
+   "describe": 17,
+   "structure": 2
   }
  },
  "under_20_at_first_view": {

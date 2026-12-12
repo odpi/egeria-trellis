@@ -154,8 +154,10 @@ test('tab 1 is ordered: header, What we know, Findable, What people say, Publish
   const { document } = await setUp(withKnow());
   await openCurate(document);
   const p = document.querySelector('[data-curate-tab-panel="describe"]');
-  const order = [...p.children].map((c) => c.dataset.curateDescribeHead !== undefined ? 'head' : (c.dataset.curateBand || '?'));
-  assert.deepEqual(order, ['head', 'know', 'findable', 'people', 'publish']);
+  const order = [...p.children].map((c) => c.dataset.curateTabSummary !== undefined ? 'summary'
+    : c.dataset.curateDescribeHead !== undefined ? 'head' : (c.dataset.curateBand || '?'));
+  // T71-6 S1: the tab opens on its one summary line
+  assert.deepEqual(order, ['summary', 'head', 'know', 'findable', 'people', 'publish']);
   // the Publish band holds the state, the Publish and Re-survey presses and the reports list, and nothing after it
   const pub = p.querySelector('[data-curate-band="publish"]');
   for (const sel of ['[data-publish-go]', '[data-resurvey-go]', '[data-egeria-reports]']) assert.ok(pub.querySelector(sel), sel);

@@ -69,6 +69,11 @@ export const TAB_OF_SECTION = {
   'curate-sec-relates': 'curate_structure',
   'curate-sec-what-holds': 'curate_contents',
   'curate-sec-writes': 'curate_contents',
+  // T71-6 S1: what the tab summary lines' counts link to
+  'curate-band-findable': 'curate_describe',
+  'curate-band-people': 'curate_describe',
+  'curate-db-scope': 'curate_contents',
+  'curate-fs-review': 'curate_structure',
 };
 
 export const tabOfSection = (sectionId) => TAB_OF_SECTION[sectionId] || null;

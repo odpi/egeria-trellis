@@ -98,7 +98,7 @@ import { coverageHtml } from '/static/next/stages/curate-coverage.js';
 // Stage-specific leading tabs (Brief S0, dormant): the gate and ids are a leaf module, the label counts and the
 // running-commit line need `state`.
 import { STAGE_TAB_ENTRIES, STAGE_TAB_IDS, isStageTabId, stageTabsOn, stageTabIds } from '/static/next/stages/stage-tabs.js';
-import { tabCountsHtml, commitLineHtml, bindCommitLine } from '/static/next/stages/curate-tabs.js';
+import { tabCountsHtml, commitLineHtml, bindCommitLine, paintTabSummaries } from '/static/next/stages/curate-tabs.js';
 import { inventoryHeaderText, nodeSourceLine, credentialLineText } from '/static/next/stages/scope-sources.js';
 import { surveySourceWord, threeNumberLine, fkTarget } from '/static/next/stages/db-report.js';
 // Analysis (RULING-SUBRESOURCES-PLACEMENT.md, 2026-09-22) -- Sub-Resources'
@@ -4613,6 +4613,8 @@ export function refreshStageRail() {
   if (!host) return;
   host.innerHTML = subTabsHtml();
   bindSubTabsIn(host);
+  // T71-6 S1: each Curate panel's summary line reads the same counts as the labels above it.
+  if (state.stage === 'curate') paintTabSummaries(stageTabCountCtx());
 }
 
 /** Show one of Curate's tabs: swap which panel is hidden, redraw the rail, start what the newly shown tab's open

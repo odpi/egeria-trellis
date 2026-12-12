@@ -86,3 +86,90 @@ export function setCommitLine(line) {
   bindCommitLine(doc);
   return true;
 }
+
+/* ── the tab summary line (T71-6 S1) ─────────────────────────────────── */
+
+/** Where each count's work is done: the section a count links to, per tab and kind. A count with no target here
+ *  (a database's Structure "none yet") is words only. Every id is in stage-tabs.js TAB_OF_SECTION, so the link
+ *  switches tab first when it has to. */
+export const SUMMARY_TARGETS = {
+  curate_describe: { tags: 'curate-band-findable', ratings: 'curate-band-people' },
+  curate_contents: { repo: 'curate-sec-what-holds', db: 'curate-db-scope' },
+  curate_structure: { repo: 'curate-sec-made-of', filesystem: 'curate-fs-review' },
+};
+
+/** Single writer for the parts of a tab's summary line that the bands own (Describe: the publish state, the tags
+ *  and ratings counts). Stores the part and repaints the lines on screen. */
+export function setTabSummary(tab, part, value) {
+  state.curate = state.curate || {};
+  const s = (state.curate.summary = state.curate.summary || {});
+  (s[tab] = s[tab] || {})[part] = value;
+  paintTabSummaries();
+}
+
+/** A count from a band, in the states curate-counts.js uses: a number, 'failed' when the read did not arrive (never
+ *  0), anything else while it is being read. */
+const bandCount = (n, noun) => {
+  if (typeof n === 'number') return { state: 'count', word: `${n} ${noun}`, cue: n === 0 ? 'measured_zero' : 'measured' };
+  if (n === 'failed') return { state: 'failed', word: `${noun} not read`, cue: 'error' };
+  return { state: 'reading', word: 'reading', cue: 'running' };
+};
+
+/** What a tab's summary line says: { state, counts: [{ word, cue, state, target }] }. At most three counts, each
+ *  with the section it links to when it is a real count. Pure apart from reading `state.curate`. */
+export function tabSummaryParts(tabId, ctx) {
+  const kind = (ctx || {}).kind;
+  const mine = (state.curate && state.curate.summary && state.curate.summary[tabId]) || {};
+  const targets = SUMMARY_TARGETS[tabId] || {};
+  let counts;
+  if (tabId === 'curate_describe') {
+    counts = [
+      { ...bandCount(mine.tags, mine.tags === 1 ? 'tag' : 'tags'), target: targets.tags },
+      { ...bandCount(mine.ratings, mine.ratings === 1 ? 'rating' : 'ratings'), target: targets.ratings },
+    ];
+  } else {
+    counts = tabCounts(tabId, ctx).map((c) => ({ ...c, target: targets[kind] }));
+  }
+  // A read count links to where it is done. A zero links only where something can be added (Describe's tags and
+  // ratings); "none to review" on Structure or "0 undecided" on Contents is words, not a link to an empty section.
+  const links = (c) => c.state === 'count' && c.target && (tabId === 'curate_describe' || c.cue !== 'measured_zero');
+  counts = counts.slice(0, 3).map((c) => (links(c) ? c : { ...c, target: '' }));
+  let words = mine.state || '';
+  if (tabId === 'curate_contents' && state.curate && state.curate.commitLine) {
+    const l = state.curate.commitLine;
+    words = l.state === 'running' ? `publishing · step ${l.step} of ${l.steps}` : l.state;
+  }
+  return { state: words, counts };
+}
+
+/** The line: the state, then the counts, each count a link to where it is done. */
+export function tabSummaryHtml(tabId, ctx) {
+  const { state: words, counts } = tabSummaryParts(tabId, ctx);
+  const countHtml = counts.map((c) => {
+    const e = stateEntry(c.cue);
+    const glyph = `<span class="font-glyph" aria-hidden="true">${e.glyph}</span>`;
+    return c.target
+      ? `<button type="button" data-curate-summary-goto="${esc(c.target)}" data-summary-tab="${esc(tabId)}" data-count-state="${esc(c.state)}" class="cursor-pointer bg-transparent p-0 text-accent-ink underline">${glyph} ${esc(c.word)}</button>`
+      : `<span data-summary-count data-count-state="${esc(c.state)}" class="text-ink-muted">${glyph} ${esc(c.word)}</span>`;
+  });
+  const parts = [words ? `<span data-summary-state class="text-ink">${esc(words)}</span>` : '', ...countHtml].filter(Boolean);
+  return parts.join(' <span class="text-ink-muted">·</span> ');
+}
+
+/** Paint every summary line on screen (one per Curate panel) and bind its links. `ctx` = the tab counts' inputs;
+ *  omitted, the ones app.js last gave. */
+export function paintTabSummaries(ctx = null, root = globalThis.document) {
+  state.curate = state.curate || {};
+  if (ctx) state.curate.summaryCtx = ctx;
+  const use = ctx || state.curate.summaryCtx || { kind: state.resourceType };
+  root?.querySelectorAll?.('[data-curate-tab-summary]').forEach((el) => {
+    el.innerHTML = tabSummaryHtml(el.dataset.curateTabSummary, use);
+    el.querySelectorAll('[data-curate-summary-goto]').forEach((b) => {
+      b.onclick = () => openCurate({ tab: b.dataset.summaryTab, section: b.dataset.curateSummaryGoto });
+    });
+  });
+}
+
+/** The empty line a Curate panel opens on, painted by `paintTabSummaries`. */
+export const tabSummarySlotHtml = (tabId) =>
+  `<div data-curate-tab-summary="${tabId}" class="mb-s3 flex flex-wrap items-baseline gap-x-s2 text-caveat"></div>`;

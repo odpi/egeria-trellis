@@ -48,6 +48,7 @@ import {
   getDatabaseReview, putDatabaseReviewVerdict, sendDatabaseDataClasses,
 } from '/static/re-api.js';
 import { mountQualityChecks } from '/static/next/stages/quality-checks.js';
+import { setTabSummary } from '/static/next/stages/curate-tabs.js';
 import {
   state, esc, tnum, refreshGroupsAndSidebar, openCurate,
   renderJournalWrite, renderJournalEntries,
@@ -92,7 +93,7 @@ const DB_WORK_SECTIONS = [
  *  scope tree, curate-scope.js, fills `[data-curate-scope]`). It comes first
  *  because the two sections below act on its output. */
 export function databaseScopeHtml() {
-  return `<div data-curate-work="scope" class="mb-s3 min-w-0">
+  return `<div id="curate-db-scope" data-curate-work="scope" class="mb-s3 min-w-0">
     <div class="text-answer text-ink">What gets published</div>
     <div data-curate-scope class="mt-s1 min-w-0 max-w-full text-caveat text-ink-muted">Reading the scope…</div></div>`;
 }
@@ -569,9 +570,11 @@ export async function renderFindableBand(el, slug, entityType, status = '') {
   } catch (err) {
     if (stale(el, slug)) return;
     el.innerHTML = `${bandHead('Findable')}<div class="text-caveat text-state-warn">Tags could not be read: ${esc(err.message)}</div>`;
+    setTabSummary('curate_describe', 'tags', 'failed');
     return;
   }
   if (stale(el, slug)) return;
+  setTabSummary('curate_describe', 'tags', tags.length);
 
   const me = whoAmI();
   const gslug = currentGroupSlug(slug);
@@ -773,6 +776,7 @@ export async function renderRatingsBand(el, slug, entityType, status = '') {
   } catch (err) {
     if (stale(el, slug)) return;
     el.innerHTML = `${bandHead('Ratings')}<div class="text-caveat text-state-warn">Ratings could not be read: ${esc(err.message)}</div>`;
+    setTabSummary('curate_describe', 'ratings', 'failed');
     return;
   }
   if (stale(el, slug)) return;
@@ -780,6 +784,7 @@ export async function renderRatingsBand(el, slug, entityType, status = '') {
   const dis = me ? '' : `disabled title="${esc(signInReason('rate or comment'))}"`;
   const states = fstate ? Object.fromEntries((fstate.ratings || []).map((i) => [i.id, i])) : null;
   const current = newestFirst(currentRatings(feedback, states));
+  setTabSummary('curate_describe', 'ratings', current.length);          // the ratings that count: one per person
   const earlier = newestFirst(feedback.filter((f) => !current.includes(f)));
   const entry = (f) => feedbackEntryHtml(f, states ? states[f.id] : null, !!states);
   el.innerHTML = `${bandHead('Ratings', `<span data-curate-ratings-headline class="normal-case tracking-normal text-ink">· ${esc(ratingsHeadline(feedback, states))} · one per person · public in Egeria</span>`)}

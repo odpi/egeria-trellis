@@ -31,6 +31,7 @@ import {
 } from '/static/re-api.js';
 import { mountArchitecturePublish } from '/static/next/stages/architecture-publish.js';
 import { commitStateLineHtml } from '/static/next/stages/curate-scope.js';
+import { setTabSummary } from '/static/next/stages/curate-tabs.js';
 import {
   state, esc, $, ensureRailShowing, copyAsEvidence, openCurrentInvestigationStage, openCurate,
 } from '/static/next/app.js';
@@ -438,6 +439,14 @@ export function goesOutHtml(s) {
   return `<div class="mt-[2px] text-provenance" data-publish-goes-out>${parts.join('') || '<span class="text-ink-muted">nothing else to send</span>'}${others}</div>`;
 }
 
+/** The Describe summary line's state for a repository (T71-6 S1), from the same publish state as the band. */
+export function repoSummaryWords(s) {
+  if (!s) return 'publish state not read';
+  const row = s.row || {};
+  if (!s.in_egeria) return 'not in Egeria';
+  return behindCue(row, s.survey) ? 'in Egeria · a newer survey is not published' : 'in Egeria';
+}
+
 /** Tab 1, whole: the three lines, then (after a press) the steps behind "details ▸". */
 export function renderPublishDescribe(s, signedIn) {
   return `${head}
@@ -646,6 +655,13 @@ export function fsRootStateHtml(v) {
   return `<span data-fs-root="not_attached">${cue('unrun', FS_PUBLISH_WORDS.notAttached)}</span>`;
 }
 
+/** The Describe summary line's state for a file system (T71-6 S1): the same words the band's state line leads with. */
+export function fsSummaryWords(v) {
+  if (!v) return 'root folder state not read';
+  return { attached: FS_PUBLISH_WORDS.attached, not_confirmed: FS_PUBLISH_WORDS.notConfirmed, held: FS_PUBLISH_WORDS.held }[v.state]
+    || FS_PUBLISH_WORDS.notAttached;
+}
+
 /** The file system's Publish band: ONE control, which at this step attaches the root folder only. The state on
  *  screen is the server's re-derived view of the proof row; "confirmed" appears only when the re-read says
  *  `attached` (a read-back of the folder by GUID matched). Never throws into the pane. */
@@ -665,6 +681,7 @@ export async function renderPublishFilesystem(el, slug) {
   const draw = (v) => {
     go.textContent = v && v.state === 'attached' ? FS_PUBLISH_WORDS.buttonAttached : FS_PUBLISH_WORDS.button;
     host.innerHTML = fsRootStateHtml(v);
+    setTabSummary('curate_describe', 'state', fsSummaryWords(v));
     bindCopy(host);
     // A failure stays on screen until a press succeeds (a pop-up disappears).
     if (lastFailure) feedback.innerHTML = cue('error', lastFailure);
@@ -742,6 +759,10 @@ export function paintDbPublishState(root, view, failed = false) {
   host.innerHTML = commitStateLineHtml(view, failed);
   const b = host.querySelector('[data-db-goto-contents]');
   if (b) b.onclick = () => openCurate({ tab: 'curate_contents' });
+  // T71-6 S1: the Describe summary line leads with the same state line, without its "Contents ›" link.
+  const words = host.cloneNode(true);
+  words.querySelectorAll('button').forEach((x) => x.remove());
+  setTabSummary('curate_describe', 'state', words.textContent.replace(/\s+/g, ' ').replace(/[\s·]+$/, '').trim());
 }
 
 /** A repository's publish state on the Curate tabs. `hosts` = { describe, contents, structure } (elements).
@@ -769,6 +790,7 @@ export function renderPublishRepo(hosts, slug) {
       if (!stale(dEl, slug)) {
         dEl.innerHTML = `${head}<div class="text-caveat text-state-warn">The publish state could not be read: ${esc(err.message)}</div>`;
         cEl.innerHTML = '';
+        setTabSummary('curate_describe', 'state', 'publish state not read');
       }
       return;
     }
@@ -783,6 +805,7 @@ export function renderPublishRepo(hosts, slug) {
   let lastPress = null;          // the last press's own answer: its steps, behind "details ▸" only
   function draw(st, feedback = '') {
     dEl.innerHTML = renderPublishDescribe(st, signedIn);
+    setTabSummary('curate_describe', 'state', repoSummaryWords(st));
     cEl.innerHTML = renderPublishContents(st, signedIn);
     bindCopy(dEl); bindCopy(cEl);
     if (feedback) {
