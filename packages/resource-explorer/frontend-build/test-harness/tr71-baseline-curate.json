@@ -1,0 +1,346 @@
+{
+ "note": "T71-6 S0 baseline of Curate: per kind and tab, folded (as Curate opens it) and opened (every section open); controls = buttons, visible inputs, selects, textareas, section summaries and links; synthetic fixtures with the rows listed per kind; rewritten with TR71_RECORD=1",
+ "kinds": {
+  "repository": {
+   "tabs": [
+    "describe",
+    "contents",
+    "structure"
+   ],
+   "rows": {
+    "components": 2,
+    "branches": 1
+   },
+   "by_tab": {
+    "describe": {
+     "folded": {
+      "controls": 17,
+      "by_type": {
+       "button": 8,
+       "input": 2,
+       "select": 3,
+       "textarea": 2,
+       "summary": 2,
+       "link": 0
+      },
+      "names": [
+       "curate-group-select",
+       "curate-group-save",
+       "curate-tag-remove",
+       "curate-tag-remove",
+       "curate-tag-input",
+       "curate-tag-add",
+       "curate-fb-rating",
+       "curate-fb-category",
+       "curate-fb-message",
+       "curate-fb-submit",
+       "textarea",
+       "input:text",
+       "button",
+       "summary",
+       "summary",
+       "publish-go",
+       "resurvey-go"
+      ]
+     },
+     "opened": {
+      "controls": 18,
+      "by_type": {
+       "button": 9,
+       "input": 2,
+       "select": 3,
+       "textarea": 2,
+       "summary": 2,
+       "link": 0
+      }
+     }
+    },
+    "contents": {
+     "folded": {
+      "controls": 4,
+      "by_type": {
+       "button": 2,
+       "input": 0,
+       "select": 0,
+       "textarea": 0,
+       "summary": 2,
+       "link": 0
+      },
+      "names": [
+       "copy-guid",
+       "forget-open",
+       "summary",
+       "summary"
+      ]
+     },
+     "opened": {
+      "controls": 19,
+      "by_type": {
+       "button": 14,
+       "input": 3,
+       "select": 0,
+       "textarea": 0,
+       "summary": 2,
+       "link": 0
+      }
+     }
+    },
+    "structure": {
+     "folded": {
+      "controls": 5,
+      "by_type": {
+       "button": 1,
+       "input": 0,
+       "select": 0,
+       "textarea": 0,
+       "summary": 4,
+       "link": 0
+      },
+      "names": [
+       "architecture-go",
+       "summary",
+       "summary",
+       "summary",
+       "summary"
+      ]
+     },
+     "opened": {
+      "controls": 25,
+      "by_type": {
+       "button": 15,
+       "input": 5,
+       "select": 0,
+       "textarea": 0,
+       "summary": 5,
+       "link": 0
+      }
+     }
+    }
+   }
+  },
+  "database": {
+   "tabs": [
+    "describe",
+    "contents",
+    "structure"
+   ],
+   "rows": {
+    "schemas": 3,
+    "tables": 3,
+    "data_class_matches": 1,
+    "quality_checks": 0
+   },
+   "by_tab": {
+    "describe": {
+     "folded": {
+      "controls": 16,
+      "by_type": {
+       "button": 8,
+       "input": 2,
+       "select": 3,
+       "textarea": 2,
+       "summary": 1,
+       "link": 0
+      },
+      "names": [
+       "curate-group-select",
+       "curate-group-save",
+       "curate-tag-remove",
+       "curate-tag-remove",
+       "curate-tag-input",
+       "curate-tag-add",
+       "curate-fb-rating",
+       "curate-fb-category",
+       "curate-fb-message",
+       "curate-fb-submit",
+       "textarea",
+       "input:text",
+       "button",
+       "summary",
+       "db-goto-contents",
+       "reports-refresh"
+      ]
+     },
+     "opened": {
+      "controls": 16,
+      "by_type": {
+       "button": 8,
+       "input": 2,
+       "select": 3,
+       "textarea": 2,
+       "summary": 1,
+       "link": 0
+      }
+     }
+    },
+    "contents": {
+     "folded": {
+      "controls": 1,
+      "by_type": {
+       "button": 1,
+       "input": 0,
+       "select": 0,
+       "textarea": 0,
+       "summary": 0,
+       "link": 0
+      },
+      "names": [
+       "scope-collapse"
+      ]
+     },
+     "opened": {
+      "controls": 31,
+      "by_type": {
+       "button": 20,
+       "input": 10,
+       "select": 0,
+       "textarea": 0,
+       "summary": 1,
+       "link": 0
+      }
+     }
+    },
+    "structure": {
+     "folded": {
+      "controls": 2,
+      "by_type": {
+       "button": 2,
+       "input": 0,
+       "select": 0,
+       "textarea": 0,
+       "summary": 0,
+       "link": 0
+      },
+      "names": [
+       "db-review-verdict",
+       "db-review-verdict"
+      ]
+     },
+     "opened": {
+      "controls": 2,
+      "by_type": {
+       "button": 2,
+       "input": 0,
+       "select": 0,
+       "textarea": 0,
+       "summary": 0,
+       "link": 0
+      }
+     }
+    }
+   }
+  },
+  "file_system": {
+   "tabs": [
+    "describe",
+    "structure"
+   ],
+   "rows": {
+    "folder_descriptions": 3,
+    "data_class_proposals": 1
+   },
+   "by_tab": {
+    "describe": {
+     "folded": {
+      "controls": 15,
+      "by_type": {
+       "button": 8,
+       "input": 2,
+       "select": 3,
+       "textarea": 2,
+       "summary": 0,
+       "link": 0
+      },
+      "names": [
+       "curate-group-select",
+       "curate-group-save",
+       "curate-tag-remove",
+       "curate-tag-remove",
+       "curate-tag-input",
+       "curate-tag-add",
+       "curate-fb-rating",
+       "curate-fb-category",
+       "curate-fb-message",
+       "curate-fb-submit",
+       "textarea",
+       "input:text",
+       "button",
+       "fs-publish-go",
+       "reports-refresh"
+      ]
+     },
+     "opened": {
+      "controls": 15,
+      "by_type": {
+       "button": 8,
+       "input": 2,
+       "select": 3,
+       "textarea": 2,
+       "summary": 0,
+       "link": 0
+      }
+     }
+    },
+    "structure": {
+     "folded": {
+      "controls": 1,
+      "by_type": {
+       "button": 0,
+       "input": 0,
+       "select": 0,
+       "textarea": 0,
+       "summary": 1,
+       "link": 0
+      },
+      "names": [
+       "fs-review-line"
+      ]
+     },
+     "opened": {
+      "controls": 9,
+      "by_type": {
+       "button": 8,
+       "input": 0,
+       "select": 0,
+       "textarea": 0,
+       "summary": 1,
+       "link": 0
+      }
+     }
+    }
+   }
+  }
+ },
+ "first_view": {
+  "repository": {
+   "describe": 17,
+   "contents": 4,
+   "structure": 5
+  },
+  "database": {
+   "describe": 16,
+   "contents": 1,
+   "structure": 2
+  },
+  "file_system": {
+   "describe": 15,
+   "structure": 1
+  }
+ },
+ "under_20_at_first_view": {
+  "repository": {
+   "describe": true,
+   "contents": true,
+   "structure": true
+  },
+  "database": {
+   "describe": true,
+   "contents": true,
+   "structure": true
+  },
+  "file_system": {
+   "describe": true,
+   "structure": true
+  }
+ }
+}
