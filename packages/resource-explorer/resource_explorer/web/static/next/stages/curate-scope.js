@@ -746,9 +746,13 @@ export function scopeSectionHtml(view, me, status = '', open = scopeStartsOpen(v
   const element = el.short ? `reads Egeria element <span class="font-mono">${esc(el.short)}</span>…` : esc(el.text || 'not published to Egeria');
   const ns = view.new_since || {};
   const dis = me ? '' : `disabled title="${esc(signInReason)}"`;
+  // T71-6 S4: the new-since words stay where they are; "Start a new baseline" is a rarely used press, so it is on
+  // the folded "less often" line at the end of the section, with any Re-include presses the commit panel needs.
   const nsLine = ns.text
     ? `<div data-scope-new-since class="mb-s1 text-caveat text-ink">${esc(ns.text)}
-        · <button type="button" data-scope-redeclare ${dis} class="${me ? 'cursor-pointer text-accent-ink underline' : 'opacity-60 text-ink-muted'} bg-transparent p-0">Start a new baseline</button>
+        <span class="text-provenance text-ink-muted">· a new baseline is under “less often” below</span></div>` : '';
+  const baseline = ns.text
+    ? `<div data-less-often-baseline class="mt-s1"><button type="button" data-scope-redeclare ${dis} class="${me ? 'cursor-pointer text-accent-ink underline' : 'opacity-60 text-ink-muted'} bg-transparent p-0">Start a new baseline</button>
         <span class="text-provenance text-ink-muted">it saves where things stand now, so new things are counted from today; it does not change your choices</span></div>` : '';
   const declared = !!(view.declared && view.declared.declared);
   open = open || !declared;   // nothing to collapse to until a scope is declared
@@ -773,8 +777,32 @@ export function scopeSectionHtml(view, me, status = '', open = scopeStartsOpen(v
     ${(view.schemas || []).length ? filterBarHtml(view) : ''}${bulkBarHtml(view, me)}
     <div data-scope-tree class="min-w-0 max-w-full overflow-x-auto" style="overflow-x:auto">${treeHtml(view, me)}</div>
     <div data-scope-commit class="mt-s2"></div>
+    ${lessOftenHtml(baseline)}
     </div>
     <div data-scope-status class="mt-s1 text-provenance text-ink-muted">${esc(status)}</div>`;
+}
+
+/** T71-6 S4: the folded "less often" line at the end of the scope section. It holds "Start a new baseline" (when there
+ *  is something new since the baseline) and the Re-include presses the commit panel fills in (`placeReinclude`). Hidden
+ *  while it holds nothing. */
+export function lessOftenHtml(baseline = '') {
+  return `<details data-scope-less-often class="mt-s2 text-caveat"${baseline ? '' : ' hidden'}>
+      <summary class="cursor-pointer text-provenance text-ink-muted">less often ▸ <span data-less-often-words>${baseline ? 'start a new baseline' : ''}</span></summary>
+      ${baseline}<div data-less-often-reinclude></div></details>`;
+}
+
+/** Put the commit's Re-include rows (S19) on the "less often" line, and say what that line holds. Returns the slot. */
+function placeReinclude(el, preview, me) {
+  const fold = el.querySelector('[data-scope-less-often]');
+  const slot = el.querySelector('[data-less-often-reinclude]');
+  if (!fold || !slot) return null;
+  const rows = reincludeRowsHtml(preview, me);
+  slot.innerHTML = rows;
+  const n = (preview.needs_confirmation || []).length;
+  const words = [el.querySelector('[data-scope-redeclare]') ? 'start a new baseline' : '', n ? `${n} to re-include` : ''].filter(Boolean);
+  fold.querySelector('[data-less-often-words]').textContent = words.join(' · ');
+  fold.hidden = !words.length;
+  return slot;
 }
 
 /* ── wiring ──────────────────────────────────────────────────────────── */
@@ -926,7 +954,9 @@ export function commitPanelHtml(preview, me, ui, declared = true, view = null) {
   const refused = (preview.refused || []).map((r) => `<div data-scope-refused="${esc(r.schema)}" class="text-ink">${glyphSpan('human')} ${esc(r.text)}</div>`).join('');
   // S19 (owner ruling 2026-10-14): an archived element is never re-included silently. Its row is a cue and a short
   // word (the sentence on hover) and a Re-include control that re-submits the press naming the archived GUID.
-  const reinclude = reincludeRowsHtml(preview, me);
+  // T71-6 S4: the Re-include presses are on the "less often" line (placeReinclude); the manifest still says, in words,
+  // that the press would re-include them only on confirmation.
+  const reinclude = reincludeNoteHtml(preview);
   const collisions = (preview.all_refused ? [] : preview.collisions || []).map((c) => `<div data-scope-collision-line class="text-right text-ink">${esc(c.text)}</div>`).join('');
   // Brief Z2: a part the person may not change is a cue and a short word; the reason is on demand (hover).
   const notPermitted = (preview.not_permitted || []).map((r) => `<div data-scope-not-permitted="${esc(r.schema)}" data-write="${esc(r.write || '')}" class="text-ink">${cue('no_access', 'not permitted', r.reason)} ${esc(r.schema)}</div>`).join('');
@@ -963,6 +993,10 @@ export function commitPanelHtml(preview, me, ui, declared = true, view = null) {
 /** S19: one row per archived element the press would re-include: the archived cue with `archived · <date>`, the
  *  sentence ("archived in Egeria · <date> · re-including creates a new element; the archived record stays") on hover,
  *  and a Re-include control carrying the archived GUID it confirms. Signed out, the control is off and says why. */
+export function reincludeNoteHtml(preview) {
+  return (preview.needs_confirmation || []).map((r) => `<div data-scope-reinclude-note="${esc(r.name || '')}" class="text-ink">${cue('archived', r.words || 'archived', r.text)} ${esc(r.name || 'the database')} <span class="text-provenance text-ink-muted">· re-included only on confirmation: Re-include is under “less often”</span></div>`).join('');
+}
+
 export function reincludeRowsHtml(preview, me) {
   return (preview.needs_confirmation || []).map((r) => `<div data-scope-reinclude="${esc(r.name || '')}" data-node="${esc(r.node)}" class="text-ink">${cue('archived', r.words || 'archived', r.text)} ${esc(r.name || 'the database')} <button type="button" data-scope-reinclude-btn data-node="${esc(r.node)}" data-name="${esc(r.name || '')}" data-archived-guid="${esc(r.archived_guid)}" title="${esc(me ? r.text : signInReason)}" ${me ? '' : 'disabled'} class="cursor-pointer bg-transparent p-0 text-accent-ink underline disabled:cursor-not-allowed disabled:opacity-50">Re-include</button></div>`).join('');
 }
@@ -1049,6 +1083,7 @@ async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshSco
     }
   }
   host.innerHTML = commitPanelHtml(preview, me, commitUi && commitUi.slug === slug ? commitUi : null, declared, getView());
+  const reincludeSlot = placeReinclude(el, preview, me) || host;
   bindManifestResize(host);
   const say = (msg, warn = false) => {
     const e = host.querySelector('[data-scope-commit-status]');
@@ -1173,7 +1208,7 @@ async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshSco
     setTimeout(poll, commitPollMs);
   };
   if (btn) btn.addEventListener('click', () => press(btn));
-  host.querySelectorAll('[data-scope-reinclude-btn]').forEach((rbtn) => rbtn.addEventListener('click', () => press(rbtn, [{
+  reincludeSlot.querySelectorAll('[data-scope-reinclude-btn]').forEach((rbtn) => rbtn.addEventListener('click', () => press(rbtn, [{
     node: rbtn.getAttribute('data-node'), name: rbtn.getAttribute('data-name') || '', archived_guid: rbtn.getAttribute('data-archived-guid'),
   }])));
   const rb = host.querySelector('[data-scope-read-back]');
