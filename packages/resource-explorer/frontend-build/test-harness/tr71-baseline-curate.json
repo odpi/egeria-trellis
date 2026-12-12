@@ -194,32 +194,31 @@
     },
     "structure": {
      "folded": {
-      "controls": 2,
+      "controls": 1,
       "by_type": {
-       "button": 2,
-       "input": 0,
+       "button": 0,
+       "input": 1,
        "select": 0,
        "textarea": 0,
        "summary": 0,
        "link": 0
       },
-      "on_hover": 0,
+      "on_hover": 3,
       "names": [
-       "db-review-verdict",
-       "db-review-verdict"
+       "db-select-all-shown"
       ]
      },
      "opened": {
-      "controls": 2,
+      "controls": 1,
       "by_type": {
-       "button": 2,
-       "input": 0,
+       "button": 0,
+       "input": 1,
        "select": 0,
        "textarea": 0,
        "summary": 0,
        "link": 0
       },
-      "on_hover": 0
+      "on_hover": 3
      }
     }
    }
@@ -308,7 +307,7 @@
   "database": {
    "describe": 5,
    "contents": 3,
-   "structure": 2
+   "structure": 1
   },
   "file_system": {
    "describe": 4,
@@ -536,72 +535,33 @@
      },
      "structure": {
       "folded": {
-       "controls": 42,
+       "controls": 3,
        "by_type": {
-        "button": 42,
-        "input": 0,
+        "button": 2,
+        "input": 1,
         "select": 0,
         "textarea": 0,
         "summary": 0,
         "link": 0
        },
-       "on_hover": 0,
+       "on_hover": 60,
        "names": [
         "db-send-classes",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
-        "db-review-verdict",
+        "db-select-all-shown",
         "db-review-more"
        ]
       },
       "opened": {
-       "controls": 42,
+       "controls": 3,
        "by_type": {
-        "button": 42,
-        "input": 0,
+        "button": 2,
+        "input": 1,
         "select": 0,
         "textarea": 0,
         "summary": 0,
         "link": 0
        },
-       "on_hover": 0
+       "on_hover": 60
       }
      }
     }
@@ -692,7 +652,7 @@
    "database": {
     "describe": 5,
     "contents": 3,
-    "structure": 42
+    "structure": 3
    },
    "file_system": {
     "describe": 4,
@@ -708,7 +668,7 @@
    "database": {
     "describe": true,
     "contents": true,
-    "structure": false
+    "structure": true
    },
    "file_system": {
     "describe": true,
