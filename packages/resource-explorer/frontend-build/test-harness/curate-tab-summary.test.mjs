@@ -173,3 +173,50 @@ test('a read that did not arrive says "not read", never 0', async () => {
   assert.match(norm(document.querySelector('[data-fold-line="people"]')), /ratings not read/);
   assert.doesNotMatch(norm(panelOf(document, 'curate_describe').querySelector('summary').parentElement.parentElement), /\b0 tags|\b0 ratings/);
 });
+
+/** Reviewer, #1232: the band's handlers disable and relabel its (hidden) button while a publish or a re-survey runs,
+ *  without a redraw. The summary's press must follow, so it shows the run and cannot be pressed twice. */
+async function gated(route) {
+  const r = await mount('repository');
+  const inner = globalThis.fetch;
+  const posts = [];
+  let release = null;
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    if ((opts.method || 'GET') === 'POST' && u.includes(route)) {
+      posts.push(route);
+      await new Promise((res) => { release = res; });
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    return inner(url, opts);
+  };
+  const press = () => summaryOf(r.document, 'curate_describe').querySelector('[data-summary-press]');
+  return { ...r, posts, press, release: () => release && release() };
+}
+
+test('the summary press shows a publish running, and a second press sends nothing', async () => {
+  const { press, posts, release } = await gated('/publish-report');
+  const idle = norm(press());
+  assert.equal(press().disabled, false);
+  press().click();
+  await wait(50);
+  assert.equal(press().disabled, true, 'held while the publish runs');
+  assert.match(norm(press()), /…$/, 'its label says it is running, as the band button does');
+  press().click();
+  await wait(50);
+  assert.deepEqual(posts, ['/publish-report'], 'one publish only');
+  release();
+  await wait(400);
+  assert.equal(press().disabled, false, 'free again after the re-read');
+  assert.equal(norm(press()), idle);
+});
+
+test('the summary press is held while a re-survey runs', async () => {
+  const { document, press, release } = await gated('/resurvey');
+  panelOf(document, 'curate_describe').querySelector('[data-resurvey-go]').click();
+  await wait(50);
+  assert.equal(press().disabled, true, 'no publish of a half-kept survey');
+  release();
+  await wait(400);
+  assert.equal(press().disabled, false);
+});

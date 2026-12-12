@@ -668,7 +668,13 @@ export function liftPress(bandEl, selector) {
   const b = bandEl.querySelector(selector);
   if (!b) { setTabSummary('curate_describe', 'press', null); return; }
   b.hidden = true;
-  setTabSummary('curate_describe', 'press', { target: selector, label: b.textContent.trim(), disabled: !!b.disabled, title: b.title || '' });
+  const copy = () => setTabSummary('curate_describe', 'press', { target: selector, label: b.textContent.trim(), disabled: !!b.disabled, title: b.title || '' });
+  copy();
+  // The band's handlers disable and relabel this button while a publish or a re-survey runs, without a redraw. The
+  // summary's press follows every such change, so it shows the press running and cannot be pressed twice (Reviewer,
+  // #1232). The observer goes with the button: a redraw makes a new button and lifts that one.
+  const Obs = b.ownerDocument?.defaultView?.MutationObserver || globalThis.MutationObserver;
+  if (Obs) new Obs(() => { if (b.isConnected) copy(); }).observe(b, { attributes: true, attributeFilter: ['disabled', 'title'], childList: true, characterData: true, subtree: true });
 }
 
 /** The Describe summary line's state for a file system (T71-6 S1): the same words the band's state line leads with. */
