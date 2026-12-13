@@ -38,7 +38,8 @@ import {
   apiEntityType, openCurate, openContext, refreshStageRail,
 } from '/static/next/app.js';
 import { stageTabsOn, tabOfSection, STAGE_TAB_IDS, stageTabIds } from '/static/next/stages/stage-tabs.js';
-import { setCommitLine, commitLineFromRecord, tabSummarySlotHtml, paintTabSummaries } from '/static/next/stages/curate-tabs.js';
+import { setCommitLine, commitLineFromRecord, tabSummarySlotHtml, paintTabSummaries, setTabSummary } from '/static/next/stages/curate-tabs.js';
+import { registerCommitStep, onePublishOn } from '/static/next/stages/one-publish.js';
 import { contentsChosen } from '/static/next/stages/curate-counts.js';
 
 
@@ -929,8 +930,10 @@ export async function renderCurate(slug) {
     host.querySelectorAll('[data-curate-members]').forEach((b) => b.addEventListener('click', () => {
       openMembers({ slug, analysisId: b.dataset.curateMembers, metric: b.dataset.metric || '', title: b.dataset.curateMembers });
     }));
-    host.querySelector('[data-curate-go]')?.addEventListener('click', async (ev) => {
-      const b = ev.currentTarget; b.disabled = true;
+    // T71-6 S3: the commit is step 2 of the one Publish. The press runs the same handler; it resolves to an outcome
+    // ({ state: done | failed, word }) so the sequence knows whether to go on. It never throws.
+    const runCommit = async (b) => {
+      b.disabled = true;
       // What the press does (workflows/curate_commit.py, brief section 1): it publishes the survey
       // already kept. It re-surveys only if the box under the button is ticked, and then only the
       // stale steps. Say which, as a cue plus a short word.
@@ -969,6 +972,8 @@ export async function renderCurate(slug) {
         draw();
         state.curate.loaded.depth = true;
         renderCatalogueDepthOffer(slug, host);
+        return verdict && verdict.state === 'failed' ? { state: 'failed', word: 'contents not finished' }
+          : { state: 'done', word: 'contents published' };
       } catch (err) {
         b.disabled = false; b.textContent = counts0Label();
         if (b.nextElementSibling) b.nextElementSibling.textContent = '';
@@ -978,8 +983,30 @@ export async function renderCurate(slug) {
           : (err.status === 403 || err.status === 409) ? `not permitted · ${err.message}` : `not published: ${err.message}`;
         host.querySelector('[data-curate-go]').insertAdjacentHTML('afterend', `<span data-commit-result="failed" class="text-caveat text-ink">${stateCue('partial', `not finished · ${why}`)}</span>`);
         showPublishFailure(host.ownerDocument, [{ what: 'the commit', word: why }], () => host.querySelector('[data-curate-go]')?.click());
+        return { state: 'failed', word: `contents not finished · ${why}` };
       }
+    };
+    const goBtn = host.querySelector('[data-curate-go]');
+    goBtn?.addEventListener('click', (ev) => { runCommit(ev.currentTarget); });
+    registerCommitStep(slug, async () => {
+      const b = host.isConnected ? host.querySelector('[data-curate-go]') : null;
+      if (!b) return { state: 'skipped', word: 'contents not read yet' };
+      if (b.disabled) {
+        const why = host.querySelector('[data-commit-blocker]')?.textContent.replace(/^⚠\s*/, '').trim();
+        return { state: 'skipped', word: `contents skipped${why ? ` · ${why}` : ''}` };
+      }
+      return runCommit(b);
     });
+    // On the tabbed panels the commit has no press of its own: it says what will go and points at the one Publish.
+    if (goBtn && onePublishOn(goBtn)) {
+      goBtn.hidden = true;
+      if (!host.querySelector('[data-one-publish-goto]')) {
+        goBtn.insertAdjacentHTML('afterend', `<button type="button" data-one-publish-goto class="cursor-pointer bg-transparent p-0 text-right text-caveat text-accent-ink underline">sent by Publish on Describe ›</button>`);
+      }
+      const n = manifestCounts({ plan, picks, scope: scope.view, fileTypePicks: curateFileTypePicks() }).n;
+      setTabSummary('curate_describe', 'goes_commit', goBtn.disabled ? '' : n ? `${n} item${n === 1 ? '' : 's'} to catalog` : 'the curated record');
+    }
+    host.querySelector('[data-one-publish-goto]')?.addEventListener('click', goToOnePublish);
   };
   draw();
   // The file types ticked in the Publish band feed the table's "file types" row.
@@ -1419,6 +1446,12 @@ function leafGroupHtml(g, openByName = null, modeOf = () => 'only') {
  *  are already a work queue, unlike the sidebar's navigation rows, so the
  *  checkboxes are simply present. Keyed per-slug so switching resources does
  *  not carry a stale selection into a different repository's tree. */
+/** T71-6 S3: the link a band shows in place of its own press: to Describe, focused on the one Publish. */
+export function goToOnePublish() {
+  openCurate({ tab: 'curate_describe' });
+  setTimeout(() => globalThis.document?.querySelector('[data-curate-tab-panel]:not([hidden]) [data-summary-press]')?.focus(), 0);
+}
+
 function curateSelectionSet(slug) {
   if (!state.curateSelection || state.curateSelection.slug !== slug) {
     state.curateSelection = { slug, paths: new Set() };
