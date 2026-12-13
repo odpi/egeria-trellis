@@ -100,7 +100,7 @@ test('above 8 rows or with a table a section starts collapsed, and its summary a
   assert.equal(text(files.querySelector('summary')), 'Files · 134 files · 60.0 MB · 10 types · surveyed by Resource Explorer · 2026-10-28');
   const measures = section(host, 'measures');
   assert.equal(measures.open, false, 'a table: collapsed');
-  assert.match(text(measures.querySelector('summary')), /^Walk measures · 7 folders with files · deepest level 3 · measured · 2026-10-28$/);
+  assert.match(text(measures.querySelector('summary')), /^Walk measures · 7 folders holding files · deepest level 3 · measured · 2026-10-28$/);
   const derived = section(host, 'derived');
   assert.equal(derived.open, true, '2 steps not run: 2 rows, open');
   assert.equal(text(derived.querySelector('summary')), 'Derived from the walk · 2 steps · 2 not yet run');

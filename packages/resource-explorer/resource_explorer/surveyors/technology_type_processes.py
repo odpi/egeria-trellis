@@ -28,6 +28,8 @@ class NativeProcess:
     display_name: str
     kind: str
     description: str = ""
+    #: One plain sentence for the person using RE, shown on the page (`description` is for developers, never shown).
+    summary: str = ""
     #: Name of the action target the survey service expects its subject under
     #: (Egeria's `supportedActionTarget` spec for that GovernanceActionType).
     #: "serverToSurvey" for PostgreSQL; the folder survey names it "fileToSurvey".
@@ -99,6 +101,7 @@ def _load(config_path: Path = _DEFAULT_CONFIG_PATH) -> dict[tuple[str, str], lis
                 display_name=p.get("display_name", p["qualified_name"]),
                 kind=p.get("kind", "unknown"),
                 description=(p.get("description") or "").strip(),
+                summary=(p.get("summary") or "").strip(),
                 action_target_name=p.get("action_target_name") or "serverToSurvey",
                 target=p.get("target") or "asset",
                 needs_credentials=p.get("needs_credentials", True) is not False,

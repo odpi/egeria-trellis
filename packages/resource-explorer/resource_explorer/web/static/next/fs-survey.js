@@ -307,7 +307,10 @@ export function typesKnownOtherwise(v, c) {
   const known = `${num(n)} deployed type${n === 1 ? '' : 's'} known`;
   return { header: `types: ${known} · Egeria file-type reference data not applied (RE-led walk)`,
     tile: `${known} · file-type reference data not applied`,
-    unclassified: `${num(c.unclassified)} without an Egeria file type (reference data not applied)` };
+    // T71-6 wording (c): not "unclassified", which read as if nothing were known: the deployed types ARE known; what is
+    // missing is Egeria's own file type, because its reference data was not applied on this walk.
+    unclassifiedLabel: 'No Egeria file type',
+    unclassified: `${num(c.unclassified)} files · Egeria's file-type reference data was not applied on this walk; their deployed types are known` };
 }
 
 /** The results, one shape for both leads. With `fold` ({open}) the measured results are the Files section, collapsed or
@@ -331,10 +334,10 @@ export function folderResultsHtml(view, fold = null, note = '') {
       v.broken_symlinks.slice(0, 20).map(esc).join('<br>')}${v.broken_symlinks.length > 20 ? `<br>and ${num(v.broken_symlinks.length - 20)} more` : ''}</div>` : ''}
     <div class="mt-s2">
       ${statRow('Files', num(c.files))}
-      ${statRow('Folders', num(c.subdirectories))}
+      ${statRow('Subfolders', num(c.subdirectories))}
       ${statRow('Total size', c.total_size_bytes == null ? dash : fmtBytes(c.total_size_bytes))}
       ${statRow('File types', otherwise ? otherwise.tile : num(c.file_types))}
-      ${statRow('Unclassified', otherwise && c.unclassified != null ? otherwise.unclassified : num(c.unclassified))}
+      ${otherwise && c.unclassified != null ? statRow(otherwise.unclassifiedLabel, otherwise.unclassified) : statRow('Unclassified', num(c.unclassified))}
       ${statRow('Last modified', t.last_modified ? day(t.last_modified) : dash)}
       ${inaccessibleHtml(r.inaccessible)}
     </div>
@@ -401,7 +404,7 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null) {
   const narr = ext.narratives || [];
   const ns = ext.narratives_summary || {};
   const attrs = `data-fs-measures data-fs-measures-state="measured" data-fs-measures-led="${esc(ext.led_by)}"`;
-  const answer = words(f.folders_with_files == null ? '' : `${num(f.folders_with_files)} folders with files`,
+  const answer = words(f.folders_with_files == null ? '' : `${num(f.folders_with_files)} folders holding files`,
     f.deepest_folder_depth == null ? '' : `deepest level ${num(f.deepest_folder_depth)}`, ext.capped_words ? 'capped' : '',
     `measured${day(ext.surveyed_at) ? ` · ${day(ext.surveyed_at)}` : ''}`);
   return sectionHtml('measures', !fold || fold.open, W.measuresHeading, answer, attrs, `
@@ -412,7 +415,7 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null) {
     <div class="text-provenance text-ink-muted" data-fs-measures-published>${pub}</div>
     <div class="mt-s2">
       ${statRow('Deepest level', num(f.deepest_folder_depth))}
-      ${statRow('Folders with files', num(f.folders_with_files))}
+      ${statRow('Folders holding files', f.folders_with_files == null ? dash : `${num(f.folders_with_files)} · the top folder included; empty folders are not`)}
       ${statRow('Owners', seenThrough(num(o.distinct_owners), fidelity, 'owner'))}
       ${statRow('Groups', seenThrough(num(o.distinct_groups), fidelity, 'group'))}
       ${statRow('World-readable', num(o.world_readable_files))}

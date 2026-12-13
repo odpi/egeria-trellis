@@ -128,7 +128,9 @@ test('W47 RE-led FILES header and tiles say the deployed types known, not "0 typ
   assert.match(said, /types: 3 deployed types known · Egeria file-type reference data not applied \(RE-led walk\)/);
   assert.doesNotMatch(said, /\b0 types\b/);
   assert.match(said, /File types 3 deployed types known · file-type reference data not applied/);
-  assert.match(said, /Unclassified 12 without an Egeria file type/);
+  // T71-6 wording (c): the row says what is missing (Egeria's file type), not that nothing is classified.
+  assert.match(said, /No Egeria file type\s?12 files · Egeria(?:'|&apos;|&#39;)s file-type reference data was not applied on this walk; their deployed types are known/);
+  assert.doesNotMatch(said, /Unclassified/);
   assert.match(said, /Parquet Data File 9/);
   // Egeria's own survey, or a walk that applied file types, keeps its count.
   const egeria = { ...view, surveyor: "Egeria's Folder Survey" };

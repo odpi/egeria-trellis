@@ -67,11 +67,13 @@ class TestNativeProcessesSectionRenderer:
     def _fn(self) -> str:
         return _fn_decl(_app_js_source(), "function nativeProcessesSectionHtml(")
 
-    def test_it_reads_display_name_kind_and_description(self):
+    def test_it_reads_display_name_kind_and_summary(self):
+        """T71-6 wording: the YAML `description` is a developer note and is never shown; `summary` is the person's."""
         fn = self._fn()
         assert "p.display_name" in fn
         assert "p.kind" in fn
-        assert "p.description" in fn
+        assert "p.summary" in fn
+        assert "p.description" not in fn
 
     def test_it_is_informational_only_no_run_button(self):
         """Even for a `survey_existing`-kind process, wiring it to run from
@@ -115,3 +117,16 @@ class TestLoadSurveyPaneRendersNativeProcessesRegardlessOfCandidates:
         # The variable holding the rendered section must actually be spliced
         # into the template the pane assigns to el.innerHTML.
         assert "${nativeProcessesHtml}" in fn
+
+
+def test_every_shown_process_has_a_plain_summary_and_no_developer_words():
+    """T71-6 wording (a): each process a person can see has a `summary`, and it carries none of the developer notes
+    its `description` holds (dates confirmed, API calls, design-note names)."""
+    from resource_explorer.surveyors.technology_type_processes import KIND_DELETE, _load
+
+    shown = [p for procs in _load().values() for p in procs if p.kind != KIND_DELETE]
+    assert shown
+    for p in shown:
+        assert p.summary, f"{p.qualified_name}: no summary"
+        for word in ("find_governance_definitions", "Confirmed live", "DESIGN-", ".py", "GovernanceActionType", "docs/"):
+            assert word not in p.summary, f"{p.qualified_name}: {word!r} in its summary"

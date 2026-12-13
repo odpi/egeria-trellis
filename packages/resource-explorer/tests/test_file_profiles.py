@@ -372,7 +372,7 @@ def test_the_cost_line_before_any_run_and_after_one(registry, tmp_path):
     root = _tree(tmp_path)
     fs = _walk(registry, root, led_by="egeria")
     first = fp.price(registry, "lake", limit=LIMIT)
-    assert first["words"].startswith("8 data files, ")
+    assert first["words"].startswith("8 data files including .json, "), "not the walk's count, which leaves .json out"
     assert "Egeria will profile 4 CSV files, RE will profile 4 others; no run yet to price from" in first["words"]
     ticks = iter([100.0, 102.0])
     out = fp.run_file_profiles(fs, registry, port=_port(listed=False), limit=LIMIT, clock=lambda: next(ticks))
@@ -510,6 +510,9 @@ def test_the_press_profiles_and_the_folder_survey_view_carries_the_card(api, reg
     r = client.post("/api/filesystems/lake/file-profiles", headers=headers)
     assert r.status_code == 200, r.text
     assert r.json()["view"]["run"]["words"].startswith("7 files profiled (0 by Egeria, 7 by RE), 1 sampled")
+    # T71-6 wording (g): the counts, the cost inputs and the view; the run's own metrics (machine, notes, errors) stay stored
+    assert set(r.json()) <= {"run_id", "data_files", "egeria_files", "re_files", "re_bytes_read", "re_seconds", "rows", "view"}
+    assert "machine" not in r.json() and "notes" not in r.json() and r.json()["re_bytes_read"] > 0
     view = client.get("/api/filesystems/lake/folder-survey", headers=headers).json()
     assert view["file_profiles"]["run"]["counts"]["profiled"] == 7
 

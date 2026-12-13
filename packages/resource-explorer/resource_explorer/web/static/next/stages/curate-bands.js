@@ -80,7 +80,8 @@ const DB_WORK_SECTIONS = [
   {
     id: 'glossary',
     title: 'Glossary terms on tables and columns',
-    waits: 'No proposals yet: needs data classes per column (data_class_match) and a glossary to match against, and the tables to be published first (on Contents).',
+    // T71-6 wording (e): what a person can do, without the analysis's internal id.
+    waits: 'No proposals yet: each column needs a data class (Match data classes, on Start), there must be a glossary to match against, and the tables must be published first (on Contents).',
   },
   {
     id: 'schema-match',

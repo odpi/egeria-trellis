@@ -145,7 +145,7 @@ test('results name the surveyor and the report sentence; no survey is "no folder
   const egeria = text(host.querySelector('[data-fs-results]'));
   assert.match(egeria, /surveyed by Egeria's Folder Survey/);
   assert.match(egeria, /Total size\s?–/, 'a size the survey did not carry is a dash, not 0');
-  assert.match(egeria, /Folders\s?–/);
+  assert.match(egeria, /Subfolders\s?–/);   // T71-6 wording (b): the top folder is not one
   assert.match(egeria, /the names are in Egeria's own file/);
   assert.equal(host.querySelector('[data-fs-limits]'), null, "Egeria's survey has no walk limits to show");
   assert.match(text(host.querySelector('[data-fs-published]')), /published · report abcdef12/);
