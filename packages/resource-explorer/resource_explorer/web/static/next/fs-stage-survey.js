@@ -23,7 +23,16 @@ export const STAGE_SURVEY_WORDS = {
   askTitle: (label) => `Run the ${label} survey?`,
   ask: (words, minutes) => `This survey's measured cost is ${words}, above the ${minutes}-minute mark set for file systems. It runs each step in turn.`,
   askYes: 'Run it',
-  done: (m, failed) => `${m} step${m === 1 ? '' : 's'} run${failed ? ` · ${failed} did not finish` : ''}`,
+  // T71-8a: `failed` is the run's own list ("<step>: <why>"): the line names the steps that did not finish, never a count.
+  done: (m, failed) => {
+    const list = Array.isArray(failed) ? failed : [];
+    const names = list.filter((f) => !/: not run, because /.test(f)).map((f) => String(f).split(': ')[0]);
+    const n = Array.isArray(failed) ? names.length : Number(failed) || 0;
+    return `${m} step${m === 1 ? '' : 's'} run${n ? ` · ${names.length ? `${names.join(', ')} did not finish` : `${n} did not finish`}` : ''}`;
+  },
+  prereqTitle: (words) => `Run ${words.replace(/ · \d+ steps$/, '')}?`,
+  prereqAsk: (reads) => `The step Match needs runs first. ${reads ? `${reads}.` : ''}`,
+  prereqYes: 'Run both',
   stepFailed: (label, why) => `${label}: ${why}`,
   known: 'already known to the catalog',
   sensitive: 'personal or sensitive data',
@@ -51,7 +60,7 @@ export function stageSurveyHtml(plans, stage, ui = {}) {
   const known = (p.known || []).length ? `<div data-fs-stage-known class="mt-[2px] text-provenance text-ink-muted">${esc(W.known)}: ${esc(p.known.join(' · '))}</div>` : '';
   const sens = p.sensitive ? `<div data-fs-stage-sensitive data-fs-sensitive-state="${esc(p.sensitive.state)}" class="mt-[2px] flex flex-wrap items-baseline gap-s2 text-provenance">
       <span>${esc(W.sensitive)}: ${esc(p.sensitive.words)}</span>
-      ${p.sensitive.press ? btn(`data-fs-stage-act="${esc(p.sensitive.press)}"`, W.matchPress, !busy, W.matchHelp) : ''}</div>` : '';
+      ${p.sensitive.press ? btn(`data-fs-stage-act="${esc(p.sensitive.press)}"`, p.sensitive.label || W.matchPress, !busy, p.sensitive.reads ? `${W.matchHelp} ${p.sensitive.reads}.` : W.matchHelp) : ''}</div>` : '';
   return `<div data-fs-stage-survey="${esc(stage)}" class="mt-s3">
     <div class="text-caps uppercase tracking-caps text-ink-muted">${esc(W.heading(p.label))}</div>
     <div class="mt-[2px] flex flex-wrap items-baseline gap-s2">
@@ -89,6 +98,6 @@ export async function runStageSurvey(p, io) {
   const out = await io.start();
   if (!out || !out.activity_id) throw new Error('the survey could not be started');
   const { failed, stepsRun } = await followChain(out.activity_id, { onLine: io.onLine });
-  io.onLine(stepsRun === undefined && failed.length ? failed[0] : STAGE_SURVEY_WORDS.done(stepsRun ?? m, failed.length));
+  io.onLine(stepsRun === undefined && failed.length ? failed[0] : STAGE_SURVEY_WORDS.done(stepsRun ?? m, failed));
   return { failed };
 }

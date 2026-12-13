@@ -21,7 +21,7 @@
  * `onAdd(kind)` (open that kind's existing register flow). Pure functions are exported for the tests. */
 import { getStartCards, getStartCard, queueRepoScoutingScan, getFolderSurvey,
   queueFilesystemPress, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData,
-  attachFilesystemRoot, runFilesystemStageSurvey, runDatabaseChain } from '/static/re-api.js';
+  attachFilesystemRoot, runFilesystemStageSurvey, runDatabaseChain, runFilesystemWithPrerequisites } from '/static/re-api.js';
 import { kindNoun, kindTitle } from '/static/next/kind-names.js';
 import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { QUEUE_WORDS, pressLineOf, followPress } from '/static/next/fs-press-queue.js';
@@ -60,6 +60,7 @@ export const START_WORDS = {
   countedOn: (iso) => `(counted ${String(iso || '').slice(0, 10)})`,
   started: 'started; this card updates when it finishes',
   noNeeds: 'Nothing needs you right now.',
+  next: (words) => `Next: ${words}`,
   // A card that has never been surveyed: one line saying what a survey would count, not three "not surveyed yet".
   // The combined press (a file system Egeria would survey, with no root folder in Egeria yet): attach, then the overview.
   attaching: 'Attaching the root folder to Egeria · starting',
@@ -135,6 +136,7 @@ export const BUTTON_HELP = {
   lab_overview: 'Runs the Scouting steps. Lab: nothing is sent to Egeria.',
   survey_again: 'Runs the quick overview again to bring the numbers up to date.',
   match: "Matches the profiled columns to Egeria's data classes. Nothing is sent.",
+  match_prerequisites: 'Profiles the data files first, then matches them. Nothing is sent.',
   review: 'Opens the data classes to confirm or reject each one.',
   publish: 'Opens Publish, where you send this resource and its classes to Egeria.',
   reimport: 'Reads this dataset again from its portal.',
@@ -201,7 +203,8 @@ export function buttonHtml(b) {
   const on = !!b.enabled;
   const attrs = b.run ? `data-start-run="${esc(b.run)}"`
     : b.link ? `data-start-link="${linkAttr(b.link)}"` : '';
-  const help = b.attach_first ? BUTTON_HELP.attach_overview : b.lab && b.state === 'overview' ? BUTTON_HELP.lab_overview : BUTTON_HELP[b.state];
+  const help = b.attach_first ? BUTTON_HELP.attach_overview : b.lab && b.state === 'overview' ? BUTTON_HELP.lab_overview
+    : b.prerequisites ? BUTTON_HELP.match_prerequisites : BUTTON_HELP[b.state];
   const why = ` ${helpAttr(help || b.why || '')}${b.attach_first ? ' data-start-attach-first' : ''}`;
   return `<button type="button" data-start-button="${esc(b.state)}" ${attrs} ${on ? '' : 'disabled'}${why}
     class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(b.words)}</button>`;
@@ -493,10 +496,16 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const st = card.stale || {};
   const stale = (st.stale ? `<div data-start-stale ${helpAttr(LINE_HELP.stale)} class="mt-[2px] text-provenance text-state-warn">${esc(`Stale: ${st.why}`)}</div>` : '')
     + (st.source_words ? `<div data-start-source class="mt-[2px] text-provenance text-ink-muted">${esc(st.source_words)}</div>` : '');
-  const needsList = `<ul data-start-needs class="mt-s2">${needs.length ? needs.map(needHtml).join('') : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>`;
+  // T71-8a: a card showing a failure never also says "Nothing needs you"; it names the next action instead.
+  const failedHere = !!(ui.error || (card.last_run_failed && !card.in_flight));
+  const b = card.button || {};
+  const next = failedHere && b.enabled && b.run && b.words && !ui.busy
+    ? `<div data-start-next class="mt-[2px] text-provenance text-ink">${esc(START_WORDS.next(b.words))}</div>` : '';
+  const needsList = `<ul data-start-needs class="mt-s2">${needs.length ? needs.map(needHtml).join('')
+    : failedHere ? '' : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>`;
   const lines = `${flight}${lastFailed}
     ${ui.line ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
-    ${ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}${ui.link
+    ${ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}${next}${ui.link
     ? `<div class="mt-[2px]"><button type="button" data-start-link="${linkAttr(ui.link)}" data-start-step-link ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.openSurveyStep)}</button></div>` : ''}`;
   const actions = `<div class="mt-s2 flex flex-wrap items-baseline gap-s2">${buttonHtml(card.button)}
       <button type="button" data-start-open ${helpAttr(LINE_HELP.open)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button></div>`;
@@ -655,16 +664,23 @@ const databaseIo = (slug, name, onLine) => ({ start: () => runDatabaseChain(slug
  *  MATCH_STEPS). A database's is ONE queued server run. A file system's is its one queued press (it needs the person's
  *  Egeria session: queued where this server can hold it, else it runs in the request), followed to its end. */
 const MATCH_RUN_KINDS = { filesystem_match: 'filesystem', database_match: 'db' };
-async function matchClasses(kind, slug, steps, onLine) {
+async function matchClasses(kind, slug, steps, onLine, { prerequisites = false, reads = '', words = '' } = {}) {
   const p = { stage: 'analysis', label: 'Data class match', steps: steps || [] };
   if (!p.steps.length) throw new Error('there is no data-class match to run');
   if (kind === 'db') return runStageSurvey(p, databaseIo(slug, 'match', onLine));
+  if (prerequisites) {
+    // T71-8a: Match's input is missing: the missing step runs first, in the same queued run, said before it starts.
+    const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.prereqTitle(words || 'both steps'),
+      message: STAGE_SURVEY_WORDS.prereqAsk(reads), confirmLabel: STAGE_SURVEY_WORDS.prereqYes });
+    if (!ok) return { cancelled: true, failed: [] };
+    return runStageSurvey(p, { start: () => runFilesystemWithPrerequisites(slug, 'match-classes'), onLine });
+  }
   const out = await queueFilesystemPress(slug, 'match-classes');
   if (!(out && out.status === 'started' && out.activity_id)) { onLine(STAGE_SURVEY_WORDS.done(1, 0)); return { failed: [] }; }
   const { entry, unclaimed } = await followPress(out.activity_id, { onTick: (e) => onLine(pressLineOf(e)) });
   const f = unclaimed ? QUEUE_WORDS.unclaimed : (activityFailure(entry) ? failureText(activityFailure(entry)) : '');
   const failed = f ? [STAGE_SURVEY_WORDS.stepFailed(p.steps[0].label || 'Match data classes', f)] : [];
-  onLine(STAGE_SURVEY_WORDS.done(1, failed.length));
+  onLine(STAGE_SURVEY_WORDS.done(1, failed));
   return { failed };
 }
 
@@ -709,8 +725,10 @@ function databaseOverview(slug, steps, onLine) {
 /** Run a card's button: the quick overview, "Survey again" (the same press) or "Re-import". Repositories queue their
  *  Scouting Scan and open data its re-read, and return at once (the card follows the activity row on its own timer);
  *  file systems and databases queue ONE server run of their Scouting steps and follow it to its end. */
-export async function runOverview(kind, slug, onLine = () => {}, run = '', steps = [], { attachFirst = false } = {}) {
-  if (MATCH_RUN_KINDS[run] === kind) return matchClasses(kind, slug, steps, onLine);
+export async function runOverview(kind, slug, onLine = () => {}, run = '', steps = [], { attachFirst = false, button = {} } = {}) {
+  if (MATCH_RUN_KINDS[run] === kind) {
+    return matchClasses(kind, slug, steps, onLine, { prerequisites: !!button.prerequisites, reads: button.reads || '', words: button.words || '' });
+  }
   if (kind === 'open_data' || run === 'open_data_reimport') {
     // Re-import: the existing one-dataset re-read from its portal, queued; the card follows its activity row.
     const out = await reimportOpenData(slug);
@@ -837,7 +855,7 @@ export function mountStart(host, deps = {}) {
     try {
       const b = (details.get(key) || {}).button || {};
       const out = await runOverview(head.kind, head.slug, (words) => { u.line = words; if (alive()) paint(key); }, run, b.steps || [],
-        { attachFirst: !!b.attach_first });
+        { attachFirst: !!b.attach_first, button: b });
       if (out && out.failed && out.failed.length) u.error = out.failed.join(' · ');
       if (out && out.stopped) { u.link = out.link || null; u.line = ''; }
     } catch (e) {

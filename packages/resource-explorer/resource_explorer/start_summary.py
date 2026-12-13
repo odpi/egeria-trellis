@@ -53,6 +53,8 @@ UNREAD_WORDS = "Part of this card could not be read, so it may not be up to date
 #: Surveyed but never matched: the card's "data classes not matched yet" and its button say the same thing. The match is
 #: the workbench's own press: a file system's queued "match-classes" press, a database's `data_class_match` analysis.
 MATCH_RUNS = {"filesystem": "filesystem_match", "db": "database_match"}
+#: T71-8a: the Needs-you line of a card whose newest run failed (the reason is the card's own red line).
+LAST_RUN_FAILED_NEED = "the last run did not finish: open it to see what to do next"
 MATCH_STEPS = {"filesystem": [{"kind": "press", "press": "match-classes", "label": "Match data classes"}],
                "db": [{"kind": "analysis", "analysis_id": "data_class_match", "label": "Match data classes"}]}
 NO_OVERVIEW_WORDS = "There is no quick overview for this kind yet. Survey it in the workbench."
@@ -657,7 +659,13 @@ def _filesystem(registry, slug: str) -> dict:
                                        "confirmed data classes to publish",
                                        _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
     attach = _read("the reach check", lambda: needs_root_attach(registry, fs), "filesystem", slug)
-    return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
+    # T71-8a: Match's own input (data-file profiles) may be missing: then the button runs the missing step first.
+    prereq = None
+    if surveyed and match != COULD_NOT_READ and not ran_at:
+        from resource_explorer.filesystem_stage_surveys import match_prerequisite
+
+        prereq = match_prerequisite(registry, slug, getattr(fs, "file_count", None))
+    return {"match_prerequisite": prereq, "surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
             "attach_first": attach is True, "lab": _read("the lab flag", lambda: _is_lab(registry, fs), "filesystem", slug) is True,
             "to_send": to_send, "guid": _attr(fs, "egeria_asset_guid"), "description": _attr(fs, "description"),
             "surveyed_at": surveyed_at, "surveyed_by": "egeria" if by_egeria else ("re" if surveyed else ""),
@@ -802,7 +810,8 @@ DATABASE_SCOUTING_STEPS = (("schema_inventory", "Schema inventory"), ("row_count
 
 def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published: bool | None,
            in_flight: bool, taken_on: bool = True, stale: dict | None = None, can_reimport: bool = True,
-           matched: bool | None = None, unread: bool = False, attach_first: bool = False, lab: bool = False) -> dict:
+           matched: bool | None = None, unread: bool = False, attach_first: bool = False, lab: bool = False,
+           match_prerequisite: dict | None = None) -> dict:
     """The card's one primary button, from its state, in the design's order: never surveyed → Get a quick overview,
     proposals waiting → Review, confirmed but not sent → Publish, the resource itself not published and taken on
     (`taken_on`: investigating, using or tracking) → Publish, stale → Survey again or Re-import, else Up to date. A
@@ -839,6 +848,13 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
     if state == MATCH:
         out["run"] = MATCH_RUNS[kind]
         out["steps"] = MATCH_STEPS[kind]
+        if kind == "filesystem" and match_prerequisite:
+            # T71-8a: never offer a Match the server would refuse for a missing input: name the step actually needed
+            # first, run both as one chain, and say what the prerequisite reads before it starts.
+            out["words"] = match_prerequisite["words"]
+            out["steps"] = match_prerequisite["steps"]
+            out["prerequisites"] = True
+            out["reads"] = match_prerequisite.get("reads") or ""
     if state in (OVERVIEW, SURVEY_AGAIN):
         out["run"] = OVERVIEW_RUNS.get(kind)
         if state == OVERVIEW and kind == "filesystem" and attach_first:
@@ -915,6 +931,10 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
     # A failed read is said first, as a line that counts: a card never says "Nothing needs you" over a gap.
     needs = [{"count": None, "words": f"{w} could not be read", "counts": True, "could_not_read": True,
               "link": _link(kind, slug)} for w in unread_parts]
+    # T71-8a: a card that shows a failure never also says "Nothing needs you": the resource counts in Needs you.
+    if act.get("last_run_failed") and not act["in_flight"]:
+        needs.append({"count": None, "words": LAST_RUN_FAILED_NEED, "counts": True, "failed": True,
+                      "link": _link(kind, slug)})
     needs += [{**n, "counts": True} for n in got["needs"]]
     if kind != "open_data":
         if got.get("description") is not None and not (got.get("description") or "").strip():
@@ -932,7 +952,8 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
     b = button(kind, surveyed=got["surveyed"], to_review=got["to_review"], to_send=got["to_send"],
                published=published, in_flight=act["in_flight"], taken_on=counts_unpublished, stale=stale,
                can_reimport=got.get("can_reimport", True), matched=got.get("matched"), unread=bool(unread_parts),
-               attach_first=bool(got.get("attach_first")), lab=bool(got.get("lab")))
+               attach_first=bool(got.get("attach_first")), lab=bool(got.get("lab")),
+               match_prerequisite=got.get("match_prerequisite"))
     if "link" in b:
         b["link"]["resource"] = slug
     parts = got["status"]

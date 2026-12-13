@@ -34,10 +34,12 @@ RUN_KIND = "filesystem_press_run"
 WHAT = {"survey": "Survey", "measure": "Measure beside Egeria's survey", "read-narratives": "Read narrative files",
         "profile": "Profile data files", "match-classes": "Match data classes", "fingerprints": "Publish fingerprints",
         "layout-publish": "Publish layout to Egeria", "layout-compare": "Compare layout with Egeria",
-        "stage-survey": "Stage survey", "derive": "Derive"}
+        "stage-survey": "Stage survey", "derive": "Derive", "with-prerequisites": "Steps"}
 #: The presses that are a chain of steps run in turn by ONE queued run (T71-1 server chain runs, filesystem_chain.py):
 #: a stage's survey and Derive. The page only follows the run's rows; leaving the page stops nothing.
-CHAIN_PRESSES = frozenset({"stage-survey", "derive"})
+#: T71-8a: "with-prerequisites" is a press with its missing prerequisites first (step_prerequisites), which stops at the
+#: first step that does not finish.
+CHAIN_PRESSES = frozenset({"stage-survey", "derive", "with-prerequisites"})
 #: The presses that need the person's own Egeria session while they run. "layout-compare" is not one: it reads only what
 #: Resource Explorer holds and walks the folder (layout_compare_run), and calls no Egeria.
 NEEDS_SESSION = frozenset({"profile", "match-classes", "fingerprints", "layout-publish"})
@@ -55,6 +57,9 @@ def label(target: dict) -> str:
         from resource_explorer.filesystem_stage_surveys import STAGE_LABEL
 
         return f"{STAGE_LABEL.get(target.get('stage') or '', 'Stage')} survey"
+    if target.get("press") == "with-prerequisites":
+        labels = [s.get("label") or "" for s in (target.get("steps") or []) if isinstance(s, dict)]
+        return ", then ".join(labels) if labels else what
     if target.get("press") == "layout-publish" and target.get("profile_id"):
         what = f"{what} ({target['profile_id']}, {target.get('mode') or 'advisory'})"
     elif target.get("press") == "layout-compare" and target.get("profile_id"):

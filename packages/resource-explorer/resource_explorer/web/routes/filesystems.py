@@ -1993,6 +1993,30 @@ def run_filesystem_stage_survey(slug: str, body: StageSurveyBody) -> dict:
     return _queue_chain(slug, "stage-survey", steps_of_stage(registry, slug, body.stage), {"stage": body.stage})
 
 
+class WithPrerequisitesBody(BaseModel):
+    #: The press to run after its missing prerequisites (step_prerequisites.PREREQUISITES): "match-classes".
+    press: str
+
+
+@router.post("/{slug}/with-prerequisites")
+def run_filesystem_with_prerequisites(slug: str, body: WithPrerequisitesBody) -> dict:
+    """T71-8a: a press with its missing prerequisites first, as ONE queued run (filesystem_chain): "Profile data files,
+    then Match data classes". A prerequisite that does not finish stops the rest (`stop_on_fail`): the press after it would
+    only be refused. Nothing missing: the press alone, the same way. Answers as the stage survey does, plus `words`."""
+    from resource_explorer import step_prerequisites as sp
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "start_action")
+    if body.press not in sp.PREREQUISITES:
+        raise HTTPException(status_code=422, detail=f"press must be one of: {', '.join(sp.PREREQUISITES)}; not {body.press!r}")
+    steps = sp.chain_steps(registry, slug, body.press)
+    out = _queue_chain(slug, "with-prerequisites", steps, {"for": body.press, "stop_on_fail": True})
+    return {**out, "words": sp.words(steps)} if isinstance(out, dict) else out
+
+
 @router.post("/{slug}/derive")
 def run_filesystem_derive(slug: str) -> dict:
     """Derive as ONE queued run: every installed derived step over the newest walk's kept rows, in turn, in the worker
