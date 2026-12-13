@@ -3555,6 +3555,13 @@ export async function openFromStart(link) {
   renderRailScope();
   renderIntentNav();
   await loadPane();
+  // A database's or file system's description is written in "Edit details…", not on a Curate tab: "no description
+  // yet" opens that dialog at its description (T71-6 S6). A repository's is on Describe, like every other section.
+  if (link.section === 'description' && (link.type === 'db' || link.type === 'filesystem')) {
+    openEditDetailsPanel();
+    document.querySelector('[data-edit-details] [data-ed="description"]')?.focus();
+    return;
+  }
   if (link.section) await scrollToSection(document, link.section);
 }
 

@@ -138,15 +138,18 @@ def test_a_run_in_flight_keeps_the_state_and_is_not_offered_twice(reg):
 
 # ── needs you: each count leads to where it is done ─────────────────────────────────────────────────────────────
 
-def test_data_classes_to_review_link_to_curate_describe_and_publish(reg):
+def test_data_classes_to_review_link_to_curate_structure(reg):
+    # T71-6 S6: the review, its confirm/reject and its Send are on Curate's Structure tab (T71-6 S1), so the line and
+    # the Review button open that tab.
     _match_run(reg, matches=[_m("a.csv", "email", "Email"), _m("a.csv", "phone", "Phone"), _m("b.csv", "id", "Id")])
     _verdict(reg, "a.csv::email::Email", "reject")
     card = ss.card(reg, "filesystem", "walked")
     need = card["needs_you"][0]
     assert need["words"] == "2 data classes to review" and need["count"] == 2
-    assert need["link"] == {"type": "filesystem", "resource": "walked", "stage": "curate", "tab": "curate_describe",
+    assert need["link"] == {"type": "filesystem", "resource": "walked", "stage": "curate", "tab": "curate_structure",
                             "section": "data-classes"}
     assert card["button"]["state"] == ss.REVIEW and card["button"]["link"]["resource"] == "walked"
+    assert card["button"]["link"]["tab"] == "curate_structure"
     assert card["numbers"][2]["words"] == "3"            # kinds of data found: Email, Phone, Id
 
 

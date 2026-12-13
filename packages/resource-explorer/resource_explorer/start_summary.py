@@ -363,6 +363,11 @@ def imported_at(d: dict, reimported: str | None = "") -> str:
 
 # ── one card's detail ───────────────────────────────────────────────────────────────────────────────────────────
 
+# A database's and a file system's data-class matches are reviewed, confirmed and sent on Curate's Structure tab
+# (T71-6 S1), not on Describe: their "needs you" lines and the Review button open that tab (T71-6 S6).
+DATA_CLASSES_TAB = "curate_structure"
+
+
 def _link(kind: str, slug: str, *, stage: str = "curate", tab: str | None = "curate_describe",
           section: str = "") -> dict:
     """Where a "needs you" line is done: the workbench URL parts (`type`, `resource`, `stage`, `tab`) and the section
@@ -636,7 +641,7 @@ def _filesystem(registry, slug: str) -> dict:
         to_review, confirmed = got
         if to_review:
             needs.append(_need(to_review, "data class to review", "data classes to review",
-                               _link("filesystem", slug, section="data-classes")))
+                               _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
         if confirmed:
             sent = _read("the data-class publish", lambda: registry.query_step_runs(
                 slug=slug, step_key="file_data_class_match_publish", entity_type="filesystem", limit=1),
@@ -650,7 +655,7 @@ def _filesystem(registry, slug: str) -> dict:
                 if to_send:
                     needs.append(_need(to_send, "confirmed data class to publish",
                                        "confirmed data classes to publish",
-                                       _link("filesystem", slug, section="data-classes")))
+                                       _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
     attach = _read("the reach check", lambda: needs_root_attach(registry, fs), "filesystem", slug)
     return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
             "attach_first": attach is True, "lab": _read("the lab flag", lambda: _is_lab(registry, fs), "filesystem", slug) is True,
@@ -709,7 +714,7 @@ def _database(registry, slug: str) -> dict:
             to_review, confirmed = got
             if to_review:
                 needs.append(_need(to_review, "data class to review", "data classes to review",
-                                   _link("db", slug, section="data-classes")))
+                                   _link("db", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
             if confirmed:
                 sent = _read("what Egeria holds", lambda: db_review.sent_state(registry, slug), "db", slug)
                 if sent == COULD_NOT_READ:
@@ -719,7 +724,7 @@ def _database(registry, slug: str) -> dict:
                                   if (sent.get(k) or {}).get("state") != db_review.SENT_VALIDATED)
                     if to_send:
                         needs.append(_need(to_send, "confirmed data class to publish", "confirmed data classes to publish",
-                                           _link("db", slug, section="data-classes")))
+                                           _link("db", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
     return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
             "to_send": to_send, "guid": _attr(db, "egeria_asset_guid"), "description": _attr(db, "description"),
             "surveyed_at": _attr(db, "last_surveyed_at"), "unread": unread,
@@ -852,7 +857,7 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
             out["enabled"] = False
             out["why"] = NO_REIMPORT_WORDS
     elif state == REVIEW:
-        out["link"] = _link(kind, "", section="data-classes")
+        out["link"] = _link(kind, "", tab=DATA_CLASSES_TAB, section="data-classes")
     elif state == PUBLISH:
         out["link"] = _link(kind, "", section="publish")
     return out
