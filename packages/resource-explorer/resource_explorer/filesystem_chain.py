@@ -160,7 +160,8 @@ def done_words(m: int, failed: int) -> str:
 
 
 def run_chain(target: dict, result_ref: str):
-    """The run-queue handler for a chain press: each step in turn, here; a failed step never stops the rest."""
+    """The run-queue handler for a chain press: each step in turn, here; a failed step never stops the rest, except in a
+    chain that runs a press after its missing prerequisites (`stop_on_fail`, T71-8a), which stops at the first."""
     from datetime import datetime
 
     from resource_explorer import filesystem_press as fp
@@ -176,6 +177,7 @@ def run_chain(target: dict, result_ref: str):
     what = fp.label(target)
     base = {"press": what, "press_id": target["press"], "by": by}
     failed: list[str] = []
+    not_run = ""
     for n, step in enumerate(steps, start=1):
         label = step.get("label") or step.get("id") or f"step {n}"
         _say(registry, result_ref, what, by, "running", f"step {n} of {m}: {label}",
@@ -196,7 +198,15 @@ def run_chain(target: dict, result_ref: str):
             why = f"failed · {type(exc).__name__}: {str(exc)[:160]}"
         if why:
             failed.append(f"{label}: {why}")
+            if target.get("stop_on_fail"):
+                # T71-8a: a prerequisite that did not finish stops the rest; the step after it would only be refused.
+                later = [s.get("label") or s.get("id") or "a step" for s in steps[n:]]
+                not_run = f"{', '.join(later)}: not run, because {label} did not finish" if later else ""
+                m = n
+                break
     words = done_words(m, len(failed))
+    if not_run:
+        failed.append(not_run)
     status = "error" if failed else "ok"
     _say(registry, result_ref, what, by, status, words + (f" · {' · '.join(failed)}" if failed else ""),
          {**base, "stage": "finished", "finished_at": datetime.now(UTC).isoformat(timespec="seconds"),

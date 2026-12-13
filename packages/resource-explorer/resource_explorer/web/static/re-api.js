@@ -381,6 +381,10 @@ export const runFilesystemStageSurvey = (slug, stage) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/stage-survey`, { stage });
 /** T71-1: Derive as ONE queued server run (every installed derived step in turn). Answers as the stage survey. */
 export const runFilesystemDerive = (slug) => post(`/api/filesystems/${encodeURIComponent(slug)}/derive`);
+/** T71-8a: a press with its missing prerequisites first, as ONE queued run that stops at the first step that does not
+ *  finish ("Profile data files, then Match data classes"). Answers as the stage survey does, plus `words`. */
+export const runFilesystemWithPrerequisites = (slug, press) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/with-prerequisites`, { press });
 /** T71-1: a database's multi-step press on Start as ONE queued server run: `name` 'scouting' (the quick overview) or
  *  'match' (Match data classes). Answers as the stage survey. */
 export const runDatabaseChain = (slug, name) =>

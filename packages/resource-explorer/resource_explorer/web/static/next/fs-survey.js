@@ -32,7 +32,7 @@ import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystem
   runFileProfiles, readFileProfilesFromEgeria, publishFileProfiles, publishChosenMeasures, runFilesystemAnalysis, runNarrativeDocs, runClassMatch,
   pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, getFilesystemLayoutDrift, putFilesystemLayoutProfiles,
   getFilesystemLayoutPublish, publishFilesystemLayout, withdrawFilesystemLayout, getFilesystemLayoutCompare, compareFilesystemLayout,
-  queueFilesystemPress, listActivity, runFilesystemStageSurvey, runFilesystemDerive } from '/static/re-api.js';
+  queueFilesystemPress, listActivity, runFilesystemStageSurvey, runFilesystemDerive, runFilesystemWithPrerequisites } from '/static/re-api.js';
 import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, followChain, findRunningPress, chainRunOf, CHAIN_PRESSES } from '/static/next/fs-press-queue.js';
 import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, lastRunWords, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
@@ -906,6 +906,18 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       else if (act === 'publish-profiles') await publishFileProfiles(slug);
       else if (act === 'read-narratives') await queueIt(act);
       else if (act === 'match-classes') await queueIt(act);
+      else if (act === 'with-prerequisites') {
+        // T71-8a: Match with its missing step first (the Assessment line's press), said before it starts, ONE run.
+        const sens = (stagePlanOf(view && view.stage_surveys, 'assessment') || {}).sensitive || {};
+        const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.prereqTitle(sens.label || 'both steps'),
+          message: STAGE_SURVEY_WORDS.prereqAsk(sens.reads || ''), confirmLabel: STAGE_SURVEY_WORDS.prereqYes });
+        if (ok) {
+          const out = await runStageSurvey({ steps: [1, 2] }, {
+            start: () => runFilesystemWithPrerequisites(slug, sens.for || 'match-classes'),
+            onLine: (w) => { queuedLine = w; paint(act); } });
+          if (out.failed.length) error = out.failed.join(' · ');
+        }
+      }
       else if (act === 'layout-save') {
         // The draft replaces the saved set; the server refuses an unknown id (with the list) and a missing permission.
         try {
@@ -1023,12 +1035,13 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
         const { failed, stepsRun } = await followChain(running.id, { onLine });
         if (mine) {
           // ends with the same words the press ends with
-          stageUi.line = stepsRun === undefined && failed.length ? failed[0] : STAGE_SURVEY_WORDS.done(stepsRun ?? (c.m || 0), failed.length);
+          stageUi.line = stepsRun === undefined && failed.length ? failed[0] : STAGE_SURVEY_WORDS.done(stepsRun ?? (c.m || 0), failed);
           stageUi.error = failed.join(' · ');
         } else if (failed.length) error = failed.join(' · ');
         await read();
         paint('');
-        onChange(act === 'derive' ? 'derive' : (c.stage === 'scouting' ? 'survey' : `stage-${c.stage}`), { failed: !!failed.length });
+        onChange(act === 'derive' ? 'derive' : act === 'with-prerequisites' ? 'match-classes'
+          : (c.stage === 'scouting' ? 'survey' : `stage-${c.stage}`), { failed: !!failed.length });
         return;
       }
       queuedLine = pressLineOf(running);

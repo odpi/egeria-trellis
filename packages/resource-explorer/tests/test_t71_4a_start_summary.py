@@ -660,6 +660,7 @@ def test_a_failed_publish_state_read_is_could_not_read_not_up_to_date(reg, monke
 
 def test_surveyed_but_never_matched_offers_the_match(reg, monkeypatch):
     monkeypatch.setattr(ss, "_published", lambda *a, **k: True)
+    monkeypatch.setattr(reg, "list_filesystem_file_column_runs", lambda slug: ["p1"])   # profiled: Match alone (T71-8a)
     c = ss.card(reg, "filesystem", "walked")
     assert c["numbers"][2]["state"] == ss.NOT_MATCHED
     b = c["button"]

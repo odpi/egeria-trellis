@@ -124,7 +124,7 @@ test('a failed step is said with its reason as the run recorded it, and the end 
   runBtn(host, 'assessment').click();
   await tick(1500);
   assert.equal(text(host.querySelector('[data-fs-stage-error]')), 'Content hashes: refused · the mount is gone');
-  assert.equal(text(host.querySelector('[data-fs-stage-line]')), '2 steps run · 1 did not finish');
+  assert.equal(text(host.querySelector('[data-fs-stage-line]')), '2 steps run · Content hashes did not finish');   // T71-8a: names it
 });
 
 test('Scouting is the same one run, asked for its stage', async () => {
