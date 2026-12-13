@@ -190,6 +190,12 @@ test('signed out: the verdicts are disabled with the reason, and there is no Sen
   assert.equal(b.disabled, true);
   assert.match(b.getAttribute('title'), /^sign in to give a verdict/);
   assert.equal(q(section, '[data-db-send-classes]'), null);
+  // the Reviewer's note 3 on #1237 (owner's word 2026-12-13): signed out, the disabled presses hide until hover or
+  // focus like the signed-in ones; no disabled opacity overrides opacity-0
+  for (const c of ['opacity-0', 'group-hover/dbrow:opacity-100', 'group-focus-within/dbrow:opacity-100', '[@media(hover:none)]:opacity-100']) {
+    assert.ok(b.classList.contains(c), c);
+  }
+  assert.ok(![...b.classList].some((c) => c.startsWith('disabled:opacity')), 'no disabled:opacity class');
 });
 
 test('a verdict no longer proposed is listed with who gave it', async () => {

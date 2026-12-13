@@ -403,11 +403,13 @@ export async function renderFilesystemReview(el, slug) {
 /* T71-6 S7 (owner decision 3, 2026-12-12, for the database's Structure tab): a row's Confirm and Reject, and its
  * select box, show on hover OR keyboard focus, and always where there is no hover. They stay in the tab order, so Tab
  * reaches every row; the row's verdict words stay in view, so nothing about its state is hidden. Bulk is the selection
- * bar, which appears once a row is selected. The classes are written out whole, so Tailwind's scan finds them. */
+ * bar, which appears once a row is selected. The classes are written out whole, so Tailwind's scan finds them.
+ * Signed out (the Reviewer's note 3 on #1237; owner's word 2026-12-13): the disabled presses hide and show the same way.
+ * They are marked disabled by muted colours, not by opacity, which overrode opacity-0 and showed all forty at once. */
 function dbReviewItemHtml(it, signedIn, selected = false) {
   const half = (verdict, label) => `<button type="button" data-db-review-verdict="${verdict}" data-db-review-key="${esc(it.key)}" data-reveal="hover"
     aria-pressed="${it.verdict && it.verdict.verdict === verdict ? 'true' : 'false'}"${signedIn ? '' : ` disabled title="${esc(signInReason('give a verdict'))}"`}
-    class="opacity-0 group-hover/dbrow:opacity-100 group-focus-within/dbrow:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 cursor-pointer rounded-sm border ${it.verdict && it.verdict.verdict === verdict ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink'} bg-transparent px-2 py-[1px] text-caveat disabled:cursor-default disabled:opacity-60">${label}</button>`;
+    class="opacity-0 group-hover/dbrow:opacity-100 group-focus-within/dbrow:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 cursor-pointer rounded-sm border ${it.verdict && it.verdict.verdict === verdict ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink'} bg-transparent px-2 py-[1px] text-caveat disabled:cursor-default disabled:border-rule disabled:text-ink-muted">${label}</button>`;
   return `<div class="group/dbrow flex flex-wrap items-baseline gap-x-s2 py-[2px] text-caveat" data-db-review-item="${esc(it.key)}">
     ${signedIn ? `<input type="checkbox" data-db-review-select="${esc(it.key)}" data-reveal="hover" aria-label="select ${esc(it.path)}" ${selected ? 'checked' : ''}
       class="group-hover/dbrow:opacity-100 group-focus-within/dbrow:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 ${selected ? '' : 'opacity-0'}">` : ''}
@@ -428,19 +430,22 @@ export function dbReviewLine(r, n) {
 }
 
 /** The section for a review answer, or '' when nothing is proposed and no verdict is held. */
-/** The bulk bar (S7): drawn only once a row is selected; its presses record the same verdict, row by row. */
-export function dbSelectionBarHtml(selected) {
+/** The bulk bar (S7): drawn only once a row is selected; its presses record the same verdict, row by row. While a run
+ *  is going (`running`), every press on the bar is held, so a redraw during the run (a row ticked) cannot start a
+ *  second run beside it (the Reviewer's note 1 on #1237). */
+export function dbSelectionBarHtml(selected, running = false) {
   if (!selected.size) return '';
   const n = selected.size;
+  const hold = running ? ' disabled aria-busy="true"' : '';
   return `<div data-db-selection-bar class="sticky top-0 z-10 mb-s1 flex flex-wrap items-baseline gap-s3 border-b border-rule bg-paper py-s1 text-provenance">
     <span class="text-ink" data-db-selected-count>● <span class="tnum">${n}</span> selected</span>
-    <button type="button" data-db-selection-verdict="confirm" class="cursor-pointer bg-transparent p-0 text-accent-ink underline">confirm <span class="tnum">${n}</span></button>
-    <button type="button" data-db-selection-verdict="reject" class="cursor-pointer bg-transparent p-0 text-ink-muted underline">reject <span class="tnum">${n}</span></button>
-    <button type="button" data-db-selection-clear class="cursor-pointer bg-transparent p-0 text-ink-muted underline">clear</button>
-    <span data-db-selection-feedback class="text-state-warn"></span></div>`;
+    <button type="button" data-db-selection-verdict="confirm"${hold} class="cursor-pointer bg-transparent p-0 text-accent-ink underline">confirm <span class="tnum">${n}</span></button>
+    <button type="button" data-db-selection-verdict="reject"${hold} class="cursor-pointer bg-transparent p-0 text-ink-muted underline">reject <span class="tnum">${n}</span></button>
+    <button type="button" data-db-selection-clear${hold} class="cursor-pointer bg-transparent p-0 text-ink-muted underline">clear</button>
+    <span data-db-selection-feedback class="text-state-warn">${running ? 'saving…' : ''}</span></div>`;
 }
 
-export function databaseReviewHtml(review, shown, signedIn, selected = new Set()) {
+export function databaseReviewHtml(review, shown, signedIn, selected = new Set(), running = false) {
   const r = review || {};
   const items = r.items || [];
   const gone = r.gone || [];
@@ -456,7 +461,7 @@ export function databaseReviewHtml(review, shown, signedIn, selected = new Set()
     <div class="mt-s1 flex flex-wrap items-baseline gap-s3" data-db-send-area>${send}<span class="text-provenance text-state-warn" data-db-send-feedback></span>
       ${signedIn && items.length ? `<label class="flex cursor-pointer items-baseline gap-[5px] text-provenance text-ink-muted"><input type="checkbox" data-db-select-all-shown ${
         items.slice(0, shown.n).every((it) => selected.has(it.key)) ? 'checked' : ''}> select all shown</label>` : ''}</div>
-    ${dbSelectionBarHtml(selected)}
+    ${dbSelectionBarHtml(selected, running)}
     ${items.slice(0, shown.n).map((it) => dbReviewItemHtml(it, signedIn, selected.has(it.key))).join('')}
     ${rest ? `<button type="button" data-db-review-more class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">more (${rest})</button>` : ''}
     ${gone.length ? `<div class="mt-s1 text-provenance text-ink-muted">${esc(gone.length)} no longer proposed</div>${gone.map(dbReviewGoneHtml).join('')}` : ''}</div>`;
@@ -469,6 +474,7 @@ export async function renderDatabaseReview(sectionEl, slug) {
   const signedIn = !!whoAmI();
   const shown = { n: REVIEW_PAGE };
   const selected = new Set();                          // S7: the rows chosen for the bulk bar
+  let running = false;                                 // a bulk run is going: the bar's presses are held
   let review = null;
   let held = null;                                     // the section this draws, once drawn
   const place = (el) => { if (held && held.isConnected) held.replaceWith(el); else sectionEl.before(el); held = el; };
@@ -476,7 +482,7 @@ export async function renderDatabaseReview(sectionEl, slug) {
     // a row no longer listed cannot stay selected
     const listed = new Set(((review || {}).items || []).map((it) => it.key));
     for (const k of [...selected]) if (!listed.has(k)) selected.delete(k);
-    const html = databaseReviewHtml(review, shown, signedIn, selected);
+    const html = databaseReviewHtml(review, shown, signedIn, selected, running);
     if (!html) { if (held && held.isConnected) held.remove(); held = null; return; }
     const tpl = document.createElement('template');
     tpl.innerHTML = html.trim();
@@ -503,17 +509,29 @@ export async function renderDatabaseReview(sectionEl, slug) {
   /** The bar's press: the same verdict request a row's own press sends, for each selected row in turn; the review is
    *  re-read once at the end and drawn from the re-read. A row that is refused stays selected and is counted. */
   const pressBulk = async (b) => {
-    if (b.dataset.pending) return;
-    b.dataset.pending = '1';
-    held?.querySelectorAll('[data-db-selection-verdict]').forEach((x) => { x.disabled = true; });
+    if (running || b.disabled) return;
+    running = true;
+    draw();                                            // the bar redraws held
     const verdict = b.dataset.dbSelectionVerdict;
-    const failed = [];
-    for (const key of [...selected]) {
-      try { await putDatabaseReviewVerdict(slug, key, verdict); selected.delete(key); } catch { failed.push(key); }
+    const failed = new Map();                          // key -> the server's reason, as a row's own press shows it
+    try {
+      for (const key of [...selected]) {
+        try { await putDatabaseReviewVerdict(slug, key, verdict); selected.delete(key); }
+        catch (err) { failed.set(key, err.message || 'the verdict was refused'); }
+      }
+      try { await reread(); } catch { /* the words below still say what happened */ }
+    } finally {
+      running = false;
     }
-    try { if (await reread()) draw(); } catch { /* the words below still say what happened */ }
-    const fb = held && held.querySelector('[data-db-selection-feedback]');
-    if (fb && failed.length) fb.textContent = `${failed.length} not saved · still selected`;
+    if (stale(sectionEl, slug)) return;
+    draw();
+    for (const [key, why] of failed) {
+      const fb = held && held.querySelector(`[data-db-review-item="${CSS.escape(key)}"] [data-db-review-feedback]`);
+      if (fb) fb.textContent = `not saved · ${why}`;
+    }
+    const bar = held && held.querySelector('[data-db-selection-feedback]');
+    const reasons = [...new Set(failed.values())];
+    if (bar && failed.size) bar.textContent = `${failed.size} not saved · ${reasons.join(' · ')} · still selected`;
   };
   const reread = async () => {
     review = await getDatabaseReview(slug);
