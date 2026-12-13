@@ -93,21 +93,26 @@ export function startRequested(search) {
   return !PLACE_PARAMS.some((k) => p.has(k));
 }
 
-/** Where each "needs you" section is on Curate › Describe and publish: the first of these the pane draws. */
+/** Where each "needs you" section is in Curate: the first of these the pane draws on the tab the link opened. Data
+ *  classes are on Structure (T71-6 S1): a database's review section, or a file system's review lists and Send. */
 export const SECTION_SELECTORS = {
-  'data-classes': '[data-review-list], [data-fs-send-classes], [data-db-send-classes], [data-db-review-feedback]',
+  'data-classes': '[data-db-review], [data-review-list], [data-fs-send-classes], [data-db-send-classes], [data-db-review-feedback]',
   description: '[data-curate-describe-head]',
   // An open dataset's page has its own publish block (open-data-kind.js), with no Curate publish status.
   publish: '[data-publish-status], [data-od-publish]',
 };
 
+/** Whether `el` is drawn: neither it nor a parent is `hidden` (an inactive Curate tab's panel is). */
+const shownEl = (el) => { for (let p = el; p; p = p.parentElement) if (p.hidden) return false; return true; };
+
 /** Wait for a section to be drawn (the pane loads its parts on their own), then bring it into view. Gives up quietly
- *  after `tries`: the person is already on the right tab. Resolves whether it was found. */
+ *  after `tries`: the person is already on the right tab. Resolves whether it was found. A match inside a hidden tab
+ *  panel is not the section in view, so it is never what this lands on (T71-6 S6). */
 export async function scrollToSection(doc, section, { tries = 20, intervalMs = 250 } = {}) {
   const sel = SECTION_SELECTORS[section];
   if (!sel) return false;
   for (let i = 0; i < tries; i += 1) {
-    const el = doc.querySelector(sel);
+    const el = [...doc.querySelectorAll(sel)].find(shownEl);
     if (el) { el.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); return true; }
     await new Promise((r) => setTimeout(r, intervalMs));
   }
