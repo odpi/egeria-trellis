@@ -39,7 +39,7 @@ import {
 } from '/static/next/app.js';
 import { stageTabsOn, tabOfSection, STAGE_TAB_IDS, stageTabIds } from '/static/next/stages/stage-tabs.js';
 import { setCommitLine, commitLineFromRecord, tabSummarySlotHtml, paintTabSummaries, setTabSummary } from '/static/next/stages/curate-tabs.js';
-import { registerCommitStep, onePublishOn } from '/static/next/stages/one-publish.js';
+import { registerCommitStep, onePublishOn, ONE_PUBLISH_DONE } from '/static/next/stages/one-publish.js';
 import { contentsChosen } from '/static/next/stages/curate-counts.js';
 
 
@@ -988,15 +988,38 @@ export async function renderCurate(slug) {
     };
     const goBtn = host.querySelector('[data-curate-go]');
     goBtn?.addEventListener('click', (ev) => { runCommit(ev.currentTarget); });
+    const commitBlocker = () => host.querySelector('[data-commit-blocker]')?.textContent.replace(/^⚠\s*/, '').trim() || '';
     registerCommitStep(slug, async () => {
       const b = host.isConnected ? host.querySelector('[data-curate-go]') : null;
       if (!b) return { state: 'skipped', word: 'contents not read yet' };
       if (b.disabled) {
-        const why = host.querySelector('[data-commit-blocker]')?.textContent.replace(/^⚠\s*/, '').trim();
+        const why = commitBlocker();
         return { state: 'skipped', word: `contents skipped${why ? ` · ${why}` : ''}` };
       }
       return runCommit(b);
+    }, () => {
+      // T71-6 S3b: the same part for the server run: the press's own body, or why the band blocks it.
+      const b = host.isConnected ? host.querySelector('[data-curate-go]') : null;
+      if (!b) return null;
+      if (b.disabled) return { skip: commitBlocker() };
+      return { confirm: [...picks], resurvey_stale: !!state.curate.resurvey };
     });
+    // T71-6 S3b: the one Publish ran the commit on the server: read the newest record and the scope back, and redraw.
+    if (state.curateOnOnePublished) document.removeEventListener(ONE_PUBLISH_DONE, state.curateOnOnePublished);
+    state.curateOnOnePublished = async (ev) => {
+      if ((ev.detail || {}).slug !== slug || !host.isConnected) return;
+      try {
+        const rec = (await getLatestCuration(slug))?.curation;
+        if (rec) {
+          plan.commits = [rec, ...(plan.commits || []).filter((c) => c.id !== rec.id)];
+          latest = rec;
+          setCommitLine(commitLineFromRecord('repo', rec));
+        }
+      } catch { /* the line keeps what it had; the next read will say */ }
+      try { await scope.load(); } catch { /* the rows keep the state they had */ }
+      if (host.isConnected) draw();
+    };
+    document.addEventListener(ONE_PUBLISH_DONE, state.curateOnOnePublished);
     // On the tabbed panels the commit has no press of its own: it says what will go and points at the one Publish.
     if (goBtn && onePublishOn(goBtn)) {
       goBtn.hidden = true;

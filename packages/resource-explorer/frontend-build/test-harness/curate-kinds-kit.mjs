@@ -285,7 +285,9 @@ export const KINDS = {
     state: { databasesLoaded: true, filesystemsLoaded: true, databases: [], filesystems: [{ slug: 'loading_bay', group_slug: '' }] } },
 };
 
-export async function mount(kind, { fail = [], shape = 'small' } = {}) {
+/** `route(url, method, opts)`: answer a request before the stub server does (undefined = not answered), for a test whose
+ *  page reads the route while it draws. */
+export async function mount(kind, { fail = [], shape = 'small', route = null } = {}) {
   SHAPE = shape;
   const k = KINDS[kind];
   delete globalThis.localStorage;
@@ -293,9 +295,11 @@ export async function mount(kind, { fail = [], shape = 'small' } = {}) {
   Object.defineProperty(globalThis, 'localStorage', { value: window.localStorage, configurable: true, writable: true });
   window.HTMLElement.prototype.scrollIntoView = function scrollIntoView() {};
   const serve = shape === 'real' ? REAL[kind]() : k.server();
-  globalThis.fetch = async (url, opts = {}) => (fail.some((f) => String(url).includes(f))
-    ? { ok: false, status: 500, statusText: 'down', json: async () => ({ detail: 'down' }) }
-    : serve(url, opts));
+  globalThis.fetch = async (url, opts = {}) => {
+    if (fail.some((f) => String(url).includes(f))) return { ok: false, status: 500, statusText: 'down', json: async () => ({ detail: 'down' }) };
+    const routed = route ? await route(String(url), (opts.method || 'GET').toUpperCase(), opts) : undefined;
+    return routed !== undefined ? routed : serve(url, opts);
+  };
   (await import('/static/next/stages/curate-scope.js')).resetScopeUi();
   globalThis.location = window.location; globalThis.history = window.history;
   window.history.replaceState(null, '', '/next');

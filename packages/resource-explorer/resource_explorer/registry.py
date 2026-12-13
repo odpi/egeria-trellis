@@ -6049,6 +6049,9 @@ class ProjectRegistry:
         # A database's multi-step press on Start (its quick overview, Match data classes) as ONE run, its steps in turn
         # (T71-1 server chain runs): run by run_queue._handle_database_chain_run (database_chain.py).
         "database_chain_run",
+        # A repository's one Publish (report, then the curate commit, then the architecture publish) as ONE run, its
+        # parts in strict order (T71-6 S3b): run by run_queue._handle_repo_publish_chain (repo_publish_chain.py).
+        "repo_publish_chain",
         # One analysis of one open data dataset (TR-54 B1), run by run_queue._handle_open_data_analysis_run. Stored, never published.
         "open_data_analysis_run",
         "survey_definition_run",

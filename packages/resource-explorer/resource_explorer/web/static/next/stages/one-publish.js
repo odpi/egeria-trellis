@@ -11,12 +11,18 @@
  * Each step sends exactly the request its own press sent, so what is written does not change. The commit publishes
  * the report's snapshot again on the server: a known, accepted cost of the sequence (owner, 2026-12-12).
  *
- * The order is held here, in the page; the server is not changed. A step with nothing to do, or one its own band
- * says is blocked, is skipped and said. A step that fails stops the rest, and the line says which did not run.
- * Leaving the page mid-sequence stops it after the step that is running; that step's own record says how it ended,
- * and the next press runs the sequence again from the report.
+ * T71-6 S3b: the order is held on the SERVER. The press sends ONE request (publishRepoAll) and the run queue runs the
+ * three parts in turn (repo_publish_chain.py), so leaving the page stops nothing; this page only follows the run's own
+ * activity row (followOnePublish), and a page you come back to picks it up (pickUpOnePublish). A part with nothing to
+ * do, or one its own band says is blocked, is skipped and said. A part that fails stops the rest, and the line says
+ * which did not run.
+ *
+ * Where this Resource Explorer cannot keep the person's Egeria session for a queued run (the report writes as them),
+ * the server says `not_queued` and the page runs the three parts itself, as S3 did (runAfterReport below), and says
+ * that leaving the page stops the parts not yet started.
  */
-import { getArchitecturePublishPlan, postArchitecturePublish, pollActivity } from '/static/re-api.js';
+import { getArchitecturePublishPlan, postArchitecturePublish, pollActivity, publishRepoAll, listActivity } from '/static/re-api.js';
+import { followPress } from '/static/next/fs-press-queue.js';
 import { setTabSummary } from '/static/next/stages/curate-tabs.js';
 import { ARCHITECTURE_CHANGED } from '/static/next/stages/architecture-publish.js';
 
@@ -25,8 +31,13 @@ import { ARCHITECTURE_CHANGED } from '/static/next/stages/architecture-publish.j
 let commitStep = null;
 let running = '';          // the slug a sequence is running for, '' when none
 
-/** An outcome: `state` is done | skipped | failed; `word` is what the summary line says for the step. */
-export function registerCommitStep(slug, run) { commitStep = { slug, run }; }
+/** An outcome: `state` is done | skipped | failed; `word` is what the summary line says for the step. `request()` is
+ *  the commit's part as the server run takes it: {confirm, resurvey_stale}, {skip: why}, or null when not read. */
+export function registerCommitStep(slug, run, request = () => null) { commitStep = { slug, run, request }; }
+/** The commit's part for the server run, as the Contents band reads it now (null when the band is not drawn). */
+export function commitRequest(slug) {
+  try { return commitStep && commitStep.slug === slug ? commitStep.request() : null; } catch { return null; }
+}
 export function sequenceRunning(slug) { return !!running && running === slug; }
 
 /** Is this band on a tabbed Curate panel with a summary line? Only then is the one press in charge; without the
@@ -102,3 +113,63 @@ function finish(said) {
   say(words);
   return words;
 }
+
+/* ── T71-6 S3b: the one Publish on the server ─────────────────────────────────────────────────────────────────── */
+
+export const PRESS_ID = 'repo-publish';
+export const ONE_PUBLISH_DONE = 're:one-publish-done';
+const detailOf = (entry) => {
+  let d = entry && entry.detail;
+  if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } }
+  return d && typeof d === 'object' ? d : {};
+};
+/** The words of the run's row after "Publish · by <person> · ": the parts' words as the summary line says them. */
+export const runWords = (entry) => {
+  const parts = String((entry && entry.summary) || '').split(' · ');
+  if (parts[0] === 'Publish') parts.shift();
+  if (parts[0] && parts[0].startsWith('by ')) parts.shift();
+  return parts.join(' · ');
+};
+
+/** Start the one Publish on the server. Resolves the server's answer: {status: 'started'|'running', activity_id}, or
+ *  {status: 'not_queued', words} (the caller then runs the parts in the page). Throws as the request does. */
+export function startOnePublish(slug, { withoutProject = false } = {}) {
+  return publishRepoAll(slug, { withoutProject, commit: commitRequest(slug) });
+}
+
+/** Follow the run's own row to its end: the summary line says where it is, the press shows held. Resolves
+ *  { entry, detail, words, failed }. `onEnd` runs once with the same. Nothing here runs a part. */
+export async function followOnePublish(slug, activityId, { doc = globalThis.document, intervalMs = 1000, onEnd = () => {} } = {}) {
+  running = slug;
+  holdPress(true);
+  let out;
+  try {
+    const { entry, unclaimed } = await followPress(activityId, {
+      intervalMs,
+      onTick: (e) => { const w = runWords(e); if (w && w !== 'queued') say(w); else say('publishing…'); },
+    });
+    const detail = detailOf(entry);
+    const status = String((entry && entry.status) || '').toLowerCase();
+    const words = unclaimed ? 'not started: no worker took it within 10 minutes (the run queue may be off on this host). Nothing was done; press again.'
+      : status === 'interrupted' ? `did not finish · ${String(entry.summary || '')}`
+      : detail.words || runWords(entry);
+    out = { entry, detail, words, failed: unclaimed || status === 'interrupted' || !!detail.failed_part };
+  } catch (err) {
+    out = { entry: null, detail: {}, words: `not followed · ${err.message}`, failed: true };
+  } finally {
+    running = '';
+    holdPress(false);
+  }
+  say(out.words);
+  doc?.dispatchEvent?.(new CustomEvent(ARCHITECTURE_CHANGED));
+  doc?.dispatchEvent?.(new CustomEvent(ONE_PUBLISH_DONE, { detail: { slug } }));
+  try { await onEnd(out); } catch { /* the line says what happened */ }
+  return out;
+}
+
+/** A page you come back to: the one Publish still running for this repository, as its activity row, or null. */
+export async function findRunningOnePublish(slug) {
+  const rows = await listActivity(20, { entityType: 'repo', entitySlug: slug, status: 'running' });
+  return (Array.isArray(rows) ? rows : []).find((r) => detailOf(r).press_id === PRESS_ID) || null;
+}
+

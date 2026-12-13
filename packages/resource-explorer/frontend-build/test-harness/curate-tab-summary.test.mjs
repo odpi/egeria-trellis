@@ -85,7 +85,10 @@ test('the line\'s press is the band\'s press: one request, the same one', async 
   summaryOf(document, 'curate_describe').querySelector('[data-summary-press]').click();
   await wait(400);
   const posts = calls.filter((c) => c.method === 'POST');
-  assert.deepEqual(posts.map((c) => c.url.replace(/^.*\/api\//, '/api/')), ['/api/egeria/egeria_git/publish-report']);
+  // T71-6 S3b: the press asks the server to run the one Publish first; this fake server does not queue it, so the
+  // page runs the report itself, as before. One press, one request of each, nothing else.
+  assert.deepEqual(posts.map((c) => c.url.replace(/^.*\/api\//, '/api/')),
+    ['/api/egeria/egeria_git/publish-all', '/api/egeria/egeria_git/publish-report']);
 });
 
 test('a fold opens from a jump and remembers being opened', async () => {
