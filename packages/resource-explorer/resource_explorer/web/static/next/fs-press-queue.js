@@ -10,7 +10,7 @@ import { getActivityEntry, listActivity } from '/static/re-api.js';
 
 /** The presses the card flags `queued`: the card's `data-fs-act` ids. Check again, Publish and Read Egeria's reports are not.
  *  'stage-survey' and 'derive' are the chains (T71-1): ONE queued server run each, its steps in turn in the worker. */
-export const QUEUED_PRESSES = ['survey', 'measure', 'profile', 'match-classes', 'read-narratives', 'fingerprints'];
+export const QUEUED_PRESSES = ['survey', 'measure', 'profile', 'match-classes', 'read-narratives', 'fingerprints', 'discovery-contents'];
 export const CHAIN_PRESSES = ['stage-survey', 'derive', 'with-prerequisites'];
 /** A press still 'queued' after this long was not taken by any worker (the server ends it with the same words on the next press). */
 export const QUEUED_BOUND_MS = 10 * 60 * 1000;

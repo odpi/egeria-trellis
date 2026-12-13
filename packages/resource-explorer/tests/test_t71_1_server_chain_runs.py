@@ -176,7 +176,7 @@ def test_a_returning_page_finds_the_running_chain_from_its_own_row(world):
     running = registry.list_activity(entity_type="filesystem", entity_slug="one", status="running", limit=20)
     assert [row["id"] for row in running] == [body["activity_id"]]
     d = _detail(running[0])
-    assert d["press_id"] == "stage-survey" and d["chain_run"] == {"press_id": "stage-survey", "stage": "discovery", "m": 1}
+    assert d["press_id"] == "stage-survey" and d["chain_run"] == {"press_id": "stage-survey", "stage": "discovery", "m": 2}   # heads, contents (T71-8d)
 
 
 def test_a_chain_run_lost_to_a_restart_is_said_not_left_running(world, monkeypatch):

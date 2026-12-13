@@ -373,7 +373,8 @@ export const runNarrativeDocs = (slug) => post(`/api/filesystems/${encodeURIComp
  *  or a press that needs the person's Egeria session this process cannot hold) the press's ordinary synchronous answer. */
 export const queueFilesystemPress = (slug, press, body = {}) => post(
   `/api/filesystems/${encodeURIComponent(slug)}/${{ survey: 'folder-survey', measure: 'walk-extensions', profile: 'file-profiles',
-    'match-classes': 'class-match', 'read-narratives': 'narrative-docs', fingerprints: 'walk-extensions/publish-fingerprints' }[press]}`,
+    'match-classes': 'class-match', 'read-narratives': 'narrative-docs', fingerprints: 'walk-extensions/publish-fingerprints',
+    'discovery-contents': 'discovery-contents' }[press]}`,
   { ...body, queued: true });
 /** T71-1: one stage's survey as ONE queued server run (its steps in turn in the worker; leaving the page stops nothing).
  *  Answers `{ status: 'started' | 'running', activity_id, run_id }`: 'running' is the same survey already going. */

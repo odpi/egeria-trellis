@@ -45,6 +45,10 @@ import { readSectionPref, writeSectionPref, sectionStartsOpen } from '/static/ne
 /** Placeholder words, in one table, for the designer. */
 export const FOLDER_SURVEY_WORDS = {
   heading: 'Folder survey',
+  // T71-8d: Discovery's "what is in here?", from the walk's names only.
+  contentsPress: 'Kinds of content and layouts',
+  contentsReading: 'Looking…',
+  contentsHelp: "Reads the last walk's names and sizes: kinds of content, heaviest folders, and layouts per sub-folder. Opens no file.",
   // T71-8c: every press is a step; the walk is named for what it does. "Survey" is a stage's one press only.
   press: 'Walk the folders',
   pressing: 'Walking…',
@@ -669,7 +673,7 @@ export const PRESS_FILLS = { survey: 'files', measure: 'measures', profile: 'pro
  *  Assessment and Analysis both, so it is on both. */
 export const STAGE_ACTS = {
   scouting: ['check', 'attach', 'survey', 'publish'],
-  discovery: ['measure', 'publish-measures', 'discovery-contents'],   // T71-8d's step, when that slice is in
+  discovery: ['measure', 'publish-measures', 'discovery-contents'],
   assessment: ['derive'],
   analysis: ['profile', 'read-egeria', 'publish-profiles', 'read-narratives', 'match-classes', 'derive'],
 };
@@ -725,6 +729,7 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
     derivable(view).length && ['derive', btn('derive', busy === 'derive' ? W.deriving : W.derivePress, !busy, W.deriveHelp)],
     view && view.narrative_docs && view.narrative_docs.price && view.narrative_docs.price.files && ['read-narratives', btn('read-narratives', busy === 'read-narratives' ? W.narrativeReading : W.narrativePress, !busy, W.narrativePressHelp)],
     view && view.class_match && view.class_match.price && view.class_match.price.columns && ['match-classes', btn('match-classes', busy === 'match-classes' ? W.classMatching : W.classPress, !busy, W.classPressHelp)],
+    ext && ext.rows && ext.rows.kept && ['discovery-contents', btn('discovery-contents', busy === 'discovery-contents' ? W.contentsReading : W.contentsPress, !busy, W.contentsHelp)],
   ].filter(Boolean).map(([act, html]) => ({ act, html }));
   const own = stage && STAGE_ACTS[stage] ? STAGE_ACTS[stage] : null;
   const mine = own ? presses.filter((p) => own.includes(p.act)) : presses;
@@ -953,6 +958,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
           if (out.failed.length) error = out.failed.join(' · ');
         }
       }
+      else if (act === 'discovery-contents') await queueIt(act);       // T71-8d
       else if (act === 'layout-save') {
         // The draft replaces the saved set; the server refuses an unknown id (with the list) and a missing permission.
         try {
