@@ -31,8 +31,7 @@ const GATE = 20;
 /** Tabs over the gate on the real shape, each with why, for the owner's review (2026-12-12: "we need to review").
  *  Nothing else may be over: a new tab over the gate fails this test. */
 const KNOWN_OVER = {
-  'database structure': 'the data-class review draws Confirm and Reject on each of its first 20 rows (40 controls); '
-    + 'S5 moved per-row Accept/Reject behind hover or focus for the repository tree only',
+  // (empty) database structure was 42 here until S7 put its data-class rows' Confirm/Reject behind hover or focus.
 };
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
