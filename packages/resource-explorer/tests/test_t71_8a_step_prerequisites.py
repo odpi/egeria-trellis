@@ -174,5 +174,7 @@ def test_a_card_whose_newest_run_failed_counts_in_needs_you(world, monkeypatch):
                intent="analysis", status="error", summary="Match data classes · by prereq-tester · refused · No data-file profiles")
     c = ss.card(registry, "filesystem", "brainbox")
     assert c["last_run_failed"]
-    assert c["needs_you"][0]["words"] == ss.LAST_RUN_FAILED_NEED and c["needs_you"][0]["counts"] is True
     assert c["needs_attention"] is True
+    # T71-8b (review of #1242): counted, but not one of the three needs lines; its own line says it (last_run_problem)
+    assert not any("did not finish" in n["words"] for n in c["needs_you"])
+    assert c["last_run_problem"]["line"]

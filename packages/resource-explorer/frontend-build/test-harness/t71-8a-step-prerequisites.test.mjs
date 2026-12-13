@@ -101,11 +101,9 @@ test('a Profile that did not finish: the line names it, the card names the next 
 
 test('a card whose last run failed names the next action and never says "Nothing needs you"', async () => {
   const { host } = await mount({ cardNow: () => card({ last_run_failed: 'refused · No data-file profiles to match yet',
-    needs_you: [{ count: null, words: 'the last run did not finish: open it to see what to do next', counts: true, failed: true,
-      link: { type: 'filesystem', resource: 'brainbox' } }] }), chainEnd: {} });
+    needs_attention: true, needs_you: [] }), chainEnd: {} });
   const c = cardEl(host);
   assert.match(text(c.querySelector('[data-start-last-failed]')), /No data-file profiles/);
-  assert.match(text(c.querySelector('[data-start-needs]')), /the last run did not finish/);
   assert.equal(text(c.querySelector('[data-start-next]')), 'Next: Profile data files, then Match data classes · 2 steps');
   assert.doesNotMatch(text(c), /Nothing needs you/);
 });

@@ -53,7 +53,12 @@ async def get_start_card(kind: str, slug: str) -> dict:
 
     if kind not in start_summary.KINDS:
         raise HTTPException(status_code=404, detail=f"No resource kind {kind!r}.")
-    got = await asyncio.to_thread(start_summary.card, ProjectRegistry(), kind, slug)
+    from resource_explorer.a2a_auth import caller
+
+    # T71-8b: the signed-in person decides whether a refusal's next action (taking it out of their own private
+    # investigation) is theirs to take. Nobody signed in: nobody's.
+    viewer_id = (getattr(caller(), "user_id", "") or "").strip()
+    got = await asyncio.to_thread(start_summary.card, ProjectRegistry(), kind, slug, viewer_id=viewer_id)
     if got is None:
         raise HTTPException(status_code=404, detail=f"No {kind} {slug!r}.")
     return got

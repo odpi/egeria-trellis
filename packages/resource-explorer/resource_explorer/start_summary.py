@@ -53,8 +53,6 @@ UNREAD_WORDS = "Part of this card could not be read, so it may not be up to date
 #: Surveyed but never matched: the card's "data classes not matched yet" and its button say the same thing. The match is
 #: the workbench's own press: a file system's queued "match-classes" press, a database's `data_class_match` analysis.
 MATCH_RUNS = {"filesystem": "filesystem_match", "db": "database_match"}
-#: T71-8a: the Needs-you line of a card whose newest run failed (the reason is the card's own red line).
-LAST_RUN_FAILED_NEED = "the last run did not finish: open it to see what to do next"
 MATCH_STEPS = {"filesystem": [{"kind": "press", "press": "match-classes", "label": "Match data classes"}],
                "db": [{"kind": "analysis", "analysis_id": "data_class_match", "label": "Match data classes"}]}
 NO_OVERVIEW_WORDS = "There is no quick overview for this kind yet. Survey it in the workbench."
@@ -434,13 +432,97 @@ def _activity(registry, kind: str, slug: str) -> dict:
     rows = registry.list_activity(entity_type=ENTITY_TYPE[kind], entity_slug=slug, limit=10)
     live = [r for r in rows if (r.get("status") or "") in LIVE_STATUSES]
     failed = ""
+    label = ""
+    stage = ""
+    overview = False
     if not live and rows:
         if kind == "db" and str(_detail_of(rows[0]).get("analysis_id") or "") in dict(DATABASE_SCOUTING_STEPS):
             failed = _overview_failures(rows, DATABASE_SCOUTING_STEPS)
+            overview = bool(failed)
         elif (rows[0].get("status") or "") in FAILED_STATUSES:
             failed = _failure_words(rows[0])
+            label = _run_label(rows[0])
+            stage = str(rows[0].get("intent") or "")
     return {"in_flight": bool(live), "in_flight_words": (live[0].get("summary") or live[0].get("operation") or "running")
-            if live else "", "last_activity_at": (rows[0].get("ts") if rows else None), "last_run_failed": failed}
+            if live else "", "last_activity_at": (rows[0].get("ts") if rows else None), "last_run_failed": failed,
+            "last_run_label": label, "last_run_overview": overview,
+            "last_run_stage": "scouting" if overview else stage}
+
+
+def _run_label(row: dict) -> str:
+    """The step a failed row was, by its own summary's first part ("Attach root folder · by ... · refused · ..."), or
+    "" when the summary does not start with one (a bare reason)."""
+    first = str(row.get("summary") or "").split(" · ", 1)[0].strip()
+    if not first or ":" in first or len(first) > 60 or first[:1].islower():
+        return ""
+    return first
+
+
+# ── T71-8b: one plain line for a refusal or failure; the full server text behind "Why?" ─────────────────────────
+
+#: The refusal private_publish.PrivateKindNotSupported writes: a database or file system in a creator-only
+#: investigation, for which no creator-only publish is built yet.
+PRIVATE_KIND_MARK = "creator-only publishing for "
+#: The next action that exists for it: take the resource out of the investigation (DELETE its member row), so it
+#: publishes as any other resource does. Moving the investigation to shared (reclassify) moves every member's
+#: elements, so it is the investigation page's press, not a card's.
+TAKE_OUT_WORDS = "Take it out of the investigation"
+
+
+def _private_kind_problem(registry, kind: str, slug: str, viewer_id: str) -> dict:
+    from resource_explorer.private_publish import _KIND_WORDS
+
+    noun = _KIND_WORDS.get(ENTITY_TYPE[kind], kind)
+    not_yet = f"isn't supported for {noun}s yet"
+    try:
+        row = registry.private_investigation_for_entity(ENTITY_TYPE[kind], slug)
+    except Exception:
+        log.warning("start card %s/%s: could not read its private investigation", kind, slug, exc_info=True)
+        return {"line": f"Not published · publishing from a private investigation {not_yet}", "action": None}
+    if not row:
+        return {"line": "Not published · it is no longer in a private investigation: publish it again", "action": None}
+    owner = str(row.get("created_by") or "")
+    if owner and (viewer_id or "").strip() == owner:
+        name = row.get("display_name") or row.get("slug")
+        return {"line": f"Not published · publishing from your private investigation {not_yet}",
+                "action": {"kind": "take_out", "words": TAKE_OUT_WORDS, "investigation": row.get("slug"),
+                           "entity_type": ENTITY_TYPE[kind], "entity_slug": slug,
+                           "confirm": f"Take this {noun} out of your private investigation '{name}'? Its next publish "
+                                      f"then goes where any {noun}'s does, readable by everyone who can read those. "
+                                      "The investigation itself is not changed otherwise."}}
+    return {"line": f"Not published · publishing from a private investigation {not_yet}", "action": None}
+
+
+#: The stages a run happens on; a failure's link opens the one it ran on (Scouting when the row does not say).
+RUN_STAGES = ("scouting", "discovery", "assessment", "analysis")
+
+
+def failure_link(kind: str, slug: str, stage: str) -> dict:
+    """Where a failed run is seen and run again (review of #1242): the stage it ran on, and for a file system the
+    survey card on it; never Curate's Describe."""
+    link = {"type": kind, "resource": slug, "stage": stage if stage in RUN_STAGES else "scouting"}
+    if kind == "filesystem":
+        link["section"] = "survey-card"
+    return link
+
+
+def last_run_problem(registry, kind: str, slug: str, act: dict, *, viewer_id: str = "") -> dict | None:
+    """The card's last failure as one plain line: what did not happen, and the next action. `why` is the full server
+    text, for the "Why?" disclosure. None when the newest run did not fail (or one is in flight)."""
+    why = act.get("last_run_failed") or ""
+    if not why or act.get("in_flight"):
+        return None
+    if PRIVATE_KIND_MARK in why and "not built yet" in why:
+        got = _private_kind_problem(registry, kind, slug, viewer_id)
+    elif act.get("last_run_overview"):
+        got = {"line": f"{why.split(':', 1)[0].replace(' failed', ' did not finish')} of the overview", "action": None}
+    else:
+        label = act.get("last_run_label") or ""
+        got = {"line": f"{label} did not finish" if label else "The last run did not finish", "action": None}
+    if got["action"] is None:
+        got["action"] = {"kind": "open", "words": "Open where it ran to see what to do",
+                         "link": failure_link(kind, slug, act.get("last_run_stage") or "")}
+    return {**got, "why": why}
 
 
 def _review_counts(proposals: list[dict], verdicts: dict, confirm: str, reject: str) -> tuple[int, list[str]]:
@@ -888,7 +970,7 @@ def _disposition(registry, kind: str, slug: str) -> str | None:
 
 
 def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime | None = None,
-         limits=None) -> dict | None:
+         limits=None, viewer_id: str = "") -> dict | None:
     """One card's numbers, status line, needs-you lines, button and in-flight state. None when the resource is not
     there. Every reader is guarded: a failure shows on its own line.
 
@@ -932,9 +1014,9 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
     needs = [{"count": None, "words": f"{w} could not be read", "counts": True, "could_not_read": True,
               "link": _link(kind, slug)} for w in unread_parts]
     # T71-8a: a card that shows a failure never also says "Nothing needs you": the resource counts in Needs you.
-    if act.get("last_run_failed") and not act["in_flight"]:
-        needs.append({"count": None, "words": LAST_RUN_FAILED_NEED, "counts": True, "failed": True,
-                      "link": _link(kind, slug)})
+    # T71-8b (review of #1242): counted, but not one of the card's three needs lines, so it never pushes a real need
+    # out of view; the failure shows as its own line above them (`last_run_problem`), with its own next action.
+    failed_counts = bool(act.get("last_run_failed") and not act["in_flight"])
     needs += [{**n, "counts": True} for n in got["needs"]]
     if kind != "open_data":
         if got.get("description") is not None and not (got.get("description") or "").strip():
@@ -957,12 +1039,16 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
     if "link" in b:
         b["link"]["resource"] = slug
     parts = got["status"]
-    attention = any(n["counts"] for n in needs) or b["state"] in (REVIEW, PUBLISH)
+    attention = failed_counts or any(n["counts"] for n in needs) or b["state"] in (REVIEW, PUBLISH)
+    problem = _read("the last run", lambda: last_run_problem(registry, kind, slug, act, viewer_id=viewer_id), kind, slug)
+    if problem == COULD_NOT_READ:       # the raw reason still shows, as before (last_run_failed)
+        problem = None
     return {"kind": kind, "slug": slug, "numbers": got["numbers"][:3], "status": parts,
             "status_words": " · ".join(f"{x['words']} {_date(x['at'])}" if x["at"] else x["words"] for x in parts), "needs_you": needs[:3], "button": b,
             "in_flight": act["in_flight"], "in_flight_words": act["in_flight_words"],
             "in_flight_since": act.get("in_flight_since"),
             "last_activity_at": act["last_activity_at"], "last_run_failed": act.get("last_run_failed", ""),
+            "last_run_problem": problem,
             "published": published,
             "disposition": disposition, "taken_on": taken_on,
             "needs_attention": attention,
