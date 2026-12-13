@@ -330,5 +330,390 @@
    "describe": true,
    "structure": true
   }
+ },
+ "real": {
+  "note": "the same counts on the real-shape fixtures (curate-kinds-kit.mjs REAL); the gate below is asserted on these",
+  "kinds": {
+   "repository": {
+    "tabs": [
+     "describe",
+     "contents",
+     "structure"
+    ],
+    "rows": {
+     "branches": 12,
+     "components": 358,
+     "blueprints": 4,
+     "dependencies": 18,
+     "scope_candidates": 27,
+     "what_it_is": 7,
+     "tags": 6,
+     "ratings": 3,
+     "notes": 4,
+     "journal": 3
+    },
+    "by_tab": {
+     "describe": {
+      "folded": {
+       "controls": 6,
+       "by_type": {
+        "button": 2,
+        "input": 0,
+        "select": 0,
+        "textarea": 0,
+        "summary": 4,
+        "link": 0
+       },
+       "on_hover": 0,
+       "names": [
+        "summary-press",
+        "summary",
+        "summary",
+        "summary",
+        "summary",
+        "resurvey-go"
+       ]
+      },
+      "opened": {
+       "controls": 25,
+       "by_type": {
+        "button": 13,
+        "input": 2,
+        "select": 3,
+        "textarea": 2,
+        "summary": 5,
+        "link": 0
+       },
+       "on_hover": 0
+      }
+     },
+     "contents": {
+      "folded": {
+       "controls": 5,
+       "by_type": {
+        "button": 3,
+        "input": 0,
+        "select": 0,
+        "textarea": 0,
+        "summary": 2,
+        "link": 0
+       },
+       "on_hover": 0,
+       "names": [
+        "curate-summary-goto",
+        "copy-guid",
+        "forget-open",
+        "summary",
+        "summary"
+       ]
+      },
+      "opened": {
+       "controls": 60,
+       "by_type": {
+        "button": 55,
+        "input": 3,
+        "select": 0,
+        "textarea": 0,
+        "summary": 2,
+        "link": 0
+       },
+       "on_hover": 0
+      }
+     },
+     "structure": {
+      "folded": {
+       "controls": 6,
+       "by_type": {
+        "button": 2,
+        "input": 0,
+        "select": 0,
+        "textarea": 0,
+        "summary": 4,
+        "link": 0
+       },
+       "on_hover": 0,
+       "names": [
+        "curate-summary-goto",
+        "one-publish-goto",
+        "summary",
+        "summary",
+        "summary",
+        "summary"
+       ]
+      },
+      "opened": {
+       "controls": 51,
+       "by_type": {
+        "button": 29,
+        "input": 17,
+        "select": 0,
+        "textarea": 0,
+        "summary": 5,
+        "link": 0
+       },
+       "on_hover": 16
+      }
+     }
+    }
+   },
+   "database": {
+    "tabs": [
+     "describe",
+     "contents",
+     "structure"
+    ],
+    "rows": {
+     "schemas": 10,
+     "tables": 76,
+     "data_class_matches": 25,
+     "tags": 6,
+     "ratings": 3
+    },
+    "by_tab": {
+     "describe": {
+      "folded": {
+       "controls": 5,
+       "by_type": {
+        "button": 2,
+        "input": 0,
+        "select": 0,
+        "textarea": 0,
+        "summary": 3,
+        "link": 0
+       },
+       "on_hover": 0,
+       "names": [
+        "summary",
+        "summary",
+        "summary",
+        "db-goto-contents",
+        "reports-refresh"
+       ]
+      },
+      "opened": {
+       "controls": 23,
+       "by_type": {
+        "button": 12,
+        "input": 2,
+        "select": 3,
+        "textarea": 2,
+        "summary": 4,
+        "link": 0
+       },
+       "on_hover": 0
+      }
+     },
+     "contents": {
+      "folded": {
+       "controls": 3,
+       "by_type": {
+        "button": 3,
+        "input": 0,
+        "select": 0,
+        "textarea": 0,
+        "summary": 0,
+        "link": 0
+       },
+       "on_hover": 0,
+       "names": [
+        "curate-summary-goto",
+        "curate-summary-goto",
+        "scope-collapse"
+       ]
+      },
+      "opened": {
+       "controls": 69,
+       "by_type": {
+        "button": 47,
+        "input": 17,
+        "select": 0,
+        "textarea": 0,
+        "summary": 5,
+        "link": 0
+       },
+       "on_hover": 0
+      }
+     },
+     "structure": {
+      "folded": {
+       "controls": 42,
+       "by_type": {
+        "button": 42,
+        "input": 0,
+        "select": 0,
+        "textarea": 0,
+        "summary": 0,
+        "link": 0
+       },
+       "on_hover": 0,
+       "names": [
+        "db-send-classes",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-verdict",
+        "db-review-more"
+       ]
+      },
+      "opened": {
+       "controls": 42,
+       "by_type": {
+        "button": 42,
+        "input": 0,
+        "select": 0,
+        "textarea": 0,
+        "summary": 0,
+        "link": 0
+       },
+       "on_hover": 0
+      }
+     }
+    }
+   },
+   "file_system": {
+    "tabs": [
+     "describe",
+     "structure"
+    ],
+    "rows": {
+     "folder_descriptions": 40,
+     "data_class_proposals": 12,
+     "tags": 6,
+     "ratings": 3
+    },
+    "by_tab": {
+     "describe": {
+      "folded": {
+       "controls": 4,
+       "by_type": {
+        "button": 2,
+        "input": 0,
+        "select": 0,
+        "textarea": 0,
+        "summary": 2,
+        "link": 0
+       },
+       "on_hover": 0,
+       "names": [
+        "summary-press",
+        "summary",
+        "summary",
+        "reports-refresh"
+       ]
+      },
+      "opened": {
+       "controls": 22,
+       "by_type": {
+        "button": 12,
+        "input": 2,
+        "select": 3,
+        "textarea": 2,
+        "summary": 3,
+        "link": 0
+       },
+       "on_hover": 0
+      }
+     },
+     "structure": {
+      "folded": {
+       "controls": 2,
+       "by_type": {
+        "button": 1,
+        "input": 0,
+        "select": 0,
+        "textarea": 0,
+        "summary": 1,
+        "link": 0
+       },
+       "on_hover": 0,
+       "names": [
+        "curate-summary-goto",
+        "fs-review-line"
+       ]
+      },
+      "opened": {
+       "controls": 67,
+       "by_type": {
+        "button": 66,
+        "input": 0,
+        "select": 0,
+        "textarea": 0,
+        "summary": 1,
+        "link": 0
+       },
+       "on_hover": 0
+      }
+     }
+    }
+   }
+  },
+  "first_view": {
+   "repository": {
+    "describe": 6,
+    "contents": 5,
+    "structure": 6
+   },
+   "database": {
+    "describe": 5,
+    "contents": 3,
+    "structure": 42
+   },
+   "file_system": {
+    "describe": 4,
+    "structure": 2
+   }
+  },
+  "under_20_at_first_view": {
+   "repository": {
+    "describe": true,
+    "contents": true,
+    "structure": true
+   },
+   "database": {
+    "describe": true,
+    "contents": true,
+    "structure": false
+   },
+   "file_system": {
+    "describe": true,
+    "structure": true
+   }
+  }
  }
 }
