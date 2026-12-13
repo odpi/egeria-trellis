@@ -252,7 +252,7 @@ test('a count of one reads in the singular, and the survey line gives its times 
   assert.match(text(card.querySelector('[data-start-status]')), /^surveyed 2d ago · data classes matched$/);
 });
 
-test('a database gets its quick overview: its five Scouting analyses in turn, each followed to its end', async () => {
+test('a database gets its quick overview: ONE server run of its five Scouting analyses, followed to its end', async () => {
   const steps = [['schema_inventory', 'Schema inventory'], ['row_count_snapshot', 'Row counts'], ['db_activity_signals', 'Activity signals'],
     ['credential_capability', 'What the credential can do'], ['db_resilience', 'Resilience']].map(([id, label]) => ({ kind: 'analysis', analysis_id: id, label }));
   const db = { kind: 'db', slug: 'aw', status: [{ words: 'not surveyed yet', at: null }], status_words: 'not surveyed yet',
@@ -262,14 +262,15 @@ test('a database gets its quick overview: its five Scouting analyses in turn, ea
   const real = globalThis.fetch;
   globalThis.fetch = async (url, options = {}) => {
     const u = String(url);
-    const run = u.match(/\/api\/databases\/aw\/analyses\/(\w+)\/run/);
-    if (run && (options.method || '').toUpperCase() === 'POST') {
-      calls.push({ method: 'POST', url: u });
-      return { ok: true, status: 200, json: async () => ({ status: 'started', activity_id: `act-${run[1]}` }) };
+    if (/\/api\/databases\/aw\/(chain|analyses\/)/.test(u) && (options.method || '').toUpperCase() === 'POST') {
+      calls.push({ method: 'POST', url: u, body: options.body ? JSON.parse(options.body) : undefined });
+      return { ok: true, status: 200, json: async () => ({ status: 'started', chain: 'scouting', activity_id: 'act-chain' }) };
     }
-    const act = u.match(/\/api\/activity\/act-(\w+)$/);
-    if (act) return { ok: true, status: 200, json: async () => (act[1] === 'db_resilience'
-      ? { status: 'error', detail: JSON.stringify({ error: 'the server refused the connection' }) } : { status: 'ok' }) };
+    // the run's own row at its end, as database_chain writes it: every step ran, one did not finish
+    if (/\/api\/activity\/act-chain$/.test(u)) return { ok: true, status: 200, json: async () => ({ status: 'error',
+      summary: 'Quick overview · by dan · 5 steps run · 1 did not finish · Resilience: the server refused the connection',
+      detail: JSON.stringify({ stage: 'finished', press_id: 'database-scouting', steps_run: 5,
+        failed: ['Resilience: the server refused the connection'] }) }) };
     return real(url, options);
   };
   try {
@@ -278,10 +279,11 @@ test('a database gets its quick overview: its five Scouting analyses in turn, ea
     button.click();
     assert.equal(text(cardOf(host, 'db/aw').querySelector('[data-start-button]')), 'Working…', 'the card changes at once, before any answer');
     await tick(400);
-    const ran = calls.filter((c) => c.method === 'POST' && /\/api\/databases\/aw\/analyses\//.test(c.url)).map((c) => c.url.match(/analyses\/(\w+)\//)[1]);
-    assert.deepEqual(ran, steps.map((s) => s.analysis_id), 'each in turn, on the workbench route');
-    assert.match(text(cardOf(host, 'db/aw').querySelector('[data-start-error]')), /Resilience: Failed — the server refused the connection/,
-      'a failed step says why and the rest still ran');
+    const posts = calls.filter((c) => c.method === 'POST' && /\/api\/databases\/aw\//.test(c.url));
+    assert.deepEqual(posts.map((c) => [c.url.replace(/^.*\/aw\//, ''), c.body]), [['chain', { name: 'scouting' }]],
+      'ONE run for the five steps: the page starts no step itself (the server runs them in turn)');
+    assert.match(text(cardOf(host, 'db/aw').querySelector('[data-start-error]')), /Resilience: the server refused the connection/,
+      'a failed step says why, as the run recorded it');
   } finally { globalThis.fetch = real; }
 });
 
@@ -301,7 +303,7 @@ test('a card part of which could not be read says so, is in Needs you and under 
   assert.match(text(host.querySelector('[data-start-state="could_not_read"]')), /Could not read 1/);
 });
 
-test('a surveyed database never matched offers the match, the workbench\'s own analysis', async () => {
+test('a surveyed database never matched offers the match: the workbench\'s own analysis, as ONE server run', async () => {
   const db = { kind: 'db', slug: 'aw', status: [{ words: 'surveyed', at: '2026-12-07T10:00:00' }], status_words: 'surveyed',
     numbers: [num('tables', 'counted', 4), num('kinds of data found', 'not_matched')], needs_you: [], in_flight: false,
     in_flight_words: '', last_activity_at: null, published: true,
@@ -311,11 +313,12 @@ test('a surveyed database never matched offers the match, the workbench\'s own a
   const real = globalThis.fetch;
   globalThis.fetch = async (url, options = {}) => {
     const u = String(url);
-    if (/\/api\/databases\/aw\/analyses\/data_class_match\/run/.test(u)) {
-      calls.push({ method: 'POST', url: u });
+    if (/\/api\/databases\/aw\/chain$/.test(u)) {
+      calls.push({ method: 'POST', url: u, body: options.body ? JSON.parse(options.body) : undefined });
       return { ok: true, status: 200, json: async () => ({ status: 'started', activity_id: 'act-m' }) };
     }
-    if (/\/api\/activity\/act-m$/.test(u)) return { ok: true, status: 200, json: async () => ({ status: 'ok' }) };
+    if (/\/api\/activity\/act-m$/.test(u)) return { ok: true, status: 200, json: async () => ({ status: 'ok',
+      detail: JSON.stringify({ stage: 'finished', steps_run: 1, failed: [] }) }) };
     return real(url, options);
   };
   try {
@@ -323,7 +326,7 @@ test('a surveyed database never matched offers the match, the workbench\'s own a
     assert.equal(text(b), 'Match data classes');
     b.click();
     await tick(200);
-    assert.ok(calls.some((c) => /analyses\/data_class_match\/run/.test(c.url)), 'the match analysis ran');
+    assert.ok(calls.some((c) => /\/aw\/chain$/.test(c.url) && c.body.name === 'match'), 'the match runs as one server run');
   } finally { globalThis.fetch = real; }
 });
 

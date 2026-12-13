@@ -6,8 +6,9 @@
  *  - the price line is the server's words, "not priced" when no walk has measured the tree, never a number of its own;
  *  - a step never run says "not run yet", an uninstalled one names its package, never zeros;
  *  - a run step shows each measure's stored state words and summary, and the reason when it could not measure;
- *  - Derive is offered only once a walk kept rows and a step is installed; it posts one run per installed step,
- *    polls each activity, and repaints from the re-read; a failed run is said with its own reason.
+ *  - Derive is offered only once a walk kept rows and a step is installed; it is ONE server run (T71-1: the worker runs
+ *    each installed step in turn, tests/test_t71_1_server_chain_runs.py), the page follows that run's row and repaints
+ *    from the re-read; a failed step is said with its own reason as the run recorded it.
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -37,6 +38,12 @@ function backend(views, { fail = '' } = {}) {
     if (method === 'GET' && /\/folder-survey$/.test(u)) return ok(views[Math.min(v++, views.length - 1)]);
     const run = /\/analyses\/([^/]+)\/run$/.exec(u);
     if (method === 'POST' && run) return ok({ status: 'started', activity_id: `act-${run[1]}`, run_id: `r-${run[1]}` });
+    if (method === 'POST' && /\/derive$/.test(u)) return ok({ status: 'started', press: 'derive', activity_id: 'act-derive', run_id: 'r-d' });
+    if (method === 'GET' && /\/api\/activity\/act-derive$/.test(u)) {
+      const failed = fail ? [`${fail}: the registry did not answer`] : [];
+      return ok({ id: 'act-derive', status: failed.length ? 'error' : 'ok', summary: `Derive · by dan · 2 steps run${failed.length ? ' · 1 did not finish' : ''}`,
+        detail: JSON.stringify({ press_id: 'derive', stage: 'finished', steps_run: 2, failed }) });
+    }
     const act = /\/api\/activity\/act-([^/?]+)/.exec(u);
     if (method === 'GET' && act) {
       return ok(act[1] === fail ? { id: `act-${act[1]}`, status: 'error', detail: JSON.stringify({ error: 'the registry did not answer' }) }
@@ -115,7 +122,7 @@ test('Derive is offered only once a walk kept rows and a step is installed', asy
   assert.ok(host.querySelector('[data-fs-act="derive"]'));
 });
 
-test('the press runs each installed step, polls each, and repaints from the re-read', async () => {
+test('the press is ONE server run of the installed steps, followed to its end, and repaints from the re-read', async () => {
   const before = VIEW({ steps: [STEP('fs_duplicates'), STEP('fs_permissions'), STEP('fs_activity', { installed: false, missing_reason: 'm' })] });
   const after = VIEW({ steps: [RAN('fs_duplicates', [RES('fs_duplicates', 'nothing_found', 'no two of the 4 hashed files have the same content')]),
     RAN('fs_permissions', [RES('fs_permissions', 'measured', '1 owners, 1 groups')]), STEP('fs_activity', { installed: false, missing_reason: 'm' })] });
@@ -123,21 +130,21 @@ test('the press runs each installed step, polls each, and repaints from the re-r
   await fs.mountFolderSurvey(host, 'tree');
   host.querySelector('[data-fs-act="derive"]').click();
   await tick(150);
-  const runs = calls.filter((c) => c.method === 'POST' && /\/analyses\/[^/]+\/run$/.test(c.url)).map((c) => c.url.split('/').slice(-2)[0]);
-  assert.deepEqual(runs, ['fs_duplicates', 'fs_permissions'], 'one run per installed step, the uninstalled one not posted');
-  assert.ok(calls.some((c) => /\/api\/activity\/act-fs_duplicates/.test(c.url)), 'each run is polled to its end');
+  const posts = calls.filter((c) => c.method === 'POST').map((c) => c.url.replace(/^.*\/tree\//, ''));
+  assert.deepEqual(posts, ['derive'], 'one run; the server runs the installed steps (the uninstalled one is not among them)');
+  assert.ok(calls.some((c) => /\/api\/activity\/act-derive$/.test(c.url)), 'the run is followed to its end');
   assert.equal(host.querySelector('[data-fs-step="fs_duplicates"]').dataset.fsStepState, 'run');
   assert.equal(host.querySelector('[data-fs-error]'), null);
 });
 
-test('a failed run is said with its own reason; the other steps still run', async () => {
+test('a failed step is said with its own reason as the run recorded it', async () => {
   const views = [VIEW({ steps: [STEP('fs_duplicates'), STEP('fs_permissions')] })];
   const { host, calls, fs } = await setUp(views, { fail: 'fs_duplicates' });
   await fs.mountFolderSurvey(host, 'tree');
   host.querySelector('[data-fs-act="derive"]').click();
   await tick(150);
-  assert.ok(calls.some((c) => c.method === 'POST' && /fs_permissions\/run$/.test(c.url)));
-  assert.match(text(host.querySelector('[data-fs-error]')), /fs_duplicates: Failed — the registry did not answer/);
+  assert.ok(calls.some((c) => c.method === 'POST' && /\/derive$/.test(c.url)));
+  assert.equal(text(host.querySelector('[data-fs-error]')), 'fs_duplicates: the registry did not answer');
 });
 
 test('a failed press of any kind keeps its words after the re-read (the re-read used to clear them)', async () => {

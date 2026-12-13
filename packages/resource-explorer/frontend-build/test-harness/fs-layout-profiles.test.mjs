@@ -9,7 +9,7 @@
  *    step, polls it, and repaints from the re-read;
  *  - each stored state is said in the step's own words: scored (rules, examples, "and N more"), recognised only (never
  *    "conformant", never a score), unreadable, and every absence; a capped walk and the reach words are shown;
- *  - nothing here calls a publish route; the Derive press still runs the step.
+ *  - nothing here calls a publish route; the Derive press is one server run, which runs the step with the others.
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -67,6 +67,7 @@ function backend({ views = [VIEW()], layouts = [DATA()], putFails = null, layout
       if (putFails) return { ok: false, status: putFails.status, statusText: 'refused', json: async () => ({ detail: putFails.detail }) };
       return ok({ slug: 'lab', chosen: body.profile_ids, added: body.profile_ids, removed: [] });
     }
+    if (method === 'POST' && /\/derive$/.test(u)) return ok({ status: 'started', press: 'derive', activity_id: 'act-derive', run_id: 'r-d' });
     const run = /\/analyses\/([^/]+)\/run$/.exec(u);
     if (method === 'POST' && run) {
       if (runFails) return { ok: false, status: 403, statusText: 'forbidden', json: async () => ({ detail: 'no write permission' }) };
@@ -281,14 +282,15 @@ test('a step that is not installed says why; a failed read of the profiles says 
   assert.ok(down.host.querySelector('[data-fs-section="derived"]'), 'the rest of the card is still there');
 });
 
-test('the Derive press still runs the step with the others, and the generic derived list keeps its own line', async () => {
+test('the Derive press is ONE server run (the step runs with the others there), and the generic derived list keeps its own line', async () => {
   const other = { analysis_id: 'fs_duplicates', step: 'fs_duplicates', name: 'fs duplicates', description: '', intent: 'analysis', installed: true, missing_reason: '', run: '', results: [] };
   const { host, calls } = await setUp({ views: [VIEW({ steps: [other, STEP()] })], layouts: [DATA(['alpha-sweep'])] });
   assert.ok(host.querySelector('[data-fs-step="fs_layout_conformance"]'), 'the generic derived list shows the step');
   btn(host, 'derive').click();
   await tick(1500);
-  const ids = calls.filter((c) => c.method === 'POST' && /\/analyses\/[^/]+\/run$/.test(c.url)).map((c) => /analyses\/([^/]+)\/run/.exec(c.url)[1]);
-  assert.deepEqual(ids.sort(), ['fs_duplicates', 'fs_layout_conformance']);
+  const posts = calls.filter((c) => c.method === 'POST');
+  assert.deepEqual(posts.map((c) => c.url.replace(/^.*\/lab\//, '')), ['derive'], 'one run; the page starts no step itself');
+  assert.ok(calls.some((c) => c.method === 'GET' && /\/api\/activity\/act-derive$/.test(c.url)), 'the run\'s own row is followed');
 });
 
 test('the section counts toward the card: SECTION_KEYS has layout before derived and sectionRows answers for it', async () => {

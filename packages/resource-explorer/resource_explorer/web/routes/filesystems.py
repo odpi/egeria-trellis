@@ -1959,6 +1959,54 @@ def run_filesystem_analysis(slug: str, analysis_id: str, pressed_on: str = "", c
     return {"status": "started", "slug": slug, "analysis_id": analysis_id, "activity_id": activity_id, "run_id": run_id}
 
 
+# ── T71-1: the multi-step presses, each ONE queued server run (a stage's survey, Derive) ──────────────────────────────
+
+class StageSurveyBody(BaseModel):
+    #: scouting | discovery | assessment | analysis
+    stage: str
+
+
+def _queue_chain(slug: str, press: str, steps: list[dict], extra: dict | None = None) -> dict:
+    from resource_explorer import filesystem_press
+
+    registry = ProjectRegistry()
+    if not steps:
+        raise HTTPException(status_code=409, detail="There is nothing to run: none of its steps can run on this file system yet.")
+    return filesystem_press.enqueue(registry, slug, press, extra={**(extra or {}), "steps": steps})
+
+
+@router.post("/{slug}/stage-survey")
+def run_filesystem_stage_survey(slug: str, body: StageSurveyBody) -> dict:
+    """One stage's survey as ONE queued run: its steps (as the card shows them now) run in turn in the worker, each with
+    its own activity row, so leaving the page stops nothing (filesystem_chain). Answers `{status: "started", activity_id,
+    run_id}`; the page follows that row. The same survey already going answers that run (`status: "running"`)."""
+    from resource_explorer.filesystem_chain import steps_of_stage
+    from resource_explorer.filesystem_stage_surveys import STAGES
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "start_action")
+    if body.stage not in STAGES:
+        raise HTTPException(status_code=422, detail=f"stage must be one of: {', '.join(STAGES)}; not {body.stage!r}")
+    return _queue_chain(slug, "stage-survey", steps_of_stage(registry, slug, body.stage), {"stage": body.stage})
+
+
+@router.post("/{slug}/derive")
+def run_filesystem_derive(slug: str) -> dict:
+    """Derive as ONE queued run: every installed derived step over the newest walk's kept rows, in turn, in the worker
+    (filesystem_chain). Answers as the stage survey does."""
+    from resource_explorer.filesystem_chain import steps_of_derive
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "start_action")
+    return _queue_chain(slug, "derive", steps_of_derive(registry, slug))
+
+
 @router.get("/{slug}/derived")
 def get_filesystem_derived(slug: str) -> dict:
     """The derived steps' stored results (Files build step 6) and the price line before the Survey press (F12).
