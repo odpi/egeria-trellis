@@ -104,11 +104,11 @@ test('a ticked row is marked where the box is: a cue and the word "selected"; un
   assert.equal(row().dataset.selected, '0');
 });
 
-test('the bulk bar stays in view while anything is selected, and is a plain bar when nothing is', async () => {
+test('the bulk bar stays in view while anything is selected, and is not drawn when nothing is (T71-6 S5)', async () => {
   const { document } = await setUp(both);
   const bar = () => document.querySelector('[data-selection-bar]');
-  assert.equal(bar().dataset.sticky, '0');
-  assert.doesNotMatch(bar().className, /sticky/);
+  assert.equal(bar(), null, 'nothing selected: no bar; "select all shown" is on the tool row');
+  assert.ok(document.querySelector('[data-tree-tools] [data-select-all-shown]'));
   const c = document.querySelector('[data-branch-select="packages/g"]'); c.checked = true;
   c.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
   await wait(60);

@@ -23,6 +23,7 @@
        "summary": 4,
        "link": 0
       },
+      "on_hover": 0,
       "names": [
        "summary-press",
        "summary",
@@ -41,7 +42,8 @@
        "textarea": 2,
        "summary": 4,
        "link": 0
-      }
+      },
+      "on_hover": 0
      }
     },
     "contents": {
@@ -55,6 +57,7 @@
        "summary": 2,
        "link": 0
       },
+      "on_hover": 0,
       "names": [
        "curate-summary-goto",
        "copy-guid",
@@ -72,7 +75,8 @@
        "textarea": 0,
        "summary": 2,
        "link": 0
-      }
+      },
+      "on_hover": 0
      }
     },
     "structure": {
@@ -86,6 +90,7 @@
        "summary": 4,
        "link": 0
       },
+      "on_hover": 0,
       "names": [
        "curate-summary-goto",
        "architecture-go",
@@ -96,15 +101,16 @@
       ]
      },
      "opened": {
-      "controls": 26,
+      "controls": 24,
       "by_type": {
-       "button": 16,
+       "button": 14,
        "input": 5,
        "select": 0,
        "textarea": 0,
        "summary": 5,
        "link": 0
-      }
+      },
+      "on_hover": 2
      }
     }
    }
@@ -133,6 +139,7 @@
        "summary": 3,
        "link": 0
       },
+      "on_hover": 0,
       "names": [
        "summary",
        "summary",
@@ -150,7 +157,8 @@
        "textarea": 2,
        "summary": 3,
        "link": 0
-      }
+      },
+      "on_hover": 0
      }
     },
     "contents": {
@@ -164,6 +172,7 @@
        "summary": 0,
        "link": 0
       },
+      "on_hover": 0,
       "names": [
        "curate-summary-goto",
        "curate-summary-goto",
@@ -179,7 +188,8 @@
        "textarea": 0,
        "summary": 1,
        "link": 0
-      }
+      },
+      "on_hover": 0
      }
     },
     "structure": {
@@ -193,6 +203,7 @@
        "summary": 0,
        "link": 0
       },
+      "on_hover": 0,
       "names": [
        "db-review-verdict",
        "db-review-verdict"
@@ -207,7 +218,8 @@
        "textarea": 0,
        "summary": 0,
        "link": 0
-      }
+      },
+      "on_hover": 0
      }
     }
    }
@@ -233,6 +245,7 @@
        "summary": 2,
        "link": 0
       },
+      "on_hover": 0,
       "names": [
        "summary-press",
        "summary",
@@ -249,7 +262,8 @@
        "textarea": 2,
        "summary": 2,
        "link": 0
-      }
+      },
+      "on_hover": 0
      }
     },
     "structure": {
@@ -263,6 +277,7 @@
        "summary": 1,
        "link": 0
       },
+      "on_hover": 0,
       "names": [
        "curate-summary-goto",
        "fs-review-line"
@@ -277,7 +292,8 @@
        "textarea": 0,
        "summary": 1,
        "link": 0
-      }
+      },
+      "on_hover": 0
      }
     }
    }

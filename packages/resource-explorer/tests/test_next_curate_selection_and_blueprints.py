@@ -36,9 +36,12 @@ class TestSelectionOnTheTree:
 
     def test_select_all_shown_and_select_all_matching_are_distinct(self):
         app = _app()
-        body = app[app.index("function selectionBarHtml("):app.index("async function renderComponentTree(")]
-        assert "data-select-all-shown" in body
-        assert "data-select-all-matching" in body and "select all <span class=\"tnum\">${total}</span> branches" in body
+        bar = app[app.index("function selectionBarHtml("):app.index("async function renderComponentTree(")]
+        tree = app[app.index("async function renderComponentTree("):app.index("async function renderComponentDiagram(")]
+        # T71-6 S5 (owner decision 3, 2026-12-12): "select all shown" is on the tree's one tool row, the way into the
+        # selection bar, which is drawn only once something is selected; "select all N branches" stays on the bar.
+        assert "data-select-all-shown" in tree and "data-select-all-shown" not in bar
+        assert "data-select-all-matching" in bar and "select all <span class=\"tnum\">${total}</span> branches" in bar
 
     def test_the_footer_states_shown_and_selected(self):
         app = _app()

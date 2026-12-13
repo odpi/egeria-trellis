@@ -7,7 +7,8 @@
  *    opened   with every section on the tab opened (a <details> section, and the scope section's own fold), and what
  *             opening it reads drawn, until nothing more opens. Rows are not expanded and menus are not opened.
  *  A control is anything a person can press, type into or choose: a button, a visible input (a checkbox and a radio
- *  included), a select, a textarea, a section's summary line, and a link. Hidden elements are not counted. Each count is
+ *  included), a select, a textarea, a section's summary line, and a link. Hidden elements are not counted, and a row
+ *  press shown only on hover or keyboard focus is counted apart, as on_hover (S5). Each count is
  *  given by type too, so a later slice can say which kind of control it removed.
  *
  *  The fixtures carry a few rows on purpose (on every kind two tags, two groups, one rating and one note; two repository
@@ -49,8 +50,12 @@ function nameOf(el) {
 
 function count(panel, { names = false } = {}) {
   const root = visible(panel);
+  // T71-6 S5: a row's Accept/Reject that shows only on hover or keyboard focus (data-reveal="hover") is not in view at
+  // first sight; it is counted on its own, as on_hover, and left out of `controls`.
+  const onHover = root.querySelectorAll('[data-reveal="hover"]').length;
+  root.querySelectorAll('[data-reveal="hover"]').forEach((el) => el.remove());
   const by = Object.fromEntries(Object.entries(CONTROL).map(([k, sel]) => [k, root.querySelectorAll(sel).length]));
-  const out = { controls: Object.values(by).reduce((a, n) => a + n, 0), by_type: by };
+  const out = { controls: Object.values(by).reduce((a, n) => a + n, 0), by_type: by, on_hover: onHover };
   if (names) out.names = [...root.querySelectorAll(Object.values(CONTROL).join(', '))].map(nameOf);
   return out;
 }
