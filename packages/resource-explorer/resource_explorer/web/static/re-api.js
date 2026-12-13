@@ -2093,6 +2093,12 @@ export const curateCommit = (slug, selection) =>
 
 /** The newest curation record, without the plan (which can take half a minute): {curation: record|null}.
  *  The running-commit line under the Curate tabs reads it so it survives a reload. */
+/** A repository's one Publish as ONE queued server run (T71-6 S3b): {status: 'started'|'running', activity_id, run_id},
+ *  or {status: 'not_queued', words} when this Resource Explorer cannot keep the session for a queued run (the page then
+ *  runs the parts itself). `commit` is the Contents band's part: {confirm, resurvey_stale}, {skip: why} or null. */
+export const publishRepoAll = (slug, { withoutProject = false, commit = null } = {}) =>
+  post(`/api/egeria/${encodeURIComponent(slug)}/publish-all`, { without_project: !!withoutProject, commit });
+
 export const getLatestCuration = (slug) =>
   get(`/api/projects/${encodeURIComponent(slug)}/curate/commits/latest`);
 
