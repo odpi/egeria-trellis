@@ -6047,7 +6047,7 @@ function bindNativeSurveysPane(root, slug, res, reload) {
       if (section && section.parentElement && section.parentElement !== root) section.parentElement.before(host);
       else root.append(host);
     }
-    // Each stage shows its own survey press (Scouting's is "Get a quick overview"); the single presses stay on the card.
+    // Each stage shows its own survey press and its own steps; every other step is under "Run one step…" (T71-8c).
     const stage = ['scouting', 'discovery', 'assessment', 'analysis'].includes(state.stage) ? state.stage : '';
     mountFolderSurvey(host, slug, { stage, onChange: (act, { failed } = {}) => { if (act === 'survey' && !failed) refreshFilesystemSummary(slug).finally(() => reload()); } });
   }

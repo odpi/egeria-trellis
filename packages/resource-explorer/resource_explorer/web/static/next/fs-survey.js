@@ -45,16 +45,20 @@ import { readSectionPref, writeSectionPref, sectionStartsOpen } from '/static/ne
 /** Placeholder words, in one table, for the designer. */
 export const FOLDER_SURVEY_WORDS = {
   heading: 'Folder survey',
-  press: 'Survey',
-  pressing: 'Surveying…',
+  // T71-8c: every press is a step; the walk is named for what it does. "Survey" is a stage's one press only.
+  press: 'Walk the folders',
+  pressing: 'Walking…',
+  stageHeading: (label) => `${label} steps`,
+  oneStep: 'Run one step…',
+  oneStepHelp: "Every other step on this file system, whatever its stage. A stage is a suggested order, not a gate.",
   check: 'Check again',
   checkHelp: 'Reads whether the surveyor can still reach the folder path. Opens no file; writes a reachability row here.',
   checking: 'Checking…',
-  pressHelp: "Runs the folder survey (Egeria's Folder Survey leads when Egeria can read the path). Walks every file; stores the walk here. Publishing is a separate press.",
+  pressHelp: "Walks every file's name, size and time (Egeria's Folder Survey leads when Egeria can read the path); stores the walk here. Publishing is a separate step.",
   pressOffHelp: 'Off: no one can be named to lead the survey yet. Check again reads whether the path can be reached.',
   // D11: the reason a primary press is off, on one line beside the action that resolves it (the tooltip keeps the long form).
-  pressNoAssetWhy: 'Survey is off: Egeria has no asset for this folder yet · attach the root folder first',
-  pressNoLeadWhy: 'Survey is off: no one can be named to lead yet · Check again',
+  pressNoAssetWhy: 'Walk the folders is off: Egeria has no asset for this folder yet · attach the root folder first',
+  pressNoLeadWhy: 'Walk the folders is off: no one can be named to lead yet · Check again',
   // TR-70: a run in flight, from the newest native row (Egeria leads), and the run's submit time.
   pressingEgeria: (since) => `${FOLDER_SURVEY_WORDS.pressing} (Egeria${since ? `, since ${since}` : ''})`,
   // D10: "Check again" changed nothing because a settled survey already proved the path; the date is that survey's.
@@ -660,7 +664,17 @@ export const PRESS_FILLS = { survey: 'files', measure: 'measures', profile: 'pro
 
 /** The whole card. `busy` is 'survey' | 'check' | 'publish' | 'measure' | 'publish-measures' | 'profile' | 'read-egeria' |
  *  'publish-profiles' | 'derive' | 'read-narratives' | 'match-classes' | ''. */
-export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '', layout = null, queuedLine = '', stage = '', stageUi = null } = {}) {
+/** T71-8c: the card's presses that belong to each stage (filesystem_stage_surveys.STEPS, plus each step's own publish or
+ *  read-back). A stage page shows its own; every other press is under "Run one step…". Derive runs the derived steps of
+ *  Assessment and Analysis both, so it is on both. */
+export const STAGE_ACTS = {
+  scouting: ['check', 'attach', 'survey', 'publish'],
+  discovery: ['measure', 'publish-measures', 'discovery-contents'],   // T71-8d's step, when that slice is in
+  assessment: ['derive'],
+  analysis: ['profile', 'read-egeria', 'publish-profiles', 'read-narratives', 'match-classes', 'derive'],
+};
+
+export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '', layout = null, queuedLine = '', stage = '', stageUi = null, oneStepOpen = false } = {}) {
   const W = FOLDER_SURVEY_WORDS;
   const reach = (view && view.reach) || {};
   const canSurvey = !!reach.surveyor;     // a state that names who leads (Egeria expected or verified; RE-led)
@@ -697,24 +711,34 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
   const sendOn = (act) => !(lab && sends.has(act));
   // The stage's own survey first (summary, cost, one press); the card's single presses below stay pressable on their own.
   const stageBlock = stage ? stageSurveyHtml(view && view.stage_surveys, stage, { ...(stageUi || {}), busy: !!busy }) : '';
+  // Every press the card can offer now, in its usual order; a stage page shows its own and folds the rest (T71-8c).
+  const presses = [
+    ['check', btn('check', busy === 'check' ? W.checking : W.check, !busy, W.checkHelp)],
+    needsAsset && ['attach', btn('attach', busy === 'attach' ? W.attaching : W.attach, !busy && sendOn('attach'), W.attachHelp)],
+    ['survey', btn('survey', surveyLabel, surveyOn, surveyHelp)],
+    needsPublish && ['publish', btn('publish', busy === 'publish' ? W.publishing : pendingRe ? W.publishMeasures : W.publish, !busy && sendOn('publish'), W.publishHelp)],
+    besideEgeria && ['measure', btn('measure', busy === 'measure' ? W.measuringBeside : W.measureBeside, !busy, W.measureBesideHelp)],
+    needsPublishMeasures && ['publish-measures', btn('publish-measures', busy === 'publish-measures' ? W.publishing : W.publishMeasures, !busy && sendOn('publish-measures'), W.publishMeasuresHelp)],
+    fp && fp.price && fp.price.walk && ['profile', btn('profile', busy === 'profile' ? W.profiling : W.profilePress, !busy, W.profilePressHelp)],
+    fpRun && fpRun.counts && fpRun.counts.submitted && ['read-egeria', btn('read-egeria', busy === 'read-egeria' ? W.reading : W.readEgeria, !busy, W.readEgeriaHelp)],
+    fpRun && !(fpRun.publish && fpRun.publish.complete) && fpRun.counts && fpRun.counts.by_re && ['publish-profiles', btn('publish-profiles', busy === 'publish-profiles' ? W.publishing : W.publishProfiles, !busy && sendOn('publish-profiles'), W.publishProfilesHelp)],
+    derivable(view).length && ['derive', btn('derive', busy === 'derive' ? W.deriving : W.derivePress, !busy, W.deriveHelp)],
+    view && view.narrative_docs && view.narrative_docs.price && view.narrative_docs.price.files && ['read-narratives', btn('read-narratives', busy === 'read-narratives' ? W.narrativeReading : W.narrativePress, !busy, W.narrativePressHelp)],
+    view && view.class_match && view.class_match.price && view.class_match.price.columns && ['match-classes', btn('match-classes', busy === 'match-classes' ? W.classMatching : W.classPress, !busy, W.classPressHelp)],
+  ].filter(Boolean).map(([act, html]) => ({ act, html }));
+  const own = stage && STAGE_ACTS[stage] ? STAGE_ACTS[stage] : null;
+  const mine = own ? presses.filter((p) => own.includes(p.act)) : presses;
+  const rest = own ? presses.filter((p) => !own.includes(p.act)) : [];
+  const restOpen = !!oneStepOpen || rest.some((p) => p.act === busy);
   return `<div id="fs-folder-survey" class="mt-s3 mb-s3" data-fs-card>
     ${stageBlock}
-    <div class="${stageBlock ? 'mt-s3 ' : ''}text-caps uppercase tracking-caps text-ink-muted">${esc(W.heading)}</div>
-    <div class="mt-[2px] flex flex-wrap items-baseline gap-s2">
+    <div class="${stageBlock ? 'mt-s3 ' : ''}text-caps uppercase tracking-caps text-ink-muted">${esc(own ? W.stageHeading(stagePlanOf(view && view.stage_surveys, stage)?.label || stage[0].toUpperCase() + stage.slice(1)) : W.heading)}</div>
+    <div class="mt-[2px] flex flex-wrap items-baseline gap-s2" data-fs-stage-steps-row="${esc(stage)}">
       ${reachLineHtml(reach, keptNote)}
-      ${btn('check', busy === 'check' ? W.checking : W.check, !busy, W.checkHelp)}
-      ${needsAsset ? btn('attach', busy === 'attach' ? W.attaching : W.attach, !busy && sendOn('attach'), W.attachHelp) : ''}
-      ${btn('survey', surveyLabel, surveyOn, surveyHelp)}
-      ${needsPublish ? btn('publish', busy === 'publish' ? W.publishing : pendingRe ? W.publishMeasures : W.publish, !busy && sendOn('publish'), W.publishHelp) : ''}
-      ${besideEgeria ? btn('measure', busy === 'measure' ? W.measuringBeside : W.measureBeside, !busy, W.measureBesideHelp) : ''}
-      ${needsPublishMeasures ? btn('publish-measures', busy === 'publish-measures' ? W.publishing : W.publishMeasures, !busy && sendOn('publish-measures'), W.publishMeasuresHelp) : ''}
-      ${fp && fp.price && fp.price.walk ? btn('profile', busy === 'profile' ? W.profiling : W.profilePress, !busy, W.profilePressHelp) : ''}
-      ${fpRun && fpRun.counts && fpRun.counts.submitted ? btn('read-egeria', busy === 'read-egeria' ? W.reading : W.readEgeria, !busy, W.readEgeriaHelp) : ''}
-      ${fpRun && !(fpRun.publish && fpRun.publish.complete) && fpRun.counts && fpRun.counts.by_re ? btn('publish-profiles', busy === 'publish-profiles' ? W.publishing : W.publishProfiles, !busy && sendOn('publish-profiles'), W.publishProfilesHelp) : ''}
-      ${derivable(view).length ? btn('derive', busy === 'derive' ? W.deriving : W.derivePress, !busy, W.deriveHelp) : ''}
-      ${view && view.narrative_docs && view.narrative_docs.price && view.narrative_docs.price.files ? btn('read-narratives', busy === 'read-narratives' ? W.narrativeReading : W.narrativePress, !busy, W.narrativePressHelp) : ''}
-      ${view && view.class_match && view.class_match.price && view.class_match.price.columns ? btn('match-classes', busy === 'match-classes' ? W.classMatching : W.classPress, !busy, W.classPressHelp) : ''}
-    </div>
+      ${mine.map((p) => p.html).join('')}
+    </div>${rest.length ? `
+    <details data-fs-one-step class="mt-[2px]" ${restOpen ? 'open' : ''}><summary class="cursor-pointer text-provenance text-ink-muted" title="${esc(W.oneStepHelp)}">${esc(W.oneStep)}</summary>
+      <div class="mt-[2px] flex flex-wrap items-baseline gap-s2">${rest.map((p) => p.html).join('')}</div></details>` : ''}
     ${pressLineHtml(queuedLine, esc)}
     ${surveyWhy ? `<div data-fs-survey-why class="mt-[2px] text-provenance text-ink-muted">${esc(surveyWhy)}</div>` : ''}${lab ? `<div data-fs-lab class="mt-[2px] text-provenance text-accent-ink">${esc(LAB_PRESS_HELP)} · publishing is off</div>` : ''}
     ${priceLineHtml(view && view.price)}
@@ -747,6 +771,8 @@ function layoutSectionHtml(view, fold, layout) {
   return sectionHtml('layout', fold.open, LAYOUT_WORDS.heading, layoutAnswer(data, step), 'data-fs-layout-section', layoutBodyHtml(ui));
 }
 
+/** The "Run one step…" fold's remembered choice, under sections.js's key for this person and file system. */
+const ONE_STEP_PREF = 'one-step';
 const whoAmI = () => (state.me && (state.me.user_id || state.me.username || state.me.egeria_user)) || '';
 const storage = () => { try { return globalThis.localStorage || null; } catch { return null; } };
 
@@ -790,6 +816,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   const paint = (busy = '') => {
     const open = openMap();
     host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote, queuedLine, stage, stageUi,
+      oneStepOpen: readSectionPref(storage(), me, slug, ONE_STEP_PREF) === 'open',
       layout: { draft: layoutDraft, error: layoutError, busy: busy && busy.startsWith('layout-') ? busy : '',
         publishError: layoutPublishError, publishBusy: layoutPublishBusy, compareError: layoutCompareError, compareBusy: layoutCompareBusy } });
     host.querySelectorAll('[data-fs-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsAct, b)));
@@ -801,6 +828,14 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
         walkKept: derivable(view).includes(LAYOUT_STEP) });
     }
     enhanceOpen();
+    host.querySelectorAll('details[data-fs-one-step]').forEach((d) => {
+      let was = d.open;                                // T71-8c: the fold is remembered per viewer, as a section is
+      d.addEventListener('toggle', () => {
+        if (d.open === was) return;
+        was = d.open;
+        writeSectionPref(storage(), me, slug, ONE_STEP_PREF, d.open);
+      });
+    });
     host.querySelectorAll('details[data-fs-section]').forEach((d) => {
       let was = d.open;                                // a toggle the page made (the open it was drawn with) writes nothing
       d.addEventListener('toggle', () => {

@@ -8,14 +8,15 @@
  * of M)", and the page only follows the run's own row, so leaving the page stops nothing. A failed step is said with its
  * own reason and the rest still run. Above the measured threshold the press asks once before it starts. The stage is a
  * suggested order, not a gate: no survey is refused because another stage has not run. Every single step stays pressable
- * on its own on the card below.
+ * on its own on the card below: the stage's own steps, then every other step under "Run one step…" (T71-8c).
  */
 import { esc } from '/static/next/app.js';
 import { chainRunOf, followChain, pressLineOf } from '/static/next/fs-press-queue.js';
 
 export const STAGE_SURVEY_WORDS = {
   heading: (label) => `${label} survey`,
-  press: (stage, label) => (stage === 'scouting' ? 'Get a quick overview' : `Run the ${label} survey`),
+  // T71-8c: each stage has one survey press, the same words on every stage (Start keeps "Get a quick overview").
+  press: (stage, label) => `Run the ${label} survey`,
   running: 'Running…',
   help: (label) => `Runs the ${label} survey's steps in turn, as one run on the server: leaving the page does not stop it. Each step says what it reads before it starts. Any survey can run at any stage.`,
   before: (words) => `before it starts: ${words}`,
