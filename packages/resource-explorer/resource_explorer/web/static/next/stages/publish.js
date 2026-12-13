@@ -31,6 +31,7 @@ import {
 } from '/static/re-api.js';
 import { mountArchitecturePublish } from '/static/next/stages/architecture-publish.js';
 import { commitStateLineHtml } from '/static/next/stages/curate-scope.js';
+import { setTabSummary } from '/static/next/stages/curate-tabs.js';
 import {
   state, esc, $, ensureRailShowing, copyAsEvidence, openCurrentInvestigationStage, openCurate,
 } from '/static/next/app.js';
@@ -438,6 +439,18 @@ export function goesOutHtml(s) {
   return `<div class="mt-[2px] text-provenance" data-publish-goes-out>${parts.join('') || '<span class="text-ink-muted">nothing else to send</span>'}${others}</div>`;
 }
 
+/** The Describe summary line's state for a repository (T71-6 S1), from the same publish state as the band. */
+export function repoSummaryWords(s) {
+  if (!s) return 'publish state not read';
+  const row = s.row || {};
+  if (!s.in_egeria) return 'not in Egeria';
+  const waiting = Number((s.goes_out && s.goes_out.count) || 0);
+  const parts = ['in Egeria'];
+  if (behindCue(row, s.survey)) parts.push('a newer survey is not published');
+  if (waiting > 0) parts.push(`${waiting} change${waiting === 1 ? '' : 's'} not sent`);
+  return parts.join(' · ');
+}
+
 /** Tab 1, whole: the three lines, then (after a press) the steps behind "details ▸". */
 export function renderPublishDescribe(s, signedIn) {
   return `${head}
@@ -646,6 +659,31 @@ export function fsRootStateHtml(v) {
   return `<span data-fs-root="not_attached">${cue('unrun', FS_PUBLISH_WORDS.notAttached)}</span>`;
 }
 
+/** T71-6 S2: the band's publish press goes on Describe's summary line. The line draws its own button that presses
+ *  this one (the same handler and request); this one stays in the band, hidden, so its wiring and feedback words are
+ *  unchanged. Only where the tab has a summary line: without the tabs the band keeps its press in view. */
+export function liftPress(bandEl, selector) {
+  const panel = bandEl && bandEl.closest && bandEl.closest('[data-curate-tab-panel]');
+  if (!panel || !panel.querySelector('[data-curate-tab-summary]')) return;
+  const b = bandEl.querySelector(selector);
+  if (!b) { setTabSummary('curate_describe', 'press', null); return; }
+  b.hidden = true;
+  const copy = () => setTabSummary('curate_describe', 'press', { target: selector, label: b.textContent.trim(), disabled: !!b.disabled, title: b.title || '' });
+  copy();
+  // The band's handlers disable and relabel this button while a publish or a re-survey runs, without a redraw. The
+  // summary's press follows every such change, so it shows the press running and cannot be pressed twice (Reviewer,
+  // #1232). The observer goes with the button: a redraw makes a new button and lifts that one.
+  const Obs = b.ownerDocument?.defaultView?.MutationObserver || globalThis.MutationObserver;
+  if (Obs) new Obs(() => { if (b.isConnected) copy(); }).observe(b, { attributes: true, attributeFilter: ['disabled', 'title'], childList: true, characterData: true, subtree: true });
+}
+
+/** The Describe summary line's state for a file system (T71-6 S1): the same words the band's state line leads with. */
+export function fsSummaryWords(v) {
+  if (!v) return 'root folder state not read';
+  return { attached: FS_PUBLISH_WORDS.attached, not_confirmed: FS_PUBLISH_WORDS.notConfirmed, held: FS_PUBLISH_WORDS.held }[v.state]
+    || FS_PUBLISH_WORDS.notAttached;
+}
+
 /** The file system's Publish band: ONE control, which at this step attaches the root folder only. The state on
  *  screen is the server's re-derived view of the proof row; "confirmed" appears only when the re-read says
  *  `attached` (a read-back of the folder by GUID matched). Never throws into the pane. */
@@ -665,6 +703,8 @@ export async function renderPublishFilesystem(el, slug) {
   const draw = (v) => {
     go.textContent = v && v.state === 'attached' ? FS_PUBLISH_WORDS.buttonAttached : FS_PUBLISH_WORDS.button;
     host.innerHTML = fsRootStateHtml(v);
+    setTabSummary('curate_describe', 'state', fsSummaryWords(v));
+    liftPress(el, '[data-fs-publish-go]');
     bindCopy(host);
     // A failure stays on screen until a press succeeds (a pop-up disappears).
     if (lastFailure) feedback.innerHTML = cue('error', lastFailure);
@@ -742,6 +782,10 @@ export function paintDbPublishState(root, view, failed = false) {
   host.innerHTML = commitStateLineHtml(view, failed);
   const b = host.querySelector('[data-db-goto-contents]');
   if (b) b.onclick = () => openCurate({ tab: 'curate_contents' });
+  // T71-6 S1: the Describe summary line leads with the same state line, without its "Contents ›" link.
+  const words = host.cloneNode(true);
+  words.querySelectorAll('button').forEach((x) => x.remove());
+  setTabSummary('curate_describe', 'state', words.textContent.replace(/\s+/g, ' ').replace(/[\s·]+$/, '').trim());
 }
 
 /** A repository's publish state on the Curate tabs. `hosts` = { describe, contents, structure } (elements).
@@ -769,6 +813,7 @@ export function renderPublishRepo(hosts, slug) {
       if (!stale(dEl, slug)) {
         dEl.innerHTML = `${head}<div class="text-caveat text-state-warn">The publish state could not be read: ${esc(err.message)}</div>`;
         cEl.innerHTML = '';
+        setTabSummary('curate_describe', 'state', 'publish state not read');
       }
       return;
     }
@@ -783,6 +828,7 @@ export function renderPublishRepo(hosts, slug) {
   let lastPress = null;          // the last press's own answer: its steps, behind "details ▸" only
   function draw(st, feedback = '') {
     dEl.innerHTML = renderPublishDescribe(st, signedIn);
+    setTabSummary('curate_describe', 'state', repoSummaryWords(st));
     cEl.innerHTML = renderPublishContents(st, signedIn);
     bindCopy(dEl); bindCopy(cEl);
     if (feedback) {
@@ -792,6 +838,7 @@ export function renderPublishRepo(hosts, slug) {
     }
     if (lastPress) dEl.querySelector('[data-publish-details-host]').innerHTML = pressDetailsHtml(lastPress);
     wire(st);
+    liftPress(dEl, '[data-publish-go]');
     // The Egeria report rows are detail on demand: they sit inside the closed "Show in Egeria ▸" disclosure
     // (read as before, so another stage can still open one report in it).
     mountEgeriaReports(dEl.querySelector('[data-egeria-reports-host]'), { entityType: 'repo', slug, inEgeria: st.in_egeria, heading: false });

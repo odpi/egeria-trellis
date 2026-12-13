@@ -131,7 +131,13 @@ test('Structure count, state 2: the label says "N to review" with the review\'s 
 test('Structure count, state 3: loaded and empty says "none to review"', async () => {
   const { document } = await setUp({ review: REVIEW({ folders: 0, classes: [] }) });
   assert.match(structureWord(document), /none to review/);
-  assert.match(norm(panels(document).structure), /^Nothing to review for file systems yet\./, 'Structure is a short tab when nothing is proposed');
+  // T71-6 S1: the tab opens on its summary line (the same words as the label), then the short tab
+  const summary = panels(document).structure.querySelector('[data-curate-tab-summary]');
+  assert.match(norm(summary), /none to review/);
+  assert.equal(summary.querySelector('button'), null, 'a zero count is words, not a link to an empty section');
+  const rest = panels(document).structure.cloneNode(true);
+  rest.querySelector('[data-curate-tab-summary]').remove();
+  assert.match(norm(rest), /^Nothing to review for file systems yet\./, 'Structure is a short tab when nothing is proposed');
 });
 
 test('Structure count, state 4: a failed read says "not read", never none and never reading', async () => {

@@ -38,7 +38,7 @@ import {
   apiEntityType, openCurate, openContext, refreshStageRail,
 } from '/static/next/app.js';
 import { stageTabsOn, tabOfSection, STAGE_TAB_IDS, stageTabIds } from '/static/next/stages/stage-tabs.js';
-import { setCommitLine, commitLineFromRecord } from '/static/next/stages/curate-tabs.js';
+import { setCommitLine, commitLineFromRecord, tabSummarySlotHtml, paintTabSummaries } from '/static/next/stages/curate-tabs.js';
 import { contentsChosen } from '/static/next/stages/curate-counts.js';
 
 
@@ -138,6 +138,9 @@ export function jumpToCurateSection(id) {
   const el = document.getElementById(id);
   if (!el) { state.curate.pendingJump = id; return false; }
   if (el.tagName === 'DETAILS') { el.open = true; rememberSection(el.id, true); }
+  // A section that folds with its own press rather than a <details> (the database scope): open it (T71-6 S1).
+  const fold = el.querySelector('[data-scope-collapse][aria-expanded="false"]');
+  if (fold) fold.click();
   const loading = state.curate.loadSection ? state.curate.loadSection(id) : null;
   el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   endJump();
@@ -182,6 +185,18 @@ function curateSectionHtml(id, title, extraHeader, inner) {
     </summary>
     ${inner}
   </details>`;
+}
+
+/** T71-6 S2: Describe's Findable and What people say, each folded behind one line that says what is in it ("2 tags ·
+ *  group Finance", "1 rating · 1 note"; painted by curate-tabs.js `paintTabSummaries`). The band itself is drawn as
+ *  before, inside the fold, so nothing is removed; the person's choice to open it is remembered like a section's. */
+const FOLD_TITLES = { findable: 'Findable', people: 'What people say' };
+function describeFoldHtml(name) {
+  const id = `curate-fold-${name}`;
+  return `<details id="${id}" data-curate-fold="${name}" ${sectionOpen(id) ? 'open' : ''} class="mb-s4 border-b border-rule pb-s2" style="scroll-margin-top:4rem">
+        <summary class="cursor-pointer text-caveat"><span class="text-caps uppercase tracking-caps text-ink">${esc(FOLD_TITLES[name])}</span>
+          <span data-fold-line="${name}" class="text-ink-muted"></span></summary>
+        <section data-curate-band="${name}" class="mt-s1"></section></details>`;
 }
 
 /** A pane's read failed. A dead session is not this pane's failure: the page banner carries the one sign-in
@@ -522,17 +537,20 @@ function sectionTabShows(id) {
 function tabbedFrameHtml(active) {
   const hid = (tab) => (tab === active ? '' : ' hidden');
   return `<div data-curate-tab-panel="describe"${hid('curate_describe')}>
+      ${tabSummarySlotHtml('curate_describe')}
       <div data-curate-describe-head></div>
       <section data-curate-band="know" class="mb-s4 border-b border-rule pb-s2"></section>
-      <section data-curate-band="findable" class="mb-s4 border-b border-rule pb-s2"></section>
-      <section data-curate-band="people" class="mb-s4 border-b border-rule pb-s2"></section>
+      ${describeFoldHtml('findable')}
+      ${describeFoldHtml('people')}
       <section data-curate-band="publish" class="mb-s4"></section>
     </div>
     <div data-curate-tab-panel="contents"${hid('curate_contents')}>
+      ${tabSummarySlotHtml('curate_contents')}
       <section data-curate-band="publish-items" class="mb-s4 border-b border-rule pb-s2"></section>
       <div data-curate-sections="contents"></div>
     </div>
     <div data-curate-tab-panel="structure"${hid('curate_structure')}>
+      ${tabSummarySlotHtml('curate_structure')}
       <section data-curate-band="architecture" class="mb-s4 border-b border-rule pb-s2"></section>
       <div data-curate-sections="structure"></div>
     </div>`;
@@ -545,13 +563,15 @@ function tabbedFrameHtml(active) {
 function tabbedFsFrameHtml(active) {
   const hid = (tab) => (tab === active ? '' : ' hidden');
   return `<div data-curate-tab-panel="describe"${hid('curate_describe')}>
-      <section data-curate-band="findable" class="mb-s4 border-b border-rule pb-s2"></section>
-      <section data-curate-band="people" class="mb-s4 border-b border-rule pb-s2"></section>
+      ${tabSummarySlotHtml('curate_describe')}
+      ${describeFoldHtml('findable')}
+      ${describeFoldHtml('people')}
       <section data-curate-band="measures" class="mb-s4 border-b border-rule pb-s2"></section>
       <section data-curate-band="publish" class="mb-s4"></section>
     </div>
     <div data-curate-tab-panel="structure"${hid('curate_structure')}>
-      <section data-curate-band="kind" class="mb-s4"></section>
+      ${tabSummarySlotHtml('curate_structure')}
+      <section id="curate-fs-review" data-curate-band="kind" class="mb-s4"></section>
     </div>`;
 }
 
@@ -563,16 +583,19 @@ function tabbedFsFrameHtml(active) {
 function tabbedDbFrameHtml(active) {
   const hid = (tab) => (tab === active ? '' : ' hidden');
   return `<div data-curate-tab-panel="describe"${hid('curate_describe')}>
-      <section data-curate-band="findable" class="mb-s4 border-b border-rule pb-s2"></section>
-      <section data-curate-band="people" class="mb-s4 border-b border-rule pb-s2"></section>
+      ${tabSummarySlotHtml('curate_describe')}
+      ${describeFoldHtml('findable')}
+      ${describeFoldHtml('people')}
       <section data-curate-band="measures" class="mb-s4 border-b border-rule pb-s2"></section>
       <section data-curate-band="publish" class="mb-s4"></section>
     </div>
     <div data-curate-tab-panel="contents"${hid('curate_contents')}>
+      ${tabSummarySlotHtml('curate_contents')}
       <section data-curate-band="publish-items" class="mb-s4"></section>
       <div data-curate-sections="contents"></div>
     </div>
     <div data-curate-tab-panel="structure"${hid('curate_structure')}>
+      ${tabSummarySlotHtml('curate_structure')}
       <div data-curate-sections="structure"></div>
     </div>`;
 }
@@ -599,6 +622,9 @@ export async function renderCurate(slug) {
   setCommitPanelGate(null);                            // the default (always); a database's tabs set their own below
   frame.innerHTML = tabbed ? tabbedFrameHtml(activeCurateTab()) : tabbedDb ? tabbedDbFrameHtml(activeCurateTab())
     : tabbedFs ? tabbedFsFrameHtml(activeCurateTab()) : bandFrameHtml(entityType === 'filesystem');
+  state.curate.summary = {};                           // T71-6 S1: the summary lines start from this resource's own reads
+  paintTabSummaries();
+  frame.querySelectorAll('details[data-curate-fold]').forEach((d) => d.addEventListener('toggle', () => rememberSection(d.id, d.open)));
   const host = tabbed || tabbedDb ? frame : frame.querySelector('[data-curate-band="kind"]');
   const band = (name) => frame.querySelector(`[data-curate-band="${name}"]`);
   let publishRepo = null;
