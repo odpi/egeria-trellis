@@ -5786,7 +5786,7 @@ function nativeProcessesSectionHtml(nativeProcesses) {
       <div class="mt-s1 border-l border-rule pl-s2">
         <span class="font-mono text-ink">${esc(p.display_name)}</span>
         <span class="text-ink-muted">(${esc(nativeProcessKindLabel(p.kind))})</span>
-        ${p.description ? `<div class="text-ink-muted">${esc(p.description)}</div>` : ''}
+        ${p.summary ? `<div class="text-ink-muted">${esc(p.summary)}</div>` : ''}
       </div>`).join('')}
   </div>`;
 }
@@ -6301,6 +6301,16 @@ export async function loadSurveyPane() {
 
   surveyTileDefs = all;
   surveyTileWalk = newerSurvey(data.re_walk, data.egeria_folder_survey);
+  // T71-6 wording (f): on a file system the folder survey card is what this page is for; Egeria's own surveys, the
+  // Survey Definitions and the analyses list go behind one fold under it (remembered when opened; a tile that counts
+  // something inside opens it). Other resources keep the page as it was.
+  const fsFold = state.resourceType === 'filesystem';
+  const foldOpen = fsFold && (() => { try { return localStorage.getItem(SURVEY_MORE_KEY) === '1'; } catch { return false; } })();
+  const foldStart = fsFold ? `
+    <div data-fs-folder-survey-host="1"></div>
+    <details class="mt-s4 border-t border-rule pt-s2" data-survey-more ${foldOpen ? 'open' : ''}>
+      <summary class="cursor-pointer text-caps uppercase tracking-caps text-ink-muted">${esc(surveyMoreWords(all.length))}</summary>` : '';
+  const foldEnd = fsFold ? '</details>' : '';
   el.innerHTML = subTabsHtml() + `
     <div id="survey-tiles" class="mb-s4" data-survey-tiles></div>
     <div class="mb-s3 flex flex-wrap items-baseline gap-s3">
@@ -6311,6 +6321,7 @@ export async function loadSurveyPane() {
         px-2 py-[1px] text-provenance">
         Scope: ${data.scoping === 'full-scan' && all.length ? scopeFallbackHtml(data, stage) : esc(stage)}</span>
     </div>
+    ${foldStart}
 
     ${nativeProcessesHtml}
     ${coordinateOffNoteHtml(all)}
@@ -6357,8 +6368,12 @@ export async function loadSurveyPane() {
 
     <div class="mt-s5 border-t border-rule-strong pt-s3" id="analyses-index-section">
       <div class="text-caveat text-ink-muted">Reading the analyses…</div>
-    </div>`;
+    </div>
+    ${foldEnd}`;
   bindSubTabs();
+  el.querySelector('[data-survey-more]')?.addEventListener('toggle', (ev) => {
+    try { localStorage.setItem(SURVEY_MORE_KEY, ev.currentTarget.open ? '1' : '0'); } catch { /* not remembered */ }
+  });
 
   bindNativeSurveysPane(el, slug, nativeRes, () => loadSurveyPane());
   followRunningDefinitions(all, slug);
@@ -6388,6 +6403,11 @@ export async function loadSurveyPane() {
   renderSurveyTiles(slug, null);       // the last survey is known now; the analyses tiles join when their read lands
   renderAnalysesIndexSection(slug, stage);
 }
+
+/** T71-6 wording (f): the file-system Survey & analyses fold, remembered for this viewer. */
+const SURVEY_MORE_KEY = 're-next.fsSurveyMore';
+export const surveyMoreWords = (defs) =>
+  `Egeria's own surveys, ${defs ? `${defs} Survey Definition${defs === 1 ? '' : 's'}` : 'Survey Definitions'} and the analyses`;
 
 /* ── Survey & analyses: the analyses half (SPEC-THE-STAGE-PAGE.md, points
  * 1-3, "AnalysesIndex") ────────────────────────────────────────────────────
@@ -6663,6 +6683,8 @@ function renderSurveyTiles(slug, analyses, walk = surveyTileWalk) {
       : target === 'need_you' ? (root.querySelector('[data-needs-you]') || root.querySelector('[data-analyses-card]'))
         : target === 'fs_survey' ? root.querySelector('[data-fs-folder-survey-host]')
           : [...root.querySelectorAll('[data-def-row]')].find((d) => d.dataset.defRow === target.replace(/^def:/, ''));
+    // T71-6 wording (f): what a tile counts may be behind the file-system fold: open it first.
+    for (let d = el && el.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) d.open = true;
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 }

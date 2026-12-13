@@ -268,6 +268,17 @@ def _folder_survey_words(r: dict) -> tuple[str, str]:
                   + (" · capped" if r.get("capped") else "") + (" · published" if r.get("published") else ""))
 
 
+#: T71-6 wording (g): what a Run press answers with, beside the `view`: the counts its callers read and what its cost
+#: line is priced from (`filesystem_stage_surveys._bytes_read`/`_files`). The rest of a run's metrics (the machine's
+#: name, paths, per-file notes and errors, mount errors) stays in the stored run, where the card reads it.
+PROFILE_ANSWER_KEYS = ("run_id", "data_files", "egeria_files", "re_files", "re_bytes_read", "re_seconds", "rows")
+NARRATIVE_ANSWER_KEYS = ("ran_at", "files", "outcomes", "sections", "chunks", "stored", "files_not_shown")
+
+
+def _press_answer(summary: dict, keys: tuple[str, ...], view: dict) -> dict:
+    return {**{k: summary[k] for k in keys if k in summary}, "view": view}
+
+
 def _run_words(r: dict) -> str:
     """The run's own words from the view the route answered with (the stored counts), else 'done'."""
     return str((((r.get("view") or {}).get("run") or {}).get("words")) or "done")[:200]
@@ -2061,7 +2072,7 @@ def run_filesystem_narrative_docs(slug: str, req: QueuedPress = QueuedPress()) -
     except (narrative_docs.NothingToRead, narrative_docs.AlreadyRunning, narrative_docs.NotReachable,
             narrative_docs.NotStored) as exc:
         raise HTTPException(status_code=409, detail=str(exc))
-    return {**summary, "view": narrative_docs.view(registry, slug)}
+    return _press_answer(summary, NARRATIVE_ANSWER_KEYS, narrative_docs.view(registry, slug))
 
 
 # ── Files build step 8: data_class_match over the file profiles (F7), proposals only ─────────────────────────────────
@@ -2152,7 +2163,7 @@ def run_filesystem_file_profiles(slug: str, req: QueuedPress = QueuedPress()) ->
         summary = fp.run_file_profiles(fs, registry, port_factory=lambda: fp.make_port(identity=Caller()))
     except (fp.NothingToProfile, fp.AlreadyRunning, fp.ClaimLost) as exc:
         raise HTTPException(status_code=409, detail=str(exc))
-    return {**summary, "view": fp.profiles_view(registry, slug)}
+    return _press_answer(summary, PROFILE_ANSWER_KEYS, fp.profiles_view(registry, slug))
 
 
 @router.post("/{slug}/file-profiles/read-egeria")

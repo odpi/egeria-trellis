@@ -377,3 +377,17 @@ def test_a_chat_journal_entry_stores_the_passage_id_of_a_cited_passage():
     assert "Passages: r1|a/README.md|Inputs" in e["body"]
     none = journal.derive_turn_entry(Reg(), question="q", answer="a", compile_id=None, investigation="i", resource_slug=None)
     assert none["turn"]["passages"] == [] and "Passages" not in none["body"]
+
+
+@pytest.mark.usefixtures("signed_in_caller")
+def test_the_run_press_answers_its_counts_and_view_only(api, registry, tmp_path, monkeypatch, store):
+    """T71-6 wording (g): the press answers what its callers read; the run's full metrics (the machine's name, each
+    file's path) stay in the stored run, where the card reads them."""
+    client, headers = api
+    fs = _register(registry, _tree(tmp_path))
+    _walk(registry, fs)
+    monkeypatch.setattr(nd, "default_store", lambda: store)
+    body = client.post("/api/filesystems/tree/narrative-docs", headers=headers).json()
+    assert set(body) <= {"ran_at", "files", "outcomes", "sections", "chunks", "stored", "files_not_shown", "view"}
+    assert "machine" not in body and "files_detail" not in body and "collection" not in body
+    assert body["outcomes"]["read"] == 2 and body["view"]["run"]["stored"] == body["stored"]

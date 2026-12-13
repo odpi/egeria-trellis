@@ -97,7 +97,7 @@ test('the measures: depth, owners, modes, hashes, noise directories, each from t
   const t = text(m);
   assert.match(text(m.querySelector('[data-fs-measures-by]')), /measured by Resource Explorer · 2026-10-21/);
   assert.match(t, /Deepest level\s?9/);
-  assert.match(t, /Folders with files\s?310/);
+  assert.match(t, /Folders holding files\s?310 · the top folder included; empty folders are not/);
   assert.match(t, /Owners\s?2/);
   assert.match(t, /World-readable\s?77/);
   assert.match(t, /0644 ×900, 0755 ×20/);
