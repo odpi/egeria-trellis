@@ -51,7 +51,7 @@ ACTIONS = ("set", "change", "clear", "confirm", "reject", "not_now", "edit_confi
            "promote", "give", "dismiss",
            # kind "define": how an investigation or work list itself is defined
            "create", "edit", "add_member", "remove_member", "close", "suspend", "reopen", "reclassify", "delete", "link",
-           "attach", "hide")
+           "attach", "hide", "set_owner")
 
 #: Kinds whose routes write outside RE (Egeria): never in the shared transaction (``route(..., external=True)``).
 EXTERNAL_KINDS = ("publish", "promote", "remove")
