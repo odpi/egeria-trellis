@@ -61,7 +61,7 @@ NO_OVERVIEW_WORDS = "There is no quick overview for this kind yet. Survey it in 
 #: the overview, and says so in its label (project owner, 2026-12-10: one labelled combined press). The first press on
 #: Start that writes to Egeria.
 ATTACH_OVERVIEW_WORDS = "Attach to Egeria, then get a quick overview"
-NO_SURVEY_AGAIN_WORDS = "This kind cannot be surveyed again from Start yet. Survey it in the workbench."
+NO_SURVEY_AGAIN_WORDS = "This kind cannot be surveyed again from Resource Explorer Home yet. Survey it in the workbench."
 NO_REIMPORT_WORDS = ("This dataset was not imported from a portal, so there is no portal to re-import it from. "
                      "Open it in the workbench.")
 #: What a stale card's button runs: the same press as the overview for a repository or file system, and for open data

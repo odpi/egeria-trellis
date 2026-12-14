@@ -33,7 +33,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 /** Placeholder words, in one table, for the wording pass (slice c). */
 export const START_WORDS = {
-  title: 'Start',
+  // The project owner's naming rule (2026-12-14, "Go with Home"): the header button says Home, beside "Resource
+  // Explorer"; every heading, help text and message says "Resource Explorer Home". The view's id stays `start`.
+  title: 'Resource Explorer Home',
   scope: (words) => `Showing ${words}.`,
   add: 'Add a resource',
   addKind: (kind) => `Add ${kind === 'open_data' ? 'open data' : `a ${kindNoun(kind)}`}`,

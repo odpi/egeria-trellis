@@ -238,7 +238,7 @@ export const openDataScoutPrice = (wl) => get(od(`/work-lists/${encodeURICompone
 export const scoutOpenData = (wl) => post(od(`/work-lists/${encodeURIComponent(wl)}/scout`), {});
 /** Re-import ONE dataset: read it again from its portal and refresh what is stored (the queued `external_data_scout`
  *  run, the same read the work list's scout makes per dataset). Returns {status, activity_id, run_id, price}. */
-export const reimportOpenData = (slug, pressedOn = 'Start') =>
+export const reimportOpenData = (slug, pressedOn = 'Resource Explorer Home') =>
   post(od(`/datasets/${encodeURIComponent(slug)}/analyses/external_data_scout/run?pressed_on=${encodeURIComponent(pressedOn)}`), {});
 export const openDataProfileView = (wl) => get(od(`/work-lists/${encodeURIComponent(wl)}/profile`));
 export const profileOpenData = (wl) => post(od(`/work-lists/${encodeURIComponent(wl)}/profile`), {});

@@ -623,7 +623,7 @@ test('Re-import runs the existing one-dataset re-read from its portal', async ()
   const calls = backend({ list: { cards: [], unread: [], unread_words: [], scope_words: 'x' } });
   const sv = await import('/static/next/start-view.js');
   await sv.runOverview('open_data', 'rain', () => {}, 'open_data_reimport');
-  assert.ok(calls.some((c) => c.method === 'POST' && /\/api\/open-data\/datasets\/rain\/analyses\/external_data_scout\/run\?pressed_on=Start$/.test(c.url)));
+  assert.ok(calls.some((c) => c.method === 'POST' && /\/api\/open-data\/datasets\/rain\/analyses\/external_data_scout\/run\?pressed_on=Resource%20Explorer%20Home$/.test(c.url)));
 });
 
 test('counts say what they are out of, and the header and "All" use one total', async () => {
@@ -686,7 +686,7 @@ test('Back from a card returns to Start with its filters and scroll; Forward ret
   assert.equal(window.history.length, before + 1, 'opening a card is a new history entry');
   assert.equal(window.history.state.fromStart, true);
   assert.match(window.location.search, /resource=demo/);
-  assert.ok(document.getElementById('back-to-start'), '"← Start" shows on a workbench reached from Start');
+  assert.ok(document.getElementById('back-to-start'), '"← Home" shows on a workbench reached from Resource Explorer Home');
 
   let wait = popped(window);
   window.history.back();
@@ -861,4 +861,19 @@ test('a card title is bigger and bold (the project owner, 2026-12-08)', async ()
   assert.ok(name.classList.contains('text-question'), 'the question size (17px), up from the sub-tab size (14px)');
   assert.ok(name.classList.contains('font-bold'));
   assert.ok(!name.classList.contains('text-subtab') && !name.classList.contains('font-semibold'));
+});
+
+// The project owner's naming (2026-12-14, "Go with Home"): the header button says Home, beside "Resource Explorer";
+// headings, help and messages say "Resource Explorer Home". The view's id, `?view=start` and /api/start stay, so
+// every old link still opens it (the readUrl test above).
+test('the view is called Home: the header button, its help and the page heading', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../../resource_explorer/web/static/next/index.html', import.meta.url), 'utf8');
+  const btn = html.match(/<button id="start-open-btn"[\s\S]*?<\/button>/)[0];
+  assert.match(btn, />Home<\/button>$/);
+  assert.match(btn, /title="Resource Explorer Home: every resource in scope, and what needs you"/);
+  await env();
+  const { START_WORDS } = await import('/static/next/start-view.js');
+  assert.equal(START_WORDS.title, 'Resource Explorer Home');
+  assert.equal((await import('/static/next/start-view.js')).startRequested('?view=start'), true, 'old links still open it');
 });

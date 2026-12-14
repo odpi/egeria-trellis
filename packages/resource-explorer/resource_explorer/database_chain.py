@@ -119,7 +119,7 @@ def _run_step(registry, slug: str, analysis_id: str) -> str:
         registry.update_activity_status(row, "error", summary=why, detail=json.dumps(
             {"analysis_id": analysis_id, "published": None, "error": why}))
         return why
-    with pressed_on("Start"):
+    with pressed_on("Resource Explorer Home"):
         result = execute_and_record_database_analysis(slug, analysis_id, row, registry=registry)
     return "" if result.status == "ok" else (result.error or result.summary or "did not finish")
 
