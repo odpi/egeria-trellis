@@ -279,10 +279,30 @@ test("S8g A5: one date per row when as-of and measured agree; value and why-not 
   assert.equal((same.match(/2026-12-14 14:56/g) || []).length, 1, same);
   assert.ok(!/data-measured-at/.test(same));
   const html = publishTableHtml({ rows: [row({ publishable: false, why_not: 'nothing to publish · a reason' })], chosen: 0 }, true, 'filesystem');
-  assert.match(html, /<th class="min-w-\[18ch\][^"]*" data-pt-col="value">Value</);
-  assert.match(html, /<th class="min-w-\[30ch\][^"]*" data-pt-col="choice">Choice</);
-  assert.match(html, /class="block min-w-\[24ch\] max-w-\[48ch\][^"]*" data-why-not>/);
-  assert.ok(!/data-no-resize/.test(html), 'the table stays resizable (colresize.js watchTables)');
+  // Starting widths, never floors: a min-width would stop the column being narrowed (review of #1252).
+  assert.match(html, /<th class="[^"]*" style="width:18ch" data-pt-col="value">Value</);
+  assert.match(html, /<th class="[^"]*" style="width:30ch" data-pt-col="choice">Choice</);
+  assert.match(html, /class="block max-w-\[48ch\][^"]*" data-why-not>/);
+  assert.ok(!/min-w-\[/.test(html), 'no column has a minimum width');
+  assert.ok(!/data-no-resize/.test(html));
+});
+
+test("S8g A5 (review of #1252): every publish-table column has a resize handle, and Value narrows below its start", async () => {
+  const { document, window } = await open({ table: TABLE() });
+  const { publishTableHtml } = await import('/static/next/stages/publish-table.js');
+  const { enhanceTable } = await import('/static/trellis-ui/colresize.js');
+  const host = document.createElement('div');
+  host.innerHTML = publishTableHtml({ rows: [row({ publishable: false, why_not: 'a reason' })], chosen: 0 }, true, 'filesystem');
+  document.body.appendChild(host);
+  const t = host.querySelector('table[data-publish-grid]');
+  assert.ok(enhanceTable(t));
+  const ths = [...t.tHead.rows[0].cells];
+  assert.equal(t.querySelectorAll('[data-rc-handle]').length, ths.length, 'one handle per column');
+  const i = ths.findIndex((c) => c.dataset.ptCol === 'value');
+  const h = ths[i].querySelector('[data-rc-handle]');
+  h.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true }));
+  assert.match(ths[i].style.width, /^\d+px$/, 'a drag or key sets the width in px, replacing the 18ch start');
+  host.remove();
 });
 
 test("a row names both dates: when the statistic is as of, and when it was measured (F15)", async () => {

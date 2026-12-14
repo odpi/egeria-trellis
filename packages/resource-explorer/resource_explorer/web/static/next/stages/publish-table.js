@@ -19,6 +19,7 @@ import { shortGuid } from '/static/next/guid-label.js';
 import { getPublishTable, setPublishChoice, getFilesystemReach, publishChosenMeasures, requestFilesystemFindingAction } from '/static/re-api.js';
 import { state, esc, openCurate } from '/static/next/app.js';
 import { fmtBytes } from '/static/next/stages/native-report.js';
+import { enhanceTable } from '/static/trellis-ui/colresize.js';
 
 /** The heading and the one sentence under it. */
 export const TABLE_HEAD = 'Publish · declared measures';
@@ -156,7 +157,7 @@ export function rowHtml(r, signedIn, entityType = 'database') {
     <td class="py-[4px] pr-s2 text-left">${writesAsHtml(r)}</td>
     <td class="py-[4px] pr-s2 text-left">${selectorHtml(r, signedIn, entityType)}
       <span class="block">${choiceLineHtml(r)}</span>
-      ${!r.publishable && r.why_not ? `<span class="block min-w-[24ch] max-w-[48ch] text-provenance text-ink-muted" data-why-not>${esc(r.why_not)}</span>` : ''}
+      ${!r.publishable && r.why_not ? `<span class="block max-w-[48ch] text-provenance text-ink-muted" data-why-not>${esc(r.why_not)}</span>` : ''}
       <span class="block text-provenance text-state-warn" data-choice-feedback></span>${requestActionHtml(r, signedIn, entityType)}</td>
     <td class="py-[4px] text-left">${stateHtml(r)}</td>
   </tr>`;
@@ -178,16 +179,16 @@ export function publishTableHtml(table, signedIn, entityType = 'database', slugW
       ${entityType === 'database' ? '· <button type="button" data-publish-table-goto="curate_contents" class="cursor-pointer bg-transparent p-0 text-accent-ink underline">Contents ›</button>' : ''}
       ${signedIn ? '' : `· <span>${esc(SIGN_IN_WORDS)}</span>`}</div>
     <div class="min-w-0 max-w-full overflow-x-auto" data-publish-table-state="read">
-      <table class="mt-s2 w-full border-collapse text-caveat">
+      <table class="mt-s2 w-full border-collapse text-caveat" data-rc-id="publish-table" data-publish-grid>
         <thead><tr class="border-b border-rule-strong text-caps uppercase tracking-caps text-ink-muted">
           <th class="py-[4px] pr-s2 text-left">Analysis</th>
           <th class="py-[4px] pr-s2 text-left">Measure</th>
-          <th class="min-w-[18ch] py-[4px] pr-s2 text-left" data-pt-col="value">Value</th>
+          <th class="py-[4px] pr-s2 text-left" style="width:18ch" data-pt-col="value">Value</th>
           <th class="py-[4px] pr-s2 text-left">As of</th>
           <th class="py-[4px] pr-s2 text-left">Confidence</th>
           <th class="py-[4px] pr-s2 text-left">Scope</th>
           <th class="py-[4px] pr-s2 text-left">Writes as</th>
-          <th class="min-w-[30ch] py-[4px] pr-s2 text-left" data-pt-col="choice">Choice</th>
+          <th class="py-[4px] pr-s2 text-left" style="width:30ch" data-pt-col="choice">Choice</th>
           <th class="py-[4px] text-left">State</th>
         </tr></thead>
         <tbody>${table.rows.map((r) => rowHtml(r, signedIn, entityType)).join('')}</tbody>
@@ -213,6 +214,10 @@ export async function renderPublishTable(el, slug, entityType = 'database') {
   try { table = await getPublishTable(entityType, slug); } catch (_) { table = null; }
   if (!el.isConnected || slug !== state.selectedSlug) return;
   el.innerHTML = publishTableHtml(table, signedIn, entityType, lastPress.get(slug) || '');
+  // Every column resizes (colresize.js). Value and Choice START wide (an inline width, which a drag replaces), never a
+  // min-width: a floor would stop a person narrowing them (review of #1252).
+  const grid = el.querySelector('table[data-publish-grid]');
+  if (grid) enhanceTable(grid);
   bindPublishChosen(el, slug);
   const go = el.querySelector('[data-publish-table-goto]');
   if (go) go.onclick = () => openCurate({ tab: go.dataset.publishTableGoto });
