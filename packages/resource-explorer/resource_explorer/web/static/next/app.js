@@ -213,6 +213,8 @@ import {
   raiseCapabilityRfa,
   removeInvestigationMember,
   removeEntity,
+  removeFilesystemAndParts,
+  listFilesystemParts,
   runAnalysis, runAnalysisWithCredential,
   setDisposition,
   setEntityDisposition,
@@ -3031,14 +3033,36 @@ async function bulkDisposition(disposition) {
  * resource's, worded for N (`removeConfirmationHtml` takes a list); the sidebar
  * is scoped to one kind, so a bulk removal is always one kind.
  */
+/** P1: the sub-resources of the file systems about to be removed (those not removed with them), read before the
+ *  confirm so it can ask about them. A failed read counts none and is logged; the removal then keeps them (the server's
+ *  default). */
+async function subResourcesOf(entityType, slugs) {
+  if (entityType !== 'filesystem') return [];
+  const got = await Promise.allSettled(slugs.map((s) => listFilesystemParts(s)));
+  return got.flatMap((g) => (g.status === 'fulfilled' ? g.value || [] : [])).filter((k) => !slugs.includes(k.slug));
+}
+
+/** The removal's question about sub-resources: keep them as resources of their own (the default), or remove them too. */
+export function removeChildrenHtml(kids) {
+  if (!kids.length) return '';
+  const n = kids.length;
+  return `<fieldset data-remove-children class="mt-s2 text-chrome-ink">
+    <legend>${n} resource${n === 1 ? '' : 's'} inside: ${esc(kids.map((k) => k.name).join(', '))}</legend>
+    <label class="block"><input type="radio" name="remove-children" value="keep" checked> Keep ${n === 1 ? 'it' : 'them'} as resource${n === 1 ? '' : 's'} of ${n === 1 ? 'its' : 'their'} own</label>
+    <label class="block"><input type="radio" name="remove-children" value="remove"> Remove ${n === 1 ? 'it' : 'them'} too</label>
+  </fieldset>`;
+}
+
 function confirmBulkRemove() {
   const slugs = [...state.selected];
   if (!slugs.length) return;
   const entityType = apiEntityType(state.resourceType);
   const n = slugs.length;
+  let kids = [];
   sidebarNote(`
     <div class="text-chrome-ink" data-remove-sentence>${removeConfirmationHtml(entityType, slugs)}</div>
     <div class="mt-s1 break-words text-chrome-muted">${esc(slugs.join(', '))}</div>
+    <div data-remove-children-slot></div>
     <div class="mt-s2 flex gap-s2">
       <button data-act="sel-remove-confirm"
         class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[2px] text-accent-on-dark"
@@ -3047,19 +3071,29 @@ function confirmBulkRemove() {
         class="cursor-pointer bg-transparent text-chrome-ink underline">Cancel</button>
     </div>`);
   $('sidebar-action').querySelector('[data-act="sel-remove-confirm"]')
-    .addEventListener('click', () => bulkRemove(slugs));
+    .addEventListener('click', () => {
+      const pick = $('sidebar-action').querySelector('input[name="remove-children"]:checked');
+      bulkRemove(slugs, { children: pick ? pick.value : 'keep', hadChildren: kids.length > 0 });
+    });
+  // P1: the confirm draws at once; the question about parts made resources of their own joins it when they are read.
+  subResourcesOf(entityType, slugs).then((got) => {
+    kids = got;
+    const slot = $('sidebar-action').querySelector('[data-remove-children-slot]');
+    if (slot) slot.innerHTML = removeChildrenHtml(kids);
+  });
   $('sidebar-action').querySelector('[data-act="sel-remove-cancel"]')
     .addEventListener('click', () => { $('sidebar-action').innerHTML = ''; });
 }
 
-async function bulkRemove(slugs) {
+async function bulkRemove(slugs, { children = 'keep', hadChildren = false } = {}) {
   const entityType = apiEntityType(state.resourceType);
   const listKey = state.resourceType === 'repo' ? 'projects'
     : state.resourceType === 'db' ? 'databases' : 'filesystems';
   const failed = [];
   for (const slug of slugs) {
     try {
-      await removeEntity(entityType, slug);
+      if (children === 'remove' && entityType === 'filesystem') await removeFilesystemAndParts(slug);
+      else await removeEntity(entityType, slug);
       state[listKey] = state[listKey].filter((p) => p.slug !== slug);
       state.selected.delete(slug);
       if (state.selectedSlug === slug) state.selectedSlug = null;
@@ -3068,6 +3102,7 @@ async function bulkRemove(slugs) {
   renderSidebar();
   renderTopBar();
   renderRailScope();
+  if (hadChildren) await refreshGroupsAndSidebar();   // P1: kept parts lost their parent, removed ones are gone
   sidebarNote(failed.length
     ? `<span class="text-accent-on-dark">${esc(failed.join('; '))}</span>`
     : `<span class="tnum">${slugs.length - failed.length}</span> removed.`);

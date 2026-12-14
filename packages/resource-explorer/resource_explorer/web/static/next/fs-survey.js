@@ -34,7 +34,8 @@ import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystem
   getFilesystemLayoutPublish, publishFilesystemLayout, withdrawFilesystemLayout, getFilesystemLayoutCompare, compareFilesystemLayout,
   queueFilesystemPress, listActivity, runFilesystemStageSurvey, runFilesystemDerive, runFilesystemWithPrerequisites } from '/static/re-api.js';
 import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, followChain, findRunningPress, chainRunOf, CHAIN_PRESSES } from '/static/next/fs-press-queue.js';
-import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, lastRunWords, runStageSurvey } from '/static/next/fs-stage-survey.js';
+import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, lastRunWords, runStageSurvey, promoteFormHtml, promoteBody } from '/static/next/fs-stage-survey.js';
+import { getSubResourceOptions, makeSubResource } from '/static/re-api.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
 import { LAYOUT_STEP, LAYOUT_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, layoutAnswer, layoutRows, layoutBodyHtml, wireLayoutPicks } from '/static/next/fs-layout-profiles.js';
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
@@ -841,6 +842,47 @@ function derivable(view) {
 
 /** Mount the card into `host` and wire its presses. `onChange(act, { failed })` runs after a press (the
  *  native-survey row below follows an Egeria-led run; a failed press changed nothing, so the parent leaves the card). Returns the repaint function. */
+/** P1: open the confirm for one folder under its line. The options come from the server (which also says a refusal);
+ *  the press is asked again on the server. On success `onPromoted(result)` opens the new resource. */
+export async function openPromote(host, slug, locator, onPromoted) {
+  const slot = [...host.querySelectorAll('[data-fs-sub-promote-form]')].find((d) => d.dataset.fsSubPromoteForm === locator);
+  if (!slot) return;
+  let o;
+  try { o = await getSubResourceOptions(slug, locator, state.investigation || ''); } catch (err) {
+    slot.innerHTML = `<div data-fs-sub-promote-error class="mt-[2px] text-state-warn">${esc(err.message || 'The choices could not be read.')}</div>`;
+    return;
+  }
+  const draw = (ui = {}) => {
+    slot.innerHTML = promoteFormHtml(o, ui);
+    const form = slot.querySelector('form[data-fs-sub-promote-confirm]');
+    if (!form) return;
+    const sel = form.querySelector('[data-fs-sub-investigation]');
+    sel.addEventListener('change', () => { form.querySelector('[data-fs-sub-new-row]').hidden = sel.value !== 'new'; });
+    form.querySelector('[data-fs-sub-promote-cancel]').addEventListener('click', () => { slot.innerHTML = ''; });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const body = promoteBody(form, locator);
+      draw({ busy: true });
+      try {
+        const got = await makeSubResource(slug, body);
+        slot.innerHTML = '';
+        await onPromoted(got);
+      } catch (err) {
+        o = { ...o, name: body.name };
+        draw({ error: err.message || 'The resource was not made.' });
+      }
+    });
+  };
+  draw();
+}
+
+/** Open the resource just made: the sidebar is read again (it is new), then it is selected. */
+async function onPromoted(got) {
+  const app = await import('/static/next/app.js');
+  await app.refreshGroupsAndSidebar();
+  await app.selectResourceFromChat('filesystem', got.slug);
+}
+
 export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage = '', onGoStage = () => {} } = {}) {
   if (!host) return () => {};
   let view = null;
@@ -890,6 +932,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     host.querySelectorAll('[data-fs-stage-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsStageAct)));
     host.querySelectorAll('[data-fs-stage-run]').forEach((b) => b.addEventListener('click', () => runStage(b.dataset.fsStageRun)));
     host.querySelectorAll('[data-fs-go-stage]').forEach((b) => b.addEventListener('click', () => onGoStage(b.dataset.fsGoStage)));
+    host.querySelectorAll('[data-fs-sub-promote]').forEach((b) => b.addEventListener('click', () => openPromote(host, slug, b.dataset.fsSubPromote, onPromoted)));
     if (view && view.layout_profiles) {
       layoutDraft = layoutDraft || new Set(view.layout_profiles.chosen || []);
       wireLayoutPicks(host, { data: view.layout_profiles, draft: layoutDraft, signedIn: !!whoAmI(), step: layoutStepOf(view.derived),

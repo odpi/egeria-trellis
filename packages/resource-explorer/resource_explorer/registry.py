@@ -783,6 +783,30 @@ EGERIA_RESETS_DDL = (
     """,
 )
 
+#: DDL for the generic parent link of a sub-resource (P1, D-SUB-7; the project owner's word 2026-12-14: a new table).
+#: ONE additive, idempotent block: CREATE ... IF NOT EXISTS only, no ALTER of an existing table, no data migration, no
+#: question mark or colon-name token. One row per CHILD, keyed (entity_type, entity_slug), so any resource kind can be a
+#: child later without a column on each kind's table. `parent_locator` is the child's root relative to the parent's root
+#: ('/'-separated, never absolute, never '..'). `from_walk` is the parent's walk run the child's first rows were copied
+#: from ('' when none). No FK: the link spans kinds, and a removal clears it explicitly. The repository's own
+#: `Project.parent_slug` is a different, older thing and is left alone (P5 maps it).
+RESOURCE_PARENTS_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS resource_parents (
+        entity_type     TEXT NOT NULL,
+        entity_slug     TEXT NOT NULL,
+        parent_kind     TEXT NOT NULL,
+        parent_slug     TEXT NOT NULL,
+        parent_locator  TEXT NOT NULL,
+        from_walk       TEXT NOT NULL DEFAULT '',
+        created_by      TEXT NOT NULL DEFAULT '',
+        created_at      TEXT NOT NULL,
+        PRIMARY KEY (entity_type, entity_slug)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_resource_parents_parent ON resource_parents(parent_kind, parent_slug)",
+)
+
 #: DDL for the API reference of a repository (owner ruling 2026-10-15: the fetched and committed specs live in
 #: proper tables so elements can be filtered and analysed by path and string). Same rules as the two blocks
 #: above: ONE additive, idempotent block, CREATE ... IF NOT EXISTS only, no ALTER of an existing table, no data
@@ -4265,6 +4289,9 @@ class ProjectRegistry:
                 conn.execute(_ddl)
             # egeria_resets: ONE additive, idempotent statement (see EGERIA_RESETS_DDL; owner's word 2026-10-23).
             for _ddl in EGERIA_RESETS_DDL:
+                conn.execute(_ddl)
+            # resource_parents: ONE additive, idempotent block (see RESOURCE_PARENTS_DDL; owner's word 2026-12-14).
+            for _ddl in RESOURCE_PARENTS_DDL:
                 conn.execute(_ddl)
             # ── doc_sources — declared documentation sources (Enrichment) ──
             #
@@ -13838,6 +13865,7 @@ class ProjectRegistry:
         "flow_run_results": "a dispatched step's output, per surveyed resource (by flow_run_id), never an "
                             "investigation; pruned after 30 days",
         "sub_resources": "per surveyed resource, never an investigation",
+        "resource_parents": "a resource's link to the resource it was made from (P1), never an investigation",
         "feedback_rfas": "the one RFA routed per question (closed-loop step 2b), keyed by the resource the answer "
                          "was about or the catalog/questions pseudo-entity, never an investigation; the RFA itself "
                          "is activity_log history and stays",
@@ -14983,6 +15011,51 @@ class ProjectRegistry:
         marks = [r["read_at"] or "" for r in rows] + [self.latest_egeria_reset_at() or ""]
         return max(marks, key=_ts, default="")
 
+    # ── the parent link of a sub-resource (RESOURCE_PARENTS_DDL, P1) ──────────
+
+    def set_resource_parent(self, entity_type: str, entity_slug: str, *, parent_kind: str, parent_slug: str,
+                            parent_locator: str, from_walk: str = "", created_by: str = "") -> dict:
+        """Record that this resource is a part of another (one parent per child). Returns the stored link."""
+        row = {"entity_type": entity_type, "entity_slug": self._normalize_slug(entity_slug), "parent_kind": parent_kind,
+               "parent_slug": self._normalize_slug(parent_slug), "parent_locator": parent_locator,
+               "from_walk": from_walk or "", "created_by": created_by or "",
+               "created_at": datetime.now(UTC).isoformat(timespec="seconds")}
+        with self._conn() as conn:
+            conn.execute("DELETE FROM resource_parents WHERE entity_type = ? AND entity_slug = ?",
+                         (row["entity_type"], row["entity_slug"]))
+            conn.execute("INSERT INTO resource_parents (entity_type, entity_slug, parent_kind, parent_slug, parent_locator, "
+                         "from_walk, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", tuple(row.values()))
+        return row
+
+    def get_resource_parent(self, entity_type: str, entity_slug: str) -> dict | None:
+        """The parent link of this resource, or None for a top-level one."""
+        with self._conn() as conn:
+            r = conn.execute("SELECT * FROM resource_parents WHERE entity_type = ? AND entity_slug = ?",
+                             (entity_type, self._normalize_slug(entity_slug))).fetchone()
+        return dict(r) if r else None
+
+    def list_resource_children(self, parent_kind: str, parent_slug: str) -> list[dict]:
+        """The links of every resource whose parent is this one, by locator."""
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM resource_parents WHERE parent_kind = ? AND parent_slug = ? "
+                                "ORDER BY parent_locator", (parent_kind, self._normalize_slug(parent_slug))).fetchall()
+        return [dict(r) for r in rows]
+
+    def list_resource_parent_links(self, entity_type: str | None = None) -> list[dict]:
+        """Every parent link (of one child kind, or all): Start reads them once per list."""
+        sql, params = "SELECT * FROM resource_parents", ()
+        if entity_type:
+            sql, params = sql + " WHERE entity_type = ?", (entity_type,)
+        with self._conn() as conn:
+            return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+    def clear_resource_parent(self, entity_type: str, entity_slug: str) -> bool:
+        """Make this resource top-level again. True when a link was cleared."""
+        with self._conn() as conn:
+            n = conn.execute("DELETE FROM resource_parents WHERE entity_type = ? AND entity_slug = ?",
+                             (entity_type, self._normalize_slug(entity_slug))).rowcount
+        return bool(n)
+
     # ── the record of Egeria resets (EGERIA_RESETS_DDL) ──────────────────────
 
     def _egeria_reset_rows(self) -> list[dict]:
@@ -15911,6 +15984,11 @@ class ProjectRegistry:
             # The root-folder proof rows (below) live in catalogue_commit_proofs under a namespaced key.
             conn.execute("DELETE FROM catalogue_commit_proofs WHERE database_slug = ?",
                          (self._filesystem_proof_key(normalized),))
+            # P1 (RESOURCE_PARENTS_DDL): its own parent link goes with it, and its children stay as top-level
+            # resources (the link cleared). Removing the children too is the caller's choice, asked first
+            # (`web/routes/filesystems.delete_filesystem`'s `children=remove`).
+            conn.execute("DELETE FROM resource_parents WHERE (entity_type = 'filesystem' AND entity_slug = ?) "
+                         "OR (parent_kind = 'filesystem' AND parent_slug = ?)", (normalized, normalized))
             conn.execute("DELETE FROM file_systems WHERE slug = ?", (normalized,))
 
     # ── Root-folder proof rows (Files step 1; no DDL) ──

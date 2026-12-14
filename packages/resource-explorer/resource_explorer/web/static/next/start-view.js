@@ -34,6 +34,10 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 /** Placeholder words, in one table, for the wording pass (slice c). */
 export const START_WORDS = {
+  partOf: 'Part of',                // P1: a part names the resource it is in
+  // P1: a resource counts the parts made resources of their own, and opens their list. Not "sub-resources": that word
+  // stays off the screen (wording-component-files-blueprint.test.mjs).
+  subResources: 'Resources inside it',
   // The project owner's naming rule (2026-12-14, "Go with Home"): the header button says Home, beside "Resource
   // Explorer"; every heading, help text and message says "Resource Explorer Home". The view's id stays `start`.
   title: 'Resource Explorer Home',
@@ -583,9 +587,23 @@ export function cardShellHtml(head, { error = '', layout = 'cards', order = '' }
   return `<article data-start-card="${esc(head.kind)}/${esc(head.slug)}" data-start-kind-id="${esc(head.kind)}" data-start-slug="${esc(head.slug)}"
       data-start-layout="${list ? 'list' : 'cards'}"
       class="min-w-0 rounded-sm border border-rule-strong bg-paper ${list ? 'p-s2' : 'p-s3'}"${list ? ` style="${ROW_GRID}"` : ''}>
-    ${list ? `<div class="min-w-0">${cardHeadHtml(head, { order })}</div>` : cardHeadHtml(head, { order })}
+    ${list ? `<div class="min-w-0">${cardHeadHtml(head, { order })}${familyHtml(head)}</div>` : cardHeadHtml(head, { order }) + familyHtml(head)}
     <div data-start-body${list ? ' style="display: contents;"' : ''}>${body}</div>
   </article>`;
+}
+
+/** P1: where a resource sits among its parts. A child says "Part of <parent>"; a parent says "Sub-resources: N", which
+ *  opens the list of them (in the everything view a child under a listed parent is not a card of its own, so many
+ *  parts never fill the first view). Each name opens that resource. */
+export function familyHtml(head) {
+  const link = (r) => `<button type="button" data-start-open-related="${esc(r.slug)}" ${helpAttr(`Open ${r.name}`)}
+      class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(r.name)}</button>`;
+  const part = head.parent ? `<div data-start-part-of class="mt-[2px] text-provenance text-ink-muted">${esc(START_WORDS.partOf)} ${link(head.parent)}</div>` : '';
+  const kids = head.children || [];
+  const subs = kids.length ? `<details data-start-parts class="mt-[2px] text-provenance">
+      <summary class="cursor-pointer text-ink">${esc(START_WORDS.subResources)}: <span class="tnum">${kids.length.toLocaleString('en-US')}</span></summary>
+      <ul class="ml-s3">${kids.map((k) => `<li data-start-part="${esc(k.slug)}">${link(k)}</li>`).join('')}</ul></details>` : '';
+  return part + subs;
 }
 
 /** The "Add a resource" control: one entry per kind, each opening that kind's existing register flow. */
@@ -986,6 +1004,7 @@ export function mountStart(host, deps = {}) {
       const t = ev.target && ev.target.closest ? ev.target.closest('button') : null;
       if (!t || !el.contains(t)) return;
       if (t.hasAttribute('data-start-open')) { onOpen({ type: head.kind, resource: head.slug }); return; }
+      if (t.hasAttribute('data-start-open-related')) { onOpen({ type: head.kind, resource: t.dataset.startOpenRelated }); return; }
       if (t.hasAttribute('data-start-run')) { if (!t.disabled) press(key, t.dataset.startRun); return; }
       if (t.hasAttribute('data-start-take-out')) { takeOut(key); return; }
       if (t.hasAttribute('data-start-withdraw')) { withdraw(key, t.dataset.startWithdraw); return; }

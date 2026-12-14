@@ -738,22 +738,92 @@ async def get_filesystem_questions(
 
 
 @router.delete("/{slug}/")
-def delete_filesystem(slug: str):
-    """Remove a filesystem registration and all its surveys from the registry."""
+def delete_filesystem(slug: str, children: str = "keep"):
+    """Remove a filesystem registration and all its surveys from the registry.
+
+    P1: a file system with sub-resources keeps them as top-level resources (`children=keep`, the default: the parent
+    link is cleared), or removes them too (`children=remove`). Removing a sub-resource never touches its parent."""
     registry = ProjectRegistry()
     if not registry.filesystem_exists(slug):
         raise HTTPException(
             status_code=404,
             detail=f"FileSystem '{slug}' not found."
         )
+    if children not in ("keep", "remove"):
+        raise HTTPException(status_code=422, detail="children is keep (the default) or remove.")
     try:
+        gone = []
+        if children == "remove":
+            for c in registry.list_resource_children("filesystem", slug):
+                if c["entity_type"] == "filesystem" and registry.filesystem_exists(c["entity_slug"]):
+                    registry.remove_filesystem(c["entity_slug"])
+                    gone.append(c["entity_slug"])
+        kept = [c["entity_slug"] for c in registry.list_resource_children("filesystem", slug)]
         registry.remove_filesystem(slug)
-        return {"status": "ok", "message": f"FileSystem '{slug}' removed."}
+        return {"status": "ok", "message": f"FileSystem '{slug}' removed.", "children_removed": gone,
+                "children_kept": kept}
     except Exception as exc:
         raise HTTPException(
             status_code=500,
             detail=f"Failed to delete filesystem '{slug}': {exc}"
         )
+
+
+class SubResourcePress(BaseModel):
+    """P1's "Make it a resource": the folder (relative to the file system's root), its name, and where it goes:
+    {"mode": "existing", "slug": <investigation>} or {"mode": "new", "name": <title>}."""
+    locator: str
+    name: str = ""
+    investigation: dict = {}
+
+
+@router.get("/{slug}/sub-resources")
+def list_sub_resources(slug: str) -> list[dict]:
+    """The folders of this file system made resources of their own (P1): [{slug, name, locator, found}]. `found` is
+    False when the folder is not in this file system's newest walk, None when no walk kept rows."""
+    from resource_explorer import sub_resources
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return sub_resources.children_view(registry, slug)
+
+
+@router.get("/{slug}/sub-resources/options")
+def sub_resource_options(slug: str, locator: str, current: str = "") -> dict:
+    """What the confirm offers for this folder: the default name and the investigations (the parent's first; `current`,
+    the one open in the browser, is the default when it holds the parent). `refusal` is why the press would be refused
+    ("" when it would not); the press asks again, on the server."""
+    from resource_explorer import sub_resources
+    from resource_explorer.a2a_auth import caller
+
+    try:
+        return sub_resources.options(ProjectRegistry(), slug, locator, caller(), current=current)
+    except sub_resources.Refused as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.words)
+
+
+@router.post("/{slug}/sub-resources")
+def make_sub_resource(slug: str, req: SubResourcePress) -> dict:
+    """Make one folder of this file system a file system of its own (P1, `sub_resources.promote`). 403 with words for
+    anyone but the owner of an investigation holding the file system, or a Portal admin or curator; 400 for a folder
+    outside its root; 409 for a folder already made one. Every check is made before anything is written."""
+    from resource_explorer import sub_resources
+    from resource_explorer.a2a_auth import caller
+
+    registry = ProjectRegistry()
+    identity = caller()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    refusal = sub_resources.press_refusal(registry, slug, identity)
+    if refusal:
+        raise HTTPException(status_code=403, detail=refusal)
+    _require_registration_right(registry)        # it registers a file system: the same gate as registering one
+    try:
+        return sub_resources.promote(registry, slug, req.locator, identity, name=req.name,
+                                     investigation=req.investigation)
+    except sub_resources.Refused as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.words)
 
 
 @router.get("/{slug}/surveys/latest")

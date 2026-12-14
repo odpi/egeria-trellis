@@ -55,6 +55,21 @@ export const STAGE_SURVEY_WORDS = {
   subHintGo: 'on Analysis',
   subHelp: "Listed from the newest walk's stored names when the walk finished; no file is opened. Nothing is chosen.",
   subExamples: (xs) => `e.g. ${xs.join(', ')}`,
+  // P1: one folder becomes a resource of its own.
+  promote: 'Make it a resource',
+  promoteHelp: "Registers this folder as a file system of its own, part of this one: same reach, its slice of this walk as its first data.",
+  made: 'Already resources of their own',
+  promoteName: 'Name',
+  promoteInvestigation: 'Investigation',
+  promoteNew: 'A new investigation',
+  promoteNewName: 'Its name',
+  promoteParents: "this file system's",
+  promoteOthers: 'others you can change',
+  promotePrivate: 'This file system is only in private investigations, so the new resource stays private.',
+  promoteInherits: 'It takes this file system\'s disposition ("undecided" if this one is "using") and group. No schedule is set.',
+  promoteGo: 'Make the resource',
+  promoteBusy: 'Making it…',
+  cancel: 'Cancel',
 };
 
 /** P0 (D-SUB-2, a proposal): Discovery's one line, "N folders that may be resources of their own", and the way to Analysis,
@@ -68,8 +83,14 @@ export function subHintHtml(h) {
 export function subResourcesHtml(s) {
   if (!s) return '';
   const W = STAGE_SURVEY_WORDS;
+  const press = (l) => (l.locator ? ` <button type="button" data-fs-sub-promote="${esc(l.locator)}" title="${esc(W.promoteHelp)}"
+      class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[1px] text-caveat text-accent-ink">${esc(W.promote)}</button>
+      <div data-fs-sub-promote-form="${esc(l.locator)}"></div>` : '');
   const line = (l) => `<li data-fs-sub-line data-fs-sub-signal="${esc(l.signal || '')}">${esc(l.words)}${(l.examples || []).length > 1
-    ? ` <span class="text-ink-muted">· ${esc(W.subExamples(l.examples))}</span>` : ''}</li>`;
+    ? ` <span class="text-ink-muted">· ${esc(W.subExamples(l.examples))}</span>` : ''}${press(l)}</li>`;
+  const kids = (s.children || []).length ? `<div data-fs-sub-made class="mt-[2px]"><span class="text-ink-muted">${esc(W.made)}:</span>
+      <ul>${s.children.map((k) => `<li data-fs-sub-child="${esc(k.slug)}" data-fs-sub-found="${k.found === false ? 'no' : 'yes'}"
+        class="${k.found === false ? 'text-state-warn' : 'text-ink'}">${esc(k.words || k.locator)}</li>`).join('')}</ul></div>` : '';
   const lines = (s.lines || []).map(line).join('');
   const more = (s.more || []).length ? `<details data-fs-sub-more class="mt-[2px]"><summary class="cursor-pointer text-ink-muted">${esc(W.subMore(s.more.length))}</summary>
       <ul>${s.more.map(line).join('')}</ul></details>` : '';
@@ -77,8 +98,41 @@ export function subResourcesHtml(s) {
     <div class="text-caps uppercase tracking-caps text-ink-muted">${esc(s.heading || 'Folders that may be resources of their own')}</div>
     <div data-fs-sub-words class="mt-[2px] ${s.state === 'listed' ? 'text-ink' : 'text-ink-muted'}">${esc(s.words || '')}</div>
     ${lines ? `<ul data-fs-sub-lines class="mt-[2px] text-ink">${lines}</ul>` : ''}${more}
-    ${s.note ? `<div data-fs-sub-note class="mt-[2px] text-ink-muted">${esc(s.note)}</div>` : ''}
+    ${s.note ? `<div data-fs-sub-note class="mt-[2px] text-ink-muted">${esc(s.note)}</div>` : ''}${kids}
   </div>`;
+}
+
+/** P1: the confirm for one folder, from the server's options ({name, investigations, default, private, refusal}). A
+ *  refusal is said in place of the form. Private: only private investigations are offered, and a new one is private. */
+export function promoteFormHtml(o, { busy = false, error = '' } = {}) {
+  const W = STAGE_SURVEY_WORDS;
+  if (o.refusal) return `<div data-fs-sub-promote-refused class="mt-[2px] text-state-warn">${esc(o.refusal)}</div>`;
+  const ok = (o.investigations || []).filter((i) => i.writable && (!o.private || i.private));
+  const opt = (i) => `<option value="${esc(i.slug)}" ${o.default === i.slug ? 'selected' : ''}>${esc(i.name)}${i.private ? ' (private)' : ''}</option>`;
+  const group = (label, xs) => (xs.length ? `<optgroup label="${esc(label)}">${xs.map(opt).join('')}</optgroup>` : '');
+  // The three fields' classes are written out, not shared through a variable: the Tailwind check reads only literals.
+  return `<form data-fs-sub-promote-confirm class="mt-[2px] flex flex-col gap-[4px] rounded-sm border border-rule p-s2">
+    <label class="flex items-baseline gap-s2">${esc(W.promoteName)} <input data-fs-sub-name class="rounded-sm border border-rule-strong bg-transparent px-2 py-[1px] text-caveat text-ink" value="${esc(o.name || '')}" required></label>
+    <label class="flex items-baseline gap-s2">${esc(W.promoteInvestigation)} <select data-fs-sub-investigation class="rounded-sm border border-rule-strong bg-transparent px-2 py-[1px] text-caveat text-ink">
+      ${group(W.promoteParents, ok.filter((i) => i.parents))}${group(W.promoteOthers, ok.filter((i) => !i.parents))}
+      <option value="new" ${o.default === 'new' ? 'selected' : ''}>${esc(W.promoteNew)}</option></select></label>
+    <label data-fs-sub-new-row class="flex items-baseline gap-s2" ${o.default === 'new' ? '' : 'hidden'}>${esc(W.promoteNewName)}
+      <input data-fs-sub-new-name class="rounded-sm border border-rule-strong bg-transparent px-2 py-[1px] text-caveat text-ink" value=""></label>
+    ${o.private ? `<div data-fs-sub-private class="text-ink-muted">${esc(W.promotePrivate)}</div>` : ''}
+    <div class="text-ink-muted">${esc(W.promoteInherits)}</div>
+    ${error ? `<div data-fs-sub-promote-error class="text-state-warn">${esc(error)}</div>` : ''}
+    <div class="flex gap-s2"><button type="submit" data-fs-sub-promote-go ${busy ? 'disabled' : ''}
+        class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[1px] text-caveat text-accent-ink">${esc(busy ? W.promoteBusy : W.promoteGo)}</button>
+      <button type="button" data-fs-sub-promote-cancel class="cursor-pointer bg-transparent p-0 text-caveat text-ink-muted underline">${esc(W.cancel)}</button></div>
+  </form>`;
+}
+
+/** The press body the confirm's fields say. */
+export function promoteBody(form, locator) {
+  const inv = form.querySelector('[data-fs-sub-investigation]').value;
+  return { locator, name: form.querySelector('[data-fs-sub-name]').value.trim(),
+    investigation: inv === 'new' ? { mode: 'new', name: form.querySelector('[data-fs-sub-new-name]').value.trim() }
+      : { mode: 'existing', slug: inv } };
 }
 
 const btn = (attrs, label, on, help) => `<button type="button" ${attrs} ${on ? '' : 'disabled'} title="${esc(help)}"
