@@ -336,7 +336,37 @@ def cards(registry, *, user_id: str | None = None, members: list[dict] | None = 
         unread.append("open_data")
     order = {k: i for i, k in enumerate(KINDS)}
     out.sort(key=lambda c: (order[c["kind"]], c["name"].lower()))
-    return {"cards": out, "unread": unread}
+    return {"cards": nest_children(registry, out, folded=scope is None), "unread": unread}
+
+
+def nest_children(registry, heads: list[dict], *, folded: bool) -> list[dict]:
+    """P1: a sub-resource sits under its parent. Every parent's head carries `children` ([{slug, name}], Start's
+    "Resources inside it: N" line) and every child's carries `parent` ({slug, name}). `folded` (the everything view): a child
+    whose parent is listed is not a card of its own, so a parent with many parts never fills the first view (the
+    SECTION_LIMIT gate); it is reached from the parent's line. An investigation's view shows each member as its own
+    card, whether or not its parent is a member. A failed read of the links is logged and nests nothing."""
+    try:
+        links = registry.list_resource_parent_links("filesystem")
+    except Exception:
+        log.warning("Start: the sub-resource links could not be read", exc_info=True)
+        return heads
+    if not links:
+        return heads
+    by = {(h["kind"], h["slug"]): h for h in heads}
+    names = {h["slug"]: h["name"] for h in heads if h["kind"] == "filesystem"}
+    folded_out: set[str] = set()
+    for link in sorted(links, key=lambda x: x["parent_locator"]):
+        child = by.get(("filesystem", link["entity_slug"]))
+        parent = by.get((link["parent_kind"], link["parent_slug"]))
+        if child is not None:
+            child["parent"] = {"slug": link["parent_slug"], "name": names.get(link["parent_slug"]) or link["parent_slug"]}
+        if parent is not None:
+            parent.setdefault("children", []).append(
+                {"slug": link["entity_slug"], "name": names.get(link["entity_slug"]) or link["entity_slug"],
+                 "locator": link["parent_locator"]})
+            if folded and child is not None:
+                folded_out.add(link["entity_slug"])
+    return [h for h in heads if not (h["kind"] == "filesystem" and h["slug"] in folded_out)]
 
 
 #: The re-import's stored result: a successful run of the one-dataset re-read keeps one (a failed one raises).
@@ -685,6 +715,12 @@ def egeria_folder_survey_in_flight(registry, slug: str) -> dict | None:
     return {"since": derived.get("started_at") or derived.get("submitted_at") or ""}
 
 
+def _from_parent(registry, slug: str, surveyed_at: str) -> str:
+    from resource_explorer.sub_resources import from_parent_words
+
+    return from_parent_words(registry, slug, surveyed_at)
+
+
 def _filesystem(registry, slug: str) -> dict:
     from resource_explorer import fs_review
     from resource_explorer.surveyors.filesystem import file_class_match as fcm
@@ -750,7 +786,11 @@ def _filesystem(registry, slug: str) -> dict:
     for n, label in zip(numbers, ("files", "data files")):
         n["label"], n["label_one"] = label, LABEL_ONE[label]     # the reader built them unlabelled: "1 file", never "1 files"
 
-    status = [_part(EGERIA_SURVEYED_WORDS if by_egeria else "surveyed", surveyed_at) if surveyed
+    # P1: a sub-resource's first counts are its parent's walk, copied once; it says so until its own walk replaces them.
+    copied = "" if by_egeria or not surveyed else _read(
+        "the parent link", lambda: _from_parent(registry, slug, surveyed_at), "filesystem", slug)
+    copied = "" if copied == COULD_NOT_READ else copied
+    status = [_part(EGERIA_SURVEYED_WORDS if by_egeria else (copied or "surveyed"), surveyed_at) if surveyed
               else _part("not surveyed yet")]
     if ran_at:
         status.append(_part("data classes matched", ran_at))

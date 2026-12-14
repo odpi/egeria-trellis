@@ -871,8 +871,22 @@ export const removeProject = (slug) =>
  */
 export const removeDatabase = (slug) =>
   request(`/api/databases/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+/** P1: `children` is 'keep' (the default: they stay as top-level resources) or 'remove' (they go too). */
 export const removeFilesystem = (slug) =>
   request(`/api/filesystems/${encodeURIComponent(slug)}/`, { method: 'DELETE' });
+
+/** P1: remove a file system and the parts made resources of their own from it. `removeFilesystem` keeps them,
+ *  as resources of their own with the link cleared (the route's default, `children=keep`). */
+export const removeFilesystemAndParts = (slug) =>
+  request(`/api/filesystems/${encodeURIComponent(slug)}/?children=remove`, { method: 'DELETE' });
+
+/** P1 "Make it a resource": what the confirm offers for one folder, and the press itself. */
+export const getSubResourceOptions = (slug, locator, current = '') =>
+  get(`/api/filesystems/${encodeURIComponent(slug)}/sub-resources/options?locator=${encodeURIComponent(locator)}`
+    + `&current=${encodeURIComponent(current || '')}`);
+export const listFilesystemParts = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/sub-resources`);
+export const makeSubResource = (slug, body) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/sub-resources`, body);
 
 /** Dispatch to whichever of the three deletes above matches an
  *  `apiEntityType()`-translated entity type — the frontend's equivalent of

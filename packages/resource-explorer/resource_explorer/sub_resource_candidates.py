@@ -393,10 +393,14 @@ def view(registry, slug: str) -> dict | None:
 
 def section(registry, slug: str) -> dict:
     """Analysis's "Possible sub-resources": {"heading", "state", "words", "lines": [{words, count, pattern, examples,
-    signal}], "more": [...], "note"}. Never a silent zero."""
+    signal, locator}], "more": [...], "note", "children"}. Never a silent zero. `locator` is the folder of a single-folder
+    line (the "Make it a resource" press), "" on a cluster; `children` are the folders already made resources of their
+    own (P1), which are not listed as candidates again."""
     from resource_explorer import discovery_contents
 
-    out = {"heading": HEADING, "lines": [], "more": [], "note": "", "count": 0}
+    # The made ones show whatever the candidates' state (a folder made a resource stays listed under its parent).
+    children = _children(registry, slug)
+    out = {"heading": HEADING, "lines": [], "more": [], "note": "", "count": 0, "children": children}
     try:
         with registry._conn() as conn:
             newest = discovery_contents._newest_run_id(conn, registry._normalize_slug(slug))
@@ -409,13 +413,56 @@ def section(registry, slug: str) -> dict:
     if not v or str(v.get("walk")) != str(newest):
         return {**out, "state": "not_yet", "words": NOT_YET}
     cs = v.get("clusters") or []
-    lines = [{k: c.get(k) for k in ("words", "count", "pattern", "examples", "signal")} for c in cs]
+    # P1: a folder already made a resource of its own is not listed again; the made ones are listed apart
+    # (`children`), and one whose folder is not in the newest walk says so, never dropped silently.
+    made = {c["locator"] for c in children}
+    cs = [c for c in (_without(c, made) for c in cs) if c]
+    lines = [{**{k: c.get(k) for k in ("words", "count", "pattern", "examples", "signal")},
+              # the folder a single-folder line names: the press makes it a resource ("Make it a resource")
+              "locator": (c.get("members") or c.get("examples") or [""])[0] if c.get("count") == 1 else ""}
+             for c in cs]
     lay = v.get("layouts") or {}
     notes = [w for w in (lay.get("words"), f"from the first {MAX_ROWS:,} files of the walk only"
                          if v.get("rows_capped") else "") if w]
-    return {**out, "state": "listed" if cs else "nothing_found", "words": v.get("words") or NOTHING,
-            "count": int(v.get("candidates") or 0), "lines": lines[:SHOWN], "more": lines[SHOWN:],
+    count = sum(int(c.get("count") or 0) for c in cs)
+    words = (f"{count:,} folder{'s' if count != 1 else ''} that may be resources of their own" if cs else NOTHING) \
+        if made else (v.get("words") or NOTHING)
+    return {**out, "state": "listed" if cs else "nothing_found", "words": words,
+            "count": count if made else int(v.get("candidates") or 0), "lines": lines[:SHOWN], "more": lines[SHOWN:],
             "note": "; ".join(notes)}
+
+
+def _without(c: dict, made: set[str]) -> dict | None:
+    """The cluster less the folders already made resources of their own, recounted and reworded; None when none is
+    left. A cluster stored before P1 with no members list is kept as it was."""
+    members = c.get("members")
+    if not made or not members or not (set(members) & made):
+        return c
+    left = [m for m in members if m not in made]
+    if not left:
+        return None
+    out = {**c, "members": left, "count": len(left), "pattern": _pattern(left),
+           "examples": spread(left, EXAMPLES) if c.get("signal") == "layout" else left[:EXAMPLES]}
+    out["words"] = cluster_words(out)
+    return out
+
+
+def _children(registry, slug: str) -> list[dict]:
+    """The folders already made resources of their own (P1), each with the words to show. Never raises: a failed read
+    is logged and lists none, and the candidates still show."""
+    from resource_explorer import sub_resources
+
+    try:
+        kids = sub_resources.children_view(registry, slug)
+        fs = registry.get_filesystem(slug)
+    except Exception:
+        log.warning("%s: could not read its sub-resources", slug, exc_info=True)
+        return []
+    name = (fs.display_name if fs else "") or slug
+    for k in kids:
+        k["words"] = (f"{k['locator']}: {k['name']}" if k["found"] is not False
+                      else f"{k['locator']}: {k['name']} · folder not found in {name}'s newest walk")
+    return kids
 
 
 def hint(registry, slug: str) -> dict | None:
