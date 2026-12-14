@@ -277,6 +277,9 @@ async def remove_server(slug: str):
     registry = ProjectRegistry()
     if not registry.get_server(slug):
         raise HTTPException(404, f"Server '{slug}' not found")
+    from resource_explorer.resource_rights import require_removal
+
+    require_removal(registry, "server", slug)       # it removes the server's databases too: an admin's or curator's
     registry.remove_server(slug)
     return {"removed": slug}
 

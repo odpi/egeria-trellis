@@ -43,7 +43,7 @@ const row = (slug, over = {}) => ({
 /** A recording backend. DELETE/POST/PUT are recorded and answered 200, except a
  *  path listed in `refuse` (answered 500). Investigation members are mutable so
  *  the open-investigation refresh can be observed. */
-function makeBackend({ refuse = [], members = { c360: [] } } = {}) {
+function makeBackend({ refuse = [], members = { c360: [] }, rights = {} } = {}) {
   const calls = [];
   globalThis.fetch = async (url, options = {}) => {
     const u = String(url);
@@ -54,6 +54,9 @@ function makeBackend({ refuse = [], members = { c360: [] } } = {}) {
     if (refuse.some((r) => u.includes(r))) {
       return { ok: false, status: 500, statusText: 'boom', json: async () => ({ detail: 'boom' }) };
     }
+    // Who may remove (resource_rights): `rights` maps a slug to the server's refusal words; '' when it may go.
+    const rr = u.match(/^\/api\/resource-rights\/([^/]+)\/([^/]+)\/removal$/);
+    if (rr) return ok({ refusal: rights[decodeURIComponent(rr[2])] || '' });
     if (method === 'GET' && u.startsWith('/api/investigations/?')) return ok([{ slug: 'c360', display_name: 'Customer 360', status: 'open' }]);
     let m = u.match(/^\/api\/investigations\/([^/?]+)\/members$/);
     if (m) {
@@ -263,6 +266,64 @@ test('Remove: a refused removal is said, and nothing is pruned', async () => {
   assert.match(text(panel(d)), /Not removed: /);
   assert.equal(ctx.s.databases.length, 3);
   assert.equal(ctx.s.selectedSlug, 'alpha');
+});
+
+/* ── 2b. who may remove (resource_rights): the screen asks the server, and the server stays the gate ───────── */
+
+const NOT_OWNER = 'Only a Portal admin or curator, or the owner of every investigation that holds this database, can remove it.';
+
+test('Remove: when the server would refuse, the commit is disabled with its words, and pressing it sends nothing', async () => {
+  const ctx = await setUp('db', { backend: { rights: { alpha: NOT_OWNER } } });
+  const d = ctx.document;
+  (await openMenu(d)).querySelector('[data-act="menu-remove"]').click();
+  await tick(60);
+  const p = panel(d);
+  const commit = p.querySelector('[data-act="remove-confirm"]');
+  assert.equal(commit.disabled, true, 'the commit is disabled');
+  assert.equal(commit.title, NOT_OWNER);
+  assert.equal(text(p.querySelector('[data-remove-refusal]')), NOT_OWNER, 'the words stand beside it');
+  assert.ok(ctx.calls.some((c) => c.method === 'GET' && c.url === '/api/resource-rights/database/alpha/removal'),
+    'it asks with the server\'s kind name');
+  commit.click();
+  await tick(60);
+  assert.equal(ctx.calls.filter((c) => c.method === 'DELETE').length, 0, 'nothing is sent');
+  assert.equal(ctx.s.databases.length, 3);
+});
+
+test('Remove: when the server would allow it, the commit stays as it was and no refusal is drawn', async () => {
+  const ctx = await setUp('db');
+  const d = ctx.document;
+  (await openMenu(d)).querySelector('[data-act="menu-remove"]').click();
+  await tick(60);
+  const p = panel(d);
+  assert.equal(p.querySelector('[data-act="remove-confirm"]').disabled, false);
+  assert.equal(p.querySelector('[data-remove-refusal]'), null);
+});
+
+test('Remove: the server refusing on the press anyway is still said (the server is the gate)', async () => {
+  const ctx = await setUp('db', { backend: { refuse: ['/api/databases/alpha'] } });
+  const d = ctx.document;
+  (await openMenu(d)).querySelector('[data-act="menu-remove"]').click();
+  panel(d).querySelector('[data-act="remove-confirm"]').click();
+  await tick(100);
+  assert.match(text(panel(d)), /Not removed: /);
+});
+
+test('the bulk removal: one refused resource disables the whole removal and names it with the words', async () => {
+  const ctx = await setUp('db', { backend: { rights: { beta: NOT_OWNER } } });
+  const d = ctx.document;
+  $(d, '#sidebar [data-act="select-mode"]').click();
+  $(d, '#sidebar [data-act="sel-all"]').click();
+  $(d, '[data-act="sel-remove"]').click();
+  await tick(60);
+  const box = $(d, '#sidebar-action');
+  const commit = box.querySelector('[data-act="sel-remove-confirm"]');
+  assert.equal(commit.disabled, true);
+  assert.equal(text(box.querySelector('[data-remove-refusal]')), `You cannot remove beta: ${NOT_OWNER}`);
+  commit.click();
+  await tick(100);
+  assert.equal(ctx.calls.filter((c) => c.method === 'DELETE').length, 0, 'nothing is removed');
+  assert.equal(ctx.s.databases.length, 3);
 });
 
 test('Remove: Cancel closes the panel and sends nothing; moving to another resource drops a confirmation naming the first', async () => {

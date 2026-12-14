@@ -742,7 +742,12 @@ def delete_filesystem(slug: str, children: str = "keep"):
     """Remove a filesystem registration and all its surveys from the registry.
 
     P1: a file system with sub-resources keeps them as top-level resources (`children=keep`, the default: the parent
-    link is cleared), or removes them too (`children=remove`). Removing a sub-resource never touches its parent."""
+    link is cleared), or removes them too (`children=remove`). Removing a sub-resource never touches its parent.
+
+    Who may (``resource_rights``): 403 with words, before anything changes. With `children=remove` the parent AND every
+    part that would go are checked first; if any is refused, the whole request is refused, naming them."""
+    from resource_explorer import resource_rights
+
     registry = ProjectRegistry()
     if not registry.filesystem_exists(slug):
         raise HTTPException(
@@ -751,13 +756,20 @@ def delete_filesystem(slug: str, children: str = "keep"):
         )
     if children not in ("keep", "remove"):
         raise HTTPException(status_code=422, detail="children is keep (the default) or remove.")
+    resource_rights.require_removal(registry, "filesystem", slug)
+    going = []
+    if children == "remove":
+        going = [c["entity_slug"] for c in registry.list_resource_children("filesystem", slug)
+                 if c["entity_type"] == "filesystem" and registry.filesystem_exists(c["entity_slug"])]
+        refused = resource_rights.removal_refusals(registry, [("filesystem", s) for s in going])
+        if refused:
+            raise HTTPException(status_code=403, detail=resource_rights.WORDS["children"].format(
+                names=", ".join(refused), words=next(iter(refused.values()))))
     try:
         gone = []
-        if children == "remove":
-            for c in registry.list_resource_children("filesystem", slug):
-                if c["entity_type"] == "filesystem" and registry.filesystem_exists(c["entity_slug"]):
-                    registry.remove_filesystem(c["entity_slug"])
-                    gone.append(c["entity_slug"])
+        for kid in going:
+            registry.remove_filesystem(kid)
+            gone.append(kid)
         kept = [c["entity_slug"] for c in registry.list_resource_children("filesystem", slug)]
         registry.remove_filesystem(slug)
         return {"status": "ok", "message": f"FileSystem '{slug}' removed.", "children_removed": gone,

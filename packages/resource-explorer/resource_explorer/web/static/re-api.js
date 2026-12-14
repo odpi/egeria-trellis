@@ -893,6 +893,14 @@ export const makeSubResource = (slug, body) =>
  *  `POST /{slug}/group`'s server-side dispatch by resource type
  *  (projects.py), since repo/database/filesystem deletion are three
  *  genuinely different registry operations with no single shared route. */
+/** Why this caller may not remove the resource, or '' when they may: the server's own rule (`resource_rights`,
+ *  `GET /api/resource-rights/{kind}/{slug}/removal`). The screens hide or disable Remove with these words; the
+ *  removal route asks again and stays the gate. `entityType` is the server's kind: repo, database, filesystem,
+ *  server, discovery_source, portal. */
+export const getRemovalRefusal = (entityType, slug) =>
+  get(`/api/resource-rights/${encodeURIComponent(entityType)}/${encodeURIComponent(slug)}/removal`)
+    .then((r) => (r && r.refusal) || '');
+
 export const removeEntity = (entityType, slug) =>
   entityType === 'database' ? removeDatabase(slug)
     : entityType === 'filesystem' ? removeFilesystem(slug)

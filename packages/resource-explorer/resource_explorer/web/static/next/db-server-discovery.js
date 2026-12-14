@@ -41,7 +41,7 @@
 import { openDialog } from '/static/next/worklist.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
 import {
-  listDbServers, registerDbServer, deleteDbServer, testDbServer, testDbServerInline,
+  listDbServers, registerDbServer, deleteDbServer, testDbServer, testDbServerInline, getRemovalRefusal,
   runDatabaseSource, discoverDatabasesInline, addDiscoveredDatabase, assignGroup,
   addInvestigationMember, listInvestigations, listGroups,
   previewDiscoveryFile, importDiscoveryFile, fetchCandidatesCsv,
@@ -362,6 +362,15 @@ async function runServerTest(el, slug) {
 }
 
 async function removeServerRow(el, slug) {
+  // Who may remove (resource_rights): a server is no investigation's, so an admin's or curator's alone. When the server
+  // would refuse, its words are said and nothing is asked; a failed read goes on to the confirm (the route asks again).
+  const refusal = await getRemovalRefusal('server', slug).catch(() => '');
+  if (refusal) {
+    view.status = refusal;
+    view.statusIsError = true;
+    render(el);
+    return;
+  }
   if (!(await inPageConfirm({
     title: 'Remove server?',
     message: `Remove server "${slug}" and its linked database registrations?\nThis does not touch the actual database server.`,

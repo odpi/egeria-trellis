@@ -1437,6 +1437,9 @@ async def remove_project(slug: str) -> dict:
     project = registry.get(slug)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project '{slug}' not found")
+    from resource_explorer.resource_rights import require_removal
+
+    require_removal(registry, "repo", slug)         # 403 with words, before anything changes
 
     def _do_remove():
         store = MultiCollectionStore()
@@ -1624,6 +1627,9 @@ async def uncatalog_sub_resource(slug: str, locator: str = "") -> dict:
     registry = ProjectRegistry()
     if not registry.get(slug):
         raise HTTPException(status_code=404, detail=f"Repository '{slug}' not found")
+    from resource_explorer.resource_rights import require_removal
+
+    require_removal(registry, "repo", slug)         # the repository's rule: 403 with words, before anything changes
     registry.uncatalog_sub_resource("repo", slug, locator)
     return {"slug": slug, "locator": locator, "uncataloged": True}
 
