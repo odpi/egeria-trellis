@@ -124,7 +124,9 @@ function measuredHtml(r) {
       : 'derived on read; the survey it read is not recorded';
     return `<span class="block text-provenance text-ink-muted" data-derived-from>${words}</span>`;
   }
-  return r.measured_at ? `<span class="block text-provenance text-ink-muted" data-measured-at>measured ${esc(when(r.measured_at))}</span>` : '';
+  // S8g A5: the same day as the as-of is said once (it printed as the date, then again as "measured <date>").
+  if (!r.measured_at || (r.as_of && when(r.measured_at) === when(r.as_of))) return '';
+  return `<span class="block text-provenance text-ink-muted" data-measured-at>measured ${esc(when(r.measured_at))}</span>`;
 }
 
 /** The finding's own button, only for a signed-in person on an offered finding (the server offers it from the stored
@@ -154,7 +156,7 @@ export function rowHtml(r, signedIn, entityType = 'database') {
     <td class="py-[4px] pr-s2 text-left">${writesAsHtml(r)}</td>
     <td class="py-[4px] pr-s2 text-left">${selectorHtml(r, signedIn, entityType)}
       <span class="block">${choiceLineHtml(r)}</span>
-      ${!r.publishable && r.why_not ? `<span class="block max-w-[40ch] text-provenance text-ink-muted" data-why-not>${esc(r.why_not)}</span>` : ''}
+      ${!r.publishable && r.why_not ? `<span class="block min-w-[24ch] max-w-[48ch] text-provenance text-ink-muted" data-why-not>${esc(r.why_not)}</span>` : ''}
       <span class="block text-provenance text-state-warn" data-choice-feedback></span>${requestActionHtml(r, signedIn, entityType)}</td>
     <td class="py-[4px] text-left">${stateHtml(r)}</td>
   </tr>`;
@@ -180,12 +182,12 @@ export function publishTableHtml(table, signedIn, entityType = 'database', slugW
         <thead><tr class="border-b border-rule-strong text-caps uppercase tracking-caps text-ink-muted">
           <th class="py-[4px] pr-s2 text-left">Analysis</th>
           <th class="py-[4px] pr-s2 text-left">Measure</th>
-          <th class="py-[4px] pr-s2 text-left">Value</th>
+          <th class="min-w-[18ch] py-[4px] pr-s2 text-left" data-pt-col="value">Value</th>
           <th class="py-[4px] pr-s2 text-left">As of</th>
           <th class="py-[4px] pr-s2 text-left">Confidence</th>
           <th class="py-[4px] pr-s2 text-left">Scope</th>
           <th class="py-[4px] pr-s2 text-left">Writes as</th>
-          <th class="py-[4px] pr-s2 text-left">Choice</th>
+          <th class="min-w-[30ch] py-[4px] pr-s2 text-left" data-pt-col="choice">Choice</th>
           <th class="py-[4px] text-left">State</th>
         </tr></thead>
         <tbody>${table.rows.map((r) => rowHtml(r, signedIn, entityType)).join('')}</tbody>

@@ -507,25 +507,42 @@ def _filesystem_inventory_results(registry, slug: str) -> dict:
             oldest = _when("1970-01-01T00:00:00")
             return egeria if (_when(egeria.get("surveyed_at") or "") or oldest) >= (_when(walk["surveyed_at"]) or oldest) else walk
         return egeria or walk
+    # S8g A1: the newest of the per-file rows and RE's own walk answers, as above. The per-file rows (a folder survey's
+    # `-and-files` report, result_materializer) list files only, so read alone they said 0 folders over a file system
+    # whose newer walk counted thousands.
+    walk = _re_walk_inventory(registry, slug)
+    if walk:
+        from resource_explorer.folder_survey_view import _when
+
+        oldest = _when("1970-01-01T00:00:00")
+        rows_at = _when(str(entries[0].get("surveyed_at") or "")) or oldest
+        if (_when(walk["surveyed_at"]) or oldest) >= rows_at:
+            return walk
     data_files = registry.query_detail_rows("filesystem_data_files", slug)
     files = [e for e in entries if (e.get("entry_type") or "file") == "file"]
     dirs = [e for e in entries if e.get("entry_type") == "directory"]
+    # Rows that list no folder did not count folders: not measured, never 0 (find-absence-as-answer).
+    dir_count = len(dirs) if dirs else None
     # An unread size (None) is not a size of 0: leaving it out of the sum
     # silently under-counts, so say how many files it left out. With no
     # known size at all the total is absent, not 0 -- same `unmeasured_*_count`
     # wording as database's table counts.
     known_sizes = [e["size_bytes"] for e in files if e.get("size_bytes") is not None]
     total_size = sum(known_sizes) if known_sizes or not files else None
-    return {
-        "entry_count": len(entries),
+    out = {
+        "entry_count": len(entries) if dirs else None,
         "file_count": len(files),
-        "directory_count": len(dirs),
+        "directory_count": dir_count,
         "data_file_count": len(data_files),
         "total_size_bytes": total_size,
         "unmeasured_file_count": len(files) - len(known_sizes),
         "hidden_count": sum(1 for e in entries if e.get("is_hidden")),
         "symlink_count": sum(1 for e in entries if e.get("is_symlink")),
     }
+    if dir_count is None:
+        out["_not_measured"] = {"directory_count": "the per-file rows list files only, and no newer walk counted folders",
+                                "entry_count": "the per-file rows list files only, so files and folders were not counted together"}
+    return out
 
 
 def _egeria_leads(registry, slug: str) -> bool:
@@ -650,6 +667,11 @@ def _narrative_docs_results(registry, slug: str) -> dict:
 
     run = (narrative_docs.view(registry, slug) or {}).get("run")
     if not run:
+        # S8g A3: a walk that found no narrative file leaves nothing to read: not applicable, in the step's own words
+        # ("nothing to read · the walk of <date> found no narrative file"), never "not run".
+        p = narrative_docs.price(registry, slug)
+        if p.get("priced") and p.get("files") == 0:
+            return {"_status": {"state": "not_applicable", "words": p["words"]}}
         return _not_established(registry, slug, "narrative_docs")
     o = run.get("outcomes") or {}
     return {"run_at": run.get("ran_at", ""), "words": run["words"], "stated": run["stated"],
@@ -675,10 +697,20 @@ def _file_data_class_match_results(registry, slug: str) -> dict:
     run = (file_class_match.view(registry, slug) or {}).get("run")
     if not run:
         return _not_established(registry, slug, "file_data_class_match")
-    return {"run_at": run.get("ran_at", ""), "words": run["words"], "stale": bool(run.get("stale")),
-            "columns": run.get("columns", 0), "files": run.get("files", 0), "established": run.get("established", 0),
-            "privacy_relevant": run.get("privacy_relevant", 0), "proposals": run.get("proposals", 0),
-            "data_classes": (run.get("catalog") or {}).get("data_class_count", 0)}
+    # S8g A2: `matching` is the columns that match a data class, the count the run's own words give
+    # (file_class_match.run_words). `established` also counts no_match and unmatched_patterned (findings, not matches),
+    # so publishing it said "471 columns matching" over a run whose own words said 0. With Egeria's data classes
+    # unread, nothing was matched against: not measured, never 0.
+    read = (run.get("catalog") or {}).get("available", True)
+    out = {"run_at": run.get("ran_at", ""), "words": run["words"], "stale": bool(run.get("stale")),
+           "columns": run.get("columns", 0), "files": run.get("files", 0), "established": run.get("established", 0),
+           "matching": file_class_match.matching(run.get("verdicts")) if read else None,
+           "privacy_relevant": run.get("privacy_relevant", 0), "proposals": run.get("proposals", 0),
+           "data_classes": (run.get("catalog") or {}).get("data_class_count", 0)}
+    if not read:
+        out["_not_measured"] = {"matching": (run.get("catalog") or {}).get("unavailable_reason")
+                                or "Egeria's data classes could not be read"}
+    return out
 
 
 def _file_data_class_match_headline(registry, slug: str) -> dict | None:
@@ -742,6 +774,15 @@ def _narrative_heads_headline(registry, slug: str) -> dict | None:
     return {"label": (f"{n:,} narrative file head{'' if n == 1 else 's'} read in {folders:,} "
                       f"folder{'' if folders == 1 else 's'} · the walk of {str(value['run_at'])[:10]}"),
             "status": "measured"}
+
+
+def _nothing_to_read(registry, slug: str) -> bool:
+    """S8g A3: the newest walk found no narrative file, so the full read has nothing to read and never runs: the fact layer
+    reads live there, before its run gate, and gets "not applicable" in the step's own words instead of "Not run"."""
+    from resource_explorer.surveyors.filesystem import narrative_docs
+
+    p = narrative_docs.price(registry, slug)
+    return bool(p.get("priced")) and p.get("files") == 0
 
 
 def _has_narrative_heads(registry, slug: str) -> bool:
@@ -833,7 +874,8 @@ FILESYSTEM_ANALYSIS_KINDS: dict[str, AnalysisKind] = {
     "file_profiles": AnalysisKind("file_profiles", ["file_profiles"], results=AnalysisKindResults(
         _file_profiles_results, None, render="metrics", headline_reader=_file_profiles_headline)),
     "narrative_docs": AnalysisKind("narrative_docs", ["narrative_docs"], results=AnalysisKindResults(
-        _narrative_docs_results, None, render="metrics", headline_reader=_narrative_docs_headline)),
+        _narrative_docs_results, None, render="metrics", headline_reader=_narrative_docs_headline,
+        live_read=_nothing_to_read)),
     "file_data_class_match": AnalysisKind("file_data_class_match", ["file_data_class_match"], results=AnalysisKindResults(
         _file_data_class_match_results, None, render="metrics", headline_reader=_file_data_class_match_headline)),
     "resource_reachability": AnalysisKind("resource_reachability", [], results=AnalysisKindResults(

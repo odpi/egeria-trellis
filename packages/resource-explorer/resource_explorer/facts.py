@@ -63,6 +63,10 @@ log = logging.getLogger(__name__)
 #: saying so is different from claiming the analysis completed.
 PARTIAL = "partial"
 
+#: S8g A3: the question does not apply to this resource (a full read of narrative files over a walk that found none).
+#: Publish and the compiled context map it to the declared `not_applicable` sentence (publish_table._ABSENCE_OF).
+NOT_APPLICABLE_STATE = "not_applicable"
+
 #: Where a fact came from. `recovered` is the important one — a proposal a
 #: detector made, which nobody has agreed with yet. Kept separate from
 #: confidence on purpose: a high-confidence proposal is still a proposal.
@@ -1409,6 +1413,11 @@ class FactLayer:
             except Exception as exc:
                 log.debug("live read failed for %s/%s: %s", slug, analysis_id, exc)
                 value = {}
+            if not _has_content(value) and ((value or {}).get("_status") or {}).get("state") == NOT_APPLICABLE_STATE:
+                # S8g A3: a live read that says the question does not apply here (a walk that found no narrative file
+                # leaves the full read nothing to read) is that answer, not "never run".
+                return Fact(analysis_id=analysis_id, state=NOT_APPLICABLE_STATE, value=value, can_run=can_run,
+                            note=str(value["_status"].get("words") or ""))
             if _has_content(value):
                 # Slice 21b follow-up (2026-09-27, live gate on coco_pharma):
                 # this used to hardcode state=MEASURED whenever there was any

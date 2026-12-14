@@ -267,7 +267,22 @@ test("a derived row says what it was derived from, not a second identical date (
   assert.match(derived, /derived on read from the survey of /);
   assert.ok(!derived.includes('data-measured-at'));
   assert.match(rowHtml({ ...base, derived: true, measured_at: '' }, false), /derived on read; the survey it read is not recorded/);
-  assert.ok(rowHtml({ ...base, derived: false }, false).includes('data-measured-at'));
+  // S8g A5: the same date as the as-of is not said a second time.
+  assert.ok(!rowHtml({ ...base, derived: false }, false).includes('data-measured-at'));
+  assert.ok(rowHtml({ ...base, derived: false, measured_at: '2026-10-21T07:00:00' }, false).includes('data-measured-at'));
+});
+
+test("S8g A5: one date per row when as-of and measured agree; value and why-not start at a width that reads", async () => {
+  await open({ table: TABLE() });
+  const { rowHtml, publishTableHtml } = await import('/static/next/stages/publish-table.js');
+  const same = rowHtml(row({ as_of: '2026-12-14T14:56:00', measured_at: '2026-12-14T14:56:00' }), true);
+  assert.equal((same.match(/2026-12-14 14:56/g) || []).length, 1, same);
+  assert.ok(!/data-measured-at/.test(same));
+  const html = publishTableHtml({ rows: [row({ publishable: false, why_not: 'nothing to publish · a reason' })], chosen: 0 }, true, 'filesystem');
+  assert.match(html, /<th class="min-w-\[18ch\][^"]*" data-pt-col="value">Value</);
+  assert.match(html, /<th class="min-w-\[30ch\][^"]*" data-pt-col="choice">Choice</);
+  assert.match(html, /class="block min-w-\[24ch\] max-w-\[48ch\][^"]*" data-why-not>/);
+  assert.ok(!/data-no-resize/.test(html), 'the table stays resizable (colresize.js watchTables)');
 });
 
 test("a row names both dates: when the statistic is as of, and when it was measured (F15)", async () => {

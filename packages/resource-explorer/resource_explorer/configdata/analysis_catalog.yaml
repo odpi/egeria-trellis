@@ -3553,7 +3553,9 @@ filesystem_analyses:
       - name: file_data_class_match
         unit: columns matching a data class
         as_of: run_at
-        value_field: established
+        # S8g A2: `matching` (the run's own "N columns match a data class"), never `established`, which also counts
+        # columns that matched no class.
+        value_field: matching
       absence:
         not_measured: 'Not run: no data-class match has run on this file system yet.'
         not_permitted: 'Not permitted: the account running the match cannot read these files.'
@@ -3561,7 +3563,7 @@ filesystem_analyses:
         nothing_found: 'Measured: the match ran and no column matched a data class.'
       extents:
       - name: file_data_class_match
-        fields: [run_at, columns, files, established, privacy_relevant, proposals, data_classes, stale, words]
+        fields: [run_at, columns, files, matching, established, privacy_relevant, proposals, data_classes, stale, words]
         rows: 1
         order: the newest run
         truncation: '{shown} of {total} runs shown, latest first'
