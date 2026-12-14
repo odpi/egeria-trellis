@@ -77,6 +77,19 @@ def client():
     return TestClient(app)
 
 
+#: W8 row 24 (#1246): only an investigation's owner (or a Portal admin or curator) may change it. The plain `client`
+#: carries no caller, so an investigation it creates has no owner and its write routes answer 403. A test that drives
+#: a write route makes the investigation as OWNER (`made(as_user=OWNER)`) and calls through `owner_client`.
+OWNER = "tester"
+
+
+@pytest.fixture
+def owner_client():
+    from resource_explorer.auth import create_access_token
+
+    return TestClient(app, headers={"Authorization": "Bearer " + create_access_token(user_id=OWNER, egeria_token="tok")})
+
+
 @pytest.fixture
 def made(client, _isolated_registry):
     created = []
@@ -579,7 +592,7 @@ def test_an_unknown_purpose_is_kept_and_named_never_rejected(client, made):
     assert any("'Nonsense'" in w for w in inv["purpose_warnings"])
 
 
-def test_membership_goes_through_a_working_set(client, made):
+def test_membership_goes_through_a_working_set(owner_client, made):
     """Storage mirrors Egeria's real two-hop shape:
 
         Project --ResourceList--> WorkingSet --CollectionMembership--> resource
@@ -592,14 +605,14 @@ def test_membership_goes_through_a_working_set(client, made):
     """
     from resource_explorer.registry import ProjectRegistry
 
-    inv = made(display_name="Two Hop")
+    inv = made(as_user=OWNER, display_name="Two Hop")
     reg = ProjectRegistry()
 
     # A brand-new investigation has NO working set — that is what makes the
     # empty sidebar an honest prompt rather than an empty shell.
     assert reg.investigation_working_set_slug(inv["slug"]) == ""
 
-    r = client.post(f"/api/investigations/{inv['slug']}/members", json={
+    r = owner_client.post(f"/api/investigations/{inv['slug']}/members", json={
         "entity_type": "repo", "entity_slug": "milvus",
         "membership_rationale": "already adopted; tracking health",
     })
@@ -611,9 +624,9 @@ def test_membership_goes_through_a_working_set(client, made):
     assert ws_slug
     assert reg.get_working_set(ws_slug)["members"][0]["entity_slug"] == "milvus"
 
-    assert client.get(f"/api/investigations/{inv['slug']}").json()["member_count"] == 1
+    assert owner_client.get(f"/api/investigations/{inv['slug']}").json()["member_count"] == 1
 
-    d = client.delete(f"/api/investigations/{inv['slug']}/members/repo/milvus")
+    d = owner_client.delete(f"/api/investigations/{inv['slug']}/members/repo/milvus")
     assert d.status_code == 200 and d.json() == []
 
 
@@ -983,7 +996,7 @@ def test_promoting_an_already_bound_investigation_is_refused(made):
     assert any("already bound" in e for e in res.errors)
 
 
-def test_promote_route_does_not_call_pyegeria_on_the_event_loop(client, made, monkeypatch):
+def test_promote_route_does_not_call_pyegeria_on_the_event_loop(owner_client, made, monkeypatch):
     """Regression for a bug a CLI test structurally cannot catch.
 
     pyegeria's synchronous methods drive their own event loop internally. Called
@@ -999,7 +1012,7 @@ def test_promote_route_does_not_call_pyegeria_on_the_event_loop(client, made, mo
 
     from resource_explorer.surveyors import egeria_investigation_publisher as mod
 
-    inv = made(display_name="Loop Check")
+    inv = made(as_user=OWNER, display_name="Loop Check")
 
     class _LoopSensitivePublisher:
         def __init__(self, registry, **kw):
@@ -1016,7 +1029,7 @@ def test_promote_route_does_not_call_pyegeria_on_the_event_loop(client, made, mo
             raise RuntimeError("this event loop is already running")
 
     monkeypatch.setattr(mod, "EgeriaInvestigationPublisher", _LoopSensitivePublisher)
-    r = client.post(f"/api/investigations/{inv['slug']}/promote")
+    r = owner_client.post(f"/api/investigations/{inv['slug']}/promote")
     assert r.status_code == 200, r.text
     assert r.json()["project_guid"] == "off-loop-ok", (
         "promote ran on the event loop — pyegeria's sync wrappers cannot be "
@@ -1290,9 +1303,9 @@ def test_only_dispositions_in_use_are_returned(client, made):
     assert len(body) < len(reg.WORKING_SET_DISPOSITIONS)
 
 
-def test_an_unknown_disposition_is_rejected(client, made):
-    inv = made(display_name="Bad Disposition")
-    r = client.post(f"/api/investigations/{inv['slug']}/dispositions/repo/x?disposition=nonsense")
+def test_an_unknown_disposition_is_rejected(owner_client, made):
+    inv = made(as_user=OWNER, display_name="Bad Disposition")
+    r = owner_client.post(f"/api/investigations/{inv['slug']}/dispositions/repo/x?disposition=nonsense")
     assert r.status_code == 400
     assert "nonsense" in r.json()["detail"]
 
@@ -1487,13 +1500,13 @@ def test_relink_route_404s_on_an_unknown_investigation(client):
 # update. These tests pin the two fixes: a reopen route, and a status
 # ('suspended') that pauses without unbinding.
 
-def test_suspend_then_reopen_round_trips_with_everything_intact(client, made):
+def test_suspend_then_reopen_round_trips_with_everything_intact(owner_client, made):
     """Suspend and reopen must be a no-op on everything except `status` --
     members, purposes and the Egeria binding all have to survive the round
     trip, or "pause" would quietly be "lose some state"."""
     from resource_explorer.registry import ProjectRegistry
 
-    inv = made(display_name="Round Trip", purposes=["Explore"])
+    inv = made(as_user=OWNER, display_name="Round Trip", purposes=["Explore"])
     slug = inv["slug"]
     reg = ProjectRegistry()
     reg.set_investigation_egeria_project(slug, {
@@ -1503,17 +1516,17 @@ def test_suspend_then_reopen_round_trips_with_everything_intact(client, made):
     ws = reg.get_or_create_working_set(slug)
     reg.add_working_set_member(ws["slug"], "repo", "roundtrip-repo")
 
-    r = client.post(f"/api/investigations/{slug}/suspend")
+    r = owner_client.post(f"/api/investigations/{slug}/suspend")
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "suspended"
 
-    r = client.post(f"/api/investigations/{slug}/reopen")
+    r = owner_client.post(f"/api/investigations/{slug}/reopen")
     assert r.status_code == 200, r.text
     reopened = r.json()
     assert reopened["status"] == "open"
     assert reopened["purposes"] == ["Explore"]
     assert reopened["egeria_context"]["egeria_project_guid"] == "proj-roundtrip"
-    members = client.get(f"/api/investigations/{slug}/members").json()
+    members = owner_client.get(f"/api/investigations/{slug}/members").json()
     assert [m["entity_slug"] for m in members] == ["roundtrip-repo"]
 
 
