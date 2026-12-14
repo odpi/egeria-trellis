@@ -620,7 +620,7 @@ def list_blueprint_verdicts(entity_type: str, slug: str) -> dict[str, dict]:
 
 @router.post("/blueprint-verdicts/{entity_type}/{slug}")
 @decision_log.route("proposal", lambda kw: decision_log.verdict_action(kw["body"].verdict),
-                    entity_type=lambda kw: kw["entity_type"], stage="curate",
+                    entity_type=lambda kw: kw["entity_type"], stage="curate", external=True,
                     choice=lambda kw, r: {k: getattr(kw["body"], k) for k in
                                           ("perspective", "cluster_name", "verdict", "shape", "identifier")})
 def add_blueprint_verdict(entity_type: str, slug: str, body: BlueprintVerdictCreate) -> dict:

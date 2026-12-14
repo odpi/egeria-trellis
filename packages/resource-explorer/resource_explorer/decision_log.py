@@ -45,9 +45,16 @@ ROOT_TYPES = ("investigation", "work_list", "unfiled")
 UNFILED = "unfiled"
 SHARED, CREATOR_ONLY = "shared", "creator-only"
 
-KINDS = ("disposition", "proposal", "publish", "override", "promote", "remove", "feedback", "dismiss_rfa", "scope")
+KINDS = ("disposition", "proposal", "publish", "override", "promote", "remove", "feedback", "dismiss_rfa", "scope",
+         "define")
 ACTIONS = ("set", "change", "clear", "confirm", "reject", "not_now", "edit_confirm", "publish", "withhold", "remove",
-           "promote", "give", "dismiss")
+           "promote", "give", "dismiss",
+           # kind "define": how an investigation or work list itself is defined
+           "create", "edit", "add_member", "remove_member", "close", "suspend", "reopen", "reclassify", "delete", "link",
+           "attach", "hide")
+
+#: Kinds whose routes write outside RE (Egeria): never in the shared transaction (``route(..., external=True)``).
+EXTERNAL_KINDS = ("publish", "promote", "remove")
 
 #: The actor of a choice made with no signed-in person (a script, the CLI without a session).
 SERVICE_ACTOR = "re-service"
@@ -172,7 +179,7 @@ def record(conn, d: Decision, *, request_id: str = "") -> str:
 @contextmanager
 def decision(registry, kind: str, action: str, *, entity_type: str = "", entity_slug: str = "", stage: str = "",
              offer: dict | None = None, choice: dict | None = None, root_type: str = "", root_slug: str = "",
-             outcome_of: str = ""):
+             outcome_of: str = "", root: Root | None = None):
     """The one helper every choice route calls, around the action's local writes (module doc: same transaction).
 
     ``offer``: what the screen offered, by reference, or ``NOT_RECORDED``. ``choice``: what was chosen. Either can be
@@ -180,7 +187,8 @@ def decision(registry, kind: str, action: str, *, entity_type: str = "", entity_
     from resource_explorer.registry import DECISION_SCOPE
 
     d = Decision(kind=kind, action=action, entity_type=entity_type, entity_slug=entity_slug, stage=stage,
-                 offer=offer, choice=choice, outcome_of=outcome_of, root=request_root(registry, root_type, root_slug))
+                 offer=offer, choice=choice, outcome_of=outcome_of,
+                 root=root if root is not None else request_root(registry, root_type, root_slug))
     scope = {"root_type": d.root.root_type, "root_slug": d.root.root_slug, "activity_ids": []}
     token = DECISION_SCOPE.set(scope)
     try:
@@ -233,7 +241,7 @@ def _call(spec, kwargs, *rest):
 
 
 def route(kind: str, action, *, entity_type="", entity_slug=lambda kw: kw.get("slug", ""), stage: str = "",
-          offer=None, choice=None, root=None, atomic: bool = False):
+          offer=None, choice=None, root=None, atomic: bool = False, external: bool | None = None, before=None):
     """Decorate a choice route so it records one decision when it succeeds.
 
     Each of ``action``, ``entity_type``, ``entity_slug``, ``offer`` and ``root`` is a value or ``f(kwargs)`` of the
@@ -245,7 +253,17 @@ def route(kind: str, action, *, entity_type="", entity_slug=lambda kw: kw.get("s
     written when it has succeeded, in its own transaction: an async route's writes cross awaits and worker threads,
     and holding one transaction open across those would hold its locks against the same request's own writes. Either
     way no row is written for a request that fails. ``atomic=True`` marks an async route that never awaits (its body
-    runs in one step on the event loop): it runs inside the scope, as a sync route does."""
+    runs in one step on the event loop): it runs inside the scope, as a sync route does.
+
+    ``external``: the route writes outside RE (Egeria). It never runs inside the shared transaction: holding registry
+    locks and invisible rows across Egeria round trips would show other readers stale state, and a decision row that
+    failed after Egeria was written would roll back RE's own record of what Egeria now holds (a retry would publish
+    twice). It is recorded after success, in its own transaction, as an async route is. Defaults to True for the
+    ``EXTERNAL_KINDS`` and False otherwise. A decision lost after a successful action is never dropped silently
+    (``decision_lost``).
+
+    ``before``: ``f(kwargs)`` run before the action (e.g. the values an edit replaces); its answer is passed to
+    ``choice`` as a third argument."""
     import functools
     import inspect
 
@@ -253,13 +271,40 @@ def route(kind: str, action, *, entity_type="", entity_slug=lambda kw: kw.get("s
         from resource_explorer.registry import ProjectRegistry
 
         rt = _call(root, kwargs) if root is not None else None
-        return {"registry": ProjectRegistry(), "kind": kind, "action": _call(action, kwargs),
-                "entity_type": _call(entity_type, kwargs) or "", "entity_slug": _call(entity_slug, kwargs) or "",
-                "stage": stage, "offer": _call(offer, kwargs) if offer is not None else NOT_RECORDED,
-                "root_type": (rt or ("", ""))[0], "root_slug": (rt or ("", ""))[1]}
+        out = {"registry": ProjectRegistry(), "kind": kind, "action": _call(action, kwargs),
+               "entity_type": _call(entity_type, kwargs) or "", "entity_slug": _call(entity_slug, kwargs) or "",
+               "stage": stage, "offer": _call(offer, kwargs) if offer is not None else NOT_RECORDED}
+        if isinstance(rt, Root):
+            out["root"] = rt
+        else:
+            out["root_type"], out["root_slug"] = (rt or ("", ""))
+        return out
 
-    def finish(d: Decision, kwargs, result):
-        d.choice = (choice(kwargs, result) if callable(choice) else choice) or {"done": True}
+    is_external = (kind in EXTERNAL_KINDS) if external is None else external
+
+    def finish(d: Decision, kwargs, result, pre):
+        if choice is None:
+            made = None
+        elif callable(choice):
+            made = choice(kwargs, result, pre) if before is not None else choice(kwargs, result)
+        else:
+            made = choice
+        d.choice = made or {"done": True}
+
+    def record_after(kw, result, pre):
+        """Record a decision whose action has already committed (its own transaction); a failure is said loudly.
+        The builders see the action's answer as ``kw["__result__"]`` (a create's new slug)."""
+        kw = {**kw, "__result__": result}
+        try:
+            b = build(kw)
+            with decision(b.pop("registry"), b.pop("kind"), b.pop("action"), **b) as d:
+                finish(d, kw, result, pre)
+        except Exception as exc:  # noqa: BLE001 -- the action is done; its record must not be lost silently
+            try:
+                et = _call(entity_type, kw) or ""
+            except Exception:  # noqa: BLE001
+                et = ""
+            decision_lost(kind, kw, exc, entity_type=et)
 
     def deco(fn):
         sig = inspect.signature(fn)
@@ -268,40 +313,50 @@ def route(kind: str, action, *, entity_type="", entity_slug=lambda kw: kw.get("s
             bound = sig.bind_partial(*args, **kwargs)
             return dict(bound.arguments)
 
-        if inspect.iscoroutinefunction(fn) and atomic:
+        def prepare(args, kwargs):
+            kw = named(args, kwargs)
+            pre = before(kw) if before is not None else None
+            kw["__before__"] = pre                   # the builders may read it (e.g. a root resolved before a delete)
+            return kw, pre
+
+        if inspect.iscoroutinefunction(fn) and atomic and not is_external:
             @functools.wraps(fn)
             async def wrapper(*args, **kwargs):
-                kw = named(args, kwargs)
+                kw, pre = prepare(args, kwargs)
                 b = build(kw)
                 with decision(b.pop("registry"), b.pop("kind"), b.pop("action"), **b) as d:
                     result = await fn(*args, **kwargs)
-                    finish(d, kw, result)
+                    finish(d, kw, result, pre)
                 return result
+            mode = "shared"
         elif inspect.iscoroutinefunction(fn):
             @functools.wraps(fn)
             async def wrapper(*args, **kwargs):
+                kw, pre = prepare(args, kwargs)
                 result = await fn(*args, **kwargs)        # raises (here or on its worker thread): no row
-                kw = named(args, kwargs)
-                try:
-                    b = build(kw)
-                    with decision(b.pop("registry"), b.pop("kind"), b.pop("action"), **b) as d:
-                        finish(d, kw, result)
-                except Exception as exc:  # noqa: BLE001 -- the action is done; its record must not be lost silently
-                    try:
-                        et = _call(entity_type, kw) or ""
-                    except Exception:  # noqa: BLE001
-                        et = ""
-                    decision_lost(kind, kw, exc, entity_type=et)
+                record_after(kw, result, pre)
                 return result
+            mode = "after"
+        elif is_external:
+            @functools.wraps(fn)
+            def wrapper(*args, **kwargs):
+                kw, pre = prepare(args, kwargs)
+                result = fn(*args, **kwargs)              # raises: no row
+                record_after(kw, result, pre)
+                return result
+            mode = "after"
         else:
             @functools.wraps(fn)
             def wrapper(*args, **kwargs):
-                kw = named(args, kwargs)
+                kw, pre = prepare(args, kwargs)
                 b = build(kw)
                 with decision(b.pop("registry"), b.pop("kind"), b.pop("action"), **b) as d:
                     result = fn(*args, **kwargs)
-                    finish(d, kw, result)
+                    finish(d, kw, result, pre)
                 return result
+            mode = "shared"
+        wrapper.__decision_mode__ = mode
+        wrapper.__decision_external__ = is_external
         wrapper.__decision__ = (kind, action if isinstance(action, str) else "by-request")
         return wrapper
     return deco
@@ -320,6 +375,70 @@ def verdict_action(verdict: str) -> str:
     if v in ("", "undecided", "clear", "cleared", "none", "pending"):
         return "clear"
     return "set"
+
+
+def _short(value):
+    """A value as a choice may hold it: text over 200 characters becomes its length (a choice holds references and
+    small values, never a long text a person wrote)."""
+    if isinstance(value, str) and len(value) > 200:
+        return {"length": len(value)}
+    if isinstance(value, (list, tuple)):
+        return [_short(v) for v in list(value)[:200]]
+    if isinstance(value, dict):
+        return {k: _short(v) for k, v in value.items()}
+    return value
+
+
+def changes(old: dict | None, new: dict, keys=None) -> dict:
+    """What an edit changed: ``{field: {"old": ..., "new": ...}}`` for each field whose value differs (``keys`` limits
+    which). Long texts appear as their length."""
+    old = old or {}
+    out = {}
+    for k in (keys if keys is not None else new.keys()):
+        if k not in new or new[k] is None:
+            continue
+        if old.get(k) != new[k]:
+            out[k] = {"old": _short(old.get(k)), "new": _short(new[k])}
+    return out
+
+
+def investigation_before(kw) -> dict:
+    """An investigation as it stands before a define action, and its root (resolved now: a delete removes it)."""
+    from resource_explorer.registry import ProjectRegistry
+
+    slug = kw.get("slug") or ""
+    try:
+        reg = ProjectRegistry()
+        return {"item": reg.get_investigation(slug, user_id=_caller_id()) or {},
+                "root": resolve_root(reg, "investigation", slug)}
+    except Exception:  # runs before the route's own checks; it must never be what fails the request
+        logger.debug("decision trace: could not read investigation %s before the action", slug, exc_info=True)
+        return {"item": {}, "root": Root()}
+
+
+def work_list_before(kw) -> dict:
+    """A work list as it stands before a define action, and its root (resolved now: a delete removes it)."""
+    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.work_lists import WorkLists
+
+    slug = kw.get("slug") or ""
+    try:
+        reg = ProjectRegistry()
+        return {"item": WorkLists(reg).get(slug) or {}, "root": resolve_root(reg, "work_list", slug)}
+    except Exception:  # runs before the route's own checks; it must never be what fails the request
+        logger.debug("decision trace: could not read work list %s before the action", slug, exc_info=True)
+        return {"item": {}, "root": Root()}
+
+
+def before_root(kw):
+    """The root a ``*_before`` hook resolved before the action."""
+    return (kw.get("__before__") or {}).get("root") or Root()
+
+
+def result_slug(kw) -> str:
+    """The slug a create answered."""
+    r = kw.get("__result__")
+    return (r.get("slug") if isinstance(r, dict) else getattr(r, "slug", "")) or ""
 
 
 def depth_offer_action(outcome: str) -> str:
@@ -406,10 +525,38 @@ def _row(r) -> dict:
     return d
 
 
+def _visibility_clause(registry, uid: str) -> tuple[str, list]:
+    """``visible_to`` as SQL, so the database filters and pages (not Python over every row): the caller's own rows;
+    rows whose root is an investigation or work list the caller can see; and rows whose root no longer exists (or is
+    unfiled), by their stored visibility."""
+    from resource_explorer.registry import SHARED_USER_ID
+    from resource_explorer.work_lists import WorkLists
+
+    vis_inv = [i["slug"] for i in registry.list_investigations(include_closed=True, user_id=uid)] or [""]
+    all_inv = [i["slug"] for i in registry.list_investigations(include_closed=True, user_id=SHARED_USER_ID)] or [""]
+    lists = WorkLists(registry)
+    vis_wl = [w["slug"] for w in lists.list_all(user_id=uid)] or [""]
+    all_wl = [w["slug"] for w in lists.list_all(user_id=SHARED_USER_ID)] or [""]
+
+    def marks(xs):
+        return ",".join("?" * len(xs))
+
+    sql = (f"(actor = ? OR (root_type = 'investigation' AND root_slug IN ({marks(vis_inv)}))"
+           f" OR (root_type = 'work_list' AND root_slug IN ({marks(vis_wl)}))"
+           f" OR (visibility <> '{CREATOR_ONLY}' AND ("
+           f"(root_type = 'investigation' AND root_slug NOT IN ({marks(all_inv)}))"
+           f" OR (root_type = 'work_list' AND root_slug NOT IN ({marks(all_wl)}))"
+           f" OR root_type NOT IN ('investigation', 'work_list'))))")
+    return sql, [uid, *vis_inv, *vis_wl, *all_inv, *all_wl]
+
+
 def list_decisions(registry, *, root_type: str = "", root_slug: str = "", entity_type: str = "", entity_slug: str = "",
                    actor: str = "", since: str = "", limit: int = 100, offset: int = 0,
                    user_id: str | None = None) -> list[dict]:
-    """Decisions newest first, filtered, then paged over the rows the caller may see (``visible_to``)."""
+    """Decisions newest first, filtered, restricted to the rows the caller may see (``visible_to``, in SQL), paged by
+    the database."""
+    from resource_explorer.registry import SHARED_USER_ID
+
     where, params = [], []
     for col, val in (("root_type", root_type), ("root_slug", root_slug), ("entity_type", entity_type),
                      ("entity_slug", entity_slug), ("actor", actor)):
@@ -419,9 +566,13 @@ def list_decisions(registry, *, root_type: str = "", root_slug: str = "", entity
     if since:
         where.append("ts >= ?")
         params.append(since)
-    sql = "SELECT * FROM decisions" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY ts DESC, id"
     uid = _caller_id() if user_id is None else user_id
+    if uid != SHARED_USER_ID:
+        clause, more = _visibility_clause(registry, uid)
+        where.append(clause)
+        params.extend(more)
+    sql = ("SELECT * FROM decisions" + (" WHERE " + " AND ".join(where) if where else "")
+           + " ORDER BY ts DESC, id LIMIT ? OFFSET ?")
+    params.extend([max(0, int(limit)), max(0, int(offset))])
     with registry._conn() as conn:
-        rows = [_row(r) for r in conn.execute(sql, tuple(params)).fetchall()]
-    seen = [r for r in rows if visible_to(registry, r, uid)]
-    return seen[max(0, offset):max(0, offset) + max(0, limit)]
+        return [_row(r) for r in conn.execute(sql, tuple(params)).fetchall()]

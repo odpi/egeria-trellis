@@ -37,8 +37,21 @@ REMOVALS = {
     ("open_data", "remove_portal"),
 }
 
+#: Modules whose every write route defines an investigation or work list (kind "define"): all recorded or exempt.
+DEFINE_MODULES = {"investigations", "work_lists"}
+
+#: Routes that write to Egeria though their kind is not publish/promote/remove: never in the shared transaction.
+EXTERNAL_BY_NAME = {("projects", "curate_commit"), ("projects", "promote_members"), ("projects", "branch_verdicts"),
+                    ("curate", "add_blueprint_verdict"), ("investigations", "delete_investigation")}
+
 #: Choice-like routes D0 does not record, each with its reason. The PR body lists them as uncovered.
 EXEMPT = {
+    ("investigations", "relink_members"): "operational: re-points existing members after a rename, no person's choice",
+    ("investigations", "sync_egeria_project"): "operational: reads the linked Egeria project back, nothing is chosen",
+    ("work_lists", "enqueue_batch"): "a run of analyses over a list (a run, not a definition of the list)",
+    ("work_lists", "enqueue_per_kind"): "a run of analyses over a list (a run, not a definition of the list)",
+    ("work_lists", "run_set_step_route"): "a run of one step over a list (a run, not a definition of the list)",
+    ("work_lists", "reapply"): "operational: re-applies the list's stored filter, nothing new is chosen",
     ("analyses", "add_question_catalog_entry"): "editing the question catalog (admin configuration), not a choice "
                                                 "about a resource RE offered",
     ("analyses", "retire_question_catalog_entry"): "the same admin catalog, retiring an entry",
@@ -84,8 +97,8 @@ def test_every_choice_route_is_recorded_or_exempt_with_a_reason():
     for path, methods, ep in _routes():
         if not _writes(methods):
             continue
-        if ((CHOICE_PATH.search(path) or _key(ep) in REMOVALS) and not getattr(ep, "__decision__", None)
-                and _key(ep) not in EXEMPT):
+        covered = CHOICE_PATH.search(path) or _key(ep) in REMOVALS or _key(ep)[0] in DEFINE_MODULES
+        if covered and not getattr(ep, "__decision__", None) and _key(ep) not in EXEMPT:
             unrecorded.append((path, _key(ep)))
     assert unrecorded == [], f"a choice route with no decision record and no reason: {unrecorded}"
 
@@ -96,6 +109,41 @@ def test_the_exempt_list_has_no_stale_entries_and_every_entry_has_a_reason():
     assert all(len(reason) > 20 for reason in EXEMPT.values())
     recorded = {_key(ep) for _p, m, ep in _routes() if getattr(ep, "__decision__", None)}
     assert not set(EXEMPT) & recorded, "an exempt route is recorded after all: take it off EXEMPT"
+
+
+def test_routes_that_write_to_egeria_never_hold_the_shared_transaction():
+    """A route that writes outside RE records after success, in its own transaction (decision_log.route, external)."""
+    held = []
+    for _p, methods, ep in _routes():
+        mark = getattr(ep, "__decision__", None)
+        if not mark or not _writes(methods):
+            continue
+        external = mark[0] in dl.EXTERNAL_KINDS or _key(ep) in EXTERNAL_BY_NAME
+        if external and (getattr(ep, "__decision_mode__", "") != "after"
+                         or not getattr(ep, "__decision_external__", False) and not inspect.iscoroutinefunction(
+                             ep.__wrapped__)):
+            held.append(_key(ep))
+    assert held == [], f"a route that writes to Egeria would hold the shared transaction: {held}"
+
+
+def test_a_failed_decision_row_after_an_external_sync_action_keeps_the_action_and_says_so(reg, caplog, monkeypatch):
+    from resource_explorer.registry import ActivityEntry
+
+    @dl.route("publish", "publish", entity_type="filesystem")
+    def route(slug: str):
+        # the "Egeria" write is done; RE's own record of it is a local row
+        ProjectRegistry().write_activity(ActivityEntry(id="pub-1", ts="2026-12-14T00:00:00+00:00", operation="publish",
+                                                       intent="curate", entity_type="filesystem", entity_slug=slug))
+        return {"published": 3, "note": "y" * 400}
+
+    monkeypatch.setattr(dl, "record", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("row refused")))
+    with caplog.at_level("ERROR", logger="resource_explorer.decision_log"):
+        assert route(slug="fs1")["published"] == 3
+    assert _rows(reg) == []
+    acts = {a["id"]: a for a in reg.list_activity(entity_type="filesystem", entity_slug="fs1")}
+    assert "pub-1" in acts, "RE's own record of the publish stands: it was never inside the decision's transaction"
+    assert any(a["operation"] == "decision" and a["status"] == "error" for a in acts.values())
+    assert any("NOT recorded" in r.getMessage() for r in caplog.records)
 
 
 def test_every_removal_route_is_recorded():
@@ -239,7 +287,7 @@ def test_a_failed_route_writes_no_row(reg, is_async):
 def test_a_sync_route_and_its_activity_row_share_the_transaction(reg):
     from resource_explorer.registry import ActivityEntry
 
-    @dl.route("publish", "publish", entity_type="repo")
+    @dl.route("proposal", "confirm", entity_type="repo")      # local only: it holds the shared transaction
     def route(slug: str):
         ProjectRegistry().write_activity(ActivityEntry(id="act-9", ts="2026-12-14T00:00:00+00:00", operation="publish",
                                                        intent="curate", entity_type="repo", entity_slug=slug))
@@ -345,3 +393,76 @@ def test_a_lost_decision_after_a_successful_async_action_is_said_loudly(reg, cap
     assert any("NOT recorded" in r.getMessage() and r.levelname == "ERROR" for r in caplog.records)
     lost = [a for a in reg.list_activity(entity_type="repo", entity_slug="crm") if a["operation"] == "decision"]
     assert len(lost) == 1 and lost[0]["status"] == "error" and "Decision not recorded" in lost[0]["summary"]
+
+
+# ── define: how investigations and work lists are defined ───────────────────────────────────────────────────────────
+
+def test_defining_an_investigation_is_recorded_under_its_own_root(reg):
+    client, patcher = _client_as("owen")
+    with patcher:
+        r = client.post("/api/investigations/", json={"display_name": "Customer study", "description": "h" * 500,
+                                                      "visibility": "creator-only"})
+        assert r.status_code == 200, r.text
+        slug = r.json()["slug"]
+        r = client.patch(f"/api/investigations/{slug}", json={"display_name": "Customer 360"})
+        assert r.status_code == 200, r.text
+        r = client.post(f"/api/investigations/{slug}/close")
+        assert r.status_code == 200, r.text
+    rows = sorted([x for x in _rows(reg) if x["kind"] == "define"], key=lambda x: x["ts"])
+    assert [x["action"] for x in rows] == ["create", "edit", "close"]
+    assert all((x["root_type"], x["root_slug"]) == ("investigation", slug) for x in rows)
+    assert all(x["visibility"] == "creator-only" for x in rows), "a private investigation's definition stays private"
+    created = json.loads(rows[0]["choice_json"])
+    assert created["description"]["new"] == {"length": 500}, "a long text is recorded as its length, never the text"
+    edit = json.loads(rows[1]["choice_json"])
+    assert edit == {"display_name": {"old": "Customer study", "new": "Customer 360"}}
+    assert json.loads(rows[2]["choice_json"])["status"]["new"] == "closed"
+
+
+def test_deleting_an_investigation_keeps_its_root_and_privacy(reg):
+    client, patcher = _client_as("owen")
+    with patcher:
+        slug = client.post("/api/investigations/", json={"display_name": "Gone soon",
+                                                          "visibility": "creator-only"}).json()["slug"]
+        r = client.delete(f"/api/investigations/{slug}", params={"confirmed": slug})
+        assert r.status_code == 200, r.text
+    [row] = [x for x in _rows(reg) if x["action"] == "delete"]
+    assert (row["root_type"], row["root_slug"], row["visibility"]) == ("investigation", slug, "creator-only")
+    assert dl.list_decisions(reg, root_slug=slug, user_id="olive") == []
+    assert len(dl.list_decisions(reg, root_slug=slug, user_id="owen")) == 2
+
+
+def test_defining_a_work_list_is_recorded_under_its_own_root(reg):
+    client, patcher = _client_as("owen")
+    with patcher:
+        r = client.post("/api/work-lists/", json={"display_name": "Candidates", "entity_slugs": ["a", "b"]})
+        assert r.status_code == 200, r.text
+        slug = r.json()["slug"]
+        r = client.put(f"/api/work-lists/{slug}/hidden", json={"hidden": True})
+        assert r.status_code == 200, r.text
+    rows = sorted([x for x in _rows(reg) if x["kind"] == "define"], key=lambda x: x["ts"])
+    assert [x["action"] for x in rows] == ["create", "hide"]
+    assert all((x["root_type"], x["root_slug"]) == ("work_list", slug) for x in rows)
+    assert json.loads(rows[0]["choice_json"])["members"] == ["a", "b"]
+
+
+def test_the_read_route_refuses_a_signed_out_caller(reg):
+    from unittest import mock
+
+    from fastapi.testclient import TestClient
+
+    from resource_explorer.web.app import app
+
+    with mock.patch("resource_explorer.auth.get_current_user", return_value=None):
+        r = TestClient(app).get("/api/v1/decisions")
+    assert r.status_code in (401, 403), r.text
+    from resource_explorer.web.routes import decisions as route
+
+    token = current_caller.set(None)
+    try:
+        with pytest.raises(HTTPException) as exc:
+            route.list_decisions(limit=10, offset=0)
+        assert exc.value.status_code == 401
+    finally:
+        current_caller.reset(token)
+

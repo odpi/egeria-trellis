@@ -1944,7 +1944,7 @@ class PromoteSelection(BaseModel):
 
 
 @router.post("/{slug}/members/{analysis_id}/promote")
-@decision_log.route("promote", "promote", entity_type="repo", stage="analysis",
+@decision_log.route("promote", "promote", entity_type="repo", stage="analysis", external=True,
                     offer=lambda kw: {"analysis_id": kw["analysis_id"], "total": kw["body"].total,
                                       "metric": kw["body"].metric, "facet": kw["body"].facet,
                                       "run_at": kw["body"].run_at},
@@ -2052,7 +2052,7 @@ def curate_plan(slug: str) -> dict:
 
 
 @router.post("/{slug}/curate/commit")
-@decision_log.route("proposal", "confirm", entity_type="repo", stage="curate",
+@decision_log.route("proposal", "confirm", entity_type="repo", stage="curate", external=True,
                     choice=lambda kw, r: {"confirm": list(kw["body"].confirm)[:200], "data_files": kw["body"].data_files,
                                           "resurvey_stale": kw["body"].resurvey_stale})
 def curate_commit(slug: str, body: CurateSelection, request: Request) -> dict:
@@ -2506,7 +2506,7 @@ class BranchVerdicts(BaseModel):
 
 @router.post("/{slug}/components/verdicts")
 @decision_log.route("proposal", lambda kw: decision_log.verdict_action(kw["body"].verdict),
-                    entity_type="repo", stage="analysis",
+                    entity_type="repo", stage="analysis", external=True,
                     choice=lambda kw, r: {"scope_locators": list(kw["body"].scope_locators)[:200],
                                           "verdict": kw["body"].verdict, "only_scopes": list(kw["body"].only_scopes)[:200]})
 def branch_verdicts(slug: str, body: BranchVerdicts, request: Request) -> dict:
