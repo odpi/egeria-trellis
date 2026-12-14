@@ -16,10 +16,12 @@ no walk, a walk with no files, and a ranking that cannot run here each say so.
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import tempfile
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -114,9 +116,39 @@ def _ranker():
     return rank, _pathlist
 
 
-def _best(ranked: dict) -> dict | None:
+#: P0 item 5 (false matches): a layout is recognised only at this fit or better; below it the line says no layout was
+#: recognised, never the closest profile.
+FLOOR_FITS = ("strong", "some")
+DEFINING_YAML = Path(__file__).parent / "configdata" / "layout_defining_names.yaml"
+NO_LAYOUT = "no layout recognised"
+
+
+@lru_cache(maxsize=1)
+def defining_names() -> dict[str, tuple[re.Pattern, ...]]:
+    """profile id -> the patterns it cannot be recognised without (configdata/layout_defining_names.yaml)."""
+    import yaml
+
+    doc = yaml.safe_load(DEFINING_YAML.read_text(encoding="utf-8")) or {}
+    return {str(pid): tuple(re.compile(str(p)) for p in pats or ()) for pid, pats in (doc.get("profiles") or {}).items()}
+
+
+def recognised(best: dict | None, paths: list[str]) -> dict | None:
+    """`best` when it is a recognised layout: at the floor fit or better, and, for a profile with defining names, with
+    at least one of them among `paths`. None otherwise. A composition ("a,b") needs every listed part's names."""
+    if not best or best.get("fit") not in FLOOR_FITS:
+        return None
+    table = defining_names()
+    for pid in str(best.get("profile_id") or "").split(","):
+        pats = table.get(pid)
+        if pats and not any(p.search("/" + path.lstrip("/")) for path in paths for p in pats):
+            return None
+    return best
+
+
+def _best(ranked: dict, paths: list[str] | None = None) -> dict | None:
     s = (ranked.get("suggestions") or [None])[0]
-    return None if not s else {"profile_id": s["profile_id"], "fit": s["fit"], "kind": s["kind"]}
+    best = None if not s else {"profile_id": s["profile_id"], "fit": s["fit"], "kind": s["kind"]}
+    return recognised(best, paths or [])
 
 
 def recognise(rows: list[dict], dirs: list[str], ranker=None) -> dict:
@@ -131,7 +163,7 @@ def recognise(rows: list[dict], dirs: list[str], ranker=None) -> dict:
         def best_of(subset: list[dict]) -> dict | None:
             listing = work / "paths.tsv"
             pathlist(subset, listing)
-            return _best(rank(listing, dirs))
+            return _best(rank(listing, dirs), [str(r.get("file_path") or "") for r in subset])
 
         top = best_of(rows)
         subs = []
@@ -149,9 +181,9 @@ def recognise(rows: list[dict], dirs: list[str], ranker=None) -> dict:
 
 
 def layout_words(top: dict | None, subs: list[dict]) -> str:
-    """"the top folder looks like a; 3 sub-folders look like b; 1 like c; 2 like none of the profiles"."""
+    """"the top folder looks like a; 3 sub-folders look like b; 1 like c; 2: no layout recognised"."""
     parts = [f"the top folder looks like {top['profile_id']} ({top['fit']})" if top
-             else "the top folder looks like none of the profiles"]
+             else f"the top folder: {NO_LAYOUT}"]
     by: dict[str, int] = defaultdict(int)
     for s in subs:
         by[(s["best"] or {}).get("profile_id") or ""] += 1
@@ -159,8 +191,10 @@ def layout_words(top: dict | None, subs: list[dict]) -> str:
     for pid, n in sorted(by.items(), key=lambda kv: (kv[0] == "", -kv[1], kv[0])):
         noun = f"{n} sub-folder{'s' if n != 1 else ''} " if first else f"{n} "
         verb = ("look" if n != 1 else "looks") if first else ""
-        like = pid or "none of the profiles"
-        parts.append(f"{noun}{verb + ' ' if verb else ''}like {like}")
+        if not pid:
+            parts.append(f"{n} sub-folder{'s' if n != 1 else ''}: {NO_LAYOUT}" if first else f"{n}: {NO_LAYOUT}")
+        else:
+            parts.append(f"{noun}{verb + ' ' if verb else ''}like {pid}")
         first = False
     if not subs:
         parts.append("no sub-folder holds enough files to look at on its own")

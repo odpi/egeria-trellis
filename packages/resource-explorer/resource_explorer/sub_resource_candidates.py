@@ -197,9 +197,11 @@ class _Layouts:
             s = (self.rank(listing, self.dirs).get("suggestions") or [None])[0]
         except ValueError:
             return None
-        if not s or s.get("fit") not in FITS:
-            return None
-        return {"profile_id": s["profile_id"], "fit": s["fit"]}
+        # P0 item 5: the floor and the profile's defining names, the same rule as Discovery's layout lines.
+        from resource_explorer.discovery_contents import recognised
+
+        best = recognised({"profile_id": s["profile_id"], "fit": s["fit"]} if s else None, [r["file_path"] for r in subset])
+        return best if best and best["fit"] in FITS else None
 
     def left(self) -> int:
         return self.cap - self.ranked
