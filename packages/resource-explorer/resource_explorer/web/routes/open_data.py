@@ -221,8 +221,16 @@ def add_portal_seed(body: SeedAdd, request: Request) -> dict:
 
 @router.delete("/portals/{slug}")
 def remove_portal(slug: str, request: Request) -> dict:
+    """Remove a registered portal. Signed out: 401 (this router's rule). A portal is held by no investigation, so only
+    a Portal admin or curator may remove it (``resource_rights``): 403 with words, before anything changes."""
+    from resource_explorer.resource_rights import require_removal
+
     _signed_in_user(request)
-    return {"removed": _store().remove_portal(slug)}
+    store = _store()
+    if not store.get_portal(slug):
+        raise HTTPException(status_code=404, detail=f"No portal '{slug}'.")
+    require_removal(store.registry, "portal", slug)
+    return {"removed": store.remove_portal(slug)}
 
 
 @router.post("/portals/{slug}/search")

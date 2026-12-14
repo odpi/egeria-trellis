@@ -127,34 +127,31 @@ def child_root(parent, locator: str) -> dict:
 # ── who may press ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 def _is_curator(identity) -> bool:
-    from resource_explorer.workflows.curate import CURATOR_ROLES
+    from resource_explorer.resource_rights import is_curator
 
-    return (getattr(identity, "role", "") or "").lower() in CURATOR_ROLES
+    return is_curator(identity)
 
 
 def _signed_in(identity) -> bool:
-    return not (identity is None or getattr(identity, "auth_source", "") == "anonymous"
-                or not getattr(identity, "user_id", ""))
+    from resource_explorer.resource_rights import signed_in
+
+    return signed_in(identity)
 
 
 def parent_investigations(registry, parent_slug: str, identity) -> list[dict]:
     """The investigations holding the parent that this caller can see."""
-    uid = getattr(identity, "user_id", "") or ""
-    return registry.find_entity_investigations(KIND, registry._normalize_slug(parent_slug), user_id=uid)
+    from resource_explorer.resource_rights import holding_investigations
+
+    return holding_investigations(registry, KIND, parent_slug, identity)
 
 
 def press_refusal(registry, parent_slug: str, identity) -> str:
-    """The words refusing this caller the press on this parent, or "" when they may (the rule in the module doc)."""
-    from resource_explorer.investigation_rights import change_rights
+    """The words refusing this caller the press on this parent, or "" when they may: the removal rule
+    (``resource_rights.refusal``), with the press's own words."""
+    from resource_explorer.resource_rights import refusal
 
-    if not _signed_in(identity):
-        return WORDS["sign_in"]
-    if _is_curator(identity):
-        return ""
-    held = parent_investigations(registry, parent_slug, identity)
-    if not held:
-        return WORDS["no_owner"]
-    return "" if any(change_rights(inv, identity)[0] for inv in held) else WORDS["not_owner"]
+    return refusal(registry, KIND, parent_slug, identity, action="make part of it a resource",
+                   words={"sign_in": WORDS["sign_in"]})
 
 
 def options(registry, parent_slug: str, locator: str, identity, *, current: str = "") -> dict:

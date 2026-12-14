@@ -213,6 +213,7 @@ import {
   raiseCapabilityRfa,
   removeInvestigationMember,
   removeEntity,
+  getRemovalRefusal,
   removeFilesystemAndParts,
   listFilesystemParts,
   runAnalysis, runAnalysisWithCredential,
@@ -3075,6 +3076,13 @@ function confirmBulkRemove() {
       const pick = $('sidebar-action').querySelector('input[name="remove-children"]:checked');
       bulkRemove(slugs, { children: pick ? pick.value : 'keep', hadChildren: kids.length > 0 });
     });
+  // Who may remove (resource_rights): one refused resource disables the whole removal, naming it with the words.
+  Promise.all(slugs.map((s) => getRemovalRefusal(entityType, s).catch(() => ''))).then((answers) => {
+    const refused = slugs.filter((s, i) => answers[i]);
+    if (!refused.length) return;
+    const words = `You cannot remove ${refused.join(', ')}: ${answers[slugs.indexOf(refused[0])]}`;
+    disableRemoval($('sidebar-action'), '[data-act="sel-remove-confirm"]', words, 'text-accent-on-dark');
+  });
   // P1: the confirm draws at once; the question about parts made resources of their own joins it when they are read.
   subResourcesOf(entityType, slugs).then((got) => {
     kids = got;
@@ -4462,6 +4470,25 @@ function openRemovePanel() {
     </div>`, slug);
   panel.querySelector('[data-act="remove-cancel"]').addEventListener('click', closeControlsPanel);
   panel.querySelector('[data-act="remove-confirm"]').addEventListener('click', () => commitResourceRemoval(entityType, slug));
+  // Who may remove (resource_rights): when the server would refuse, the commit is disabled and its words are said.
+  // A failed read leaves the commit as it is; the server asks again on the press.
+  getRemovalRefusal(entityType, slug).then((words) => disableRemoval(panel, '[data-act="remove-confirm"]', words, 'text-state-warn'))
+    .catch(() => {});
+}
+
+/** The server would refuse this removal: the commit button is disabled and the refusal's words stand beside it. */
+function disableRemoval(host, selector, words, tone) {
+  const btn = host && host.querySelector(selector);
+  if (!btn || !words) return;
+  btn.disabled = true;
+  btn.title = words;
+  btn.classList.add('cursor-default', 'opacity-60');
+  btn.classList.remove('cursor-pointer');
+  const say = document.createElement('div');
+  say.dataset.removeRefusal = '';
+  say.className = tone === 'text-accent-on-dark' ? 'mt-s1 text-accent-on-dark' : 'mt-s1 text-state-warn';
+  say.textContent = words;
+  btn.parentElement.after(say);
 }
 
 async function commitResourceRemoval(entityType, slug) {

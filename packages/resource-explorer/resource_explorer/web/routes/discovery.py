@@ -671,6 +671,9 @@ async def delete_discovery_source(slug: str) -> dict:
     registry = ProjectRegistry()
     if not registry.get_discovery_source(slug):
         raise HTTPException(status_code=404, detail=f"Discovery source '{slug}' not found")
+    from resource_explorer.resource_rights import require_removal
+
+    require_removal(registry, "discovery_source", slug)   # held by no investigation: an admin's or curator's
     registry.delete_discovery_source(slug)
     return {"removed": slug}
 

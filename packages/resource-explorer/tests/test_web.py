@@ -19,6 +19,13 @@ from resource_explorer.registry import Project, ProjectRegistry
 # ── test app setup ─────────────────────────────────────────────────────────────
 
 
+def _as_curator() -> dict:
+    """A Portal curator's session: removal routes ask who is calling (``resource_rights``)."""
+    from resource_explorer.auth import create_access_token
+
+    return {"Authorization": "Bearer " + create_access_token(user_id="cura", egeria_token="t", role="curator")}
+
+
 @pytest.fixture
 def registry(tmp_path):
     r = ProjectRegistry(db_path=str(tmp_path / "test.db"))
@@ -229,7 +236,7 @@ class TestProjectsRouter:
     def test_delete_project(self, client):
         with patch("resource_explorer.vector_store_pg.MultiCollectionStore") as mock_store:
             mock_store.return_value.drop_collection = MagicMock()
-            resp = client.delete("/api/projects/myproj")
+            resp = client.delete("/api/projects/myproj", headers=_as_curator())
         assert resp.status_code == 200
         assert resp.json()["removed"] == "myproj"
 
@@ -244,7 +251,7 @@ class TestProjectsRouter:
         # best-effort per collection.
         with patch("resource_explorer.vector_store_pg.MultiCollectionStore") as mock_store:
             mock_store.return_value.drop_collection.side_effect = RuntimeError("no such collection")
-            resp = client.delete("/api/projects/myproj")
+            resp = client.delete("/api/projects/myproj", headers=_as_curator())
         assert resp.status_code == 200
         assert resp.json()["removed"] == "myproj"
         assert registry.get("myproj") is None

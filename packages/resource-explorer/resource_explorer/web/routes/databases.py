@@ -866,7 +866,9 @@ async def remove_database(slug: str) -> dict:
     database = registry.get_database(slug, allow_unreadable=True)
     if not database:
         raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
-    
+    from resource_explorer.resource_rights import require_removal
+
+    require_removal(registry, "database", slug)     # 403 with words, before anything changes
     registry.remove_database(slug)
     return {"removed": slug}
 
