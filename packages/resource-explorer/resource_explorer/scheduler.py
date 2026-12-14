@@ -227,6 +227,18 @@ def _readback_pass() -> None:
             _drain_egeria_outbox()
         except Exception:
             log.exception("Egeria outbox drain iteration failed")
+        try:
+            _settle_cli_survey_waits()
+        except Exception:
+            log.exception("Settling pending CLI database surveys failed")
+
+
+def _settle_cli_survey_waits() -> None:
+    """Close the CLI database surveys still pending (cli_survey_waits). No open row: no Egeria call."""
+    from resource_explorer import cli_survey_waits
+    from resource_explorer.registry import ProjectRegistry
+
+    cli_survey_waits.settle(ProjectRegistry())
 
 
 def _drop_expired_previous_indexes() -> None:
