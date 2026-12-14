@@ -108,7 +108,31 @@ def test_the_answer_is_kept_and_read_back_as_discoverys_lines(reg):
 def test_no_walk_is_a_refusal_and_the_line_says_what_is_needed(reg):
     with pytest.raises(dc.NothingToRead):
         dc.run(reg, "box", ranker=_fake_ranker())
-    assert dc.lines(reg, "box")[0].startswith("kinds of content and layouts: not looked at yet")
+    assert dc.lines(reg, "box")[0] == "kinds of content and layouts: not looked at yet: walk the folders first"
+
+
+def test_the_press_is_offered_only_when_the_server_would_run_it(reg):
+    """#1245 review: the card's press and the server read the same thing (a walk that kept per-file rows), so the press
+    is never offered and then refused. The view says so for the card; the plan gives the "not looked at yet" line its
+    own press only while the step has not run and can run."""
+    from resource_explorer import file_reach
+    from resource_explorer import filesystem_stage_surveys as st
+    from resource_explorer.folder_survey_view import folder_survey_view
+
+    def disc():
+        fork = file_reach.fork_for(reg, reg.get_filesystem("box"))
+        return next(s for s in st.plan(reg, "box", fork)["stages"] if s["stage"] == "discovery")
+
+    assert dc.ready(reg, "box") is False
+    assert folder_survey_view(reg, "box")["discovery_contents"] == {"ready": False}
+    assert disc()["contents_press"] == ""
+    reg.add_filesystem_walk_files("box", "2026-12-13T10:00:00", _tree())
+    assert dc.ready(reg, "box") is True
+    assert folder_survey_view(reg, "box")["discovery_contents"] == {"ready": True}
+    assert disc()["contents"] == ["kinds of content and layouts: not looked at yet"]
+    assert disc()["contents_press"] == "discovery-contents"
+    dc.run(reg, "box", ranker=_fake_ranker())
+    assert disc()["contents_press"] == "", "once it has run, the card's own press runs it again"
 
 
 def test_the_discovery_plan_carries_the_lines(reg):

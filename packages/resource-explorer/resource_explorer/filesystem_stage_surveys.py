@@ -348,6 +348,8 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
             from resource_explorer import discovery_contents
 
             row["contents"] = discovery_contents.lines(registry, slug)
+            # The line's own press, offered only when the server would run it (the same read): never offered, then refused.
+            row["contents_press"] = discovery_contents.line_press(registry, slug)
         if stage == "assessment":
             row["sensitive"] = sensitive_line(class_match, match_prerequisite(registry, slug, files))
         out.append(row)

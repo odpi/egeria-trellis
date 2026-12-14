@@ -729,7 +729,7 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
     derivable(view).length && ['derive', btn('derive', busy === 'derive' ? W.deriving : W.derivePress, !busy, W.deriveHelp)],
     view && view.narrative_docs && view.narrative_docs.price && view.narrative_docs.price.files && ['read-narratives', btn('read-narratives', busy === 'read-narratives' ? W.narrativeReading : W.narrativePress, !busy, W.narrativePressHelp)],
     view && view.class_match && view.class_match.price && view.class_match.price.columns && ['match-classes', btn('match-classes', busy === 'match-classes' ? W.classMatching : W.classPress, !busy, W.classPressHelp)],
-    ext && ext.rows && ext.rows.kept && ['discovery-contents', btn('discovery-contents', busy === 'discovery-contents' ? W.contentsReading : W.contentsPress, !busy, W.contentsHelp)],
+    view && view.discovery_contents && view.discovery_contents.ready && ['discovery-contents', btn('discovery-contents', busy === 'discovery-contents' ? W.contentsReading : W.contentsPress, !busy, W.contentsHelp)],
   ].filter(Boolean).map(([act, html]) => ({ act, html }));
   const own = stage && STAGE_ACTS[stage] ? STAGE_ACTS[stage] : null;
   const mine = own ? presses.filter((p) => own.includes(p.act)) : presses;

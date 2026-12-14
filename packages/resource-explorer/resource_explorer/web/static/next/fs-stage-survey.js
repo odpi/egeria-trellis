@@ -38,6 +38,8 @@ export const STAGE_SURVEY_WORDS = {
   known: 'already known to the catalog',
   sensitive: 'personal or sensitive data',
   matchPress: 'Match data classes',
+  contentsPress: 'Kinds of content and layouts',
+  contentsHelp: "Reads the last walk's stored names and sizes; opens no file.",
   matchHelp: 'Matches the profiled columns against the data classes Egeria holds (an Analysis step); it can run from here.',
 };
 
@@ -60,7 +62,9 @@ export function stageSurveyHtml(plans, stage, ui = {}) {
       ${esc(s.label)} · <span class="text-ink-muted">${esc(s.cost_words)}</span> · <span data-fs-stage-estimate class="text-ink-muted">${esc((s.estimate && s.estimate.words) || '')}</span></li>`).join('');
   const known = (p.known || []).length ? `<div data-fs-stage-known class="mt-[2px] text-provenance text-ink-muted">${esc(W.known)}: ${esc(p.known.join(' · '))}</div>` : '';
   // T71-8d: Discovery answers "what is in here?": kinds of content, heaviest folders, layouts per sub-folder.
-  const contents = (p.contents || []).length ? `<ul data-fs-stage-contents class="mt-[2px] text-provenance text-ink">${p.contents.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : '';
+  // T71-8d: the "not looked at yet" line carries its own press, only when the server says the step can run now.
+  const contentsPress = p.contents_press ? ` ${btn(`data-fs-stage-act="${esc(p.contents_press)}"`, W.contentsPress, !busy, W.contentsHelp)}` : '';
+  const contents = (p.contents || []).length ? `<ul data-fs-stage-contents class="mt-[2px] text-provenance text-ink">${p.contents.map((l, i) => `<li>${esc(l)}${i === 0 ? contentsPress : ''}</li>`).join('')}</ul>` : '';
   const sens = p.sensitive ? `<div data-fs-stage-sensitive data-fs-sensitive-state="${esc(p.sensitive.state)}" class="mt-[2px] flex flex-wrap items-baseline gap-s2 text-provenance">
       <span>${esc(W.sensitive)}: ${esc(p.sensitive.words)}</span>
       ${p.sensitive.press ? btn(`data-fs-stage-act="${esc(p.sensitive.press)}"`, p.sensitive.label || W.matchPress, !busy, p.sensitive.reads ? `${W.matchHelp} ${p.sensitive.reads}.` : W.matchHelp) : ''}</div>` : '';

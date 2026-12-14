@@ -24,6 +24,8 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+PRESS = "discovery-contents"
+
 #: The step run the result is kept under (not the press's cost key, `press:discovery-contents`).
 STEP_KEY = "fs_discovery_contents"
 #: Notable sub-folders: the top-level folders holding at least this many files (or this share of all files) ...
@@ -165,15 +167,32 @@ def layout_words(top: dict | None, subs: list[dict]) -> str:
     return "; ".join(parts)
 
 
+def _newest_run_id(conn, s: str) -> str | None:
+    got = conn.execute("SELECT run_id FROM filesystem_walk_files WHERE filesystem_slug = ? "
+                       "ORDER BY run_id DESC LIMIT 1", (s,)).fetchone()
+    if not got:
+        return None
+    return got[0] if not hasattr(got, "keys") else got["run_id"]
+
+
+def ready(registry, slug: str) -> bool:
+    """Whether the step can run now: the same read `run` makes (a walk that kept per-file rows). The card offers the
+    press only when this is true, so the press is never offered and then refused (the Reviewer's #1245 finding)."""
+    try:
+        with registry._conn() as conn:
+            return _newest_run_id(conn, registry._normalize_slug(slug)) is not None
+    except Exception:
+        log.warning("%s: could not read whether a walk kept its rows", slug, exc_info=True)
+        return False
+
+
 def _newest_walk(registry, slug: str) -> tuple[str, list[dict]] | None:
     """(run_id, rows) of the newest walk that kept per-file rows: names, folders and sizes only."""
     s = registry._normalize_slug(slug)
     with registry._conn() as conn:
-        got = conn.execute("SELECT run_id FROM filesystem_walk_files WHERE filesystem_slug = ? "
-                           "ORDER BY run_id DESC LIMIT 1", (s,)).fetchone()
-        if not got:
+        run_id = _newest_run_id(conn, s)
+        if run_id is None:
             return None
-        run_id = got[0] if not hasattr(got, "keys") else got["run_id"]
         rows = conn.execute("SELECT file_path, folder_path, size_bytes FROM filesystem_walk_files "
                             "WHERE filesystem_slug = ? AND run_id = ? ORDER BY file_path LIMIT ?",
                             (s, run_id, MAX_ROWS + 1)).fetchall()
@@ -221,6 +240,15 @@ def view(registry, slug: str) -> dict | None:
     return {**m, "at": rows[0].get("surveyed_at")}
 
 
+def line_press(registry, slug: str) -> str:
+    """The "not looked at yet" line's own press: "discovery-contents" when the step has not run and can run now, else ''."""
+    try:
+        return PRESS if ready(registry, slug) and not view(registry, slug) else ""
+    except Exception:
+        log.warning("%s: could not read whether to offer the kinds of content", slug, exc_info=True)
+        return ""
+
+
 def lines(registry, slug: str) -> list[str]:
     """Discovery's "what is in here?" lines for the card: kinds, heaviest folders, layouts; or the step's need."""
     from resource_explorer.byte_format import format_bytes
@@ -231,7 +259,8 @@ def lines(registry, slug: str) -> list[str]:
         log.warning("%s: could not read the kinds of content", slug, exc_info=True)
         return ["kinds of content: could not be read"]
     if not v:
-        return ["kinds of content and layouts: not looked at yet · Kinds of content and layouts is a Discovery step"]
+        return [f"kinds of content and layouts: {NO_WALK}" if not ready(registry, slug)
+                else "kinds of content and layouts: not looked at yet"]
     out = [f"kinds of content: {kinds_words(v.get('kinds') or [])}"]
     if v.get("heaviest"):
         out.append("heaviest folders: " + ", ".join(f"{h['folder']} ({format_bytes(int(h['bytes'] or 0))})"

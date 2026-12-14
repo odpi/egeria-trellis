@@ -37,8 +37,9 @@ SUMMARY_KEYS_ADDED = ("reach_mode", "reach_host", "mount_kind", "copied_at", "co
 REACH_KEYS_ADDED = ("provenance",)
 #: A never-surveyed row's counts: null now, 0 on main (review of #1204). Asserted null, then compared as main's 0.
 SUMMARY_NULL_UNTIL_SURVEYED = ("file_count", "data_file_count")
-#: The folder-survey card's read gained the stage surveys and Start's lines that need Analysis; the rest is byte for byte.
-CARD_KEYS_ADDED = ("stage_surveys", "start_lines")
+#: The folder-survey card's read gained the stage surveys and Start's lines that need Analysis, and (T71-8d) whether
+#: Discovery's "Kinds of content and layouts" can run; the rest is byte for byte.
+CARD_KEYS_ADDED = ("stage_surveys", "start_lines", "discovery_contents")
 FIXED = 1764496800                       # every file and folder in the tree
 REGISTERED = "2026-11-30T09:00:00"
 SURVEYED = "2026-11-30T10:05:00+00:00"
