@@ -151,6 +151,7 @@ import { mountFolderSurvey, reloadWhenFolderSurveySettles } from '/static/next/f
 import { renderRail, renderRailScope, openQuestionTurn } from '/static/next/chat.js';
 import {
   ApiError,
+  setDecisionRootSource,
   VALID_DISPOSITIONS,
   addInvestigationMember,
   CHART_MEASURE,
@@ -337,6 +338,11 @@ export const state = {
   // rather than a blocking popup with no author.
   editingAnswer: '',
 };
+
+// D0 decision trace: every write names where the person is working, the open work list first, else the open
+// investigation (re-api.js sends it as X-RE-Root). Read when the request is made, so it always follows the screen.
+setDecisionRootSource(() => (state.workListSlug ? `work_list:${state.workListSlug}`
+  : state.investigation ? `investigation:${state.investigation}` : ''));
 
 /** Three classes of nav item — RULING-NAV-GROUPING.md, answering a peer
  *  critique of the nine-item intent row. This replaces the old "eight

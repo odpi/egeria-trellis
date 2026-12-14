@@ -16,6 +16,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from resource_explorer import decision_log
 from resource_explorer.work_lists import WorkLists
 
 log = logging.getLogger(__name__)
@@ -590,6 +591,9 @@ async def add_to_investigation(slug: str, body: AddToInvestigation) -> dict:
 
 
 @router.post("/{slug}/promote")
+@decision_log.route("promote", "promote", entity_type="work_list", stage="scouting", atomic=True,
+                    root=lambda kw: ("work_list", kw["slug"]),
+                    choice=lambda kw, r: {"survivors": list(kw["body"].survivors)[:200]})
 async def promote(slug: str, body: PromoteRequest) -> dict:
     """The survivors become a new, narrower list that records its parent."""
     try:
@@ -617,6 +621,8 @@ async def reapply(slug: str, body: ReapplyRequest) -> dict:
 
 
 @router.post("/{slug}/publish")
+@decision_log.route("publish", "publish", entity_type="work_list", stage="scouting",
+                    root=lambda kw: ("work_list", kw["slug"]))
 async def publish(slug: str) -> dict:
     """Publish to Egeria as a `WorkingSet` Collection.
 

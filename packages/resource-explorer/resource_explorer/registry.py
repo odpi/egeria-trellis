@@ -783,6 +783,97 @@ EGERIA_RESETS_DDL = (
     """,
 )
 
+#: DDL for the decision trace (D0; the project owner's word 2026-12-14, "Lets do D0 now"). ONE additive, idempotent
+#: block: CREATE ... IF NOT EXISTS only. One row per choice a person made in RE, written in the same transaction as the
+#: change it records (`decision_log`). `offer_json` / `choice_json` hold references only (ids, names, versions, counts,
+#: chosen enum values), never file or column contents; what goes in them changes by `schema_version`, not by migration.
+#: `outcome_of` names an earlier decision this one reverses or changes; `request_id` is the `activity_log.id` the same
+#: action wrote, '' when it wrote none. `visibility` is the root's when the choice was made ('shared' or
+#: 'creator-only'); the read route asks the root itself first (`decision_log.visible_to`).
+DECISIONS_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS decisions (
+        id              TEXT PRIMARY KEY,
+        ts              TEXT NOT NULL,
+        actor           TEXT NOT NULL,
+        root_type       TEXT NOT NULL,
+        root_slug       TEXT NOT NULL DEFAULT '',
+        entity_type     TEXT NOT NULL DEFAULT '',
+        entity_slug     TEXT NOT NULL DEFAULT '',
+        stage           TEXT NOT NULL DEFAULT '',
+        kind            TEXT NOT NULL,
+        action          TEXT NOT NULL,
+        offer_json      TEXT NOT NULL,
+        choice_json     TEXT NOT NULL,
+        reason_code     TEXT NOT NULL DEFAULT '',
+        reason_text     TEXT NOT NULL DEFAULT '',
+        outcome_of      TEXT NOT NULL DEFAULT '',
+        request_id      TEXT NOT NULL DEFAULT '',
+        visibility      TEXT NOT NULL DEFAULT 'shared',
+        schema_version  INTEGER NOT NULL DEFAULT 1
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_decisions_root ON decisions(root_type, root_slug, ts)",
+    "CREATE INDEX IF NOT EXISTS idx_decisions_entity ON decisions(entity_type, entity_slug, ts)",
+    "CREATE INDEX IF NOT EXISTS idx_decisions_actor ON decisions(actor, ts)",
+)
+
+#: The one ambient transaction a decision scope opens (`ProjectRegistry.ambient_transaction`): while it is open, every
+#: `_conn()` of the same registry URL on the same thread joins it, each on its own savepoint, so a choice's decision row
+#: commits with the writes it records. Another thread never joins (it keeps its own connection, as before).
+import contextvars as _contextvars
+
+_AMBIENT_TX: _contextvars.ContextVar = _contextvars.ContextVar("registry_ambient_tx", default=None)
+#: While a decision scope is open: {"root_type", "root_slug", "activity_ids": [...]} so an activity row written inside
+#: it carries the root, and the decision row can name the activity row (`request_id`).
+DECISION_SCOPE: _contextvars.ContextVar = _contextvars.ContextVar("decision_scope", default=None)
+
+
+def _activity_who_where(entry_id: str) -> tuple[str, str, str]:
+    """D0: an activity row's actor (the signed-in caller, '' for service work, as `current_user_id`) and, inside a
+    decision scope, its root; the scope also learns the row's id (the decision's `request_id`)."""
+    scope = DECISION_SCOPE.get()
+    if scope is None:
+        return current_user_id(), "", ""
+    if entry_id and entry_id not in scope["activity_ids"]:
+        scope["activity_ids"].append(entry_id)
+    return current_user_id(), scope["root_type"], scope["root_slug"]
+
+
+class _AmbientTx:
+    def __init__(self, url: str, conn):
+        self.url, self.conn, self.thread, self.open, self.n = url, conn, threading.get_ident(), True, 0
+
+
+class _JoinedConnection:
+    """A savepoint-scoped view of the ambient connection: commit is the outer scope's, close is a no-op."""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self.is_postgres = inner.is_postgres
+        self.raw_conn = inner.raw_conn
+        #: Set by the ambient block's owner: on an exception, commit what was written instead of rolling it back.
+        self.keep_on_error = False
+
+    def execute(self, sql, params=None):
+        return self._inner.execute(sql, params)
+
+    def executemany(self, sql, param_list):
+        return self._inner.executemany(sql, param_list)
+
+    def cursor(self):
+        return self._inner.cursor()
+
+    def commit(self):
+        return None
+
+    def close(self):
+        return None
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
 #: DDL for the generic parent link of a sub-resource (P1, D-SUB-7; the project owner's word 2026-12-14: a new table).
 #: ONE additive, idempotent block: CREATE ... IF NOT EXISTS only, no ALTER of an existing table, no data migration, no
 #: question mark or colon-name token. One row per CHILD, keyed (entity_type, entity_slug), so any resource kind can be a
@@ -2380,7 +2471,59 @@ class ProjectRegistry:
         logging.getLogger(__name__).info("%s", describe_registry(self.database_url))
 
     @contextmanager
+    def ambient_transaction(self):
+        """One transaction for everything this thread writes through this registry until the block ends (the decision
+        trace: a choice and its record commit together). Inside, `_conn()` joins it on a savepoint; an exception rolls
+        back only the block that raised it, exactly as a separate connection would have. Yields the joined connection.
+        Nested: joins the open one."""
+        amb = _AMBIENT_TX.get()
+        if amb is not None and amb.open and amb.url == self.database_url and amb.thread == threading.get_ident():
+            with self._conn() as conn:
+                yield conn
+            return
+        is_postgres = self.database_url.startswith("postgresql")
+        raw_conn = self.engine.raw_connection()
+        if not is_postgres:
+            raw_conn.row_factory = sqlite3.Row
+            raw_conn.execute("PRAGMA foreign_keys=ON")
+            # An explicit BEGIN: in SQLite, RELEASE of an outermost savepoint with no BEGIN before it COMMITS, which
+            # would let each joined write commit on its own. Postgres opens the transaction on the first statement.
+            raw_conn.execute("BEGIN")
+        conn = ConnectionWrapper(raw_conn, is_postgres, getattr(self, "_statement_counter", None))
+        amb = _AmbientTx(self.database_url, conn)
+        token = _AMBIENT_TX.set(amb)
+        joined = _JoinedConnection(conn)
+        try:
+            yield joined
+            conn.commit()
+        except BaseException:
+            # `keep_on_error`: the block's caller says the writes already made stand (each sat on its own savepoint,
+            # as each once had its own connection); otherwise everything rolls back.
+            if joined.keep_on_error:
+                conn.commit()
+            else:
+                raw_conn.rollback()
+            raise
+        finally:
+            amb.open = False
+            _AMBIENT_TX.reset(token)
+            conn.close()
+
+    @contextmanager
     def _conn(self):
+        amb = _AMBIENT_TX.get()
+        if amb is not None and amb.open and amb.url == self.database_url and amb.thread == threading.get_ident():
+            amb.n += 1
+            sp = f"re_amb_{amb.n}"
+            amb.conn.execute(f"SAVEPOINT {sp}")
+            try:
+                yield _JoinedConnection(amb.conn)
+            except BaseException:
+                amb.conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                amb.conn.execute(f"RELEASE SAVEPOINT {sp}")
+                raise
+            amb.conn.execute(f"RELEASE SAVEPOINT {sp}")
+            return
         is_postgres = self.database_url.startswith("postgresql")
         raw_conn = self.engine.raw_connection()
         if not is_postgres:
@@ -4119,6 +4262,10 @@ class ProjectRegistry:
             existing_activity = self._get_table_columns(conn, "activity_log")
             if "publish_run_id" not in existing_activity:
                 conn.execute("ALTER TABLE activity_log ADD COLUMN publish_run_id TEXT DEFAULT ''")
+            # D0: who did it and in which root, so an operation joins to its decision. '' for every older row.
+            for _col in ("actor", "root_type", "root_slug"):
+                if _col not in existing_activity:
+                    conn.execute(f"ALTER TABLE activity_log ADD COLUMN {_col} TEXT DEFAULT ''")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_activity_log_publish_run_id "
                 "ON activity_log(publish_run_id)"
@@ -4292,6 +4439,9 @@ class ProjectRegistry:
                 conn.execute(_ddl)
             # resource_parents: ONE additive, idempotent block (see RESOURCE_PARENTS_DDL; owner's word 2026-12-14).
             for _ddl in RESOURCE_PARENTS_DDL:
+                conn.execute(_ddl)
+            # decisions: ONE additive, idempotent block (see DECISIONS_DDL; owner's word 2026-12-14, D0).
+            for _ddl in DECISIONS_DDL:
                 conn.execute(_ddl)
             # ── doc_sources — declared documentation sources (Enrichment) ──
             #
@@ -13866,6 +14016,8 @@ class ProjectRegistry:
                             "investigation; pruned after 30 days",
         "sub_resources": "per surveyed resource, never an investigation",
         "resource_parents": "a resource's link to the resource it was made from (P1), never an investigation",
+        "decisions": "the record of choices people made (D0), kept when an investigation is deleted (retention is the "
+                     "project owner's open question); a deleted root's rows are read under their stored visibility",
         "feedback_rfas": "the one RFA routed per question (closed-loop step 2b), keyed by the resource the answer "
                          "was about or the catalog/questions pseudo-entity, never an investigation; the RFA itself "
                          "is activity_log history and stays",
@@ -16624,19 +16776,21 @@ class ProjectRegistry:
         """Insert `entry` only if no row has its id; True when this call wrote it. A row that closes another is keyed
         on the closed row's id, so two closes racing write one row and the loser changes nothing (never an upsert:
         the first close's outcome stands)."""
+        actor, root_type, root_slug = _activity_who_where(entry.id)
         with self._conn() as conn:
             n = conn.execute(
                 """INSERT INTO activity_log
                    (id, ts, operation, intent, entity_type, entity_slug,
                     entity_name, entity_location, status, summary, detail,
-                    items_json, annotations_json)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    items_json, annotations_json, actor, root_type, root_slug)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(id) DO NOTHING""",
                 (entry.id, entry.ts, entry.operation, entry.intent, entry.entity_type, entry.entity_slug,
                  entry.entity_name, entry.entity_location, entry.status, entry.summary, entry.detail,
-                 json.dumps(entry.items), json.dumps(entry.annotations)),
+                 json.dumps(entry.items), json.dumps(entry.annotations), actor, root_type, root_slug),
             ).rowcount
         return bool(n)
+
 
     def activity_ids_present(self, ids: list[str]) -> set[str]:
         """Which of `ids` have an activity row, however old (asked by id, not by scanning the newest N rows)."""
@@ -16653,13 +16807,14 @@ class ProjectRegistry:
     @staticmethod
     def _insert_activity(conn, entry: ActivityEntry) -> None:
         """The activity upsert, on a connection the caller owns (so a write can put its activity row in the same
-        transaction as the change it records)."""
+        transaction as the change it records). D0: a new row records its actor and root; an update keeps them."""
+        actor, root_type, root_slug = _activity_who_where(entry.id)
         conn.execute(
             """INSERT INTO activity_log
                (id, ts, operation, intent, entity_type, entity_slug,
                 entity_name, entity_location, status, summary, detail,
-                items_json, annotations_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                items_json, annotations_json, actor, root_type, root_slug)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(id) DO UPDATE SET
                  status=excluded.status,
                  summary=excluded.summary,
@@ -16670,7 +16825,7 @@ class ProjectRegistry:
                 entry.id, entry.ts, entry.operation, entry.intent,
                 entry.entity_type, entry.entity_slug, entry.entity_name,
                 entry.entity_location, entry.status, entry.summary, entry.detail,
-                json.dumps(entry.items), json.dumps(entry.annotations),
+                json.dumps(entry.items), json.dumps(entry.annotations), actor, root_type, root_slug,
             ),
         )
 

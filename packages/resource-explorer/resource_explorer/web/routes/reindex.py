@@ -10,7 +10,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from resource_explorer import reindex
+from resource_explorer import decision_log, reindex
 from resource_explorer.web.admin_auth import require_admin
 
 log = logging.getLogger(__name__)
@@ -68,6 +68,8 @@ def progress(slug: str, request: Request) -> dict:
 
 
 @router.post("/{run_id}/accept")
+@decision_log.route("proposal", "confirm", entity_type="reindex_run", entity_slug=lambda kw: kw["run_id"],
+                    stage="scouting")
 def accept(run_id: str, request: Request) -> dict:
     """Accept a held rebuild: a continuation run does the survey writes and the swap."""
     require_admin(request)

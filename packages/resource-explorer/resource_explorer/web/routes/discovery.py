@@ -37,6 +37,8 @@ import logging
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
 
+from resource_explorer import decision_log
+
 router = APIRouter()
 
 # Referenced by discover_from_list's unreachable-URL reporting. Its absence
@@ -566,6 +568,7 @@ class DispositionResponse(BaseModel):
 
 
 @router.post("/disposition", response_model=DispositionResponse)
+@decision_log.recorded("disposition", "by-request")
 async def set_repo_disposition(body: DispositionRequest) -> DispositionResponse:
     """The one write endpoint every disposition control calls — the
     Scouting overview card for a registered repo, and each row's control in
@@ -580,10 +583,14 @@ async def set_repo_disposition(body: DispositionRequest) -> DispositionResponse:
 
     registry = ProjectRegistry()
     project = registry.get_by_github_url(body.github_url)
-    registry.set_disposition(
-        body.github_url, body.disposition, reason=body.reason,
-        resource_slug=project.slug if project else "",
-    )
+    entity_slug = registry.resolve_repo_entity_slug(body.github_url)
+    previous = (registry.get_disposition(body.github_url) or {}).get("disposition", "")
+    with decision_log.disposition_decision(registry, "repo", entity_slug, body.disposition, previous,
+                                           _VALID_DISPOSITIONS, stage="scouting"):
+        registry.set_disposition(
+            body.github_url, body.disposition, reason=body.reason,
+            resource_slug=project.slug if project else "",
+        )
     return DispositionResponse(status="ok", github_url=body.github_url, disposition=body.disposition)
 
 
@@ -666,6 +673,7 @@ async def create_discovery_source(body: DiscoverySourceCreate) -> DiscoverySourc
 
 
 @router.delete("/sources/{slug}")
+@decision_log.route("remove", "remove", entity_type="discovery_source", choice={"removed": True})
 async def delete_discovery_source(slug: str) -> dict:
     from resource_explorer.registry import ProjectRegistry
     registry = ProjectRegistry()
@@ -814,6 +822,7 @@ class DepthOfferDispositionRequest(BaseModel):
 
 
 @router.post("/disposition/depth-offer")
+@decision_log.recorded("proposal", "by-request")
 async def record_depth_offer_route(body: DepthOfferDispositionRequest) -> dict:
     """Record the outcome of the /next pane's DepthOffer (designer,
     2026-09-13) on the latest disposition-history row for this url — once
@@ -837,11 +846,18 @@ async def record_depth_offer_route(body: DepthOfferDispositionRequest) -> dict:
         )
 
     registry = ProjectRegistry()
+    action = decision_log.depth_offer_action(body.outcome)
     try:
-        return registry.record_depth_offer(
-            body.github_url, body.outcome, body.analysis_ids, body.run_ids,
-            decided_by=requested_by(),
-        )
+        # The DepthOffer's verdict. Its offer (the analyses proposed) is not sent to this route: not recorded.
+        with decision_log.decision(registry, "proposal", action, entity_type="repo",
+                                   entity_slug=registry.resolve_repo_entity_slug(body.github_url), stage="scouting",
+                                   offer=decision_log.NOT_RECORDED,
+                                   choice={"outcome": body.outcome, "analysis_ids": list(body.analysis_ids),
+                                           "run_ids": list(body.run_ids)}):
+            return registry.record_depth_offer(
+                body.github_url, body.outcome, body.analysis_ids, body.run_ids,
+                decided_by=requested_by(),
+            )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -895,6 +911,7 @@ async def get_entity_disposition_route(entity_type: str, slug: str) -> dict:
 
 
 @router.post("/disposition/{entity_type}/{slug}", response_model=EntityDispositionResponse)
+@decision_log.recorded("disposition", "by-request")
 async def set_entity_disposition_route(
     entity_type: str, slug: str, body: EntityDispositionRequest,
 ) -> EntityDispositionResponse:
@@ -906,9 +923,13 @@ async def set_entity_disposition_route(
             status_code=400,
             detail=f"Invalid disposition '{body.disposition}' — must be one of {sorted(_VALID_DISPOSITIONS)}",
         )
-    ProjectRegistry().set_disposition_for_entity(
-        entity_type, slug, body.disposition, reason=body.reason,
-    )
+    registry = ProjectRegistry()
+    previous = (registry.get_disposition_for_entity(entity_type, slug) or {}).get("disposition", "")
+    with decision_log.disposition_decision(registry, entity_type, slug, body.disposition, previous,
+                                           _VALID_DISPOSITIONS, stage="scouting"):
+        registry.set_disposition_for_entity(
+            entity_type, slug, body.disposition, reason=body.reason,
+        )
     return EntityDispositionResponse(
         status="ok", entity_type=entity_type, entity_slug=slug, disposition=body.disposition,
     )

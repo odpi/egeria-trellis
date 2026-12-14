@@ -102,8 +102,26 @@ async function apiErrorFrom(res, path) {
   return err;
 }
 
+/** D0 decision trace: where the person is working when they choose (the open work list, else the open
+ *  investigation), sent on every write as `X-RE-Root` so the server records the choice under that root and never has
+ *  to guess it from membership. app.js registers the source; with none, or nothing open, no header is sent
+ *  ("unfiled"). */
+let decisionRootSource = () => '';
+export function setDecisionRootSource(fn) { decisionRootSource = typeof fn === 'function' ? fn : () => ''; }
+
+function withDecisionRoot(options) {
+  const method = String(options.method || 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD') return options;
+  let root = '';
+  try { root = String(decisionRootSource() || ''); } catch { root = ''; }
+  if (!root) return options;
+  const headers = options.headers instanceof Headers ? Object.fromEntries(options.headers.entries()) : { ...(options.headers || {}) };
+  return { ...options, headers: { ...headers, 'X-RE-Root': root } };
+}
+
 async function request(path, options = {}) {
   let res;
+  options = withDecisionRoot(options);
   try {
     res = await fetch(path, options);
   } catch (err) {

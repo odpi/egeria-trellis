@@ -18,6 +18,8 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from resource_explorer import decision_log
+
 router = APIRouter()  # prefix/tags applied in web/app.py, matching every other route module
 
 
@@ -441,6 +443,10 @@ async def bind_egeria_project(slug: str, req: EgeriaProjectBinding) -> dict:
 
 
 @router.post("/{slug}/promote")
+@decision_log.route("promote", "promote", entity_type="investigation", stage="investigation",
+                    root=lambda kw: ("investigation", kw["slug"]),
+                    choice=lambda kw, r: {k: v for k, v in decision_log.body_of(kw, "req").items()
+                                          if k in ("project_classification", "visibility")} or {"promoted": True})
 async def promote_to_egeria(slug: str, req: PromoteRequest | None = None) -> dict:
     """Create the Egeria side of this investigation — Project, working-set
     Collection, ResourceList and CollectionMembership.
@@ -510,6 +516,8 @@ async def promote_to_egeria(slug: str, req: PromoteRequest | None = None) -> dic
 
 
 @router.post("/{slug}/journal/publish")
+@decision_log.route("publish", "publish", entity_type="investigation", stage="investigation",
+                    root=lambda kw: ("investigation", kw["slug"]))
 async def publish_journal(slug: str, request: Request) -> dict:
     """Send the signed-in user's own journal entries to the investigation's Egeria Project, one Note each in the
     Project's NoteLog (`feedback_egeria.publish_my_feedback`, the machinery a resource's Publish uses). Entries
@@ -769,6 +777,11 @@ async def get_dispositions(slug: str) -> dict:
 
 
 @router.post("/{slug}/dispositions/{entity_type}/{entity_slug}")
+@decision_log.route("disposition", lambda kw: "set" if kw.get("disposition") else "clear", atomic=True,
+                    entity_type=lambda kw: kw["entity_type"], entity_slug=lambda kw: kw["entity_slug"],
+                    stage="investigation", root=lambda kw: ("investigation", kw["slug"]),
+                    offer=lambda kw: decision_log.working_set_offer(),
+                    choice=lambda kw, r: {"disposition": kw.get("disposition") or "undecided"})
 async def set_disposition(slug: str, entity_type: str, entity_slug: str,
                           disposition: str = "", rationale: str = "") -> dict:
     """Set (or clear) a resource's disposition within this investigation.

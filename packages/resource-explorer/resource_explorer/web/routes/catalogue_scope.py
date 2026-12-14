@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from resource_explorer import catalogue_commit as commit
 from resource_explorer import catalogue_scope as scope
+from resource_explorer import decision_log
 from resource_explorer.auth import get_current_user
 from resource_explorer.registry import ProjectRegistry
 
@@ -177,6 +178,9 @@ class CommitBody(BaseModel):
 
 
 @router.post("/{slug}/commit")
+@decision_log.route("scope", "confirm", entity_type="database", stage="catalogue",
+                    choice=lambda kw, r: {"refresh_now": kw["body"].refresh_now,
+                                          "reincluded": len(kw["body"].confirm_reinclude)})
 async def post_commit(slug: str, body: CommitBody, request: Request) -> dict:
     """Catalogue →. Re-validates against a fresh preview, records the curation,
     and queues the run. The body carries no scope: the record is the scope."""
@@ -339,6 +343,8 @@ async def post_nodes(slug: str, body: BulkBody, request: Request) -> dict:
 
 
 @router.post("/{slug}/node/confirm")
+@decision_log.route("scope", "confirm", entity_type="database", stage="catalogue",
+                    choice=lambda kw, r: decision_log.body_of(kw))
 async def post_confirm(slug: str, body: NodeBody, request: Request) -> dict:
     author = _require_author(request, "confirm a proposal")
     registry = _registry_for(slug)
@@ -348,6 +354,8 @@ async def post_confirm(slug: str, body: NodeBody, request: Request) -> dict:
 
 
 @router.post("/{slug}/node/override")
+@decision_log.route("override", "change", entity_type="database", stage="catalogue",
+                    choice=lambda kw, r: decision_log.body_of(kw))
 async def post_override(slug: str, body: NodeBody, request: Request) -> dict:
     author = _require_author(request, "override a proposal")
     registry = _registry_for(slug)
@@ -357,6 +365,8 @@ async def post_override(slug: str, body: NodeBody, request: Request) -> dict:
 
 
 @router.post("/{slug}/node/clear")
+@decision_log.route("override", "clear", entity_type="database", stage="catalogue",
+                    choice=lambda kw, r: decision_log.body_of(kw))
 async def post_clear(slug: str, body: NodeBody, request: Request) -> dict:
     author = _require_author(request, "clear a choice")
     registry = _registry_for(slug)

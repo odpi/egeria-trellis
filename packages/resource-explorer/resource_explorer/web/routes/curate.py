@@ -15,6 +15,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from resource_explorer import decision_log
 from resource_explorer.auth import get_current_user
 from resource_explorer.config import get_config
 from resource_explorer.feedback_store import FeedbackStore
@@ -500,6 +501,8 @@ def list_feedback(entity_type: str, slug: str) -> list[dict]:
 
 
 @router.post("/feedback/{entity_type}/{slug}")
+@decision_log.route("feedback", "give", entity_type=lambda kw: kw["entity_type"], stage="curate",
+                    choice=lambda kw, r: {"rating": kw["body"].rating, "category": kw["body"].category})
 def add_feedback(entity_type: str, slug: str, body: FeedbackCreate, request: Request) -> dict:
     author = _require_author(request, "leave feedback")
     if not body.message.strip():
@@ -616,6 +619,10 @@ def list_blueprint_verdicts(entity_type: str, slug: str) -> dict[str, dict]:
 
 
 @router.post("/blueprint-verdicts/{entity_type}/{slug}")
+@decision_log.route("proposal", lambda kw: decision_log.verdict_action(kw["body"].verdict),
+                    entity_type=lambda kw: kw["entity_type"], stage="curate",
+                    choice=lambda kw, r: {k: getattr(kw["body"], k) for k in
+                                          ("perspective", "cluster_name", "verdict", "shape", "identifier")})
 def add_blueprint_verdict(entity_type: str, slug: str, body: BlueprintVerdictCreate) -> dict:
     if not body.perspective.strip() or not body.cluster_name.strip():
         raise HTTPException(status_code=400, detail="perspective and cluster_name must not be empty")
