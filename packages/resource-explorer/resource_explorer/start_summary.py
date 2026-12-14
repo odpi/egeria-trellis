@@ -73,8 +73,11 @@ LABEL_ONE = {"files": "file", "data files": "data file", "kinds of data found": 
              "tables": "table", "columns": "column", "files written here": "file written here",
              "formats offered": "format offered"}
 
-# Activity statuses that mean a run is still going (registry ActivityEntry, fs-press-queue.js:47).
-LIVE_STATUSES = frozenset({"running", "queued", "claimed", "pending", "submitted"})
+# Activity statuses that mean a run is still going (registry ActivityEntry, fs-press-queue.js:47). Not `pending`: the
+# only activity rows written with it are a publish waiting for a private investigation's owner (private_publish
+# WAITING_STATUS), which is a wait, not a run, and an RFA, which is a request; a card shows a wait as its own line
+# (`publish_waits`) and never polls for it.
+LIVE_STATUSES = frozenset({"running", "queued", "claimed", "submitted"})
 FAILED_STATUSES = frozenset({"error", "failed"})
 
 #: Dispositions Start hides until asked (slice d): the page lists them, and its disposition chips leave them off by
@@ -447,6 +450,24 @@ def _activity(registry, kind: str, slug: str) -> dict:
             if live else "", "last_activity_at": (rows[0].get("ts") if rows else None), "last_run_failed": failed,
             "last_run_label": label, "last_run_overview": overview,
             "last_run_stage": "scouting" if overview else stage}
+
+
+def _publish_waits(registry, kind: str, slug: str, viewer_id: str, now: datetime | None = None) -> list[dict]:
+    """The resource's open publish waits, after closing what is due (`publish_waits.sweep`), as the card says them:
+    `yours` for the owner it waits on; else "waiting for <owner> to publish since <date>", and whether this viewer
+    is the person it ran as (`withdraw`; the server checks again on the press)."""
+    from resource_explorer import publish_waits
+
+    out = []
+    for w in publish_waits.sweep(registry, ENTITY_TYPE[kind], slug, now=now):
+        yours = bool(viewer_id) and viewer_id == w["owner"]
+        words = ("publish: this waits for you to publish its private survey report" if yours
+                 else f"waiting for {w['owner'] or 'its owner'} to publish since {_date(w['since'])}")
+        if w.get("close_failed"):
+            words += " · it is due to close, but could not be closed just now"
+        out.append({"id": w["id"], "owner": w["owner"], "since": w["since"], "yours": yours, "words": words,
+                    "withdraw": bool(viewer_id) and viewer_id in {w["asked_by"], w["owner"]} - {""}})
+    return out
 
 
 def _run_label(row: dict) -> str:
@@ -1017,6 +1038,17 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
     # T71-8b (review of #1242): counted, but not one of the card's three needs lines, so it never pushes a real need
     # out of view; the failure shows as its own line above them (`last_run_problem`), with its own next action.
     failed_counts = bool(act.get("last_run_failed") and not act["in_flight"])
+    # A publish waiting for a private investigation's owner: for the owner, a needs line (publish); for anyone else a
+    # plain line, withdrawable by the person it ran as. Closes that are due are written as the card is read.
+    waits = [] if kind == "open_data" else _read(
+        "the publish waits", lambda: _publish_waits(registry, kind, slug, viewer_id, now), kind, slug)
+    if waits == COULD_NOT_READ:
+        unread_parts.append("the publish waits")
+        needs.append({"count": None, "words": "the publish waits could not be read", "counts": True,
+                      "could_not_read": True, "link": _link(kind, slug)})
+        waits = []
+    needs += [{"count": None, "words": w["words"], "counts": True, "waits_for_you": True,
+               "link": _link(kind, slug, section="publish")} for w in waits if w["yours"]]
     needs += [{**n, "counts": True} for n in got["needs"]]
     if kind != "open_data":
         if got.get("description") is not None and not (got.get("description") or "").strip():
@@ -1049,6 +1081,7 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
             "in_flight_since": act.get("in_flight_since"),
             "last_activity_at": act["last_activity_at"], "last_run_failed": act.get("last_run_failed", ""),
             "last_run_problem": problem,
+            "publish_waits": [w for w in waits if not w["yours"]],
             "published": published,
             "disposition": disposition, "taken_on": taken_on,
             "needs_attention": attention,
