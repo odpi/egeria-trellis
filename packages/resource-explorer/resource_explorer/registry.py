@@ -16517,6 +16517,18 @@ class ProjectRegistry:
             ).rowcount
         return bool(n)
 
+    def activity_ids_present(self, ids: list[str]) -> set[str]:
+        """Which of `ids` have an activity row, however old (asked by id, not by scanning the newest N rows)."""
+        want = [str(i) for i in ids if i]
+        found: set[str] = set()
+        with self._conn() as conn:
+            for k in range(0, len(want), 500):
+                part = want[k:k + 500]
+                rows = conn.execute(f"SELECT id FROM activity_log WHERE id IN ({','.join('?' * len(part))})",  # noqa: S608
+                                    tuple(part)).fetchall()
+                found.update(str(r["id"] if hasattr(r, "keys") else r[0]) for r in rows)
+        return found
+
     @staticmethod
     def _insert_activity(conn, entry: ActivityEntry) -> None:
         """The activity upsert, on a connection the caller owns (so a write can put its activity row in the same

@@ -230,3 +230,37 @@ def test_egeria_poll_success_with_no_report_after_the_trigger_is_not_known(monke
     _patch_egeria(monkeypatch, "COMPLETED", [{"guid": "old", "surveyed_at": "2026-12-01T00:00:00+00:00"}])
     state, words, _ = w.egeria_poll(WAIT)
     assert state == "not_known" and "could not be identified" in words
+
+
+def test_egeria_poll_unknown_status_is_running_not_a_failure(monkeypatch):
+    # pyegeria answering with no element (e.g. "No elements found") reads back as no activityStatus: "UNKNOWN".
+    _patch_egeria(monkeypatch, "UNKNOWN")
+    state, words, report = w.egeria_poll(WAIT)
+    assert state == "running" and report == "" and "could not be read" in words
+
+
+def test_an_unknown_state_stays_open_then_closes_as_not_known_when_it_expires(registry, monkeypatch):
+    monkeypatch.delenv(w.WAIT_DAYS_ENV, raising=False)
+    _patch_egeria(monkeypatch, "UNKNOWN")
+    rid = _pending(registry, ts=(NOW - timedelta(hours=3)).isoformat())
+    assert [x["id"] for x in w.settle(registry, now=NOW, poll=w.egeria_poll)] == [rid]
+    assert _closes(registry, rid) == []
+    w.settle(registry, now=NOW + timedelta(days=3), poll=w.egeria_poll)
+    [c] = _closes(registry, rid)
+    assert c["status"] == w.CLOSE_STATUS["not_known"] and "ended UNKNOWN" not in c["summary"]
+
+
+def test_a_close_older_than_any_recent_window_still_counts(registry):
+    from resource_explorer.activity_logger import _now
+    from resource_explorer.registry import ActivityEntry
+
+    rid = _pending(registry, ts="2026-01-01T00:00:00+00:00")
+    w.settle(registry, now=NOW, poll=_fixed("finished", "done", "r"))
+    with registry._conn() as conn:
+        conn.execute("UPDATE activity_log SET ts = ? WHERE id = ?", ("2026-01-01T00:00:01+00:00", f"{rid}{w.CLOSE_SUFFIX}"))
+    for i in range(2100):   # newer survey rows push the close out of any newest-N window
+        registry.write_activity_once(ActivityEntry(
+            id=f"later-{i}", ts=_now(), operation="survey", intent="assessment", entity_type="database",
+            entity_slug="other", entity_name="Other", entity_location="", status="ok", summary="", detail=""))
+    poll = _fixed("running")
+    assert w.settle(registry, now=NOW, poll=poll) == [] and poll.calls == []

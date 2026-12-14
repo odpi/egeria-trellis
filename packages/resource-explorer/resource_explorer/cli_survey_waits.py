@@ -96,9 +96,8 @@ def open_rows(registry) -> list[dict]:
     rows = registry.list_activity(entity_type="database", operation="survey", status="pending", limit=500)
     if not rows:
         return []
-    closes = {str(r.get("id") or "") for r in registry.list_activity(entity_type="database", operation="survey",
-                                                                      limit=2000)
-              if str(r.get("detail") or "").startswith(CLOSE_MARK)}
+    # Asked by id: a close older than any recent window still counts, so a closed row is never polled again.
+    closes = registry.activity_ids_present([f"{r.get('id')}{CLOSE_SUFFIX}" for r in rows])
     return [describe(r) for r in rows if f"{r.get('id')}{CLOSE_SUFFIX}" not in closes]
 
 
@@ -114,7 +113,8 @@ def _close(registry, wait: dict, how: str, words: str) -> bool:
 
 
 def egeria_poll(wait: dict) -> tuple[str, str, str]:
-    """Read the engine action once, with the resolver's polling and no wait. Still active: ("running", "", "").
+    """Read the engine action once, with the resolver's polling and no wait. Still active, or its state unreadable
+    ("UNKNOWN"): ("running", ...).
     Successful and its report identified: ("finished", words, report guid). A failure: ("failed", Egeria's words, "").
     Successful but the report cannot be identified: ("not_known", the resolver's reason, "")."""
     from resource_explorer.surveyors.database.egeria_database_surveyor import EgeriaDatabaseSurveyor
@@ -134,6 +134,10 @@ def egeria_poll(wait: dict) -> tuple[str, str, str]:
         status, message = _poll_action_status(metadata_expert, wait["guid"], 0, 0)
     except EgeriaEngineActionTimeoutError:
         return "running", "", ""
+    if status == "UNKNOWN":
+        # No activityStatus could be read (pyegeria answered with no element, or not a dict): the outcome is not known
+        # yet, so the row stays open and closes as not known only when it expires. Never a permanent failure.
+        return "running", "Egeria's survey state could not be read", ""
     if status not in _SUCCESS_STATUSES:
         return "failed", f"Egeria's survey ended {status}" + (f": {message}" if message else ""), ""
     if not wait["database_guid"]:
