@@ -522,6 +522,11 @@ async def add_to_investigation(slug: str, body: AddToInvestigation) -> dict:
     if not inv:
         raise HTTPException(status_code=404,
                             detail=f"Investigation {body.investigation!r} not found")
+    from resource_explorer.investigation_rights import caller_refusal
+
+    refused = caller_refusal(inv)           # W8 row 24: the members route's own rule, before anything is written
+    if refused:
+        raise HTTPException(status_code=403, detail=refused)
     if inv.get("status") not in (None, "", "open"):
         raise HTTPException(
             status_code=409,

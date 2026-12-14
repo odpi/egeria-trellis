@@ -168,6 +168,14 @@ def decisions(monkeypatch):
     return seen
 
 
+@pytest.fixture(autouse=True)
+def _owner_rule_passes(monkeypatch):
+    """These tests pin Egeria zone access on the investigation routes, as USER on OWNER's investigation. Who may
+    change an investigation at all (its owner or an admin, W8 row 24) is asked first and is pinned on its own in
+    tests/test_investigation_owner_check.py; here it passes, so the zone check is what each test reaches."""
+    monkeypatch.setattr("resource_explorer.investigation_rights.change_rights", lambda inv, identity: (True, ""))
+
+
 # ── the route table ──────────────────────────────────────────────────────────────────────────────────────
 
 #: A private investigation, not yet in Egeria: promote creates its Project in [SECURED (the private zone), OWNER].

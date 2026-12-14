@@ -21,6 +21,23 @@ from pydantic import BaseModel, Field
 router = APIRouter()  # prefix/tags applied in web/app.py, matching every other route module
 
 
+def _require_change(slug: str):
+    """W8 row 24: the front of every write route that changes an investigation. The row (404 when missing or not
+    visible to the caller, exactly as `get_investigation`), then the caller's rights (403 with words: the owner, or a
+    Portal admin or curator; `investigation_rights`). A refusal changes nothing: it is asked before any write."""
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.investigation_rights import change_rights
+
+    reg = _registry()
+    inv = reg.get_investigation(slug)
+    if not inv:
+        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    allowed, words = change_rights(inv, caller())
+    if not allowed:
+        raise HTTPException(status_code=403, detail=words)
+    return reg, inv
+
+
 class InvestigationCreate(BaseModel):
     display_name: str
     description: str = ""
@@ -337,9 +354,7 @@ async def add_member(slug: str, req: MemberAdd) -> list[dict]:
         raise HTTPException(status_code=422, detail=(
             f"'{req.entity_type}' is not a kind an investigation can hold; "
             f"the kinds are {', '.join(MEMBER_ENTITY_TYPES)}."))
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
     ws = reg.get_or_create_working_set(slug)
     reg.add_working_set_member(
         ws["slug"], req.entity_type, req.entity_slug,
@@ -350,9 +365,7 @@ async def add_member(slug: str, req: MemberAdd) -> list[dict]:
 
 @router.delete("/{slug}/members/{entity_type}/{entity_slug}")
 async def remove_member(slug: str, entity_type: str, entity_slug: str) -> list[dict]:
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
     ws_slug = reg.investigation_working_set_slug(slug)
     if ws_slug:
         reg.remove_working_set_member(ws_slug, entity_type, entity_slug)
@@ -361,9 +374,7 @@ async def remove_member(slug: str, entity_type: str, entity_slug: str) -> list[d
 
 @router.post("/{slug}/close")
 async def close_investigation(slug: str) -> dict:
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
     return reg.close_investigation(slug)
 
 
@@ -371,9 +382,7 @@ async def close_investigation(slug: str) -> dict:
 async def suspend_investigation(slug: str) -> dict:
     """Pause without unbinding — see INVESTIGATION_STATUSES for why this is a
     different word from `closed` rather than the same action under a nicer name."""
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
     return reg.set_investigation_status(slug, "suspended")
 
 
@@ -382,9 +391,7 @@ async def reopen_investigation(slug: str) -> dict:
     """The route that did not exist: `close` had no way back except a direct
     SQL update, which is what turned one accidental click into a data-recovery
     incident. Works from either `closed` or `suspended` — both land on `open`."""
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
     return reg.set_investigation_status(slug, "open")
 
 
@@ -397,9 +404,7 @@ async def bind_egeria_project(slug: str, req: EgeriaProjectBinding) -> dict:
     setting. Two controls answering "which project does this work belong to"
     is two answers to one question.
     """
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
     # Brief Z3: the working set this may create under the Project (CREATE on the Project's zones, ATTACH), checked
     # before the binding is recorded so a refusal changes nothing.
     from resource_explorer.workflows.egeria_work_access import bind_writes
@@ -449,10 +454,7 @@ async def promote_to_egeria(slug: str, req: PromoteRequest | None = None) -> dic
         EgeriaInvestigationPublisher,
     )
 
-    reg = _registry()
-    inv = reg.get_investigation(slug)
-    if not inv:
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, inv = _require_change(slug)
 
     # F56: the dialog's kind + visibility. Validated here so a bad answer is a 400 before anything is asked of
     # Egeria; the access check below then judges the Project that will actually be sent (its zones follow the
@@ -537,9 +539,7 @@ async def publish_journal(slug: str, request: Request) -> dict:
 async def update_investigation(slug: str, req: InvestigationUpdate) -> dict:
     """Rename or re-describe. The slug is an identifier and never changes —
     members, the Egeria binding and inherited context rows all reference it."""
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
     try:
         return reg.update_investigation(
             slug, display_name=req.display_name, description=req.description,
@@ -644,9 +644,7 @@ async def reclassify_investigation(slug: str, req: ReclassifyRequest) -> dict:
         InvestigationReclassifier,
     )
 
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
 
     # In a thread for the same reason promote is: pyegeria's synchronous methods
     # drive their own event loop and raise inside a running one. `asyncio.to_thread`
@@ -693,9 +691,7 @@ async def relink_members(slug: str) -> dict:
         EgeriaInvestigationPublisher,
     )
 
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
     # Brief Z3: the Folio's end (ATTACH, judged on its Project) once, then each member's end inside relink; a
     # refused member is reported with its words and the rest are linked; 403 when nothing is permitted.
     from resource_explorer.workflows.egeria_work_access import investigation_member_refusal, relink_writes
@@ -747,10 +743,7 @@ async def sync_egeria_project(slug: str) -> dict:
         EgeriaInvestigationPublisher,
     )
 
-    reg = _registry()
-    inv = reg.get_investigation(slug)
-    if not inv:
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, inv = _require_change(slug)
     # Brief Z3: UPDATE_PROPERTIES on the bound Project, as the caller.
     from resource_explorer.workflows.egeria_work_access import sync_writes
 
@@ -784,9 +777,7 @@ async def set_disposition(slug: str, entity_type: str, entity_slug: str,
     it, because "we have not decided yet" is a real state and losing the
     resource would be the wrong way to express it.
     """
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
     if disposition and disposition != "undecided" and disposition not in reg.WORKING_SET_DISPOSITIONS:
         raise HTTPException(
             status_code=400,

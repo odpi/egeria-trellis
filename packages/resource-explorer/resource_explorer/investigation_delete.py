@@ -136,16 +136,9 @@ def delete_rights(inv: dict, identity) -> tuple[bool, str]:
 
     ``identity`` is ``a2a_auth.caller()``: owner = the signed-in user whose id equals ``created_by``; admin = a
     signed-in user whose Portal role is in ``CURATOR_ROLES`` (the same override ``curation_access`` rule 2 uses)."""
-    from resource_explorer.workflows.curate import CURATOR_ROLES
+    from resource_explorer.investigation_rights import rights
 
-    if identity is None or getattr(identity, "auth_source", "") == "anonymous" or not getattr(identity, "user_id", ""):
-        return False, WORDS["sign_in"]
-    if (getattr(identity, "role", "") or "").lower() in CURATOR_ROLES:
-        return True, ""
-    owner = (inv.get("created_by") or "").strip()
-    if owner and owner == identity.user_id:
-        return True, ""
-    return False, WORDS["not_yours"] if owner else WORDS["ownerless"]
+    return rights(inv, identity, WORDS)       # W8 row 24: the one rule every write route asks, with Delete's words
 
 
 @dataclass
