@@ -413,7 +413,8 @@ def test_defining_an_investigation_is_recorded_under_its_own_root(reg):
     assert all((x["root_type"], x["root_slug"]) == ("investigation", slug) for x in rows)
     assert all(x["visibility"] == "creator-only" for x in rows), "a private investigation's definition stays private"
     created = json.loads(rows[0]["choice_json"])
-    assert created["description"]["new"] == {"length": 500}, "a long text is recorded as its length, never the text"
+    assert created["description"]["new"] == {"head": "h" * 200, "more": 300, "length": 500}, \
+        "a long text keeps its first 200 characters and says how much more there was"
     edit = json.loads(rows[1]["choice_json"])
     assert edit == {"display_name": {"old": "Customer study", "new": "Customer 360"}}
     assert json.loads(rows[2]["choice_json"])["status"]["new"] == "closed"

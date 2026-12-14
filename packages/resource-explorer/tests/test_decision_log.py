@@ -265,3 +265,13 @@ def test_older_activity_rows_read_back_with_blank_new_columns(reg):
     with reg._conn() as conn:
         a = dict(conn.execute("SELECT actor, root_type, root_slug FROM activity_log WHERE id = 'old-1'").fetchone())
     assert a == {"actor": "", "root_type": "", "root_slug": ""}
+
+
+def test_a_long_text_keeps_its_first_200_characters_and_says_how_much_more():
+    text = "é" * 150 + "ü" * 100 + "🙂" * 5            # multi-byte characters: the cut counts characters
+    short = dl._short(text)
+    assert short == {"head": "é" * 150 + "ü" * 50, "more": 55, "length": 255}
+    assert len(short["head"]) == dl.HEAD_CHARS <= dl.MAX_VALUE_CHARS
+    assert dl._short("x" * 200) == "x" * 200, "200 characters or fewer is kept whole"
+    assert dl.changes({"goal": "old"}, {"goal": text})["goal"]["new"] == short
+

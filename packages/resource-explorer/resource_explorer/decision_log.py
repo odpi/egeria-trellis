@@ -377,11 +377,16 @@ def verdict_action(verdict: str) -> str:
     return "set"
 
 
+#: How much of a long text a choice keeps.
+HEAD_CHARS = 200
+
+
 def _short(value):
-    """A value as a choice may hold it: text over 200 characters becomes its length (a choice holds references and
-    small values, never a long text a person wrote)."""
-    if isinstance(value, str) and len(value) > 200:
-        return {"length": len(value)}
+    """A value as a choice may hold it: text over 200 characters keeps its first 200 characters and says how much
+    more there was, ``{"head": ..., "more": N, "length": total}`` (the project owner, 2026-12-14). Cut on a character
+    boundary (a Python string slice counts characters, never bytes). The head fits under ``MAX_VALUE_CHARS``."""
+    if isinstance(value, str) and len(value) > HEAD_CHARS:
+        return {"head": value[:HEAD_CHARS], "more": len(value) - HEAD_CHARS, "length": len(value)}
     if isinstance(value, (list, tuple)):
         return [_short(v) for v in list(value)[:200]]
     if isinstance(value, dict):
@@ -391,7 +396,7 @@ def _short(value):
 
 def changes(old: dict | None, new: dict, keys=None) -> dict:
     """What an edit changed: ``{field: {"old": ..., "new": ...}}`` for each field whose value differs (``keys`` limits
-    which). Long texts appear as their length."""
+    which). A long text keeps its first 200 characters and says how much more there was (``_short``)."""
     old = old or {}
     out = {}
     for k in (keys if keys is not None else new.keys()):
