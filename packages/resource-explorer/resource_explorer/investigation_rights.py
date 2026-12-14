@@ -81,8 +81,12 @@ def owner_rights(identity) -> tuple[bool, str]:
 
 def page_rights(inv: dict, identity) -> dict:
     """What the investigation page may offer this caller, asked once from the same rules the write routes use:
-    ``can_change`` with the refusal's ``words`` (shown once, near the top), and ``can_set_owner``."""
+    ``can_change`` with the refusal's ``words`` (shown once, near the top), ``can_delete`` with Delete's own words
+    (``investigation_delete.delete_rights``), and ``can_set_owner``."""
+    from resource_explorer.investigation_delete import delete_rights
+
     allowed, words = change_rights(inv, identity)
-    return {"can_change": allowed, "words": words, "can_set_owner": owner_rights(identity)[0],
-            "owner": (inv.get("created_by") or "").strip()}
+    may_delete, delete_words = delete_rights(inv, identity)     # Delete's own rule and words, as its route asks
+    return {"can_change": allowed, "words": words, "can_delete": may_delete, "delete_words": delete_words,
+            "can_set_owner": owner_rights(identity)[0], "owner": (inv.get("created_by") or "").strip()}
 

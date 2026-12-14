@@ -17,7 +17,7 @@ const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 const NOT_YOURS = 'Only the person who created this investigation, or a Portal admin or curator, can change it.';
 const OWNERLESS = 'This investigation has no recorded owner, so only a Portal admin or curator can change it, or give it an owner.';
 
-async function setUp({ rights, status = 'open', refuse = null, createdBy = 'owen', role = 'user', members = [] } = {}) {
+async function setUp({ rights, status = 'open', refuse = null, createdBy = 'owen', role = 'user', members = [], promoted = false, isMine = false } = {}) {
   const calls = [];
   const { document, window } = makeDomEnvironment();
   globalThis.fetch = async (url, opts = {}) => {
@@ -38,7 +38,8 @@ async function setUp({ rights, status = 'open', refuse = null, createdBy = 'owen
     if (u === '/api/investigations/classifications') return ok({ classifications: [], bindings: [] });
     if (/^\/api\/investigations\/c360$/.test(u)) {
       return ok({ slug: 'c360', display_name: 'Customer 360', status, description: 'd', project_classification: 'StudyProject',
-        purposes: [], visibility: 'shared', is_mine: false, created_by: createdBy, egeria_project_guid: null,
+        purposes: [], visibility: 'shared', is_mine: isMine, created_by: createdBy, egeria_project_guid: promoted ? 'proj-guid' : null,
+        egeria_project_qualified_name: promoted ? 'Project::Investigation::c360' : '',
         delete_stop: null, ...(rights === undefined ? {} : { rights }) });
     }
     return ok([]);
@@ -142,3 +143,40 @@ test('a refused set owner shows the server\'s words, and a blank owner is not se
   await tick(150);
   assert.equal(text(q(t, '#inv-owner-error')), 'Only a Portal admin or curator can set an investigation\'s owner.');
 });
+
+const confirmAll = (t) => {
+  const obs = new t.document.defaultView.MutationObserver(() => { t.document.querySelector('[data-confirm-yes]')?.click(); });
+  obs.observe(t.document.body, { childList: true, subtree: true });
+};
+
+test('a promoted investigation: Unbind, Relink and Publish again are disabled too', async () => {
+  const t = await setUp({ promoted: true, rights: { can_change: false, words: NOT_YOURS, can_delete: false, delete_words: 'x', can_set_owner: false, owner: 'owen' } });
+  for (const sel of ['[data-act="inv-unbind"]', '[data-act="inv-relink"]', '[data-act="inv-sync"]']) {
+    const c = q(t, sel);
+    assert.ok(c, `${sel} is on the page`);
+    assert.equal(c.disabled, true, `${sel} is disabled`);
+  }
+});
+
+test('Delete follows its own rule: disabled with its words when this caller may not delete', async () => {
+  const DEL = 'Only the person who created this investigation, or a Portal admin or curator, can delete it.';
+  const t = await setUp({ isMine: true, rights: { can_change: true, words: '', can_delete: false, delete_words: DEL, can_set_owner: false, owner: 'owen' } });
+  const b = q(t, '[data-act="inv-delete"]');
+  assert.ok(b);
+  assert.equal(b.disabled, true);
+  assert.equal(b.title, DEL);
+  const ok = await setUp({ isMine: true, rights: { can_change: true, words: '', can_delete: true, delete_words: '', can_set_owner: false, owner: 'me' } });
+  assert.equal(q(ok, '[data-act="inv-delete"]').disabled, false);
+});
+
+test('a refused unbind shows the server\'s words on the button', async () => {
+  const t = await setUp({ promoted: true, refuse: NOT_YOURS, rights: undefined });
+  confirmAll(t);
+  q(t, '[data-act="inv-unbind"]').click();
+  await tick(150);
+  assert.deepEqual(t.calls.map((c) => c[1]), ['/api/investigations/c360/egeria-project']);
+  const note = q(t, '[data-act="inv-unbind"]').nextElementSibling;
+  assert.ok(note && note.hasAttribute('data-inline-note'));
+  assert.equal(text(note), NOT_YOURS);
+});
+

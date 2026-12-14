@@ -70,10 +70,16 @@ def _set_owner(slug, owner, who, role="user"):
 
 
 def test_the_get_says_what_this_caller_may_change(reg):
-    assert _get("study", OWNER) == {"can_change": True, "words": "", "can_set_owner": False, "owner": OWNER}
+    from resource_explorer.investigation_delete import WORDS as DELETE_WORDS
+
+    yes = {"can_delete": True, "delete_words": ""}
+    assert _get("study", OWNER) == {"can_change": True, "words": "", "can_set_owner": False, "owner": OWNER, **yes}
     assert _get("study", OTHER) == {"can_change": False, "words": CHANGE_WORDS["not_yours"],
+                                    "can_delete": False, "delete_words": DELETE_WORDS["not_yours"],
                                     "can_set_owner": False, "owner": OWNER}
-    assert _get("study", ADMIN, "admin") == {"can_change": True, "words": "", "can_set_owner": True, "owner": OWNER}
+    assert _get("study", ADMIN, "admin") == {"can_change": True, "words": "", "can_set_owner": True, "owner": OWNER,
+                                             **yes}
+    assert _get("orphan", OTHER)["delete_words"] == DELETE_WORDS["ownerless"], "Delete's own words, from its rule"
     assert _get("orphan", OTHER)["words"] == CHANGE_WORDS["ownerless"]
     assert "give it an owner" in CHANGE_WORDS["ownerless"], "an ownerless one says who can give it an owner"
     assert _get("orphan", ADMIN, "curator")["can_set_owner"] is True

@@ -564,6 +564,7 @@ async function renderDetail(slug) {
 
   bindDetail(inv, members);
   if (!rights.can_change) disableChanges($('content'));
+  if (rights.can_delete === false) disableDelete($('content'), rights.delete_words);
   mountDataRequestBand(document.getElementById('inv-data-request'), inv.slug);
   loadJournal(inv, stale);
 }
@@ -1087,9 +1088,15 @@ function bindDetail(inv, members) {
     });
   });
 
-  el.querySelector('[data-act="inv-unbind"]')?.addEventListener('click', async () => {
+  el.querySelector('[data-act="inv-unbind"]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
     if (!(await inPageConfirm({ title: 'Unbind?', message: 'Unbind this investigation from its Egeria Project? The Egeria Project itself is not deleted.', confirmLabel: 'Unbind' }))) return;
-    await bindInvestigationEgeriaProject(inv.slug, { status: 'unset' });
+    try {
+      await bindInvestigationEgeriaProject(inv.slug, { status: 'unset' });
+    } catch (err) {
+      inlineNote(btn, refusedWords(err));
+      return;
+    }
     await refreshInvestigationsAndSidebar();
     renderDetail(inv.slug);
   });
@@ -1311,7 +1318,9 @@ function bindDetail(inv, members) {
 export function disableChanges(root) {
   const sel = ['[data-act="inv-edit"]', '[data-act="inv-reclassify"]', '[data-act="inv-suspend"]',
     '[data-act="inv-close"]', '[data-act="inv-reopen"]', '[data-act="inv-bind"]', '[data-act="inv-promote"]',
-    '[data-act="inv-add-menu"]', '[data-act="inv-add-member"]', '[data-remove-member]', '[data-disposition]',
+    '[data-act="inv-add-menu"]', '[data-act="inv-add-member"]', '[data-act="inv-add-from-file"]',
+    '[data-act="inv-unbind"]', '[data-act="inv-relink"]', '[data-act="inv-sync"]',
+    '[data-remove-member]', '[data-disposition]',
     '#inv-add-type', '#inv-add-slug', '#inv-add-rationale'].join(',');
   root.querySelectorAll(sel).forEach((c) => {
     c.disabled = true;
@@ -1319,3 +1328,15 @@ export function disableChanges(root) {
     c.setAttribute('data-rights-disabled', '');
   });
 }
+
+/** Delete follows its own rule (the owner, or a Portal admin or curator): when this caller may not, the button is
+ *  disabled with the server's words as its title, not refused after the press. */
+export function disableDelete(root, words) {
+  const b = root.querySelector('[data-act="inv-delete"]');
+  if (!b) return;
+  b.disabled = true;
+  b.setAttribute('aria-disabled', 'true');
+  b.setAttribute('data-rights-disabled', '');
+  if (words) b.title = words;
+}
+
