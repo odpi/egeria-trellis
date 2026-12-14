@@ -13626,6 +13626,18 @@ class ProjectRegistry:
                 return disp
         return ""
 
+    def set_investigation_owner(self, slug: str, owner: str) -> dict | None:
+        """Give an investigation an owner (its ``created_by``, the id ``investigation_rights`` compares): an admin's
+        or curator's act (the route asks). Returns the updated row, or None when there is no such investigation.
+        A private investigation becomes the new owner's to see, as ownership and visibility are one column."""
+        owner = (owner or "").strip()
+        if not owner:
+            raise ValueError("an owner is a user id; blank is not an owner")
+        with self._conn() as conn:
+            n = conn.execute("UPDATE investigations SET created_by = ?, updated_at = ? WHERE slug = ?",
+                             (owner, now_utc_iso(), slug)).rowcount
+        return self.get_investigation(slug, user_id=SHARED_USER_ID) if n else None
+
     def update_investigation(self, slug: str, *, display_name: str | None = None,
                              description: str | None = None,
                              purposes: list[str] | None = None,

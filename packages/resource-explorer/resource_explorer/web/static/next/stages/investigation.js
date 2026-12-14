@@ -43,7 +43,7 @@ import {
   listInvestigations, getInvestigationClassifications,
   getInvestigation, createInvestigation, updateInvestigation,
   listInvestigationMembers, addInvestigationMember, removeInvestigationMember,
-  closeInvestigation, suspendInvestigation, reopenInvestigation,
+  closeInvestigation, suspendInvestigation, reopenInvestigation, setInvestigationOwner,
   bindInvestigationEgeriaProject, promoteInvestigation, reclassifyInvestigation,
   relinkInvestigationMembers, syncInvestigationEgeria, getInvestigationLinkStatus,
   getInvestigationDispositions, setInvestigationDisposition, getInvestigationNextSteps,
@@ -490,6 +490,9 @@ async function renderDetail(slug) {
   if (stale()) return;
 
   const isCurrent = inv.slug === state.investigation;
+  // What this caller may change, asked once by the server from the rule every write route uses. An older server
+  // sends no `rights`: everything stays offered and a refusal still shows the server's words after the press.
+  const rights = inv.rights || { can_change: true, words: '', can_set_owner: false, owner: inv.created_by || '' };
   const lifecycleButtons = inv.status === 'open'
     ? `<button data-act="inv-suspend" class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60">Suspend</button>
        <button data-act="inv-close" class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60">Close</button>`
@@ -506,6 +509,7 @@ async function renderDetail(slug) {
       ${inv.visibility === 'creator-only' ? `<span title="${esc(inv.visibility_note || 'only its creator sees it in Resource Explorer')}">· 🔒</span>` : ''}
     </div>
     <p class="max-w-[70ch] text-answer text-ink">${esc(inv.description || 'No description.')}</p>
+    ${rightsNoteHtml(rights)}
     <div class="mb-s3 flex flex-wrap gap-s2">
       <button data-act="inv-make-current" class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60" ${isCurrent ? 'disabled' : ''}>${
         isCurrent ? 'Current investigation' : 'Make current'}</button>
@@ -513,7 +517,10 @@ async function renderDetail(slug) {
       <button data-act="inv-reclassify" class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60">Reclassify…</button>
       ${lifecycleButtons}
       ${mayOfferDelete(inv, state.me) ? deleteButtonHtml() : ''}
+      ${rights.can_set_owner ? `<button data-act="inv-set-owner" type="button" class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60">${
+        rights.owner ? 'Change owner…' : 'Set owner…'}</button>` : ''}
     </div>
+    <div id="inv-owner-form"></div>
     <div id="inv-delete-result"></div>
     <div id="inv-edit-form"></div>
     <div id="inv-reclass-form"></div>
@@ -556,6 +563,7 @@ async function renderDetail(slug) {
     <div id="inv-journal"><p class="text-caveat text-ink-muted">Loading the journal…</p></div>`;
 
   bindDetail(inv, members);
+  if (!rights.can_change) disableChanges($('content'));
   mountDataRequestBand(document.getElementById('inv-data-request'), inv.slug);
   loadJournal(inv, stale);
 }
@@ -627,6 +635,55 @@ async function loadJournal(inv, stale) {
       btn.disabled = false;
       note.textContent = err.loginRequired ? 'Sign in to publish.' : `Not published: ${err.message}`;
     }
+  });
+}
+
+/** The words of a refused press: the server's own (a 403 carries who may change this), else what failed. */
+export function refusedWords(err) {
+  const words = String((err && err.message) || 'no reason given');
+  return err && err.status === 403 ? words : `not done: ${words}`;
+}
+
+/** The reason this caller cannot change the investigation, said once near the top (the controls below are
+ *  disabled, not refused after the press). An ownerless investigation says who can give it an owner. */
+export function rightsNoteHtml(rights) {
+  if (!rights || rights.can_change) {
+    return rights && !rights.owner && rights.can_set_owner
+      ? '<p data-inv-rights-note class="mb-s2 max-w-[70ch] text-caveat text-ink-muted">This investigation has no recorded owner. You can give it one: Set owner…</p>'
+      : '';
+  }
+  return `<p data-inv-rights-note role="note" class="mb-s2 max-w-[70ch] text-caveat text-state-warn">${esc(rights.words)}</p>`;
+}
+
+/** Set or change the owner: an admin's or curator's act (the server refuses anyone else, with words). */
+function openOwnerForm(inv) {
+  const host = $('inv-owner-form');
+  if (!host) return;
+  if (host.innerHTML.trim()) { host.innerHTML = ''; return; }
+  host.innerHTML = `<div data-inv-owner-form class="mb-s3 flex flex-wrap items-center gap-s2 text-caveat">
+      <label for="inv-owner-id" class="text-ink-muted">Owner (user id)</label>
+      <input id="inv-owner-id" type="text" value="${esc(inv.created_by || '')}"
+        class="rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink">
+      <button id="inv-owner-save" type="button" class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60">Save</button>
+      <button id="inv-owner-cancel" type="button" class="cursor-pointer bg-transparent text-caveat text-ink-muted underline">Cancel</button>
+      <span id="inv-owner-error" role="status" class="text-caveat text-state-warn"></span>
+    </div>`;
+  host.querySelector('#inv-owner-cancel').addEventListener('click', () => { host.innerHTML = ''; });
+  host.querySelector('#inv-owner-save').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const owner = host.querySelector('#inv-owner-id').value.trim();
+    const errEl = host.querySelector('#inv-owner-error');
+    if (!owner) { errEl.textContent = 'Name the owner: a user id.'; return; }
+    btn.disabled = true;
+    try {
+      await setInvestigationOwner(inv.slug, owner);
+    } catch (err) {
+      btn.disabled = false;
+      errEl.textContent = refusedWords(err);
+      return;
+    }
+    await refreshInvestigationsAndSidebar();
+    renderDetail(inv.slug);
   });
 }
 
@@ -788,6 +845,7 @@ function bindDetail(inv, members) {
   const el = $('content');
   const back = () => { _detailSlug = null; renderInvestigation(); };
   el.querySelectorAll('[data-act="inv-back"]').forEach((b) => b.addEventListener('click', back));
+  el.querySelector('[data-act="inv-set-owner"]')?.addEventListener('click', () => openOwnerForm(inv));
 
   // Scope's "＋ add…": the ways to put resources in scope other than the slug
   // form below. "from a file" opens the Find dialog on its From-a-file tab with
@@ -961,19 +1019,37 @@ function bindDetail(inv, members) {
     },
   }));
 
-  el.querySelector('[data-act="inv-close"]')?.addEventListener('click', async () => {
+  el.querySelector('[data-act="inv-close"]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
     if (!(await inPageConfirm({ title: 'Close investigation?', message: `Close '${inv.display_name || inv.slug}'? Its findings stay queryable; it just drops out of the default scope. Nothing is deleted.`, confirmLabel: 'Close' }))) return;
-    await closeInvestigation(inv.slug);
+    try {
+      await closeInvestigation(inv.slug);
+    } catch (err) {
+      inlineNote(btn, refusedWords(err));
+      return;
+    }
     await refreshInvestigationsAndSidebar();
     renderDetail(inv.slug);
   });
-  el.querySelector('[data-act="inv-suspend"]')?.addEventListener('click', async () => {
-    await suspendInvestigation(inv.slug);
+  el.querySelector('[data-act="inv-suspend"]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    try {
+      await suspendInvestigation(inv.slug);
+    } catch (err) {
+      inlineNote(btn, refusedWords(err));
+      return;
+    }
     await refreshInvestigationsAndSidebar();
     renderDetail(inv.slug);
   });
-  el.querySelector('[data-act="inv-reopen"]')?.addEventListener('click', async () => {
-    await reopenInvestigation(inv.slug);
+  el.querySelector('[data-act="inv-reopen"]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    try {
+      await reopenInvestigation(inv.slug);
+    } catch (err) {
+      inlineNote(btn, refusedWords(err));
+      return;
+    }
     await refreshInvestigationsAndSidebar();
     renderDetail(inv.slug);
   });
@@ -1229,4 +1305,17 @@ function bindDetail(inv, members) {
     // naming it beats a button that silently does nothing.
     inlineNote(b, `This step points at ${action}, which this pane does not deep-link to yet.`);
   }));
+}
+
+/** Disable every control that changes the investigation; reading, Make current and export stay. */
+export function disableChanges(root) {
+  const sel = ['[data-act="inv-edit"]', '[data-act="inv-reclassify"]', '[data-act="inv-suspend"]',
+    '[data-act="inv-close"]', '[data-act="inv-reopen"]', '[data-act="inv-bind"]', '[data-act="inv-promote"]',
+    '[data-act="inv-add-menu"]', '[data-act="inv-add-member"]', '[data-remove-member]', '[data-disposition]',
+    '#inv-add-type', '#inv-add-slug', '#inv-add-rationale'].join(',');
+  root.querySelectorAll(sel).forEach((c) => {
+    c.disabled = true;
+    c.setAttribute('aria-disabled', 'true');
+    c.setAttribute('data-rights-disabled', '');
+  });
 }

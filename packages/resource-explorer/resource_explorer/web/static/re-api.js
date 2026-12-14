@@ -1089,6 +1089,10 @@ export const suspendInvestigation = (slug) => post(`/api/investigations/${encode
 
 export const reopenInvestigation = (slug) => post(`/api/investigations/${encodeURIComponent(slug)}/reopen`);
 
+/** Give an investigation an owner (a Portal admin's or curator's act; 403 with words for anyone else). */
+export const setInvestigationOwner = (slug, owner) =>
+  put(`/api/investigations/${encodeURIComponent(slug)}/owner`, { owner });
+
 export const bindInvestigationEgeriaProject = (slug, {
   status = 'unset', egeriaProjectGuid = '', egeriaProjectQualifiedName = '', freeTextName = '',
 } = {}) =>
