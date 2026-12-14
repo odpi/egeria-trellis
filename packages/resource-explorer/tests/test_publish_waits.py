@@ -72,6 +72,20 @@ def test_a_wait_is_not_in_flight_and_does_not_hold_the_button(reg):
     assert c["button"]["enabled"], c["button"]
 
 
+def test_the_clis_pending_database_survey_is_neither_running_nor_failed(reg):
+    # Review of #1248: `survey database` writes "pending" while Egeria's survey works. Nothing settles that row, so it
+    # is not counted as in flight (it would be forever); it is not a failure either.
+    from resource_explorer.registry import DatabaseEntity
+
+    reg.register_database(DatabaseEntity(slug="cli-db", display_name="CLI db", db_type="postgresql", host="localhost",
+                                         port=5432, database_name="d"))
+    reg.write_activity(ActivityEntry(id=None, ts="2026-12-14T10:00:00", operation="survey", intent="assessment",
+                                     entity_type="database", entity_slug="cli-db", status="pending",
+                                     summary="Database survey (egeria): 0 tables"))
+    c = ss.card(reg, "db", "cli-db", now=NOW)
+    assert c["in_flight"] is False and c["last_run_failed"] == ""
+
+
 def test_the_owner_sees_a_needs_line_and_everyone_else_a_plain_wait(reg):
     wid = _wait(reg, days_ago=1)
     mine = ss.card(reg, "filesystem", SLUG, now=NOW, viewer_id=OWNER)

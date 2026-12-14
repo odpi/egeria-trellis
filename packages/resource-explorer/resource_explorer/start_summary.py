@@ -76,7 +76,11 @@ LABEL_ONE = {"files": "file", "data files": "data file", "kinds of data found": 
 # Activity statuses that mean a run is still going (registry ActivityEntry, fs-press-queue.js:47). Not `pending`: the
 # only activity rows written with it are a publish waiting for a private investigation's owner (private_publish
 # WAITING_STATUS), which is a wait, not a run, and an RFA, which is a request; a card shows a wait as its own line
-# (`publish_waits`) and never polls for it.
+# (`publish_waits`) and never polls for it. The third (review of #1248): the CLI's database survey (cli/main.py,
+# `survey database`) writes `pending` when Egeria's own survey is still working. That IS a real run, but nothing on
+# Resource Explorer's side ever settles that row (no follower reads Egeria's result back into it), so counted as live
+# the card would say "running" forever. The card shows it as neither running nor failed; its own row in the activity
+# log still says it was pending.
 LIVE_STATUSES = frozenset({"running", "queued", "claimed", "submitted"})
 FAILED_STATUSES = frozenset({"error", "failed"})
 
