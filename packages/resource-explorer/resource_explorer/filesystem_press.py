@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
 RUN_KIND = "filesystem_press_run"
 
 #: press id (the card's `data-fs-act`) -> the press's label in the activity log.
-WHAT = {"survey": "Survey", "measure": "Measure beside Egeria's survey", "read-narratives": "Read narrative files",
+WHAT = {"discovery-contents": "Kinds of content and layouts", "survey": "Survey", "measure": "Measure beside Egeria's survey", "read-narratives": "Read narrative files",
         "profile": "Profile data files", "match-classes": "Match data classes", "fingerprints": "Publish fingerprints",
         "layout-publish": "Publish layout to Egeria", "layout-compare": "Compare layout with Egeria",
         "stage-survey": "Stage survey", "derive": "Derive", "with-prerequisites": "Steps"}
@@ -261,7 +261,8 @@ def _route_function(press: str):
     return {"survey": r.run_filesystem_folder_survey, "measure": r.run_filesystem_walk_extensions,
             "read-narratives": r.run_filesystem_narrative_docs, "profile": r.run_filesystem_file_profiles,
             "match-classes": r.run_filesystem_class_match, "fingerprints": r.publish_filesystem_fingerprints,
-            "layout-publish": r.queued_layout_publish, "layout-compare": r.queued_layout_compare}[press]
+            "layout-publish": r.queued_layout_publish, "layout-compare": r.queued_layout_compare,
+            "discovery-contents": r.run_filesystem_discovery_contents}[press]
 
 
 def _request_for(press: str, target: dict):

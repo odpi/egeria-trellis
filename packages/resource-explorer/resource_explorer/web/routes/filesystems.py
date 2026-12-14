@@ -2099,6 +2099,35 @@ def run_filesystem_narrative_docs(slug: str, req: QueuedPress = QueuedPress()) -
     return _press_answer(summary, NARRATIVE_ANSWER_KEYS, narrative_docs.view(registry, slug))
 
 
+# ── T71-8d: Discovery's "what is in here?", from the walk's names only ─────────────────────────────────────────────
+
+def _contents_words(r: dict) -> str:
+    return str(r.get("words") or "done")[:200]
+
+
+@router.post("/{slug}/discovery-contents")
+@_logged_press("Kinds of content and layouts", outcome=_contents_words, cost_press="discovery-contents")
+def run_filesystem_discovery_contents(slug: str, req: QueuedPress = QueuedPress()) -> dict:
+    """The press: read the newest walk's stored names and sizes once, and keep the kinds of content (by extension), the
+    heaviest folders and the layout profiles the top folder and its notable sub-folders resemble. Opens no file, writes
+    nothing into the path, publishes nothing. 409 when no walk has kept per-file rows."""
+    from resource_explorer import discovery_contents
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "start_action")
+    if req.queued:
+        from resource_explorer import filesystem_press
+
+        return filesystem_press.enqueue(registry, slug, "discovery-contents", chain=req.chain)
+    try:
+        return discovery_contents.run(registry, slug)
+    except discovery_contents.NothingToRead as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
 # ── Files build step 8: data_class_match over the file profiles (F7), proposals only ─────────────────────────────────
 
 @router.get("/{slug}/class-match")

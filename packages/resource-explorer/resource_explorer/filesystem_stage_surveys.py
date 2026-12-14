@@ -70,6 +70,10 @@ def _steps() -> dict[str, tuple[Step, ...]]:
                  lead=RE_LEADS, cost_class="2+3"),
             Step("measure", "Measure beside Egeria's survey (with narrative heads)", "press", "narrative_heads",
                  press="measure", content="heads", lead=EGERIA_LEADS, cost_class="2+3"),
+            # T71-8d: what is in here, from the walk's names only: kinds of content, and the layouts the top folder
+            # and its notable sub-folders resemble (a listing; nothing is chosen or promoted).
+            Step("contents", "Kinds of content and layouts, per sub-folder", "press", "fs_layout_suggest",
+                 press="discovery-contents"),
         ),
         "assessment": (
             Step("hashes", "Content hashes", "press", "filesystem_inventory", press="survey", content="hashes",
@@ -133,6 +137,8 @@ def _caps_words(step: Step) -> str:
     if step.press == "match-classes":
         return (f"reads at most {format_bytes(fcm.SAMPLE_BYTES)} of each profiled file and {fcm.MAX_VALUES} values "
                 "per column; reads Egeria's data classes")
+    if step.press == "discovery-contents":
+        return "reads the last walk's stored names and sizes; opens no file"
     if step.press == "read-narratives":
         return (f"reads each narrative file the walk found whole, up to {format_bytes(we.NARRATIVE_MAX_FILE_BYTES)} "
                 f"each, at most {we.NARRATIVE_MAX_READS:,} files")
@@ -339,6 +345,11 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
                "ask": bool(measured_any and total > threshold)}
         if stage == "discovery":
             row["known"] = known_lines(registry, slug)
+            from resource_explorer import discovery_contents
+
+            row["contents"] = discovery_contents.lines(registry, slug)
+            # The line's own press, offered only when the server would run it (the same read): never offered, then refused.
+            row["contents_press"] = discovery_contents.line_press(registry, slug)
         if stage == "assessment":
             row["sensitive"] = sensitive_line(class_match, match_prerequisite(registry, slug, files))
         out.append(row)

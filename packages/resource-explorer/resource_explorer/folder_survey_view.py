@@ -313,6 +313,12 @@ def _stage_surveys(registry, slug: str, fork, base: dict) -> dict:
         return {"error": f"could not read the stage surveys: {type(exc).__name__}: {exc}"}
 
 
+def _discovery_contents(registry, slug: str) -> dict:
+    from resource_explorer import discovery_contents
+
+    return {"ready": discovery_contents.ready(registry, slug)}
+
+
 def folder_survey_view(registry, slug: str) -> dict:
     """The newest folder survey, whoever led it, with the probe state and who leads NOW."""
     fs = registry.get_filesystem(slug)
@@ -325,7 +331,9 @@ def folder_survey_view(registry, slug: str) -> dict:
             "egeria_run_since": (egeria or {}).get("run_since", ""),
             "egeria_asset": bool((getattr(fs, "egeria_asset_guid", "") or "").strip()), "extensions": extensions_view(registry, slug),
             "file_profiles": _file_profiles(registry, slug), "narrative_docs": _narrative_docs(registry, slug),
-            "class_match": _class_match(registry, slug)}
+            "class_match": _class_match(registry, slug),
+            # T71-8d: whether "Kinds of content and layouts" can run: the server's own read, so the card's press matches it.
+            "discovery_contents": _discovery_contents(registry, slug)}
     base["price"], base["derived"] = _walk_derived(registry, slug, fork)
     base["measure_price"] = _measure_price(registry, slug, fork)
     base["stage_surveys"] = _stage_surveys(registry, slug, fork, base)

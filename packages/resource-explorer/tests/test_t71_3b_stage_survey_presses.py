@@ -101,7 +101,7 @@ def test_four_stage_surveys_each_a_chain_of_existing_steps(world):
     plan = stage.plan(registry, "one", _fork(file_reach.SURVEYOR_RE))
     assert [p["stage"] for p in plan["stages"]] == ["scouting", "discovery", "assessment", "analysis"]
     assert _ids(plan, "scouting") == ["check", "walk"]                          # "Get a quick overview": Check, then the walk
-    assert _ids(plan, "discovery") == ["heads"]
+    assert _ids(plan, "discovery") == ["heads", "contents"]   # T71-8d: kinds of content and layouts
     assert _ids(plan, "assessment") == ["hashes", "suggest", "layout", "permissions", "duplicates", "activity"]
     assert _ids(plan, "analysis") == ["profile", "match", "narratives", "signals", "change"]
     scouting = plan["stages"][0]
@@ -119,7 +119,7 @@ def test_beside_egerias_survey_the_walk_presses_are_measure_beside(world):
     from resource_explorer import file_reach
 
     plan = stage.plan(world[0], "one", _fork(file_reach.SURVEYOR_EGERIA))
-    assert _ids(plan, "discovery") == ["measure"]
+    assert _ids(plan, "discovery") == ["measure", "contents"]
     assert _ids(plan, "assessment")[0] == "hashes-beside"
     beside = next(p for p in plan["stages"] if p["stage"] == "assessment")["steps"][0]
     assert beside["press"] == "measure" and beside["content"] == "hashes"
