@@ -496,10 +496,12 @@ export const importedWords = (head) => (head.import_unread ? 'import time could 
 export const datesWords = (head) => (head.kind === 'open_data' || head.imported_at
   ? [importedWords(head), surveyedWords(head)] : [surveyedWords(head)]);
 
-/** What a card is, from the list: drawn before its detail arrives. `order` "survey" also shows when it was surveyed. */
+/** What a card is, from the list: drawn before its detail arrives. `order` "survey" also shows when it was surveyed.
+ *  The name is the clearest thing on the card: a step above a question title, in the theme's accent ink (AA on the
+ *  card's paper in every look: 8.1, 6.6 and 6.0 to 1), never a status colour, and it wraps rather than overflowing. */
 export function cardHeadHtml(head, { order = '' } = {}) {
   return `<div class="flex flex-wrap items-baseline gap-s2">
-      <span data-start-name class="font-heading text-question font-bold text-ink">${esc(head.name)}</span>
+      <span data-start-name class="min-w-0 break-words font-heading text-card-title font-bold text-accent-ink">${esc(head.name)}</span>
       ${kindBadgeHtml(head.kind)}${dispositionHtml(head)}</div>
     <div data-start-what class="mt-[2px] text-provenance text-ink-muted">${esc(START_WORDS.owner(head.owner_words || 'no owner recorded'))} · <span data-start-looked>${esc(START_WORDS.lookedAt(head.last_looked_at))}</span></div>
     <div data-start-dates class="text-provenance text-ink-muted">${datesWords(head).map((w) => `<span data-start-date>${esc(w)}</span>`).join(' · ')}</div>`;
