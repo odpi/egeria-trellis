@@ -125,7 +125,17 @@ async def repoint_membership(slug: str, req: RepointRequest) -> dict:
 
 @router.delete("/repos/{slug}/memberships/{investigation_slug}")
 async def drop_membership(slug: str, investigation_slug: str) -> dict:
+    from resource_explorer.investigation_rights import caller_refusal
+    from resource_explorer.registry import ProjectRegistry
     from resource_explorer.repair import RepairError, drop_investigation_member
+
+    # W8 row 24: removing a member is a change to the investigation, so the members route's rule applies here too.
+    inv = ProjectRegistry().get_investigation(investigation_slug)
+    if not inv:
+        raise HTTPException(status_code=404, detail=f"Investigation '{investigation_slug}' not found")
+    refused = caller_refusal(inv)
+    if refused:
+        raise HTTPException(status_code=403, detail=refused)
     try:
         members = await asyncio.to_thread(drop_investigation_member, slug, investigation_slug)
     except RepairError as exc:

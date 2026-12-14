@@ -31,7 +31,15 @@ def client(registry, monkeypatch):
 
 @pytest.fixture
 def inv(registry):
-    return registry.create_investigation("Customer 360", egeria_binding="local")["slug"]
+    """Created by "tester", the signed-in caller of `client`: adding to an investigation's scope is its owner's (or
+    an admin's) to do (W8 row 24, tests/test_investigation_owner_check.py)."""
+    from resource_explorer.a2a_auth import CallerIdentity, current_caller
+
+    token = current_caller.set(CallerIdentity(user_id="tester", egeria_token="tok", auth_source="app-jwt"))
+    try:
+        return registry.create_investigation("Customer 360", egeria_binding="local")["slug"]
+    finally:
+        current_caller.reset(token)
 
 
 @pytest.fixture
