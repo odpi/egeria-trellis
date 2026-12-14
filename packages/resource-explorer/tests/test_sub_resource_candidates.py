@@ -187,6 +187,8 @@ def test_a_walk_keeping_its_rows_lists_them_and_analysis_shows_five_then_more(re
     plan_rows = __import__("resource_explorer.filesystem_stage_surveys", fromlist=["plan"]).plan(reg, "cae", None)
     analysis = next(r for r in plan_rows["stages"] if r["stage"] == "analysis")
     assert analysis["sub_resources"]["state"] == "listed"
+    discovery = next(r for r in plan_rows["stages"] if r["stage"] == "discovery")
+    assert discovery["sub_resources_hint"] == {"words": s["words"], "stage": "analysis"}, "Discovery's one line"
 
 
 def test_an_older_walk_s_list_is_not_shown_as_the_newest(reg, monkeypatch):

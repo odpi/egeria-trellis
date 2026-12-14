@@ -60,3 +60,16 @@ test('the first-view gate holds on Analysis with 300 candidates', async () => {
   assert.ok(controls < 20, `${controls} controls in the first view`);
   assert.equal(host.querySelectorAll('[data-fs-sub-line]').length, 5);
 });
+
+test('Discovery: one line with the count and a link to Analysis; nothing when there are none', async () => {
+  const { document, st } = await load();
+  const host = document.createElement('div');
+  const discovery = (hint) => ({ lead: 're', threshold_minutes: 10, rule: '', stages: [{ stage: 'discovery', label: 'Discovery', ask: false,
+    estimate: { seconds: null, words: 'not measured yet' }, sub_resources_hint: hint, steps: [] }] });
+  host.innerHTML = st.stageSurveyHtml(discovery({ words: '3 folders that may be resources of their own', stage: 'analysis' }), 'discovery');
+  const h = host.querySelector('[data-fs-sub-hint]');
+  assert.equal(text(h), '3 folders that may be resources of their own · on Analysis');
+  assert.equal(h.querySelector('[data-fs-go-stage]').dataset.fsGoStage, 'analysis');
+  host.innerHTML = st.stageSurveyHtml(discovery(null), 'discovery');
+  assert.equal(host.querySelector('[data-fs-sub-hint]'), null);
+});

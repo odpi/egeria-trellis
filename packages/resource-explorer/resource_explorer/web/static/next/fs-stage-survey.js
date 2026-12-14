@@ -43,9 +43,17 @@ export const STAGE_SURVEY_WORDS = {
   matchHelp: 'Matches the profiled columns against the data classes Egeria holds (an Analysis step); it can run from here.',
   // P0: folders that may be resources of their own, from the walk's names. A listing only: nothing is pressed here.
   subMore: (n) => `${n} more`,
+  subHintGo: 'on Analysis',
   subHelp: "Listed from the newest walk's stored names when the walk finished; no file is opened. Nothing is chosen.",
   subExamples: (xs) => `e.g. ${xs.join(', ')}`,
 };
+
+/** P0 (D-SUB-2, a proposal): Discovery's one line, "N folders that may be resources of their own", and the way to Analysis,
+ *  where they are listed. Nothing when there are none or none are listed yet. */
+export function subHintHtml(h) {
+  if (!h || !h.words) return '';
+  return `<div data-fs-sub-hint class="mt-[2px] text-provenance text-ink">${esc(h.words)} · <button type="button" data-fs-go-stage="${esc(h.stage || 'analysis')}" class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(STAGE_SURVEY_WORDS.subHintGo)}</button></div>`;
+}
 
 /** Analysis's "Folders that may be resources of their own": one line per cluster, at most five, the rest under "more"; or what is missing. */
 export function subResourcesHtml(s) {
@@ -98,7 +106,7 @@ export function stageSurveyHtml(plans, stage, ui = {}) {
     ${ui.line ? `<div data-fs-stage-line class="mt-[2px] text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
     ${!ui.line && ui.last ? `<div data-fs-stage-last class="mt-[2px] text-provenance text-ink-muted">${esc(ui.last)}</div>` : ''}
     ${ui.error ? `<div data-fs-stage-error class="mt-[2px] text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}
-    ${contents}${known}${sens}${subResourcesHtml(p.sub_resources)}
+    ${contents}${known}${sens}${subHintHtml(p.sub_resources_hint)}${subResourcesHtml(p.sub_resources)}
     <details data-fs-stage-steps class="mt-[2px]"><summary class="cursor-pointer text-provenance text-ink-muted">${esc(W.steps(steps.length))} · ${esc(plans.rule || '')}</summary>
       <ol class="ml-s3 list-decimal">${stepRows}</ol></details>
   </div>`;

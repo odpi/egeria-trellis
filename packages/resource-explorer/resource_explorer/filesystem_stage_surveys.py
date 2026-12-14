@@ -350,6 +350,10 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
             row["contents"] = discovery_contents.lines(registry, slug)
             # The line's own press, offered only when the server would run it (the same read): never offered, then refused.
             row["contents_press"] = discovery_contents.line_press(registry, slug)
+            from resource_explorer import sub_resource_candidates
+
+            # P0 (D-SUB-2, a proposal): one line saying how many folders may be resources of their own, to Analysis.
+            row["sub_resources_hint"] = sub_resource_candidates.hint(registry, slug)
         if stage == "analysis":
             from resource_explorer import sub_resource_candidates
 

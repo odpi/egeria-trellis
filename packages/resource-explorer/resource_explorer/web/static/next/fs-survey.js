@@ -790,7 +790,7 @@ function derivable(view) {
 
 /** Mount the card into `host` and wire its presses. `onChange(act, { failed })` runs after a press (the
  *  native-survey row below follows an Egeria-led run; a failed press changed nothing, so the parent leaves the card). Returns the repaint function. */
-export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage = '' } = {}) {
+export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage = '', onGoStage = () => {} } = {}) {
   if (!host) return () => {};
   let view = null;
   let error = '';
@@ -827,6 +827,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     host.querySelectorAll('[data-fs-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsAct, b)));
     host.querySelectorAll('[data-fs-stage-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsStageAct)));
     host.querySelectorAll('[data-fs-stage-run]').forEach((b) => b.addEventListener('click', () => runStage(b.dataset.fsStageRun)));
+    host.querySelectorAll('[data-fs-go-stage]').forEach((b) => b.addEventListener('click', () => onGoStage(b.dataset.fsGoStage)));
     if (view && view.layout_profiles) {
       layoutDraft = layoutDraft || new Set(view.layout_profiles.chosen || []);
       wireLayoutPicks(host, { data: view.layout_profiles, draft: layoutDraft, signedIn: !!whoAmI(), step: layoutStepOf(view.derived),
