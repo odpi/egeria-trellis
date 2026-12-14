@@ -492,11 +492,22 @@ async def link_investigation(slug: str, body: LinkInvestigation) -> dict:
     investigation happened to be current; nothing could set it afterwards.
     """
     wls = WorkLists()
-    if not wls.get(slug):
+    wl = wls.get(slug)
+    if not wl:
         raise HTTPException(status_code=404, detail=f"work list {slug!r} not found")
-    if body.investigation and not wls.registry.get_investigation(body.investigation):
+    inv = wls.registry.get_investigation(body.investigation) if body.investigation else None
+    if body.investigation and not inv:
         raise HTTPException(status_code=404,
                             detail=f"Investigation {body.investigation!r} not found")
+    from resource_explorer.investigation_rights import caller_refusal
+
+    # W8 row 24 (review of #1246): linking a list to an investigation, or taking it off one, changes what that
+    # investigation holds, so both ends answer to the investigation's own rule, before anything is written.
+    was = str(wl.get("investigation") or "")
+    for target in [i for i in (inv, wls.registry.get_investigation(was) if was and was != body.investigation else None) if i]:
+        refused = caller_refusal(target)
+        if refused:
+            raise HTTPException(status_code=403, detail=refused)
     wls.set_investigation(slug, body.investigation)
     return wls.get(slug)
 

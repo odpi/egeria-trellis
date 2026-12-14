@@ -11,8 +11,8 @@ Pinned here:
 - the owner and an admin can make the local changes;
 - a refused PATCH leaves `visibility` as it was;
 - a private investigation answers 404 to anyone else, as `GET /api/investigations/{slug}` does;
-- the two routes outside `/api/investigations` that change an investigation's scope (a work list's
-  add-to-investigation, a repair's drop-membership) ask the same rule;
+- the routes outside `/api/investigations` that change an investigation's scope (a work list's
+  add-to-investigation and its investigation link, a repair's drop-membership) ask the same rule;
 - a scan of the router: a NEW write route without the check fails this file until it has one, or is named as an
   exemption with its reason.
 """
@@ -211,6 +211,55 @@ def test_a_work_lists_add_to_investigation_asks_the_same_rule(registry, shared, 
         current_caller.reset(token)
     assert e.value.status_code == 403 and "Only the person who created" in e.value.detail
     assert _snapshot(registry, shared) == before
+
+
+def _linkable_lists(registry, monkeypatch, linked: str = ""):
+    """A work list (linked to `linked`, or to nothing) whose link writes are recorded, not made."""
+    from resource_explorer.web.routes import work_lists as wl_routes
+
+    writes: list[tuple[str, str]] = []
+
+    class FakeLists:
+        def __init__(self):
+            self.registry = registry
+
+        def get(self, slug):
+            return {"slug": slug, "investigation": linked, "members": []}
+
+        def set_investigation(self, slug, investigation):
+            writes.append((slug, investigation))
+
+    monkeypatch.setattr(wl_routes, "WorkLists", FakeLists)
+    return wl_routes, writes
+
+
+def _link(wl_routes, who: str, investigation: str):
+    token = _as(who)
+    try:
+        return asyncio.run(wl_routes.link_investigation("list-1", wl_routes.LinkInvestigation(investigation=investigation)))
+    finally:
+        current_caller.reset(token)
+
+
+def test_linking_a_work_list_to_an_investigation_asks_the_same_rule(registry, shared, monkeypatch):
+    # Review of #1246: PUT /api/work-lists/{slug}/investigation linked a list to any investigation the caller could see.
+    wl_routes, writes = _linkable_lists(registry, monkeypatch)
+    with pytest.raises(HTTPException) as e:
+        _link(wl_routes, OTHER, shared)
+    assert e.value.status_code == 403 and "Only the person who created" in e.value.detail
+    assert writes == []
+    _link(wl_routes, OWNER, shared)
+    assert writes == [("list-1", shared)]
+
+
+def test_taking_a_work_list_off_an_investigation_asks_the_same_rule(registry, shared, monkeypatch):
+    wl_routes, writes = _linkable_lists(registry, monkeypatch, linked=shared)
+    with pytest.raises(HTTPException) as e:
+        _link(wl_routes, OTHER, "")
+    assert e.value.status_code == 403
+    assert writes == []
+    _link(wl_routes, OWNER, "")
+    assert writes == [("list-1", "")]
 
 
 def test_a_repairs_drop_membership_asks_the_same_rule(registry, shared, monkeypatch):
