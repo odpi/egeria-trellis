@@ -22,7 +22,7 @@
 import { getStartCards, getStartCard, queueRepoScoutingScan, getFolderSurvey,
   queueFilesystemPress, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData,
   attachFilesystemRoot, runFilesystemStageSurvey, runDatabaseChain, runFilesystemWithPrerequisites,
-  removeInvestigationMember } from '/static/re-api.js';
+  removeInvestigationMember, withdrawPublishWait } from '/static/re-api.js';
 import { kindNoun, kindTitle } from '/static/next/kind-names.js';
 import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { QUEUE_WORDS, pressLineOf, followPress } from '/static/next/fs-press-queue.js';
@@ -62,6 +62,12 @@ export const START_WORDS = {
   lastFailed: (why) => `The last run failed: ${why}`,
   why: 'Why?',
   takenOut: 'Taken out of the investigation. Publish it again when you are ready.',
+  // A publish waiting for a private investigation's owner (publish_waits): a wait, never a run in flight.
+  withdraw: 'Withdraw',
+  withdrawTitle: 'Withdraw this publish?',
+  withdrawAsk: 'It will not be published unless someone publishes it again. The wait stays in the activity log.',
+  withdrawn: 'Withdrawn: not published.',
+  withdrawFailed: (why) => `It could not be withdrawn: ${why}`,
   countedOn: (iso) => `(counted ${String(iso || '').slice(0, 10)})`,
   started: 'started; this card updates when it finishes',
   noNeeds: 'Nothing needs you right now.',
@@ -160,6 +166,7 @@ export const LINE_HELP = {
   stale: 'The last survey or import is out of date.',
   lastFailed: 'The newest run on this resource failed; the reason is shown.',
   takeOut: 'Asks first, then removes it from your private investigation.',
+  wait: 'A publish waiting for its owner. It expires if nobody publishes it.',
   inFlight: 'A run is in progress; this card follows it.',
   status: 'When this resource was last surveyed, matched or read.',
 };
@@ -499,6 +506,12 @@ export function problemHtml(p) {
     ${p.why ? `<details data-start-why-more class="mt-[2px] text-provenance text-ink-muted"><summary class="cursor-pointer">${esc(START_WORDS.why)}</summary><div data-start-why-text class="mt-[2px]">${esc(p.why)}</div></details>` : ''}`;
 }
 
+/** A publish waiting for someone else (`publish_waits`): one plain line each, and Withdraw for the person it ran as. */
+export function waitsHtml(waits) {
+  return (waits || []).map((w) => `<div data-start-wait="${esc(w.id)}" ${helpAttr(LINE_HELP.wait)} class="mt-s1 text-provenance text-ink-muted">${esc(w.words)}${w.withdraw
+    ? ` <button type="button" data-start-withdraw="${esc(w.id)}" class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.withdraw)}</button>` : ''}</div>`).join('');
+}
+
 export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const nums = (card.numbers || []).slice(0, 3);
   const never = nums.length && nums.every((n) => n.state === 'not_surveyed');
@@ -524,7 +537,7 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
     ? `<div data-start-next class="mt-[2px] text-provenance text-ink">${esc(START_WORDS.next(b.words))}</div>` : '';
   const needsList = `<ul data-start-needs class="mt-s2">${needs.length ? needs.map(needHtml).join('')
     : failedHere ? '' : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>`;
-  const lines = `${flight}${lastFailed}
+  const lines = `${flight}${lastFailed}${waitsHtml(card.publish_waits)}
     ${ui.line ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
     ${ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}${next}${ui.link
     ? `<div class="mt-[2px]"><button type="button" data-start-link="${linkAttr(ui.link)}" data-start-step-link ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.openSurveyStep)}</button></div>` : ''}`;
@@ -905,6 +918,25 @@ export function mountStart(host, deps = {}) {
     await readCard(key);
   };
 
+  // A publish waiting for its owner: withdrawn by the person it ran as, asked first; the card is read again after.
+  const withdraw = async (key, waitId) => {
+    const head = heads.get(key);
+    const ok = await inPageConfirm({ title: START_WORDS.withdrawTitle, message: START_WORDS.withdrawAsk,
+      confirmLabel: START_WORDS.withdraw });
+    if (!ok || !head) return;
+    const u = { line: '', error: '', busy: true };
+    ui.set(key, u);
+    paint(key);
+    try {
+      await withdrawPublishWait(head.kind, head.slug, waitId);
+      u.line = START_WORDS.withdrawn;
+    } catch (e) {
+      u.error = START_WORDS.withdrawFailed((e && e.message) || String(e));
+    }
+    u.busy = false;
+    await readCard(key);
+  };
+
   function bindCard(key) {
     const el = cardEl(key);
     if (!el || el.dataset.bound === '1') return;
@@ -917,6 +949,7 @@ export function mountStart(host, deps = {}) {
       if (t.hasAttribute('data-start-open')) { onOpen({ type: head.kind, resource: head.slug }); return; }
       if (t.hasAttribute('data-start-run')) { if (!t.disabled) press(key, t.dataset.startRun); return; }
       if (t.hasAttribute('data-start-take-out')) { takeOut(key); return; }
+      if (t.hasAttribute('data-start-withdraw')) { withdraw(key, t.dataset.startWithdraw); return; }
       if (t.hasAttribute('data-start-link')) {
         let link = null;
         try { link = JSON.parse(t.dataset.startLink); } catch { link = null; }

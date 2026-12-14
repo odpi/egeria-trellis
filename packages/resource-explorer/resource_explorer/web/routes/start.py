@@ -62,3 +62,24 @@ async def get_start_card(kind: str, slug: str) -> dict:
     if got is None:
         raise HTTPException(status_code=404, detail=f"No {kind} {slug!r}.")
     return got
+
+
+@router.post("/{kind}/{slug}/waits/{wait_id}/withdraw")
+async def withdraw_publish_wait(kind: str, slug: str, wait_id: str) -> dict:
+    """Withdraw one publish wait (`publish_waits`): the person it ran as, the owner it waits for, or a Portal admin
+    or curator. Writes the close row beside the wait; nothing is deleted. 404 when the wait is not open; 403 with
+    words when the caller may not."""
+    from resource_explorer import publish_waits, start_summary
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.registry import ProjectRegistry
+
+    if kind not in start_summary.KINDS or kind == "open_data":
+        raise HTTPException(status_code=404, detail=f"No publish waits for kind {kind!r}.")
+    try:
+        row_id = await asyncio.to_thread(publish_waits.withdraw, ProjectRegistry(), start_summary.ENTITY_TYPE[kind],
+                                         slug, wait_id, caller())
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except publish_waits.NotYours as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    return {"withdrawn": wait_id, "activity_id": row_id}

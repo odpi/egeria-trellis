@@ -402,6 +402,10 @@ export const getStartCards = (investigation = '') =>
   get(`/api/start${investigation ? `?investigation=${encodeURIComponent(investigation)}` : ''}`);
 /** One card: numbers, status line, needs-you lines, the button, and whether a run is in flight. */
 export const getStartCard = (kind, slug) => get(`/api/start/${encodeURIComponent(kind)}/${encodeURIComponent(slug)}`);
+/** Withdraw a publish that waits for a private investigation's owner (routes/start.py). Writes a close row; nothing is
+ *  deleted. `{ withdrawn, activity_id }`. */
+export const withdrawPublishWait = (kind, slug, waitId) =>
+  post(`/api/start/${encodeURIComponent(kind)}/${encodeURIComponent(slug)}/waits/${encodeURIComponent(waitId)}/withdraw`);
 /** A repository's quick overview: the queued Scouting Scan (routes/projects.py). `{ slug, activity_id, run_id }`. */
 export const queueRepoScoutingScan = (slug) => post(`/api/projects/${encodeURIComponent(slug)}/scouting-scan`);
 
