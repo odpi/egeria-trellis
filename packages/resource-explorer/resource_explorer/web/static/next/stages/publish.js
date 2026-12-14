@@ -31,6 +31,9 @@ import {
 } from '/static/re-api.js';
 import { mountArchitecturePublish } from '/static/next/stages/architecture-publish.js';
 import { commitStateLineHtml } from '/static/next/stages/curate-scope.js';
+import { setTabSummary } from '/static/next/stages/curate-tabs.js';
+import { holdPress, onePublishOn, runAfterReport, sequenceRunning, startOnePublish, followOnePublish,
+  findRunningOnePublish } from '/static/next/stages/one-publish.js';
 import {
   state, esc, $, ensureRailShowing, copyAsEvidence, openCurrentInvestigationStage, openCurate,
 } from '/static/next/app.js';
@@ -438,6 +441,18 @@ export function goesOutHtml(s) {
   return `<div class="mt-[2px] text-provenance" data-publish-goes-out>${parts.join('') || '<span class="text-ink-muted">nothing else to send</span>'}${others}</div>`;
 }
 
+/** The Describe summary line's state for a repository (T71-6 S1), from the same publish state as the band. */
+export function repoSummaryWords(s) {
+  if (!s) return 'publish state not read';
+  const row = s.row || {};
+  if (!s.in_egeria) return 'not in Egeria';
+  const waiting = Number((s.goes_out && s.goes_out.count) || 0);
+  const parts = ['in Egeria'];
+  if (behindCue(row, s.survey)) parts.push('a newer survey is not published');
+  if (waiting > 0) parts.push(`${waiting} change${waiting === 1 ? '' : 's'} not sent`);
+  return parts.join(' · ');
+}
+
 /** Tab 1, whole: the three lines, then (after a press) the steps behind "details ▸". */
 export function renderPublishDescribe(s, signedIn) {
   return `${head}
@@ -646,6 +661,31 @@ export function fsRootStateHtml(v) {
   return `<span data-fs-root="not_attached">${cue('unrun', FS_PUBLISH_WORDS.notAttached)}</span>`;
 }
 
+/** T71-6 S2: the band's publish press goes on Describe's summary line. The line draws its own button that presses
+ *  this one (the same handler and request); this one stays in the band, hidden, so its wiring and feedback words are
+ *  unchanged. Only where the tab has a summary line: without the tabs the band keeps its press in view. */
+export function liftPress(bandEl, selector, busy = false) {
+  const panel = bandEl && bandEl.closest && bandEl.closest('[data-curate-tab-panel]');
+  if (!panel || !panel.querySelector('[data-curate-tab-summary]')) return;
+  const b = bandEl.querySelector(selector);
+  if (!b) { setTabSummary('curate_describe', 'press', null); return; }
+  b.hidden = true;
+  const copy = () => setTabSummary('curate_describe', 'press', { target: selector, label: b.textContent.trim(), disabled: !!b.disabled || busy, title: b.title || '' });
+  copy();
+  // The band's handlers disable and relabel this button while a publish or a re-survey runs, without a redraw. The
+  // summary's press follows every such change, so it shows the press running and cannot be pressed twice (Reviewer,
+  // #1232). The observer goes with the button: a redraw makes a new button and lifts that one.
+  const Obs = b.ownerDocument?.defaultView?.MutationObserver || globalThis.MutationObserver;
+  if (Obs) new Obs(() => { if (b.isConnected) copy(); }).observe(b, { attributes: true, attributeFilter: ['disabled', 'title'], childList: true, characterData: true, subtree: true });
+}
+
+/** The Describe summary line's state for a file system (T71-6 S1): the same words the band's state line leads with. */
+export function fsSummaryWords(v) {
+  if (!v) return 'root folder state not read';
+  return { attached: FS_PUBLISH_WORDS.attached, not_confirmed: FS_PUBLISH_WORDS.notConfirmed, held: FS_PUBLISH_WORDS.held }[v.state]
+    || FS_PUBLISH_WORDS.notAttached;
+}
+
 /** The file system's Publish band: ONE control, which at this step attaches the root folder only. The state on
  *  screen is the server's re-derived view of the proof row; "confirmed" appears only when the re-read says
  *  `attached` (a read-back of the folder by GUID matched). Never throws into the pane. */
@@ -665,6 +705,8 @@ export async function renderPublishFilesystem(el, slug) {
   const draw = (v) => {
     go.textContent = v && v.state === 'attached' ? FS_PUBLISH_WORDS.buttonAttached : FS_PUBLISH_WORDS.button;
     host.innerHTML = fsRootStateHtml(v);
+    setTabSummary('curate_describe', 'state', fsSummaryWords(v));
+    liftPress(el, '[data-fs-publish-go]');
     bindCopy(host);
     // A failure stays on screen until a press succeeds (a pop-up disappears).
     if (lastFailure) feedback.innerHTML = cue('error', lastFailure);
@@ -742,6 +784,10 @@ export function paintDbPublishState(root, view, failed = false) {
   host.innerHTML = commitStateLineHtml(view, failed);
   const b = host.querySelector('[data-db-goto-contents]');
   if (b) b.onclick = () => openCurate({ tab: 'curate_contents' });
+  // T71-6 S1: the Describe summary line leads with the same state line, without its "Contents ›" link.
+  const words = host.cloneNode(true);
+  words.querySelectorAll('button').forEach((x) => x.remove());
+  setTabSummary('curate_describe', 'state', words.textContent.replace(/\s+/g, ' ').replace(/[\s·]+$/, '').trim());
 }
 
 /** A repository's publish state on the Curate tabs. `hosts` = { describe, contents, structure } (elements).
@@ -769,11 +815,15 @@ export function renderPublishRepo(hosts, slug) {
       if (!stale(dEl, slug)) {
         dEl.innerHTML = `${head}<div class="text-caveat text-state-warn">The publish state could not be read: ${esc(err.message)}</div>`;
         cEl.innerHTML = '';
+        setTabSummary('curate_describe', 'state', 'publish state not read');
       }
       return;
     }
     if (stale(dEl, slug)) return;
     draw(s);
+    // T71-6 S3: the summary says what the architecture step would write. Its plan is read when Structure first opens
+    // (it is not read on Describe); until then the words name it without a count.
+    if (onePublishOn(dEl)) setTabSummary('curate_describe', 'goes_architecture', 'the accepted components and blueprints');
   })();
 
   /** The project answer changed or was re-read: Curate's own plan (the commit blockers) follows it. */
@@ -783,6 +833,7 @@ export function renderPublishRepo(hosts, slug) {
   let lastPress = null;          // the last press's own answer: its steps, behind "details ▸" only
   function draw(st, feedback = '') {
     dEl.innerHTML = renderPublishDescribe(st, signedIn);
+    setTabSummary('curate_describe', 'state', repoSummaryWords(st));
     cEl.innerHTML = renderPublishContents(st, signedIn);
     bindCopy(dEl); bindCopy(cEl);
     if (feedback) {
@@ -792,6 +843,9 @@ export function renderPublishRepo(hosts, slug) {
     }
     if (lastPress) dEl.querySelector('[data-publish-details-host]').innerHTML = pressDetailsHtml(lastPress);
     wire(st);
+    // T71-6 S3: what the one press sends, first part. The report's press also sends tags, group and feedback.
+    setTabSummary('curate_describe', 'goes_report', onePublishOn(dEl) ? 'the report with tags, group and feedback' : '');
+    liftPress(dEl, '[data-publish-go]', sequenceRunning(slug));
     // The Egeria report rows are detail on demand: they sit inside the closed "Show in Egeria ▸" disclosure
     // (read as before, so another stage can still open one report in it).
     mountEgeriaReports(dEl.querySelector('[data-egeria-reports-host]'), { entityType: 'repo', slug, inEgeria: st.in_egeria, heading: false });
@@ -813,8 +867,52 @@ export function renderPublishRepo(hosts, slug) {
     const go = dEl.querySelector('[data-publish-go]');
     const feedback = dEl.querySelector('[data-publish-feedback]');
     const gate = dEl.querySelector('[data-publish-gate]');
+    /** The project gate, drawn on the band the re-read drew: a cue and a short word; the choices are on Contents. */
+    const drawGate = async () => {
+      let g2 = gate;
+      try {
+        if (await reread()) g2 = dEl.querySelector('[data-publish-gate]') || gate;
+      } catch { /* the gate below is what matters */ }
+      dEl.ownerDocument.dispatchEvent(new CustomEvent('re:published', { detail: { slug } }));
+      g2.innerHTML = `<div class="mt-s1 text-caveat" data-publish-gate-panel role="status">${
+        cue('unrun', 'needs a project', NO_PROJECT_SENTENCE)} ${
+        linkButton('data-publish-gate-goto="curate_contents"', 'Contents ›')}</div>`;
+      g2.querySelector('[data-publish-gate-goto]').addEventListener('click', () => openCurate({ tab: 'curate_contents' }));
+    };
+    /** T71-6 S3b: follow the one Publish's server run to its end, then re-read what it wrote, as the press did. */
+    const followServer = (activityId, fromRow = false) => followOnePublish(slug, activityId, {
+      doc: dEl.ownerDocument,
+      onEnd: async ({ detail, words, failed }) => {
+        if (detail.report_gate === 'context_required') { await drawGate(); return; }
+        let st = null;
+        try { st = await reread(); } catch { /* the line says what happened */ }
+        dEl.ownerDocument.dispatchEvent(new CustomEvent('re:published', { detail: { slug } }));
+        if (failed) {
+          const parts = detail.parts || {};
+          const items = ((parts.report && parts.report.failures) || []).map((w) => ({ what: 'publish', word: w }));
+          const fp = detail.failed_part;
+          if (!items.length) items.push({ what: fp === 'contents' ? 'the commit' : fp || 'publish', word: (fp && parts[fp] && parts[fp].word) || words });
+          showPublishFailure(dEl.ownerDocument, items, () => dEl.ownerDocument.querySelector('[data-publish-go]')?.click());
+        }
+        if (fromRow && st) tellRow(st.row && st.row.word === 'published' ? cue('measured', 'published') : cue('error', 'not published'));
+      },
+    });
+    // A page you come back to picks up the one Publish still running for this repository (it runs on the server).
+    if (onePublishOn(dEl) && !sequenceRunning(slug)) {
+      findRunningOnePublish(slug).then((row) => {
+        if (!row || sequenceRunning(slug) || !dEl.isConnected) return;
+        const g = dEl.querySelector('[data-publish-go]');
+        if (g) { g.dataset.pending = '1'; g.disabled = true; }
+        followServer(row.id);
+      }).catch(() => { /* nothing running is found on the next draw */ });
+    }
     const press = async (withoutProject, fromRow = false) => {
-      if (go.dataset.pending) return;                       // a second press is ignored
+      if (go.dataset.pending || sequenceRunning(slug)) return;   // a second press is ignored, as is one mid-sequence
+      // T71-6 S3: on the tabbed Curate panels this press is the one Publish: the report, then the commit, then the
+      // architecture (one-publish.js). Without the summary line it is the report alone, as before.
+      const sequence = onePublishOn(dEl);
+      const after = (outcome) => (sequence ? runAfterReport(slug, outcome) : null);
+      if (sequence) holdPress(true);
       go.dataset.pending = '1';
       go.disabled = true;
       const idle = go.textContent;
@@ -824,6 +922,16 @@ export function renderPublishRepo(hosts, slug) {
       gate.innerHTML = '';
       if (fromRow) tellRow(cue('running', 'publishing'));
       try {
+        if (sequence) {
+          // T71-6 S3b: the three parts run on the server; this page only follows. `not_queued`: this Resource Explorer
+          // cannot keep the session for a queued run, so the page runs them, as before, and says leaving stops them.
+          const started = await startOnePublish(slug, { withoutProject });
+          if (started && started.status !== 'not_queued' && started.activity_id) {
+            await followServer(started.activity_id, fromRow);
+            return;
+          }
+          setTabSummary('curate_describe', 'sequence', (started && started.words) || 'runs in this page');
+        }
         const out = await publishRepoReport(slug, { withoutProject });
         lastPress = out || null;
         const st = await reread();
@@ -835,6 +943,8 @@ export function renderPublishRepo(hosts, slug) {
           if (fb && c.word) fb.innerHTML = cue(CONFIRM_CUE[c.state] || 'queued', c.word);
           const failures = pressFailures(out, st);
           if (failures.length) showPublishFailure(dEl.ownerDocument, failures, () => dEl.querySelector('[data-publish-go]')?.click());
+          // The next steps go only when the report's own press finished cleanly.
+          await after(failures.length ? { state: 'failed', word: 'report not finished' } : { state: 'done', word: 'report sent' });
         }
         // The word follows the re-read row, never the click.
         if (fromRow && st) tellRow(st.row && st.row.word === 'published' ? cue('measured', 'published') : cue('error', 'not published'));
@@ -844,16 +954,8 @@ export function renderPublishRepo(hosts, slug) {
           feedback.textContent = '';
           // Round 2: the gate stops the report only; the rest of the press went when the resource is in Egeria,
           // so the band and the sections re-read their rows first, then the gate is drawn on the new band.
-          let g2 = gate;
-          try {
-            if (await reread()) g2 = dEl.querySelector('[data-publish-gate]') || gate;
-          } catch { /* the gate below is what matters */ }
-          dEl.ownerDocument.dispatchEvent(new CustomEvent('re:published', { detail: { slug } }));
-          // A cue and a short word; the three choices are the Project row on Contents.
-          g2.innerHTML = `<div class="mt-s1 text-caveat" data-publish-gate-panel role="status">${
-            cue('unrun', 'needs a project', NO_PROJECT_SENTENCE)} ${
-            linkButton('data-publish-gate-goto="curate_contents"', 'Contents ›')}</div>`;
-          g2.querySelector('[data-publish-gate-goto]').addEventListener('click', () => openCurate({ tab: 'curate_contents' }));
+          await drawGate();
+          await after({ state: 'failed', word: 'report needs a project' });
           return;
         }
         try { await reread(); } catch { /* the failure below is what matters */ }
@@ -873,6 +975,9 @@ export function renderPublishRepo(hosts, slug) {
             : cue('error', `not published · ${err.message}`);
         if (fromRow) tellRow(err.status === 403 ? cue('no_access', 'not permitted', err.message)
           : err.status === 409 ? cue('running', 'already running') : cue('error', 'not published', err.message));
+        await after({ state: 'failed', word: err.status === 403 ? 'report not permitted'
+          : err.status === 409 ? (err.message.startsWith('no survey') ? 'no survey kept · no report' : 'a report publish is already running')
+            : 'report not published' });
       }
     };
     go?.addEventListener('click', () => press(false));

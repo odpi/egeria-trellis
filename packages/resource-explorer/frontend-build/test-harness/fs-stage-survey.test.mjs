@@ -2,11 +2,13 @@
  *
  *  Real fs-survey.js, fs-stage-survey.js, fs-press-queue.js and re-api.js against a jsdom DOM; only fetch is stubbed.
  *  - each stage shows its own survey: what it costs before it starts, then the one press (Scouting's is "Get a quick overview");
- *  - the press runs the steps in turn, one queued run each, each posted with its place in the survey (step N of M);
- *  - a failed step is said with its reason and the rest still run;
+ *  - the press is ONE queued server run (T71-1): one POST, and the page only follows that run's row (the steps run in
+ *    the worker, so leaving the page stops nothing; the server's own tests run the chain with no page attached);
+ *  - a failed step is said with its reason, as the run recorded it, and the run's end says how many ran;
  *  - above the measured threshold it asks once; Cancel starts nothing;
  *  - Assessment's personal or sensitive data line says it needs Match data classes and offers that press;
- *  - a survey left mid-way (the page closed between steps) says where it stopped.
+ *  - a page coming back follows the survey still running on the server; a run the server lost says so, and a closed page
+ *    is never given as the reason.
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -36,6 +38,11 @@ const VIEW = (ask = false) => ({ state: 'none', reach: RE, leads: RE.surveyor, s
   extensions: null, file_profiles: { price: null, run: null }, narrative_docs: null, class_match: null, derived: { steps: [] }, stage_surveys: PLAN(ask) });
 
 const finished = (id, summary, status = 'ok') => ({ id, status, summary, detail: JSON.stringify({ stage: 'finished', finished_at: '2026-12-07T10:00:00+00:00' }) });
+/** The chain run's own row at its end, as filesystem_chain writes it. */
+const chainEnd = (id, stage, m, failed = []) => ({ id, status: failed.length ? 'error' : 'ok',
+  summary: `${stage[0].toUpperCase()}${stage.slice(1)} survey · by dan · ${m} steps run${failed.length ? ` · ${failed.length} did not finish · ${failed.join(' · ')}` : ''}`,
+  detail: JSON.stringify({ press: 'Survey', press_id: 'stage-survey', stage: 'finished', finished_at: '2026-12-07T10:00:00+00:00',
+    chain_run: { press_id: 'stage-survey', stage, m }, steps_run: m, failed }) });
 
 function backend({ view = VIEW(), activity = {}, running = [] } = {}) {
   const calls = [];
@@ -47,9 +54,14 @@ function backend({ view = VIEW(), activity = {}, running = [] } = {}) {
     const ok = (b) => ({ ok: true, status: 200, json: async () => b });
     if (method === 'GET' && /\/folder-survey$/.test(u)) return ok(view);
     if (method === 'GET' && /\/layout-profiles$/.test(u)) return ok({ slug: 'lab', chosen: [], available: [], changed_at: '' });
-    if (method === 'GET' && /\/api\/activity\/\?/.test(u)) return ok(running);
+    // The server filters by status (findRunningPress asks for running rows only); so does this stub.
+    if (method === 'GET' && /\/api\/activity\/\?/.test(u)) {
+      const want = new URL(u, 'http://x').searchParams.get('status');
+      return ok(want ? running.filter((r) => r.status === want) : running);
+    }
     const act = u.match(/\/api\/activity\/([\w-]+)$/);
     if (method === 'GET' && act) return ok(activity[act[1]] || finished(act[1], 'Press · by dan · done'));
+    if (method === 'POST' && /\/stage-survey$/.test(u)) return ok({ status: 'started', slug: 'lab', press: 'stage-survey', activity_id: 'act-chain', run_id: 'r-c' });
     if (method === 'POST' && /\/analyses\/fs_permissions\/run/.test(u)) return ok({ status: 'started', activity_id: 'act-perm', run_id: 'r-2' });
     if (method === 'POST' && /\/(folder-survey|file-profiles|class-match)$/.test(u)) return ok({ status: 'started', slug: 'lab', press: 'x', activity_id: 'act-walk', run_id: 'r-1' });
     if (method === 'POST' && /\/reach$/.test(u)) return ok({ state: 're_only' });
@@ -80,7 +92,7 @@ test('each stage shows its own survey: the cost before it starts, then one press
   const s = await setUp('scouting');
   const block = s.host.querySelector('[data-fs-stage-survey="scouting"]');
   assert.ok(block, 'the Scouting survey is drawn');
-  assert.equal(text(runBtn(s.host, 'scouting')), 'Get a quick overview');
+  assert.equal(text(runBtn(s.host, 'scouting')), 'Run the Scouting survey');   // T71-8c: one survey press per stage
   assert.match(text(block.querySelector('[data-fs-stage-cost]')), /^before it starts: not measured yet$/);
   assert.equal(s.host.querySelectorAll('[data-fs-stage-survey]').length, 1, 'only this stage\'s survey');
   assert.ok(s.host.querySelector('[data-fs-act="survey"]'), 'the single Survey press stays on the card');
@@ -93,39 +105,34 @@ test('each stage shows its own survey: the cost before it starts, then one press
   assert.equal(none.host.querySelectorAll('[data-fs-stage-survey]').length, 0, 'no stage: no stage survey');
 });
 
-test('the press runs each step in turn, each posted with its place in the survey', async () => {
-  const { host, calls } = await setUp('assessment', { activity: {
-    'act-walk': finished('act-walk', 'Survey with content hashes (Assessment survey, step 1 of 2) · by dan · walked 3 files'),
-    'act-perm': finished('act-perm', '3 files · none world-writable (Assessment survey, step 2 of 2)') } });
+test('the press is ONE queued server run, and the page only follows its row', async () => {
+  const { host, calls } = await setUp('assessment', { activity: { 'act-chain': chainEnd('act-chain', 'assessment', 2) } });
   runBtn(host, 'assessment').click();
   await tick(1500);
-  const walk = calls.find((c) => c.method === 'POST' && /\/folder-survey$/.test(c.url));
-  assert.deepEqual(walk.body, { queued: true, chain: { stage: 'assessment', n: 1, m: 2 }, content: 'hashes' });
-  const perm = calls.find((c) => c.method === 'POST' && /\/analyses\/fs_permissions\/run/.test(c.url));
-  assert.match(perm.url, /chain_stage=assessment&chain_n=2&chain_m=2$/);
-  assert.ok(calls.indexOf(walk) < calls.indexOf(perm), 'in turn, not at once');
+  const posts = calls.filter((c) => c.method === 'POST');
+  assert.equal(posts.length, 1, 'one press, one run: the page starts no step itself');
+  assert.match(posts[0].url, /\/api\/filesystems\/lab\/stage-survey$/);
+  assert.deepEqual(posts[0].body, { stage: 'assessment' });
+  assert.ok(calls.some((c) => c.method === 'GET' && /\/api\/activity\/act-chain$/.test(c.url)), 'the run\'s own row is followed');
   assert.equal(text(host.querySelector('[data-fs-stage-line]')), '2 steps run');
   assert.equal(runBtn(host, 'assessment').disabled, false, 'the press is back at the end');
 });
 
-test('a failed step is said with its reason and the next step still runs', async () => {
-  const { host, calls } = await setUp('assessment', { activity: {
-    'act-walk': finished('act-walk', 'Survey with content hashes (Assessment survey, step 1 of 2) · by dan · refused · the mount is gone', 'error') } });
+test('a failed step is said with its reason as the run recorded it, and the end says how many ran', async () => {
+  const { host } = await setUp('assessment', { activity: {
+    'act-chain': chainEnd('act-chain', 'assessment', 2, ['Content hashes: refused · the mount is gone']) } });
   runBtn(host, 'assessment').click();
   await tick(1500);
-  assert.ok(calls.some((c) => c.method === 'POST' && /\/analyses\/fs_permissions\/run/.test(c.url)), 'step 2 still ran');
-  assert.match(text(host.querySelector('[data-fs-stage-error]')), /^Content hashes: /);
-  assert.equal(text(host.querySelector('[data-fs-stage-line]')), '2 steps run · 1 did not finish');
+  assert.equal(text(host.querySelector('[data-fs-stage-error]')), 'Content hashes: refused · the mount is gone');
+  assert.equal(text(host.querySelector('[data-fs-stage-line]')), '2 steps run · Content hashes did not finish');   // T71-8a: names it
 });
 
-test('Scouting runs Check, then the metadata-only walk', async () => {
-  const { host, calls } = await setUp('scouting');
+test('Scouting is the same one run, asked for its stage', async () => {
+  const { host, calls } = await setUp('scouting', { activity: { 'act-chain': chainEnd('act-chain', 'scouting', 2) } });
   runBtn(host, 'scouting').click();
   await tick(1300);
-  const posts = calls.filter((c) => c.method === 'POST').map((c) => c.url.replace(/^.*\/lab\//, ''));
-  assert.deepEqual(posts.slice(0, 2), ['reach', 'folder-survey']);
-  const walk = calls.find((c) => c.method === 'POST' && /\/folder-survey$/.test(c.url));
-  assert.ok(!('content' in walk.body), 'the Scouting walk asks for no content work');
+  const posts = calls.filter((c) => c.method === 'POST');
+  assert.deepEqual(posts.map((c) => [c.url.replace(/^.*\/lab\//, ''), c.body]), [['stage-survey', { stage: 'scouting' }]]);
 });
 
 test('above the threshold the survey asks once; Cancel starts nothing', async () => {
@@ -137,13 +144,13 @@ test('above the threshold the survey asks once; Cancel starts nothing', async ()
   assert.equal(asked.length, 1);
   assert.match(asked[0], /about 20 minutes, above the 10-minute mark/);
   assert.equal(s.calls.filter((c) => c.method === 'POST').length, 0, 'nothing started');
-  const y = await setUp('assessment', { view: VIEW(true) });
+  const y = await setUp('assessment', { view: VIEW(true), activity: { 'act-chain': chainEnd('act-chain', 'assessment', 2) } });
   const yes = autoAnswerConfirm(y.document, { answer: true });
   runBtn(y.host, 'assessment').click();
   await tick(1500);
   yes.stop();
   assert.equal(yes.asked.length, 1, 'asked once, not per step');
-  assert.ok(y.calls.some((c) => c.method === 'POST' && /\/folder-survey$/.test(c.url)));
+  assert.ok(y.calls.some((c) => c.method === 'POST' && /\/stage-survey$/.test(c.url)));
 });
 
 test('Assessment says personal or sensitive data needs Match data classes, and offers that press', async () => {
@@ -163,14 +170,30 @@ test('Discovery shows what the catalog already knows, read only', async () => {
   assert.match(text(host.querySelector('[data-fs-stage-known]')), /already known to the catalog: the file system is not cataloged in Egeria yet/);
 });
 
-test('a survey left between steps says where it stopped', async () => {
-  const stopped = [{ id: 'a1', status: 'ok', summary: 'Survey with content hashes (Assessment survey, step 1 of 2) · by dan · walked 3 files',
-    detail: JSON.stringify({ stage: 'finished', chain: { stage: 'assessment', n: 1, m: 2 } }) }];
-  const { host } = await setUp('assessment', { running: stopped });
+test('a page coming back follows the survey still running on the server, and starts nothing', async () => {
+  const going = { id: 'act-go', status: 'running', summary: 'Assessment survey · by dan · step 1 of 2: Content hashes',
+    detail: JSON.stringify({ press: 'Assessment survey', press_id: 'stage-survey', stage: 'started', chain_run: { press_id: 'stage-survey', stage: 'assessment', m: 2, n: 1, step: 'Content hashes' } }) };
+  const { host, calls } = await setUp('assessment', { running: [going], activity: { 'act-go': chainEnd('act-go', 'assessment', 2) } });
+  await tick(1500);
+  assert.equal(calls.filter((c) => c.method === 'POST').length, 0, 'nothing is started again');
+  assert.ok(calls.some((c) => c.method === 'GET' && /\/api\/activity\/act-go$/.test(c.url)), 'its row is followed');
+  assert.equal(text(host.querySelector('[data-fs-stage-line]')), '2 steps run');
+});
+
+test('a survey the server lost says so; a closed page is never the reason', async () => {
+  const lost = [{ id: 'a1', status: 'interrupted',
+    summary: 'Interrupted — its process is no longer running. Findings written before it stopped are kept; whether it completed is not known.',
+    detail: JSON.stringify({ press: 'Assessment survey', press_id: 'stage-survey', stage: 'started', chain_run: { press_id: 'stage-survey', stage: 'assessment', m: 2, n: 1 } }) }];
+  const { host } = await setUp('assessment', { running: lost });
   await tick(100);
-  assert.match(text(host.querySelector('[data-fs-stage-last]')), /^stopped after step 1 of 2/);
-  const { stoppedWords } = await import('/static/next/fs-stage-survey.js');
-  assert.equal(stoppedWords([{ ...stopped[0], detail: JSON.stringify({ chain: { stage: 'assessment', n: 2, m: 2 } }) }], 'assessment'), '');
-  assert.equal(stoppedWords([{ ...stopped[0], status: 'running' }], 'assessment'), '', 'still running is not stopped');
-  assert.equal(stoppedWords(stopped, 'analysis'), '', 'another stage\'s survey says nothing here');
+  const last = text(host.querySelector('[data-fs-stage-last]'));
+  assert.match(last, /^Assessment survey · did not finish · Interrupted — its process is no longer running/);
+  assert.doesNotMatch(last, /page was closed/);
+  const { lastRunWords } = await import('/static/next/fs-stage-survey.js');
+  assert.equal(lastRunWords([{ ...lost[0], status: 'ok' }], 'assessment'), '', 'a finished survey says nothing here');
+  assert.equal(lastRunWords([{ ...lost[0], status: 'running' }], 'assessment'), '', 'still running is not stopped');
+  assert.equal(lastRunWords(lost, 'analysis'), '', 'another stage\'s survey says nothing here');
+  const step = [{ id: 's1', status: 'ok', summary: 'Survey with content hashes (Assessment survey, step 1 of 2) · by dan · walked 3 files',
+    detail: JSON.stringify({ stage: 'finished', chain: { stage: 'assessment', n: 1, m: 2 } }) }];
+  assert.equal(lastRunWords(step, 'assessment'), '', 'a step row short of the last is not a stopped survey any more');
 });

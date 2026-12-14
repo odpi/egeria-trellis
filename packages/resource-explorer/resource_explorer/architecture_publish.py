@@ -303,13 +303,34 @@ class PublishAlreadyRunning(Exception):
 
 def enqueue_publish(registry, project, plan: dict, *, requested_by: str, authorize,
                     only: set[str] | None = None) -> dict:
-    """Queue ONE publish_architecture run for the items in `plan` (all of them, or those whose path/key is in
-    `only`), with a 'running' activity row the run closes. Shared by the web press and the CLI, so both write
-    exactly what the plan lists. `authorize(kind, key)` raises `CurationDenied` for an item the caller may not
+    """Queue ONE publish_architecture run (see `prepare_publish`, which decides and opens its row)."""
+    prep = prepare_publish(registry, project, plan, authorize=authorize, only=only)
+    if prep["target"] is None:
+        return {"run_id": None, "activity_id": None, "queued": 0, "refused": [], "plan": plan}
+    activity_id = prep["activity_id"]
+    try:
+        # Queued: committed by RE's daemon on the person's behalf, Ownership = them (Brief I).
+        run_id = registry.enqueue_run("publish_architecture", prep["target"], result_ref=activity_id,
+                                      requested_by=requested_by)
+    except Exception as exc:
+        # Opened 'running' above; nothing will run to close it.
+        registry.update_activity_status(
+            activity_id, "error", summary=f"Publishing {project.display_name} was not started: {type(exc).__name__}: {exc}"[:400])
+        raise
+    return {"run_id": run_id, "activity_id": activity_id, "queued": prep["queued"], "refused": prep["refused"],
+            "plan": plan}
+
+
+def prepare_publish(registry, project, plan: dict, *, authorize, only: set[str] | None = None,
+                    in_chain: bool = False) -> dict:
+    """Decide ONE publish_architecture run for the items in `plan` (all of them, or those whose path/key is in
+    `only`) and open the 'running' activity row the run closes. Shared by the web press and the CLI (which then queue
+    the run) and the repository's one Publish run (repo_publish_chain, T71-6 S3b, which runs it in turn), so all of
+    them write exactly what the plan lists. `authorize(kind, key)` raises `CurationDenied` for an item the caller may not
     publish (workflows.curate.publish_item_access: every operation the write performs): that item is NOT written and is reported as its own result row,
     "not permitted · <reason>", and the rest are queued (Brief Z). Only when nothing is permitted does this
-    raise CurationDenied (the whole-press 403). Returns {run_id, activity_id, queued, refused, plan}; queues
-    nothing when nothing is selected. Raises PublishAlreadyRunning."""
+    raise CurationDenied (the whole-press 403). Returns {target, activity_id, queued, refused}: the run's target,
+    or target None (and no row) when nothing is selected. Raises PublishAlreadyRunning."""
     from resource_explorer.activity_logger import log_survey
     from resource_explorer.workflows.curate import CURATOR_ROLES, CurationDenied, _caller_identity
 
@@ -317,10 +338,13 @@ def enqueue_publish(registry, project, plan: dict, *, requested_by: str, authori
     comps = [c for c in plan["components"]["to_write"] if only is None or c["path"] in only]
     bps = [b for b in plan["blueprints"]["to_write"] if only is None or b["key"] in only]
     if not comps and not bps:
-        return {"run_id": None, "activity_id": None, "queued": 0, "refused": [], "plan": plan}
+        return {"target": None, "activity_id": None, "queued": 0, "refused": []}
+    # A repository's one Publish (repo_publish_chain, T71-6 S3b) runs this publish inside its own run, so a press from
+    # anywhere else is refused while one is going for the repository, as for a publish run; the chain itself is not.
+    kinds = ("publish_architecture",) if in_chain else ("publish_architecture", "repo_publish_chain")
     for state in ("queued", "claimed", "running"):
         if any((r.get("target") and slug == json.loads(r["target"]).get("slug"))
-               for r in registry.list_runs(kind="publish_architecture", state=state, limit=50)):
+               for kind in kinds for r in registry.list_runs(kind=kind, state=state, limit=50)):
             raise PublishAlreadyRunning("a publish is already running for this repository")
     refused: list[dict] = []
 
@@ -346,19 +370,10 @@ def enqueue_publish(registry, project, plan: dict, *, requested_by: str, authori
         entity_name=project.display_name, entity_location=project.github_url,
         intent="curate", status="running",
         summary=f"Publishing {label.removeprefix('Publish ')} of {project.display_name}…")
-    try:
-        # Queued: committed by RE's daemon on the person's behalf, Ownership = them (Brief I).
-        run_id = registry.enqueue_run("publish_architecture", {"slug": slug, "paths": paths, "blueprints": keys,
-                                                               **({"not_permitted": refused} if refused else {}),
-                                                               **({"portal_role": True} if portal_role else {})},
-                                      result_ref=activity_id, requested_by=requested_by)
-    except Exception as exc:
-        # Opened 'running' above; nothing will run to close it.
-        registry.update_activity_status(
-            activity_id, "error", summary=f"Publishing {project.display_name} was not started: {type(exc).__name__}: {exc}"[:400])
-        raise
-    return {"run_id": run_id, "activity_id": activity_id, "queued": len(paths) + len(keys), "refused": refused,
-            "plan": plan}
+    target = {"slug": slug, "paths": paths, "blueprints": keys,
+              **({"not_permitted": refused} if refused else {}),
+              **({"portal_role": True} if portal_role else {})}
+    return {"target": target, "activity_id": activity_id, "queued": len(paths) + len(keys), "refused": refused}
 
 
 # ── the write ─────────────────────────────────────────────────────────────────────────────────────────

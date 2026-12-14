@@ -438,7 +438,7 @@ export function nativeSurveyRowHtml(row, opts = {}) {
       ${triedHtml(row)}
       ${willChangeHtml(row)}
       ${(row.notes || []).map((n) => `<div class="mt-[2px] text-provenance text-ink-muted" data-native-note>${esc(n)}</div>`).join('')}
-      ${(row.description && row.kind !== 're_definition') ? `<div class="mt-[2px] max-w-[70ch] text-provenance text-ink-muted">${esc(row.description)}</div>` : ''}
+      ${(row.summary && row.kind !== 're_definition') ? `<div class="mt-[2px] max-w-[70ch] text-provenance text-ink-muted" data-native-summary>${esc(row.summary)}</div>` : ''}
       ${discoveredDatabasesHtml(row)}
     </div>
     ${(!row.runnable && row.register && row.register.available) ? `<button type="button" data-native-register="${esc(row.qualified_name)}" ${row.register.start_again ? `data-native-start-again="1" ${row.register.one_press ? 'data-native-one-press="1"' : ''} data-native-confirm="${esc(row.register.confirm || '')}"` : ''} ${busy ? 'disabled' : ''}

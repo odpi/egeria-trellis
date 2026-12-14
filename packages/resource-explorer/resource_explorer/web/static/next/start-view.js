@@ -19,9 +19,10 @@
  *
  * app.js owns navigation: `mountStart(host, deps)` is given `onOpen(link)` (open the workbench at a link) and
  * `onAdd(kind)` (open that kind's existing register flow). Pure functions are exported for the tests. */
-import { getStartCards, getStartCard, queueRepoScoutingScan, getFolderSurvey, checkFilesystemReach,
-  queueFilesystemPress, runFilesystemAnalysis, pollActivity, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData,
-  runAnalysis, attachFilesystemRoot } from '/static/re-api.js';
+import { getStartCards, getStartCard, queueRepoScoutingScan, getFolderSurvey,
+  queueFilesystemPress, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData,
+  attachFilesystemRoot, runFilesystemStageSurvey, runDatabaseChain, runFilesystemWithPrerequisites,
+  removeInvestigationMember } from '/static/re-api.js';
 import { kindNoun, kindTitle } from '/static/next/kind-names.js';
 import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { QUEUE_WORDS, pressLineOf, followPress } from '/static/next/fs-press-queue.js';
@@ -57,9 +58,12 @@ export const START_WORDS = {
   // A button that cannot run here is never drawn disabled: its reason is said, and the workbench is offered instead.
   instead: (state) => (state === 'reimport' || state === 'could_not_read' ? 'Open it in the workbench' : 'Survey it in the workbench'),
   lastFailed: (why) => `The last run failed: ${why}`,
+  why: 'Why?',
+  takenOut: 'Taken out of the investigation. Publish it again when you are ready.',
   countedOn: (iso) => `(counted ${String(iso || '').slice(0, 10)})`,
   started: 'started; this card updates when it finishes',
   noNeeds: 'Nothing needs you right now.',
+  next: (words) => `Next: ${words}`,
   // A card that has never been surveyed: one line saying what a survey would count, not three "not surveyed yet".
   // The combined press (a file system Egeria would survey, with no root folder in Egeria yet): attach, then the overview.
   attaching: 'Attaching the root folder to Egeria · starting',
@@ -93,21 +97,28 @@ export function startRequested(search) {
   return !PLACE_PARAMS.some((k) => p.has(k));
 }
 
-/** Where each "needs you" section is on Curate › Describe and publish: the first of these the pane draws. */
+/** Where each "needs you" section is in Curate: the first of these the pane draws on the tab the link opened. Data
+ *  classes are on Structure (T71-6 S1): a database's review section, or a file system's review lists and Send. */
 export const SECTION_SELECTORS = {
-  'data-classes': '[data-review-list], [data-fs-send-classes], [data-db-send-classes], [data-db-review-feedback]',
+  'data-classes': '[data-db-review], [data-review-list], [data-fs-send-classes], [data-db-send-classes], [data-db-review-feedback]',
   description: '[data-curate-describe-head]',
   // An open dataset's page has its own publish block (open-data-kind.js), with no Curate publish status.
   publish: '[data-publish-status], [data-od-publish]',
+  // T71-8b: a failed run opens where it ran: a file system's survey card on that stage.
+  'survey-card': '[data-fs-card]',
 };
 
+/** Whether `el` is drawn: neither it nor a parent is `hidden` (an inactive Curate tab's panel is). */
+const shownEl = (el) => { for (let p = el; p; p = p.parentElement) if (p.hidden) return false; return true; };
+
 /** Wait for a section to be drawn (the pane loads its parts on their own), then bring it into view. Gives up quietly
- *  after `tries`: the person is already on the right tab. Resolves whether it was found. */
+ *  after `tries`: the person is already on the right tab. Resolves whether it was found. A match inside a hidden tab
+ *  panel is not the section in view, so it is never what this lands on (T71-6 S6). */
 export async function scrollToSection(doc, section, { tries = 20, intervalMs = 250 } = {}) {
   const sel = SECTION_SELECTORS[section];
   if (!sel) return false;
   for (let i = 0; i < tries; i += 1) {
-    const el = doc.querySelector(sel);
+    const el = [...doc.querySelectorAll(sel)].find(shownEl);
     if (el) { el.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); return true; }
     await new Promise((r) => setTimeout(r, intervalMs));
   }
@@ -130,6 +141,7 @@ export const BUTTON_HELP = {
   lab_overview: 'Runs the Scouting steps. Lab: nothing is sent to Egeria.',
   survey_again: 'Runs the quick overview again to bring the numbers up to date.',
   match: "Matches the profiled columns to Egeria's data classes. Nothing is sent.",
+  match_prerequisites: 'Profiles the data files first, then matches them. Nothing is sent.',
   review: 'Opens the data classes to confirm or reject each one.',
   publish: 'Opens Publish, where you send this resource and its classes to Egeria.',
   reimport: 'Reads this dataset again from its portal.',
@@ -145,6 +157,7 @@ export const LINE_HELP = {
   unread: 'Opens the workbench, where this can be read again.',
   stale: 'The last survey or import is out of date.',
   lastFailed: 'The newest run on this resource failed; the reason is shown.',
+  takeOut: 'Asks first, then removes it from your private investigation.',
   inFlight: 'A run is in progress; this card follows it.',
   status: 'When this resource was last surveyed, matched or read.',
 };
@@ -196,7 +209,8 @@ export function buttonHtml(b) {
   const on = !!b.enabled;
   const attrs = b.run ? `data-start-run="${esc(b.run)}"`
     : b.link ? `data-start-link="${linkAttr(b.link)}"` : '';
-  const help = b.attach_first ? BUTTON_HELP.attach_overview : b.lab && b.state === 'overview' ? BUTTON_HELP.lab_overview : BUTTON_HELP[b.state];
+  const help = b.attach_first ? BUTTON_HELP.attach_overview : b.lab && b.state === 'overview' ? BUTTON_HELP.lab_overview
+    : b.prerequisites ? BUTTON_HELP.match_prerequisites : BUTTON_HELP[b.state];
   const why = ` ${helpAttr(help || b.why || '')}${b.attach_first ? ' data-start-attach-first' : ''}`;
   return `<button type="button" data-start-button="${esc(b.state)}" ${attrs} ${on ? '' : 'disabled'}${why}
     class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(b.words)}</button>`;
@@ -471,6 +485,18 @@ export function cardHeadHtml(head, { order = '' } = {}) {
 }
 
 /** The detail part of a card. `ui` = { line, error } from a press this page started. */
+/** T71-8b: a refusal or failure on a card is one plain line (what did not happen), its next action, and the server's
+ *  own words behind "Why?". The action is a button: take it out of the investigation (asked first), or open it. */
+export function problemHtml(p) {
+  const a = p.action || null;
+  const act = !a ? '' : a.kind === 'take_out'
+    ? `<button type="button" data-start-take-out ${helpAttr(LINE_HELP.takeOut)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(a.words)}</button>`
+    : a.link ? `<button type="button" data-start-link="${linkAttr(a.link)}" data-start-problem-open ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(a.words)}</button>` : '';
+  return `<div data-start-last-failed ${helpAttr(LINE_HELP.lastFailed)} class="mt-s1 text-provenance text-state-warn">${esc(p.line)}</div>
+    ${act ? `<div data-start-problem-action class="mt-[2px]">${act}</div>` : ''}
+    ${p.why ? `<details data-start-why-more class="mt-[2px] text-provenance text-ink-muted"><summary class="cursor-pointer">${esc(START_WORDS.why)}</summary><div data-start-why-text class="mt-[2px]">${esc(p.why)}</div></details>` : ''}`;
+}
+
 export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const nums = (card.numbers || []).slice(0, 3);
   const never = nums.length && nums.every((n) => n.state === 'not_surveyed');
@@ -483,15 +509,22 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const why = card.button && card.button.why && !card.button.enabled && !never
     ? `<div data-start-why class="mt-[2px] text-provenance text-ink-muted">${esc(card.button.why)}</div>` : '';
   const lastFailed = card.last_run_failed && !card.in_flight
-    ? `<div data-start-last-failed ${helpAttr(LINE_HELP.lastFailed)} class="mt-s1 text-provenance text-state-warn">${esc(START_WORDS.lastFailed(card.last_run_failed))}</div>` : '';
+    ? (card.last_run_problem ? problemHtml(card.last_run_problem)
+      : `<div data-start-last-failed ${helpAttr(LINE_HELP.lastFailed)} class="mt-s1 text-provenance text-state-warn">${esc(START_WORDS.lastFailed(card.last_run_failed))}</div>`) : '';
   const status = line && !never ? `<div data-start-status ${helpAttr(LINE_HELP.status)} class="mt-s1 text-provenance text-ink-muted">${esc(line)}</div>` : '';
   const st = card.stale || {};
   const stale = (st.stale ? `<div data-start-stale ${helpAttr(LINE_HELP.stale)} class="mt-[2px] text-provenance text-state-warn">${esc(`Stale: ${st.why}`)}</div>` : '')
     + (st.source_words ? `<div data-start-source class="mt-[2px] text-provenance text-ink-muted">${esc(st.source_words)}</div>` : '');
-  const needsList = `<ul data-start-needs class="mt-s2">${needs.length ? needs.map(needHtml).join('') : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>`;
+  // T71-8a: a card showing a failure never also says "Nothing needs you"; it names the next action instead.
+  const failedHere = !!(ui.error || (card.last_run_failed && !card.in_flight));
+  const b = card.button || {};
+  const next = failedHere && b.enabled && b.run && b.words && !ui.busy
+    ? `<div data-start-next class="mt-[2px] text-provenance text-ink">${esc(START_WORDS.next(b.words))}</div>` : '';
+  const needsList = `<ul data-start-needs class="mt-s2">${needs.length ? needs.map(needHtml).join('')
+    : failedHere ? '' : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>`;
   const lines = `${flight}${lastFailed}
     ${ui.line ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
-    ${ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}${ui.link
+    ${ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}${next}${ui.link
     ? `<div class="mt-[2px]"><button type="button" data-start-link="${linkAttr(ui.link)}" data-start-step-link ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.openSurveyStep)}</button></div>` : ''}`;
   const actions = `<div class="mt-s2 flex flex-wrap items-baseline gap-s2">${buttonHtml(card.button)}
       <button type="button" data-start-open ${helpAttr(LINE_HELP.open)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button></div>`;
@@ -639,42 +672,35 @@ export function startPageHtml(list, f = DEFAULT_FILTERS) {
 
 const cardKey = (kind, slug) => `${kind}/${slug}`;
 
-/** A file system's quick overview: the Scouting stage survey, the same steps and calls as the workbench press. */
-/** A file system's own calls for a step list: the queued presses, followed to their end, and the library steps. */
-function fileSystemIo(slug, onLine) {
-  return {
-    check: (chain) => checkFilesystemReach(slug, chain),
-    queue: (act, body) => queueFilesystemPress(slug, act, body),
-    follow: async (id) => {
-      const { entry, unclaimed } = await followPress(id, { onTick: (e) => onLine(pressLineOf(e)) });
-      if (unclaimed) return QUEUE_WORDS.unclaimed;
-      const f = activityFailure(entry);
-      return f ? failureText(f) : '';
-    },
-    analysis: (id, chain) => runFilesystemAnalysis(slug, id, { chain }),
-    poll: (id) => pollActivity(id, { intervalMs: 500 }),
-    failureOf: (entry) => { const f = activityFailure(entry); return f ? failureText(f) : ''; },
-    onLine,
-  };
-}
+/** A file system's quick overview: the Scouting stage survey, ONE queued server run (T71-1) as the workbench's press. */
+const fileSystemIo = (slug, onLine) => ({ start: () => runFilesystemStageSurvey(slug, 'scouting'), onLine });
 
-/** A database's own calls for a step list: each analysis on the workbench's per-card route, followed to its end. */
-function databaseIo(slug, onLine) {
-  return {
-    analysis: (id) => runAnalysis(slug, id, 'database', { pressedOn: 'Start' }),
-    poll: (id) => pollActivity(id, { intervalMs: 500 }),
-    failureOf: (entry) => { const f = activityFailure(entry); return f ? failureText(f) : ''; },
-    onLine,
-  };
-}
+/** A database's multi-step press: ONE queued server run (T71-1, database_chain) whose steps run in turn in the worker,
+ *  each on the workbench's per-card route's own row. `name` 'scouting' (the quick overview) or 'match'. */
+const databaseIo = (slug, name, onLine) => ({ start: () => runDatabaseChain(slug, name), onLine });
 
 /** "Match data classes" on a surveyed card that was never matched: the workbench's own match press (start_summary
- *  MATCH_STEPS), one step, followed to its end. */
+ *  MATCH_STEPS). A database's is ONE queued server run. A file system's is its one queued press (it needs the person's
+ *  Egeria session: queued where this server can hold it, else it runs in the request), followed to its end. */
 const MATCH_RUN_KINDS = { filesystem_match: 'filesystem', database_match: 'db' };
-function matchClasses(kind, slug, steps, onLine) {
+async function matchClasses(kind, slug, steps, onLine, { prerequisites = false, reads = '', words = '' } = {}) {
   const p = { stage: 'analysis', label: 'Data class match', steps: steps || [] };
   if (!p.steps.length) throw new Error('there is no data-class match to run');
-  return runStageSurvey(p, kind === 'db' ? databaseIo(slug, onLine) : fileSystemIo(slug, onLine));
+  if (kind === 'db') return runStageSurvey(p, databaseIo(slug, 'match', onLine));
+  if (prerequisites) {
+    // T71-8a: Match's input is missing: the missing step runs first, in the same queued run, said before it starts.
+    const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.prereqTitle(words || 'both steps'),
+      message: STAGE_SURVEY_WORDS.prereqAsk(reads), confirmLabel: STAGE_SURVEY_WORDS.prereqYes });
+    if (!ok) return { cancelled: true, failed: [] };
+    return runStageSurvey(p, { start: () => runFilesystemWithPrerequisites(slug, 'match-classes'), onLine });
+  }
+  const out = await queueFilesystemPress(slug, 'match-classes');
+  if (!(out && out.status === 'started' && out.activity_id)) { onLine(STAGE_SURVEY_WORDS.done(1, 0)); return { failed: [] }; }
+  const { entry, unclaimed } = await followPress(out.activity_id, { onTick: (e) => onLine(pressLineOf(e)) });
+  const f = unclaimed ? QUEUE_WORDS.unclaimed : (activityFailure(entry) ? failureText(activityFailure(entry)) : '');
+  const failed = f ? [STAGE_SURVEY_WORDS.stepFailed(p.steps[0].label || 'Match data classes', f)] : [];
+  onLine(STAGE_SURVEY_WORDS.done(1, failed));
+  return { failed };
 }
 
 /** The combined press's first half: attach the root folder (attach-root, which also runs the reach probe). Returns ''
@@ -707,19 +733,21 @@ async function fileSystemOverview(slug, onLine, { attachFirst = false } = {}) {
   return runStageSurvey(p, fileSystemIo(slug, onLine));
 }
 
-/** A database's quick overview: its Scouting analyses in turn (`steps`, start_summary.DATABASE_SCOUTING_STEPS), each
- *  a queued run on the workbench's per-card route, followed to its end. A failed step never stops the rest. */
+/** A database's quick overview: its Scouting analyses (`steps`, start_summary.DATABASE_SCOUTING_STEPS) as ONE queued
+ *  server run, each step in turn on the per-card route's own row, followed to its end. A failed step never stops the rest. */
 function databaseOverview(slug, steps, onLine) {
   const p = { stage: 'scouting', label: 'Scouting', steps: steps || [] };
   if (!p.steps.length) throw new Error('this database has no Scouting steps to run');
-  return runStageSurvey(p, databaseIo(slug, onLine));
+  return runStageSurvey(p, databaseIo(slug, 'scouting', onLine));
 }
 
 /** Run a card's button: the quick overview, "Survey again" (the same press) or "Re-import". Repositories queue their
  *  Scouting Scan and open data its re-read, and return at once (the card follows the activity row on its own timer);
- *  file systems and databases run their Scouting steps in turn. */
-export async function runOverview(kind, slug, onLine = () => {}, run = '', steps = [], { attachFirst = false } = {}) {
-  if (MATCH_RUN_KINDS[run] === kind) return matchClasses(kind, slug, steps, onLine);
+ *  file systems and databases queue ONE server run of their Scouting steps and follow it to its end. */
+export async function runOverview(kind, slug, onLine = () => {}, run = '', steps = [], { attachFirst = false, button = {} } = {}) {
+  if (MATCH_RUN_KINDS[run] === kind) {
+    return matchClasses(kind, slug, steps, onLine, { prerequisites: !!button.prerequisites, reads: button.reads || '', words: button.words || '' });
+  }
   if (kind === 'open_data' || run === 'open_data_reimport') {
     // Re-import: the existing one-dataset re-read from its portal, queued; the card follows its activity row.
     const out = await reimportOpenData(slug);
@@ -846,9 +874,28 @@ export function mountStart(host, deps = {}) {
     try {
       const b = (details.get(key) || {}).button || {};
       const out = await runOverview(head.kind, head.slug, (words) => { u.line = words; if (alive()) paint(key); }, run, b.steps || [],
-        { attachFirst: !!b.attach_first });
+        { attachFirst: !!b.attach_first, button: b });
       if (out && out.failed && out.failed.length) u.error = out.failed.join(' · ');
       if (out && out.stopped) { u.link = out.link || null; u.line = ''; }
+    } catch (e) {
+      u.error = START_WORDS.runFailed((e && e.message) || String(e));
+    }
+    u.busy = false;
+    await readCard(key);
+  };
+
+  // T71-8b: the refusal's next action. Asked first; the card is read again after, so its button and line follow.
+  const takeOut = async (key) => {
+    const a = (((details.get(key) || {}).last_run_problem) || {}).action || {};
+    if (a.kind !== 'take_out') return;
+    const ok = await inPageConfirm({ title: a.words, message: a.confirm || '', confirmLabel: a.words });
+    if (!ok) return;
+    const u = { line: '', error: '', busy: true };
+    ui.set(key, u);
+    paint(key);
+    try {
+      await removeInvestigationMember(a.investigation, a.entity_type, a.entity_slug);
+      u.line = START_WORDS.takenOut;
     } catch (e) {
       u.error = START_WORDS.runFailed((e && e.message) || String(e));
     }
@@ -867,6 +914,7 @@ export function mountStart(host, deps = {}) {
       if (!t || !el.contains(t)) return;
       if (t.hasAttribute('data-start-open')) { onOpen({ type: head.kind, resource: head.slug }); return; }
       if (t.hasAttribute('data-start-run')) { if (!t.disabled) press(key, t.dataset.startRun); return; }
+      if (t.hasAttribute('data-start-take-out')) { takeOut(key); return; }
       if (t.hasAttribute('data-start-link')) {
         let link = null;
         try { link = JSON.parse(t.dataset.startLink); } catch { link = null; }

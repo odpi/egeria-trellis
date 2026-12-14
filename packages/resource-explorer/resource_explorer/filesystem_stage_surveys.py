@@ -63,13 +63,17 @@ def _steps() -> dict[str, tuple[Step, ...]]:
     return {
         "scouting": (
             Step("check", "Check", "check", "resource_reachability"),
-            Step("walk", "Survey (names, sizes and times only)", "press", "filesystem_inventory", press="survey"),
+            Step("walk", "Walk the folders (names, sizes and times only)", "press", "filesystem_inventory", press="survey"),
         ),
         "discovery": (
             Step("heads", "Narrative file heads", "press", "narrative_heads", press="survey", content="heads",
                  lead=RE_LEADS, cost_class="2+3"),
             Step("measure", "Measure beside Egeria's survey (with narrative heads)", "press", "narrative_heads",
                  press="measure", content="heads", lead=EGERIA_LEADS, cost_class="2+3"),
+            # T71-8d: what is in here, from the walk's names only: kinds of content, and the layouts the top folder
+            # and its notable sub-folders resemble (a listing; nothing is chosen or promoted).
+            Step("contents", "Kinds of content and layouts, per sub-folder", "press", "fs_layout_suggest",
+                 press="discovery-contents"),
         ),
         "assessment": (
             Step("hashes", "Content hashes", "press", "filesystem_inventory", press="survey", content="hashes",
@@ -133,6 +137,8 @@ def _caps_words(step: Step) -> str:
     if step.press == "match-classes":
         return (f"reads at most {format_bytes(fcm.SAMPLE_BYTES)} of each profiled file and {fcm.MAX_VALUES} values "
                 "per column; reads Egeria's data classes")
+    if step.press == "discovery-contents":
+        return "reads the last walk's stored names and sizes; opens no file"
     if step.press == "read-narratives":
         return (f"reads each narrative file the walk found whole, up to {format_bytes(we.NARRATIVE_MAX_FILE_BYTES)} "
                 f"each, at most {we.NARRATIVE_MAX_READS:,} files")
@@ -229,10 +235,15 @@ def _lead(fork) -> str:
 
 # ── What each stage says beside its steps ─────────────────────────────────────────────────────────────────────────
 
-def sensitive_line(class_match: dict | None) -> dict:
+def sensitive_line(class_match: dict | None, prerequisite: dict | None = None) -> dict:
     """Personal or sensitive data, shown in Assessment, from Match data classes (an Analysis step). Without a Match run
-    it says what it needs and offers that press: never blocked, never a zero."""
+    it says what it needs and offers that press: never blocked, never a zero. T71-8a: when Match's own input is missing
+    (`prerequisite`, step_prerequisites: no data-file profiles), the press offered is the one that runs the missing step
+    first, named for both steps, with what it reads (`reads`), never a Match the server would refuse."""
     run = (class_match or {}).get("run") if isinstance(class_match, dict) else None
+    if not run and prerequisite:
+        return {"state": "needs", "words": f"needs {prerequisite['words']} (Analysis)", "press": "with-prerequisites",
+                "for": "match-classes", "label": prerequisite["words"], "reads": prerequisite.get("reads", "")}
     if not run:
         return {"state": "needs", "words": "needs Match data classes (Analysis)", "press": "match-classes"}
     n = run.get("privacy_relevant")
@@ -334,11 +345,31 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
                "ask": bool(measured_any and total > threshold)}
         if stage == "discovery":
             row["known"] = known_lines(registry, slug)
+            from resource_explorer import discovery_contents
+
+            row["contents"] = discovery_contents.lines(registry, slug)
+            # The line's own press, offered only when the server would run it (the same read): never offered, then refused.
+            row["contents_press"] = discovery_contents.line_press(registry, slug)
         if stage == "assessment":
-            row["sensitive"] = sensitive_line(class_match)
+            row["sensitive"] = sensitive_line(class_match, match_prerequisite(registry, slug, files))
         out.append(row)
     return {"lead": lead, "threshold_minutes": round(threshold / 60.0, 2), "stages": out,
             "rule": "The stage is a suggested order, not a gate: any survey can run at any stage."}
+
+
+def match_prerequisite(registry, slug: str, files: int | None = None) -> dict | None:
+    """T71-8a: Match data classes with its missing prerequisites first, when any is missing: {steps, words, reads}, else
+    None (Match runs on its own). A read that fails is None: the press then says the server's refusal, as before."""
+    from resource_explorer import step_prerequisites as sp
+
+    try:
+        if not sp.missing(registry, slug, "match-classes"):
+            return None
+        steps = sp.chain_steps(registry, slug, "match-classes")
+        return {"steps": steps, "words": sp.words(steps), "reads": sp.reads_words(registry, slug, steps, files)}
+    except Exception:
+        log.warning("%s: could not read Match's prerequisites", slug, exc_info=True)
+        return None
 
 
 def chain_label(stage: str, n: int, m: int) -> str:

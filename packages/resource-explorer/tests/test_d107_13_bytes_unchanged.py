@@ -42,7 +42,7 @@ _HOST_RX = {k: re.compile(r'"' + re.escape(k) + r'":"([^"\\]*)"') for k in HOST_
 OTHER_HOST = "ci-runner-not-this-mac"
 
 
-CARD_KEYS_ADDED = ("stage_surveys", "start_lines")
+CARD_KEYS_ADDED = ("stage_surveys", "start_lines", "discovery_contents")      # T71-8d: whether its press can run
 FROZEN_DAY = "2027-03-15T12:00:00+00:00"          # well after every fixture date
 
 

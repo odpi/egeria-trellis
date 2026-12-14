@@ -17,7 +17,27 @@
  */
 import { stateEntry } from '/static/next/glyphs.js';
 import { getArchitecturePublishPlan, postArchitecturePublish, pollActivity } from '/static/re-api.js';
-import { state, esc } from '/static/next/app.js';
+import { state, esc, openCurate } from '/static/next/app.js';
+import { setTabSummary } from '/static/next/stages/curate-tabs.js';
+
+/** What the architecture step would write, for the summary line (T71-6 S3): "3 components and 1 blueprint", or ''. */
+export function architectureGoesWords(plan) {
+  const c = (plan?.components?.to_write || []).length;
+  const b = (plan?.blueprints?.to_write || []).length;
+  const part = (n, w) => (n ? `${n} ${w}${n === 1 ? '' : 's'}` : '');
+  return [part(c, 'component'), part(b, 'blueprint')].filter(Boolean).join(' and ');
+}
+
+/** On a tabbed Curate panel with a summary line (T71-6 S3)? Kept here, not imported from one-publish.js, which
+ *  imports this module. */
+const onOnePanel = (el) => {
+  const panel = el && el.closest && el.closest('[data-curate-tab-panel]');
+  return !!(panel && panel.ownerDocument.querySelector('[data-curate-tab-summary]'));
+};
+const onePublishGoto = () => {
+  openCurate({ tab: 'curate_describe' });
+  setTimeout(() => globalThis.document?.querySelector('[data-curate-tab-panel]:not([hidden]) [data-summary-press]')?.focus(), 0);
+};
 
 /** The event the tree and the blueprint list fire after a verdict is recorded: the plan is re-read. */
 export const ARCHITECTURE_CHANGED = 're:architecture-changed';
@@ -105,7 +125,15 @@ export async function mountArchitecturePublish(host, slug) {
     if (!alive()) return;
     host.innerHTML = architecturePublishHtml(plan, { signedIn: !!whoAmI(), pending });
     if (feedback) host.querySelector('[data-architecture-feedback]').innerHTML = feedback;
-    host.querySelector('[data-architecture-go]')?.addEventListener('click', press);
+    const go = host.querySelector('[data-architecture-go]');
+    go?.addEventListener('click', press);
+    // T71-6 S3: on the tabbed panels the one Publish on Describe sends this; the band says what will go and links there.
+    if (go && onOnePanel(host)) {
+      setTabSummary('curate_describe', 'goes_architecture', architectureGoesWords(plan));
+      go.hidden = true;
+      go.insertAdjacentHTML('afterend', `<button type="button" data-one-publish-goto class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">sent by Publish on Describe ›</button>`);
+      host.querySelector('[data-one-publish-goto]').addEventListener('click', () => onePublishGoto());
+    }
   };
   const reread = async (feedback = '') => {
     try { plan = await getArchitecturePublishPlan(slug); }

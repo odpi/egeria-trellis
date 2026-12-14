@@ -1,7 +1,9 @@
 /** Behaviour: three of the RE findings from a live run of the file-system stage surveys (2026-12-07).
  *  - the "last survey" tile shows Egeria's Folder Survey once its report is read back, by kind, the newer one winning;
  *  - the CSV profiles wait says its date with the time, and how long Egeria has not answered once that is a day or more;
- *  - a stage survey's Check step is sent with its place in the survey, like every other step.
+ *  - a stage survey's Check step carries its place in the survey, like every other step: since T71-1 the server runs the
+ *    steps (tests/test_t71_1_server_chain_runs.py asserts the Check row's "(Scouting survey, step 1 of 2)"), so here the
+ *    page only starts the one run and drives no step itself.
  *  Real modules; fetch is stubbed only where a module reads at import. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -74,15 +76,19 @@ test('the card draws the wait from the run with its date and age', async () => {
   assert.match(line, /waiting for 36 reports from Egeria · since [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}( [AP]M)? · no answer for 15 days/);
 });
 
-test("a stage survey's Check step is sent with its place in the survey", async () => {
+test("a stage survey's steps, Check among them, are the server's: the page starts one run and drives none", async () => {
   const { stage } = await modules();
   const seen = [];
-  const io = {
-    check: async (chain) => { seen.push(['check', chain]); },
-    queue: async (press, body) => { seen.push([press, body.chain]); return { status: 'done' }; },
-    follow: async () => '', analysis: async () => ({}), poll: async () => ({}), failureOf: () => '', onLine: () => {},
+  globalThis.fetch = async (url) => {
+    seen.push(String(url));
+    return { ok: true, status: 200, json: async () => ({ id: 'act-c', status: 'ok',
+      detail: JSON.stringify({ stage: 'finished', steps_run: 2, failed: [] }) }) };
   };
-  await stage.runStageSurvey({ stage: 'scouting', label: 'Scouting',
-    steps: [{ id: 'check', kind: 'check', label: 'Check again' }, { id: 'walk', kind: 'press', press: 'survey', label: 'Survey' }] }, io);
-  assert.deepEqual(seen, [['check', { stage: 'scouting', n: 1, m: 2 }], ['survey', { stage: 'scouting', n: 2, m: 2 }]]);
+  const lines = [];
+  const out = await stage.runStageSurvey({ stage: 'scouting', label: 'Scouting',
+    steps: [{ id: 'check', kind: 'check', label: 'Check again' }, { id: 'walk', kind: 'press', press: 'survey', label: 'Survey' }] },
+  { start: async () => { seen.push('start'); return { status: 'started', activity_id: 'act-c' }; }, onLine: (w) => lines.push(w) });
+  assert.deepEqual(out, { failed: [] });
+  assert.deepEqual(seen.filter((u) => u === 'start' || !/\/api\/activity\/act-c$/.test(u)), ['start'], 'nothing posted per step');
+  assert.equal(lines.at(-1), '2 steps run');
 });

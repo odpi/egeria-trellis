@@ -48,6 +48,7 @@ import {
   getDatabaseReview, putDatabaseReviewVerdict, sendDatabaseDataClasses,
 } from '/static/re-api.js';
 import { mountQualityChecks } from '/static/next/stages/quality-checks.js';
+import { setTabSummary } from '/static/next/stages/curate-tabs.js';
 import {
   state, esc, tnum, refreshGroupsAndSidebar, openCurate,
   renderJournalWrite, renderJournalEntries,
@@ -79,7 +80,8 @@ const DB_WORK_SECTIONS = [
   {
     id: 'glossary',
     title: 'Glossary terms on tables and columns',
-    waits: 'No proposals yet: needs data classes per column (data_class_match) and a glossary to match against, and the tables to be published first (on Contents).',
+    // T71-6 wording (e): what a person can do, without the analysis's internal id.
+    waits: 'No proposals yet: each column needs a data class (Match data classes, on Start), there must be a glossary to match against, and the tables must be published first (on Contents).',
   },
   {
     id: 'schema-match',
@@ -92,7 +94,7 @@ const DB_WORK_SECTIONS = [
  *  scope tree, curate-scope.js, fills `[data-curate-scope]`). It comes first
  *  because the two sections below act on its output. */
 export function databaseScopeHtml() {
-  return `<div data-curate-work="scope" class="mb-s3 min-w-0">
+  return `<div id="curate-db-scope" data-curate-work="scope" class="mb-s3 min-w-0">
     <div class="text-answer text-ink">What gets published</div>
     <div data-curate-scope class="mt-s1 min-w-0 max-w-full text-caveat text-ink-muted">Reading the scope…</div></div>`;
 }
@@ -399,11 +401,19 @@ export async function renderFilesystemReview(el, slug) {
  * records RE's verdict only; Send is the one press that writes to Egeria. A database with no match proposed and no
  * verdict held gets nothing here: the Structure tab is byte-identical to before. */
 
-function dbReviewItemHtml(it, signedIn) {
-  const half = (verdict, label) => `<button type="button" data-db-review-verdict="${verdict}" data-db-review-key="${esc(it.key)}"
+/* T71-6 S7 (owner decision 3, 2026-12-12, for the database's Structure tab): a row's Confirm and Reject, and its
+ * select box, show on hover OR keyboard focus, and always where there is no hover. They stay in the tab order, so Tab
+ * reaches every row; the row's verdict words stay in view, so nothing about its state is hidden. Bulk is the selection
+ * bar, which appears once a row is selected. The classes are written out whole, so Tailwind's scan finds them.
+ * Signed out (the Reviewer's note 3 on #1237; owner's word 2026-12-13): the disabled presses hide and show the same way.
+ * They are marked disabled by muted colours, not by opacity, which overrode opacity-0 and showed all forty at once. */
+function dbReviewItemHtml(it, signedIn, selected = false) {
+  const half = (verdict, label) => `<button type="button" data-db-review-verdict="${verdict}" data-db-review-key="${esc(it.key)}" data-reveal="hover"
     aria-pressed="${it.verdict && it.verdict.verdict === verdict ? 'true' : 'false'}"${signedIn ? '' : ` disabled title="${esc(signInReason('give a verdict'))}"`}
-    class="cursor-pointer rounded-sm border ${it.verdict && it.verdict.verdict === verdict ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink'} bg-transparent px-2 py-[1px] text-caveat disabled:cursor-default disabled:opacity-60">${label}</button>`;
-  return `<div class="flex flex-wrap items-baseline gap-x-s2 py-[2px] text-caveat" data-db-review-item="${esc(it.key)}">
+    class="opacity-0 group-hover/dbrow:opacity-100 group-focus-within/dbrow:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 cursor-pointer rounded-sm border ${it.verdict && it.verdict.verdict === verdict ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink'} bg-transparent px-2 py-[1px] text-caveat disabled:cursor-default disabled:border-rule disabled:text-ink-muted">${label}</button>`;
+  return `<div class="group/dbrow flex flex-wrap items-baseline gap-x-s2 py-[2px] text-caveat" data-db-review-item="${esc(it.key)}">
+    ${signedIn ? `<input type="checkbox" data-db-review-select="${esc(it.key)}" data-reveal="hover" aria-label="select ${esc(it.path)}" ${selected ? 'checked' : ''}
+      class="group-hover/dbrow:opacity-100 group-focus-within/dbrow:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 ${selected ? '' : 'opacity-0'}">` : ''}
     <span class="min-w-0 text-ink">${esc(it.path)} <span class="text-ink-muted">matches</span> ${esc(it.data_class)}${it.privacy_relevant ? ' <span class="text-ink-muted">· privacy-relevant</span>' : ''}</span>${half('confirm', 'Confirm')}${half('reject', 'Reject')}
     <span class="text-provenance text-ink-muted" data-db-review-verdict-words>${esc(verdictWords(it.verdict))}</span>
     <span class="text-provenance text-ink-muted" data-db-review-egeria>${esc(it.egeria || '')}</span>
@@ -421,7 +431,22 @@ export function dbReviewLine(r, n) {
 }
 
 /** The section for a review answer, or '' when nothing is proposed and no verdict is held. */
-export function databaseReviewHtml(review, shown, signedIn) {
+/** The bulk bar (S7): drawn only once a row is selected; its presses record the same verdict, row by row. While a run
+ *  is going (`running`), every press on the bar is held, so a redraw during the run (a row ticked) cannot start a
+ *  second run beside it (the Reviewer's note 1 on #1237). */
+export function dbSelectionBarHtml(selected, running = false) {
+  if (!selected.size) return '';
+  const n = selected.size;
+  const hold = running ? ' disabled aria-busy="true"' : '';
+  return `<div data-db-selection-bar class="sticky top-0 z-10 mb-s1 flex flex-wrap items-baseline gap-s3 border-b border-rule bg-paper py-s1 text-provenance">
+    <span class="text-ink" data-db-selected-count>● <span class="tnum">${n}</span> selected</span>
+    <button type="button" data-db-selection-verdict="confirm"${hold} class="cursor-pointer bg-transparent p-0 text-accent-ink underline">confirm <span class="tnum">${n}</span></button>
+    <button type="button" data-db-selection-verdict="reject"${hold} class="cursor-pointer bg-transparent p-0 text-ink-muted underline">reject <span class="tnum">${n}</span></button>
+    <button type="button" data-db-selection-clear${hold} class="cursor-pointer bg-transparent p-0 text-ink-muted underline">clear</button>
+    <span data-db-selection-feedback class="text-state-warn">${running ? 'saving…' : ''}</span></div>`;
+}
+
+export function databaseReviewHtml(review, shown, signedIn, selected = new Set(), running = false) {
   const r = review || {};
   const items = r.items || [];
   const gone = r.gone || [];
@@ -434,8 +459,11 @@ export function databaseReviewHtml(review, shown, signedIn) {
     <div class="text-answer text-ink">Data-class matches on columns</div>
     <div class="text-caps uppercase tracking-caps text-ink-muted" data-db-review-line>${esc(dbReviewLine(r, items.length))}</div>
     <div class="text-provenance text-ink-muted" data-db-review-stays>${esc(r.stays || '')}</div>
-    <div class="mt-s1" data-db-send-area>${send}<span class="text-provenance text-state-warn" data-db-send-feedback></span></div>
-    ${items.slice(0, shown.n).map((it) => dbReviewItemHtml(it, signedIn)).join('')}
+    <div class="mt-s1 flex flex-wrap items-baseline gap-s3" data-db-send-area>${send}<span class="text-provenance text-state-warn" data-db-send-feedback></span>
+      ${signedIn && items.length ? `<label class="flex cursor-pointer items-baseline gap-[5px] text-provenance text-ink-muted"><input type="checkbox" data-db-select-all-shown ${
+        items.slice(0, shown.n).every((it) => selected.has(it.key)) ? 'checked' : ''}> select all shown</label>` : ''}</div>
+    ${dbSelectionBarHtml(selected, running)}
+    ${items.slice(0, shown.n).map((it) => dbReviewItemHtml(it, signedIn, selected.has(it.key))).join('')}
     ${rest ? `<button type="button" data-db-review-more class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">more (${rest})</button>` : ''}
     ${gone.length ? `<div class="mt-s1 text-provenance text-ink-muted">${esc(gone.length)} no longer proposed</div>${gone.map(dbReviewGoneHtml).join('')}` : ''}</div>`;
 }
@@ -446,11 +474,16 @@ export async function renderDatabaseReview(sectionEl, slug) {
   if (!sectionEl) return;
   const signedIn = !!whoAmI();
   const shown = { n: REVIEW_PAGE };
+  const selected = new Set();                          // S7: the rows chosen for the bulk bar
+  let running = false;                                 // a bulk run is going: the bar's presses are held
   let review = null;
   let held = null;                                     // the section this draws, once drawn
   const place = (el) => { if (held && held.isConnected) held.replaceWith(el); else sectionEl.before(el); held = el; };
   const draw = (feedback = '') => {
-    const html = databaseReviewHtml(review, shown, signedIn);
+    // a row no longer listed cannot stay selected
+    const listed = new Set(((review || {}).items || []).map((it) => it.key));
+    for (const k of [...selected]) if (!listed.has(k)) selected.delete(k);
+    const html = databaseReviewHtml(review, shown, signedIn, selected, running);
     if (!html) { if (held && held.isConnected) held.remove(); held = null; return; }
     const tpl = document.createElement('template');
     tpl.innerHTML = html.trim();
@@ -462,6 +495,44 @@ export async function renderDatabaseReview(sectionEl, slug) {
     if (more) more.addEventListener('click', () => { shown.n += REVIEW_PAGE; draw(); });
     const send = fresh.querySelector('[data-db-send-classes]');
     if (send) send.addEventListener('click', () => pressSend(send));
+    fresh.querySelectorAll('[data-db-review-select]').forEach((c) => c.addEventListener('change', () => {
+      if (c.checked) selected.add(c.dataset.dbReviewSelect); else selected.delete(c.dataset.dbReviewSelect);
+      draw();
+      held?.querySelector(`[data-db-review-select="${CSS.escape(c.dataset.dbReviewSelect)}"]`)?.focus();
+    }));
+    fresh.querySelector('[data-db-select-all-shown]')?.addEventListener('change', (ev) => {
+      for (const it of (review.items || []).slice(0, shown.n)) { if (ev.target.checked) selected.add(it.key); else selected.delete(it.key); }
+      draw();
+    });
+    fresh.querySelector('[data-db-selection-clear]')?.addEventListener('click', () => { selected.clear(); draw(); });
+    fresh.querySelectorAll('[data-db-selection-verdict]').forEach((b) => b.addEventListener('click', () => pressBulk(b)));
+  };
+  /** The bar's press: the same verdict request a row's own press sends, for each selected row in turn; the review is
+   *  re-read once at the end and drawn from the re-read. A row that is refused stays selected and is counted. */
+  const pressBulk = async (b) => {
+    if (running || b.disabled) return;
+    running = true;
+    draw();                                            // the bar redraws held
+    const verdict = b.dataset.dbSelectionVerdict;
+    const failed = new Map();                          // key -> the server's reason, as a row's own press shows it
+    try {
+      for (const key of [...selected]) {
+        try { await putDatabaseReviewVerdict(slug, key, verdict); selected.delete(key); }
+        catch (err) { failed.set(key, err.message || 'the verdict was refused'); }
+      }
+      try { await reread(); } catch { /* the words below still say what happened */ }
+    } finally {
+      running = false;
+    }
+    if (stale(sectionEl, slug)) return;
+    draw();
+    for (const [key, why] of failed) {
+      const fb = held && held.querySelector(`[data-db-review-item="${CSS.escape(key)}"] [data-db-review-feedback]`);
+      if (fb) fb.textContent = `not saved · ${why}`;
+    }
+    const bar = held && held.querySelector('[data-db-selection-feedback]');
+    const reasons = [...new Set(failed.values())];
+    if (bar && failed.size) bar.textContent = `${failed.size} not saved · ${reasons.join(' · ')} · still selected`;
   };
   const reread = async () => {
     review = await getDatabaseReview(slug);
@@ -569,13 +640,16 @@ export async function renderFindableBand(el, slug, entityType, status = '') {
   } catch (err) {
     if (stale(el, slug)) return;
     el.innerHTML = `${bandHead('Findable')}<div class="text-caveat text-state-warn">Tags could not be read: ${esc(err.message)}</div>`;
+    setTabSummary('curate_describe', 'tags', 'failed');
     return;
   }
   if (stale(el, slug)) return;
+  setTabSummary('curate_describe', 'tags', tags.length);
 
   const me = whoAmI();
   const gslug = currentGroupSlug(slug);
   const groups = state.groups || [];
+  setTabSummary('curate_describe', 'group', gslug ? (groups.find((g) => g.slug === gslug)?.display_name || gslug) : '');
   const options = [`<option value="">— Ungrouped —</option>`]
     .concat(groups.map((g) => `<option value="${esc(g.slug)}" ${g.slug === gslug ? 'selected' : ''}>${esc(g.display_name || g.slug)}</option>`));
   if (gslug && !groups.some((g) => g.slug === gslug)) {
@@ -773,6 +847,7 @@ export async function renderRatingsBand(el, slug, entityType, status = '') {
   } catch (err) {
     if (stale(el, slug)) return;
     el.innerHTML = `${bandHead('Ratings')}<div class="text-caveat text-state-warn">Ratings could not be read: ${esc(err.message)}</div>`;
+    setTabSummary('curate_describe', 'ratings', 'failed');
     return;
   }
   if (stale(el, slug)) return;
@@ -780,6 +855,7 @@ export async function renderRatingsBand(el, slug, entityType, status = '') {
   const dis = me ? '' : `disabled title="${esc(signInReason('rate or comment'))}"`;
   const states = fstate ? Object.fromEntries((fstate.ratings || []).map((i) => [i.id, i])) : null;
   const current = newestFirst(currentRatings(feedback, states));
+  setTabSummary('curate_describe', 'ratings', current.length);          // the ratings that count: one per person
   const earlier = newestFirst(feedback.filter((f) => !current.includes(f)));
   const entry = (f) => feedbackEntryHtml(f, states ? states[f.id] : null, !!states);
   el.innerHTML = `${bandHead('Ratings', `<span data-curate-ratings-headline class="normal-case tracking-normal text-ink">· ${esc(ratingsHeadline(feedback, states))} · one per person · public in Egeria</span>`)}
@@ -844,7 +920,7 @@ export async function renderClassicNotes(el, slug, entityType, status = '') {
     return;
   }
   if (stale(el, slug)) return;
-  if (!notes.length) { el.innerHTML = status ? `<div class="text-provenance text-ink-muted">${esc(status)}</div>` : ''; return; }
+  if (!notes.length) { el.innerHTML = status ? `<div class="text-provenance text-ink-muted">${esc(status)}</div>` : ''; return 0; }
   const me = whoAmI();
   const unsigned = notes.filter((n) => !n.authored).length;
   el.innerHTML = `<div class="mb-s1 text-caps uppercase tracking-caps text-ink-muted">Earlier curator notes · <span class="tnum">${notes.length}</span> · ${
@@ -875,6 +951,7 @@ export async function renderClassicNotes(el, slug, entityType, status = '') {
         rows && !rows.some((n) => n.id === id) ? 'note deleted' : 'the delete returned, but the note is still in the list');
     });
   }));
+  return notes.length;
 }
 
 /** Notes: the journal (the same component and data as Disposition's) plus
@@ -903,13 +980,23 @@ export async function renderNotesBand(el, slug, entityType) {
   state.curateOnJournal = (ev) => {
     const d = ev.detail || {};
     if (!el.isConnected) { el.ownerDocument.removeEventListener('re:journal-drawn', state.curateOnJournal); return; }
-    if (d.slug === slug && d.entityType === entityType) markJournalCues(el, slug, entityType);
+    if (d.slug === slug && d.entityType === entityType) {
+      markJournalCues(el, slug, entityType);
+      setTabSummary('curate_describe', 'notes', el.querySelectorAll('[data-journal-cue]').length + (state.curateNotesClassic || 0));
+    }
   };
   el.ownerDocument.addEventListener('re:journal-drawn', state.curateOnJournal);
-  await Promise.all([
+  const [entries, classic] = await Promise.all([
     renderJournalEntries(slug, entityType),
     renderClassicNotes(el.querySelector('[data-curate-classic-notes]'), slug, entityType),
   ]);
+  // T71-6 S2: the folded line's note count: the journal's entries and the earlier curator notes. A save re-draws the
+  // journal ('re:journal-drawn'), so the count follows it from the entries on screen.
+  if (!stale(el, slug)) {
+    const classicN = typeof classic === 'number' ? classic : 0;
+    state.curateNotesClassic = classicN;
+    setTabSummary('curate_describe', 'notes', Array.isArray(entries) ? entries.length + classicN : 'failed');
+  }
 }
 
 /** Band 3 as a whole: ratings, then notes. */

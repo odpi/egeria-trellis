@@ -2031,17 +2031,37 @@ def curate_commit(slug: str, body: CurateSelection, request: Request) -> dict:
     manifest said), logs an activity entry the pane polls, and enqueues the
     run. Signed-in only: the record needs an author, and Ownership on the
     asset is curation by default."""
-    from resource_explorer.activity_logger import log_survey
     from resource_explorer.auth import get_current_user
-    from resource_explorer.curate_plan import CURATE_POPULATION, Curations, build_plan
     from resource_explorer.registry import ProjectRegistry
-    from resource_explorer.workflows.curate_commit import STEPS
 
     user = get_current_user(request)
     author = (user or {}).get("user_id") or (user or {}).get("sub") or (user or {}).get("username") or ""
+    registry = ProjectRegistry()
+    rec, activity_id, project = start_curate_commit(registry, slug, body, author)
+    try:
+        # Queued: committed by RE's daemon on the person's behalf, Ownership = them (Brief I).
+        run_id = registry.enqueue_run("curate_commit", {"slug": slug, "curation_id": rec["id"]},
+                                      result_ref=activity_id, requested_by=_requested_by())
+    except Exception as exc:
+        # The row above was opened 'running'; nothing will ever run to close it.
+        registry.update_activity_status(
+            activity_id, "error",
+            summary=f"Publishing {project.display_name} was not started: {type(exc).__name__}: {exc}"[:400])
+        raise
+    log.info("enqueued curate_commit %s for %s (activity %s)", run_id, slug, activity_id)
+    return {"curation": rec, "activity_id": activity_id, "run_id": run_id}
+
+
+def start_curate_commit(registry, slug: str, body: CurateSelection, author: str):
+    """The commit's checks, its curation record and its 'running' activity row, as the press makes them: returns
+    (record, activity_id, project) or raises HTTPException with the press's own words. Shared by the press (which then
+    queues the run) and the repository's one Publish run (repo_publish_chain, T71-6 S3b, which runs it in turn)."""
+    from resource_explorer.activity_logger import log_survey
+    from resource_explorer.curate_plan import CURATE_POPULATION, Curations, build_plan
+    from resource_explorer.workflows.curate_commit import STEPS
+
     if not author:
         raise HTTPException(status_code=401, detail="Sign in to publish — the record needs an author, and the asset an owner.")
-    registry = ProjectRegistry()
     project = registry.get(slug)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project '{slug}' not found")
@@ -2085,17 +2105,12 @@ def curate_commit(slug: str, body: CurateSelection, request: Request) -> dict:
         rec = Curations(registry).create(
             "repo", slug, author=author, selection={**body.model_dump(), "sub_resources": chosen}, manifest=manifest,
             steps=list(STEPS), activity_id=activity_id)
-        # Queued: committed by RE's daemon on the person's behalf, Ownership = them (Brief I).
-        run_id = registry.enqueue_run("curate_commit", {"slug": slug, "curation_id": rec["id"]},
-                                      result_ref=activity_id, requested_by=_requested_by())
     except Exception as exc:
-        # The row above was opened 'running'; nothing will ever run to close it.
         registry.update_activity_status(
             activity_id, "error",
             summary=f"Publishing {project.display_name} was not started: {type(exc).__name__}: {exc}"[:400])
         raise
-    log.info("enqueued curate_commit %s for %s (activity %s)", run_id, slug, activity_id)
-    return {"curation": rec, "activity_id": activity_id, "run_id": run_id}
+    return rec, activity_id, project
 
 
 @router.get("/{slug}/curate/commits/latest")

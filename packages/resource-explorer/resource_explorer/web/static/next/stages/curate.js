@@ -38,7 +38,8 @@ import {
   apiEntityType, openCurate, openContext, refreshStageRail,
 } from '/static/next/app.js';
 import { stageTabsOn, tabOfSection, STAGE_TAB_IDS, stageTabIds } from '/static/next/stages/stage-tabs.js';
-import { setCommitLine, commitLineFromRecord } from '/static/next/stages/curate-tabs.js';
+import { setCommitLine, commitLineFromRecord, tabSummarySlotHtml, paintTabSummaries, setTabSummary } from '/static/next/stages/curate-tabs.js';
+import { registerCommitStep, onePublishOn, ONE_PUBLISH_DONE } from '/static/next/stages/one-publish.js';
 import { contentsChosen } from '/static/next/stages/curate-counts.js';
 
 
@@ -138,6 +139,9 @@ export function jumpToCurateSection(id) {
   const el = document.getElementById(id);
   if (!el) { state.curate.pendingJump = id; return false; }
   if (el.tagName === 'DETAILS') { el.open = true; rememberSection(el.id, true); }
+  // A section that folds with its own press rather than a <details> (the database scope): open it (T71-6 S1).
+  const fold = el.querySelector('[data-scope-collapse][aria-expanded="false"]');
+  if (fold) fold.click();
   const loading = state.curate.loadSection ? state.curate.loadSection(id) : null;
   el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   endJump();
@@ -182,6 +186,18 @@ function curateSectionHtml(id, title, extraHeader, inner) {
     </summary>
     ${inner}
   </details>`;
+}
+
+/** T71-6 S2: Describe's Findable and What people say, each folded behind one line that says what is in it ("2 tags ·
+ *  group Finance", "1 rating · 1 note"; painted by curate-tabs.js `paintTabSummaries`). The band itself is drawn as
+ *  before, inside the fold, so nothing is removed; the person's choice to open it is remembered like a section's. */
+const FOLD_TITLES = { findable: 'Findable', people: 'What people say' };
+function describeFoldHtml(name) {
+  const id = `curate-fold-${name}`;
+  return `<details id="${id}" data-curate-fold="${name}" ${sectionOpen(id) ? 'open' : ''} class="mb-s4 border-b border-rule pb-s2" style="scroll-margin-top:4rem">
+        <summary class="cursor-pointer text-caveat"><span class="text-caps uppercase tracking-caps text-ink">${esc(FOLD_TITLES[name])}</span>
+          <span data-fold-line="${name}" class="text-ink-muted"></span></summary>
+        <section data-curate-band="${name}" class="mt-s1"></section></details>`;
 }
 
 /** A pane's read failed. A dead session is not this pane's failure: the page banner carries the one sign-in
@@ -522,17 +538,20 @@ function sectionTabShows(id) {
 function tabbedFrameHtml(active) {
   const hid = (tab) => (tab === active ? '' : ' hidden');
   return `<div data-curate-tab-panel="describe"${hid('curate_describe')}>
+      ${tabSummarySlotHtml('curate_describe')}
       <div data-curate-describe-head></div>
       <section data-curate-band="know" class="mb-s4 border-b border-rule pb-s2"></section>
-      <section data-curate-band="findable" class="mb-s4 border-b border-rule pb-s2"></section>
-      <section data-curate-band="people" class="mb-s4 border-b border-rule pb-s2"></section>
+      ${describeFoldHtml('findable')}
+      ${describeFoldHtml('people')}
       <section data-curate-band="publish" class="mb-s4"></section>
     </div>
     <div data-curate-tab-panel="contents"${hid('curate_contents')}>
+      ${tabSummarySlotHtml('curate_contents')}
       <section data-curate-band="publish-items" class="mb-s4 border-b border-rule pb-s2"></section>
       <div data-curate-sections="contents"></div>
     </div>
     <div data-curate-tab-panel="structure"${hid('curate_structure')}>
+      ${tabSummarySlotHtml('curate_structure')}
       <section data-curate-band="architecture" class="mb-s4 border-b border-rule pb-s2"></section>
       <div data-curate-sections="structure"></div>
     </div>`;
@@ -545,13 +564,15 @@ function tabbedFrameHtml(active) {
 function tabbedFsFrameHtml(active) {
   const hid = (tab) => (tab === active ? '' : ' hidden');
   return `<div data-curate-tab-panel="describe"${hid('curate_describe')}>
-      <section data-curate-band="findable" class="mb-s4 border-b border-rule pb-s2"></section>
-      <section data-curate-band="people" class="mb-s4 border-b border-rule pb-s2"></section>
+      ${tabSummarySlotHtml('curate_describe')}
+      ${describeFoldHtml('findable')}
+      ${describeFoldHtml('people')}
       <section data-curate-band="measures" class="mb-s4 border-b border-rule pb-s2"></section>
       <section data-curate-band="publish" class="mb-s4"></section>
     </div>
     <div data-curate-tab-panel="structure"${hid('curate_structure')}>
-      <section data-curate-band="kind" class="mb-s4"></section>
+      ${tabSummarySlotHtml('curate_structure')}
+      <section id="curate-fs-review" data-curate-band="kind" class="mb-s4"></section>
     </div>`;
 }
 
@@ -563,16 +584,19 @@ function tabbedFsFrameHtml(active) {
 function tabbedDbFrameHtml(active) {
   const hid = (tab) => (tab === active ? '' : ' hidden');
   return `<div data-curate-tab-panel="describe"${hid('curate_describe')}>
-      <section data-curate-band="findable" class="mb-s4 border-b border-rule pb-s2"></section>
-      <section data-curate-band="people" class="mb-s4 border-b border-rule pb-s2"></section>
+      ${tabSummarySlotHtml('curate_describe')}
+      ${describeFoldHtml('findable')}
+      ${describeFoldHtml('people')}
       <section data-curate-band="measures" class="mb-s4 border-b border-rule pb-s2"></section>
       <section data-curate-band="publish" class="mb-s4"></section>
     </div>
     <div data-curate-tab-panel="contents"${hid('curate_contents')}>
+      ${tabSummarySlotHtml('curate_contents')}
       <section data-curate-band="publish-items" class="mb-s4"></section>
       <div data-curate-sections="contents"></div>
     </div>
     <div data-curate-tab-panel="structure"${hid('curate_structure')}>
+      ${tabSummarySlotHtml('curate_structure')}
       <div data-curate-sections="structure"></div>
     </div>`;
 }
@@ -599,6 +623,9 @@ export async function renderCurate(slug) {
   setCommitPanelGate(null);                            // the default (always); a database's tabs set their own below
   frame.innerHTML = tabbed ? tabbedFrameHtml(activeCurateTab()) : tabbedDb ? tabbedDbFrameHtml(activeCurateTab())
     : tabbedFs ? tabbedFsFrameHtml(activeCurateTab()) : bandFrameHtml(entityType === 'filesystem');
+  state.curate.summary = {};                           // T71-6 S1: the summary lines start from this resource's own reads
+  paintTabSummaries();
+  frame.querySelectorAll('details[data-curate-fold]').forEach((d) => d.addEventListener('toggle', () => rememberSection(d.id, d.open)));
   const host = tabbed || tabbedDb ? frame : frame.querySelector('[data-curate-band="kind"]');
   const band = (name) => frame.querySelector(`[data-curate-band="${name}"]`);
   let publishRepo = null;
@@ -903,8 +930,10 @@ export async function renderCurate(slug) {
     host.querySelectorAll('[data-curate-members]').forEach((b) => b.addEventListener('click', () => {
       openMembers({ slug, analysisId: b.dataset.curateMembers, metric: b.dataset.metric || '', title: b.dataset.curateMembers });
     }));
-    host.querySelector('[data-curate-go]')?.addEventListener('click', async (ev) => {
-      const b = ev.currentTarget; b.disabled = true;
+    // T71-6 S3: the commit is step 2 of the one Publish. The press runs the same handler; it resolves to an outcome
+    // ({ state: done | failed, word }) so the sequence knows whether to go on. It never throws.
+    const runCommit = async (b) => {
+      b.disabled = true;
       // What the press does (workflows/curate_commit.py, brief section 1): it publishes the survey
       // already kept. It re-surveys only if the box under the button is ticked, and then only the
       // stale steps. Say which, as a cue plus a short word.
@@ -943,6 +972,8 @@ export async function renderCurate(slug) {
         draw();
         state.curate.loaded.depth = true;
         renderCatalogueDepthOffer(slug, host);
+        return verdict && verdict.state === 'failed' ? { state: 'failed', word: 'contents not finished' }
+          : { state: 'done', word: 'contents published' };
       } catch (err) {
         b.disabled = false; b.textContent = counts0Label();
         if (b.nextElementSibling) b.nextElementSibling.textContent = '';
@@ -952,8 +983,53 @@ export async function renderCurate(slug) {
           : (err.status === 403 || err.status === 409) ? `not permitted · ${err.message}` : `not published: ${err.message}`;
         host.querySelector('[data-curate-go]').insertAdjacentHTML('afterend', `<span data-commit-result="failed" class="text-caveat text-ink">${stateCue('partial', `not finished · ${why}`)}</span>`);
         showPublishFailure(host.ownerDocument, [{ what: 'the commit', word: why }], () => host.querySelector('[data-curate-go]')?.click());
+        return { state: 'failed', word: `contents not finished · ${why}` };
       }
+    };
+    const goBtn = host.querySelector('[data-curate-go]');
+    goBtn?.addEventListener('click', (ev) => { runCommit(ev.currentTarget); });
+    const commitBlocker = () => host.querySelector('[data-commit-blocker]')?.textContent.replace(/^⚠\s*/, '').trim() || '';
+    registerCommitStep(slug, async () => {
+      const b = host.isConnected ? host.querySelector('[data-curate-go]') : null;
+      if (!b) return { state: 'skipped', word: 'contents not read yet' };
+      if (b.disabled) {
+        const why = commitBlocker();
+        return { state: 'skipped', word: `contents skipped${why ? ` · ${why}` : ''}` };
+      }
+      return runCommit(b);
+    }, () => {
+      // T71-6 S3b: the same part for the server run: the press's own body, or why the band blocks it.
+      const b = host.isConnected ? host.querySelector('[data-curate-go]') : null;
+      if (!b) return null;
+      if (b.disabled) return { skip: commitBlocker() };
+      return { confirm: [...picks], resurvey_stale: !!state.curate.resurvey };
     });
+    // T71-6 S3b: the one Publish ran the commit on the server: read the newest record and the scope back, and redraw.
+    if (state.curateOnOnePublished) document.removeEventListener(ONE_PUBLISH_DONE, state.curateOnOnePublished);
+    state.curateOnOnePublished = async (ev) => {
+      if ((ev.detail || {}).slug !== slug || !host.isConnected) return;
+      try {
+        const rec = (await getLatestCuration(slug))?.curation;
+        if (rec) {
+          plan.commits = [rec, ...(plan.commits || []).filter((c) => c.id !== rec.id)];
+          latest = rec;
+          setCommitLine(commitLineFromRecord('repo', rec));
+        }
+      } catch { /* the line keeps what it had; the next read will say */ }
+      try { await scope.load(); } catch { /* the rows keep the state they had */ }
+      if (host.isConnected) draw();
+    };
+    document.addEventListener(ONE_PUBLISH_DONE, state.curateOnOnePublished);
+    // On the tabbed panels the commit has no press of its own: it says what will go and points at the one Publish.
+    if (goBtn && onePublishOn(goBtn)) {
+      goBtn.hidden = true;
+      if (!host.querySelector('[data-one-publish-goto]')) {
+        goBtn.insertAdjacentHTML('afterend', `<button type="button" data-one-publish-goto class="cursor-pointer bg-transparent p-0 text-right text-caveat text-accent-ink underline">sent by Publish on Describe ›</button>`);
+      }
+      const n = manifestCounts({ plan, picks, scope: scope.view, fileTypePicks: curateFileTypePicks() }).n;
+      setTabSummary('curate_describe', 'goes_commit', goBtn.disabled ? '' : n ? `${n} item${n === 1 ? '' : 's'} to catalog` : 'the curated record');
+    }
+    host.querySelector('[data-one-publish-goto]')?.addEventListener('click', goToOnePublish);
   };
   draw();
   // The file types ticked in the Publish band feed the table's "file types" row.
@@ -1278,13 +1354,20 @@ export function scopeChoiceHtml(b, mode, attr = 'data-branch-scope') {
         ${toggle('with', `with its <span class="tnum">${b.children}</span> children`)}</span>`;
 }
 
+/** T71-6 S5 (owner decision 3, 2026-12-12): a row's Accept/Reject show when the row is hovered OR anything in it has
+ *  keyboard focus, and always where there is no hover (touch). They stay in the tab order, so Tab reaches every row's
+ *  actions; bulk Accept/Reject is the selection bar. Each row is its own named Tailwind group (group/branch, group/leaf,
+ *  group/lgroup), so a branch's presses do not show when one of its leaves is hovered, nor the other way round. The
+ *  classes are written out in each template, not built, so Tailwind's scan finds them. A blueprint row has no
+ *  selection bar to fall back on, so its presses stay in view. */
+
 function branchRowHtml(b, selected, mode = 'with', matches = null) {
   // The branch's own type leads; the mix beneath it is the CHILDREN's, so
   // a branch whose only typed component is itself does not say it twice.
   const mix = Object.entries(b.types || {}).map(([t, n]) => [t, t === b.type ? n - 1 : n]).filter(([, n]) => n > 0);
   const types = mix.map(([t, n]) => `${esc(t)}${n > 1 ? ` <span class="tnum">×${n}</span>` : ''}`).join(', ');
   const reach = branchReach(b, mode);
-  return `<div class="${selected ? 'border-b border-l-2 border-rule border-l-accent bg-accent-tint py-[5px] pl-s1' : 'border-b border-rule py-[5px]'}" data-branch="${esc(b.path)}" data-selected="${selected ? '1' : '0'}">
+  return `<div class="group/branch ${selected ? 'border-b border-l-2 border-rule border-l-accent bg-accent-tint py-[5px] pl-s1' : 'border-b border-rule py-[5px]'}" data-branch="${esc(b.path)}" data-selected="${selected ? '1' : '0'}">
     <div class="flex flex-wrap items-baseline gap-x-s2 gap-y-[2px]">
       <input type="checkbox" data-branch-select="${esc(b.path)}" ${selected ? 'checked' : ''}
         aria-label="select ${esc(b.name)}" class="shrink-0 cursor-pointer">
@@ -1303,8 +1386,8 @@ function branchRowHtml(b, selected, mode = 'with', matches = null) {
       ${b.accepted ? `<span class="text-ink-muted" data-branch-in-egeria>· <span class="tnum">${b.in_egeria || 0}</span> of them in Egeria${
         b.rejected_in_egeria ? ` · <span class="tnum">${b.rejected_in_egeria}</span> rejected but still in Egeria` : ''}</span>` : ''}
       ${scopeChoiceHtml(b, mode)}
-      <button data-branch-verdict="accepted" data-scope="${esc(b.path)}" class="cursor-pointer bg-transparent p-0 text-accent-ink underline">${mode === 'only' ? 'accept this component' : `accept all ${reach}`}</button>
-      <button data-branch-verdict="rejected" data-scope="${esc(b.path)}" class="cursor-pointer bg-transparent p-0 text-ink-muted underline">${mode === 'only' ? 'reject this component' : 'reject all'}</button>
+      <button data-branch-verdict="accepted" data-scope="${esc(b.path)}" data-reveal="hover" class="opacity-0 group-hover/branch:opacity-100 group-focus-within/branch:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 cursor-pointer bg-transparent p-0 text-accent-ink underline">${mode === 'only' ? 'accept this component' : `accept all ${reach}`}</button>
+      <button data-branch-verdict="rejected" data-scope="${esc(b.path)}" data-reveal="hover" class="opacity-0 group-hover/branch:opacity-100 group-focus-within/branch:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 cursor-pointer bg-transparent p-0 text-ink-muted underline">${mode === 'only' ? 'reject this component' : 'reject all'}</button>
     </div>
     <div data-branch-leaves hidden class="mt-s1 pl-s3"></div>
   </div>`;
@@ -1331,7 +1414,7 @@ export function leafRowHtml(l, mode = 'only') {
     ? `<div class="pl-s2 text-provenance text-accent-ink">two extractors agree this is a component</div>` : '';
   const withdrawnLine = (l.withdrawn_by || []).length
     ? `<div class="pl-s2 text-provenance text-state-warn">⚠ review — no longer proposed by ${esc(l.withdrawn_by.join(', '))}</div>` : '';
-  return `<div data-leaf-path="${esc(l.path)}" data-leaf-undecided="${isUndecidedLeaf(l) ? '1' : '0'}" class="flex flex-col gap-[1px] border-b border-rule py-[3px]">
+  return `<div data-leaf-path="${esc(l.path)}" data-leaf-undecided="${isUndecidedLeaf(l) ? '1' : '0'}" class="group/leaf flex flex-col gap-[1px] border-b border-rule py-[3px]">
     <div class="flex flex-wrap items-baseline gap-x-s2 text-provenance">
       <span class="font-mono text-ink">${esc(l.path.split('/').pop())}</span>
       ${!multi ? `<span class="text-ink-muted">· ${l.type ? esc(l.type) : 'type not assigned · boundary only'}</span>` : ''}
@@ -1341,8 +1424,8 @@ export function leafRowHtml(l, mode = 'only') {
       <span>· ${verdictBadge(l.verdict, l.verdict ? !!l.materialized : null)}</span>
       ${promotionHtml(l.promotion)}
       ${choice ? scopeChoiceHtml(lb, mode, 'data-leaf-scope') : ''}
-      <button data-leaf-verdict="accepted" data-scope="${esc(l.path)}" class="cursor-pointer bg-transparent p-0 text-accent-ink underline">${withKids ? `accept all ${branchReach(lb, mode)}` : (l.verdict || {}).verdict ? 'change' : 'accept'}</button>
-      <button data-leaf-verdict="rejected" data-scope="${esc(l.path)}" class="cursor-pointer bg-transparent p-0 text-ink-muted underline">${withKids ? 'reject all' : 'reject'}</button>
+      <button data-leaf-verdict="accepted" data-scope="${esc(l.path)}" data-reveal="hover" class="opacity-0 group-hover/leaf:opacity-100 group-focus-within/leaf:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 cursor-pointer bg-transparent p-0 text-accent-ink underline">${withKids ? `accept all ${branchReach(lb, mode)}` : (l.verdict || {}).verdict ? 'change' : 'accept'}</button>
+      <button data-leaf-verdict="rejected" data-scope="${esc(l.path)}" data-reveal="hover" class="opacity-0 group-hover/leaf:opacity-100 group-focus-within/leaf:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 cursor-pointer bg-transparent p-0 text-ink-muted underline">${withKids ? 'reject all' : 'reject'}</button>
       <button data-leaf-blueprints="${esc(l.path)}" title="Which candidate blueprints this component is a member of" class="cursor-pointer bg-transparent p-0 text-accent-ink underline">blueprints${icon('chevron-right', { size: 12 })}</button>
     </div>
     <div data-leaf-bp-line class="pl-s2 text-provenance"></div>
@@ -1373,9 +1456,9 @@ function leafGroupHtml(g, openByName = null, modeOf = () => 'only') {
         <span class="tnum">${g.rejected}</span> rejected · <span class="tnum">${g.undecided}</span> undecided</span>
     </summary>
     <div class="pl-s3">
-      <div class="flex flex-wrap items-baseline gap-x-s3 py-[2px] text-provenance">
-        <button data-group-verdict="accepted" data-group="${esc(g.name)}" ${todo ? '' : 'disabled'} title="${todo ? 'Only the undecided ones are recorded' : 'Every one already has a verdict'}" class="cursor-pointer bg-transparent p-0 text-accent-ink underline disabled:cursor-default disabled:opacity-60">accept all ${todo}</button>
-        <button data-group-verdict="rejected" data-group="${esc(g.name)}" ${todo ? '' : 'disabled'} title="${todo ? 'Only the undecided ones are recorded' : 'Every one already has a verdict'}" class="cursor-pointer bg-transparent p-0 text-ink-muted underline disabled:cursor-default disabled:opacity-60">reject all ${todo}</button>
+      <div class="group/lgroup flex flex-wrap items-baseline gap-x-s3 py-[2px] text-provenance">
+        <button data-group-verdict="accepted" data-group="${esc(g.name)}" data-reveal="hover" ${todo ? '' : 'disabled'} title="${todo ? 'Only the undecided ones are recorded' : 'Every one already has a verdict'}" class="opacity-0 group-hover/lgroup:opacity-100 group-focus-within/lgroup:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 cursor-pointer bg-transparent p-0 text-accent-ink underline disabled:cursor-default disabled:opacity-60">accept all ${todo}</button>
+        <button data-group-verdict="rejected" data-group="${esc(g.name)}" data-reveal="hover" ${todo ? '' : 'disabled'} title="${todo ? 'Only the undecided ones are recorded' : 'Every one already has a verdict'}" class="opacity-0 group-hover/lgroup:opacity-100 group-focus-within/lgroup:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 cursor-pointer bg-transparent p-0 text-ink-muted underline disabled:cursor-default disabled:opacity-60">reject all ${todo}</button>
       </div>
       ${g.members.map((l) => leafRowHtml(l, modeOf(l))).join('')}</div>
   </details>`;
@@ -1386,6 +1469,12 @@ function leafGroupHtml(g, openByName = null, modeOf = () => 'only') {
  *  are already a work queue, unlike the sidebar's navigation rows, so the
  *  checkboxes are simply present. Keyed per-slug so switching resources does
  *  not carry a stale selection into a different repository's tree. */
+/** T71-6 S3: the link a band shows in place of its own press: to Describe, focused on the one Publish. */
+export function goToOnePublish() {
+  openCurate({ tab: 'curate_describe' });
+  setTimeout(() => globalThis.document?.querySelector('[data-curate-tab-panel]:not([hidden]) [data-summary-press]')?.focus(), 0);
+}
+
 function curateSelectionSet(slug) {
   if (!state.curateSelection || state.curateSelection.slug !== slug) {
     state.curateSelection = { slug, paths: new Set() };
@@ -1394,15 +1483,13 @@ function curateSelectionSet(slug) {
 }
 
 function selectionBarHtml(selected, shown, total) {
-  if (!total) return '';
+  // T71-6 S5: the bar is drawn only once something is selected; "select all shown" is on the tool row.
+  if (!total || !selected.size) return '';
   const selectedShown = shown.filter((b) => selected.has(b.path)).length;
   const overflow = selected.size > selectedShown ? selected.size - selectedShown : 0;
   return `<div data-selection-bar data-sticky="${selected.size ? '1' : '0'}" class="${selected.size
     ? 'sticky top-0 z-10 mb-s1 flex flex-wrap items-baseline gap-s3 border-b border-rule bg-paper py-s1 text-provenance'
     : 'mb-s1 flex flex-wrap items-baseline gap-s3 text-provenance'}">
-    <label class="flex cursor-pointer items-baseline gap-[5px] text-ink-muted">
-      <input type="checkbox" data-select-all-shown ${shown.length && selectedShown === shown.length ? 'checked' : ''}>
-      select all shown</label>
     ${total > shown.length ? `<button data-select-all-matching class="cursor-pointer bg-transparent p-0 text-accent-ink underline"
         >select all <span class="tnum">${total}</span> branches${icon('chevron-right', { size: 12 })}</button>` : ''}
     <span class="${selected.size ? 'text-ink' : 'text-ink-muted'}" data-selected-count>${selected.size ? '● ' : ''}<span class="tnum">${selectedShown}</span> of <span class="tnum">${shown.length}</span> shown selected${
@@ -1443,7 +1530,7 @@ export function componentMatches(row, search, reading) {
 }
 const NO_READING = '*none*';
 
-function findControlsHtml({ search, readingPick, finder, finderError, filtering, matched, shownBranches, allBranches, total, cut }) {
+function findControlsHtml({ search, readingPick, finder, finderError, filtering, matched, shownBranches, allBranches, total, cut, tail = '' }) {
   const readingsOpen = !!state.componentReadingsOpen || !!readingPick;
   let readings;
   if (!readingsOpen) {
@@ -1470,12 +1557,13 @@ function findControlsHtml({ search, readingPick, finder, finderError, filtering,
     status = `<span data-find-status>${matched === 0 ? `${stateCue('nothing', 'no component matches', 'The search read every component and none matches.')} ` : ''}<span class="tnum">${matched}</span> of <span class="tnum">${total}</span> components match${cut ? ` ${stateCue('partial', `first ${cut.shown} of ${cut.total} searched`, 'The server capped the list the search reads; components past the cap are not searched.')}` : ''} · in <span class="tnum">${shownBranches}</span> of <span class="tnum">${allBranches}</span> branches
       <button type="button" data-tree-find-clear class="cursor-pointer bg-transparent p-0 text-accent-ink underline">clear</button></span>`;
   }
-  return `<div data-tree-find class="mb-s1 flex flex-wrap items-baseline gap-x-s3 gap-y-[2px] text-provenance">
+  return `<div data-tree-find data-tree-tools class="mb-s1 flex flex-wrap items-baseline gap-x-s3 gap-y-[2px] text-provenance">
     <input type="search" data-tree-search value="${esc(search)}" placeholder="Find a component by name, path or type…" aria-label="Find a component"
       class="w-[30ch] rounded-sm border border-rule bg-transparent px-2 py-[1px] text-provenance text-ink">
-    ${readings}${status}
+    ${readings}${tail || ''}${status}
   </div>`;
 }
+
 
 async function renderComponentTree(slug, prefix = '') {
   const host = $('component-tree');
@@ -1522,8 +1610,8 @@ async function renderComponentTree(slug, prefix = '') {
     }
     rows = rows.filter((b) => matchesIn.get(b.path) > 0);
   }
-  const findHtml = findControlsHtml({ search, readingPick, finder, finderError, filtering, matched: matchPaths ? matchPaths.size : null, shownBranches: rows.length, allBranches: tree.branches.length,
-    total: tree.total_components, cut });
+  const findArgs = { search, readingPick, finder, finderError, filtering, matched: matchPaths ? matchPaths.size : null, shownBranches: rows.length, allBranches: tree.branches.length,
+    total: tree.total_components, cut };
   // A sort, never a filter: the ⚠ count already rides on the branch, so
   // ordering by evidence puts the weakest clusters first without hiding
   // one. By size is the repository's own shape.
@@ -1555,16 +1643,21 @@ async function renderComponentTree(slug, prefix = '') {
   const scrolls = [];
   for (let el = host; el; el = el.parentElement) if (el.scrollTop > 0) scrolls.push([el, el.scrollTop]);
   const winY = typeof window !== 'undefined' ? window.scrollY : 0;
+  // T71-6 S5: the rest of the tree's ONE tool row, after find and readings: the sort, and "select all shown" (the way
+  // into the selection bar, which is drawn only once something is selected).
+  const selectedShownHere = shown.filter((b) => selected.has(b.path)).length;
+  const toolsTail = `<span data-tree-sort-group class="text-ink-muted">sort <button data-tree-sort="size" class="cursor-pointer bg-transparent p-0 ${sort === 'size' ? 'text-ink' : 'text-accent-ink underline'}">by size</button>
+      / <button data-tree-sort="confidence" class="cursor-pointer bg-transparent p-0 ${sort === 'confidence' ? 'text-ink' : 'text-accent-ink underline'}">by evidence</button></span>
+    ${shown.length ? `<label class="flex cursor-pointer items-baseline gap-[5px] text-ink-muted">
+      <input type="checkbox" data-select-all-shown ${selectedShownHere === shown.length ? 'checked' : ''}> select all shown</label>` : ''}`;
   const refocus = !!state.componentFocusSearch;
   state.componentFocusSearch = false;
   host.innerHTML = `
     <div class="mb-s1 text-provenance text-ink-muted"><span class="tnum">${tree.accepted}</span> of <span class="tnum">${tree.total_components}</span> component paths accepted ·
       <span class="tnum">${tree.reviewed}</span> with a verdict of their own · <span class="tnum">${tree.branches.length}</span> branches ·
       ports and wires read from the deployment artifacts; the diagram shows those belonging to accepted components
-      ${me ? '' : ' · <span class="text-accent-ink">sign in to record a verdict</span>'}
-      · sort <button data-tree-sort="size" class="cursor-pointer bg-transparent p-0 ${sort === 'size' ? 'text-ink' : 'text-accent-ink underline'}">by size</button>
-      / <button data-tree-sort="confidence" class="cursor-pointer bg-transparent p-0 ${sort === 'confidence' ? 'text-ink' : 'text-accent-ink underline'}">by evidence</button></div>
-    ${findHtml}
+      ${me ? '' : ' · <span class="text-accent-ink">sign in to record a verdict</span>'}</div>
+    ${findControlsHtml({ ...findArgs, tail: toolsTail })}
     ${selectionBarHtml(selected, shown, rows.length)}
     ${shown.map((b) => branchRowHtml(b, selected.has(b.path), branchScopeMode(slug, b), matchPaths ? matchesIn.get(b.path) : null)).join('')}
     ${!state.componentShowAll && rows.length > 8 ? `<div class="py-[5px] text-provenance"><button data-tree-more class="cursor-pointer bg-transparent p-0 text-accent-ink underline">and <span class="tnum">${rows.length - 8}</span> more branches${icon('chevron-right', { size: 12 })}</button></div>` : ''}

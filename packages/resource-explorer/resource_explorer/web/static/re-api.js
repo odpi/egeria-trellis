@@ -373,8 +373,23 @@ export const runNarrativeDocs = (slug) => post(`/api/filesystems/${encodeURIComp
  *  or a press that needs the person's Egeria session this process cannot hold) the press's ordinary synchronous answer. */
 export const queueFilesystemPress = (slug, press, body = {}) => post(
   `/api/filesystems/${encodeURIComponent(slug)}/${{ survey: 'folder-survey', measure: 'walk-extensions', profile: 'file-profiles',
-    'match-classes': 'class-match', 'read-narratives': 'narrative-docs', fingerprints: 'walk-extensions/publish-fingerprints' }[press]}`,
+    'match-classes': 'class-match', 'read-narratives': 'narrative-docs', fingerprints: 'walk-extensions/publish-fingerprints',
+    'discovery-contents': 'discovery-contents' }[press]}`,
   { ...body, queued: true });
+/** T71-1: one stage's survey as ONE queued server run (its steps in turn in the worker; leaving the page stops nothing).
+ *  Answers `{ status: 'started' | 'running', activity_id, run_id }`: 'running' is the same survey already going. */
+export const runFilesystemStageSurvey = (slug, stage) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/stage-survey`, { stage });
+/** T71-1: Derive as ONE queued server run (every installed derived step in turn). Answers as the stage survey. */
+export const runFilesystemDerive = (slug) => post(`/api/filesystems/${encodeURIComponent(slug)}/derive`);
+/** T71-8a: a press with its missing prerequisites first, as ONE queued run that stops at the first step that does not
+ *  finish ("Profile data files, then Match data classes"). Answers as the stage survey does, plus `words`. */
+export const runFilesystemWithPrerequisites = (slug, press) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/with-prerequisites`, { press });
+/** T71-1: a database's multi-step press on Start as ONE queued server run: `name` 'scouting' (the quick overview) or
+ *  'match' (Match data classes). Answers as the stage survey. */
+export const runDatabaseChain = (slug, name) =>
+  post(`/api/databases/${encodeURIComponent(slug)}/chain`, { name });
 /** The Resource Locator's passage search: file systems whose pressed narrative files say something about `q`. */
 export const findFilesystemsByPassages = (q) => get(`/api/filesystems/by-passages?q=${encodeURIComponent(q)}`);
 /** Files build step 8: data_class_match over the file profiles (F7). Every match a proposal; nothing published. */
@@ -2083,6 +2098,12 @@ export const curateCommit = (slug, selection) =>
 
 /** The newest curation record, without the plan (which can take half a minute): {curation: record|null}.
  *  The running-commit line under the Curate tabs reads it so it survives a reload. */
+/** A repository's one Publish as ONE queued server run (T71-6 S3b): {status: 'started'|'running', activity_id, run_id},
+ *  or {status: 'not_queued', words} when this Resource Explorer cannot keep the session for a queued run (the page then
+ *  runs the parts itself). `commit` is the Contents band's part: {confirm, resurvey_stale}, {skip: why} or null. */
+export const publishRepoAll = (slug, { withoutProject = false, commit = null } = {}) =>
+  post(`/api/egeria/${encodeURIComponent(slug)}/publish-all`, { without_project: !!withoutProject, commit });
+
 export const getLatestCuration = (slug) =>
   get(`/api/projects/${encodeURIComponent(slug)}/curate/commits/latest`);
 

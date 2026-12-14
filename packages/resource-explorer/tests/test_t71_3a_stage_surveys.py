@@ -310,11 +310,11 @@ def test_the_page_is_the_catalog_rendered_and_nothing_else():
 def test_the_page_opens_with_the_stage_rule_and_has_one_table_per_resource_type():
     text = PAGE.read_text()
     lines = text.splitlines()
-    assert lines[2] == ("Each survey carries a stage. The stage is a suggested order, not a gate: "
-                        "you can run any survey at any stage.")
+    assert lines[2] == ("Each step carries a stage. Each stage has one survey, which runs that stage's steps in order. "
+                        "The stage is a suggested order, not a gate: you can run any step, or any survey, at any stage.")
     for heading in ("## Repositories", "## Databases", "## File systems", "## Open data"):
         assert heading in lines
-    assert text.count("| Stage | Survey | What it reads | Cost | Run time |") == 4
+    assert text.count("| Stage | Step | What it reads | Cost | Run time |") == 4
 
 
 def test_every_file_system_row_is_public_text():

@@ -784,6 +784,28 @@ async def run_single_database_analysis(slug: str, analysis_id: str,
     )
 
 
+class DatabaseChainBody(BaseModel):
+    #: "scouting" (Start's quick overview: its Scouting analyses) or "match" (Match data classes).
+    name: str
+
+
+@router.post("/{slug}/chain")
+def run_database_chain(slug: str, body: DatabaseChainBody) -> dict:
+    """T71-1: Start's multi-step press on a database as ONE queued run, its steps in turn in the worker, each its own
+    activity row as the per-card Run writes it (database_chain). Leaving the page stops nothing. Answers `{status:
+    "started", activity_id, run_id}`, or the same chain already going (`status: "running"`); another chain on this
+    database is a 409 with words. No credential is asked for: the stored one, as the per-card Run."""
+    from resource_explorer import database_chain
+    from resource_explorer.registry import ProjectRegistry
+
+    registry = ProjectRegistry()
+    if not _get_database_for_use(registry, slug):
+        raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
+    if body.name not in database_chain.CHAINS_WORDS:
+        raise HTTPException(status_code=422, detail=f"name must be one of: {', '.join(database_chain.CHAINS_WORDS)}; not {body.name!r}")
+    return database_chain.enqueue(registry, slug, body.name)
+
+
 def _start_override_analysis(registry, db, slug: str, analysis_id: str,
                              body: AnalysisRunRequest) -> AnalysisRunResult:
     """One analysis with a credential typed for this run only (brief section 8, owner-approved).

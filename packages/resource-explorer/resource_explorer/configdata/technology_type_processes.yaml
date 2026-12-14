@@ -24,6 +24,8 @@
 #   (per process) target - "asset" (default) or "server": which Egeria element
 #                        the action target is.
 #
+# Each process may have a `summary`: one plain sentence for the person using RE, shown on the page. Its
+# `description` is a note for developers and is never shown.
 # Each process has a `kind`, which controls how RE is allowed to use it:
 #   (optional per process) action_target_name - the name Egeria's survey service
 #                        expects its subject under; defaults to "serverToSurvey".
@@ -56,6 +58,8 @@ technology_types:
       - qualified_name: "PostgreSQLSurvey::survey-postgres-database"
         display_name: "Survey PostgreSQL Database"
         kind: survey_existing
+        # What a person sees on the page (`description` above is for developers).
+        summary: "Egeria measures the database's schemas, tables and columns itself."
         description: >-
           Egeria's native survey of an already-cataloged PostgreSQL database —
           schema, table, and column measurements captured directly by Egeria's
@@ -63,6 +67,8 @@ technology_types:
       - qualified_name: "PostgreSQLDatabase:CreateAndSurveyGovernanceActionProcess"
         display_name: "Catalog and Survey"
         kind: catalog_and_survey
+        # What a person sees on the page (`description` above is for developers).
+        summary: "Egeria adds this database to its catalog, then surveys it. Optional: Resource Explorer's own surveys do not need it."
         description: >-
           Registers the PostgreSQL server with Egeria if it is not there yet,
           then has Egeria's own process create the RelationalDatabase entity
@@ -75,6 +81,8 @@ technology_types:
         kind: survey_existing
         action_target_name: newAsset
         needs_credentials: false
+        # What a person sees on the page (`description` above is for developers).
+        summary: "Checks worked out from what Resource Explorer has already read, run through Egeria. It does not connect to the database."
         description: >-
           Resource Explorer's own db_derived step, run as an Egeria engine action
           by RE's engine host (engine_host.py; DESIGN-RE-ENGINE-HOST-BY-EQUIVALENCE
@@ -86,6 +94,8 @@ technology_types:
       - qualified_name: "GovActionProcess::ResourceExplorer::PostgresSurveyThenDerived"
         display_name: "Postgres survey then derived"
         kind: mixed_process
+        # What a person sees on the page (`description` above is for developers).
+        summary: "Egeria's survey of the database, then Resource Explorer's check of how up to date it is, as one Egeria process."
         description: >-
           One Egeria process, two steps: Egeria's own PostgreSQL survey, then
           Resource Explorer's database staleness derived from the report that
@@ -107,6 +117,8 @@ technology_types:
         display_name: "Survey PostgreSQL Server"
         kind: survey_existing
         target: server
+        # What a person sees on the page (`description` above is for developers).
+        summary: "Egeria reads the server's connection details and the databases it holds."
         description: >-
           Egeria's native survey of an already-cataloged PostgreSQL server —
           connection metadata and hosted database list.
@@ -122,6 +134,8 @@ technology_types:
         display_name: "Survey Folder"
         kind: survey_existing
         action_target_name: fileToSurvey
+        # What a person sees on the page (`description` above is for developers).
+        summary: "Egeria counts the folder's files and subfolders, their sizes and file types. It does not look inside subfolders."
         description: >-
           Egeria's native survey of an already-cataloged FileFolder — file/
           folder counts, sizes, and classification, without recursing into
@@ -138,6 +152,8 @@ technology_types:
       - qualified_name: "FileDirectory:CreateAndSurveyGovernanceActionProcess"
         display_name: "Catalog and Survey"
         kind: catalog_and_survey
+        # What a person sees on the page (`description` above is for developers).
+        summary: "Egeria adds this folder to its catalog, then surveys it. Not started from Resource Explorer yet."
         description: >-
           Creates the FileDirectory/FileFolder entity from a catalog template
           and runs a survey against it — all as one native Egeria process.

@@ -1439,7 +1439,9 @@ def price(registry, slug: str, *, limit: int = PROFILE_LIMIT_BYTES) -> dict:
             rate = m["re_bytes_read"] / m["re_seconds"]
             break
     seconds = round(re_bytes / rate) if rate else None
-    words = (f"{len(files):,} data files, {_mb(re_bytes + egeria_bytes)} to read; Egeria will profile {len(egeria):,} CSV "
+    # T71-6 wording (d): profiling counts .json as data (`data_extensions`); the walk's "data files" (the Start card)
+    # does not, and keeps its meaning (local_filesystem_surveyor). Say which, so the larger number explains itself.
+    words = (f"{len(files):,} data files including .json, {_mb(re_bytes + egeria_bytes)} to read; Egeria will profile {len(egeria):,} CSV "
              f"files, RE will profile {len(re_side):,} others; "
              + (f"about {seconds:,} s" if seconds is not None else "no run yet to price from"))
     return {"walk": True, "walk_run_id": walk["run_id"], "data_files": len(files), "bytes_to_read": re_bytes + egeria_bytes,

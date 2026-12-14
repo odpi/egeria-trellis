@@ -268,6 +268,17 @@ def _folder_survey_words(r: dict) -> tuple[str, str]:
                   + (" · capped" if r.get("capped") else "") + (" · published" if r.get("published") else ""))
 
 
+#: T71-6 wording (g): what a Run press answers with, beside the `view`: the counts its callers read and what its cost
+#: line is priced from (`filesystem_stage_surveys._bytes_read`/`_files`). The rest of a run's metrics (the machine's
+#: name, paths, per-file notes and errors, mount errors) stays in the stored run, where the card reads it.
+PROFILE_ANSWER_KEYS = ("run_id", "data_files", "egeria_files", "re_files", "re_bytes_read", "re_seconds", "rows")
+NARRATIVE_ANSWER_KEYS = ("ran_at", "files", "outcomes", "sections", "chunks", "stored", "files_not_shown")
+
+
+def _press_answer(summary: dict, keys: tuple[str, ...], view: dict) -> dict:
+    return {**{k: summary[k] for k in keys if k in summary}, "view": view}
+
+
 def _run_words(r: dict) -> str:
     """The run's own words from the view the route answered with (the stored counts), else 'done'."""
     return str((((r.get("view") or {}).get("run") or {}).get("words")) or "done")[:200]
@@ -1959,6 +1970,78 @@ def run_filesystem_analysis(slug: str, analysis_id: str, pressed_on: str = "", c
     return {"status": "started", "slug": slug, "analysis_id": analysis_id, "activity_id": activity_id, "run_id": run_id}
 
 
+# ── T71-1: the multi-step presses, each ONE queued server run (a stage's survey, Derive) ──────────────────────────────
+
+class StageSurveyBody(BaseModel):
+    #: scouting | discovery | assessment | analysis
+    stage: str
+
+
+def _queue_chain(slug: str, press: str, steps: list[dict], extra: dict | None = None) -> dict:
+    from resource_explorer import filesystem_press
+
+    registry = ProjectRegistry()
+    if not steps:
+        raise HTTPException(status_code=409, detail="There is nothing to run: none of its steps can run on this file system yet.")
+    return filesystem_press.enqueue(registry, slug, press, extra={**(extra or {}), "steps": steps})
+
+
+@router.post("/{slug}/stage-survey")
+def run_filesystem_stage_survey(slug: str, body: StageSurveyBody) -> dict:
+    """One stage's survey as ONE queued run: its steps (as the card shows them now) run in turn in the worker, each with
+    its own activity row, so leaving the page stops nothing (filesystem_chain). Answers `{status: "started", activity_id,
+    run_id}`; the page follows that row. The same survey already going answers that run (`status: "running"`)."""
+    from resource_explorer.filesystem_chain import steps_of_stage
+    from resource_explorer.filesystem_stage_surveys import STAGES
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "start_action")
+    if body.stage not in STAGES:
+        raise HTTPException(status_code=422, detail=f"stage must be one of: {', '.join(STAGES)}; not {body.stage!r}")
+    return _queue_chain(slug, "stage-survey", steps_of_stage(registry, slug, body.stage), {"stage": body.stage})
+
+
+class WithPrerequisitesBody(BaseModel):
+    #: The press to run after its missing prerequisites (step_prerequisites.PREREQUISITES): "match-classes".
+    press: str
+
+
+@router.post("/{slug}/with-prerequisites")
+def run_filesystem_with_prerequisites(slug: str, body: WithPrerequisitesBody) -> dict:
+    """T71-8a: a press with its missing prerequisites first, as ONE queued run (filesystem_chain): "Profile data files,
+    then Match data classes". A prerequisite that does not finish stops the rest (`stop_on_fail`): the press after it would
+    only be refused. Nothing missing: the press alone, the same way. Answers as the stage survey does, plus `words`."""
+    from resource_explorer import step_prerequisites as sp
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "start_action")
+    if body.press not in sp.PREREQUISITES:
+        raise HTTPException(status_code=422, detail=f"press must be one of: {', '.join(sp.PREREQUISITES)}; not {body.press!r}")
+    steps = sp.chain_steps(registry, slug, body.press)
+    out = _queue_chain(slug, "with-prerequisites", steps, {"for": body.press, "stop_on_fail": True})
+    return {**out, "words": sp.words(steps)} if isinstance(out, dict) else out
+
+
+@router.post("/{slug}/derive")
+def run_filesystem_derive(slug: str) -> dict:
+    """Derive as ONE queued run: every installed derived step over the newest walk's kept rows, in turn, in the worker
+    (filesystem_chain). Answers as the stage survey does."""
+    from resource_explorer.filesystem_chain import steps_of_derive
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "start_action")
+    return _queue_chain(slug, "derive", steps_of_derive(registry, slug))
+
+
 @router.get("/{slug}/derived")
 def get_filesystem_derived(slug: str) -> dict:
     """The derived steps' stored results (Files build step 6) and the price line before the Survey press (F12).
@@ -2013,7 +2096,36 @@ def run_filesystem_narrative_docs(slug: str, req: QueuedPress = QueuedPress()) -
     except (narrative_docs.NothingToRead, narrative_docs.AlreadyRunning, narrative_docs.NotReachable,
             narrative_docs.NotStored) as exc:
         raise HTTPException(status_code=409, detail=str(exc))
-    return {**summary, "view": narrative_docs.view(registry, slug)}
+    return _press_answer(summary, NARRATIVE_ANSWER_KEYS, narrative_docs.view(registry, slug))
+
+
+# ── T71-8d: Discovery's "what is in here?", from the walk's names only ─────────────────────────────────────────────
+
+def _contents_words(r: dict) -> str:
+    return str(r.get("words") or "done")[:200]
+
+
+@router.post("/{slug}/discovery-contents")
+@_logged_press("Kinds of content and layouts", outcome=_contents_words, cost_press="discovery-contents")
+def run_filesystem_discovery_contents(slug: str, req: QueuedPress = QueuedPress()) -> dict:
+    """The press: read the newest walk's stored names and sizes once, and keep the kinds of content (by extension), the
+    heaviest folders and the layout profiles the top folder and its notable sub-folders resemble. Opens no file, writes
+    nothing into the path, publishes nothing. 409 when no walk has kept per-file rows."""
+    from resource_explorer import discovery_contents
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "start_action")
+    if req.queued:
+        from resource_explorer import filesystem_press
+
+        return filesystem_press.enqueue(registry, slug, "discovery-contents", chain=req.chain)
+    try:
+        return discovery_contents.run(registry, slug)
+    except discovery_contents.NothingToRead as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 # ── Files build step 8: data_class_match over the file profiles (F7), proposals only ─────────────────────────────────
@@ -2104,7 +2216,7 @@ def run_filesystem_file_profiles(slug: str, req: QueuedPress = QueuedPress()) ->
         summary = fp.run_file_profiles(fs, registry, port_factory=lambda: fp.make_port(identity=Caller()))
     except (fp.NothingToProfile, fp.AlreadyRunning, fp.ClaimLost) as exc:
         raise HTTPException(status_code=409, detail=str(exc))
-    return {**summary, "view": fp.profiles_view(registry, slug)}
+    return _press_answer(summary, PROFILE_ANSWER_KEYS, fp.profiles_view(registry, slug))
 
 
 @router.post("/{slug}/file-profiles/read-egeria")

@@ -32,9 +32,9 @@ import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystem
   runFileProfiles, readFileProfilesFromEgeria, publishFileProfiles, publishChosenMeasures, runFilesystemAnalysis, runNarrativeDocs, runClassMatch,
   pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, getFilesystemLayoutDrift, putFilesystemLayoutProfiles,
   getFilesystemLayoutPublish, publishFilesystemLayout, withdrawFilesystemLayout, getFilesystemLayoutCompare, compareFilesystemLayout,
-  queueFilesystemPress, listActivity } from '/static/re-api.js';
-import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, findRunningPress } from '/static/next/fs-press-queue.js';
-import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, stoppedWords, runStageSurvey } from '/static/next/fs-stage-survey.js';
+  queueFilesystemPress, listActivity, runFilesystemStageSurvey, runFilesystemDerive, runFilesystemWithPrerequisites } from '/static/re-api.js';
+import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, followChain, findRunningPress, chainRunOf, CHAIN_PRESSES } from '/static/next/fs-press-queue.js';
+import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, lastRunWords, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
 import { LAYOUT_STEP, LAYOUT_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, layoutAnswer, layoutRows, layoutBodyHtml, wireLayoutPicks } from '/static/next/fs-layout-profiles.js';
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
@@ -45,16 +45,24 @@ import { readSectionPref, writeSectionPref, sectionStartsOpen } from '/static/ne
 /** Placeholder words, in one table, for the designer. */
 export const FOLDER_SURVEY_WORDS = {
   heading: 'Folder survey',
-  press: 'Survey',
-  pressing: 'Surveying…',
+  // T71-8d: Discovery's "what is in here?", from the walk's names only.
+  contentsPress: 'Kinds of content and layouts',
+  contentsReading: 'Looking…',
+  contentsHelp: "Reads the last walk's names and sizes: kinds of content, heaviest folders, and layouts per sub-folder. Opens no file.",
+  // T71-8c: every press is a step; the walk is named for what it does. "Survey" is a stage's one press only.
+  press: 'Walk the folders',
+  pressing: 'Walking…',
+  stageHeading: (label) => `${label} steps`,
+  oneStep: 'Run one step…',
+  oneStepHelp: "Every other step on this file system, whatever its stage. A stage is a suggested order, not a gate.",
   check: 'Check again',
   checkHelp: 'Reads whether the surveyor can still reach the folder path. Opens no file; writes a reachability row here.',
   checking: 'Checking…',
-  pressHelp: "Runs the folder survey (Egeria's Folder Survey leads when Egeria can read the path). Walks every file; stores the walk here. Publishing is a separate press.",
+  pressHelp: "Walks every file's name, size and time (Egeria's Folder Survey leads when Egeria can read the path); stores the walk here. Publishing is a separate step.",
   pressOffHelp: 'Off: no one can be named to lead the survey yet. Check again reads whether the path can be reached.',
   // D11: the reason a primary press is off, on one line beside the action that resolves it (the tooltip keeps the long form).
-  pressNoAssetWhy: 'Survey is off: Egeria has no asset for this folder yet · attach the root folder first',
-  pressNoLeadWhy: 'Survey is off: no one can be named to lead yet · Check again',
+  pressNoAssetWhy: 'Walk the folders is off: Egeria has no asset for this folder yet · attach the root folder first',
+  pressNoLeadWhy: 'Walk the folders is off: no one can be named to lead yet · Check again',
   // TR-70: a run in flight, from the newest native row (Egeria leads), and the run's submit time.
   pressingEgeria: (since) => `${FOLDER_SURVEY_WORDS.pressing} (Egeria${since ? `, since ${since}` : ''})`,
   // D10: "Check again" changed nothing because a settled survey already proved the path; the date is that survey's.
@@ -307,7 +315,10 @@ export function typesKnownOtherwise(v, c) {
   const known = `${num(n)} deployed type${n === 1 ? '' : 's'} known`;
   return { header: `types: ${known} · Egeria file-type reference data not applied (RE-led walk)`,
     tile: `${known} · file-type reference data not applied`,
-    unclassified: `${num(c.unclassified)} without an Egeria file type (reference data not applied)` };
+    // T71-6 wording (c): not "unclassified", which read as if nothing were known: the deployed types ARE known; what is
+    // missing is Egeria's own file type, because its reference data was not applied on this walk.
+    unclassifiedLabel: 'No Egeria file type',
+    unclassified: `${num(c.unclassified)} files · Egeria's file-type reference data was not applied on this walk; their deployed types are known` };
 }
 
 /** The results, one shape for both leads. With `fold` ({open}) the measured results are the Files section, collapsed or
@@ -331,10 +342,10 @@ export function folderResultsHtml(view, fold = null, note = '') {
       v.broken_symlinks.slice(0, 20).map(esc).join('<br>')}${v.broken_symlinks.length > 20 ? `<br>and ${num(v.broken_symlinks.length - 20)} more` : ''}</div>` : ''}
     <div class="mt-s2">
       ${statRow('Files', num(c.files))}
-      ${statRow('Folders', num(c.subdirectories))}
+      ${statRow('Subfolders', num(c.subdirectories))}
       ${statRow('Total size', c.total_size_bytes == null ? dash : fmtBytes(c.total_size_bytes))}
       ${statRow('File types', otherwise ? otherwise.tile : num(c.file_types))}
-      ${statRow('Unclassified', otherwise && c.unclassified != null ? otherwise.unclassified : num(c.unclassified))}
+      ${otherwise && c.unclassified != null ? statRow(otherwise.unclassifiedLabel, otherwise.unclassified) : statRow('Unclassified', num(c.unclassified))}
       ${statRow('Last modified', t.last_modified ? day(t.last_modified) : dash)}
       ${inaccessibleHtml(r.inaccessible)}
     </div>
@@ -401,7 +412,7 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null) {
   const narr = ext.narratives || [];
   const ns = ext.narratives_summary || {};
   const attrs = `data-fs-measures data-fs-measures-state="measured" data-fs-measures-led="${esc(ext.led_by)}"`;
-  const answer = words(f.folders_with_files == null ? '' : `${num(f.folders_with_files)} folders with files`,
+  const answer = words(f.folders_with_files == null ? '' : `${num(f.folders_with_files)} folders holding files`,
     f.deepest_folder_depth == null ? '' : `deepest level ${num(f.deepest_folder_depth)}`, ext.capped_words ? 'capped' : '',
     `measured${day(ext.surveyed_at) ? ` · ${day(ext.surveyed_at)}` : ''}`);
   return sectionHtml('measures', !fold || fold.open, W.measuresHeading, answer, attrs, `
@@ -412,7 +423,7 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null) {
     <div class="text-provenance text-ink-muted" data-fs-measures-published>${pub}</div>
     <div class="mt-s2">
       ${statRow('Deepest level', num(f.deepest_folder_depth))}
-      ${statRow('Folders with files', num(f.folders_with_files))}
+      ${statRow('Folders holding files', f.folders_with_files == null ? dash : `${num(f.folders_with_files)} · the top folder included; empty folders are not`)}
       ${statRow('Owners', seenThrough(num(o.distinct_owners), fidelity, 'owner'))}
       ${statRow('Groups', seenThrough(num(o.distinct_groups), fidelity, 'group'))}
       ${statRow('World-readable', num(o.world_readable_files))}
@@ -657,7 +668,17 @@ export const PRESS_FILLS = { survey: 'files', measure: 'measures', profile: 'pro
 
 /** The whole card. `busy` is 'survey' | 'check' | 'publish' | 'measure' | 'publish-measures' | 'profile' | 'read-egeria' |
  *  'publish-profiles' | 'derive' | 'read-narratives' | 'match-classes' | ''. */
-export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '', layout = null, queuedLine = '', stage = '', stageUi = null } = {}) {
+/** T71-8c: the card's presses that belong to each stage (filesystem_stage_surveys.STEPS, plus each step's own publish or
+ *  read-back). A stage page shows its own; every other press is under "Run one step…". Derive runs the derived steps of
+ *  Assessment and Analysis both, so it is on both. */
+export const STAGE_ACTS = {
+  scouting: ['check', 'attach', 'survey', 'publish'],
+  discovery: ['measure', 'publish-measures', 'discovery-contents'],
+  assessment: ['derive'],
+  analysis: ['profile', 'read-egeria', 'publish-profiles', 'read-narratives', 'match-classes', 'derive'],
+};
+
+export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '', layout = null, queuedLine = '', stage = '', stageUi = null, oneStepOpen = false } = {}) {
   const W = FOLDER_SURVEY_WORDS;
   const reach = (view && view.reach) || {};
   const canSurvey = !!reach.surveyor;     // a state that names who leads (Egeria expected or verified; RE-led)
@@ -694,24 +715,35 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
   const sendOn = (act) => !(lab && sends.has(act));
   // The stage's own survey first (summary, cost, one press); the card's single presses below stay pressable on their own.
   const stageBlock = stage ? stageSurveyHtml(view && view.stage_surveys, stage, { ...(stageUi || {}), busy: !!busy }) : '';
+  // Every press the card can offer now, in its usual order; a stage page shows its own and folds the rest (T71-8c).
+  const presses = [
+    ['check', btn('check', busy === 'check' ? W.checking : W.check, !busy, W.checkHelp)],
+    needsAsset && ['attach', btn('attach', busy === 'attach' ? W.attaching : W.attach, !busy && sendOn('attach'), W.attachHelp)],
+    ['survey', btn('survey', surveyLabel, surveyOn, surveyHelp)],
+    needsPublish && ['publish', btn('publish', busy === 'publish' ? W.publishing : pendingRe ? W.publishMeasures : W.publish, !busy && sendOn('publish'), W.publishHelp)],
+    besideEgeria && ['measure', btn('measure', busy === 'measure' ? W.measuringBeside : W.measureBeside, !busy, W.measureBesideHelp)],
+    needsPublishMeasures && ['publish-measures', btn('publish-measures', busy === 'publish-measures' ? W.publishing : W.publishMeasures, !busy && sendOn('publish-measures'), W.publishMeasuresHelp)],
+    fp && fp.price && fp.price.walk && ['profile', btn('profile', busy === 'profile' ? W.profiling : W.profilePress, !busy, W.profilePressHelp)],
+    fpRun && fpRun.counts && fpRun.counts.submitted && ['read-egeria', btn('read-egeria', busy === 'read-egeria' ? W.reading : W.readEgeria, !busy, W.readEgeriaHelp)],
+    fpRun && !(fpRun.publish && fpRun.publish.complete) && fpRun.counts && fpRun.counts.by_re && ['publish-profiles', btn('publish-profiles', busy === 'publish-profiles' ? W.publishing : W.publishProfiles, !busy && sendOn('publish-profiles'), W.publishProfilesHelp)],
+    derivable(view).length && ['derive', btn('derive', busy === 'derive' ? W.deriving : W.derivePress, !busy, W.deriveHelp)],
+    view && view.narrative_docs && view.narrative_docs.price && view.narrative_docs.price.files && ['read-narratives', btn('read-narratives', busy === 'read-narratives' ? W.narrativeReading : W.narrativePress, !busy, W.narrativePressHelp)],
+    view && view.class_match && view.class_match.price && view.class_match.price.columns && ['match-classes', btn('match-classes', busy === 'match-classes' ? W.classMatching : W.classPress, !busy, W.classPressHelp)],
+    view && view.discovery_contents && view.discovery_contents.ready && ['discovery-contents', btn('discovery-contents', busy === 'discovery-contents' ? W.contentsReading : W.contentsPress, !busy, W.contentsHelp)],
+  ].filter(Boolean).map(([act, html]) => ({ act, html }));
+  const own = stage && STAGE_ACTS[stage] ? STAGE_ACTS[stage] : null;
+  const mine = own ? presses.filter((p) => own.includes(p.act)) : presses;
+  const rest = own ? presses.filter((p) => !own.includes(p.act)) : [];
+  const restOpen = !!oneStepOpen || rest.some((p) => p.act === busy);
   return `<div id="fs-folder-survey" class="mt-s3 mb-s3" data-fs-card>
     ${stageBlock}
-    <div class="${stageBlock ? 'mt-s3 ' : ''}text-caps uppercase tracking-caps text-ink-muted">${esc(W.heading)}</div>
-    <div class="mt-[2px] flex flex-wrap items-baseline gap-s2">
+    <div class="${stageBlock ? 'mt-s3 ' : ''}text-caps uppercase tracking-caps text-ink-muted">${esc(own ? W.stageHeading(stagePlanOf(view && view.stage_surveys, stage)?.label || stage[0].toUpperCase() + stage.slice(1)) : W.heading)}</div>
+    <div class="mt-[2px] flex flex-wrap items-baseline gap-s2" data-fs-stage-steps-row="${esc(stage)}">
       ${reachLineHtml(reach, keptNote)}
-      ${btn('check', busy === 'check' ? W.checking : W.check, !busy, W.checkHelp)}
-      ${needsAsset ? btn('attach', busy === 'attach' ? W.attaching : W.attach, !busy && sendOn('attach'), W.attachHelp) : ''}
-      ${btn('survey', surveyLabel, surveyOn, surveyHelp)}
-      ${needsPublish ? btn('publish', busy === 'publish' ? W.publishing : pendingRe ? W.publishMeasures : W.publish, !busy && sendOn('publish'), W.publishHelp) : ''}
-      ${besideEgeria ? btn('measure', busy === 'measure' ? W.measuringBeside : W.measureBeside, !busy, W.measureBesideHelp) : ''}
-      ${needsPublishMeasures ? btn('publish-measures', busy === 'publish-measures' ? W.publishing : W.publishMeasures, !busy && sendOn('publish-measures'), W.publishMeasuresHelp) : ''}
-      ${fp && fp.price && fp.price.walk ? btn('profile', busy === 'profile' ? W.profiling : W.profilePress, !busy, W.profilePressHelp) : ''}
-      ${fpRun && fpRun.counts && fpRun.counts.submitted ? btn('read-egeria', busy === 'read-egeria' ? W.reading : W.readEgeria, !busy, W.readEgeriaHelp) : ''}
-      ${fpRun && !(fpRun.publish && fpRun.publish.complete) && fpRun.counts && fpRun.counts.by_re ? btn('publish-profiles', busy === 'publish-profiles' ? W.publishing : W.publishProfiles, !busy && sendOn('publish-profiles'), W.publishProfilesHelp) : ''}
-      ${derivable(view).length ? btn('derive', busy === 'derive' ? W.deriving : W.derivePress, !busy, W.deriveHelp) : ''}
-      ${view && view.narrative_docs && view.narrative_docs.price && view.narrative_docs.price.files ? btn('read-narratives', busy === 'read-narratives' ? W.narrativeReading : W.narrativePress, !busy, W.narrativePressHelp) : ''}
-      ${view && view.class_match && view.class_match.price && view.class_match.price.columns ? btn('match-classes', busy === 'match-classes' ? W.classMatching : W.classPress, !busy, W.classPressHelp) : ''}
-    </div>
+      ${mine.map((p) => p.html).join('')}
+    </div>${rest.length ? `
+    <details data-fs-one-step class="mt-[2px]" ${restOpen ? 'open' : ''}><summary class="cursor-pointer text-provenance text-ink-muted" title="${esc(W.oneStepHelp)}">${esc(W.oneStep)}</summary>
+      <div class="mt-[2px] flex flex-wrap items-baseline gap-s2">${rest.map((p) => p.html).join('')}</div></details>` : ''}
     ${pressLineHtml(queuedLine, esc)}
     ${surveyWhy ? `<div data-fs-survey-why class="mt-[2px] text-provenance text-ink-muted">${esc(surveyWhy)}</div>` : ''}${lab ? `<div data-fs-lab class="mt-[2px] text-provenance text-accent-ink">${esc(LAB_PRESS_HELP)} · publishing is off</div>` : ''}
     ${priceLineHtml(view && view.price)}
@@ -744,6 +776,8 @@ function layoutSectionHtml(view, fold, layout) {
   return sectionHtml('layout', fold.open, LAYOUT_WORDS.heading, layoutAnswer(data, step), 'data-fs-layout-section', layoutBodyHtml(ui));
 }
 
+/** The "Run one step…" fold's remembered choice, under sections.js's key for this person and file system. */
+const ONE_STEP_PREF = 'one-step';
 const whoAmI = () => (state.me && (state.me.user_id || state.me.username || state.me.egeria_user)) || '';
 const storage = () => { try { return globalThis.localStorage || null; } catch { return null; } };
 
@@ -771,7 +805,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   let layoutCompareError = '';                     // RE layout L5: the last Compare press's own sentence
   let layoutCompareBusy = '';                      // RE layout L5: 'layout-compare:<profile id>' while that press runs
   let queuedLine = '';                             // TR-71: the one line of a queued press (its own words), until the next press
-  const stageUi = { line: '', error: '', last: '' };  // the stage survey's running line, its failures, and "stopped after"
+  const stageUi = { line: '', error: '', last: '' };  // the stage survey's running line, its failures, and how its last run ended
   const me = whoAmI();
   // Which sections start open: the press that just filled one, else the person's choice for this resource, else rows.
   const openMap = () => {
@@ -787,6 +821,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   const paint = (busy = '') => {
     const open = openMap();
     host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote, queuedLine, stage, stageUi,
+      oneStepOpen: readSectionPref(storage(), me, slug, ONE_STEP_PREF) === 'open',
       layout: { draft: layoutDraft, error: layoutError, busy: busy && busy.startsWith('layout-') ? busy : '',
         publishError: layoutPublishError, publishBusy: layoutPublishBusy, compareError: layoutCompareError, compareBusy: layoutCompareBusy } });
     host.querySelectorAll('[data-fs-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsAct, b)));
@@ -798,6 +833,14 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
         walkKept: derivable(view).includes(LAYOUT_STEP) });
     }
     enhanceOpen();
+    host.querySelectorAll('details[data-fs-one-step]').forEach((d) => {
+      let was = d.open;                                // T71-8c: the fold is remembered per viewer, as a section is
+      d.addEventListener('toggle', () => {
+        if (d.open === was) return;
+        was = d.open;
+        writeSectionPref(storage(), me, slug, ONE_STEP_PREF, d.open);
+      });
+    });
     host.querySelectorAll('details[data-fs-section]').forEach((d) => {
       let was = d.open;                                // a toggle the page made (the open it was drawn with) writes nothing
       d.addEventListener('toggle', () => {
@@ -841,8 +884,8 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     const f = activityFailure(entry);
     if (f) error = failureText(f);
   };
-  // One stage's survey: its steps in turn, one queued run each (Derive's way), asking once first when its measured cost
-  // is above the threshold. The running step's own words are the stage line; a failed step is said and the rest still run.
+  // One stage's survey: ONE queued server run whose steps run in turn in the worker (T71-1), asking once first when its
+  // measured cost is above the threshold. The run's own row is the stage line; a failed step is said and the rest still run.
   const runStage = async (which) => {
     const p = stagePlanOf(view && view.stage_surveys, which);
     if (!p) return;
@@ -853,20 +896,15 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     }
     error = ''; queuedLine = ''; stageUi.error = ''; stageUi.last = ''; stageUi.line = '';
     paint('stage');
-    const out = await runStageSurvey(p, {
-      check: (chain) => checkFilesystemReach(slug, chain),
-      queue: (act, body) => queueFilesystemPress(slug, act, body),
-      follow: async (id) => {
-        const { entry, unclaimed } = await followPress(id, { onTick: (e) => { stageUi.line = pressLineOf(e); paint('stage'); } });
-        if (unclaimed) return QUEUE_WORDS.unclaimed;
-        const f = activityFailure(entry);
-        return f ? failureText(f) : '';
-      },
-      analysis: (id, chain) => runFilesystemAnalysis(slug, id, { chain }),
-      poll: (id) => pollActivity(id, { intervalMs: 500 }),
-      failureOf: (entry) => { const f = activityFailure(entry); return f ? failureText(f) : ''; },
-      onLine: (words) => { stageUi.line = words; paint('stage'); },
-    });
+    let out;
+    try {
+      out = await runStageSurvey(p, {
+        start: () => runFilesystemStageSurvey(slug, which),
+        onLine: (words) => { stageUi.line = words; paint('stage'); },
+      });
+    } catch (e) {
+      out = { failed: [(e && e.message) || String(e)] };      // not started (refused: another press is running)
+    }
     stageUi.error = out.failed.join(' · ');
     await read();
     paint('');
@@ -908,6 +946,19 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       else if (act === 'publish-profiles') await publishFileProfiles(slug);
       else if (act === 'read-narratives') await queueIt(act);
       else if (act === 'match-classes') await queueIt(act);
+      else if (act === 'with-prerequisites') {
+        // T71-8a: Match with its missing step first (the Assessment line's press), said before it starts, ONE run.
+        const sens = (stagePlanOf(view && view.stage_surveys, 'assessment') || {}).sensitive || {};
+        const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.prereqTitle(sens.label || 'both steps'),
+          message: STAGE_SURVEY_WORDS.prereqAsk(sens.reads || ''), confirmLabel: STAGE_SURVEY_WORDS.prereqYes });
+        if (ok) {
+          const out = await runStageSurvey({ steps: [1, 2] }, {
+            start: () => runFilesystemWithPrerequisites(slug, sens.for || 'match-classes'),
+            onLine: (w) => { queuedLine = w; paint(act); } });
+          if (out.failed.length) error = out.failed.join(' · ');
+        }
+      }
+      else if (act === 'discovery-contents') await queueIt(act);       // T71-8d
       else if (act === 'layout-save') {
         // The draft replaces the saved set; the server refuses an unknown id (with the list) and a missing permission.
         try {
@@ -982,13 +1033,11 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
         } catch (e) { layoutError = e.message || String(e); }
       }
       else if (act === 'derive') {
-        // Each step is queued and polled to its end; a failed one is said with its own reason, the others still run.
-        const failed = [];
-        for (const id of derivable(view)) {
-          const started = await runFilesystemAnalysis(slug, id);
-          const f = activityFailure(await pollActivity(started.activity_id, { intervalMs: 500 }));
-          if (f) failed.push(`${id}: ${failureText(f)}`);
-        }
+        // ONE queued server run (T71-1): its steps run in turn in the worker; a failed one is said with its own reason, the
+        // others still run. The page follows the run's row; leaving the page stops nothing.
+        const out = await runFilesystemDerive(slug);
+        if (!(out && out.activity_id)) throw new Error('Derive could not be started');
+        const { failed } = await followChain(out.activity_id, { onLine: (w) => { queuedLine = w; paint(act); } });
         if (failed.length) error = failed.join(' · ');
       }
     } catch (e) {
@@ -1005,10 +1054,10 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   host.innerHTML = folderSurveyReadingHtml();
   await read();
   paint('');
-  // A stage survey the person left mid-way (the page closed between its steps): said once, with the press to run it again.
+  // How this stage's last survey ended when it did not finish (a step failed, or the server lost the run): said once.
   if (stage) {
     listActivity(30, { entityType: 'filesystem', entitySlug: slug }).then((rows) => {
-      const words = stoppedWords(Array.isArray(rows) ? rows : [], stage);
+      const words = lastRunWords(Array.isArray(rows) ? rows : [], stage);
       if (words && !stageUi.line) { stageUi.last = words; paint(''); }
     }).catch(() => {});
   }
@@ -1018,6 +1067,24 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       const running = await findRunningPress(slug);
       if (!running) return;
       const act = pressIdOf(running);
+      if (CHAIN_PRESSES.includes(act)) {
+        // A chain (a stage's survey, Derive) still going on the server: follow its row to its end, as the press does.
+        const c = chainRunOf(running) || {};
+        const mine = act === 'stage-survey' && stage && c.stage === stage;
+        const onLine = (w) => { if (mine) stageUi.line = w; else queuedLine = w; paint(mine ? 'stage' : act); };
+        onLine(pressLineOf(running));
+        const { failed, stepsRun } = await followChain(running.id, { onLine });
+        if (mine) {
+          // ends with the same words the press ends with
+          stageUi.line = stepsRun === undefined && failed.length ? failed[0] : STAGE_SURVEY_WORDS.done(stepsRun ?? (c.m || 0), failed);
+          stageUi.error = failed.join(' · ');
+        } else if (failed.length) error = failed.join(' · ');
+        await read();
+        paint('');
+        onChange(act === 'derive' ? 'derive' : act === 'with-prerequisites' ? 'match-classes'
+          : (c.stage === 'scouting' ? 'survey' : `stage-${c.stage}`), { failed: !!failed.length });
+        return;
+      }
       queuedLine = pressLineOf(running);
       paint(act);
       await follow(running.id, act);

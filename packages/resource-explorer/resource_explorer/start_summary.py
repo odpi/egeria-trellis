@@ -363,6 +363,11 @@ def imported_at(d: dict, reimported: str | None = "") -> str:
 
 # ── one card's detail ───────────────────────────────────────────────────────────────────────────────────────────
 
+# A database's and a file system's data-class matches are reviewed, confirmed and sent on Curate's Structure tab
+# (T71-6 S1), not on Describe: their "needs you" lines and the Review button open that tab (T71-6 S6).
+DATA_CLASSES_TAB = "curate_structure"
+
+
 def _link(kind: str, slug: str, *, stage: str = "curate", tab: str | None = "curate_describe",
           section: str = "") -> dict:
     """Where a "needs you" line is done: the workbench URL parts (`type`, `resource`, `stage`, `tab`) and the section
@@ -427,13 +432,97 @@ def _activity(registry, kind: str, slug: str) -> dict:
     rows = registry.list_activity(entity_type=ENTITY_TYPE[kind], entity_slug=slug, limit=10)
     live = [r for r in rows if (r.get("status") or "") in LIVE_STATUSES]
     failed = ""
+    label = ""
+    stage = ""
+    overview = False
     if not live and rows:
         if kind == "db" and str(_detail_of(rows[0]).get("analysis_id") or "") in dict(DATABASE_SCOUTING_STEPS):
             failed = _overview_failures(rows, DATABASE_SCOUTING_STEPS)
+            overview = bool(failed)
         elif (rows[0].get("status") or "") in FAILED_STATUSES:
             failed = _failure_words(rows[0])
+            label = _run_label(rows[0])
+            stage = str(rows[0].get("intent") or "")
     return {"in_flight": bool(live), "in_flight_words": (live[0].get("summary") or live[0].get("operation") or "running")
-            if live else "", "last_activity_at": (rows[0].get("ts") if rows else None), "last_run_failed": failed}
+            if live else "", "last_activity_at": (rows[0].get("ts") if rows else None), "last_run_failed": failed,
+            "last_run_label": label, "last_run_overview": overview,
+            "last_run_stage": "scouting" if overview else stage}
+
+
+def _run_label(row: dict) -> str:
+    """The step a failed row was, by its own summary's first part ("Attach root folder · by ... · refused · ..."), or
+    "" when the summary does not start with one (a bare reason)."""
+    first = str(row.get("summary") or "").split(" · ", 1)[0].strip()
+    if not first or ":" in first or len(first) > 60 or first[:1].islower():
+        return ""
+    return first
+
+
+# ── T71-8b: one plain line for a refusal or failure; the full server text behind "Why?" ─────────────────────────
+
+#: The refusal private_publish.PrivateKindNotSupported writes: a database or file system in a creator-only
+#: investigation, for which no creator-only publish is built yet.
+PRIVATE_KIND_MARK = "creator-only publishing for "
+#: The next action that exists for it: take the resource out of the investigation (DELETE its member row), so it
+#: publishes as any other resource does. Moving the investigation to shared (reclassify) moves every member's
+#: elements, so it is the investigation page's press, not a card's.
+TAKE_OUT_WORDS = "Take it out of the investigation"
+
+
+def _private_kind_problem(registry, kind: str, slug: str, viewer_id: str) -> dict:
+    from resource_explorer.private_publish import _KIND_WORDS
+
+    noun = _KIND_WORDS.get(ENTITY_TYPE[kind], kind)
+    not_yet = f"isn't supported for {noun}s yet"
+    try:
+        row = registry.private_investigation_for_entity(ENTITY_TYPE[kind], slug)
+    except Exception:
+        log.warning("start card %s/%s: could not read its private investigation", kind, slug, exc_info=True)
+        return {"line": f"Not published · publishing from a private investigation {not_yet}", "action": None}
+    if not row:
+        return {"line": "Not published · it is no longer in a private investigation: publish it again", "action": None}
+    owner = str(row.get("created_by") or "")
+    if owner and (viewer_id or "").strip() == owner:
+        name = row.get("display_name") or row.get("slug")
+        return {"line": f"Not published · publishing from your private investigation {not_yet}",
+                "action": {"kind": "take_out", "words": TAKE_OUT_WORDS, "investigation": row.get("slug"),
+                           "entity_type": ENTITY_TYPE[kind], "entity_slug": slug,
+                           "confirm": f"Take this {noun} out of your private investigation '{name}'? Its next publish "
+                                      f"then goes where any {noun}'s does, readable by everyone who can read those. "
+                                      "The investigation itself is not changed otherwise."}}
+    return {"line": f"Not published · publishing from a private investigation {not_yet}", "action": None}
+
+
+#: The stages a run happens on; a failure's link opens the one it ran on (Scouting when the row does not say).
+RUN_STAGES = ("scouting", "discovery", "assessment", "analysis")
+
+
+def failure_link(kind: str, slug: str, stage: str) -> dict:
+    """Where a failed run is seen and run again (review of #1242): the stage it ran on, and for a file system the
+    survey card on it; never Curate's Describe."""
+    link = {"type": kind, "resource": slug, "stage": stage if stage in RUN_STAGES else "scouting"}
+    if kind == "filesystem":
+        link["section"] = "survey-card"
+    return link
+
+
+def last_run_problem(registry, kind: str, slug: str, act: dict, *, viewer_id: str = "") -> dict | None:
+    """The card's last failure as one plain line: what did not happen, and the next action. `why` is the full server
+    text, for the "Why?" disclosure. None when the newest run did not fail (or one is in flight)."""
+    why = act.get("last_run_failed") or ""
+    if not why or act.get("in_flight"):
+        return None
+    if PRIVATE_KIND_MARK in why and "not built yet" in why:
+        got = _private_kind_problem(registry, kind, slug, viewer_id)
+    elif act.get("last_run_overview"):
+        got = {"line": f"{why.split(':', 1)[0].replace(' failed', ' did not finish')} of the overview", "action": None}
+    else:
+        label = act.get("last_run_label") or ""
+        got = {"line": f"{label} did not finish" if label else "The last run did not finish", "action": None}
+    if got["action"] is None:
+        got["action"] = {"kind": "open", "words": "Open where it ran to see what to do",
+                         "link": failure_link(kind, slug, act.get("last_run_stage") or "")}
+    return {**got, "why": why}
 
 
 def _review_counts(proposals: list[dict], verdicts: dict, confirm: str, reject: str) -> tuple[int, list[str]]:
@@ -636,7 +725,7 @@ def _filesystem(registry, slug: str) -> dict:
         to_review, confirmed = got
         if to_review:
             needs.append(_need(to_review, "data class to review", "data classes to review",
-                               _link("filesystem", slug, section="data-classes")))
+                               _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
         if confirmed:
             sent = _read("the data-class publish", lambda: registry.query_step_runs(
                 slug=slug, step_key="file_data_class_match_publish", entity_type="filesystem", limit=1),
@@ -650,9 +739,15 @@ def _filesystem(registry, slug: str) -> dict:
                 if to_send:
                     needs.append(_need(to_send, "confirmed data class to publish",
                                        "confirmed data classes to publish",
-                                       _link("filesystem", slug, section="data-classes")))
+                                       _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
     attach = _read("the reach check", lambda: needs_root_attach(registry, fs), "filesystem", slug)
-    return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
+    # T71-8a: Match's own input (data-file profiles) may be missing: then the button runs the missing step first.
+    prereq = None
+    if surveyed and match != COULD_NOT_READ and not ran_at:
+        from resource_explorer.filesystem_stage_surveys import match_prerequisite
+
+        prereq = match_prerequisite(registry, slug, getattr(fs, "file_count", None))
+    return {"match_prerequisite": prereq, "surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
             "attach_first": attach is True, "lab": _read("the lab flag", lambda: _is_lab(registry, fs), "filesystem", slug) is True,
             "to_send": to_send, "guid": _attr(fs, "egeria_asset_guid"), "description": _attr(fs, "description"),
             "surveyed_at": surveyed_at, "surveyed_by": "egeria" if by_egeria else ("re" if surveyed else ""),
@@ -709,7 +804,7 @@ def _database(registry, slug: str) -> dict:
             to_review, confirmed = got
             if to_review:
                 needs.append(_need(to_review, "data class to review", "data classes to review",
-                                   _link("db", slug, section="data-classes")))
+                                   _link("db", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
             if confirmed:
                 sent = _read("what Egeria holds", lambda: db_review.sent_state(registry, slug), "db", slug)
                 if sent == COULD_NOT_READ:
@@ -719,7 +814,7 @@ def _database(registry, slug: str) -> dict:
                                   if (sent.get(k) or {}).get("state") != db_review.SENT_VALIDATED)
                     if to_send:
                         needs.append(_need(to_send, "confirmed data class to publish", "confirmed data classes to publish",
-                                           _link("db", slug, section="data-classes")))
+                                           _link("db", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
     return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
             "to_send": to_send, "guid": _attr(db, "egeria_asset_guid"), "description": _attr(db, "description"),
             "surveyed_at": _attr(db, "last_surveyed_at"), "unread": unread,
@@ -797,7 +892,8 @@ DATABASE_SCOUTING_STEPS = (("schema_inventory", "Schema inventory"), ("row_count
 
 def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published: bool | None,
            in_flight: bool, taken_on: bool = True, stale: dict | None = None, can_reimport: bool = True,
-           matched: bool | None = None, unread: bool = False, attach_first: bool = False, lab: bool = False) -> dict:
+           matched: bool | None = None, unread: bool = False, attach_first: bool = False, lab: bool = False,
+           match_prerequisite: dict | None = None) -> dict:
     """The card's one primary button, from its state, in the design's order: never surveyed → Get a quick overview,
     proposals waiting → Review, confirmed but not sent → Publish, the resource itself not published and taken on
     (`taken_on`: investigating, using or tracking) → Publish, stale → Survey again or Re-import, else Up to date. A
@@ -834,6 +930,13 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
     if state == MATCH:
         out["run"] = MATCH_RUNS[kind]
         out["steps"] = MATCH_STEPS[kind]
+        if kind == "filesystem" and match_prerequisite:
+            # T71-8a: never offer a Match the server would refuse for a missing input: name the step actually needed
+            # first, run both as one chain, and say what the prerequisite reads before it starts.
+            out["words"] = match_prerequisite["words"]
+            out["steps"] = match_prerequisite["steps"]
+            out["prerequisites"] = True
+            out["reads"] = match_prerequisite.get("reads") or ""
     if state in (OVERVIEW, SURVEY_AGAIN):
         out["run"] = OVERVIEW_RUNS.get(kind)
         if state == OVERVIEW and kind == "filesystem" and attach_first:
@@ -852,7 +955,7 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
             out["enabled"] = False
             out["why"] = NO_REIMPORT_WORDS
     elif state == REVIEW:
-        out["link"] = _link(kind, "", section="data-classes")
+        out["link"] = _link(kind, "", tab=DATA_CLASSES_TAB, section="data-classes")
     elif state == PUBLISH:
         out["link"] = _link(kind, "", section="publish")
     return out
@@ -867,7 +970,7 @@ def _disposition(registry, kind: str, slug: str) -> str | None:
 
 
 def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime | None = None,
-         limits=None) -> dict | None:
+         limits=None, viewer_id: str = "") -> dict | None:
     """One card's numbers, status line, needs-you lines, button and in-flight state. None when the resource is not
     there. Every reader is guarded: a failure shows on its own line.
 
@@ -910,6 +1013,10 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
     # A failed read is said first, as a line that counts: a card never says "Nothing needs you" over a gap.
     needs = [{"count": None, "words": f"{w} could not be read", "counts": True, "could_not_read": True,
               "link": _link(kind, slug)} for w in unread_parts]
+    # T71-8a: a card that shows a failure never also says "Nothing needs you": the resource counts in Needs you.
+    # T71-8b (review of #1242): counted, but not one of the card's three needs lines, so it never pushes a real need
+    # out of view; the failure shows as its own line above them (`last_run_problem`), with its own next action.
+    failed_counts = bool(act.get("last_run_failed") and not act["in_flight"])
     needs += [{**n, "counts": True} for n in got["needs"]]
     if kind != "open_data":
         if got.get("description") is not None and not (got.get("description") or "").strip():
@@ -927,16 +1034,21 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
     b = button(kind, surveyed=got["surveyed"], to_review=got["to_review"], to_send=got["to_send"],
                published=published, in_flight=act["in_flight"], taken_on=counts_unpublished, stale=stale,
                can_reimport=got.get("can_reimport", True), matched=got.get("matched"), unread=bool(unread_parts),
-               attach_first=bool(got.get("attach_first")), lab=bool(got.get("lab")))
+               attach_first=bool(got.get("attach_first")), lab=bool(got.get("lab")),
+               match_prerequisite=got.get("match_prerequisite"))
     if "link" in b:
         b["link"]["resource"] = slug
     parts = got["status"]
-    attention = any(n["counts"] for n in needs) or b["state"] in (REVIEW, PUBLISH)
+    attention = failed_counts or any(n["counts"] for n in needs) or b["state"] in (REVIEW, PUBLISH)
+    problem = _read("the last run", lambda: last_run_problem(registry, kind, slug, act, viewer_id=viewer_id), kind, slug)
+    if problem == COULD_NOT_READ:       # the raw reason still shows, as before (last_run_failed)
+        problem = None
     return {"kind": kind, "slug": slug, "numbers": got["numbers"][:3], "status": parts,
             "status_words": " · ".join(f"{x['words']} {_date(x['at'])}" if x["at"] else x["words"] for x in parts), "needs_you": needs[:3], "button": b,
             "in_flight": act["in_flight"], "in_flight_words": act["in_flight_words"],
             "in_flight_since": act.get("in_flight_since"),
             "last_activity_at": act["last_activity_at"], "last_run_failed": act.get("last_run_failed", ""),
+            "last_run_problem": problem,
             "published": published,
             "disposition": disposition, "taken_on": taken_on,
             "needs_attention": attention,

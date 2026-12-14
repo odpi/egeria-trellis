@@ -752,6 +752,7 @@ async def list_candidates(
                     "display_name": p.display_name,
                     "kind": p.kind,
                     "description": p.description,
+                    "summary": p.summary,
                 }
                 for p in get_native_processes(entity_type, adapter.egeria_technology_type_name)
                 if p.kind != KIND_DELETE

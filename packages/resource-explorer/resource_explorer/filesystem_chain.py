@@ -1,0 +1,215 @@
+"""T71-1: a file system's multi-step presses as ONE queued server run (a stage's survey, Derive).
+
+Before this, the page drove the chain: it started one queued run per step, in turn, and leaving the page stopped every step
+that had not started yet. Now the press enqueues ONE `filesystem_press_run` row (`filesystem_press.enqueue`, press
+"stage-survey" with its stage, or "derive") whose target carries the plan's steps as they stood when pressed, and the run
+queue runs them here, in turn, in the worker:
+
+  * a "check" step calls Check again's own route function (it writes its own row, with its place in the survey);
+  * a "press" step opens its own row and runs through `filesystem_press.run`, exactly as the single queued press does;
+  * an "analysis" step opens its own row and runs `execute_and_record_filesystem_analysis`, as its queued run does.
+
+Every step keeps the row it had ("<step> (<Stage> survey, step n of m)"); a failed step is recorded and the rest still run.
+The chain's own row (opened at enqueue) says which step is running, and at its end how many ran and which did not finish.
+The page only follows that row (`followPress`); a page you come back to finds it (`findRunningPress`).
+
+A step that needs the person's own Egeria session (Profile data files, Match data classes) runs inside the session the
+press held, as the single queued press does. Where the press could not hold it (this deployment's web process does not
+consume the run queue), that step is not run and says why, in its own row: it is never sent as the service account.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from datetime import UTC
+
+log = logging.getLogger(__name__)
+
+#: A session step's words when the chain could not hold the person's Egeria session. It is not run: never run as the
+#: service account in the person's place. The single press still runs it in the person's own request.
+NO_SESSION_WORDS = ("not run: it needs your own Egeria session, which this Resource Explorer cannot keep for a queued run · "
+                    "press '{label}' on its own")
+
+
+def steps_of_stage(registry, slug: str, stage: str) -> list[dict]:
+    """The stage survey's steps as the card shows them now (filesystem_stage_surveys.steps_for, by who leads), each
+    {id, label, kind, press, content, analysis_id}. Kept in the run's target: the run does what the person was shown."""
+    from resource_explorer import file_reach
+    from resource_explorer.filesystem_stage_surveys import _lead, steps_for
+
+    fork = file_reach.fork_for(registry, registry.get_filesystem(slug))
+    return [{"id": s.id, "label": s.label, "kind": s.kind, "press": s.press, "content": s.content,
+             "analysis_id": s.analysis_id} for s in steps_for(stage, _lead(fork))]
+
+
+def steps_of_derive(registry, slug: str) -> list[dict]:
+    """Derive's steps: every installed derived step, when the newest walk kept its per-file rows (the card's own rule,
+    fs-survey.js `derivable`). [] when there is nothing to derive."""
+    from resource_explorer.folder_survey_view import folder_survey_view
+    from resource_explorer.survey_memo import SurveyMemo
+
+    view = folder_survey_view(SurveyMemo(registry), slug)
+    ext = view.get("extensions") or {}
+    if not ((ext.get("rows") or {}).get("kept")):
+        return []
+    # Labelled by the step's id, as the page's Derive said a failure ("<id>: <why>").
+    return [{"id": s["analysis_id"], "label": s["analysis_id"], "kind": "analysis", "press": "",
+             "content": "", "analysis_id": s["analysis_id"]}
+            for s in ((view.get("derived") or {}).get("steps") or []) if s.get("installed") and s.get("analysis_id")]
+
+
+def _step_chain(stage: str, n: int, m: int) -> dict | None:
+    """A step's place in its stage's survey ({stage, n, m}); None for Derive, whose steps keep their own plain rows."""
+    from resource_explorer.filesystem_stage_surveys import chain_of
+
+    return chain_of({"stage": stage, "n": n, "m": m}) if stage else None
+
+
+def _failure_of_row(registry, entry_id: str) -> str:
+    """Why a step's row says it did not finish ('' when it finished): its own error words, else its summary."""
+    row = registry.get_activity(entry_id) if entry_id else None
+    if not row:
+        return "its activity row could not be read"
+    if (row.get("status") or "").lower() in ("ok", "success", "succeeded", "done"):
+        return ""
+    try:
+        detail = json.loads(row.get("detail") or "{}") if isinstance(row.get("detail"), str) else (row.get("detail") or {})
+    except ValueError:
+        detail = {}
+    words = str((detail or {}).get("error") or "").strip()
+    if not words:
+        parts = str(row.get("summary") or "").split(" · ")
+        words = " · ".join(p for p in parts[1:] if not p.startswith("by ")) or str(row.get("summary") or "")
+    return words or "no reason recorded"
+
+
+def _run_check(slug: str, chain: dict | None) -> str:
+    """Check again as a step: its own route function, which writes its own row with its place. '' or the failure."""
+    from fastapi import HTTPException
+
+    from resource_explorer.web.routes import filesystems as r
+
+    try:
+        r.check_filesystem_reach(slug, r.ReachCheckRequest(chain=chain))
+    except HTTPException as exc:
+        return f"refused · {str(exc.detail)[:200]}"
+    except Exception as exc:  # noqa: BLE001 -- the decorator wrote the row; the chain goes on
+        return f"failed · {type(exc).__name__}: {str(exc)[:160]}"
+    return ""
+
+
+def _run_press(registry, target: dict, step: dict, chain: dict | None, by: str) -> str:
+    """A walk or read press as a step: its own row (as the single queued press opens it), then `filesystem_press.run`."""
+    from resource_explorer import filesystem_press as fp
+
+    step_target: dict = {"slug": target["slug"], "press": step["press"]}
+    if step.get("content"):
+        step_target["content"] = step["content"]
+    if chain:
+        step_target["chain"] = chain
+    if target.get("presser"):
+        step_target["presser"] = target["presser"]
+    row = fp._open_activity(registry, target["slug"], step["press"], by, step_target)
+    if step["press"] in fp.NEEDS_SESSION and not target.get("presser"):
+        words = NO_SESSION_WORDS.format(label=step["label"])
+        fp._close(registry, row, fp.label(step_target), by, "error", words, False, step["press"], chain)
+        return words
+    outcome = fp.run(step_target, row)
+    return "" if outcome.state == "succeeded" else (_failure_of_row(registry, row) or outcome.error or "did not finish")
+
+
+def _run_analysis(registry, slug: str, step: dict, chain: dict | None) -> str:
+    """A derived step: its own row (as its run route opens it), validated as that route validates, then run here."""
+    from resource_explorer.activity_logger import log_analysis_run
+    from resource_explorer.filesystem_stage_surveys import chain_label
+    from resource_explorer.run_reconciler import process_identity
+    from resource_explorer.surveyors import survey_step_host
+    from resource_explorer.workflows.analysis import (
+        execute_and_record_filesystem_analysis,
+        filesystem_library_step_key,
+    )
+
+    aid = step["analysis_id"]
+    fs = registry.get_filesystem(slug)
+    tail = f" {chain_label(chain['stage'], chain['n'], chain['m'])}" if chain else ""
+    row = log_analysis_run(registry, "filesystem", slug, fs.display_name if fs else slug, "running",
+                           f"Running '{aid}' on {slug}…{tail}", aid, published=None, runner=process_identity(),
+                           **({"extra": {"chain": chain}} if chain else {}))
+    key = filesystem_library_step_key(aid)
+    missing = ("is not a file system analysis this run can start" if not key
+               else survey_step_host.library_step_missing_reason(key, "filesystem"))
+    if missing:
+        words = f"'{aid}' {missing}" if not key else str(missing)
+        registry.update_activity_status(row, "error", summary=f"{words}{tail}", detail=json.dumps(
+            {"analysis_id": aid, "published": None, "error": words, **({"chain": chain} if chain else {})}))
+        return words
+    result = execute_and_record_filesystem_analysis(slug, aid, row, registry=registry, chain=chain)
+    return "" if result.status == "ok" else (result.error or _failure_of_row(registry, row))
+
+
+def _say(registry, result_ref: str, what: str, by: str, status: str, summary_tail: str, detail: dict) -> None:
+    from resource_explorer.run_reconciler import process_identity
+
+    registry.update_activity_status(result_ref, status, summary=f"{what} · by {by or 'an unnamed caller'} · {summary_tail}",
+                                    detail=json.dumps({**detail, "_runner": process_identity()}))
+
+
+def done_words(m: int, failed: int) -> str:
+    """The chain's end, as the card said it: "6 steps run · 1 did not finish"."""
+    return f"{m} step{'' if m == 1 else 's'} run" + (f" · {failed} did not finish" if failed else "")
+
+
+def run_chain(target: dict, result_ref: str):
+    """The run-queue handler for a chain press: each step in turn, here; a failed step never stops the rest, except in a
+    chain that runs a press after its missing prerequisites (`stop_on_fail`, T71-8a), which stops at the first."""
+    from datetime import datetime
+
+    from resource_explorer import filesystem_press as fp
+    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.run_queue import RunOutcome, requested_by
+
+    registry = ProjectRegistry()
+    by = requested_by()
+    slug = target["slug"]
+    stage = target.get("stage") or ""
+    steps = [s for s in (target.get("steps") or []) if isinstance(s, dict)]
+    m = len(steps)
+    what = fp.label(target)
+    base = {"press": what, "press_id": target["press"], "by": by}
+    failed: list[str] = []
+    not_run = ""
+    for n, step in enumerate(steps, start=1):
+        label = step.get("label") or step.get("id") or f"step {n}"
+        _say(registry, result_ref, what, by, "running", f"step {n} of {m}: {label}",
+             {**base, "stage": "started", "started_at": fp._now_iso(), "chain_run": fp.chain_run_of(target, n, label),
+              **({"failed": failed} if failed else {})})
+        chain = _step_chain(stage, n, m)
+        try:
+            if step.get("kind") == "check":
+                why = _run_check(slug, chain)
+            elif step.get("kind") == "analysis":
+                why = _run_analysis(registry, slug, step, chain)
+            elif step.get("kind") == "press" and step.get("press") in fp.WHAT and step["press"] not in fp.CHAIN_PRESSES:
+                why = _run_press(registry, target, step, chain, by)
+            else:
+                why = f"not a step this chain can run ({step.get('kind')!r})"
+        except Exception as exc:
+            log.exception("chain %s on %s: step %s failed", target["press"], slug, label)
+            why = f"failed · {type(exc).__name__}: {str(exc)[:160]}"
+        if why:
+            failed.append(f"{label}: {why}")
+            if target.get("stop_on_fail"):
+                # T71-8a: a prerequisite that did not finish stops the rest; the step after it would only be refused.
+                later = [s.get("label") or s.get("id") or "a step" for s in steps[n:]]
+                not_run = f"{', '.join(later)}: not run, because {label} did not finish" if later else ""
+                m = n
+                break
+    words = done_words(m, len(failed))
+    if not_run:
+        failed.append(not_run)
+    status = "error" if failed else "ok"
+    _say(registry, result_ref, what, by, status, words + (f" · {' · '.join(failed)}" if failed else ""),
+         {**base, "stage": "finished", "finished_at": datetime.now(UTC).isoformat(timespec="seconds"),
+          "chain_run": fp.chain_run_of(target), "steps_run": m, "failed": failed,
+          **({"error": " · ".join(failed)} if failed else {})})
+    return RunOutcome(state="failed" if failed else "succeeded", error=" · ".join(failed)[:2000])

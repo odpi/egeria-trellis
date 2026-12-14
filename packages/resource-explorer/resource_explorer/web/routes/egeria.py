@@ -862,6 +862,35 @@ async def publish_report(slug: str, request: Request, req: PublishReportRequest 
     return out
 
 
+class PublishAllRequest(BaseModel):
+    #: As for the report's own press: "Publish without one" (PI-006).
+    without_project: bool = False
+    #: The commit's part, as the Contents band reads it: {confirm, resurvey_stale}, or {skip: "<why it is blocked>"},
+    #: or null when the band has not been read. The files and folders come from the selection record, as for the press.
+    commit: dict | None = None
+
+
+@router.post("/{slug}/publish-all")
+async def publish_all(slug: str, request: Request, req: PublishAllRequest | None = None) -> dict:
+    """A repository's one Publish (T71-6 S3, option A; S3b): the report, then the curate commit, then the architecture
+    publish, in strict order, as ONE queued run (repo_publish_chain), so leaving the page stops nothing. The report's
+    own author and access checks are made here, in the person's request, as its own press makes them.
+
+    Answers {status: "started" | "running", activity_id, run_id} (a run already going for this repository is THAT run:
+    the page follows it), or {status: "not_queued", words} when this Resource Explorer cannot keep the person's Egeria
+    session for a queued run: the page then runs the three parts itself, as before."""
+    from resource_explorer import repo_publish_chain
+    _project, registry = _get_project_or_404(slug)
+    _publish_author(request, "publish to Egeria")
+    await _authorize(registry, "repo", slug, "publish")         # Brief Z2, as the report's press
+    body = req or PublishAllRequest()
+    out = await asyncio.to_thread(repo_publish_chain.enqueue, registry, slug,
+                                  without_project=body.without_project, commit=body.commit)
+    if out is None:
+        return {"status": "not_queued", "slug": slug, "words": repo_publish_chain.NOT_QUEUED_WORDS}
+    return out
+
+
 class ResurveyRequest(BaseModel):
     #: Step keys to run (the stale ones). Omitted runs every step. Never a publish.
     steps: list[str] | None = None

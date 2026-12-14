@@ -8,8 +8,10 @@
  */
 import { getActivityEntry, listActivity } from '/static/re-api.js';
 
-/** The presses the card flags `queued`: the card's `data-fs-act` ids. Check again, Publish, Read Egeria's reports and Derive are not. */
-export const QUEUED_PRESSES = ['survey', 'measure', 'profile', 'match-classes', 'read-narratives', 'fingerprints'];
+/** The presses the card flags `queued`: the card's `data-fs-act` ids. Check again, Publish and Read Egeria's reports are not.
+ *  'stage-survey' and 'derive' are the chains (T71-1): ONE queued server run each, its steps in turn in the worker. */
+export const QUEUED_PRESSES = ['survey', 'measure', 'profile', 'match-classes', 'read-narratives', 'fingerprints', 'discovery-contents'];
+export const CHAIN_PRESSES = ['stage-survey', 'derive', 'with-prerequisites'];
 /** A press still 'queued' after this long was not taken by any worker (the server ends it with the same words on the next press). */
 export const QUEUED_BOUND_MS = 10 * 60 * 1000;
 export const QUEUE_WORDS = {
@@ -31,7 +33,13 @@ const hhmm = (iso) => {
 /** The press an activity entry stands for ('survey', 'profile', ...), or ''. */
 export const pressIdOf = (entry) => {
   const id = detailOf(entry).press_id || '';
-  return QUEUED_PRESSES.includes(id) ? id : '';
+  return QUEUED_PRESSES.includes(id) || CHAIN_PRESSES.includes(id) ? id : '';
+};
+
+/** A chain run's place ({ press_id, stage, m, n, step }) from its own row, or null for any other row. */
+export const chainRunOf = (entry) => {
+  const c = detailOf(entry).chain_run;
+  return c && typeof c === 'object' ? c : null;
 };
 
 /** The line for one entry, in the run's own words: "<press> · queued", "<press> · started HH:MM",
@@ -42,6 +50,8 @@ export function pressLineOf(entry) {
   if (parts.length > 1 && parts[1].startsWith('by ')) parts.splice(1, 1);        // the row's "by <person>" is the log's, not the line's
   const d = detailOf(entry);
   const status = String(entry.status || '').toLowerCase();
+  // A run the server lost (its process stopped: a restart) is said as that, never as finished (find-absence-as-answer).
+  if (status === 'interrupted') return `${d.press || parts[0]} · did not finish · ${String(entry.summary || '')}`;
   if (d.stage === 'finished' || (status && !['running', 'queued', 'pending', 'claimed', 'submitted'].includes(status))) {
     const [what, ...rest] = parts;
     const outcome = rest.join(' · ');
@@ -77,6 +87,20 @@ export async function followPress(entryId, { onTick = () => {}, intervalMs = 100
     if (now() >= give) return { entry, unclaimed: false };
     await sleep(intervalMs);
   }
+}
+
+/** T71-1: follow a chain run's own row (a stage's survey, Derive, a database's Start press) to its end. `onLine(words)`
+ *  runs on every read with the row's words ("<Stage> survey · step 2 of 6: Permissions"). Resolves { entry, failed }:
+ *  `failed` is each step that did not finish, in its own words, as the run recorded them; a run that ended without
+ *  recording its steps (lost to a restart, or never taken) says that instead. Nothing here runs a step. */
+export async function followChain(entryId, { onLine = () => {}, intervalMs = 1000 } = {}) {
+  const { entry, unclaimed } = await followPress(entryId, { onTick: (e) => onLine(pressLineOf(e)), intervalMs });
+  if (unclaimed) return { entry, failed: [QUEUE_WORDS.unclaimed], unclaimed: true };
+  const d = detailOf(entry);
+  const status = String((entry && entry.status) || '').toLowerCase();
+  if (d.stage === 'finished' && Array.isArray(d.failed)) return { entry, failed: d.failed, stepsRun: d.steps_run };
+  if (status && !['ok', 'success', 'succeeded', 'done'].includes(status)) return { entry, failed: [pressLineOf(entry)] };
+  return { entry, failed: [] };
 }
 
 /** The queued press still running for this file system (the person left and came back), as its activity entry, or null. */
