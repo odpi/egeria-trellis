@@ -212,3 +212,44 @@ def test_no_mount_table_means_nothing_is_claimed(reg, tmp_path, monkeypatch):
     fs = _fs(reg, str(tmp_path), **ms.Source("smbfs", "fileserver", "/Share_1", str(tmp_path)).record("t"))
     assert ms.check(fs) is None
     assert ms.check(FileSystemEntity(slug="s3", display_name="S", local_mount_point="s3://b", protocol="s3")) is None
+
+
+# ── review of #1250: only truly local types are "local disk" ────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("fstype", ["apfs", "hfs", "ext4", "xfs", "btrfs", "zfs", "ntfs", "exfat", "msdos", "vfat",
+                                    "tmpfs", "overlay"])
+def test_the_truly_local_types_are_local_disk(fstype):
+    from resource_explorer import mount_source as ms
+
+    s = ms.Source(fstype=fstype)
+    assert s.kind == "local" and s.words() == "local disk"
+
+
+@pytest.mark.parametrize("fstype, source", [
+    ("fuse.rclone", "remote-store:bucket/photos"), ("fuse.s3fs", "s3fs"), ("fuse.gcsfuse", "a-bucket"),
+    ("virtiofs", "mount0"), ("fakeowner", "/run/host_mark/Users"), ("fuse.grpcfuse", "grpcfuse"), ("9p", "drvfs"),
+])
+def test_fuse_and_container_pass_throughs_are_not_known_and_compare_their_source(fstype, source):
+    from resource_explorer import mount_source as ms
+
+    server, share = ms.split_source(fstype, source)
+    s = ms.Source(fstype=fstype, server=server, share=share, point="/mnt/x")
+    assert s.kind == "unknown" and s.words() == f"not known ({fstype})"
+    assert s.same_as(ms.Source(fstype=fstype, share=source))
+    other = ms.Source(fstype=fstype, share=source + "-elsewhere")
+    assert not s.same_as(other), "a changed source of a type that is not known is noticed"
+    assert not s.same_as(ms.Source(fstype="apfs")), "and it is never the same as a local disk"
+    words = ms.changed_words("/mnt/x", other, s)
+    assert "local disk" not in words and f"({fstype})" in words
+
+
+def test_macfuse_is_sshfs_only_when_the_source_proves_it():
+    from resource_explorer import mount_source as ms
+
+    server, share = ms.split_source("macfuse", "someone@buildhost:/var/runs")
+    ssh = ms.Source(fstype="macfuse", server=server, share=share)
+    assert ssh.family == "SSHFS" and ssh.words() == "on buildhost · SSHFS" and ssh.server == "buildhost"
+    for fstype, source in (("macfuse", "rclone-remote"), ("osxfuse", "/dev/macfuse0")):
+        server, share = ms.split_source(fstype, source)
+        s = ms.Source(fstype=fstype, server=server, share=share)
+        assert s.family == "" and s.kind == "unknown" and s.words() == f"not known ({fstype})"

@@ -7,8 +7,10 @@ anything reads files (`check`):
 
 * **The source** (`Source`): the file-system type, and for a network mount its server and share. The user part of a
   network source is never kept (`//someone@server/share` keeps `server` and `share`). A server's mDNS service suffix is
-  dropped (`server._smb._tcp.local` is `server`), so the same server reached two ways is the same source. Anything that is
-  not a network mount is "local disk".
+  dropped (`server._smb._tcp.local` is `server`), so the same server reached two ways is the same source. Only the types
+  in `LOCAL` are "local disk". Anything else (a FUSE mount such as rclone, s3fs or gcsfuse; a container pass-through
+  such as virtiofs, fakeowner, grpcfuse or 9p) is "not known (<type>)", and its whole source string is what is compared
+  (review of #1250: guessing "local disk" for those let a changed source go unnoticed).
 * **The mount table**: macOS `mount` (no arguments: it lists, it changes nothing), Linux `/proc/self/mountinfo`. The mount
   holding a path is the longest mount point that is a prefix of the path, by whole components.
 * **The check**: the current source against the stored one. The same: nothing to say. Different: `SourceChanged`, with one
@@ -36,8 +38,14 @@ NETWORK = {
     "nfs": "NFS", "nfs4": "NFS",
     "afpfs": "AFP",
     "webdav": "WebDAV", "davfs": "WebDAV", "fuse.davfs": "WebDAV",
-    "fuse.sshfs": "SSHFS", "sshfs": "SSHFS", "macfuse": "SSHFS", "osxfuse": "SSHFS",
+    "fuse.sshfs": "SSHFS", "sshfs": "SSHFS",
 }
+#: macOS FUSE: SSHFS only when the source proves it (`user@host:/path`); any other macfuse mount is not known.
+MACFUSE = frozenset({"macfuse", "osxfuse"})
+_SSH_SOURCE = re.compile(r"^(?:[^@/\s]+@)?(?P<host>[^:/\s]+):(?P<path>/?.*)$")
+#: File-system types that are truly local disks (or memory). Everything else that is not a network mount is not known.
+LOCAL = frozenset({"apfs", "hfs", "ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "ntfs", "ntfs3", "exfat", "msdos",
+                   "vfat", "tmpfs", "overlay"})
 #: mDNS service suffixes dropped from a server's name.
 _SERVICE = re.compile(r"\._[a-z0-9-]+\._tcp\.local\.?$", re.IGNORECASE)
 
@@ -63,25 +71,40 @@ class Source:
 
     @property
     def family(self) -> str:
-        return NETWORK.get(self.fstype.lower(), "")
+        t = self.fstype.lower()
+        if t in MACFUSE:
+            return "SSHFS" if self.server else ""          # split_source keeps a server only for an ssh-shaped source
+        return NETWORK.get(t, "")
 
     @property
     def network(self) -> bool:
         return bool(self.family)
 
+    @property
+    def kind(self) -> str:
+        """"network", "local", or "unknown" (neither a network family nor a type in LOCAL)."""
+        if self.network:
+            return "network"
+        return "local" if self.fstype.lower() in LOCAL else "unknown"
+
     def same_as(self, other: Source) -> bool:
-        """The same source: a network mount's family, server and share; or both local disks."""
-        if self.network != other.network:
+        """The same source: a network mount's family, server and share; both local disks; or, for a type that is not
+        known, the same type and the same source string."""
+        if self.kind != other.kind:
             return False
-        if not self.network:
+        if self.kind == "local":
             return True
+        if self.kind == "unknown":
+            return (self.fstype.lower(), self.share) == (other.fstype.lower(), other.share)
         return (self.family, self.server.lower(), self.share.rstrip("/")) == (
             other.family, other.server.lower(), other.share.rstrip("/"))
 
     def words(self) -> str:
-        """"on fileserver · SMB", or "local disk"."""
-        if not self.network:
+        """"on fileserver · SMB", "local disk", or "not known (fuse.rclone)"."""
+        if self.kind == "local":
             return LOCAL_DISK
+        if self.kind == "unknown":
+            return f"not known ({self.fstype})"
         return f"on {self.server or 'an unnamed server'} · {self.family}"
 
     def record(self, seen_at: str = "") -> dict:
@@ -156,10 +179,18 @@ def _server(host: str) -> str:
 
 
 def split_source(fstype: str, source: str) -> tuple[str, str]:
-    """(server, share) of a network mount's source, the user part dropped. ("", "") for a local one."""
-    if fstype.lower() not in NETWORK:
-        return "", ""
+    """(server, share) of a network mount's source, the user part dropped. ("", "") for a local one. For a type that is
+    not known: ("", the whole source string), which is what is compared. macfuse/osxfuse with an ssh-shaped source
+    (`user@host:/path`) is SSHFS: (host, path)."""
+    t = fstype.lower()
     s = source.strip()
+    if t in MACFUSE:
+        m = _SSH_SOURCE.match(s)
+        return (_server(m["host"]), m["path"] or "/") if m else ("", s)
+    if t in LOCAL:
+        return "", ""
+    if t not in NETWORK:
+        return "", s
     m = re.match(r"^[a-z][a-z0-9+.-]*://(?P<host>[^/]+)(?P<share>/.*)?$", s, re.IGNORECASE)     # https://host/share
     if m:
         return _server(m["host"]), (m["share"] or "/")
@@ -218,6 +249,8 @@ class SourceChanged(RuntimeError):
 
 
 def _from(s: Source) -> str:
+    if s.kind == "unknown":                     # its source string, with its type: never called a local disk
+        return f"{s.share or 'an unnamed source'} ({s.fstype})"
     return s.server if s.network and s.server else (LOCAL_DISK if not s.network else s.words())
 
 
