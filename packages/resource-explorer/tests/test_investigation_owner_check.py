@@ -262,6 +262,33 @@ def test_taking_a_work_list_off_an_investigation_asks_the_same_rule(registry, sh
     assert writes == [("list-1", "")]
 
 
+def test_a_list_on_someone_elses_private_investigation_cannot_be_taken_off_it(registry, monkeypatch):
+    # Review of #1246 at 2ff8adba: the current link was read through the caller's visibility filter, so a private
+    # investigation read as nothing and the check was skipped. Refused now, without naming it.
+    token = _as(OWNER)
+    try:
+        private = registry.create_investigation("Secret merger study", project_classification="StudyProject",
+                                                visibility=ProjectRegistry.VISIBILITY_CREATOR_ONLY)["slug"]
+    finally:
+        current_caller.reset(token)
+    token = _as(OTHER)
+    try:
+        other_inv = registry.create_investigation("Olive's own", project_classification="StudyProject",
+                                                  visibility=ProjectRegistry.VISIBILITY_SHARED)["slug"]
+    finally:
+        current_caller.reset(token)
+    wl_routes, writes = _linkable_lists(registry, monkeypatch, linked=private)
+    for target in ("", other_inv):
+        with pytest.raises(HTTPException) as e:
+            _link(wl_routes, OTHER, target)
+        assert e.value.status_code == 403
+        assert e.value.detail == wl_routes.UNLINK_HIDDEN_WORDS
+        assert "Secret" not in e.value.detail and private not in e.value.detail
+    assert writes == []
+    _link(wl_routes, OWNER, "")
+    assert writes == [("list-1", "")]
+
+
 def test_a_repairs_drop_membership_asks_the_same_rule(registry, shared, monkeypatch):
     from resource_explorer.web.routes import repair as repair_routes
 

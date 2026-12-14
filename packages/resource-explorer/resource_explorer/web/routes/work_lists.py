@@ -484,6 +484,10 @@ async def remove_member(slug: str, entity_slug: str, entity_type: str = "") -> d
     return wls.get(slug)
 
 
+#: A list linked to an investigation the caller may not see: refused without naming it (review of #1246).
+UNLINK_HIDDEN_WORDS = "This list belongs to an investigation you can't change."
+
+
 @router.put("/{slug}/investigation")
 async def link_investigation(slug: str, body: LinkInvestigation) -> dict:
     """Tag a saved list with the investigation it belongs to (or untag it).
@@ -503,11 +507,20 @@ async def link_investigation(slug: str, body: LinkInvestigation) -> dict:
 
     # W8 row 24 (review of #1246): linking a list to an investigation, or taking it off one, changes what that
     # investigation holds, so both ends answer to the investigation's own rule, before anything is written.
-    was = str(wl.get("investigation") or "")
-    for target in [i for i in (inv, wls.registry.get_investigation(was) if was and was != body.investigation else None) if i]:
-        refused = caller_refusal(target)
+    if inv:
+        refused = caller_refusal(inv)
         if refused:
             raise HTTPException(status_code=403, detail=refused)
+    was = str(wl.get("investigation") or "")
+    if was and was != body.investigation:
+        # The list's current investigation is read WITHOUT the caller's visibility filter: one private to someone
+        # else reads as None to the caller, and the check would be skipped. Its refusal never names it.
+        from resource_explorer.registry import SHARED_USER_ID
+
+        current = wls.registry.get_investigation(was, user_id=SHARED_USER_ID)
+        if current and caller_refusal(current):
+            seen = wls.registry.get_investigation(was)
+            raise HTTPException(status_code=403, detail=caller_refusal(current) if seen else UNLINK_HIDDEN_WORDS)
     wls.set_investigation(slug, body.investigation)
     return wls.get(slug)
 
