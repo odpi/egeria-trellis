@@ -270,7 +270,7 @@ test('Remove: a refused removal is said, and nothing is pruned', async () => {
 
 /* ── 2b. who may remove (resource_rights): the screen asks the server, and the server stays the gate ───────── */
 
-const NOT_OWNER = 'Only the owner of an investigation that holds this database, or a Portal admin or curator, can remove it.';
+const NOT_OWNER = 'Only a Portal admin or curator, or the owner of every investigation that holds this database, can remove it.';
 
 test('Remove: when the server would refuse, the commit is disabled with its words, and pressing it sends nothing', async () => {
   const ctx = await setUp('db', { backend: { rights: { alpha: NOT_OWNER } } });

@@ -146,12 +146,13 @@ def parent_investigations(registry, parent_slug: str, identity) -> list[dict]:
 
 
 def press_refusal(registry, parent_slug: str, identity) -> str:
-    """The words refusing this caller the press on this parent, or "" when they may: the removal rule
-    (``resource_rights.refusal``), with the press's own words."""
+    """The words refusing this caller the press on this parent, or "" when they may: ``resource_rights.refusal`` with
+    ``every=False`` (the press adds, it removes nothing: any holding investigation the caller can change will do), and
+    the press's own words."""
     from resource_explorer.resource_rights import refusal
 
-    return refusal(registry, KIND, parent_slug, identity, action="make part of it a resource",
-                   words={"sign_in": WORDS["sign_in"]})
+    return refusal(registry, KIND, parent_slug, identity, action="make part of it a resource", every=False,
+                   words={k: WORDS[k] for k in ("sign_in", "no_owner", "not_owner")})
 
 
 def options(registry, parent_slug: str, locator: str, identity, *, current: str = "") -> dict:

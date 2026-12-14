@@ -1,16 +1,19 @@
 """Who may remove a registered resource (``resource_rights``): one rule, asked by every removal route before it writes.
 
-The project owner's rule (2026-12-14, "b"): a Portal admin or curator, OR the owner of an investigation that holds the
-resource. A resource in no investigation can only be removed by an admin or curator. Signed out: refused.
+The project owner's rule (2026-12-14, "b1", amending "b"): a Portal admin or curator, OR someone who can change EVERY
+investigation that holds the resource, private ones included. A resource in no investigation can only be removed by an
+admin or curator. Signed out: refused.
 
 Pinned here, for every removal route:
-- an admin and a curator may remove; the owner of an investigation holding the resource may; a signed-in person who
+- an admin and a curator may remove; the owner of every investigation holding the resource may; a signed-in person who
   owns no holding investigation may not; nobody but an admin or curator may remove a resource in no investigation;
   a caller who is not signed in may not;
+- owning one holder is not enough when another person's investigation (shared or private) also holds it, and the
+  words name no private investigation;
 - a refusal is 403 with the words, and NOTHING changes (the row is read back);
 - `children=remove` checks the file system AND every part first: one refused part refuses the whole request, names
   it, and nothing is removed;
-- P1's press asks the same rule (its words are unchanged);
+- P1's press keeps rule "b" (any holder the caller can change) and its words;
 - the read route the screens ask (`GET /api/resource-rights/{kind}/{slug}/removal`) gives the same words;
 - a scan of the app: a NEW DELETE route that removes a resource without asking fails this file until it asks, or is
   named in EXEMPT with its reason.
@@ -182,7 +185,7 @@ def test_a_non_owner_is_refused_with_words_and_nothing_changes(reg, name):
     _, kind, slug, _h, remove, exists = _route(reg, name)
     _hold(reg, (kind, slug))
     _expect_refused(CALLERS["non_owner"](), remove, exists,
-                    rr.WORDS["not_owner"].format(kind=rr.KIND_NOUN[kind], action=rr.REMOVE))
+                    rr.WORDS["not_every"].format(kind=rr.KIND_NOUN[kind], action=rr.REMOVE))
 
 
 @pytest.mark.parametrize("name", [n for n in ROUTE_NAMES if n not in ("server", "discovery_source", "portal")])
@@ -210,17 +213,59 @@ def test_signed_out_is_refused_and_nothing_changes(reg, signed_in_portal, name):
     _expect_refused(None, remove, exists, words)
 
 
-def test_a_private_investigation_of_someone_else_does_not_make_it_theirs(reg):
-    token = _as(_identity(OWNER))
+def _private(reg, owner, name, *members):
+    """An investigation private to `owner` holding `members` [(kind, slug)]."""
+    token = _as(_identity(owner))
     try:
-        inv = reg.create_investigation("Mine alone", project_classification="StudyProject",
-                                       visibility=ProjectRegistry.VISIBILITY_PRIVATE
-                                       if hasattr(ProjectRegistry, "VISIBILITY_PRIVATE") else "creator-only")
-        reg.add_working_set_member(reg.get_or_create_working_set(inv["slug"])["slug"], "database", "sales")
+        inv = reg.create_investigation(name, project_classification="StudyProject",
+                                       visibility=ProjectRegistry.VISIBILITY_CREATOR_ONLY)
+        ws = reg.get_or_create_working_set(inv["slug"])
+        for kind, slug in members:
+            reg.add_working_set_member(ws["slug"], kind, slug)
     finally:
         current_caller.reset(token)
-    assert rr.refusal(reg, "database", "sales", _identity(OTHER)) == rr.WORDS["no_owner"].format(
-        kind="database", action=rr.REMOVE)
+    return inv
+
+
+OTHERS = rr.WORDS["others"].format(kind="database", action=rr.REMOVE)
+NOT_EVERY = rr.WORDS["not_every"].format(kind="database", action=rr.REMOVE)
+
+
+def test_held_by_my_shared_investigation_and_someone_elses_private_one_is_refused_without_naming_it(reg):
+    from resource_explorer.web.routes import databases
+
+    _hold(reg, ("database", "sales"))                                    # OWNER's shared investigation
+    hidden = _private(reg, OTHER, "Olive's secret plan", ("database", "sales"))
+    assert [i["investigation_slug"] for i in rr.holding_investigations(reg, "database", "sales", _identity(OWNER))] \
+        == [INV], "the caller cannot see the private one"
+    with pytest.raises(HTTPException) as e:
+        _run_as(_identity(OWNER), lambda: databases.remove_database("sales"))
+    assert e.value.status_code == 403 and e.value.detail == OTHERS
+    assert hidden["slug"] not in e.value.detail and "secret" not in e.value.detail.lower()
+    assert reg.get_database("sales", allow_unreadable=True), "nothing changed"
+    assert rr.removal_refusal(reg, "database", "sales", _identity(CURATOR, "curator")) == ""
+
+
+def test_held_by_my_investigation_and_another_persons_shared_one_is_refused(reg):
+    _hold(reg, ("database", "sales"))
+    _hold(reg, ("database", "sales"), owner=OTHER, name="Olive's study")
+    assert rr.refusal(reg, "database", "sales", _identity(OWNER)) == OTHERS
+    assert rr.refusal(reg, "database", "sales", _identity(OTHER)) == OTHERS
+
+
+def test_held_only_by_my_own_investigations_is_mine_to_remove(reg):
+    from resource_explorer.web.routes import databases
+
+    _hold(reg, ("database", "sales"))
+    _private(reg, OWNER, "My private notes", ("database", "sales"))
+    _run_as(_identity(OWNER), lambda: databases.remove_database("sales"))
+    assert not reg.get_database("sales", allow_unreadable=True)
+
+
+def test_held_only_by_someone_elses_private_investigation_is_not_in_no_investigation(reg):
+    _private(reg, OWNER, "Mine alone", ("database", "sales"))
+    assert rr.refusal(reg, "database", "sales", _identity(OTHER)) == NOT_EVERY
+    assert "Mine alone" not in NOT_EVERY
     assert rr.refusal(reg, "database", "sales", _identity(OWNER)) == ""
 
 
@@ -229,8 +274,7 @@ def test_a_member_is_found_under_either_spelling_of_its_slug(reg):
                                          host="localhost", port=5432, database_name="sales_eu"))
     _hold(reg, ("database", "sales_eu"))               # the row's underscores ...
     assert rr.refusal(reg, "database", "sales-eu", _identity(OWNER)) == ""   # ... found from the URL's dashes
-    assert rr.refusal(reg, "database", "sales-eu", _identity(OTHER)) == rr.WORDS["not_owner"].format(
-        kind="database", action=rr.REMOVE)
+    assert rr.refusal(reg, "database", "sales-eu", _identity(OTHER)) == NOT_EVERY
 
 
 # ── children=remove ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -251,7 +295,7 @@ def test_one_refused_part_refuses_the_whole_removal_and_nothing_is_removed(reg):
         _run_as(_identity(OWNER), lambda: filesystems.delete_filesystem("share", children="remove"))
     assert e.value.status_code == 403
     assert e.value.detail.startswith("Nothing was removed: you cannot remove share_b.")
-    assert "Only the owner of an investigation that holds this file system" in e.value.detail
+    assert rr.WORDS["not_every"].format(kind="file system", action=rr.REMOVE) in e.value.detail
     assert all(reg.filesystem_exists(s) for s in ("share", "share_a", "share_b"))
 
 
@@ -286,7 +330,7 @@ def test_a_missing_resource_is_still_404(reg):
 
 # ── P1's press and the screens' read ────────────────────────────────────────────────────────────────────────────────
 
-def test_p1s_press_asks_the_same_rule_with_its_own_words(reg):
+def test_p1s_press_keeps_rule_b_with_its_own_words(reg):
     from resource_explorer import sub_resources as sr
 
     assert sr.press_refusal(reg, "share", _identity(OWNER)) == sr.WORDS["no_owner"]
@@ -295,13 +339,15 @@ def test_p1s_press_asks_the_same_rule_with_its_own_words(reg):
     assert sr.press_refusal(reg, "share", _identity(OWNER)) == ""
     assert sr.press_refusal(reg, "share", _identity(CURATOR, "curator")) == ""
     assert sr.press_refusal(reg, "share", None) == sr.WORDS["sign_in"]
+    _hold(reg, ("filesystem", "share"), owner=OTHER, name="Olive's study")   # another holder: the press still may
+    assert sr.press_refusal(reg, "share", _identity(OWNER)) == ""
 
 
 def test_the_screens_read_gives_the_same_words(reg):
     from resource_explorer.web.routes import resource_rights as route
 
     _hold(reg, ("database", "sales"))
-    for who, words in ((_identity(OTHER), rr.WORDS["not_owner"].format(kind="database", action=rr.REMOVE)),
+    for who, words in ((_identity(OTHER), NOT_EVERY),
                        (_identity(OWNER), ""), (_identity(ADMIN, "admin"), "")):
         token = _as(who)
         try:

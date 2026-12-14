@@ -1,9 +1,11 @@
 """Who may remove a registered resource: one rule, asked by every route that removes one, before anything is written.
 
-The project owner's rule (2026-12-14, "b"): a resource has no owner of its own, so
+The project owner's rule (2026-12-14, "b1", amending "b"): a resource has no owner of its own, and removing it from
+the registry takes it out of EVERY investigation that holds it, so
 
 - a **Portal admin or curator** (a role in ``CURATOR_ROLES``) may remove it;
-- so may anyone ``investigation_rights.change_rights`` allows on an **investigation that holds it** (its owner);
+- otherwise the caller must be able to change **every investigation that holds it**
+  (``investigation_rights.change_rights`` on each), private ones included: owning one of several is not enough;
 - a resource **in no investigation** can be removed only by a Portal admin or curator;
 - anyone **not signed in** is refused.
 
@@ -11,10 +13,11 @@ A kind an investigation cannot hold (a database server, a discovery source, an o
 ``MEMBER_ENTITY_TYPES``) is therefore an admin's or curator's alone, and its refusal says so rather than "in no
 investigation".
 
-The holding investigations are the ones this caller can see (``find_entity_investigations``): an investigation that is
-private to someone else is never named, and does not make its owner's resource removable by anyone else.
+The removal rule counts every holder, whatever its visibility (``all_holding_investigations``), and its words never name
+one: a refusal says only that other investigations also hold it.
 
-P1's "Make it a resource" press asks the same rule (``sub_resources.press_refusal``), with its own action words.
+P1's "Make it a resource" press adds a resource rather than removing one, so it keeps rule "b": the owner of ANY
+investigation holding the parent that the caller can see (``press_refusal``, with its own words).
 
 The routes answer 403 with the words (``require_removal``). ``removal_refusals`` checks a whole set first (a file system
 and its parts, ``children=remove``), so a refusal of any one refuses the request and nothing is half-removed.
@@ -37,6 +40,10 @@ WORDS = {
     "no_owner": ("This {kind} is in no investigation, so nobody owns it here: only a Portal admin or curator can "
                  "{action}."),
     "not_owner": "Only the owner of an investigation that holds this {kind}, or a Portal admin or curator, can {action}.",
+    "not_every": ("Only a Portal admin or curator, or the owner of every investigation that holds this {kind}, can "
+                  "{action}."),
+    "others": ("Other investigations also hold this {kind}, so only a Portal admin or curator can {action}. You can "
+               "remove it from your own investigation instead."),
     "not_held": ("A {kind} is not held by investigations, so only a Portal admin or curator can {action}."),
     "children": "Nothing was removed: you cannot remove {names}. {words}",
 }
@@ -70,10 +77,26 @@ def holding_investigations(registry, entity_type: str, slug: str, identity) -> l
     return out
 
 
+def all_holding_investigations(registry, entity_type: str, slug: str) -> list[dict]:
+    """EVERY investigation holding this resource, private ones included (asked as the shared identity, which sees all).
+    For the decision only: these rows are never shown or named to the caller."""
+    from resource_explorer.registry import SHARED_USER_ID
+
+    seen, out = set(), []
+    for s in dict.fromkeys((slug, registry._normalize_slug(slug))):
+        for inv in registry.find_entity_investigations(entity_type, s, user_id=SHARED_USER_ID):
+            if inv["investigation_slug"] not in seen:
+                seen.add(inv["investigation_slug"])
+                out.append(inv)
+    return out
+
+
 def refusal(registry, entity_type: str, slug: str, identity, *, action: str = REMOVE,
-            words: dict | None = None) -> str:
+            words: dict | None = None, every: bool = True) -> str:
     """The words refusing this caller ``action`` on this resource, or "" when they may (the rule in the module doc).
-    ``words`` overrides any of ``WORDS`` (P1 keeps its own sign-in sentence)."""
+
+    ``every`` (removal, rule b1): the caller must be able to change every holder, visible or not. ``every=False`` is
+    P1's press (rule b): any holder the caller can see and change will do. ``words`` overrides any of ``WORDS``."""
     from resource_explorer.investigation_rights import change_rights
     from resource_explorer.member_assets import MEMBER_ENTITY_TYPES
 
@@ -85,12 +108,20 @@ def refusal(registry, entity_type: str, slug: str, identity, *, action: str = RE
         return ""
     if entity_type not in MEMBER_ENTITY_TYPES:
         return w["not_held"].format(action=action, kind=kind)
-    held = holding_investigations(registry, entity_type, slug, identity)
+    if not every:
+        held = holding_investigations(registry, entity_type, slug, identity)
+        if not held:
+            return w["no_owner"].format(action=action, kind=kind)
+        if any(change_rights(inv, identity)[0] for inv in held):
+            return ""
+        return w["not_owner"].format(action=action, kind=kind)
+    held = all_holding_investigations(registry, entity_type, slug)
     if not held:
         return w["no_owner"].format(action=action, kind=kind)
-    if any(change_rights(inv, identity)[0] for inv in held):
+    mine = [change_rights(inv, identity)[0] for inv in held]
+    if all(mine):
         return ""
-    return w["not_owner"].format(action=action, kind=kind)
+    return w["others" if any(mine) else "not_every"].format(action=action, kind=kind)
 
 
 def removal_refusal(registry, entity_type: str, slug: str, identity=None) -> str:
