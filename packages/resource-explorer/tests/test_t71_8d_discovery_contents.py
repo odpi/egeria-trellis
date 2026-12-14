@@ -85,7 +85,7 @@ def test_each_subfolder_is_ranked_as_its_own_root_and_said_as_a_listing():
     assert got["top"] is None, "three pyproject.toml files: the whole tree is no one package"
     assert {s["folder"]: (s["best"] or {}).get("profile_id") for s in got["subfolders"]} == {
         "alpha": "python-package", "beta": "python-package", "gamma": "python-package", "pipe": "kedro"}
-    assert got["words"] == ("the top folder looks like none of the profiles; 3 sub-folders look like python-package; "
+    assert got["words"] == ("the top folder: no layout recognised; 3 sub-folders look like python-package; "
                             "1 like kedro")
 
 
