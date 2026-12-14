@@ -406,6 +406,9 @@ export const getStartCard = (kind, slug) => get(`/api/start/${encodeURIComponent
  *  deleted. `{ withdrawn, activity_id }`. */
 export const withdrawPublishWait = (kind, slug, waitId) =>
   post(`/api/start/${encodeURIComponent(kind)}/${encodeURIComponent(slug)}/waits/${encodeURIComponent(waitId)}/withdraw`);
+/** Accept a local file system's current mount source as its source from now on (routes/filesystems.py, mount_source).
+ *  One activity row says from what to what. `{ source, was, activity_id }`. */
+export const acceptMountSource = (slug) => post(`/api/filesystems/${encodeURIComponent(slug)}/mount-source/accept`);
 /** A repository's quick overview: the queued Scouting Scan (routes/projects.py). `{ slug, activity_id, run_id }`. */
 export const queueRepoScoutingScan = (slug) => post(`/api/projects/${encodeURIComponent(slug)}/scouting-scan`);
 

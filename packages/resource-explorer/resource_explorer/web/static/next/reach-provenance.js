@@ -11,6 +11,8 @@ import { esc } from '/static/next/app.js';
 import { editFilesystemDetails, editDatabaseDescription } from '/static/re-api.js';
 
 export const LAB_WORDS = 'Lab: RE-led only; nothing is sent to Egeria';
+/** The detected source's words: "Where the path comes from: on fileserver · SMB" (mount_source.Source.words). */
+export const MOUNT_SOURCE_WORDS = (w) => `Where the path comes from: ${w}`;
 export const NOT_RECORDED = 'not recorded';
 export const REACH_MODES = ['local', 'copy', 'mount', 'object', 'remote_worker'];
 export const MOUNT_KINDS = ['local', 'nfs4', 'smb', 'sshfs', 'other'];
@@ -47,6 +49,11 @@ export function reachHeaderHtml(p) {
   if (line) {
     out += `
     <div data-reach-line class="mt-s1 text-caveat text-ink-muted">How RE reaches this: ${esc(line)}</div>`;
+  }
+  // Detected, not typed (mount_source): where the path comes from now. Absent (zero bytes) until it is recorded.
+  if (p && p.mount_source) {
+    out += `
+    <div data-mount-source-line class="mt-s1 text-caveat text-ink-muted">${esc(MOUNT_SOURCE_WORDS(p.mount_source))}</div>`;
   }
   if (p && p.lab_no_egeria) {
     out += `

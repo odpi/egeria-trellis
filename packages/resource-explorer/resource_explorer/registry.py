@@ -210,6 +210,14 @@ class FileSystemEntity:
     copied_at: str = ""             # UTC ISO (with copy)
     copy_source: str = ""           # host:path (with copy)
     lab_no_egeria: bool = False     # RE-led only; nothing is sent to Egeria (lab_mode)
+    # Where a local path really comes from (mount_source; FILE_SYSTEMS_MOUNT_SOURCE_COLUMNS): DETECTED from the mount
+    # table at registration, checked before files are read. '' = not recorded yet (recorded on the next walk).
+    # Server and share only: the user part of a network source is never kept.
+    mount_fstype: str = ""
+    mount_server: str = ""
+    mount_share: str = ""
+    mount_point: str = ""
+    mount_seen_at: str = ""
 
 
 @dataclass
@@ -1852,6 +1860,17 @@ FILE_SYSTEMS_REACH_PROVENANCE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("copied_at", "TEXT DEFAULT ''"),
     ("copy_source", "TEXT DEFAULT ''"),
     ("lab_no_egeria", "INTEGER DEFAULT 0"),
+)
+
+#: Where a local file system's path comes from (mount_source), detected from the mount table. Additive ADD COLUMNs with
+#: defaults and no backfill: an existing row reads "not recorded" and records its source on its next walk. Applied by
+#: `_apply_filesystem_mount_source_columns` at startup.
+FILE_SYSTEMS_MOUNT_SOURCE_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("mount_fstype", "TEXT DEFAULT ''"),
+    ("mount_server", "TEXT DEFAULT ''"),
+    ("mount_share", "TEXT DEFAULT ''"),
+    ("mount_point", "TEXT DEFAULT ''"),
+    ("mount_seen_at", "TEXT DEFAULT ''"),
 )
 
 #: Columns added after the tables above first shipped. Empty at introduction;
@@ -3981,6 +4000,8 @@ class ProjectRegistry:
             self._apply_filesystem_remote_reach_columns(conn)
             # Reach provenance and the lab flag: the same additive, idempotent shape.
             self._apply_filesystem_reach_provenance_columns(conn)
+            # Mount source (detected): the same additive, idempotent shape.
+            self._apply_filesystem_mount_source_columns(conn)
 
             # File system survey results table
             conn.execute("""
@@ -15778,6 +15799,26 @@ class ProjectRegistry:
             if col not in existing:
                 conn.execute(f"ALTER TABLE file_systems ADD COLUMN {col} {ddl}")
 
+    def _apply_filesystem_mount_source_columns(self, conn) -> None:
+        """ALTER TABLE ... ADD COLUMN for each of FILE_SYSTEMS_MOUNT_SOURCE_COLUMNS not yet present (a no-op once applied)."""
+        existing = self._get_table_columns(conn, "file_systems")
+        for col, ddl in FILE_SYSTEMS_MOUNT_SOURCE_COLUMNS:
+            if col not in existing:
+                conn.execute(f"ALTER TABLE file_systems ADD COLUMN {col} {ddl}")
+
+    def update_filesystem_fields(self, slug: str, fields: dict) -> None:
+        """Set a file system's mount-source fields (mount_source.FIELDS only; anything else is refused)."""
+        allowed = {c for c, _ in FILE_SYSTEMS_MOUNT_SOURCE_COLUMNS}
+        bad = set(fields) - allowed
+        if bad:
+            raise ValueError(f"not a mount-source field: {', '.join(sorted(bad))}")
+        if not fields:
+            return
+        cols = sorted(fields)
+        with self._conn() as conn:
+            conn.execute(f"UPDATE file_systems SET {', '.join(f'{c} = ?' for c in cols)} WHERE slug = ?",
+                         (*[str(fields[c] or '') for c in cols], self._normalize_slug(slug)))
+
     def register_filesystem(self, fs: FileSystemEntity) -> None:
         """Register a filesystem entity in the registry."""
         data = asdict(fs)
@@ -15797,6 +15838,7 @@ class ProjectRegistry:
                     protocol, endpoint_url, region, bucket, root_prefix, path_style, tls_verify,
                     credential_kind, credential_ref, access_key_id,
                     reach_mode, reach_host, mount_kind, copied_at, copy_source, lab_no_egeria,
+                    mount_fstype, mount_server, mount_share, mount_point, mount_seen_at,
                     file_count, data_file_count
                 ) VALUES (
                     :slug, :display_name, :local_mount_point, :canonical_mount_point,
@@ -15806,6 +15848,7 @@ class ProjectRegistry:
                     :protocol, :endpoint_url, :region, :bucket, :root_prefix, :path_style, :tls_verify,
                     :credential_kind, :credential_ref, :access_key_id,
                     :reach_mode, :reach_host, :mount_kind, :copied_at, :copy_source, :lab_no_egeria,
+                    :mount_fstype, :mount_server, :mount_share, :mount_point, :mount_seen_at,
                     :file_count, :data_file_count
                 )""",
                 data,

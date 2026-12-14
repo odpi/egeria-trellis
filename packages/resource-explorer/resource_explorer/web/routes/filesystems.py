@@ -5,9 +5,10 @@ import asyncio
 import logging
 from typing import Any
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, model_serializer
 
 from resource_explorer.web.routes._annotation_items import build_annotation_items
+from resource_explorer.mount_source import SourceChanged
 from resource_explorer.registry import FileSystemEntity, ProjectRegistry
 
 log = logging.getLogger(__name__)
@@ -59,13 +60,29 @@ class FileSystemSummary(BaseModel):
     copied_at: str = ""
     copy_source: str = ""
     lab_no_egeria: bool = False
+    # Detected, not typed (mount_source): "on fileserver · SMB" or "local disk". Left out of the JSON when not recorded,
+    # so a row with nothing recorded answers the same bytes as before (the reach-bytes rule).
+    mount_source: str = ""
+
+    @model_serializer(mode="wrap")
+    def _drop_unrecorded_mount_source(self, handler):
+        out = handler(self)
+        if isinstance(out, dict) and not out.get("mount_source"):
+            out.pop("mount_source", None)
+        return out
 
 
 def _provenance_summary(fs) -> dict:
     """The six reach-provenance keys of a summary, as stored."""
+    from resource_explorer import mount_source
     from resource_explorer.reach_provenance import TEXT_FIELDS, _text
 
-    return {**{k: _text(fs, k) for k in TEXT_FIELDS}, "lab_no_egeria": getattr(fs, "lab_no_egeria", False) is True}
+    out = {**{k: _text(fs, k) for k in TEXT_FIELDS}, "lab_no_egeria": getattr(fs, "lab_no_egeria", False) is True}
+    # Detected, not typed (mount_source): where the path comes from, for the header. Absent until recorded, so a row
+    # with nothing recorded answers the same bytes as before.
+    if (where := mount_source.describe(fs)):
+        out["mount_source"] = where
+    return out
 
 
 class S3Fields(BaseModel):
@@ -223,6 +240,10 @@ def _logged_press(what: str, *, publish: bool = False, outcome=None, cost_press:
                 raise
             except PermissionError:
                 raise
+            except SourceChanged as exc:
+                # The path now comes from another source (mount_source): refused with its own words, nothing read.
+                _press_row(slug, label, status="error", outcome=f"refused · {exc}", publish=publish, **row)
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
             except Exception as exc:  # noqa: BLE001
                 _press_row(slug, label, status="error", outcome=f"failed · {type(exc).__name__}: {str(exc)[:160]}",
                            publish=publish, **row)
@@ -467,6 +488,22 @@ def check_s3_reach(req: S3ReachCheck) -> dict:
                                                  datetime.now(timezone.utc).isoformat())}
 
 
+def _mount_source_fields(path: str) -> dict:
+    """Where a local path comes from now (mount_source), recorded at registration: the mount holding it, its type, and a
+    network mount's server and share (never the user part). Nothing when the mount table cannot be read here: the
+    first walk records it then."""
+    from datetime import UTC, datetime
+
+    from resource_explorer import mount_source
+
+    try:
+        src = mount_source.source_of(path)
+    except Exception:
+        log.warning("could not read where %s is mounted from", path, exc_info=True)
+        return {}
+    return src.record(datetime.now(UTC).isoformat(timespec="seconds")) if src else {}
+
+
 @router.post("/", response_model=FileSystemSummary)
 def register_filesystem(registration: FileSystemRegistration):
     """Register a new filesystem connection."""
@@ -515,6 +552,7 @@ def register_filesystem(registration: FileSystemRegistration):
         egeria_server=registration.egeria_server,
         group_slug=registration.group_slug,
         **_provenance_fields(registration),
+        **_mount_source_fields(registration.local_mount_point),
     )
     
     try:
@@ -955,6 +993,28 @@ def _egeria_actions_running(registry, slug: str) -> list[str]:
         if nsr.derive_native_state(run, stored_annotation_count=stored)["state"] in nsr.IN_FLIGHT_STATES:
             running.append(key.split(":", 1)[-1] if ":" in key else key)
     return running
+
+
+@router.post("/{slug}/mount-source/accept")
+def accept_mount_source(slug: str) -> dict:
+    """Accept the path's current source as this file system's source from now on (mount_source.accept): for when the path
+    now comes from another server or disk on purpose. The same rights as editing its details; one activity row says from
+    what to what. Remounting the old source instead needs nothing here: the next walk finds it unchanged."""
+    from resource_explorer import mount_source
+    from resource_explorer.run_queue import requested_by
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    registry = ProjectRegistry()
+    fs = registry.get_filesystem(slug)
+    if not fs:
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    if (fs.protocol or "local") != "local":
+        raise HTTPException(status_code=400, detail="Only a local path has a mount source to accept.")
+    require_resource_write(registry, "filesystem", slug, "decision")
+    try:
+        return mount_source.accept(registry, fs, requested_by() or "")
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.patch("/{slug}")

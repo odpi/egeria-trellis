@@ -22,7 +22,7 @@
 import { getStartCards, getStartCard, queueRepoScoutingScan, getFolderSurvey,
   queueFilesystemPress, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData,
   attachFilesystemRoot, runFilesystemStageSurvey, runDatabaseChain, runFilesystemWithPrerequisites,
-  removeInvestigationMember, withdrawPublishWait } from '/static/re-api.js';
+  removeInvestigationMember, withdrawPublishWait, acceptMountSource } from '/static/re-api.js';
 import { kindNoun, kindTitle } from '/static/next/kind-names.js';
 import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { QUEUE_WORDS, pressLineOf, followPress } from '/static/next/fs-press-queue.js';
@@ -73,6 +73,8 @@ export const START_WORDS = {
   withdrawAsk: 'It will not be published unless someone publishes it again. The wait stays in the activity log.',
   withdrawn: 'Withdrawn: not published.',
   withdrawFailed: (why) => `It could not be withdrawn: ${why}`,
+  sourceAccepted: (words) => `Source accepted: ${words}. Walk it again when you are ready.`,
+  acceptFailed: (why) => `The source was not accepted: ${why}`,
   countedOn: (iso) => `(counted ${String(iso || '').slice(0, 10)})`,
   started: 'started; this card updates when it finishes',
   noNeeds: 'Nothing needs you right now.',
@@ -172,6 +174,7 @@ export const LINE_HELP = {
   lastFailed: 'The newest run on this resource failed; the reason is shown.',
   takeOut: 'Asks first, then removes it from your private investigation.',
   wait: 'A publish waiting for its owner. It expires if nobody publishes it.',
+  acceptSource: 'Asks first, then keeps where the path comes from now.',
   inFlight: 'A run is in progress; this card follows it.',
   status: 'When this resource was last surveyed, matched or read.',
 };
@@ -505,6 +508,8 @@ export function problemHtml(p) {
   const a = p.action || null;
   const act = !a ? '' : a.kind === 'take_out'
     ? `<button type="button" data-start-take-out ${helpAttr(LINE_HELP.takeOut)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(a.words)}</button>`
+    : a.kind === 'accept_source'
+    ? `<button type="button" data-start-accept-source ${helpAttr(LINE_HELP.acceptSource)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(a.words)}</button>`
     : a.link ? `<button type="button" data-start-link="${linkAttr(a.link)}" data-start-problem-open ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(a.words)}</button>` : '';
   return `<div data-start-last-failed ${helpAttr(LINE_HELP.lastFailed)} class="mt-s1 text-provenance text-state-warn">${esc(p.line)}</div>
     ${act ? `<div data-start-problem-action class="mt-[2px]">${act}</div>` : ''}
@@ -952,6 +957,25 @@ export function mountStart(host, deps = {}) {
     await readCard(key);
   };
 
+  // mount_source: the path now comes from another server or disk. Accepting it is asked first; the card is read again.
+  const acceptSource = async (key) => {
+    const a = (((details.get(key) || {}).last_run_problem) || {}).action || {};
+    if (a.kind !== 'accept_source') return;
+    const ok = await inPageConfirm({ title: a.words, message: a.confirm || '', confirmLabel: a.words });
+    if (!ok) return;
+    const u = { line: '', error: '', busy: true };
+    ui.set(key, u);
+    paint(key);
+    try {
+      const out = await acceptMountSource(a.entity_slug);
+      u.line = START_WORDS.sourceAccepted((out && out.source) || '');
+    } catch (e) {
+      u.error = START_WORDS.acceptFailed((e && e.message) || String(e));
+    }
+    u.busy = false;
+    await readCard(key);
+  };
+
   function bindCard(key) {
     const el = cardEl(key);
     if (!el || el.dataset.bound === '1') return;
@@ -965,6 +989,7 @@ export function mountStart(host, deps = {}) {
       if (t.hasAttribute('data-start-run')) { if (!t.disabled) press(key, t.dataset.startRun); return; }
       if (t.hasAttribute('data-start-take-out')) { takeOut(key); return; }
       if (t.hasAttribute('data-start-withdraw')) { withdraw(key, t.dataset.startWithdraw); return; }
+      if (t.hasAttribute('data-start-accept-source')) { acceptSource(key); return; }
       if (t.hasAttribute('data-start-link')) {
         let link = null;
         try { link = JSON.parse(t.dataset.startLink); } catch { link = null; }
