@@ -1102,8 +1102,8 @@ export function renderIntentNav() {
 
   // T71-4 Part 1: the way back to Start, at the start of the row, when this workbench was reached from a Start card.
   const fromStart = state.view !== 'start' && history.state && typeof history.state === 'object' && history.state.fromStart;
-  const backHtml = fromStart ? `<button id="back-to-start" type="button" title="Back to Start, where you were"
-      class="cursor-pointer bg-transparent px-3 py-[9px] font-heading text-accent-on-dark underline">← Start</button>${NAV_MIDDOT}` : '';
+  const backHtml = fromStart ? `<button id="back-to-start" type="button" title="Back to Resource Explorer Home, where you were"
+      class="cursor-pointer bg-transparent px-3 py-[9px] font-heading text-accent-on-dark underline">← Home</button>${NAV_MIDDOT}` : '';
   const items = `${backHtml}${frameHtml}${runHtml}${crossHtml ? `${NAV_MIDDOT}${crossHtml}` : ''}`;
 
   nav.innerHTML = `${items}${NAV_MIDDOT}
@@ -2377,7 +2377,7 @@ export function renderSidebar() {
     ${workListsSidebarHtml()}
 
     ${state.view === 'start' ? `<div data-sidebar-start-note class="mb-s2 text-caps text-chrome-muted"
-      >Start's own bar filters the page while Start is showing.</div>` : ''}
+      >Resource Explorer Home's own bar filters the page while it is showing.</div>` : ''}
     <div data-sidebar-filters ${state.view === 'start' ? 'hidden' : ''}>
     <input id="resource-filter" placeholder="Filter ${kindWord(state.resourceType, 2)}…" value="${esc(state.filter)}"
       class="mb-s2 w-full rounded-sm border border-chrome-line bg-transparent px-[9px] py-[5px]
@@ -3479,7 +3479,7 @@ function leaveStart() {
   if (was && $('sidebar')) renderSidebar();
 }
 
-/** The header's "Start" (index.html): bound once, and marked as the current page while Start is open. */
+/** The header's "Home" (index.html; the view `start`): bound once, and marked as the current page while it is open. */
 function markStartButton() {
   const b = $('start-open-btn');
   if (!b) return;
@@ -3487,7 +3487,7 @@ function markStartButton() {
   b.setAttribute('aria-current', state.view === 'start' ? 'page' : 'false');
 }
 
-/** The header's "Start": back to the Start page from anywhere. */
+/** The header's "Home": back to Resource Explorer Home (the view `start`) from anywhere. */
 export function showStart() {
   state.view = 'start';
   writeUrl();

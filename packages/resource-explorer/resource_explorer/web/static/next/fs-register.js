@@ -419,7 +419,7 @@ async function submit(host) {
     closeCellDetail();
     return;
   }
-  view.reg = { phase: 'error', error: view.onRegistered ? 'registered, but Start could not show it yet: it appears there on the next read'
+  view.reg = { phase: 'error', error: view.onRegistered ? 'registered, but Resource Explorer Home could not show it yet: it appears there on the next read'
     : 'registered, but the list could not be re-read' };
   const line = host.querySelector('[data-fsr-state]');
   if (line) line.textContent = view.reg.error;
