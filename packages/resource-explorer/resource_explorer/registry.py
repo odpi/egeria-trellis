@@ -13186,12 +13186,18 @@ class ProjectRegistry:
           means "RE does not show it to others", no more.
 
         A row nobody owns (`created_by == SHARED_USER_ID`) is visible to
-        everyone even when creator-only — see the migration comment.
+        everyone signed in even when creator-only — see the migration comment.
+        A signed-out viewer (`SIGNED_OUT_VIEWER`) never sees a creator-only row,
+        ownerless or not: the F56 migration made older PersonalProject and
+        Experiment investigations creator-only, and the ones made before
+        scoping have no creator.
 
         Keyed on the `visibility` column (F56), never on the kind.
         """
         if not self.is_creator_only(row):
             return True
+        if user_id == SIGNED_OUT_VIEWER:
+            return False         # signed out: shared rows only, never a creator-only one
         owner = (row.get("created_by") or SHARED_USER_ID)
         if owner == SHARED_USER_ID:
             return True          # ownerless: has always been visible to all

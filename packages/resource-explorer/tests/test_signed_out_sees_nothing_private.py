@@ -104,6 +104,23 @@ def test_the_registrys_own_reads_show_a_signed_out_caller_nothing_private(reg, s
     assert not [d for d in dl.list_decisions(reg, limit=100) if d["root_slug"] == "secret-study"]
 
 
+def test_an_ownerless_creator_only_investigation_is_hidden_from_a_signed_out_caller(reg, signed_out_web):
+    """The F56 migration made older investigations creator-only; the ones made before scoping have no creator. Signed in,
+    an ownerless row stays visible to all (unchanged); signed out, a creator-only row is never shown."""
+    token = current_caller.set(_as(OWNER))
+    try:
+        reg.create_investigation("Old personal", project_classification="PersonalProject",
+                                 visibility=ProjectRegistry.VISIBILITY_CREATOR_ONLY)
+    finally:
+        current_caller.reset(token)
+    with reg._conn() as c:
+        c.execute("UPDATE investigations SET created_by = '' WHERE slug = 'old-personal'")
+    assert reg.get_investigation("old-personal") is None
+    assert "old-personal" not in {i["slug"] for i in reg.list_investigations()}
+    assert reg.get_investigation("old-personal", user_id=OTHER) is not None, "signed in: ownerless is visible, as before"
+    assert reg.get_investigation("old-personal", user_id=SHARED_USER_ID) is not None
+
+
 def test_an_anonymous_caller_sees_nothing_private_either(reg):
     t = current_caller.set(ANONYMOUS)
     try:
