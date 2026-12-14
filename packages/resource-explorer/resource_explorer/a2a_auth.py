@@ -198,6 +198,12 @@ except ImportError:  # pragma: no cover
     raise
 
 
+#: Set by the web identity middleware for a request that carries no identity. It is what tells "nobody
+#: signed in to this web request" apart from "no caller at all" (a background job, the worker, maintenance), which
+#: keeps the service identity. Default False: outside a web request nothing changes.
+signed_out_request: ContextVar[bool] = ContextVar("re_signed_out_request", default=False)
+
+
 def caller() -> CallerIdentity | None:
     """The identity behind the call currently being served, if any."""
     return current_caller.get()

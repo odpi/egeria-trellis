@@ -267,6 +267,7 @@ class TestTool:
         monkeypatch.setattr("resource_explorer.registry.current_user_id", lambda: "owner-a")
         slug = registry.create_investigation("Secret study", project_classification="PersonalProject")["slug"]
         monkeypatch.setattr("resource_explorer.registry.current_user_id", lambda: "peterprofile")
+        monkeypatch.setattr("resource_explorer.registry.viewer_user_id", lambda: "peterprofile")   # reads
         assert registry.get_investigation(slug) is None            # control: B cannot see it
         _exchange(registry)
         self._ctx(inv=slug)
@@ -346,6 +347,12 @@ class TestRouteAndToolWriteTheSameRow:
         monkeypatch.setattr("resource_explorer.web.routes.journal.get_current_user",
                             lambda request: {"user_id": "peterprofile"})
         monkeypatch.setattr("resource_explorer.registry.current_user_id", lambda: "peterprofile")
+        # The identity middleware publishes whoever the journal routes' patched `get_current_user` names,
+        # so a test's sign-in (or its anonymous case) reaches the investigation checks too
+        import resource_explorer.web.routes.journal as journal_routes
+
+        monkeypatch.setattr("resource_explorer.auth.get_current_user",
+                            lambda request: journal_routes.get_current_user(request))
         from resource_explorer.web.app import app
         return TestClient(app)
 

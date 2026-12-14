@@ -14,22 +14,31 @@ from __future__ import annotations
 
 from fastapi import HTTPException, Request
 
+#: The words of a signed-out read of investigation-scoped data.
+SIGN_IN_TO_SEE_INVESTIGATIONS = "Sign in to see investigations."
 
-def signed_in_user_id(request: Request | None = None) -> str:
+
+def signed_in_user_id(request: Request | None = None, *, words: str = "Sign in to continue.") -> str:
     """The signed-in caller's id (the same identity the registry scopes by), or 401. Never "" and never the shared identity."""
     from resource_explorer.a2a_auth import caller
 
     identity = caller()
     user_id = (getattr(identity, "user_id", "") or "").strip()
     if identity is None or not user_id or getattr(identity, "auth_source", "") == "anonymous":
-        raise HTTPException(status_code=401, detail="Sign in to continue.")
+        raise HTTPException(status_code=401, detail=words)
     return user_id
+
+
+async def require_signed_in(request: Request) -> None:
+    """As a router dependency: every route under it refuses a caller with no identity (401, with words),
+    before the route reads anything. `/api/investigations` carries it (web/app.py)."""
+    signed_in_user_id(request, words=SIGN_IN_TO_SEE_INVESTIGATIONS)
 
 
 def visible_investigation_or_404(request: Request | None, slug: str, *, registry=None, not_found: str | None = None) -> dict:
     """The investigation `slug`, as the signed-in caller sees it; 401 for no caller; 404 for a slug that does not exist AND for one the
     caller may not see (identical words: `not_found`, else "No investigation '<slug>'.")."""
-    user_id = signed_in_user_id(request)
+    user_id = signed_in_user_id(request, words=SIGN_IN_TO_SEE_INVESTIGATIONS)
     if registry is None:
         from resource_explorer.registry import ProjectRegistry
 

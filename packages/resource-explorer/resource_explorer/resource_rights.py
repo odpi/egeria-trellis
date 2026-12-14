@@ -67,7 +67,10 @@ def signed_in(identity) -> bool:
 def holding_investigations(registry, entity_type: str, slug: str, identity) -> list[dict]:
     """The investigations holding this resource that this caller can see. A member row keeps the slug it was added
     with, and the registry normalises slugs ('-' to '_'), so both spellings are asked."""
-    uid = getattr(identity, "user_id", "") or ""
+    from resource_explorer.registry import SIGNED_OUT_VIEWER
+
+    # A signed-out caller sees no private investigation; "" (the service view) is never theirs
+    uid = identity.user_id if signed_in(identity) else SIGNED_OUT_VIEWER
     seen, out = set(), []
     for s in dict.fromkeys((slug, registry._normalize_slug(slug))):
         for inv in registry.find_entity_investigations(entity_type, s, user_id=uid):

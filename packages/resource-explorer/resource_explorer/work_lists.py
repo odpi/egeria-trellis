@@ -409,8 +409,11 @@ class WorkLists:
 
     def list_all(self, *, investigation: str = "", user_id: str | None = None) -> list[dict]:
         """Every list (or an investigation's), each with `hidden`: this caller's own view preference (W38)."""
-        from resource_explorer.registry import current_user_id
+        from resource_explorer.registry import current_user_id, viewer_user_id
 
+        # the view preference is the person's own bucket; what they may SEE is the viewer's (signed out
+        # sees no list linked to a private investigation)
+        viewer = viewer_user_id() if user_id is None else user_id
         user_id = current_user_id() if user_id is None else user_id
         with self._conn() as conn:
             hidden_slugs = {r["work_list_slug"] for r in conn.execute(
@@ -435,7 +438,7 @@ class WorkLists:
                 d.pop("filter_json", None)
                 d["hidden"] = d["slug"] in hidden_slugs
                 out.append(d)
-        return self._visible_to(out, user_id)
+        return self._visible_to(out, viewer)
 
     def _visible_to(self, lists: list[dict], user_id: str) -> list[dict]:
         """TR-147: a list linked to an investigation the caller cannot see is not theirs to know about, so it is left out (not marked, not

@@ -464,7 +464,9 @@ class InvestigationDeleter:
         """What the confirm shows, from reads only. ``{ok, blocked, blocked_words, project_ours, project_state,
         foreign, ours, left, token, error}``; ``ok`` is False (with ``error``) when Egeria could not be read, in which
         case the Egeria choice must not be offered."""
-        inv = self._registry.get_investigation(slug, user_id="")
+        from resource_explorer.registry import SHARED_USER_ID
+
+        inv = self._registry.get_investigation(slug, user_id=SHARED_USER_ID)  # after delete_rights: the service read
         if not inv:
             raise LookupError(slug)
         if not (inv.get("egeria_project_guid") or "").strip():
@@ -667,7 +669,9 @@ class InvestigationDeleter:
             raise ValueError(f"unknown choice {choice!r}; valid: {list(CHOICES)}")
         # Read as a service reader: rights were decided by the caller (it needs the row even for an admin who
         # could not otherwise see a private one); the row's existence is not in question here.
-        inv = self._registry.get_investigation(slug, user_id="")
+        from resource_explorer.registry import SHARED_USER_ID
+
+        inv = self._registry.get_investigation(slug, user_id=SHARED_USER_ID)  # after delete_rights: the service read
         if not inv:
             raise LookupError(slug)
         project_guid = (inv.get("egeria_project_guid") or "").strip()

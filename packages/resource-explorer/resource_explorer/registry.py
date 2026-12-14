@@ -39,6 +39,9 @@ def current_user_id() -> str:
     `''` is the shared/legacy bucket: every row written before user scoping
     existed, plus anything a service-account path writes. It is a real value
     with a real meaning, not a null-shaped "unknown".
+
+    This answers "who did this" (attribution, a person's own buckets). "What may this caller SEE" is
+    ``viewer_user_id``, which never lets a signed-out caller see everything.
     """
     try:
         from resource_explorer.a2a_auth import caller
@@ -50,8 +53,33 @@ def current_user_id() -> str:
     return identity.user_id or ""
 
 
+def viewer_user_id() -> str:
+    """Whose view of investigation-scoped data a read takes, when the caller passed none.
+
+    **Signed out is not the service.** A web request that carries no identity, and an anonymous A2A caller, read as
+    ``SIGNED_OUT_VIEWER``: shared and ownerless rows, never a private one. Only a call with no caller at all and no
+    web request behind it (a background job, the worker, the registry's own maintenance, a CLI with no session) reads
+    as ``SHARED_USER_ID``, the service identity that sees everything. A signed-in caller reads as themselves.
+    """
+    try:
+        from resource_explorer.a2a_auth import caller, signed_out_request
+    except ImportError:  # pragma: no cover - import cycle safety only
+        return ""
+    identity = caller()
+    if identity is None:
+        return SIGNED_OUT_VIEWER if signed_out_request.get() else SHARED_USER_ID
+    if identity.auth_source == "anonymous" or not (identity.user_id or "").strip():
+        return SIGNED_OUT_VIEWER
+    return identity.user_id
+
+
 #: The shared/legacy bucket every scoped read falls back to.
 SHARED_USER_ID = ""
+
+#: Who a signed-out web request (or an anonymous A2A caller) reads as: nobody. It owns nothing, so a private
+#: investigation is never theirs; it is not ``SHARED_USER_ID``, so it does not see everything. Printable (Postgres
+#: text holds no NUL), with a space and brackets so it cannot be a real sign-in id.
+SIGNED_OUT_VIEWER = "(signed out)"
 
 
 class ProjectStatus(str, Enum):
@@ -13289,7 +13317,7 @@ class ProjectRegistry:
         new route is exactly the place a per-route check gets forgotten. Routes
         then 404 with no change of their own.
         """
-        user_id = current_user_id() if user_id is None else user_id
+        user_id = viewer_user_id() if user_id is None else user_id
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT * FROM investigations WHERE slug = ?", (slug,)
@@ -13343,7 +13371,7 @@ class ProjectRegistry:
         # Resolved once and passed down rather than left to each
         # get_investigation() call: the answer cannot change mid-list, and a
         # per-row lookup would invite a future caller to think it could.
-        user_id = current_user_id() if user_id is None else user_id
+        user_id = viewer_user_id() if user_id is None else user_id
         with self._conn() as conn:
             rows = conn.execute("SELECT slug FROM investigations ORDER BY created_at DESC").fetchall()
         # get_investigation() returns None for anything this caller may not
@@ -13540,7 +13568,7 @@ class ProjectRegistry:
         centric ("what's in this investigation"), not "which investigations
         is this repo in".
         """
-        user_id = current_user_id() if user_id is None else user_id
+        user_id = viewer_user_id() if user_id is None else user_id
         with self._conn() as conn:
             rows = conn.execute(
                 """SELECT i.slug AS investigation_slug, i.display_name, i.status,
@@ -13888,7 +13916,7 @@ class ProjectRegistry:
         The worker is unaffected: it runs as the shared identity, which sees
         everything, so queued surveys still inherit and publish normally.
         """
-        user_id = current_user_id() if user_id is None else user_id
+        user_id = viewer_user_id() if user_id is None else user_id
         with self._conn() as conn:
             row = conn.execute(
                 """SELECT i.slug, i.display_name, i.egeria_project_guid,
