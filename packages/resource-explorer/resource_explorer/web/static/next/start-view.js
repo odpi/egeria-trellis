@@ -28,6 +28,7 @@ import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, runStageSurvey } from '/sta
 import { QUEUE_WORDS, pressLineOf, followPress } from '/static/next/fs-press-queue.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
 import { ago } from '/static/next/format.js';
+import { detailsKey } from '/static/next/sections.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -53,7 +54,11 @@ export const START_WORDS = {
   // Says what it counts: any run on the resource (its newest activity row), not a survey, so "last activity 15d ago"
   // beside "Not surveyed yet" is no contradiction (the project owner's walk).
   lookedAt: (iso) => (iso ? `last activity ${ago(iso)}` : 'no activity yet'),
-  inFlight: (words) => `Running now: ${words}`,
+  // S8e: one line while a run is in flight, "Running: <step> · started <time>"; a bare "Running…" is never the step.
+  inFlight: (words, since = '') => {
+    const w = /^running…?$/i.test(String(words || '').trim()) ? '' : String(words || '').trim();
+    return `Running: ${w || 'a run'}${since ? ` · started ${when(since)}` : ''}`;
+  },
   runFailed: (why) => `the quick overview did not start: ${why}`,
   busy: 'Working…',
   busyHelp: 'A run is in progress; this card follows it.',
@@ -520,7 +525,7 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
     : nums.map(numberHtml).join('');
   const line = statusLine(card);
   const needs = (card.needs_you || []).slice(0, 3);
-  const flight = card.in_flight ? `<div data-start-inflight ${helpAttr(LINE_HELP.inFlight)} class="mt-s1 text-provenance text-ink">${esc(START_WORDS.inFlight(card.in_flight_words || 'running'))}</div>` : '';
+  const flight = card.in_flight ? `<div data-start-inflight ${helpAttr(LINE_HELP.inFlight)} class="mt-s1 text-provenance text-ink">${esc(START_WORDS.inFlight(card.in_flight_words || '', card.in_flight_since || ''))}</div>` : '';
   const why = card.button && card.button.why && !card.button.enabled && !never
     ? `<div data-start-why class="mt-[2px] text-provenance text-ink-muted">${esc(card.button.why)}</div>` : '';
   const lastFailed = card.last_run_failed && !card.in_flight
@@ -536,9 +541,10 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const next = failedHere && b.enabled && b.run && b.words && !ui.busy
     ? `<div data-start-next class="mt-[2px] text-provenance text-ink">${esc(START_WORDS.next(b.words))}</div>` : '';
   const needsList = `<ul data-start-needs class="mt-s2">${needs.length ? needs.map(needHtml).join('')
-    : failedHere ? '' : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>`;
+    : failedHere || card.in_flight ? '' : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>`;
+  // S8e: while in flight the flight line is the one running line; the press's own progress words are not said again.
   const lines = `${flight}${lastFailed}${waitsHtml(card.publish_waits)}
-    ${ui.line ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
+    ${ui.line && !card.in_flight ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
     ${ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}${next}${ui.link
     ? `<div class="mt-[2px]"><button type="button" data-start-link="${linkAttr(ui.link)}" data-start-step-link ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.openSurveyStep)}</button></div>` : ''}`;
   const actions = `<div class="mt-s2 flex flex-wrap items-baseline gap-s2">${buttonHtml(card.button)}
@@ -705,7 +711,7 @@ async function matchClasses(kind, slug, steps, onLine, { prerequisites = false, 
   if (prerequisites) {
     // T71-8a: Match's input is missing: the missing step runs first, in the same queued run, said before it starts.
     const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.prereqTitle(words || 'both steps'),
-      message: STAGE_SURVEY_WORDS.prereqAsk(reads), confirmLabel: STAGE_SURVEY_WORDS.prereqYes });
+      message: STAGE_SURVEY_WORDS.prereqAsk(reads, words), confirmLabel: STAGE_SURVEY_WORDS.prereqYes });
     if (!ok) return { cancelled: true, failed: [] };
     return runStageSurvey(p, { start: () => runFilesystemWithPrerequisites(slug, 'match-classes'), onLine });
   }
@@ -819,9 +825,18 @@ export function mountStart(host, deps = {}) {
       const looked = el.querySelector('[data-start-looked]');
       if (looked) looked.textContent = START_WORDS.lookedAt(card.last_activity_at);
     }
+    // S8e: the head's dates come from the same read as the body, so "not surveyed" never sits over a surveyed body.
+    if ('surveyed_at' in card) {
+      const dates = el.querySelector('[data-start-dates]');
+      if (dates) dates.innerHTML = datesWords({ ...head, surveyed_at: card.surveyed_at }).map((w) => `<span data-start-date>${esc(w)}</span>`).join(' · ');
+    }
     const u = ui.get(key) || {};
-    el.querySelector('[data-start-body]').innerHTML = cardBodyHtml(u.busy ? { ...card, in_flight: true, in_flight_words: card.in_flight_words || u.line || 'running',
+    // S8e: a fold on the card (every one is drawn closed) that a person opened stays open when the card is read again.
+    const body = el.querySelector('[data-start-body]');
+    const opened = new Set([...body.querySelectorAll('details[open]')].map(detailsKey).filter(Boolean));
+    body.innerHTML = cardBodyHtml(u.busy ? { ...card, in_flight: true, in_flight_words: card.in_flight_words || u.line || '',
       button: { ...card.button, enabled: false, busy: true } } : card, u, { layout: f.layout });
+    body.querySelectorAll('details').forEach((d) => { if (opened.has(detailsKey(d))) d.open = true; });
     bindCard(key);
   };
 

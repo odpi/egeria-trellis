@@ -209,7 +209,7 @@ test('the quick overview queues the existing run; the card shows it in flight, t
   await tick(80);
   assert.ok(calls.some((c) => c.method === 'POST' && /\/api\/projects\/demo\/scouting-scan$/.test(c.url)), 'the queued Scouting Scan, no new runner');
   let card = cardOf(host, 'repo/demo');
-  assert.match(text(card.querySelector('[data-start-inflight]')), /^Running now: Scouting Scan running for demo/);
+  assert.match(text(card.querySelector('[data-start-inflight]')), /^Running: Scouting Scan running for demo/);
   assert.equal(card.querySelector('[data-start-button]').disabled, true, 'not offered twice while it runs');
   phase = 'done';
   await ctl.refreshFlights();
