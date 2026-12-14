@@ -2211,6 +2211,7 @@ def database_survey(
 
     # Log successful database survey
     try:
+        from resource_explorer import cli_survey_waits
         from resource_explorer.activity_logger import log_survey
         db_entity = registry.get_database(slug)
         source_label = results.get("source", "unknown")
@@ -2230,7 +2231,10 @@ def database_survey(
                 f"Database survey ({source_label}): "
                 f"{schema_info.get('total_tables', results.get('annotation_count', 0))} tables"
             ),
-            detail=results.get("message", ""),
+            # A pending row carries what settles it (cli_survey_waits): the engine action, when it was triggered,
+            # and the database's Egeria guid. The server closes it; this process exits.
+            detail=(cli_survey_waits.pending_detail(results) if results.get("status") == "pending"
+                    else results.get("message", "")),
         )
     except Exception:
         pass

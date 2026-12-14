@@ -16542,6 +16542,36 @@ class ProjectRegistry:
         with self._conn() as conn:
             self._insert_activity(conn, entry)
 
+    def write_activity_once(self, entry: ActivityEntry) -> bool:
+        """Insert `entry` only if no row has its id; True when this call wrote it. A row that closes another is keyed
+        on the closed row's id, so two closes racing write one row and the loser changes nothing (never an upsert:
+        the first close's outcome stands)."""
+        with self._conn() as conn:
+            n = conn.execute(
+                """INSERT INTO activity_log
+                   (id, ts, operation, intent, entity_type, entity_slug,
+                    entity_name, entity_location, status, summary, detail,
+                    items_json, annotations_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO NOTHING""",
+                (entry.id, entry.ts, entry.operation, entry.intent, entry.entity_type, entry.entity_slug,
+                 entry.entity_name, entry.entity_location, entry.status, entry.summary, entry.detail,
+                 json.dumps(entry.items), json.dumps(entry.annotations)),
+            ).rowcount
+        return bool(n)
+
+    def activity_ids_present(self, ids: list[str]) -> set[str]:
+        """Which of `ids` have an activity row, however old (asked by id, not by scanning the newest N rows)."""
+        want = [str(i) for i in ids if i]
+        found: set[str] = set()
+        with self._conn() as conn:
+            for k in range(0, len(want), 500):
+                part = want[k:k + 500]
+                rows = conn.execute(f"SELECT id FROM activity_log WHERE id IN ({','.join('?' * len(part))})",  # noqa: S608
+                                    tuple(part)).fetchall()
+                found.update(str(r["id"] if hasattr(r, "keys") else r[0]) for r in rows)
+        return found
+
     @staticmethod
     def _insert_activity(conn, entry: ActivityEntry) -> None:
         """The activity upsert, on a connection the caller owns (so a write can put its activity row in the same
