@@ -11,14 +11,16 @@ running it on an install is a write to that install's registry and needs its own
   kind ``define`` / ``add_member`` at their ``added_at``; no actor was kept.
 - ``repo_disposition_history``: kind ``disposition`` (``set``, ``change``, ``clear``), the actor its ``decided_by``;
   each change's ``outcome_of`` is the backfilled row it replaced. No root was kept: ``unfiled``.
-- ``activity_log`` publish runs: kind ``publish``; the actor and root only where the row has them (rows written before
-  the trace have neither).
+- ``activity_log`` publish runs: kind ``publish``; the actor only where the row has one; the root the row's own, else
+  the entity's when the entity is an investigation or work list (an investigation's journal publish), else unfiled.
 - ``resource_journal``: kind ``feedback`` / ``give`` (a note a person kept), the actor its ``author``; the note itself
-  is never copied, only its id and who it was suggested to.
+  is never copied, only its id and who it was suggested to. A chat-turn entry is filed on its investigation
+  (``journal.write_turn_entry``), so it takes that investigation's root and privacy.
 
 **Every backfilled row:** ``source = 'backfill'``; ``offer = {"not_recorded": true}`` (no source kept what was
 offered); ``actor`` only where the source recorded one, else ``"unknown"``, never guessed; the root only where recorded,
-else ``unfiled``; ``ts`` the source row's own time (a row with none is skipped and counted); visibility the root's, so a
+else ``unfiled``; any row whose entity is an investigation or work list takes that one's root, and one that no longer
+exists is creator-only, never shared (its privacy can no longer be read); ``ts`` the source row's own time (a row with none is skipped and counted); visibility the root's, so a
 private investigation's history stays its owner's.
 
 **Idempotent.** A row's id is derived from its source key (``bf-`` + a hash of ``<source>:<key>``) and inserted with
@@ -132,6 +134,17 @@ def _work_list_roots(registry, inv_roots) -> dict[str, dl.Root]:
     return roots
 
 
+def _root_of(kind: str, slug: str, inv_roots, wl_roots) -> dl.Root | None:
+    """The root of an investigation or work list, by its slug; None for any other kind. One that no longer exists is
+    creator-only, never shared: its privacy can no longer be read, so it is not assumed (the actor still sees it)."""
+    slug = (slug or "").strip()
+    if kind == "investigation" and slug:
+        return inv_roots.get(slug) or dl.Root("investigation", slug, dl.CREATOR_ONLY)
+    if kind == "work_list" and slug:
+        return wl_roots.get(slug) or dl.Root("work_list", slug, dl.CREATOR_ONLY)
+    return None
+
+
 def plan(registry) -> list[Row]:
     """Every decision the history implies, before the cutoff and dedupe (``run`` applies those)."""
     inv_roots = _investigation_roots(registry)
@@ -157,14 +170,14 @@ def plan(registry) -> list[Row]:
                              " ON m.working_set_slug = l.working_set_slug"):
         inv = r["investigation_slug"]
         out.append(Row("investigation_members", f"{inv}:{r['entity_type']}:{r['entity_slug']}",
-                       _iso(r.get("added_at")), UNKNOWN_ACTOR, inv_roots.get(inv, dl.Root("investigation", inv)),
+                       _iso(r.get("added_at")), UNKNOWN_ACTOR, _root_of("investigation", inv, inv_roots, wl_roots),
                        "define", "add_member", "investigation", inv, "investigation",
                        {"entity_type": r["entity_type"], "entity_slug": r["entity_slug"], "state": r.get("state") or ""}))
 
     for r in _rows(registry, "SELECT work_list_slug, entity_type, entity_slug, added_at FROM work_list_members"):
         wl = r["work_list_slug"]
         out.append(Row("work_list_members", f"{wl}:{r.get('entity_type') or ''}:{r['entity_slug']}",
-                       _iso(r.get("added_at")), UNKNOWN_ACTOR, wl_roots.get(wl, dl.Root("work_list", wl)),
+                       _iso(r.get("added_at")), UNKNOWN_ACTOR, _root_of("work_list", wl, inv_roots, wl_roots),
                        "define", "add_member", "work_list", wl, "scouting",
                        {"entity_type": r.get("entity_type") or "", "entity_slug": r["entity_slug"]}))
 
@@ -184,11 +197,10 @@ def plan(registry) -> list[Row]:
 
     for r in _rows(registry, "SELECT id, ts, entity_type, entity_slug, status, actor, root_type, root_slug"
                              " FROM activity_log WHERE operation = 'publish'"):
-        root = dl.Root()
-        if r.get("root_type") == "investigation" and r.get("root_slug") in inv_roots:
-            root = inv_roots[r["root_slug"]]
-        elif r.get("root_type") == "work_list" and r.get("root_slug") in wl_roots:
-            root = wl_roots[r["root_slug"]]
+        # the row's own root where it kept one; else the entity's own, when the entity is an investigation or work
+        # list (an investigation's journal publish); else unfiled
+        root = (_root_of(r.get("root_type") or "", r.get("root_slug") or "", inv_roots, wl_roots)
+                or _root_of(r.get("entity_type") or "", r.get("entity_slug") or "", inv_roots, wl_roots) or dl.Root())
         out.append(Row("activity_log", r["id"], _iso(r.get("ts")), _actor(r.get("actor")), root, "publish", "publish",
                        r.get("entity_type") or "", r.get("entity_slug") or "", "",
                        {"activity_id": r["id"], "status": r.get("status") or ""}))
@@ -199,7 +211,9 @@ def plan(registry) -> list[Row]:
             suggested = json.loads(r.get("suggested_to") or "[]")
         except ValueError:
             suggested = []
-        out.append(Row("resource_journal", r["id"], _iso(r.get("written_at")), _actor(r.get("author")), dl.Root(),
+        # a chat-turn entry is filed on its investigation (journal.write_turn_entry): it takes that investigation's root
+        root = _root_of(r.get("entity_type") or "", r.get("entity_slug") or "", inv_roots, wl_roots) or dl.Root()
+        out.append(Row("resource_journal", r["id"], _iso(r.get("written_at")), _actor(r.get("author")), root,
                        "feedback", "give", r.get("entity_type") or "", r.get("entity_slug") or "", "",
                        {"journal_id": r["id"],
                         "suggested_to": [str(s) for s in suggested][:50] if isinstance(suggested, list) else []}))
@@ -280,6 +294,6 @@ def run(registry, *, dry_run: bool = True) -> Report:
             if n:
                 report.written += _insert(conn, Row(
                     "investigation_owner", slug, now, dl.SERVICE_ACTOR,
-                    inv_roots.get(slug, dl.Root("investigation", slug)), "define", "set_owner", "investigation",
+                    _root_of("investigation", slug, inv_roots, {}), "define", "set_owner", "investigation",
                     slug, "investigation", {"owner": {"old": "", "new": owner}, "from_decision": decision_id}))
     return report

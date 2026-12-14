@@ -217,3 +217,34 @@ def test_on_postgres_it_writes_once_and_a_second_run_adds_nothing(pg_registry, m
     rows = [x for x in _decisions(r) if x["entity_slug"] in ("pg-study", "pg-crm")]
     assert {(x["kind"], x["action"]) for x in rows} == {("define", "create"), ("disposition", "set"),
                                                         ("disposition", "change")}
+
+
+def test_an_entry_or_publish_filed_on_a_private_investigation_stays_private(reg):
+    """A chat-turn journal entry and a journal publish are filed on the investigation itself: they take its root."""
+    r, shared, private = reg
+    with r._conn() as c:
+        c.execute("INSERT INTO resource_journal (id, entity_type, entity_slug, author, written_at, body, suggested_to) "
+                  "VALUES ('turn1', 'investigation', ?, ?, ?, 'a chat turn', '[\"erin\"]')", (private, OWNER, OLD.format(7)))
+        c.execute("INSERT INTO activity_log (id, ts, operation, intent, entity_type, entity_slug, status) "
+                  "VALUES ('pub-journal', ?, 'publish', 'curate', 'investigation', ?, 'ok')", (OLD.format(8), private))
+        c.execute("INSERT INTO resource_journal (id, entity_type, entity_slug, author, written_at, body, suggested_to) "
+                  "VALUES ('turn2', 'investigation', ?, ?, ?, 'a chat turn', '[]')", (shared, OWNER, OLD.format(7)))
+    bf.run(r, dry_run=False)
+    seen = json.dumps(dl.list_decisions(r, user_id=OTHER, limit=1000))
+    assert private not in seen and "turn1" not in seen and "pub-journal" not in seen
+    assert "turn2" in seen, "an entry on a shared investigation is seen as before"
+    mine = json.dumps(dl.list_decisions(r, root_slug=private, user_id=OWNER, limit=1000))
+    assert "turn1" in mine and "pub-journal" in mine
+
+
+def test_an_entry_on_an_investigation_that_no_longer_exists_is_creator_only(reg):
+    r, _shared, _private = reg
+    with r._conn() as c:
+        c.execute("INSERT INTO resource_journal (id, entity_type, entity_slug, author, written_at, body, suggested_to) "
+                  "VALUES ('gone1', 'investigation', 'deleted-study', ?, ?, 'x', '[]')", (OWNER, OLD.format(7)))
+    bf.run(r, dry_run=False)
+    [row] = [x for x in _decisions(r) if '"gone1"' in x["choice_json"]]
+    assert (row["root_type"], row["root_slug"], row["visibility"]) == ("investigation", "deleted-study", "creator-only")
+    assert "gone1" not in json.dumps(dl.list_decisions(r, user_id=OTHER, limit=1000))
+    assert "gone1" in json.dumps(dl.list_decisions(r, user_id=OWNER, limit=1000)), "its author still sees it"
+
