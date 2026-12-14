@@ -1106,7 +1106,11 @@ export function renderIntentNav() {
       class="cursor-pointer bg-transparent px-3 py-[9px] font-heading text-accent-on-dark underline">← Home</button>${NAV_MIDDOT}` : '';
   const items = `${backHtml}${frameHtml}${runHtml}${crossHtml ? `${NAV_MIDDOT}${crossHtml}` : ''}`;
 
-  nav.innerHTML = `${items}${NAV_MIDDOT}
+  // The left pane collapses like the chat rail (the project owner, 2026-12-14): its toggle opens the nav row, the
+  // chat's closes it. Wide layouts only; below 780px the masthead's "Resources" drawer button is the way in.
+  const sidebarToggle = `<button id="sidebar-collapse" type="button" aria-controls="sidebar" aria-expanded="true"
+      class="cursor-pointer bg-transparent px-[10px] py-[9px] text-accent-on-dark"></button>`;
+  nav.innerHTML = `${sidebarToggle}${items}${NAV_MIDDOT}
     <!-- Work lists sit at the end of the frame row because, like
          Investigation, they are a FRAME around the stages rather than a stage:
          Investigation is why a body of work exists, a work list is which
@@ -1134,6 +1138,8 @@ export function renderIntentNav() {
     setRailOpen(!nowOpen, { persist: !railCrowdsPage() });
   });
   setRailOpen(railIsOpen() && !railCrowdsPage(), { persist: false });
+  $('sidebar-collapse').addEventListener('click', () => setSidebarOpen(!sidebarIsShowing()));
+  setSidebarOpen(sidebarIsOpen(), { persist: false });
 
   wireSidebarDrawer();
   wireTextSize();
@@ -3369,6 +3375,36 @@ export function railFrame(kind, forWhat, bodyHtml, { sub = '', actions = '' } = 
 export const RAIL_CROWDS_AT = 1100;
 export function railCrowdsPage() {
   return window.matchMedia(`(max-width: ${RAIL_CROWDS_AT}px)`).matches;
+}
+
+/** Whether the person last left the left pane open (persisted, like the rail). Default open. */
+export function sidebarIsOpen() {
+  return LS.get('re-next.sidebarOpen', 'true') !== 'false';
+}
+
+/** Whether the left pane is showing now. */
+export function sidebarIsShowing() {
+  const grid = $('app-grid');
+  return !!grid && !grid.classList.contains('sidebar-closed');
+}
+
+/** Open or close the left pane (wide layouts; the CSS scopes `sidebar-closed` to them). Closing hides the pane and its
+ *  seam and gives its column to the content; `--sidebar-w` is untouched, so reopening restores the width last dragged
+ *  to. The toggle in the nav row is always there, so a closed pane can always be reopened, and nothing that selects a
+ *  resource (a Home card, a deep link) needs the pane: the selection lives in `state`, and the pane redraws on reopen. */
+export function setSidebarOpen(open, { persist = true } = {}) {
+  if (persist) LS.set('re-next.sidebarOpen', open ? 'true' : 'false');
+  const grid = $('app-grid');
+  if (grid) grid.classList.toggle('sidebar-closed', !open);
+  const btn = $('sidebar-collapse');
+  if (btn) {
+    btn.textContent = open ? '« Resources' : '» Resources';     // no new icon: the sprite has no left-panel pair
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.title = open ? 'Hide the resource list, giving its width to the page' : 'Show the resource list';
+    btn.className = open
+      ? 'cursor-pointer bg-transparent px-[10px] py-[9px] text-accent-on-dark'
+      : 'cursor-pointer bg-transparent px-[10px] py-[9px] text-chrome-muted hover:text-chrome-ink';
+  }
 }
 
 function setRailOpen(open, { persist = true } = {}) {

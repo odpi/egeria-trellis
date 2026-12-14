@@ -275,6 +275,32 @@
     }
   }
 
+  /* ── The left pane collapses, like the rail (wide layouts only) ──────────
+     `sidebar-closed` (app.js setSidebarOpen) hides the pane and its seam and gives its column to the content; with the
+     rail closed too the content takes the whole width. Below 780px the pane is a drawer and this does not apply.
+     --sidebar-w is left alone, so reopening restores the dragged width. Two classes out-specify the rail's rules. */
+  @media (min-width: 781px) {
+    #app-grid.sidebar-closed > .pane-sidebar, #app-grid.sidebar-closed #seam-sidebar { display: none; }
+    #app-grid.sidebar-closed:not(.rail-closed) {
+      grid-template-columns: minmax(0, 1fr) minmax(0, var(--rail-w));
+      grid-template-areas: "content rail";
+    }
+    #app-grid.sidebar-closed.rail-closed {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "content";
+    }
+  }
+  /* Between 781 and 1100px an open rail overlays the content (above), so a closed pane leaves one column. */
+  @media (min-width: 781px) and (max-width: 1100px) {
+    #app-grid.sidebar-closed:not(.rail-closed) {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "content";
+      grid-template-rows: minmax(0, 1fr);
+    }
+  }
+  /* The collapse toggle is for the wide layout; the drawer's own button serves below 780px. */
+  @media (max-width: 780px) { #sidebar-collapse { display: none; } }
+
   /* ── Below 780px BOTH side panes are drawers ─────────────────────────────
      Stacking the sidebar under the content was fine in principle and wrong in
      practice: the rail's own overlay rule kept a sidebar COLUMN alive at
