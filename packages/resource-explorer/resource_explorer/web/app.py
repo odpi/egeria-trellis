@@ -22,6 +22,7 @@ from resource_explorer.web.routes import value_profile as value_profile_routes
 from resource_explorer.web.routes import table_results as table_results_routes
 from resource_explorer.web.routes import start as start_routes
 from resource_explorer.web.routes import resource_rights as resource_rights_routes
+from resource_explorer.web.routes import decisions as decisions_routes
 
 
 log = logging.getLogger(__name__)
@@ -440,14 +441,18 @@ async def _identity_middleware(request, call_next):
 
             return JSONResponse(status_code=403, content={"detail": str(exc)})
 
+    from resource_explorer.decision_log import REQUEST_ROOT, ROOT_HEADER
     from resource_explorer.egeria_clients import client_scope
 
     reset = current_caller.set(identity)
+    # D0: the screen's root (the open investigation or work list) for any decision this request records.
+    root_reset = REQUEST_ROOT.set((request.headers.get(ROOT_HEADER) or "")[:300])
     try:
         # One Egeria client per identity for this request (Brief I): sub-clients share one token.
         with client_scope():
             return await call_next(request)
     finally:
+        REQUEST_ROOT.reset(root_reset)
         current_caller.reset(reset)
 
 
@@ -550,6 +555,7 @@ app.include_router(quality_batch_routes.router, prefix="/api/quality-batch", tag
 # T71-4: the Start page's cards (design TR-71 §2A). Reads only, from existing readers.
 app.include_router(start_routes.router, prefix="/api/start", tags=["start"])
 app.include_router(resource_rights_routes.router, prefix="/api/resource-rights", tags=["resource-rights"])
+app.include_router(decisions_routes.router, prefix="/api/v1/decisions", tags=["decisions"])
 
 _STATIC = Path(__file__).parent / "static"
 # The files RE shares with EA (packages/trellis-ui: the looks, column resizing, markdown, the envelope renderer),

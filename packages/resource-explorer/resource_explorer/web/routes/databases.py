@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from resource_explorer import decision_log
 from resource_explorer.web.routes._annotation_items import build_annotation_items
 from resource_explorer.credential_crypto import (
     CREDENTIAL_UNREADABLE_REASON,
@@ -858,6 +859,7 @@ def _start_override_analysis(registry, db, slug: str, analysis_id: str,
 
 
 @router.delete("/{slug}")
+@decision_log.route("remove", "remove", entity_type="database", choice={"removed": True})
 async def remove_database(slug: str) -> dict:
     """Remove a database from the registry."""
     from resource_explorer.registry import ProjectRegistry
@@ -1042,6 +1044,7 @@ async def _send_with_publish(registry, entity_type: str, slug: str, asset_guid: 
 
 
 @router.post("/{slug}/publish", response_model=PublishResult)
+@decision_log.route("publish", "publish", entity_type="database", stage="catalogue")
 async def publish_database_survey(slug: str, req: PublishRequest = PublishRequest()) -> PublishResult:
     """Publish the latest local database survey to Egeria.
 
@@ -1334,6 +1337,8 @@ def get_database_review(slug: str) -> dict:
 
 
 @router.put("/{slug}/review/verdict")
+@decision_log.route("proposal", lambda kw: decision_log.verdict_action(kw["body"].verdict),
+                    entity_type="database", stage="review", choice=lambda kw, r: decision_log.body_of(kw))
 def put_database_review_verdict(slug: str, body: DbReviewVerdictBody, request: Request) -> dict:
     """One signed confirm or reject on one data-class match. Nothing leaves Resource Explorer: Send writes to Egeria."""
     from resource_explorer import db_review
@@ -1353,6 +1358,7 @@ def put_database_review_verdict(slug: str, body: DbReviewVerdictBody, request: R
 
 
 @router.post("/{slug}/review/send-data-classes")
+@decision_log.route("publish", "publish", entity_type="database", stage="review")
 def send_database_data_classes(slug: str, request: Request) -> dict:
     """Send: each confirmed data-class match becomes a VALIDATED DataValueAssignment, and each sent match rejected since
     becomes DEPRECATED (`EgeriaDatabaseSurveyor.publish_confirmed_data_classes`). One Activity row per press.

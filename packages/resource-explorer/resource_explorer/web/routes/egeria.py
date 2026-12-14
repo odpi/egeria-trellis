@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from resource_explorer import decision_log
 from resource_explorer.web.routes._annotation_items import build_annotation_items
 from resource_explorer.auth import get_current_user
 from resource_explorer.registry import ProjectRegistry
@@ -838,6 +839,8 @@ def get_publish_state(slug: str, request: Request) -> dict:
 
 
 @router.post("/{slug}/publish-report")
+@decision_log.route("publish", "publish", entity_type="repo", stage="catalogue",
+                    choice=lambda kw, r: {"without_project": bool(kw.get("req") and kw["req"].without_project)})
 async def publish_report(slug: str, request: Request, req: PublishReportRequest | None = None):
     """Publish RE's survey report WHOLE, read it back, record the proof row (PI-001, PI-006)."""
     from resource_explorer import repo_publish
@@ -871,6 +874,9 @@ class PublishAllRequest(BaseModel):
 
 
 @router.post("/{slug}/publish-all")
+@decision_log.route("publish", "publish", entity_type="repo", stage="catalogue",
+                    choice=lambda kw, r: {"without_project": bool(kw.get("req") and kw["req"].without_project),
+                                          "with_commit": bool(kw.get("req") and kw["req"].commit)})
 async def publish_all(slug: str, request: Request, req: PublishAllRequest | None = None) -> dict:
     """A repository's one Publish (T71-6 S3, option A; S3b): the report, then the curate commit, then the architecture
     publish, in strict order, as ONE queued run (repo_publish_chain), so leaving the page stops nothing. The report's
@@ -934,6 +940,7 @@ def get_file_types(slug: str) -> dict:
 
 
 @router.post("/{slug}/file-types/commit")
+@decision_log.route("proposal", "confirm", entity_type="repo", stage="catalogue", atomic=True)
 async def commit_file_types(slug: str, request: Request) -> dict:
     """RETIRED (ruling 2026-10-07): the DataSet-per-file-type press. Answers 410; nothing is created."""
     raise _file_types_retired()

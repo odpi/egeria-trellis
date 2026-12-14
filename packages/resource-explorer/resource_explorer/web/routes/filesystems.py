@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, model_serializer
 
+from resource_explorer import decision_log
 from resource_explorer.web.routes._annotation_items import build_annotation_items
 from resource_explorer.mount_source import SourceChanged
 from resource_explorer.registry import FileSystemEntity, ProjectRegistry
@@ -738,6 +739,8 @@ async def get_filesystem_questions(
 
 
 @router.delete("/{slug}/")
+@decision_log.route("remove", "remove", entity_type="filesystem",
+                    choice=lambda kw, r: {"removed": True, "children": kw.get("children") or "keep"})
 def delete_filesystem(slug: str, children: str = "keep"):
     """Remove a filesystem registration and all its surveys from the registry.
 
@@ -816,6 +819,8 @@ def sub_resource_options(slug: str, locator: str, current: str = "") -> dict:
 
 
 @router.post("/{slug}/sub-resources")
+@decision_log.route("scope", "confirm", entity_type="filesystem", stage="scouting",
+                    choice=lambda kw, r: {"locator": kw["req"].locator, "made": decision_log.refs(r, "slug", "entity_type")})
 def make_sub_resource(slug: str, req: SubResourcePress) -> dict:
     """Make one folder of this file system a file system of its own (P1, `sub_resources.promote`). 403 with words for
     anyone but the owner of an investigation holding the file system, or a Portal admin or curator; 400 for a folder
@@ -1078,6 +1083,7 @@ def _egeria_actions_running(registry, slug: str) -> list[str]:
 
 
 @router.post("/{slug}/mount-source/accept")
+@decision_log.route("proposal", "confirm", entity_type="filesystem", stage="discovery")
 def accept_mount_source(slug: str) -> dict:
     """Accept the path's current source as this file system's source from now on (mount_source.accept): for when the path
     now comes from another server or disk on purpose. The same rights as editing its details; one activity row says from
@@ -1477,6 +1483,7 @@ def run_filesystem_walk_extensions(slug: str, req: WalkExtensionsRequest = WalkE
 
 
 @router.post("/{slug}/walk-extensions/publish")
+@decision_log.route("publish", "publish", entity_type="filesystem", stage="analysis")
 @_logged_press("Publish measures", publish=True, outcome=_published_words)
 def publish_filesystem_walk_extensions(slug: str) -> dict:
     """Publish the newest stored beside-Egeria extensions run (nothing is walked again). 409 when there is none."""
@@ -1503,6 +1510,7 @@ def publish_filesystem_walk_extensions(slug: str) -> dict:
 
 
 @router.post("/{slug}/folder-survey/publish")
+@decision_log.route("publish", "publish", entity_type="filesystem", stage="discovery")
 @_logged_press("Publish walk", publish=True, outcome=_published_words)
 def publish_filesystem_folder_survey(slug: str) -> dict:
     """Publish the newest stored Resource Explorer walk (nothing is walked again). 409 when there is none."""
@@ -1540,6 +1548,8 @@ def get_filesystem_review(slug: str) -> dict:
 
 
 @router.put("/{slug}/review/verdict")
+@decision_log.route("proposal", lambda kw: decision_log.verdict_action(kw["body"].verdict),
+                    entity_type="filesystem", stage="review", choice=lambda kw, r: decision_log.body_of(kw))
 def put_filesystem_review_verdict(slug: str, body: ReviewVerdictBody, request: Request) -> dict:
     """One signed confirm or reject on one proposal. Nothing leaves Resource Explorer."""
     from resource_explorer import fs_review
@@ -1558,6 +1568,7 @@ def put_filesystem_review_verdict(slug: str, body: ReviewVerdictBody, request: R
 
 
 @router.post("/{slug}/review/publish-data-classes")
+@decision_log.route("publish", "publish", entity_type="filesystem", stage="review")
 @_logged_press("Publish data classes", publish=True,
                outcome=lambda r: (NOTHING_NEW_WORDS if r.get("nothing_new") else f"published {r.get('sent')} confirmed data-class matches"))
 def publish_filesystem_data_classes(slug: str) -> dict:
@@ -1596,6 +1607,7 @@ def publish_filesystem_data_classes(slug: str) -> dict:
 
 
 @router.post("/{slug}/walk-extensions/publish-fingerprints")
+@decision_log.route("publish", "publish", entity_type="filesystem", stage="analysis")
 @_logged_press("Publish fingerprints", publish=True,
                outcome=lambda r: NOTHING_NEW_WORDS if r.get("nothing_new") else r.get("words", ""),
                cost_press="fingerprints")
@@ -1855,6 +1867,7 @@ def _layout_publish_run(registry: ProjectRegistry, slug: str, body: LayoutPublis
 
 
 @router.post("/{slug}/layout-publish")
+@decision_log.route("publish", "publish", entity_type="filesystem", stage="layout")
 @_logged_press("Publish layout to Egeria", publish=True, outcome=_layout_publish_words)
 def publish_filesystem_layout(slug: str, body: LayoutPublishBody, request: Request) -> dict:
     """WRITES TO EGERIA, on the person's press only: the profile's layout (shared), the layout-standard rule for this
@@ -1989,6 +2002,7 @@ queued_layout_compare.press_meta = ("Compare layout with Egeria", _layout_compar
 
 
 @router.post("/{slug}/layout-withdraw")
+@decision_log.route("publish", "withhold", entity_type="filesystem", stage="layout")
 @_logged_press("Withdraw layout from Egeria", publish=True,
                outcome=lambda r: ("ok", str(r.get("words") or "")[:200]))
 def withdraw_filesystem_layout(slug: str, body: LayoutWithdrawBody, request: Request) -> dict:
@@ -2382,6 +2396,7 @@ def read_filesystem_file_profiles_from_egeria(slug: str) -> dict:
 
 
 @router.post("/{slug}/file-profiles/publish")
+@decision_log.route("publish", "publish", entity_type="filesystem", stage="analysis")
 @_logged_press("Publish profiles", publish=True, outcome=lambda r: f"published {r.get('columns')} columns")
 def publish_filesystem_file_profiles(slug: str) -> dict:
     """Publish Resource Explorer's column profiles of the newest run, only the columns whose profile differs from the last

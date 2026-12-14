@@ -24,6 +24,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from resource_explorer import decision_log
 from resource_explorer import quality_review as review
 from resource_explorer.auth import get_current_user
 from resource_explorer.registry import ProjectRegistry
@@ -113,6 +114,9 @@ async def read_proposals(slug: str, test_type: str = "", dimension: str = "", st
 
 
 @router.post("/{slug}/verdict")
+@decision_log.route("proposal", lambda kw: decision_log.verdict_action(kw["body"].verdict),
+                    entity_type="database", stage="quality",
+                    choice=lambda kw, r: {"check_key": kw["body"].check_key, "verdict": kw["body"].verdict})
 async def post_verdict(slug: str, body: VerdictBody, request: Request) -> dict:
     author = _require_author(request, "accept or reject a quality check")
     registry = _registry_for(slug)
@@ -165,6 +169,7 @@ def _publish_rules(registry, slug: str, author: str) -> dict:
 
 
 @router.post("/{slug}/publish-rules")
+@decision_log.route("publish", "publish", entity_type="database", stage="quality")
 async def publish_rules(slug: str, request: Request) -> dict:
     """Publish the database's accepted checks as DataQualityRules, as the signed-in person (their own token)."""
     author = _require_author(request, "publish quality rules")

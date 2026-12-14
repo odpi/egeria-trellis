@@ -3398,5 +3398,60 @@ from resource_explorer.cli import dr_egeria_commands as _dr_egeria_commands  # n
 _dr_egeria_commands.register(app)
 
 
+
+# ── decisions sub-group (the decision trace, D0) ──────────────────────────────
+
+decisions_app = typer.Typer(name="decisions", help="Read the decision trace: the choices people made in RE.")
+app.add_typer(decisions_app)
+
+
+def _decision_rows(root_type, root_slug, entity_type, entity_slug, actor, since, limit):
+    from resource_explorer import decision_log
+    from resource_explorer.registry import ProjectRegistry
+
+    return decision_log.list_decisions(ProjectRegistry(), root_type=root_type or "", root_slug=root_slug or "",
+                                       entity_type=entity_type or "", entity_slug=entity_slug or "",
+                                       actor=actor or "", since=since or "", limit=limit)
+
+
+@decisions_app.command(name="list")
+def decisions_list(
+    root_type: str | None = typer.Option(None, "--root-type", help="investigation, work_list or unfiled"),
+    root_slug: str | None = typer.Option(None, "--root-slug"),
+    entity_type: str | None = typer.Option(None, "--entity-type"),
+    entity_slug: str | None = typer.Option(None, "--entity-slug"),
+    actor: str | None = typer.Option(None, "--actor"),
+    since: str | None = typer.Option(None, "--since", help="ISO time; decisions at or after it"),
+    limit: int = typer.Option(50, "--limit"),
+):
+    """The newest decisions this identity may see, one line each."""
+    rows = _decision_rows(root_type, root_slug, entity_type, entity_slug, actor, since, limit)
+    if not rows:
+        console.print("[dim]No decisions recorded for that selection.[/dim]")
+        return
+    for r in rows:
+        root = r["root_type"] + (f":{r['root_slug']}" if r["root_slug"] else "")
+        what = f"{r['entity_type']}:{r['entity_slug']}" if r["entity_slug"] else "-"
+        console.print(f"{r['ts'][:19]}  {r['actor']}  {root}  {what}  {r['kind']}/{r['action']}")
+
+
+@decisions_app.command(name="export")
+def decisions_export(
+    since: str | None = typer.Option(None, "--since", help="ISO time; decisions at or after it"),
+    fmt: str = typer.Option("jsonl", "--format", help="jsonl (one decision per line)"),
+    root_type: str | None = typer.Option(None, "--root-type"),
+    root_slug: str | None = typer.Option(None, "--root-slug"),
+    limit: int = typer.Option(100000, "--limit"),
+):
+    """Every decision this identity may see, as JSON lines on stdout (to look at the data while we iterate)."""
+    import json as _json
+
+    if fmt != "jsonl":
+        console.print(f"[red]Unknown format {fmt!r}: jsonl is the one export.[/red]")
+        raise typer.Exit(2)
+    for r in _decision_rows(root_type, root_slug, None, None, None, since, limit):
+        typer.echo(_json.dumps(r, sort_keys=True, default=str))
+
+
 if __name__ == "__main__":
     app()

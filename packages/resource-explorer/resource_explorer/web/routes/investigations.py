@@ -18,6 +18,8 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from resource_explorer import decision_log
+
 router = APIRouter()  # prefix/tags applied in web/app.py, matching every other route module
 
 
@@ -271,6 +273,11 @@ async def list_investigations(include_closed: bool = False) -> list[dict]:
 
 
 @router.post("/")
+@decision_log.route("define", "create", entity_type="investigation", stage="investigation",
+                    entity_slug=decision_log.result_slug,
+                    root=lambda kw: ("investigation", decision_log.result_slug(kw)),
+                    choice=lambda kw, r: decision_log.changes({}, {k: v for k, v in decision_log.body_of(kw, "req").items()
+                                                                   if v not in ("", None, [])}))
 async def create_investigation(req: InvestigationCreate) -> dict:
     if not req.display_name.strip():
         raise HTTPException(status_code=400, detail="display_name is required")
@@ -340,6 +347,9 @@ async def export_scope(slug: str):
 
 
 @router.post("/{slug}/members")
+@decision_log.route("define", "add_member", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"entity_type": kw["req"].entity_type, "entity_slug": kw["req"].entity_slug,
+                                               "state": kw["req"].state})
 async def add_member(slug: str, req: MemberAdd) -> list[dict]:
     """Add one resource to this investigation's working set.
 
@@ -364,6 +374,8 @@ async def add_member(slug: str, req: MemberAdd) -> list[dict]:
 
 
 @router.delete("/{slug}/members/{entity_type}/{entity_slug}")
+@decision_log.route("define", "remove_member", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"entity_type": kw["entity_type"], "entity_slug": kw["entity_slug"]})
 async def remove_member(slug: str, entity_type: str, entity_slug: str) -> list[dict]:
     reg, _inv = _require_change(slug)
     ws_slug = reg.investigation_working_set_slug(slug)
@@ -373,12 +385,16 @@ async def remove_member(slug: str, entity_type: str, entity_slug: str) -> list[d
 
 
 @router.post("/{slug}/close")
+@decision_log.route("define", "close", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"status": {"old": pre["item"].get("status", ""), "new": "closed"}})
 async def close_investigation(slug: str) -> dict:
     reg, _inv = _require_change(slug)
     return reg.close_investigation(slug)
 
 
 @router.post("/{slug}/suspend")
+@decision_log.route("define", "suspend", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"status": {"old": pre["item"].get("status", ""), "new": "suspended"}})
 async def suspend_investigation(slug: str) -> dict:
     """Pause without unbinding — see INVESTIGATION_STATUSES for why this is a
     different word from `closed` rather than the same action under a nicer name."""
@@ -387,6 +403,8 @@ async def suspend_investigation(slug: str) -> dict:
 
 
 @router.post("/{slug}/reopen")
+@decision_log.route("define", "reopen", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"status": {"old": pre["item"].get("status", ""), "new": "open"}})
 async def reopen_investigation(slug: str) -> dict:
     """The route that did not exist: `close` had no way back except a direct
     SQL update, which is what turned one accidental click into a data-recovery
@@ -396,6 +414,11 @@ async def reopen_investigation(slug: str) -> dict:
 
 
 @router.put("/{slug}/egeria-project")
+@decision_log.route("define", "link", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: decision_log.changes(pre["item"], {
+                        "egeria_project_guid": kw["req"].egeria_project_guid,
+                        "egeria_project_qualified_name": kw["req"].egeria_project_qualified_name})
+                    | {"status": kw["req"].status})
 async def bind_egeria_project(slug: str, req: EgeriaProjectBinding) -> dict:
     """Bind (or clear) this investigation's Egeria Project.
 
@@ -441,6 +464,10 @@ async def bind_egeria_project(slug: str, req: EgeriaProjectBinding) -> dict:
 
 
 @router.post("/{slug}/promote")
+@decision_log.route("promote", "promote", entity_type="investigation", stage="investigation",
+                    root=lambda kw: ("investigation", kw["slug"]),
+                    choice=lambda kw, r: {k: v for k, v in decision_log.body_of(kw, "req").items()
+                                          if k in ("project_classification", "visibility")} or {"promoted": True})
 async def promote_to_egeria(slug: str, req: PromoteRequest | None = None) -> dict:
     """Create the Egeria side of this investigation — Project, working-set
     Collection, ResourceList and CollectionMembership.
@@ -510,6 +537,8 @@ async def promote_to_egeria(slug: str, req: PromoteRequest | None = None) -> dic
 
 
 @router.post("/{slug}/journal/publish")
+@decision_log.route("publish", "publish", entity_type="investigation", stage="investigation",
+                    root=lambda kw: ("investigation", kw["slug"]))
 async def publish_journal(slug: str, request: Request) -> dict:
     """Send the signed-in user's own journal entries to the investigation's Egeria Project, one Note each in the
     Project's NoteLog (`feedback_egeria.publish_my_feedback`, the machinery a resource's Publish uses). Entries
@@ -536,6 +565,9 @@ async def publish_journal(slug: str, request: Request) -> dict:
 
 
 @router.patch("/{slug}")
+@decision_log.route("define", "edit", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: decision_log.changes(
+                        pre["item"], kw["req"].model_dump(exclude_unset=True)) or {"unchanged": True})
 async def update_investigation(slug: str, req: InvestigationUpdate) -> dict:
     """Rename or re-describe. The slug is an identifier and never changes —
     members, the Egeria binding and inherited context rows all reference it."""
@@ -586,6 +618,10 @@ async def delete_investigation_preview(slug: str) -> dict:
 
 
 @router.delete("/{slug}")
+@decision_log.route("define", "delete", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    external=True,
+                    choice=lambda kw, r, pre: {"deleted": True, "in_egeria_too": bool(kw.get("egeria")),
+                                               "status_before": pre["item"].get("status", "")})
 async def delete_investigation(slug: str, egeria: bool = False, confirmed: str = "") -> dict:
     """Delete an investigation: permanent in Resource Explorer. Its owner or a Portal admin or curator only.
 
@@ -627,6 +663,11 @@ async def delete_investigation(slug: str, egeria: bool = False, confirmed: str =
 
 
 @router.post("/{slug}/reclassify")
+@decision_log.route("define", "reclassify", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: decision_log.changes(pre["item"], {
+                        "project_classification": kw["req"].project_classification,
+                        "visibility": kw["req"].visibility, "hypothesis": kw["req"].hypothesis or None})
+                    or {"unchanged": True})
 async def reclassify_investigation(slug: str, req: ReclassifyRequest) -> dict:
     """Change the classification, moving the Egeria elements with it.
 
@@ -769,6 +810,11 @@ async def get_dispositions(slug: str) -> dict:
 
 
 @router.post("/{slug}/dispositions/{entity_type}/{entity_slug}")
+@decision_log.route("disposition", lambda kw: "set" if kw.get("disposition") else "clear", atomic=True,
+                    entity_type=lambda kw: kw["entity_type"], entity_slug=lambda kw: kw["entity_slug"],
+                    stage="investigation", root=lambda kw: ("investigation", kw["slug"]),
+                    offer=lambda kw: decision_log.working_set_offer(),
+                    choice=lambda kw, r: {"disposition": kw.get("disposition") or "undecided"})
 async def set_disposition(slug: str, entity_type: str, entity_slug: str,
                           disposition: str = "", rationale: str = "") -> dict:
     """Set (or clear) a resource's disposition within this investigation.

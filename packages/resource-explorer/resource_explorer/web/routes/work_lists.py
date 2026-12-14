@@ -16,6 +16,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from resource_explorer import decision_log
 from resource_explorer.work_lists import WorkLists
 
 log = logging.getLogger(__name__)
@@ -129,6 +130,15 @@ async def list_work_lists(investigation: str = "") -> list[dict]:
 
 
 @router.post("/")
+@decision_log.route("define", "create", entity_type="work_list", stage="scouting",
+                    entity_slug=decision_log.result_slug,
+                    root=lambda kw: ("work_list", decision_log.result_slug(kw)),
+                    choice=lambda kw, r: {"display_name": decision_log.body_of(kw)["display_name"],
+                                          "entity_type": kw["body"].entity_type,
+                                          "investigation": kw["body"].investigation,
+                                          "members": [*kw["body"].entity_slugs,
+                                                      *(m.entity_slug for m in kw["body"].members
+                                                        if getattr(m, "entity_slug", ""))][:200]})
 async def create_work_list(body: WorkListCreate, request: Request) -> dict:
     from resource_explorer.member_assets import MEMBER_ENTITY_TYPES
 
@@ -391,6 +401,8 @@ class HiddenBody(BaseModel):
 
 
 @router.put("/{slug}/hidden")
+@decision_log.route("define", "hide", entity_type="work_list", stage="scouting", before=decision_log.work_list_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"hidden": bool(kw["body"].hidden)})
 async def set_work_list_hidden(slug: str, body: HiddenBody) -> dict:
     """Hide or unhide the list for the signed-in person only (W38). Anyone may, for themselves."""
     wls = WorkLists()
@@ -419,6 +431,9 @@ def _may_delete(request: Request, wl: dict, caller: str) -> bool:
 
 
 @router.delete("/{slug}")
+@decision_log.route("define", "delete", entity_type="work_list", stage="scouting", before=decision_log.work_list_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"deleted": True,
+                                               "members": len(pre["item"].get("members") or pre["item"].get("entity_slugs") or [])})
 async def delete_work_list(slug: str, request: Request) -> dict:
     """Remove the list locally. Any Egeria Collection it published stays.
 
@@ -455,6 +470,8 @@ async def delete_work_list(slug: str, request: Request) -> dict:
 
 
 @router.post("/{slug}/members")
+@decision_log.route("define", "add_member", entity_type="work_list", stage="scouting", before=decision_log.work_list_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"entity_slug": kw["body"].entity_slug, "entity_type": kw["body"].entity_type})
 async def set_member(slug: str, body: MemberUpdate) -> dict:
     from resource_explorer.member_assets import MEMBER_ENTITY_TYPES
 
@@ -472,6 +489,8 @@ async def set_member(slug: str, body: MemberUpdate) -> dict:
 
 
 @router.delete("/{slug}/members/{entity_slug}")
+@decision_log.route("define", "remove_member", entity_type="work_list", stage="scouting", before=decision_log.work_list_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"entity_slug": kw["entity_slug"], "entity_type": kw.get("entity_type") or ""})
 async def remove_member(slug: str, entity_slug: str, entity_type: str = "") -> dict:
     """Remove one member. `entity_type` is needed only when two kinds in the list share the slug (422 otherwise)."""
     wls = WorkLists()
@@ -489,6 +508,9 @@ UNLINK_HIDDEN_WORDS = "This list belongs to an investigation you can't change."
 
 
 @router.put("/{slug}/investigation")
+@decision_log.route("define", "attach", entity_type="work_list", stage="scouting", before=decision_log.work_list_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: decision_log.changes(pre["item"], {"investigation": kw["body"].investigation})
+                    or {"unchanged": True})
 async def link_investigation(slug: str, body: LinkInvestigation) -> dict:
     """Tag a saved list with the investigation it belongs to (or untag it).
 
@@ -526,6 +548,9 @@ async def link_investigation(slug: str, body: LinkInvestigation) -> dict:
 
 
 @router.post("/{slug}/add-to-investigation")
+@decision_log.route("define", "attach", entity_type="work_list", stage="scouting", before=decision_log.work_list_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"added_to_investigation": kw["body"].investigation,
+                                               "entity_slugs": list(kw["body"].entity_slugs or [])[:200]})
 async def add_to_investigation(slug: str, body: AddToInvestigation) -> dict:
     """Put this list's members (or the ticked subset) in an investigation's scope.
 
@@ -590,6 +615,9 @@ async def add_to_investigation(slug: str, body: AddToInvestigation) -> dict:
 
 
 @router.post("/{slug}/promote")
+@decision_log.route("promote", "promote", entity_type="work_list", stage="scouting", atomic=True,
+                    root=lambda kw: ("work_list", kw["slug"]),
+                    choice=lambda kw, r: {"survivors": list(kw["body"].survivors)[:200]})
 async def promote(slug: str, body: PromoteRequest) -> dict:
     """The survivors become a new, narrower list that records its parent."""
     try:
@@ -617,6 +645,8 @@ async def reapply(slug: str, body: ReapplyRequest) -> dict:
 
 
 @router.post("/{slug}/publish")
+@decision_log.route("publish", "publish", entity_type="work_list", stage="scouting",
+                    root=lambda kw: ("work_list", kw["slug"]))
 async def publish(slug: str) -> dict:
     """Publish to Egeria as a `WorkingSet` Collection.
 

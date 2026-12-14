@@ -9,6 +9,8 @@ import logging
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from resource_explorer import decision_log
+
 log = logging.getLogger(__name__)
 router = APIRouter()
 
@@ -1067,6 +1069,9 @@ class CatalogueDepthOfferOutcome(BaseModel):
 
 
 @router.post("/{slug}/curate/commits/{cid}/layer2-offer")
+@decision_log.route("proposal", lambda kw: decision_log.depth_offer_action(kw["body"].outcome), atomic=True,
+                    entity_type="repo", stage="curate", offer=lambda kw: {"commit_id": kw["cid"]},
+                    choice=lambda kw, r: {"outcome": kw["body"].outcome})
 async def record_catalogue_depth_offer(slug: str, cid: str, body: CatalogueDepthOfferOutcome,
                                        request: Request) -> dict:
     """Record the outcome of the layer-2 catalogue-depth offer on ONE
@@ -1430,6 +1435,7 @@ async def refresh_project(slug: str) -> RefreshResult:
 
 
 @router.delete("/{slug}")
+@decision_log.route("remove", "remove", entity_type="repo", choice={"removed": True})
 async def remove_project(slug: str) -> dict:
     from resource_explorer.registry import ProjectRegistry
     from resource_explorer.vector_store_pg import MultiCollectionStore
@@ -1578,6 +1584,9 @@ async def post_scope_events(slug: str, body: ScopeEventsRequest, request: Reques
 
 
 @router.post("/{slug}/sub-resources/catalog", response_model=SubResourceCatalogResult)
+@decision_log.route("scope", "confirm", entity_type="repo", stage="catalogue",
+                    choice=lambda kw, r: {"items": [i.locator for i in kw["body"].items][:200],
+                                          "kinds": sorted({i.kind for i in kw["body"].items})})
 async def catalog_sub_resources(slug: str, body: SubResourceCatalogRequest, request: Request) -> SubResourceCatalogResult:
     """Publish exactly the items the selection record says are chosen (files and folders), plus the container
     folders a file needs (Egeria's NestedFile needs a FileFolder), as FileFolder/DataFile assets under the
@@ -1619,6 +1628,8 @@ async def catalog_sub_resources(slug: str, body: SubResourceCatalogRequest, requ
 
 
 @router.delete("/{slug}/sub-resources")
+@decision_log.route("remove", "remove", entity_type="repo",
+                    choice=lambda kw, r: {"removed": kw.get("locator") or ""})
 async def uncatalog_sub_resource(slug: str, locator: str = "") -> dict:
     """Reversible (D4) — removes RE's local tracking record only; does not
     touch anything already published to Egeria. locator is a query param
@@ -1804,6 +1815,9 @@ class ConfirmDependencies(BaseModel):
 
 
 @router.post("/{slug}/dependencies/confirm")
+@decision_log.route("proposal", lambda kw: decision_log.verdict_action(kw["body"].verdict),
+                    entity_type="repo", stage="analysis",
+                    choice=lambda kw, r: {"keys": list(kw["body"].keys)[:200], "verdict": kw["body"].verdict})
 def confirm_dependencies(slug: str, body: ConfirmDependencies, request: Request) -> dict:
     """A person confirms (or withdraws) proposed RUNTIME dependency rows. Append-only: a change is a new
     entry. Returns the table re-read, so the screen's words come from the record."""
@@ -1930,6 +1944,12 @@ class PromoteSelection(BaseModel):
 
 
 @router.post("/{slug}/members/{analysis_id}/promote")
+@decision_log.route("promote", "promote", entity_type="repo", stage="analysis", external=True,
+                    offer=lambda kw: {"analysis_id": kw["analysis_id"], "total": kw["body"].total,
+                                      "metric": kw["body"].metric, "facet": kw["body"].facet,
+                                      "run_at": kw["body"].run_at},
+                    choice=lambda kw, r: {"action": kw["body"].action, "investigation": kw["body"].investigation,
+                                          "members": list(kw["body"].members)[:200]})
 def promote_members(slug: str, analysis_id: str, body: PromoteSelection, request: Request,
                     entity_type: str = _REQUIRED_KIND) -> dict:
     """Promote a member-list selection: to a work list (I will deal with
@@ -2032,6 +2052,9 @@ def curate_plan(slug: str) -> dict:
 
 
 @router.post("/{slug}/curate/commit")
+@decision_log.route("proposal", "confirm", entity_type="repo", stage="curate", external=True,
+                    choice=lambda kw, r: {"confirm": list(kw["body"].confirm)[:200], "data_files": kw["body"].data_files,
+                                          "resurvey_stale": kw["body"].resurvey_stale})
 def curate_commit(slug: str, body: CurateSelection, request: Request) -> dict:
     """Catalogue →. Records the act (who, when, what was selected, what the
     manifest said), logs an activity entry the pane polls, and enqueues the
@@ -2482,6 +2505,10 @@ class BranchVerdicts(BaseModel):
 
 
 @router.post("/{slug}/components/verdicts")
+@decision_log.route("proposal", lambda kw: decision_log.verdict_action(kw["body"].verdict),
+                    entity_type="repo", stage="analysis", external=True,
+                    choice=lambda kw, r: {"scope_locators": list(kw["body"].scope_locators)[:200],
+                                          "verdict": kw["body"].verdict, "only_scopes": list(kw["body"].only_scopes)[:200]})
 def branch_verdicts(slug: str, body: BranchVerdicts, request: Request) -> dict:
     """Accept or reject at the branch. One verdict row per scope given -- a
     branch path is a scope like any other, and every component under it
@@ -2540,6 +2567,7 @@ def architecture_publish_plan(slug: str) -> dict:
 
 
 @router.post("/{slug}/architecture/publish")
+@decision_log.route("publish", "publish", entity_type="repo", stage="analysis")
 def architecture_publish(slug: str, request: Request) -> dict:
     """Publish for the architecture: the one verb that writes accepted components and blueprints to Egeria.
     Queues ONE run (kind publish_architecture) for the items in the plan, so the pane returns at once. With
