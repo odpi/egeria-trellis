@@ -518,6 +518,22 @@ def _private_kind_problem(registry, kind: str, slug: str, viewer_id: str) -> dic
     return {"line": f"Not published · publishing from a private investigation {not_yet}", "action": None}
 
 
+#: The refusal mount_source.SourceChanged writes: a local path that now comes from another server or disk.
+SOURCE_CHANGED_MARK = " now comes from "
+ACCEPT_SOURCE_WORDS = "Accept the new source"
+
+
+def _source_changed_problem(kind: str, slug: str, why: str) -> dict:
+    """"<path> now comes from <new>, not <old>" as the line; the next action accepts the new source (asked first). The
+    other way out, remounting the old source, needs no press: the next walk finds it unchanged."""
+    said = next((p.strip() for p in why.split(" · ") if SOURCE_CHANGED_MARK in p), why)
+    return {"line": f"Not read · {said}",
+            "action": {"kind": "accept_source", "words": ACCEPT_SOURCE_WORDS, "entity_slug": slug,
+                       "confirm": f"{said}. Accept it as this file system's source from now on? Its walks and history "
+                                  "then continue from the new source. If this is the wrong share or disk, remount the "
+                                  "right one instead and walk again."}}
+
+
 #: The stages a run happens on; a failure's link opens the one it ran on (Scouting when the row does not say).
 RUN_STAGES = ("scouting", "discovery", "assessment", "analysis")
 
@@ -539,6 +555,8 @@ def last_run_problem(registry, kind: str, slug: str, act: dict, *, viewer_id: st
         return None
     if PRIVATE_KIND_MARK in why and "not built yet" in why:
         got = _private_kind_problem(registry, kind, slug, viewer_id)
+    elif kind == "filesystem" and SOURCE_CHANGED_MARK in why and "nothing read" in why:
+        got = _source_changed_problem(kind, slug, why)
     elif act.get("last_run_overview"):
         got = {"line": f"{why.split(':', 1)[0].replace(' failed', ' did not finish')} of the overview", "action": None}
     else:
@@ -735,6 +753,10 @@ def _filesystem(registry, slug: str) -> dict:
               else _part("not surveyed yet")]
     if ran_at:
         status.append(_part("data classes matched", ran_at))
+    from resource_explorer import mount_source
+
+    if (where := mount_source.describe(fs)):
+        status.append(_part(where))       # where the path comes from: "on fileserver · SMB", or "local disk"
 
     needs: list[dict] = []
     to_review = to_send = 0

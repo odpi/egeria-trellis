@@ -26,6 +26,8 @@ import uuid
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 
+from resource_explorer.mount_source import SourceChanged
+
 log = logging.getLogger(__name__)
 
 RUN_KIND = "filesystem_press_run"
@@ -359,6 +361,10 @@ def run(target: dict, result_ref: str):
         words = f"refused · {str(exc.detail)[:200]}"
         _close(registry, result_ref, what, by, "error", words, publish, press, chain)
         return RunOutcome(state="failed", error=str(exc.detail)[:200])
+    except SourceChanged as exc:
+        words = f"refused · {exc}"           # the path now comes from another source: nothing was read
+        _close(registry, result_ref, what, by, "error", words, publish, press, chain)
+        return RunOutcome(state="failed", error=str(exc))
     except Exception as exc:  # noqa: BLE001 -- said in words on the row; the run is failed, not lost
         log.exception("%s %s on %s failed", RUN_KIND, press, slug)
         words = f"failed · {type(exc).__name__}: {str(exc)[:160]}"

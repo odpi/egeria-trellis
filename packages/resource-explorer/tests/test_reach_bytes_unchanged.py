@@ -139,7 +139,12 @@ def _pin(obj):
 def rendered(request, tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
+    from resource_explorer import mount_source
     from resource_explorer.auth import create_access_token
+
+    # NOTHING recorded includes the mount source: with no mount table to read, the walk records none (mount_source.check
+    # returns None), so this pins the same bytes. A recorded source is pinned in tests/test_mount_source.py.
+    monkeypatch.setattr(mount_source, "read_mounts", lambda: None)
     from resource_explorer.registry import FileSystemEntity, ProjectRegistry
     from resource_explorer.surveyors.filesystem.local_filesystem_surveyor import LocalFileSystemSurveyor
     from resource_explorer.web.app import app

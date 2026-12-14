@@ -145,9 +145,17 @@ class LocalFileSystemSurveyor:
         `content_work` says which content work this walk may do (T71-3a): `None` is the default walk's, which hashes no file
         and reads no narrative head (the operator's environment can switch either on); `ContentWork(hash=True)` is the
         Assessment hash pass; `ContentWork(heads=True)` reads the narrative heads (Discovery)."""
+        from resource_explorer import mount_source
+
+        # Before anything is read: the path must still come from the mount it was registered on (mount_source). A changed
+        # source raises SourceChanged here, with its own words; nothing is walked or written.
+        first_seen = mount_source.check(self.filesystem) if self.root_path.is_dir() else None
         survey_data = self._scan_structure(walk_extensions=walk_extensions, content_work=content_work)
         if profile_contents:
             self._profile_data_files(survey_data)
+        if first_seen is not None:
+            # A row from before sources were kept: recorded now that the walk has succeeded, and said.
+            survey_data["mount_source_note"] = mount_source.record_first_seen(self.registry, self.filesystem, first_seen)
         return survey_data
 
     def _scan_structure(self, *, walk_extensions: bool = False, content_work: "we.ContentWork | None" = None) -> dict:

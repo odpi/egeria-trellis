@@ -1239,6 +1239,10 @@ def _run(fs_entity, registry, walk: dict, files: list[dict], run_id: str, *, por
             reachable, remote_error = False, str(exc)
     else:
         reachable = mount_reachable(root)
+        if reachable:
+            from resource_explorer import mount_source
+
+            mount_source.check(fs_entity)  # raises SourceChanged when the path now comes from another source: nothing read
     readable = readable_extensions()
     # The Delta tables among the walk's data files: the folder holding each `_delta_log/` ("" for one at the root).
     delta_tables = {f["file_path"].partition(f"{DELTA_LOG}/")[0].rstrip("/") for f in files
