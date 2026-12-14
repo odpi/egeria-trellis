@@ -324,12 +324,21 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
     catalog = _catalog()
     lead = _lead(fork)
     threshold = ask_threshold_seconds("filesystem")
+    from resource_explorer import walk_reuse
+
     out = []
+    memo: dict = {}
     for stage in STAGES:
         steps, total, all_measured = [], 0.0, True
         for n, s in enumerate(steps_for(stage, lead), start=1):
             cc = s.cost_class or catalog.get(s.catalog_id, "")
-            est = estimate(registry, slug, s, files)
+            # T71 S8f: a walk or check the run would not repeat (a fresh stored one is used) costs nothing here, and says so.
+            reuse = walk_reuse.plan_words(registry, slug, s.id, s.press, s.content, lead=lead,
+                                          memo=memo)
+            est = ({"measured": True, "seconds": 0.0, "words": reuse["words"], "reused": True}
+                   if reuse and reuse.get("words") else estimate(registry, slug, s, files))
+            if reuse and reuse.get("why"):
+                est["walks_because"] = reuse["why"]
             if est["seconds"] is None:
                 all_measured = False
             else:

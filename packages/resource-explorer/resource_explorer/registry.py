@@ -16713,6 +16713,13 @@ class ProjectRegistry:
             result.append(d)
         return result
 
+    def set_filesystem_survey_data(self, survey_id: int, survey_data: dict) -> None:
+        """Replace one stored survey row's blob (T71 S8f: narrative heads read later from that walk's own rows are kept on
+        the walk's row, so they name the walk they came from). Counts and times are untouched."""
+        with self._conn() as conn:
+            conn.execute("UPDATE filesystem_surveys SET survey_data = ? WHERE id = ?",
+                         (json.dumps(survey_data), int(survey_id)))
+
     def newest_narratives_survey(self, fs_slug: str) -> dict | None:
         """TR-107 D-107-9: the survey row `narrative_docs.newest_narratives` selects, decoding rows one at a time instead
         of all of them. A read only; not a survey writer.
