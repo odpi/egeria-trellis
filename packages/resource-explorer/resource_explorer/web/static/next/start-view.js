@@ -21,7 +21,8 @@
  * `onAdd(kind)` (open that kind's existing register flow). Pure functions are exported for the tests. */
 import { getStartCards, getStartCard, queueRepoScoutingScan, getFolderSurvey,
   queueFilesystemPress, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData,
-  attachFilesystemRoot, runFilesystemStageSurvey, runDatabaseChain, runFilesystemWithPrerequisites } from '/static/re-api.js';
+  attachFilesystemRoot, runFilesystemStageSurvey, runDatabaseChain, runFilesystemWithPrerequisites,
+  removeInvestigationMember } from '/static/re-api.js';
 import { kindNoun, kindTitle } from '/static/next/kind-names.js';
 import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { QUEUE_WORDS, pressLineOf, followPress } from '/static/next/fs-press-queue.js';
@@ -57,6 +58,8 @@ export const START_WORDS = {
   // A button that cannot run here is never drawn disabled: its reason is said, and the workbench is offered instead.
   instead: (state) => (state === 'reimport' || state === 'could_not_read' ? 'Open it in the workbench' : 'Survey it in the workbench'),
   lastFailed: (why) => `The last run failed: ${why}`,
+  why: 'Why?',
+  takenOut: 'Taken out of the investigation. Publish it again when you are ready.',
   countedOn: (iso) => `(counted ${String(iso || '').slice(0, 10)})`,
   started: 'started; this card updates when it finishes',
   noNeeds: 'Nothing needs you right now.',
@@ -101,6 +104,8 @@ export const SECTION_SELECTORS = {
   description: '[data-curate-describe-head]',
   // An open dataset's page has its own publish block (open-data-kind.js), with no Curate publish status.
   publish: '[data-publish-status], [data-od-publish]',
+  // T71-8b: a failed run opens where it ran: a file system's survey card on that stage.
+  'survey-card': '[data-fs-card]',
 };
 
 /** Whether `el` is drawn: neither it nor a parent is `hidden` (an inactive Curate tab's panel is). */
@@ -152,6 +157,7 @@ export const LINE_HELP = {
   unread: 'Opens the workbench, where this can be read again.',
   stale: 'The last survey or import is out of date.',
   lastFailed: 'The newest run on this resource failed; the reason is shown.',
+  takeOut: 'Asks first, then removes it from your private investigation.',
   inFlight: 'A run is in progress; this card follows it.',
   status: 'When this resource was last surveyed, matched or read.',
 };
@@ -479,6 +485,18 @@ export function cardHeadHtml(head, { order = '' } = {}) {
 }
 
 /** The detail part of a card. `ui` = { line, error } from a press this page started. */
+/** T71-8b: a refusal or failure on a card is one plain line (what did not happen), its next action, and the server's
+ *  own words behind "Why?". The action is a button: take it out of the investigation (asked first), or open it. */
+export function problemHtml(p) {
+  const a = p.action || null;
+  const act = !a ? '' : a.kind === 'take_out'
+    ? `<button type="button" data-start-take-out ${helpAttr(LINE_HELP.takeOut)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(a.words)}</button>`
+    : a.link ? `<button type="button" data-start-link="${linkAttr(a.link)}" data-start-problem-open ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(a.words)}</button>` : '';
+  return `<div data-start-last-failed ${helpAttr(LINE_HELP.lastFailed)} class="mt-s1 text-provenance text-state-warn">${esc(p.line)}</div>
+    ${act ? `<div data-start-problem-action class="mt-[2px]">${act}</div>` : ''}
+    ${p.why ? `<details data-start-why-more class="mt-[2px] text-provenance text-ink-muted"><summary class="cursor-pointer">${esc(START_WORDS.why)}</summary><div data-start-why-text class="mt-[2px]">${esc(p.why)}</div></details>` : ''}`;
+}
+
 export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const nums = (card.numbers || []).slice(0, 3);
   const never = nums.length && nums.every((n) => n.state === 'not_surveyed');
@@ -491,7 +509,8 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const why = card.button && card.button.why && !card.button.enabled && !never
     ? `<div data-start-why class="mt-[2px] text-provenance text-ink-muted">${esc(card.button.why)}</div>` : '';
   const lastFailed = card.last_run_failed && !card.in_flight
-    ? `<div data-start-last-failed ${helpAttr(LINE_HELP.lastFailed)} class="mt-s1 text-provenance text-state-warn">${esc(START_WORDS.lastFailed(card.last_run_failed))}</div>` : '';
+    ? (card.last_run_problem ? problemHtml(card.last_run_problem)
+      : `<div data-start-last-failed ${helpAttr(LINE_HELP.lastFailed)} class="mt-s1 text-provenance text-state-warn">${esc(START_WORDS.lastFailed(card.last_run_failed))}</div>`) : '';
   const status = line && !never ? `<div data-start-status ${helpAttr(LINE_HELP.status)} class="mt-s1 text-provenance text-ink-muted">${esc(line)}</div>` : '';
   const st = card.stale || {};
   const stale = (st.stale ? `<div data-start-stale ${helpAttr(LINE_HELP.stale)} class="mt-[2px] text-provenance text-state-warn">${esc(`Stale: ${st.why}`)}</div>` : '')
@@ -865,6 +884,25 @@ export function mountStart(host, deps = {}) {
     await readCard(key);
   };
 
+  // T71-8b: the refusal's next action. Asked first; the card is read again after, so its button and line follow.
+  const takeOut = async (key) => {
+    const a = (((details.get(key) || {}).last_run_problem) || {}).action || {};
+    if (a.kind !== 'take_out') return;
+    const ok = await inPageConfirm({ title: a.words, message: a.confirm || '', confirmLabel: a.words });
+    if (!ok) return;
+    const u = { line: '', error: '', busy: true };
+    ui.set(key, u);
+    paint(key);
+    try {
+      await removeInvestigationMember(a.investigation, a.entity_type, a.entity_slug);
+      u.line = START_WORDS.takenOut;
+    } catch (e) {
+      u.error = START_WORDS.runFailed((e && e.message) || String(e));
+    }
+    u.busy = false;
+    await readCard(key);
+  };
+
   function bindCard(key) {
     const el = cardEl(key);
     if (!el || el.dataset.bound === '1') return;
@@ -876,6 +914,7 @@ export function mountStart(host, deps = {}) {
       if (!t || !el.contains(t)) return;
       if (t.hasAttribute('data-start-open')) { onOpen({ type: head.kind, resource: head.slug }); return; }
       if (t.hasAttribute('data-start-run')) { if (!t.disabled) press(key, t.dataset.startRun); return; }
+      if (t.hasAttribute('data-start-take-out')) { takeOut(key); return; }
       if (t.hasAttribute('data-start-link')) {
         let link = null;
         try { link = JSON.parse(t.dataset.startLink); } catch { link = null; }
