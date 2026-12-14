@@ -683,11 +683,12 @@ export const STAGE_ACTS = {
 };
 
 /** S8e: each result section's home stage (BRIEF-T71-3's stage surveys: Scouting walks; Discovery reads narrative heads;
- *  Assessment checks layout conformance, permissions, duplicates and activity; Analysis profiles, matches classes and
- *  reads Layout Signals and Change). A stage page draws its own sections in full and folds the others to one line each.
+ *  Assessment checks layout conformance, permissions, duplicates and activity; Analysis profiles, matches classes, reads
+ *  narrative files in full, and reads Layout Signals and Change). "Narrative files, read in full" is the Analysis step's
+ *  result (its press, read-narratives, is Analysis's); the heads the walk found stay in Walk measures. A stage page draws its own sections in full and folds the others to one line each.
  *  Layouts have two homes: suggestions on Discovery, conformance on Assessment (the full profile list folded on both).
  *  The derived steps split by stage: `DERIVED_ANALYSIS` on Analysis, the rest on Assessment. */
-export const SECTION_HOME = { files: ['scouting'], measures: ['scouting'], narrative: ['discovery'], layout: ['discovery', 'assessment'],
+export const SECTION_HOME = { files: ['scouting'], measures: ['scouting'], narrative: ['analysis'], layout: ['discovery', 'assessment'],
   'derived-assessment': ['assessment'], profiles: ['analysis'], classes: ['analysis'], 'derived-analysis': ['analysis'] };
 export const DERIVED_ANALYSIS = new Set(['fs_layout_signals', 'fs_change_rates']);
 export const STAGE_LABEL = { scouting: 'Scouting', discovery: 'Discovery', assessment: 'Assessment', analysis: 'Analysis' };
@@ -855,8 +856,8 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   let layoutCompareError = '';                     // RE layout L5: the last Compare press's own sentence
   let layoutCompareBusy = '';                      // RE layout L5: 'layout-compare:<profile id>' while that press runs
   let queuedLine = '';                             // TR-71: the one line of a queued press (its own words), until the next press
-  const stageUi = { line: '', error: '', last: '' };
-  const touched = new Map();                       // S8e: the folds a person toggled, by detailsKey: kept across redraws  // the stage survey's running line, its failures, and how its last run ended
+  const stageUi = { line: '', error: '', last: '' };  // the stage survey's running line, its failures, and how its last run ended
+  const touched = new Map();                       // S8e: the folds a person toggled, by detailsKey: kept across redraws
   const me = whoAmI();
   // Which sections start open: the press that just filled one, else the person's choice for this resource, else rows.
   const openMap = () => {

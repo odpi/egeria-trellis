@@ -83,9 +83,9 @@ test('S8e table: each stage draws its own sections in full, and no other stage\'
   const { host, fs } = await setUp();
   const want = {
     scouting: { keys: ['files', 'measures'], steps: [] },
-    discovery: { keys: ['layout', 'narrative'], steps: [] },
+    discovery: { keys: ['layout'], steps: [] },
     assessment: { keys: ['derived', 'layout'], steps: ['fs_activity', 'fs_duplicates'] },
-    analysis: { keys: ['classes', 'derived', 'profiles'], steps: ['fs_change_rates', 'fs_layout_signals'] },
+    analysis: { keys: ['classes', 'derived', 'narrative', 'profiles'], steps: ['fs_change_rates', 'fs_layout_signals'] },
   };
   for (const [stage, w] of Object.entries(want)) {
     host.innerHTML = fs.folderSurveyCardHtml(VIEW(), { stage });
