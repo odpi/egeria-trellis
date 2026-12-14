@@ -451,7 +451,8 @@ def _activity(registry, kind: str, slug: str) -> dict:
             label = _run_label(rows[0])
             stage = str(rows[0].get("intent") or "")
     return {"in_flight": bool(live), "in_flight_words": (live[0].get("summary") or live[0].get("operation") or "running")
-            if live else "", "last_activity_at": (rows[0].get("ts") if rows else None), "last_run_failed": failed,
+            if live else "", "in_flight_since": (live[0].get("ts") or None) if live else None,
+            "last_activity_at": (rows[0].get("ts") if rows else None), "last_run_failed": failed,
             "last_run_label": label, "last_run_overview": overview,
             "last_run_stage": "scouting" if overview else stage}
 
@@ -765,6 +766,12 @@ def _filesystem(registry, slug: str) -> dict:
                     needs.append(_need(to_send, "confirmed data class to publish",
                                        "confirmed data classes to publish",
                                        _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
+    # S8e: columns with a pattern no data class has are a need: a person may make a new data class for them. The link is
+    # Curate's data-class review, which already counts them (curate-bands.js patternedLineHtml); no new place.
+    patterned = int((match[2] or {}).get("patterned") or 0) if match != COULD_NOT_READ and len(match) > 2 else 0
+    if patterned:
+        needs.append(_need(patterned, "column may need a new data class", "columns may need a new data class",
+                           _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
     attach = _read("the reach check", lambda: needs_root_attach(registry, fs), "filesystem", slug)
     # T71-8a: Match's own input (data-file profiles) may be missing: then the button runs the missing step first.
     prereq = None

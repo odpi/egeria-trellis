@@ -31,6 +31,9 @@ export const LAYOUT_WORDS = {
   checking: 'Checking…',
   saved: (n, date) => `${n} chosen${date ? ` · saved ${date}` : ''}`,
   noneChosen: 'none chosen',
+  // S8e: a stage page's fold over the full list, and the line above it.
+  chooseFold: 'Choose layouts…',
+  chosenAre: (names) => `chosen: ${names.join(', ')}`,
   unsaved: (n) => `${n} selected · not saved yet`,
   signInToSave: 'Save is off: sign in to save a choice',
   saveHelp: 'Stores your choice for this file system. Nothing is checked until you press Check layout.',
@@ -194,6 +197,13 @@ export function layoutResultHtml(step) {
 
 /** The section's body. `ui` = { data, error, draft, signedIn, busy, step, walkKept }. `data` is GET /layout-profiles, or
  *  null while it could not be read (then `error` says why and nothing else is drawn but the result). */
+/** S8e: on a stage page the full profile list folds under "Choose layouts…"; this line, above it, names the chosen ones. */
+function chosenWords(data) {
+  const chosen = (data && data.chosen) || [];
+  if (!chosen.length) return LAYOUT_WORDS.noneChosen;
+  return LAYOUT_WORDS.chosenAre(chosen);   // a profile is named by its id, as in the list
+}
+
 export function layoutBodyHtml(ui) {
   const W = LAYOUT_WORDS;
   const { data, error, draft, signedIn, busy, step, walkKept } = ui;
@@ -212,9 +222,11 @@ export function layoutBodyHtml(ui) {
     class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(label)}</button>`;
   return `<div data-fs-layout>${basis}
     ${suggestionsHtml(ui)}
+    ${ui.foldList ? `<div data-fs-layout-chosen class="mt-s2 text-caveat text-ink">${esc(chosenWords(data))}</div>
+    <details data-fs-layout-choose class="mt-[2px]"><summary class="cursor-pointer text-provenance text-ink-muted">${esc(W.chooseFold)}</summary>` : ''}
     <div class="mt-s2 text-caveat text-ink">${esc(W.choose(LAYOUT_PROFILE_CAP))}</div>
     ${profilesDirHtml(data.profiles_dir)}
-    ${profileListHtml(data, draft, signedIn)}
+    ${profileListHtml(data, draft, signedIn)}${ui.foldList ? '</details>' : ''}
     <div class="mt-s2 flex flex-wrap items-baseline gap-s2">
       <span data-fs-layout-status class="text-caveat text-ink-muted">${esc(status)}</span>
       ${btn('layout-save', busy === 'layout-save' ? W.saving : W.save, saveOn, W.saveHelp)}

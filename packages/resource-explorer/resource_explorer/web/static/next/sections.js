@@ -45,3 +45,9 @@ export function sectionStartsOpen({ rows = 0, hasTable = false, pref = '', justF
   if (pref === 'collapsed') return false;
   return !hasTable && Number(rows) <= threshold;
 }
+
+/** S8e: a <details>'s stable key across redraws: its data-* attributes, sorted ('' when it has none). A page that redraws
+ *  while a run is polled uses it to keep the folds a person opened. */
+export function detailsKey(d) {
+  return [...d.attributes].filter((a) => a.name.startsWith('data-')).map((a) => `${a.name}=${a.value}`).sort().join('&');
+}

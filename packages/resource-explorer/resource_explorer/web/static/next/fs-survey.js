@@ -40,10 +40,14 @@ import { LAYOUT_STEP, LAYOUT_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, l
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
 import { fmtBytesDecimal as fmtBytes } from '/static/next/stages/native-report.js';
 import { whenMs, localTime, daysSince } from '/static/next/format.js';
-import { readSectionPref, writeSectionPref, sectionStartsOpen } from '/static/next/sections.js';
+import { readSectionPref, writeSectionPref, sectionStartsOpen, detailsKey } from '/static/next/sections.js';
+export { detailsKey };
 
 /** Placeholder words, in one table, for the designer. */
 export const FOLDER_SURVEY_WORDS = {
+  // S8e: another stage's sections, one line each, folded; the link opens the stage that owns it.
+  fromOtherStages: 'From other stages…',
+  onStage: (label) => `on ${label}`,
   heading: 'Folder survey',
   // T71-8d: Discovery's "what is in here?", from the walk's names only.
   contentsPress: 'Kinds of content and layouts',
@@ -678,6 +682,33 @@ export const STAGE_ACTS = {
   analysis: ['profile', 'read-egeria', 'publish-profiles', 'read-narratives', 'match-classes', 'derive'],
 };
 
+/** S8e: each result section's home stage (BRIEF-T71-3's stage surveys: Scouting walks; Discovery reads narrative heads;
+ *  Assessment checks layout conformance, permissions, duplicates and activity; Analysis profiles, matches classes and
+ *  reads Layout Signals and Change). A stage page draws its own sections in full and folds the others to one line each.
+ *  Layouts have two homes: suggestions on Discovery, conformance on Assessment (the full profile list folded on both).
+ *  The derived steps split by stage: `DERIVED_ANALYSIS` on Analysis, the rest on Assessment. */
+export const SECTION_HOME = { files: ['scouting'], measures: ['scouting'], narrative: ['discovery'], layout: ['discovery', 'assessment'],
+  'derived-assessment': ['assessment'], profiles: ['analysis'], classes: ['analysis'], 'derived-analysis': ['analysis'] };
+export const DERIVED_ANALYSIS = new Set(['fs_layout_signals', 'fs_change_rates']);
+export const STAGE_LABEL = { scouting: 'Scouting', discovery: 'Discovery', assessment: 'Assessment', analysis: 'Analysis' };
+
+/** The derived steps of one stage (`analysis` or else Assessment's); null when that leaves none. */
+function derivedOf(derived, stage) {
+  if (!derived || derived.error) return stage === 'assessment' ? derived : null;
+  const steps = (derived.steps || []).filter((s) => DERIVED_ANALYSIS.has(s.analysis_id) === (stage === 'analysis'));
+  return steps.length ? { ...derived, steps } : null;
+}
+
+/** One folded line for a section drawn on another stage: its heading and its one-line answer, from its own markup (the
+ *  text there is escaped already). '' when the section draws nothing. */
+export function foldedLine(html) {
+  if (!html || !html.trim()) return '';
+  const head = (html.match(/text-caps uppercase tracking-caps text-ink-muted">([^<]*)</) || [])[1] || '';
+  const answer = (html.match(/data-fs-section-answer> · ([^<]*)</) || html.match(/data-fs-narr-words>([^<]*)</)
+    || html.match(/data-fs-narr-priced="[a-z]+" class="[^"]*">([^<]*)</) || [])[1] || '';
+  return head ? `${head}${answer ? ` · ${answer}` : ''}` : '';
+}
+
 export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '', layout = null, queuedLine = '', stage = '', stageUi = null, oneStepOpen = false } = {}) {
   const W = FOLDER_SURVEY_WORDS;
   const reach = (view && view.reach) || {};
@@ -749,14 +780,33 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
     ${priceLineHtml(view && view.price)}
     ${besideEgeria && view && view.measure_price ? `<div data-fs-measure-price class="mt-[2px] text-caveat text-ink-muted">${esc(view.measure_price.words || W.notPriced)}</div>` : ''}
     ${error ? `<div data-fs-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}
-    ${folderResultsHtml(view, fold('files'), publishNote)}
-    ${walkMeasuresHtml(view && view.extensions, fold('measures'), publishNote, view && view.fidelity)}
-    ${narrativeDocsHtml(view && view.narrative_docs)}
-    ${fileProfilesHtml(view && view.file_profiles, fold('profiles'), read)}
-    ${classMatchHtml(view && view.class_match, fold('classes'))}
-    ${layoutSectionHtml(view, fold('layout'), layout)}
-    ${derivedHtml(view && view.derived, fold('derived'))}
+    ${resultSectionsHtml(view, { stage: own ? stage : '', fold, publishNote, read, layout })}
   </div>`;
+}
+
+/** The result sections. With no stage, all of them as before. On a stage page (S8e), that stage's own sections in full and
+ *  every other stage's under one folded "From other stages…", one line each with a link to the stage that owns it. */
+function resultSectionsHtml(view, { stage, fold, publishNote, read, layout }) {
+  const W = FOLDER_SURVEY_WORDS;
+  const d = view && view.derived;
+  const parts = [
+    ['files', () => folderResultsHtml(view, fold('files'), publishNote)],
+    ['measures', () => walkMeasuresHtml(view && view.extensions, fold('measures'), publishNote, view && view.fidelity)],
+    ['narrative', () => narrativeDocsHtml(view && view.narrative_docs)],
+    ['profiles', () => fileProfilesHtml(view && view.file_profiles, fold('profiles'), read)],
+    ['classes', () => classMatchHtml(view && view.class_match, fold('classes'))],
+    ['layout', () => layoutSectionHtml(view, fold('layout'), layout)],
+    ['derived-assessment', () => derivedHtml(stage ? derivedOf(d, 'assessment') : d, fold('derived'))],
+    ['derived-analysis', () => (stage ? derivedHtml(derivedOf(d, 'analysis'), fold('derived')) : '')],
+  ];
+  if (!stage) return parts.filter(([k]) => k !== 'derived-analysis').map(([, f]) => f()).join('\n    ');
+  const mine = parts.filter(([k]) => SECTION_HOME[k].includes(stage)).map(([, f]) => f()).join('\n    ');
+  const others = parts.filter(([k]) => !SECTION_HOME[k].includes(stage))
+    .map(([k, f]) => ({ home: SECTION_HOME[k][0], line: foldedLine(f()) })).filter((o) => o.line);
+  const fromOthers = others.length ? `
+    <details data-fs-other-stages class="mt-s3"><summary class="cursor-pointer text-provenance text-ink-muted">${esc(W.fromOtherStages)}</summary>
+      <ul class="mt-[2px] text-provenance">${others.map((o) => `<li data-fs-other-line="${esc(o.home)}">${o.line} · <button type="button" data-fs-go-stage="${esc(o.home)}" class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(W.onStage(STAGE_LABEL[o.home]))}</button></li>`).join('')}</ul></details>` : '';
+  return `${mine}${fromOthers}`;
 }
 
 /** F1 step 2 stage B: the "Layout profiles" section, above "Derived from the walk". `layout` = { draft, error, busy } (the
@@ -765,7 +815,7 @@ function layoutSectionHtml(view, fold, layout) {
   if (!view) return '';
   const step = layoutStepOf(view.derived);
   const data = view.layout_profiles || null;
-  const ui = { data, error: (layout && layout.error) || view.layout_profiles_error || '', draft: (layout && layout.draft) || new Set((data && data.chosen) || []),
+  const ui = { foldList: !!(layout && layout.foldList), data, error: (layout && layout.error) || view.layout_profiles_error || '', draft: (layout && layout.draft) || new Set((data && data.chosen) || []),
     signedIn: !!whoAmI(), busy: (layout && layout.busy) || '', step, walkKept: derivable(view).includes(LAYOUT_STEP),
     suggest: suggestStepOf(view.derived), suggestWalkKept: derivable(view).includes(SUGGEST_STEP),
     drift: view.layout_drift || null, driftError: view.layout_drift_error || '',
@@ -805,7 +855,8 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   let layoutCompareError = '';                     // RE layout L5: the last Compare press's own sentence
   let layoutCompareBusy = '';                      // RE layout L5: 'layout-compare:<profile id>' while that press runs
   let queuedLine = '';                             // TR-71: the one line of a queued press (its own words), until the next press
-  const stageUi = { line: '', error: '', last: '' };  // the stage survey's running line, its failures, and how its last run ended
+  const stageUi = { line: '', error: '', last: '' };
+  const touched = new Map();                       // S8e: the folds a person toggled, by detailsKey: kept across redraws  // the stage survey's running line, its failures, and how its last run ended
   const me = whoAmI();
   // Which sections start open: the press that just filled one, else the person's choice for this resource, else rows.
   const openMap = () => {
@@ -822,8 +873,18 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     const open = openMap();
     host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote, queuedLine, stage, stageUi,
       oneStepOpen: readSectionPref(storage(), me, slug, ONE_STEP_PREF) === 'open',
-      layout: { draft: layoutDraft, error: layoutError, busy: busy && busy.startsWith('layout-') ? busy : '',
+      layout: { foldList: !!STAGE_ACTS[stage], draft: layoutDraft, error: layoutError, busy: busy && busy.startsWith('layout-') ? busy : '',
         publishError: layoutPublishError, publishBusy: layoutPublishBusy, compareError: layoutCompareError, compareBusy: layoutCompareBusy } });
+    // S8e: a poll tick repaints the card while a run is in flight (followPress / followChain onTick -> paint), which drew
+    // every fold as the page would start it: one a person had just opened snapped shut. A fold the person toggled keeps
+    // that state across every redraw (keyed by its data-* attributes); the section a press just filled still opens once.
+    host.querySelectorAll('details').forEach((d) => {
+      const k = detailsKey(d);
+      if (!k) return;
+      if (touched.has(k) && !(filled && d.dataset.fsSection === filled)) d.open = touched.get(k);
+      const drawn = d.open;
+      d.addEventListener('toggle', () => { if (d.open !== drawn || touched.has(k)) touched.set(k, d.open); });
+    });
     host.querySelectorAll('[data-fs-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsAct, b)));
     host.querySelectorAll('[data-fs-stage-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsStageAct)));
     host.querySelectorAll('[data-fs-stage-run]').forEach((b) => b.addEventListener('click', () => runStage(b.dataset.fsStageRun)));
@@ -951,7 +1012,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
         // T71-8a: Match with its missing step first (the Assessment line's press), said before it starts, ONE run.
         const sens = (stagePlanOf(view && view.stage_surveys, 'assessment') || {}).sensitive || {};
         const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.prereqTitle(sens.label || 'both steps'),
-          message: STAGE_SURVEY_WORDS.prereqAsk(sens.reads || ''), confirmLabel: STAGE_SURVEY_WORDS.prereqYes });
+          message: STAGE_SURVEY_WORDS.prereqAsk(sens.reads || '', sens.label || ''), confirmLabel: STAGE_SURVEY_WORDS.prereqYes });
         if (ok) {
           const out = await runStageSurvey({ steps: [1, 2] }, {
             start: () => runFilesystemWithPrerequisites(slug, sens.for || 'match-classes'),

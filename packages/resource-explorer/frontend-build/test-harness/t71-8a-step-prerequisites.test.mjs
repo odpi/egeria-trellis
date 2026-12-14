@@ -73,7 +73,8 @@ test('BrainBox: Start names both steps; the press says what Profile reads, runs 
   await tick(60);
   const dialog = document.querySelector('[data-confirm-dialog]');
   assert.ok(dialog, 'said before it starts');
-  assert.match(text(dialog), /Profile data files reads file contents: reads at most 50\.0 MB of each data file/);
+  // S8e: plain words, "<step> needs <step> to run first. Profile reads …".
+  assert.match(text(dialog), /Match data classes needs Profile data files to run first\. Profile reads file contents: reads at most 50\.0 MB of each data file/);
   dialog.querySelector('[data-confirm-yes]').click();
   await tick(1400);
   assert.deepEqual(posts.map((p) => p.url), ['filesystems/brainbox/with-prerequisites'], 'one request, no Match of its own');

@@ -6191,18 +6191,25 @@ async function loadEnrichmentByAnalysisSummaryPane() {
 /** Why the survey list is not narrowed to the stage, in short words, from the route's own `scoping_reason`.
  *  `no_questions`: the question catalog has none for this kind of resource at this stage (nothing to retry).
  *  `none_resolved`: questions exist, no published survey is scoped to them (a retry can change that).
- *  No reason (an older server): the old words, which claimed more than the response shows. */
+ *  No reason (an older server): the old words, which claimed more than the response shows.
+ *  S8e: the two known reasons are said in plain words, as a fact and not a warning (scopeIsWarning). */
 export function scopeFallbackHtml(data, stage) {
   const retry = `<button type="button" data-act="rescope" class="cursor-pointer bg-transparent underline">retry</button>`;
   const kind = esc(apiEntityType(state.resourceType) || 'this kind');
+  const label = esc(String(stage || '').replace(/^./, (c) => c.toUpperCase()));
   if (data.scoping_reason === 'no_questions') {
-    return `<span data-scope-reason="no_questions">all stages — no ${esc(stage)} questions for a ${kind} yet</span>`;
+    return `<span data-scope-reason="no_questions">every survey is listed: none is marked for ${label} for a ${kind} yet</span>`;
   }
   if (data.scoping_reason === 'none_resolved') {
-    return `<span data-scope-reason="none_resolved">all stages — no published survey is scoped to ${esc(stage)} · ${retry}</span>`;
+    return `<span data-scope-reason="none_resolved">every survey is listed: none is marked for ${label} yet · ${retry}</span>`;
   }
   return `all tiers — stage filter unavailable · ${retry}`;
 }
+
+/** S8e: the scope badge is drawn as a warning only when the server gave no reason (an older server); a known reason is a
+ *  plain fact about the catalog, never red. */
+export const scopeIsWarning = (data, all) => data.scoping === 'full-scan' && all.length > 0
+  && !['no_questions', 'none_resolved'].includes(data.scoping_reason);
 
 /** Survey definition runs still going (per the persisted activity row) are followed to their end, then the pane is
  *  re-read once. One follower per activity id; a launch from this page reloads the pane itself and is skipped. */
@@ -6318,7 +6325,7 @@ export async function loadSurveyPane() {
       <span class="text-caps uppercase tracking-caps text-ink-muted">Survey definitions ·
         ${esc(data.technology_type || 'unknown technology type')}</span>
       <span class="ml-auto rounded-sm border ${
-        data.scoping === 'full-scan' && all.length ? 'border-state-warn text-state-warn' : 'border-rule-strong text-ink-muted'}
+        scopeIsWarning(data, all) ? 'border-state-warn text-state-warn' : 'border-rule-strong text-ink-muted'}
         px-2 py-[1px] text-provenance">
         Scope: ${data.scoping === 'full-scan' && all.length ? scopeFallbackHtml(data, stage) : esc(stage)}</span>
     </div>

@@ -69,10 +69,13 @@ test('a freshly submitted action is not flagged; one with no status read stalls 
 test('scope message: no questions for the stage says so and offers no retry', () => {
   app.state.resourceType = 'db';
   const none = ns && app.scopeFallbackHtml({ scoping: 'full-scan', scoping_reason: 'no_questions' }, 'curate');
-  assert.match(text(none), /all stages — no curate questions for a database yet/);
+  assert.match(text(none), /every survey is listed: none is marked for Curate for a database yet/);
   assert.doesNotMatch(none, /data-act="rescope"/);
   const unres = app.scopeFallbackHtml({ scoping: 'full-scan', scoping_reason: 'none_resolved' }, 'discovery');
-  assert.match(text(unres), /no published survey is scoped to discovery · retry/);
+  assert.match(text(unres), /every survey is listed: none is marked for Discovery yet · retry/);
+  assert.doesNotMatch(text(unres), /published survey is scoped|all stages —/, 'S8e: no raw internal words');
+  assert.equal(app.scopeIsWarning({ scoping: 'full-scan', scoping_reason: 'none_resolved' }, [1]), false, 'S8e: a known reason is not red');
+  assert.equal(app.scopeIsWarning({ scoping: 'full-scan' }, [1]), true, 'older server: still a warning');
   assert.match(unres, /data-act="rescope"/);
   assert.match(text(app.scopeFallbackHtml({ scoping: 'full-scan' }, 'x')), /stage filter unavailable/, 'older server: the old words');
 });
