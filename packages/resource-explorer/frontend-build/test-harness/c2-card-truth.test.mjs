@@ -84,12 +84,12 @@ test('TR-70: a run in flight is on the button, with the time it was submitted, a
   for (const state of fs.IN_FLIGHT_STATES) {
     host.innerHTML = fs.folderSurveyCardHtml(LOADING_BAY({ egeria_run_state: state }));
     const b = host.querySelector('[data-fs-act="survey"]');
-    assert.match(text(b), /^Surveying… \(Egeria, since \S+/, state);
+    assert.match(text(b), /^Walking… \(Egeria, since \S+/, state);
     assert.equal(b.disabled, true, state);
     assert.equal(host.querySelector('[data-fs-survey-why]'), null, 'the label is the reason: no second line');
   }
   host.innerHTML = fs.folderSurveyCardHtml(LOADING_BAY({ egeria_run_state: 'complete' }));
-  assert.equal(text(host.querySelector('[data-fs-act="survey"]')), 'Survey');
+  assert.equal(text(host.querySelector('[data-fs-act="survey"]')), 'Walk the folders');
   assert.equal(host.querySelector('[data-fs-act="survey"]').disabled, false);
 });
 
@@ -105,7 +105,7 @@ test('TR-70: the card paints the run in flight from its own read, and "Surveying
   await fs.mountFolderSurvey(host, 'loading_bay');
   host.querySelector('[data-fs-act="survey"]').click();
   await tick(60);
-  assert.match(text(host.querySelector('[data-fs-act="survey"]')), /^Surveying… \(Egeria, since /);   // after the POST returned
+  assert.match(text(host.querySelector('[data-fs-act="survey"]')), /^Walking… \(Egeria, since /);   // after the POST returned
   assert.equal(host.querySelector('[data-fs-act="survey"]').disabled, true);
 });
 
@@ -230,7 +230,7 @@ test('D11: a disabled Survey says why on one line, beside the action that resolv
   const { host, fs } = await setUp();
   host.innerHTML = fs.folderSurveyCardHtml(LOADING_BAY({ egeria_asset: false, egeria_run_state: '' }));
   assert.equal(host.querySelector('[data-fs-act="survey"]').disabled, true);
-  assert.match(text(host.querySelector('[data-fs-survey-why]')), /Survey is off: Egeria has no asset for this folder yet · attach the root folder first/);
+  assert.match(text(host.querySelector('[data-fs-survey-why]')), /Walk the folders is off: Egeria has no asset for this folder yet · attach the root folder first/);
   assert.ok(host.querySelector('[data-fs-act="attach"]'), 'the action that resolves it is on the same card');
   host.innerHTML = fs.folderSurveyCardHtml(LOADING_BAY());
   assert.equal(host.querySelector('[data-fs-survey-why]'), null, 'Survey is on: no reason line');

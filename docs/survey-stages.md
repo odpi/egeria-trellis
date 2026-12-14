@@ -1,14 +1,14 @@
 # Survey stages
 
-Each survey carries a stage. The stage is a suggested order, not a gate: you can run any survey at any stage.
+Each step carries a stage. Each stage has one survey, which runs that stage's steps in order. The stage is a suggested order, not a gate: you can run any step, or any survey, at any stage.
 
 This page is generated from the analysis catalog. Do not edit it by hand.
 
-**Cost words.** *display*: shows a stored result; nothing is read or run; *stored*: reads Resource Explorer's own stored results; opens no file and no object; *metadata*: one look at each name, size and time across the tree (or list calls on an object store); opens no file; *content*: opens file contents, within stated limits; *Egeria*: work or reads on the Egeria platform. A survey that does two kinds of work shows both, for example *content + Egeria*.
+**Cost words.** *display*: shows a stored result; nothing is read or run; *stored*: reads Resource Explorer's own stored results; opens no file and no object; *metadata*: one look at each name, size and time across the tree (or list calls on an object store); opens no file; *content*: opens file contents, within stated limits; *Egeria*: work or reads on the Egeria platform. A step that does two kinds of work shows both, for example *content + Egeria*.
 
 ## Repositories
 
-| Stage | Survey | What it reads | Cost | Run time |
+| Stage | Step | What it reads | Cost | Run time |
 |---|---|---|---|---|
 | scouting | Language & File Classification | Identify programming languages, file types, and project structure. | not declared | fast |
 | scouting | Refresh Coarse Profile | Download the repo's zipball once and refresh file inventory and data-file profiles (optionally also code symbols) — decoupled from pgvector re-ingestion. | not declared | minutes |
@@ -52,7 +52,7 @@ This page is generated from the analysis catalog. Do not edit it by hand.
 
 ## Databases
 
-| Stage | Survey | What it reads | Cost | Run time |
+| Stage | Step | What it reads | Cost | Run time |
 |---|---|---|---|---|
 | scouting | Activity Signals | Database-wide roll-up of pg_stat_user_tables tuple counters and scan counts: is anything reading or writing at all, database-wide, since the last statistics reset. | not declared | fast |
 | scouting | Credential Capability | Read-only pg_namespace/information_schema.schemata, pg_class/has_table_privilege, pg_has_role(pg_monitor) and has_table_privilege(INSERT) checks -- never a trial write. | not declared | fast |
@@ -91,7 +91,7 @@ This page is generated from the analysis catalog. Do not edit it by hand.
 
 ## File systems
 
-| Stage | Survey | What it reads | Cost | Run time |
+| Stage | Step | What it reads | Cost | Run time |
 |---|---|---|---|---|
 | scouting | File System Inventory | Walks the filesystem, collects file sizes, formats, timestamps, and classifications. | metadata | minutes |
 | scouting | Resource Reachability | Whether Egeria's survey engine can reach this resource or only Resource Explorer can: Egeria's survey engine runs the check, which changes nothing, and its outcome is stored and read as the reach state the folder survey uses. | Egeria | fast |
@@ -110,7 +110,7 @@ This page is generated from the analysis catalog. Do not edit it by hand.
 
 ## Open data
 
-| Stage | Survey | What it reads | Cost | Run time |
+| Stage | Step | What it reads | Cost | Run time |
 |---|---|---|---|---|
 | scouting | External Data Refresh | Looks at each dataset of a work list of open data on its portal again (the dataset and its distributions, two calls each, priced first) and says what changed on their side since the last look: the title, publisher, license, formats, size and modified date, and distributions added, removed or changed. | not declared | minutes |
 | scouting | External Data Scout | Re-reads every dataset of a work list of open data from its portal (one call each, priced first; one queued run per dataset, so one portal that does not answer fails only its own run) and refreshes what the portal states: license and its flags, publisher, modified date, formats, size, and the coverage and update cadence it gives. | not declared | minutes |

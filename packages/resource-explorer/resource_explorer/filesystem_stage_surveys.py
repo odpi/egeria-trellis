@@ -63,7 +63,7 @@ def _steps() -> dict[str, tuple[Step, ...]]:
     return {
         "scouting": (
             Step("check", "Check", "check", "resource_reachability"),
-            Step("walk", "Survey (names, sizes and times only)", "press", "filesystem_inventory", press="survey"),
+            Step("walk", "Walk the folders (names, sizes and times only)", "press", "filesystem_inventory", press="survey"),
         ),
         "discovery": (
             Step("heads", "Narrative file heads", "press", "narrative_heads", press="survey", content="heads",

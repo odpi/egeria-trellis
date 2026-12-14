@@ -34,8 +34,9 @@ TYPES = (("repo", "Repositories"), ("database", "Databases"), ("filesystem", "Fi
 NOT_DECLARED = "not declared"
 NOT_DESCRIBED = "not described yet"
 
-FIRST_SENTENCE = ("Each survey carries a stage. The stage is a suggested order, not a gate: "
-                  "you can run any survey at any stage.")
+#: T71-8c's vocabulary: every press is a step; each stage has one survey, which runs that stage's steps in order.
+FIRST_SENTENCE = ("Each step carries a stage. Each stage has one survey, which runs that stage's steps in order. The stage "
+                  "is a suggested order, not a gate: you can run any step, or any survey, at any stage.")
 
 #: Words that must not reach the public page (public-text rules: no decision ids, host names or internal process words).
 INTERNAL = re.compile(
@@ -92,10 +93,10 @@ def render(loaded: dict) -> str:
     out = ["# Survey stages", "", FIRST_SENTENCE, "",
            "This page is generated from the analysis catalog. Do not edit it by hand.", "",
            "**Cost words.** " + "; ".join(f"*{w}*: {COST_MEANING[w]}" for w in COST_WORD.values()) +
-           ". A survey that does two kinds of work shows both, for example *content + Egeria*.", ""]
+           ". A step that does two kinds of work shows both, for example *content + Egeria*.", ""]
     for key, heading in TYPES:
         rows = rows_for(loaded.get(key) or [])
-        out += [f"## {heading}", "", "| Stage | Survey | What it reads | Cost | Run time |", "|---|---|---|---|---|"]
+        out += [f"## {heading}", "", "| Stage | Step | What it reads | Cost | Run time |", "|---|---|---|---|---|"]
         out += [f"| {_cell(r['stage'])} | {_cell(r['name'])} | {_cell(r['reads'])} | {_cell(r['cost'])} | {_cell(r['run_time'])} |"
                 for r in rows]
         out.append("")
