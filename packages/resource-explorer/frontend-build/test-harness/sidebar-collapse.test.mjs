@@ -43,11 +43,15 @@ test('the toggle closes and reopens the left pane, says which, and persists the 
   toggle(document).click();
   assert.ok(grid(document).classList.contains('sidebar-closed'));
   assert.equal(toggle(document).getAttribute('aria-expanded'), 'false');
-  assert.equal(toggle(document).textContent, '» Resources');
+  assert.equal(toggle(document).textContent.trim(), 'Resources');
+  assert.equal(toggle(document).title, 'Show resources');
+  assert.equal(toggle(document).getAttribute('aria-label'), 'Show resources');
   assert.equal(window.localStorage.getItem('re-next.sidebarOpen'), 'false');
   toggle(document).click();
   assert.ok(!grid(document).classList.contains('sidebar-closed'));
-  assert.equal(toggle(document).textContent, '« Resources');
+  assert.equal(toggle(document).textContent.trim(), 'Resources');
+  assert.equal(toggle(document).title, 'Hide resources');
+  assert.equal(toggle(document).getAttribute('aria-label'), 'Hide resources');
   assert.equal(window.localStorage.getItem('re-next.sidebarOpen'), 'true');
 });
 
@@ -89,3 +93,30 @@ test("a Home card's name is a step above a question title, in the accent ink, an
   const cfg = readFileSync(new URL('../tailwind-next.config.js', import.meta.url), 'utf8');
   assert.match(cfg, /'card-title': \['1\.1875rem', '1\.25'\]/, '19px, a step above the 17px question title');
 });
+
+/** The symbol a toggle shows: its sprite id and whether it is mirrored. */
+const symbolOf = (btn) => {
+  const use = btn.querySelector('svg use');
+  return use ? { href: use.getAttribute('href'), mirrored: use.getAttribute('data-mirrored') === 'true' } : null;
+};
+
+test('the left toggle uses the chat toggle\'s icon, mirrored, in the same open and closed states', async () => {
+  const { document, app } = await env();
+  const chat = () => document.getElementById('chat-toggle');
+  for (const open of [true, false]) {
+    app.setSidebarOpen(open, { persist: false });
+    app.setRailOpen(open, { persist: false });
+    const left = symbolOf(toggle(document));
+    assert.ok(left, 'the left toggle shows an icon from the sprite, not text arrows');
+    assert.equal(left.mirrored, true, 'mirrored for the left side');
+    assert.equal(left.href, open ? '#i-panel-right-close' : '#i-panel-right-open', 'the open/closed state mirrors the chat');
+    assert.ok(chat(), 'the chat toggle is in the nav row');
+    const right = symbolOf(chat());
+    assert.equal(right.href, left.href, 'the same icon source as #chat-toggle in the same state');
+    assert.equal(right.mirrored, false);
+    assert.equal(chat().title, open ? 'Hide chat' : 'Show chat', 'the hover text follows the same pattern');
+    assert.equal(toggle(document).title, open ? 'Hide resources' : 'Show resources');
+    assert.doesNotMatch(toggle(document).textContent, /[«»]/);
+  }
+});
+

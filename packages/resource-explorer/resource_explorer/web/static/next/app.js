@@ -652,11 +652,13 @@ async function loadIcons() {
 }
 
 /** An inline icon. `title` is required wherever the icon is the only label —
- *  an unlabelled pictogram is the emoji problem with better provenance. */
-export function icon(name, { size = 15, cls = '', title = '' } = {}) {
+ *  an unlabelled pictogram is the emoji problem with better provenance. `mirror` flips the same symbol left to
+ *  right (the left pane's toggle is the chat toggle's icon, mirrored), so a pair needs no second icon. */
+export function icon(name, { size = 15, cls = '', title = '', mirror = false } = {}) {
+  const flip = mirror ? ` transform="matrix(-1 0 0 1 ${Number(size)} 0)" data-mirrored="true"` : '';
   return `<svg width="${size}" height="${size}" class="inline-block shrink-0 align-[-2px] ${cls}"
     aria-hidden="${title ? 'false' : 'true'}" ${title ? `role="img"` : ''}
-    ><use href="#i-${esc(name)}"/>${title ? `<title>${esc(title)}</title>` : ''}</svg>`;
+    ><use href="#i-${esc(name)}"${flip}/>${title ? `<title>${esc(title)}</title>` : ''}</svg>`;
 }
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -3441,22 +3443,26 @@ export function setSidebarOpen(open, { persist = true } = {}) {
   if (grid) grid.classList.toggle('sidebar-closed', !open);
   const btn = $('sidebar-collapse');
   if (btn) {
-    btn.textContent = open ? '« Resources' : '» Resources';     // no new icon: the sprite has no left-panel pair
+    // The chat toggle's own icon, mirrored for the left side; open and closed mirror the chat's states.
+    btn.innerHTML = `${icon(open ? 'panel-right-close' : 'panel-right-open', { size: 14, mirror: true })} Resources`;
     btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    btn.title = open ? 'Hide the resource list, giving its width to the page' : 'Show the resource list';
+    btn.title = open ? 'Hide resources' : 'Show resources';
+    btn.setAttribute('aria-label', btn.title);
     btn.className = open
       ? 'cursor-pointer bg-transparent px-[10px] py-[9px] text-accent-on-dark'
       : 'cursor-pointer bg-transparent px-[10px] py-[9px] text-chrome-muted hover:text-chrome-ink';
   }
 }
 
-function setRailOpen(open, { persist = true } = {}) {
+export function setRailOpen(open, { persist = true } = {}) {
   if (persist) LS.set('re-next.railOpen', open ? 'true' : 'false');
   $('app-grid').classList.toggle('rail-closed', !open);
   const btn = $('chat-toggle');
   if (btn) {
     btn.innerHTML = `Chat ${icon(open ? 'panel-right-close' : 'panel-right-open', { size: 14 })}`;
     btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.title = open ? 'Hide chat' : 'Show chat';
+    btn.setAttribute('aria-label', btn.title);
     btn.className = open
       ? 'cursor-pointer bg-transparent px-[10px] py-[9px] text-accent-on-dark'
       : 'cursor-pointer bg-transparent px-[10px] py-[9px] text-chrome-muted hover:text-chrome-ink';
