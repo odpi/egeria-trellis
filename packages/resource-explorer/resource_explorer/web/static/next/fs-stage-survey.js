@@ -41,7 +41,28 @@ export const STAGE_SURVEY_WORDS = {
   contentsPress: 'Kinds of content and layouts',
   contentsHelp: "Reads the last walk's stored names and sizes; opens no file.",
   matchHelp: 'Matches the profiled columns against the data classes Egeria holds (an Analysis step); it can run from here.',
+  // P0: folders that may be resources of their own, from the walk's names. A listing only: nothing is pressed here.
+  subMore: (n) => `${n} more`,
+  subHelp: "Listed from the newest walk's stored names when the walk finished; no file is opened. Nothing is chosen.",
+  subExamples: (xs) => `e.g. ${xs.join(', ')}`,
 };
+
+/** Analysis's "Folders that may be resources of their own": one line per cluster, at most five, the rest under "more"; or what is missing. */
+export function subResourcesHtml(s) {
+  if (!s) return '';
+  const W = STAGE_SURVEY_WORDS;
+  const line = (l) => `<li data-fs-sub-line data-fs-sub-signal="${esc(l.signal || '')}">${esc(l.words)}${(l.examples || []).length > 1
+    ? ` <span class="text-ink-muted">· ${esc(W.subExamples(l.examples))}</span>` : ''}</li>`;
+  const lines = (s.lines || []).map(line).join('');
+  const more = (s.more || []).length ? `<details data-fs-sub-more class="mt-[2px]"><summary class="cursor-pointer text-ink-muted">${esc(W.subMore(s.more.length))}</summary>
+      <ul>${s.more.map(line).join('')}</ul></details>` : '';
+  return `<div id="fs-inner-resources" data-fs-inner-resources data-fs-sub-state="${esc(s.state || '')}" title="${esc(W.subHelp)}" class="mt-s2 text-provenance">
+    <div class="text-caps uppercase tracking-caps text-ink-muted">${esc(s.heading || 'Folders that may be resources of their own')}</div>
+    <div data-fs-sub-words class="mt-[2px] ${s.state === 'listed' ? 'text-ink' : 'text-ink-muted'}">${esc(s.words || '')}</div>
+    ${lines ? `<ul data-fs-sub-lines class="mt-[2px] text-ink">${lines}</ul>` : ''}${more}
+    ${s.note ? `<div data-fs-sub-note class="mt-[2px] text-ink-muted">${esc(s.note)}</div>` : ''}
+  </div>`;
+}
 
 const btn = (attrs, label, on, help) => `<button type="button" ${attrs} ${on ? '' : 'disabled'} title="${esc(help)}"
     class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(label)}</button>`;
@@ -77,7 +98,7 @@ export function stageSurveyHtml(plans, stage, ui = {}) {
     ${ui.line ? `<div data-fs-stage-line class="mt-[2px] text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
     ${!ui.line && ui.last ? `<div data-fs-stage-last class="mt-[2px] text-provenance text-ink-muted">${esc(ui.last)}</div>` : ''}
     ${ui.error ? `<div data-fs-stage-error class="mt-[2px] text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}
-    ${contents}${known}${sens}
+    ${contents}${known}${sens}${subResourcesHtml(p.sub_resources)}
     <details data-fs-stage-steps class="mt-[2px]"><summary class="cursor-pointer text-provenance text-ink-muted">${esc(W.steps(steps.length))} · ${esc(plans.rule || '')}</summary>
       <ol class="ml-s3 list-decimal">${stepRows}</ol></details>
   </div>`;

@@ -894,6 +894,11 @@ def attach_extensions(fs_entity, registry, survey_data: dict, *, led_by: str = L
         stored = registry.add_filesystem_walk_files(fs_entity.slug, run_id, rows, led_by=led_by,
                                                     egeria_report_guid=egeria_report_guid)
         block["rows_kept"] = {"rows": stored["rows"], "pruned_runs": stored["pruned_runs"], "error": ""}
+        # P0: the possible sub-resources are listed from these rows now, so Analysis reads this walk's list. A failure
+        # is logged and leaves the section saying the newest walk is not listed yet; the walk stands.
+        from resource_explorer import sub_resource_candidates
+
+        sub_resource_candidates.after_walk(registry, fs_entity.slug)
     except Exception as exc:  # noqa: BLE001 -- the walk stands; the missing rows are said
         log.exception("%s: could not keep the walk's per-file rows", fs_entity.slug)
         block["rows_kept"] = {"rows": 0, "pruned_runs": [], "error": f"{type(exc).__name__}: {exc}"}
