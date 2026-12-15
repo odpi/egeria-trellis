@@ -18,6 +18,9 @@ keeps them (`inputs.ods.keeps_layout_findings()` answers True: a host flag, not 
 Resource Explorer and takes the key out of the result before it is stored: they are never part of the stored or
 published result.
 
+Beside them, under the same key and the same rule, go the units each profile recognised (a campaign, a design point):
+every component finding, for a profile that only recognises too, slimmed to `KEPT_UNIT_KEYS`.
+
 Never a silent zero or a silent pass (the result's state is the library's four; the words say which absence it is):
 - no profile chosen: ``not_established``, "not measured · no profile chosen", nothing measured;
 - no walk: ``not_established``, "not measured · walk first";
@@ -54,6 +57,11 @@ PROFILE_CAP = 5
 MAX_KEPT_FINDINGS = 100_000
 #: The finding keys kept: pyegeria.layout.findings.FINDING_KEYS, and what drift.diff reads to tell parts apart.
 KEPT_KEYS = ("finding_id", "path", "kind", "status", "rule_id", "reason", "grain", "part_of")
+#: The units kept per profile that ran, scored or recognised only: at most this many; above it the run keeps none and says
+#: how many there were.
+MAX_KEPT_UNITS = 100_000
+#: What is kept of a unit: what it is, where, what it is part of, the rule that found it, and the values its name carries.
+KEPT_UNIT_KEYS = ("finding_id", "path", "kind", "part_of", "rule_id", "yields", "tokens")
 #: The value key that carries the kept findings to the host, which takes it out before anything is stored or published.
 KEPT_VALUE_KEY = "Layout Findings"
 #: Folders this step makes are named with this prefix; a stale one (a killed worker) is removed at the next start.
@@ -201,6 +209,8 @@ def check_profile(profile_id: str, listing: Path, work: Path, dirs: list[str] | 
                                       "classified_share": shares.get("classified_files"),
                                       "hidden_share": shares.get("hidden_files"),
                                       "unclassified_share": shares.get("unclassified_files")}})
+        if keep:
+            block["_kept"] = kept_units(out)
         return block
     try:
         s = conformance.summarize(out)
@@ -212,6 +222,7 @@ def check_profile(profile_id: str, listing: Path, work: Path, dirs: list[str] | 
             block["_kept"] = kept_findings(out)
         except (OSError, ValueError) as exc:
             block["_kept"] = {"profile": None, "configuration": None, "findings": None, "unreadable": str(exc)[:200]}
+        block["_kept"].update(kept_units(out))
     block.update({"declares_conformance": True, "state": "checked", "score": s["score"], "headline": conformance.headline(s),
                   "checked": s["checked"]["total"], "conformant": s["conformant"], "findings_total": s["findings_total"],
                   "by_kind_status": s["findings_by_kind_status"], "not_checked_files": s["not_checked_files"],
@@ -239,6 +250,26 @@ def kept_findings(out: Path) -> dict:
     if n > MAX_KEPT_FINDINGS:
         return {**record, "findings": None, "too_many": n}
     return {**record, "findings": kept}
+
+
+def kept_units(out: Path) -> dict:
+    """Every unit one profile recognised, from its outdir, in the recognizer's order: `units`. With more than
+    MAX_KEPT_UNITS none are kept and `units_too_many` says how many there were; `units_unreadable` says why they could not
+    be read. Never raises: the result stands without them."""
+    units, n = [], 0
+    try:
+        with open(out / "findings.jsonl", encoding="utf-8") as fh:
+            for line in fh:
+                f = json.loads(line) if line.strip() else {}
+                if f.get("grain") == "component":
+                    n += 1
+                    if n <= MAX_KEPT_UNITS:
+                        units.append({k: f[k] for k in KEPT_UNIT_KEYS if k in f})
+    except (OSError, ValueError) as exc:
+        return {"units": None, "units_unreadable": str(exc)[:200]}
+    if n > MAX_KEPT_UNITS:
+        return {"units": None, "units_too_many": n}
+    return {"units": units}
 
 
 def _summary(blocks: list[dict]) -> str:

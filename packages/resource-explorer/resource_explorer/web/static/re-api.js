@@ -365,6 +365,7 @@ export const runFilesystemAnalysis = (slug, analysisId, { chain = null } = {}) =
 /** F1 step 2 stage B: the layout profiles a file system can use and the ones its owner chose:
  *  `{ slug, chosen: [id], available: [{ id, version, status, applies_to, declares_conformance, words }], changed_at }`. */
 export const getFilesystemLayoutProfiles = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-profiles`);
+export const getFilesystemLayoutUnits = (slug, limit) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-units?limit=${limit}`);
 export const getFilesystemLayoutDrift = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-drift`);
 /** RE layout L4: per chosen profile, its state in Egeria and what a publish would write. Reads only. */
 export const getFilesystemLayoutPublish = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-publish`);

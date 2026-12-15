@@ -141,7 +141,7 @@ def _creates(eg):
 # ── translation: publishable, refused, empty ─────────────────────────────────────────────────────────────────────
 
 def test_shipped_profiles_translate_as_step0_found(cae):
-    assert cae.state == lp.PUBLISHABLE and cae.source == "shipped" and cae.segment_count() == 27
+    assert cae.state == lp.PUBLISHABLE and cae.source == "shipped" and cae.segment_count() == 43
     assert cae.not_carried and all(": " in w for w in cae.not_carried_words())
     assert cae.additional_properties["sourceProfile"] == "cae-sweep" and cae.additional_properties["notCarried"]
     assert cae.profile_zones == [], "a shipped profile's layout has NO zones, never a zone named public"
@@ -195,10 +195,26 @@ def test_publish_creates_one_layout_one_rule_and_one_binding(cae):
     assert "Egeria will not check:" in out.words
     kinds = [w[0] for w in eg.writes]
     assert kinds.count("create_layout") == 1 and kinds.count("create_rule") == 1
-    assert kinds.count("create_segment") == 27
+    assert kinds.count("create_segment") == 43
     assert kinds.count("link_implemented_by") == 1 and kinds.count("link_governed_by") == 1
     rule = eg.by_qn[out.rule_qn]
     assert (rule, eg.by_qn[out.layout_qn]) in eg.implemented and (FOLDER, rule) in eg.governed
+
+
+def test_a_folder_published_under_an_earlier_version_says_so_and_publishing_again_replaces_it(cae):
+    """A profile that ships a new version: the folder stays bound to the old layout until someone presses Publish."""
+    import dataclasses
+
+    eg = FakeEgeria()
+    old = dataclasses.replace(cae, version="0.1.0", cfg8="0" * 8)
+    assert lp.publish(old, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg).state == lp.PUBLISHED
+    said = lp.profile_state(cae, folder_guid=FOLDER, gateway=eg, record=None)
+    assert said["state"] == lp.PUBLISHED and said["current"] is False
+    assert said["words"].endswith("; from version 0.1.0 of the profile, which has changed")
+    assert lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg).state == lp.PUBLISHED
+    now = lp.profile_state(cae, folder_guid=FOLDER, gateway=eg, record=None)
+    assert now["current"] is True and "changed" not in now["words"]
+    assert [r.qualified_name for r in eg.folder_rules(FOLDER)] == [cae.rule_qn(lp.ADVISORY, [])], "the old rule is detached"
 
 
 def test_a_second_publish_creates_nothing_new(cae):
@@ -208,7 +224,7 @@ def test_a_second_publish_creates_nothing_new(cae):
     out = lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
     assert out.state == lp.PUBLISHED and eg.writes == before
     assert out.parts["layout"]["state"] == "found" and out.parts["rule"]["state"] == "found"
-    assert out.parts["segments"]["found"] == 27 and out.parts["segments"]["created"] == 0
+    assert out.parts["segments"]["found"] == 43 and out.parts["segments"]["created"] == 0
 
 
 def test_a_second_folder_shares_the_layout_and_gets_its_own_rule_only_when_its_zones_differ(cae):
@@ -251,7 +267,7 @@ def test_a_failed_write_part_way_never_says_published_and_names_what_exists(cae)
     out = lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
     assert out.state == lp.PARTLY and not out.words.startswith("Published")
     assert out.words.startswith("Not published: the layout-standard rule could not be created")
-    assert "the layout (created)" in out.words and "27 created, 0 found of 27" in out.words
+    assert "the layout (created)" in out.words and "43 created, 0 found of 43" in out.words
     assert "the layout-standard rule (failed)" in out.words
     assert not eg.governed
 
@@ -445,7 +461,7 @@ def test_zones_egeria_adds_on_create_stop_the_press_and_are_named(cae):
 def test_the_press_says_how_far_it_has_got(cae):
     said = []
     lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=FakeEgeria(), progress=said.append)
-    assert said[0] == "the layout" and "segments 25 of 27" in said and "segments 27 of 27" in said
+    assert said[0] == "the layout" and "segments 25 of 43" in said and "segments 43 of 43" in said
     assert said[-1] == "the layout-standard rule and the folder's binding"
 
 

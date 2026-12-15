@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, model_serializer
 
 from resource_explorer import decision_log
@@ -1701,6 +1701,19 @@ def get_filesystem_layout_drift(slug: str) -> dict:
     if not registry.filesystem_exists(slug):
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
     return layout_drift.compare(registry, slug)
+
+
+@router.get("/{slug}/layout-units")
+def get_filesystem_layout_units(slug: str, limit: int | None = Query(default=None, ge=0)) -> dict:
+    """The units (campaigns, design points, packages) the newest kept layout check recognised, per profile, with the
+    walk they came from; or in words why there are none to list. Every unit unless `limit` is given (`more` counts the
+    rest); secret-looking names withheld. RE's own rows: no Egeria call, no file of the tree opened."""
+    from resource_explorer import layout_units
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return layout_units.units_of(registry, slug, limit)
 
 
 @router.put("/{slug}/layout-profiles")
