@@ -75,11 +75,21 @@ def cancel_run(run_id: str) -> RunRow:
     It owns a real Python thread in some worker process and Python threads
     cannot be interrupted, so writing `cancelled` over it would be a claim about
     work that is still running — see registry.cancel_queued_run.
+
+    A first index is a person's yes: it is taken back here by the same people as on its own route.
     """
+    from resource_explorer import first_index
+    from resource_explorer.run_queue import requested_by
+
     registry = _registry()
     row = registry.get_run(run_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
+    if row.get("kind") == first_index.RUN_KIND:
+        refused = first_index.withdraw_refusal(registry, row, requested_by())
+        if refused is not None:
+            raise HTTPException(status_code=refused.status, detail=f"Run '{run_id}' not found"
+                                if refused.status == 404 else str(refused))
     if not registry.cancel_queued_run(run_id):
         from resource_explorer.run_queue import UNCANCELLABLE_KINDS
 
