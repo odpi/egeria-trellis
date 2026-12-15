@@ -67,6 +67,10 @@ def label(target: dict) -> str:
     elif target.get("press") == "layout-compare" and target.get("profile_id"):
         what = f"{what} ({target['profile_id']})"
     content = target.get("content") or ""
+    if target.get("override"):
+        from resource_explorer.hash_override import LABEL
+
+        return LABEL           # S8g C2: its own words; never a stage survey's step
     if content in CONTENT_WORDS and (target.get("press"), content) in (("survey", "heads"), ("survey", "hashes"),
                                                                        ("measure", "hashes")):
         what = f"{what} with {CONTENT_WORDS[content]}"
@@ -163,6 +167,10 @@ def _open_activity(registry, slug: str, press: str, by: str, target: dict | None
         entity_name=fs.display_name if fs else slug, entity_location="", status="running",
         summary=f"{what} · by {by or 'an unnamed caller'} · queued",
         detail=json.dumps({"press": what, "press_id": press, "by": by, "stage": "queued", "queued_at": _now_iso(),
+                           # S8g C2: who chose to go beyond the limits, the cost they were shown, and the ceiling
+                           **({"override": {k: (target or {})["override"].get(k) for k in
+                                            ("by", "chosen_at", "files", "bytes", "cost_shown", "ceiling")}}
+                              if (target or {}).get("override") else {}),
                            **({"chain": (target or {}).get("chain")} if (target or {}).get("chain") else {}),
                            **({"chain_run": chain_run_of(target)} if press in CHAIN_PRESSES else {})})))
     return entry_id
@@ -348,10 +356,19 @@ def run(target: dict, result_ref: str):
                 started = time.monotonic()
                 token = _progress.set(lambda words: registry.update_activity_status(
                     result_ref, "running", summary=f"{what} · by {by or 'an unnamed caller'} · {words}"))
+                over = None
+                if target.get("override"):
+                    # S8g C2: this run only, past the caps (never past the ceiling); continues and can be cancelled
+                    from resource_explorer import hash_override
+                    from resource_explorer.surveyors.filesystem.walk_extensions import HASH_OVERRIDE
+
+                    over = HASH_OVERRIDE.set(hash_override.build(registry, slug, target["override"], result_ref))
                 try:
                     result = inner(slug, req) if req is not None else inner(slug)
                 finally:
                     _progress.reset(token)
+                    if over is not None:
+                        HASH_OVERRIDE.reset(over)
                 seconds = time.monotonic() - started
     except presser_hold.PresserSignInExpired as exc:
         words = f"not done · {exc}"

@@ -36,7 +36,8 @@ import re
 import stat as stat_mod
 import time
 from collections import Counter
-from dataclasses import dataclass
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
@@ -165,10 +166,16 @@ class HashBudget:
     bounds (the walk's entry and depth caps), and its time is reported apart (`walk_limits.listing_seconds`)."""
 
     def __init__(self, max_bytes: int | None = None, max_seconds: float | None = None,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, *, should_stop: Callable[[], str] | None = None,
+                 on_progress: Callable[[HashBudget], None] | None = None):
         self.max_bytes = _env_int(HASH_BUDGET_BYTES_ENV, HASH_BUDGET_BYTES_DEFAULT) if max_bytes is None else max_bytes
         self.max_seconds = _env_int(HASH_BUDGET_SECONDS_ENV, HASH_BUDGET_SECONDS_DEFAULT) if max_seconds is None else max_seconds
         self._clock = clock
+        # S8g C2: an override run can be cancelled (`should_stop` gives who cancelled, or '') and says its progress.
+        self._should_stop = should_stop
+        self._on_progress = on_progress
+        self.cancelled_by = ""
+        self.reused = 0               # hashes taken from the newest pass, not read again (an override's continue)
         self._file_started: float | None = None   # while one file is being hashed
         self.seconds_used = 0.0
         self.bytes_used = 0
@@ -179,6 +186,10 @@ class HashBudget:
     def allow(self, size: int) -> bool:
         """Whether a file of `size` bytes may be hashed now. Counts the file as not hashed when it may not; when it may,
         the hashing clock runs until `done`."""
+        if not self.stopped_by and self._should_stop is not None:
+            who = self._should_stop()
+            if who:
+                self.stopped_by, self.cancelled_by = "cancelled", who
         if not self.stopped_by:
             if self.seconds_used >= self.max_seconds:
                 self.stopped_by = "time"
@@ -203,20 +214,50 @@ class HashBudget:
         """The file allowed last is finished, hashed or not: its hashing time is counted."""
         self.seconds_used += self._running()
         self._file_started = None
+        if self._on_progress is not None:
+            self._on_progress(self)
 
     def words(self) -> str:
         """"hashing stopped at 2.1 GB: hashed 120 files, 14 not hashed", or '' when the budget held."""
         if not self.stopped_by:
             return ""
+        done = (f"hashed {self.hashed:,} file{'s' if self.hashed != 1 else ''}"
+                + (f" and kept {self.reused:,} from the last pass" if self.reused else ""))
+        if self.stopped_by == "cancelled":
+            return f"hashing stopped: cancelled by {self.cancelled_by}; {done}, {self.not_hashed:,} not hashed"
         at = (f"{_fmt_bytes(self.max_bytes)}" if self.stopped_by == "bytes"
               else f"{int(self.max_seconds)} seconds of hashing")
-        return (f"hashing stopped at {at}: hashed {self.hashed:,} file{'s' if self.hashed != 1 else ''}, "
-                f"{self.not_hashed:,} not hashed")
+        return f"hashing stopped at {at}: {done}, {self.not_hashed:,} not hashed"
 
     def as_dict(self) -> dict:
         return {"max_bytes": self.max_bytes, "max_seconds": self.max_seconds, "bytes_hashed": self.bytes_used,
-                "seconds_hashing": round(self.seconds_used, 3), "files_hashed": self.hashed,
+                "seconds_hashing": round(self.seconds_used, 6), "files_hashed": self.hashed,
+                **({"files_reused": self.reused} if self.reused else {}),
+                **({"cancelled_by": self.cancelled_by} if self.cancelled_by else {}),
                 "stopped_by": self.stopped_by, "files_not_hashed": self.not_hashed, "words": self.words()}
+
+
+@dataclass
+class HashOverride:
+    """S8g C2: one walk past the hashing caps, as an owner, admin or curator chose for this run only (hash_override).
+    `max_bytes`/`max_seconds` replace the budget for this walk (never past the administrator's ceiling); `prior` holds
+    the newest pass's hashes by path, {path: (size, modified_at, hash)}, so a file hashed there and unchanged since
+    (same size and modification time) is not read again; `should_stop` and `on_progress` are the run's cancel and its
+    progress line."""
+    max_bytes: int
+    max_seconds: float
+    prior: dict = field(default_factory=dict)
+    should_stop: Callable[[], str] | None = None
+    on_progress: Callable[[HashBudget], None] | None = None
+
+    def budget(self) -> HashBudget:
+        return HashBudget(max_bytes=self.max_bytes, max_seconds=self.max_seconds, should_stop=self.should_stop,
+                          on_progress=self.on_progress)
+
+
+#: The override of the walk running in this context, set by the press run (filesystem_press) around the walk only. None:
+#: every walk is capped by the environment's budget, as it always was.
+HASH_OVERRIDE: ContextVar[HashOverride | None] = ContextVar("re_hash_override", default=None)
 
 
 def _fmt_bytes(n: int) -> str:
@@ -358,12 +399,20 @@ def hash_file(path: Path, size: int, *, is_symlink: bool, name: str, limit: int,
 
 
 def build_row(rel_path: str, path: Path, st: os.stat_result, *, is_symlink: bool, limit: int, modified_at: str,
-              budget: HashBudget | None = None, accessed_at: str | None = None) -> dict:
+              budget: HashBudget | None = None, accessed_at: str | None = None, prior: dict | None = None) -> dict:
     """One per-file row from a file the walk already stat'ed. Opens the file only through `hash_file`'s guards.
     `accessed_at` is the access time from that same stat, taken BEFORE `hash_file` reads the file, so this walk's own
-    read is never this walk's access time (the next walk can see it: fs_activity says so)."""
+    read is never this walk's access time (the next walk can see it: fs_activity says so). `prior` (an override's
+    continue, S8g C2): a file the newest pass hashed, unchanged since by size and modification time, keeps that hash and
+    is not opened again."""
     folder, _, name = rel_path.rpartition("/")
-    digest, state = hash_file(path, st.st_size, is_symlink=is_symlink, name=name, limit=limit, budget=budget)
+    was = (prior or {}).get(rel_path)
+    if was and not is_symlink and limit > 0 and not looks_secret(name) and (was[0], was[1]) == (st.st_size, modified_at):
+        digest, state = was[2], HASHED
+        if budget is not None:
+            budget.reused += 1
+    else:
+        digest, state = hash_file(path, st.st_size, is_symlink=is_symlink, name=name, limit=limit, budget=budget)
     return {
         "file_path": rel_path,
         "folder_path": folder,
@@ -463,6 +512,9 @@ def summaries(rows: list[dict], *, hash_limit: int, budget: dict | None = None,
             **({"multipart_etag_files": states[MULTIPART_ETAG]} if states.get(MULTIPART_ETAG) else {}),
             "budget_stopped_by": (budget or {}).get("stopped_by", ""),
             "budget_words": (budget or {}).get("words", ""),
+            # S8g C2: the measured hashing rate here (bytes read for hashes over the time spent reading them)
+            **({"seconds_hashing": budget["seconds_hashing"]} if (budget or {}).get("seconds_hashing") else {}),
+            **({"bytes_read_for_hashes": budget["bytes_hashed"]} if (budget or {}).get("bytes_hashed") else {}),
             "coverage": hash_coverage(rows, hash_limit=hash_limit),
         },
     }
