@@ -61,6 +61,12 @@ class CreateSubscriptionRequest(BaseModel):
     label: str = ""
 
 
+def _open_data_dataset(reg, slug: str):
+    from resource_explorer.open_data.store import OpenDataStore
+
+    return OpenDataStore(reg).get_dataset(slug)
+
+
 #: How to find a resource of each subscribable kind, same shape as
 #: schedules.py's own `_RESOURCE_LOOKUP` (kept as a second dict rather than
 #: imported, since the two 404 messages below differ in wording and this one
@@ -69,6 +75,7 @@ _RESOURCE_LOOKUP = {
     "repo": lambda reg, slug: reg.get(slug),
     "database": lambda reg, slug: reg.get_database(slug, allow_unreadable=True),
     "filesystem": lambda reg, slug: reg.get_filesystem(slug),
+    "open_data": _open_data_dataset,        # a dataset can be watched for changes at its portal (change_check)
 }
 
 #: Human noun for the 404 detail, per entity_type — "Repo 'x' not found" is
@@ -76,7 +83,7 @@ _RESOURCE_LOOKUP = {
 #: a database's own "notify me" dialog sent `entity_type: 'repo'`
 #: unconditionally, so it 404'd against `registry.get()` — the repo-only
 #: lookup — with a slug that was never going to be there).
-_ENTITY_NOUN = {"repo": "Repo", "database": "Database", "filesystem": "Filesystem"}
+_ENTITY_NOUN = {"repo": "Repo", "database": "Database", "filesystem": "Filesystem", "open_data": "Open data"}
 
 
 @router.get("/subscriptions", response_model=list[SubscriptionData])

@@ -84,7 +84,7 @@ test('the form offers all four cadences', async () => {
 test('scheduling an analysis for the selected resource posts target_kind analysis', async () => {
   const { host, calls } = await setUp();
   const form = host.querySelector('[data-sched-form]');
-  assert.deepEqual([...form.querySelectorAll('[data-sched-target] option')].map((o) => o.value), ['repo_secret_scan', 'lic']);
+  assert.deepEqual([...form.querySelectorAll('[data-sched-target] option')].map((o) => o.value), ['repo_secret_scan', 'lic', 'change_check']);   // the catalog's, then Check for changes
   form.querySelector('[data-sched-cadence]').value = 'monthly';
   form.dispatchEvent(new globalThis.window.Event('submit', { cancelable: true }));
   await tick();

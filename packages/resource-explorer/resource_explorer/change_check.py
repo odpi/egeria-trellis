@@ -44,6 +44,12 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 STEP_KEY = "change_check"
+#: What a person sees this called: the card's press, the schedule and the Activity row.
+DISPLAY_NAME = "Check for changes"
+#: Who a timer-run check is attributed to: the schedule, never the person who set it (their id is in `set_by`).
+SCHEDULE_ACTOR = "schedule"
+#: A subscription hears once when a scheduled check could not tell this many times in a row.
+COULD_NOT_TELL_TIMES_ENV, DEFAULT_COULD_NOT_TELL_TIMES = "RE_CHANGE_CHECK_COULD_NOT_TELL_TIMES", 3
 CHANGED, UNCHANGED, COULD_NOT_TELL = "changed", "unchanged_at_level", "could_not_tell"
 RESULTS = (CHANGED, UNCHANGED, COULD_NOT_TELL)
 #: CLI exit codes: a script can never read "could not tell" as "unchanged". Any other non-zero is a failed call.
@@ -51,7 +57,7 @@ EXIT_CODES = {UNCHANGED: 0, CHANGED: 10, COULD_NOT_TELL: 20}
 
 KINDS = ("repo", "open_data", "database", "filesystem")
 ALIASES = {"repository": "repo", "repositories": "repo", "repos": "repo", "dataset": "open_data", "open-data": "open_data",
-           "databases": "database", "file_system": "filesystem", "file-system": "filesystem", "filesystems": "filesystem"}
+           "databases": "database", "db": "database", "file_system": "filesystem", "file-system": "filesystem", "filesystems": "filesystem"}
 #: Each kind's methods, the first being the default.
 METHODS = {"repo": ("branch-head",), "open_data": ("portal-date", "resource-headers"),
            "database": ("structure", "statistics"), "filesystem": ("top-levels",)}
@@ -84,7 +90,8 @@ class Answer:
 
 
 def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
+    """To the microsecond, as a survey's own time is kept: which of the two came first decides whether a change stands."""
+    return datetime.now(UTC).isoformat()
 
 
 def _int_env(name: str, default: int) -> int:
@@ -189,12 +196,12 @@ def _release(kind: str, slug: str) -> None:
 # ── the interface ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 def run_check(registry, kind: str, slug: str, options: dict | None = None, *, actor: str = "", transport=None,
-              github=None, check_id: str = "", batch_id: str = "") -> dict:
+              github=None, check_id: str = "", batch_id: str = "", set_by: str = "") -> dict:
     """Ask, compare, keep and answer. The same code path for every caller. Raises CheckRefused (404 no such resource,
     409 already checking, 422 a bad option)."""
     kind = normalise_kind(kind)
     opts = options_for(kind, options)
-    name = _display_name(registry, kind, slug)
+    slug, name = _resolve(registry, kind, slug)
     if in_flight(registry, kind, slug, but=check_id) or not _claim(kind, slug):
         raise CheckRefused(409, ALREADY_CHECKING)
     try:
@@ -210,6 +217,8 @@ def run_check(registry, kind: str, slug: str, options: dict | None = None, *, ac
                "method": opts["method"], "options": opts, "checked_at": _now(), "actor": actor}
         if batch_id:
             out["batch_id"] = batch_id
+        if set_by:
+            out["set_by"] = set_by
         _keep(registry, out, name)
         return out
     finally:
@@ -225,6 +234,10 @@ def get_check(registry, check_id: str) -> dict | None:
 
 def history(registry, kind: str, slug: str, limit: int = 50) -> list[dict]:
     kind = normalise_kind(kind)
+    try:
+        slug = _resolve(registry, kind, slug)[0]
+    except CheckRefused:
+        pass                                    # gone from the registry: its checks are still read by the slug given
     rows = registry.query_step_runs(slug=slug, step_key=STEP_KEY, entity_type=kind, limit=limit)
     return [r.get("metrics") or {} for r in rows]
 
@@ -257,42 +270,141 @@ def _keep(registry, out: dict, name: str) -> None:
     from resource_explorer import activity_logger
     from resource_explorer import decision_log as dl
 
+    out["activity_id"] = activity_logger.log_press(
+        registry, out["kind"], out["slug"], name, what=DISPLAY_NAME, outcome=summary_words(out), by=_by_words(out),
+        status="ok" if out["result"] != COULD_NOT_TELL else "partial",
+        detail={"check_id": out["id"], "result": out["result"], "method": out["method"]})
     registry.record_step_run(out["slug"], STEP_KEY, out["checked_at"], entity_type=out["kind"],
                              source="resource-explorer", executor="local", executor_ref=out["id"], metrics=out)
-    activity_logger.log_press(registry, out["kind"], out["slug"], name, what="Check for changes",
-                              outcome=summary_words(out), by=out["actor"],
-                              status="ok" if out["result"] != COULD_NOT_TELL else "partial",
-                              detail={"check_id": out["id"], "result": out["result"], "method": out["method"]})
     if out["result"] == CHANGED:
         with dl.decision(registry, "change_check", "flag", entity_type=out["kind"], entity_slug=out["slug"],
-                         offer={"check_id": out["id"], "method": out["method"]},
+                         actor=out["actor"], offer={"check_id": out["id"], "method": out["method"]},
                          choice={"result": CHANGED, "compared": out["compared"][:dl.MAX_VALUE_CHARS],
-                                 "by": out["actor"] or dl.SERVICE_ACTOR}):
+                                 "by": _by_words(out) or dl.SERVICE_ACTOR}):
             pass
 
 
-def _display_name(registry, kind: str, slug: str) -> str:
+def _by_words(out: dict) -> str:
+    """"alice", or "schedule (set by alice)" for a timer-run check."""
+    return f"{out['actor']} (set by {out['set_by']})" if out.get("set_by") else out["actor"]
+
+
+# ── what the Start card and a subscription read ─────────────────────────────────────────────────────────────────────
+
+def _brief(a: dict) -> dict:
+    return {"id": a.get("id"), "result": a.get("result"), "words": summary_words(a), "checked_at": a.get("checked_at"),
+            "by": _by_words(a) if a.get("actor") else ""}
+
+
+def notice(registry, kind: str, slug: str, since=None) -> dict:
+    """What the checks say now: `{"latest": brief | None, "changed": brief | None}`, `latest` being the newest check since
+    the last survey or import (`since`).
+
+    "Changed" stands until the record it was compared with is renewed (`held_at`), or a check of the SAME method and
+    options says unchanged. A survey that did not renew that record (a repository's Scouting scan reads no code) does not
+    clear it. "Could not tell" never clears it, and neither does a different or shallower method (an unchanged structure
+    says nothing about the rows)."""
+    from resource_explorer.start_summary import parse_time
+
+    start = parse_time(since)
+
+    def after(a: dict, moment) -> bool:
+        at = parse_time(a.get("checked_at"))
+        return at is not None and at >= moment
+
+    every = history(registry, kind, slug, limit=200)
+    rows = [a for a in every if start is None or after(a, start)]
+    changed, decided = None, set()
+    for a in every:                             # newest first
+        key = (a.get("method"), repr(sorted((a.get("options") or {}).items())))
+        if a.get("result") == COULD_NOT_TELL or key in decided:
+            continue
+        decided.add(key)
+        if a.get("result") == CHANGED and changed is None and (
+                start is None or after(a, parse_time(held_at(registry, kind, slug, str(a.get("method") or ""))) or start)):
+            changed = a
+    return {"latest": _brief(rows[0]) if rows else None, "changed": _brief(changed) if changed else None}
+
+
+def held_at(registry, kind: str, slug: str, method: str = "") -> str:
+    """When the record a check of this method compares with was stored: the newest commit a survey read, the newest walk,
+    the newest inventory or activity snapshot. "" when the last survey or import is what renews it (open data), when
+    nothing is stored, or when Egeria has surveyed the file system since RE's newest walk: that survey stores no walk, so
+    it, not the old walk, is what a change is judged from (and a new check says could not tell). A walk RE measured
+    beside Egeria's survey is a walk like any other."""
+    kind = normalise_kind(kind)
+    if kind == "repo":
+        held = _surveyed_branches(registry, slug)
+        return str(held[0].get("recorded_at") or "") if held else ""
+    if kind == "filesystem":
+        runs = registry.list_filesystem_walk_runs(slug)
+        walk = str(runs[0].get("run_id") or "") if runs else ""
+        return "" if _egeria_surveyed_since(registry, slug, walk) else walk
+    if kind == "database":
+        if method == "statistics":
+            rows = registry.query_detail_rows("database_table_activity", slug)
+            return max((str(r.get("surveyed_at") or "") for r in rows), default="")
+        from resource_explorer import quality_batch
+
+        keys = quality_batch._inventory_keys(registry, slug)
+        return str(keys[0][0] or "") if keys else ""
+    return ""
+
+
+def scheduled_news(registry, kind: str, slug: str) -> tuple[str, str]:
+    """What the newest SCHEDULED check has to tell a subscriber, as (headline, words), or ("", "") when nothing is new.
+
+    - "changed": once per difference. The same difference found again the next day is not news; a further move is, and
+      so is one found after a re-survey (the basis it was compared with is then another).
+    - "could not tell": once, when it reaches N checks in a row, so a source that went away is not silent."""
+    rows = [a for a in history(registry, kind, slug, limit=200) if a.get("actor") == SCHEDULE_ACTOR]
+    if not rows:
+        return "", ""
+    newest = rows[0]
+    if newest["result"] == CHANGED:
+        same = lambda a: (a.get("method"), a.get("basis"), a.get("details"))
+        for a in rows[1:]:
+            if a["result"] == COULD_NOT_TELL:
+                continue
+            if a["result"] == CHANGED and same(a) == same(newest):
+                return "", ""
+            break
+        return "changed at the source", summary_words(newest)
+    if newest["result"] == COULD_NOT_TELL:
+        n = 0
+        for a in rows:
+            if a["result"] != COULD_NOT_TELL:
+                break
+            n += 1
+        if n == _int_env(COULD_NOT_TELL_TIMES_ENV, DEFAULT_COULD_NOT_TELL_TIMES):
+            return f"could not tell {n} times in a row", summary_words(newest)
+    return "", ""
+
+
+def _resolve(registry, kind: str, slug: str) -> tuple[str, str]:
+    """(the registered slug, the display name). The registry accepts a slug spelled with '-' or '_'; a check is kept
+    under the one it holds, so every caller finds the same history."""
     if kind == "repo":
         p = registry.get(slug)
         if p is None:
             raise CheckRefused(404, f"no repository '{slug}' is registered")
-        return getattr(p, "name", "") or slug
+        return p.slug, getattr(p, "display_name", "") or p.slug
     if kind == "database":
         d = registry.get_database(slug, allow_unreadable=True)
         if d is None:
             raise CheckRefused(404, f"no database '{slug}' is registered")
-        return getattr(d, "display_name", "") or slug
+        return d.slug, getattr(d, "display_name", "") or d.slug
     if kind == "filesystem":
         f = registry.get_filesystem(slug)
         if f is None:
             raise CheckRefused(404, f"no file system '{slug}' is registered")
-        return getattr(f, "display_name", "") or slug
+        return f.slug, getattr(f, "display_name", "") or f.slug
     from resource_explorer.open_data.store import OpenDataStore
 
     ds = OpenDataStore(registry).get_dataset(slug)
     if ds is None:
         raise CheckRefused(404, f"no open data '{slug}' is registered")
-    return str(ds.get("title") or slug)
+    return ds["slug"], str(ds.get("title") or ds["slug"])
 
 
 # ── repositories ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -632,6 +744,12 @@ def _check_filesystem(registry, slug: str, opts: dict, **_) -> Answer:
         lead = ("Egeria leads this survey and RE keeps no walk" if _egeria_leads(registry, fs)
                 else "RE keeps no walk of this file system to compare with")
         return Answer(COULD_NOT_TELL, "nothing compared", details=[lead])
+    since = _egeria_surveyed_since(registry, slug, str(runs[0].get("run_id") or ""))
+    if since:
+        again = "Measure beside Egeria's survey" if _egeria_leads(registry, fs) else "Survey again"
+        why = (f"Egeria surveyed it at {since[:16]}, after RE's newest walk, and RE keeps no walk of that survey; "
+               f"{again} gives RE a new walk to compare with")
+        return Answer(COULD_NOT_TELL, "nothing compared", details=[why])
     root = Path(fs.local_mount_point).expanduser()
     if not root.is_dir():
         return Answer(COULD_NOT_TELL, "nothing compared", details=["source unreachable: the path cannot be read here"])
@@ -678,12 +796,23 @@ def _check_filesystem(registry, slug: str, opts: dict, **_) -> Answer:
     return Answer(UNCHANGED, compared, level=level, basis=basis)
 
 
+def _egeria_surveyed_since(registry, slug: str, walk: str) -> str:
+    """When Egeria's newest completed Folder Survey was, if later than RE's walk `walk`; else ""."""
+    from resource_explorer.folder_survey_view import newest_egeria_report
+    from resource_explorer.start_summary import parse_time
+
+    at = str((newest_egeria_report(registry, slug) or {}).get("at") or "")
+    when, walked = parse_time(at), parse_time(walk)
+    return at if when is not None and walked is not None and when > walked else ""
+
+
 def _egeria_leads(registry, fs) -> bool:
-    """Whether Egeria's Folder Survey leads this file system (the stored reach probe; registry only)."""
+    """Whether Egeria's Folder Survey leads this file system, verified or expected to (the stored reach probe; registry
+    only)."""
     from resource_explorer import file_reach
 
     try:
-        return file_reach.fork_for(registry, fs).state == file_reach.EGERIA
+        return file_reach.fork_for(registry, fs).surveyor == file_reach.SURVEYOR_EGERIA
     except Exception:  # noqa: BLE001 -- not knowing who leads is said as "no walk", which is true either way
         return False
 
@@ -808,7 +937,7 @@ def _keep_refused(registry, kind: str, slug: str, check_id: str, actor: str, wor
            "level": "", "details": [words], "basis": "", "method": "", "options": {}, "checked_at": _now(),
            "actor": actor, "batch_id": batch_id}
     try:
-        name = _display_name(registry, kind, slug)
+        out["slug"], name = _resolve(registry, kind, slug)
     except CheckRefused:
         name = slug
     _keep(registry, out, name)

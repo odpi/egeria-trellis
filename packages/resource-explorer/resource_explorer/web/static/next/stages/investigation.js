@@ -59,6 +59,7 @@ import {
 import { openDialog, closeCellDetail } from '/static/next/worklist.js';
 import { renderMarkdown } from '/static/trellis-ui/markdown.js';
 import { saveCsv } from '/static/next/download.js';
+import { CHECK_WORDS, checkAll } from '/static/next/change-checks.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
 import { cue } from '/static/next/stages/repo-manifest.js';
 import { mayOfferDelete, deleteButtonHtml, showRememberedStop, startDelete } from '/static/next/stages/investigation-delete.js';
@@ -553,6 +554,8 @@ async function renderDetail(slug) {
         class="cursor-pointer bg-transparent text-caveat text-accent-ink underline"
         title="Download the in-scope members as CSV. Loading it into another investigation adds the resources; the status_ columns are for a reader and are never read back."
         >Export CSV</button>
+      ${members.length ? `<button data-act="inv-check-changes" type="button" class="cursor-pointer bg-transparent text-caveat text-accent-ink underline"
+        title="${esc(CHECK_WORDS.allHelp)}">${esc(CHECK_WORDS.all)}</button>` : ''}
       <span id="inv-scope-note" class="text-caveat text-ink-muted"></span>
     </div>
     <div id="inv-add-menu"></div>
@@ -865,6 +868,13 @@ function bindDetail(inv, members) {
       // open page after a confirm), and a static import here would be a cycle.
       const mod = await import('/static/next/db-server-discovery.js');
       mod.openFindDbServersDialog({ tab: 'file', investigation: inv.slug });
+    });
+  });
+  el.querySelector('[data-act="inv-check-changes"]')?.addEventListener('click', () => {
+    const note = $('inv-scope-note');
+    checkAll({ investigation: inv.slug }, (words, { warn = false, html = '' } = {}) => {
+      if (html) note.innerHTML = html; else note.textContent = words;
+      note.className = `text-caveat ${warn ? 'text-state-warn' : 'text-ink-muted'}`;
     });
   });
   el.querySelector('[data-act="inv-export-scope"]')?.addEventListener('click', async () => {
