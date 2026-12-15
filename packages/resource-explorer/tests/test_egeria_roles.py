@@ -35,7 +35,6 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv("RE_PORTAL_SECRET", PORTAL)
     re_auth.reset_auth_secrets_cache()
     monkeypatch.setattr(re_auth, "login_with_password", lambda u, p: _bearer(u))
-    monkeypatch.setattr(re_auth, "validate_egeria_token", lambda t: True)
     monkeypatch.setattr("resource_explorer.egeria_clients.check_token_accepted", lambda u, t: "accepted")
     monkeypatch.setattr(er, "egeria_configured", lambda: True)
     from resource_explorer.web.app import app
@@ -154,6 +153,18 @@ def test_not_reachable_with_an_old_copy_or_none_is_a_user(world, monkeypatch):
     assert _me(client, _sign_in(client, "re"))["role"] == "user"
     _keep(reg, -2)
     assert er.role_at_sign_in("erin", "t", registry=reg).role == "user", "a copy from the future is not believed"
+
+
+@pytest.mark.parametrize("kept, role, source", [("curator", "curator", "cached"), (None, "user", "not_read")])
+def test_a_portal_sign_in_with_egeria_out_of_reach_never_takes_the_portals_role(world, monkeypatch, kept, role, source):
+    """It signs in without having been checked, so its role is the kept copy's or user, whatever the Portal says."""
+    reg, client = world
+    if kept:
+        _keep(reg, 1, role=kept)
+    _egeria(monkeypatch, NOT_REACHED)
+    monkeypatch.setattr("resource_explorer.egeria_clients.check_token_accepted", lambda u, t: "unreachable")
+    me = _me(client, _sign_in(client, "portal", portal_role="admin"))
+    assert (me["role"], me["role_source"]) == (role, source)
 
 
 def test_a_refusal_is_an_answer_so_the_copy_is_not_used(world, monkeypatch):

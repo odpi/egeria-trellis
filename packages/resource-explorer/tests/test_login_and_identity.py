@@ -260,7 +260,7 @@ class TestAuthRoutes:
         """`{sub, role, display_name, egeria_token, exp}` — not the retired
         `{egeria_user, egeria_password}` shape nothing ever produced."""
         import resource_explorer.auth as re_auth
-        monkeypatch.setattr(re_auth, "validate_egeria_token", lambda t: True)
+        monkeypatch.setattr("resource_explorer.egeria_clients.check_token_accepted", lambda u, t: "accepted")
         # The role is Egeria's to give, whatever the Portal's token says (egeria_roles; tests/test_egeria_roles.py).
         from resource_explorer import egeria_roles
         monkeypatch.setattr(egeria_roles, "role_at_sign_in", lambda u, t: egeria_roles.Role("user", "egeria"))
