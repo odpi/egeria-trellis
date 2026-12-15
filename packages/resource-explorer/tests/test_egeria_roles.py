@@ -49,7 +49,7 @@ def _bearer(user: str) -> str:
 
 
 def _egeria(monkeypatch, answer):
-    """Egeria answers with this account (None: no such account), or raises."""
+    """Egeria answers with this account (None: it returned none), or raises."""
     asked = []
 
     def read(user_id, token, account=""):
@@ -164,7 +164,7 @@ def test_a_refusal_is_an_answer_so_the_copy_is_not_used(world, monkeypatch):
     assert got.role == "user" and got.why == "Egeria refused the read"
 
 
-@pytest.mark.parametrize("answer", [_account(), None, _account(er.ADMIN_GROUP, status="DISABLED")])
+@pytest.mark.parametrize("answer", [_account(), _account(er.ADMIN_GROUP, status="DISABLED")])
 def test_egeria_wins_over_the_copy_removals_included(world, monkeypatch, answer):
     reg, _client = world
     _keep(reg, 1)
@@ -173,6 +173,52 @@ def test_egeria_wins_over_the_copy_removals_included(world, monkeypatch, answer)
     assert er.read_copy(reg, "erin").role == "user"
     _egeria(monkeypatch, NOT_REACHED)
     assert er.role_at_sign_in("erin", "t", registry=reg).role == "user", "and it stays removed when Egeria goes away"
+
+
+def test_an_empty_answer_is_a_user_now_and_leaves_the_copy_alone(world, monkeypatch):
+    """Egeria returns nothing both when it has no such account and when its own read failed."""
+    reg, client = world
+    _keep(reg, 1)
+    before = reg.get_setting("re_role::erin")
+    _egeria(monkeypatch, None)
+    me = _me(client, _sign_in(client, "re"))
+    assert me["role"] == "user" and me["role_words"].endswith("Egeria returned no account for you")
+    assert reg.get_setting("re_role::erin") == before
+    _egeria(monkeypatch, NOT_REACHED)
+    assert er.role_at_sign_in("erin", "t", registry=reg).role == "admin", "the last real answer still stands"
+
+
+def test_a_sign_in_that_found_egeria_out_of_reach_does_not_wait_for_it_again(world, monkeypatch):
+    reg, client = world
+    _keep(reg, 1)
+    asked = _egeria(monkeypatch, _account())
+    monkeypatch.setattr("resource_explorer.egeria_clients.check_token_accepted", lambda u, t: "unreachable")
+    me = _me(client, _sign_in(client, "re"))
+    assert asked == [] and (me["role"], me["role_source"]) == ("admin", "cached")
+
+
+def test_the_read_is_given_up_at_the_bound_and_the_copy_answers(world, monkeypatch):
+    import threading
+    import time
+
+    reg, _client = world
+    _keep(reg, 1)
+    release = threading.Event()
+
+    class Slow(_Officer):
+        def get_user_account(self, *a, **k):
+            release.wait(10)
+
+    assert er.READ_TIMEOUT_SECONDS <= 5
+    monkeypatch.setattr(er, "READ_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr("resource_explorer.zone_access._platform", lambda: ("plat", None))
+    monkeypatch.setattr("resource_explorer.egeria_clients.egeria_client", lambda identity, **kw: Slow(None))
+    t0 = time.monotonic()
+    try:
+        got = er.role_at_sign_in("erin", "t", registry=reg)
+    finally:
+        release.set()
+    assert time.monotonic() - t0 < 5 and (got.role, got.source) == ("admin", "cached")
 
 
 def test_the_copy_holds_the_role_and_nothing_else_of_the_account(world, monkeypatch):
@@ -210,7 +256,10 @@ def test_bootstrap_admins_only_without_an_egeria_and_each_use_is_logged(world, m
     reg, _client = world
     monkeypatch.setenv(er.BOOTSTRAP_ENV, "erin, sam")
     _egeria(monkeypatch, _account())
-    assert er.role_at_sign_in("erin", "t", registry=reg).role == "user", "an Egeria is configured: the list is ignored"
+    with caplog.at_level(logging.WARNING):
+        got = er.role_at_sign_in("erin", "t", registry=reg)
+    assert got.role == "user" and "is not used" in caplog.text, "an Egeria is configured: the list is ignored, and the log says so"
+    caplog.clear()
     _egeria(monkeypatch, NOT_REACHED)
     assert er.role_at_sign_in("sam", "t", registry=reg).role == "user", "not reachable is not the same as none"
     monkeypatch.setattr(er, "egeria_configured", lambda: False)

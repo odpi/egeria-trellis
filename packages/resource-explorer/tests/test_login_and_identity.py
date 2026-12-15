@@ -263,7 +263,7 @@ class TestAuthRoutes:
         monkeypatch.setattr(re_auth, "validate_egeria_token", lambda t: True)
         # The role is Egeria's to give, whatever the Portal's token says (egeria_roles; tests/test_egeria_roles.py).
         from resource_explorer import egeria_roles
-        monkeypatch.setattr(egeria_roles, "role_at_sign_in", lambda u, t: egeria_roles.Role("user", "egeria"))
+        monkeypatch.setattr(egeria_roles, "role_at_sign_in", lambda u, t, **_: egeria_roles.Role("user", "egeria"))
 
         portal_token = jwt.encode(
             {
