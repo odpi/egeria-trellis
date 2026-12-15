@@ -6,6 +6,8 @@ Pinned here:
   * no reason reads "no reason given"; a row from before reasons were kept reads "reason not recorded";
   * a reason given while working in a private investigation is hidden from another person in every place that returns it,
     and the disposition itself is not; the same for a history row from before it was linked to its decision;
+  * a reason added after the save lands on that decision, its history row and the current disposition only while it is
+    still that choice; once, and only from the person who chose;
   * too long is refused, and so is a reason in the address, with nothing changed and the reason not repeated;
   * the backfill fills only certain matches, and a second run changes nothing.
 """
@@ -236,6 +238,75 @@ def test_a_reason_in_the_address_is_refused_and_not_repeated(reg, web, name):
     assert _rows(reg) == [] and reg.investigation_dispositions(inv) == {}
 
 
+# ── added after the save ────────────────────────────────────────────────────────────────────────────────────────────
+
+def _add(web, decision_id, reason, user=OWNER):
+    return web(user, "POST", f"/api/v1/decisions/{decision_id}/reason", json={"reason": reason})
+
+
+def test_a_late_reason_lands_on_that_choice_whatever_was_chosen_since(reg, web):
+    first = _set_repo(web, "using").json()["decision_id"]
+    second = _set_repo(web, "tracking").json()["decision_id"]
+    r = _add(web, first, "  it was ours ")
+    assert r.status_code == 200 and r.json()["reason"] == "it was ours", r.text
+    assert [(x["id"], x["reason_text"]) for x in _rows(reg)] == [(first, "it was ours"), (second, "")], "no second decision"
+    assert [(h["disposition"], h["reason"]) for h in _history(web, OWNER)] == [("using", "it was ours"), ("tracking", "")]
+    assert reg.get_disposition(URL)["reason"] == "", "the current one is another choice"
+    assert _add(web, second, "now it moves").status_code == 200
+    assert reg.get_disposition(URL)["reason"] == "now it moves"
+
+
+def test_a_late_reason_is_once_and_only_from_the_person_who_chose(reg, web):
+    made = web(OWNER, "POST", "/api/discovery/disposition/database/sales", json={"disposition": "using"}).json()["decision_id"]
+    r = _add(web, made, "zebra", user=OTHER)
+    assert r.status_code == 403 and "zebra" not in r.text
+    assert _add(web, made, "one").status_code == 200
+    r = _add(web, made, "two")
+    assert r.status_code == 409 and "already has a reason" in r.json()["detail"]
+    assert [x["reason_text"] for x in _rows(reg)] == ["one"]
+    assert reg.get_disposition_for_entity("database", "sales")["reason"] == "one"
+    given = _set_repo(web, "using", "said at once").json()["decision_id"]
+    assert _add(web, given, "two").status_code == 409
+
+
+def test_a_late_reason_follows_the_length_the_body_and_the_visibility_rules(reg, web):
+    inv = _inv(reg, "Secret study", private=True)
+    made = _set_repo(web, "using", root=inv).json()["decision_id"]
+    r = _add(web, made, "zebra " * 400)
+    assert r.status_code == 400 and "at most 1,000" in r.json()["detail"] and "zebra" not in r.text
+    r = web(OWNER, "POST", f"/api/v1/decisions/{made}/reason?reason=zebra", json={"reason": "x"})
+    assert r.status_code == 400 and "in the request body" in r.json()["detail"] and "zebra" not in r.text
+    assert _add(web, made, "   ").status_code == 400
+    assert [x["reason_text"] for x in _rows(reg)] == [""] and reg.get_disposition(URL)["disposition"] == "using"
+    assert _add(web, made, SECRET, user=OTHER).status_code == 404, "another person is not told that it exists"
+    assert _add(web, "nothing", "x").status_code == 404
+    assert _add(web, made, SECRET).status_code == 200
+    assert [h["reason_state"] for h in _history(web, OTHER)] == ["hidden"]
+    assert _history(web, OWNER)[0]["reason"] == SECRET
+
+
+def test_a_late_reason_inside_an_investigation(reg, web):
+    inv = _inv(reg, "Open study", private=False)
+    ids = [_inside(web, inv, d).headers["x-re-decision"] for d in ("using", "abandoned")]
+    assert ids == [r["id"] for r in _rows(reg)]
+    assert _add(web, ids[0], "early").status_code == 200
+    [member] = reg.investigation_dispositions(inv)["abandoned"]
+    assert not member["membership_rationale"], "the one in force is another choice"
+    assert _add(web, ids[1], "late").status_code == 200
+    [member] = reg.investigation_dispositions(inv)["abandoned"]
+    assert member["membership_rationale"] == "late"
+    assert [r["reason_text"] for r in _rows(reg)] == ["early", "late"]
+
+
+def test_a_late_reason_is_all_or_nothing(reg, web, monkeypatch):
+    made = _set_repo(web, "using").json()["decision_id"]
+    with reg._conn() as c:
+        c.execute("CREATE TRIGGER stop BEFORE UPDATE ON repo_dispositions BEGIN SELECT RAISE(ABORT, 'no'); END")
+    with pytest.raises(Exception):  # noqa: B017 -- whatever the database says
+        dr.add(reg, made, "half", OWNER)
+    assert [r["reason_text"] for r in _rows(reg)] == [""] and [h["reason"] for h in _history(web, OWNER)] == [""]
+
+
 # ── the backfill ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def _old(reg, at, disposition, reason, decisions=1, slug="crm"):
@@ -274,6 +345,33 @@ def test_the_backfill_fills_only_certain_matches_and_only_once(reg):
     assert again.reasons == [] and _rows(reg) == after
 
 
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_the_backfill_never_copies_a_private_reason_to_a_row_anyone_can_read(reg, web, duplicate):
+    """An earlier backfill could derive a second decision, with no root, from a choice already recorded in a private
+    investigation; and one whose live decision is too far away to match certainly would be derived now."""
+    inv = _inv(reg, "Secret study", private=True)
+    at = "2026-02-01T10:00:00"
+    with reg._conn() as c:
+        hid = c.execute("INSERT INTO repo_disposition_history (entity_type, entity_slug, github_url, disposition, reason,"
+                        " decided_by, decided_at) VALUES ('repo', 'crm', ?, 'abandoned', ?, 'owen', ?) RETURNING id",
+                        (URL, SECRET, at)).fetchone()["id"]
+        row = ("INSERT INTO decisions (id, ts, actor, root_type, root_slug, visibility, entity_type, entity_slug, stage, kind,"
+               " action, offer_json, choice_json, schema_version, source, source_key) VALUES (?, ?, 'owen', ?, ?, ?, 'repo',"
+               " 'crm', 'scouting', 'disposition', 'set', '{}', '{\"disposition\": \"abandoned\"}', 1, ?, ?)")
+        c.execute(row, ("live", "2026-02-01T10:00:" + ("00.5" if duplicate else "20") + "+00:00", "investigation", inv,
+                        dl.CREATOR_ONLY, "live", ""))
+        if duplicate:
+            c.execute(row, ("copy", at, "unfiled", "", "shared", bf.SOURCE, f"repo_disposition_history:{hid}"))
+    report = bf.run(reg, dry_run=False)
+    assert report.reasons_left[bf.LIVE_TWIN] == 1, report.lines()
+    assert {r["reason_text"] for r in _rows(reg) if r["root_type"] == "unfiled"} == {""}
+    assert SECRET[:10] not in web(OTHER, "GET", "/api/v1/decisions").text
+    assert [h["reason_state"] for h in _history(web, OTHER)] == ["hidden"]
+    before = _rows(reg)
+    bf.run(reg, dry_run=False)
+    assert _rows(reg) == before
+
+
 def test_the_reason_is_filled_on_postgres_too(pg_registry):
     _old(pg_registry, "00:00", "using", "certain", slug="pg-reasons")
     bf.run(pg_registry, dry_run=False)
@@ -282,6 +380,11 @@ def test_the_reason_is_filled_on_postgres_too(pg_registry):
     assert [r["reason_text"] for r in rows] == ["certain"]
     hid = pg_registry.set_disposition_for_entity("repo", "pg-reasons", "tracking", reason="r")
     assert isinstance(hid, int)
+    with pg_registry._conn() as c:
+        c.execute("INSERT INTO decisions (id, ts, actor, root_type, entity_type, entity_slug, stage, kind, action, offer_json,"
+                  " choice_json, schema_version) VALUES ('pg-late', '2026-02-02T10:00:00+00:00', 'owen', 'unfiled', 'repo',"
+                  " 'pg-reasons', 'scouting', 'disposition', 'set', '{}', ?, 2)", (json.dumps({"history_id": hid}),))
+    assert dr.add(pg_registry, "pg-late", "added", OWNER)["reason"] == "added", "the history row had one, and keeps it"
     token = current_caller.set(_as(OTHER))
     try:
         assert [r["reason"] for r in dr.history(pg_registry, "repo", "pg-reasons")] == ["certain", "r"]

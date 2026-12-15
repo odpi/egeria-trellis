@@ -7,8 +7,11 @@ itself is the resource's and stays visible to everyone.
 
 A history row is joined to its decision by the row's id, kept in the decision's choice (`history_id`). A row from before
 that has no such link: its reason is withheld only where a decision that could be its own (the same kind of resource and
-disposition, within `MATCH_SECONDS`) is one the reader may not see. With no such decision nothing is known against
+disposition, within `HIDE_SECONDS`) is one the reader may not see. With no such decision nothing is known against
 showing it, and it reads as it always did.
+
+A choice is saved in one press, so its reason may come after it (`add`): on that same decision, its history row and the
+disposition still in force from it, in one transaction, once, and only from the person who chose.
 """
 from __future__ import annotations
 
@@ -19,11 +22,21 @@ from datetime import UTC, datetime
 MAX_REASON_CHARS = 1000
 #: A history row and its decision are written in one transaction, moments apart.
 MATCH_SECONDS = 2.0
+#: Wider, for withholding: hiding a reason that could have been shown costs less than showing a private one.
+HIDE_SECONDS = 60.0
 #: From this decision row version on, a blank reason means that none was given; before it, nothing was recorded.
 REASON_VERSION = 2
 
 GIVEN, NONE, NOT_RECORDED, HIDDEN = "given", "none", "not_recorded", "hidden"
 WORDS = {NONE: "no reason given", NOT_RECORDED: "reason not recorded", HIDDEN: "reason not shown to you"}
+
+
+class ReasonNotAdded(Exception):
+    """A reason cannot be added to this decision. ``status`` is the HTTP one; the message never repeats the reason."""
+
+    def __init__(self, status: int, words: str):
+        super().__init__(words)
+        self.status = status
 
 
 class ReasonRefused(ValueError):
@@ -64,11 +77,11 @@ def choice_of(decision: dict) -> dict:
     return got if isinstance(got, dict) else {}
 
 
-def could_be(history: dict, decision: dict, choice: dict) -> bool:
+def could_be(history: dict, decision: dict, choice: dict, seconds: float = MATCH_SECONDS) -> bool:
     """Whether this decision could be the one the history row was written with: same kind of resource, same disposition,
-    within MATCH_SECONDS. The slug is not asked: a repository's may have changed since (an import, a rename)."""
+    within ``seconds``. The slug is not asked: a repository's may have changed since (an import, a rename)."""
     a, b = when(history.get("decided_at")), when(decision.get("ts"))
-    return (a is not None and b is not None and abs((a - b).total_seconds()) <= MATCH_SECONDS
+    return (a is not None and b is not None and abs((a - b).total_seconds()) <= seconds
             and decision.get("entity_type") == history.get("entity_type")
             and (choice.get("disposition") or "undecided") == (history.get("disposition") or "undecided"))
 
@@ -117,10 +130,67 @@ def withhold(registry, rows: list[dict], user_id: str | None = None) -> list[dic
     for r in need:
         hid = r["id"] if "id" in r else ids.get((r["entity_type"], r["entity_slug"], str(r["decided_at"])))
         own = linked.get(str(hid))
-        mine = [own] if own is not None else [d for d, c in loose if could_be(r, d, c)]
+        mine = [own] if own is not None else [d for d, c in loose if could_be(r, d, c, HIDE_SECONDS)]
         if not all(may(d) for d in mine):
             r["reason"], r["reason_hidden"] = "", True
     return rows
+
+
+def add(registry, decision_id: str, reason, user_id: str) -> dict:
+    """Add the reason to a choice already saved without one: the decision named by its id, whatever has been chosen
+    since. Its history row gets it too, and the current disposition only while it is still this choice. Raises
+    ReasonRefused (too long) or ReasonNotAdded; then nothing has changed, and the choice stands."""
+    from resource_explorer.decision_log import SERVICE_ACTOR, visible_to
+    from resource_explorer.registry import SHARED_USER_ID, SIGNED_OUT_VIEWER
+
+    text = check(reason)
+    if not text:
+        raise ReasonNotAdded(400, "Type a reason to add one.")
+    if user_id in (SHARED_USER_ID, SIGNED_OUT_VIEWER, SERVICE_ACTOR):
+        raise ReasonNotAdded(401, "Sign in to add a reason to a choice you made.")
+    with registry._conn() as conn:
+        got = conn.execute("SELECT * FROM decisions WHERE id = ? AND kind = 'disposition'", (decision_id,)).fetchone()
+    d = dict(got) if got else None
+    if d is None or not visible_to(registry, d, user_id):
+        raise ReasonNotAdded(404, "No such choice.")
+    if d["actor"] != user_id:
+        raise ReasonNotAdded(403, "Only the person who made this choice can add its reason.")
+    history_id, inside = choice_of(d).get("history_id"), d["stage"] == "investigation"
+    if history_id is None and not inside:
+        raise ReasonNotAdded(409, "This choice was made before reasons were kept, so one cannot be added to it.")
+    with registry._conn() as conn:
+        # the condition, not the read above, decides: of two at once, one is refused
+        if not conn.execute("UPDATE decisions SET reason_text = ? WHERE id = ? AND reason_text = ''",
+                            (text, decision_id)).rowcount:
+            raise ReasonNotAdded(409, "This choice already has a reason.")
+        if inside:
+            _to_investigation(conn, d, text)
+        else:
+            conn.execute("UPDATE repo_disposition_history SET reason = ? WHERE id = ? AND COALESCE(reason, '') = ''",
+                         (text, history_id))
+            h = conn.execute("SELECT entity_type, entity_slug, decided_at FROM repo_disposition_history WHERE id = ?",
+                             (history_id,)).fetchone()
+            if h is not None:
+                conn.execute("UPDATE repo_dispositions SET reason = ? WHERE entity_type = ? AND entity_slug = ? "
+                             "AND decided_at = ? AND COALESCE(reason, '') = ''",
+                             (text, h["entity_type"], h["entity_slug"], h["decided_at"]))
+    return {"decision_id": decision_id, **said(text, d["schema_version"])}
+
+
+def _to_investigation(conn, d: dict, text: str) -> None:
+    """The investigation's own current disposition, when this decision is still its newest one for the resource."""
+    newest = conn.execute(
+        "SELECT id FROM decisions WHERE kind = 'disposition' AND stage = 'investigation' AND root_type = ? "
+        "AND root_slug = ? AND entity_type = ? AND entity_slug = ? ORDER BY ts DESC LIMIT 1",
+        (d["root_type"], d["root_slug"], d["entity_type"], d["entity_slug"])).fetchone()
+    if newest is None or newest["id"] != d["id"]:
+        return
+    conn.execute(
+        "UPDATE working_set_members SET membership_rationale = ? WHERE entity_type = ? AND entity_slug = ? "
+        "AND COALESCE(membership_rationale, '') = '' AND working_set_slug IN ("
+        "SELECT ws.slug FROM working_sets ws JOIN investigation_resource_lists rl ON rl.working_set_slug = ws.slug "
+        "WHERE rl.investigation_slug = ? AND ws.collection_kind = 'working_set' AND ws.disposition = ?)",
+        (text, d["entity_type"], d["entity_slug"], d["root_slug"], choice_of(d).get("disposition") or ""))
 
 
 def history(registry, entity_type: str, entity_slug: str) -> list[dict]:

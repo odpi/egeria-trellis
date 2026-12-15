@@ -2634,6 +2634,9 @@ function selectActionsHtml() {
       ${invName ? '' : `<span class="text-chrome-muted" data-scope-reason>${SCOPE_WORDING.noneReason}</span>`}
     </div>
     <div class="mt-s1 flex flex-wrap gap-s2" data-bar-group="judgement">
+      <input data-bulk-reason type="text" value="${esc(bulkReason)}" aria-label="Reason (optional)"
+        placeholder="reason (optional), then mark" title="Kept with each resource you mark"
+        class="w-[28ch] rounded-sm border border-chrome-line bg-chrome px-2 py-[2px] text-chrome-ink placeholder:text-chrome-muted">
       <select data-act="sel-disposition"
         title="Set the disposition on every selected ${kindNoun(entityType)}"
         class="rounded-sm border border-chrome-line bg-chrome px-2 py-[2px] text-chrome-ink">
@@ -2867,8 +2870,9 @@ function bindSidebar() {
   el.querySelector('[data-act="sel-disposition"]')?.addEventListener('change', (e) => {
     const value = e.target.value;
     e.target.value = '';
-    if (value) bulkDisposition(value);
+    if (value) bulkDisposition(value, bulkReason.trim());
   });
+  el.querySelector('[data-bulk-reason]')?.addEventListener('input', (e) => { bulkReason = e.target.value; });
 
   const acts = {
     'show-empty-facets': () => { state.showEmptyFacets = true; renderSidebar(); },
@@ -3002,18 +3006,15 @@ async function bulkHide() {
   renderSidebar();
 }
 
-async function bulkDisposition(disposition) {
+/** What is typed in the bulk bar's reason box: the bar is drawn again at every tick, and the words must outlive that. */
+let bulkReason = '';
+
+/** One choice marks every selected resource; `reason` is what the box beside it held, kept with each. */
+async function bulkDisposition(disposition, reason = '') {
   const slugs = [...state.selected];
   if (!slugs.length) return;
   const isRepo = state.resourceType === 'repo';
   const entityType = apiEntityType(state.resourceType);
-  const reason = await inPagePrompt({
-    title: `Mark ${slugs.length} as ${disposition}`,
-    message: 'The same reason is kept with each of them. Leave it blank to give none.',
-    label: 'Reason (optional)',
-    confirmLabel: 'Mark',
-  });
-  if (reason === null) return;      // cancelled: nothing marked
   const failed = [];
   const noUrl = [];
   for (const slug of slugs) {
@@ -3037,6 +3038,7 @@ async function bulkDisposition(disposition) {
   if (ok) parts.push(`<span class="tnum">${ok}</span> marked ${esc(disposition)}`);
   if (noUrl.length) parts.push(`<span class="text-accent-on-dark"><span class="tnum">${noUrl.length}</span> have no GitHub URL and could not be marked</span>`);
   if (failed.length) parts.push(`<span class="text-accent-on-dark">${esc(failed.join('; '))}</span>`);
+  else bulkReason = '';      // kept after a failure, so it can be shortened or tried again
   sidebarNote(parts.join(' · '));
   renderSidebar();
 }

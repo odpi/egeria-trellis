@@ -29,7 +29,7 @@
  * keys on `github_url`, not on a registered project.
  */
 import { openDialog } from '/static/next/worklist.js';
-import { inPagePrompt } from '/static/next/confirm-dialog.js';
+import { askLateReason } from '/static/next/late-reason.js';
 import {
   searchDiscoveryRepos, discoverFromList, fetchInventoryCsv, importDiscoveredRepos,
   setDisposition, listGroups, listFoundations, getImportStatus,
@@ -367,7 +367,8 @@ function resultsHtml() {
       <td class="py-s1 pr-s2 text-caveat text-ink-muted">★ ${r.stars}</td>
       <td class="py-s1 pr-s2 text-caveat text-ink-muted">${esc(r.language) || '—'}</td>
       <td class="py-s1 pr-s2 text-caveat text-ink-muted">${esc(r.license) || '—'}</td>
-      <td class="py-s1 pr-s2 text-caveat" title="${esc(dispTitle)}">${rowStatusHtml(r)}</td>
+      <td class="py-s1 pr-s2 text-caveat" title="${esc(dispTitle)}">${rowStatusHtml(r)}${r.disposition_decision_id
+    ? ` <button data-add-reason="${i}" class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">add a reason</button>` : ''}</td>
       <td class="py-s1 whitespace-nowrap text-caveat">
         ${Object.entries(DISPOSITION_EMOJI).map(([d, glyph]) =>
           `<button data-set-disp="${i}|${d}" title="${esc(d)}" class="cursor-pointer bg-transparent px-[2px] hover:opacity-70">${glyph}</button>`).join('')}
@@ -411,25 +412,35 @@ function resultsHtml() {
 async function setRowDisposition(el, i, disposition) {
   const r = view.results[i];
   if (!r) return;
-  const verb = { abandoned: 'Abandon', ignored: 'Ignore' }[disposition];
-  const reason = await inPagePrompt({
-    title: verb || `Mark as ${disposition}`,
-    message: verb ? `Why ${verb.toLowerCase()} ${r.full_name}? (optional)`
-      : `Why mark ${r.full_name} as ${disposition}? (optional)`,
-    label: 'Reason (optional)',
-    confirmLabel: verb || 'Mark',
-  });
-  if (reason === null) return;      // cancelled -- not marked
   try {
-    await setDisposition(r.html_url, disposition, reason);
+    const saved = await setDisposition(r.html_url, disposition);      // one press saves; a reason may be added after
     r.disposition = disposition;
-    r.disposition_reason = reason;
+    r.disposition_reason = '';
+    r.disposition_decision_id = saved?.decision_id || '';
     render(el);
   } catch (err) {
     view.status = `Failed to set disposition: ${err.message}`;
     view.statusIsError = true;
     render(el);
   }
+}
+
+async function addRowReason(el, i) {
+  const r = view.results[i];
+  if (!r?.disposition_decision_id) return;
+  const decisionId = r.disposition_decision_id;
+  try {
+    const reason = await askLateReason({ decisionId, what: r.full_name, disposition: r.disposition });
+    if (!reason) return;
+    if (r.disposition_decision_id === decisionId) {      // not when another choice was made meanwhile
+      r.disposition_reason = reason;
+      r.disposition_decision_id = '';
+    }
+  } catch (err) {
+    view.status = `${r.full_name}: ${err.message}`;
+    view.statusIsError = true;
+  }
+  render(el);
 }
 
 async function importSelected(el) {
@@ -584,5 +595,7 @@ function bind(el) {
     const [i, disposition] = b.dataset.setDisp.split('|');
     setRowDisposition(el, Number(i), disposition);
   }));
+  el.querySelectorAll('[data-add-reason]').forEach((b) =>
+    b.addEventListener('click', () => addRowReason(el, Number(b.dataset.addReason))));
   el.querySelector('[data-act="import-selected"]')?.addEventListener('click', () => importSelected(el));
 }

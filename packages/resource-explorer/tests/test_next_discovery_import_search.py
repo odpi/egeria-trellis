@@ -231,8 +231,9 @@ class TestDispositionCanBeSetBeforeImport:
         fn = src[src.index("async function setRowDisposition"):]
         fn = fn[:fn.index("\n}\n")]
         assert "HIDDEN_DISPOSITIONS" not in fn          # not only the ones that hide a row
-        assert "inPagePrompt" in fn and "Reason (optional)" in fn
+        assert "inPagePrompt" not in fn                 # one press saves; "add a reason" follows
+        assert "data-add-reason" in src and "askLateReason" in src
 
     def test_disposition_write_goes_through_the_shared_endpoint(self):
         src = _discovery_import_src()
-        assert "setDisposition(r.html_url, disposition, reason)" in src
+        assert "setDisposition(r.html_url, disposition)" in src

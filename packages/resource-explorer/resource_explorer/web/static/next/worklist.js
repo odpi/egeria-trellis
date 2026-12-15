@@ -1023,6 +1023,9 @@ function renderActions(ctx) {
       : n ? `${n} selected` : 'all rows'}</span>`;
   host.innerHTML = `${runPart}
     <span class="ml-auto flex flex-wrap items-baseline gap-s3">
+      <input id="wl-disposition-reason" type="text" value="${esc(bulkReason)}" ${n ? '' : 'disabled'} aria-label="Reason (optional)"
+        placeholder="reason (optional), then mark" title="Kept with each resource you mark"
+        class="w-[28ch] rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-ink placeholder:text-ink-muted">
       <select id="wl-disposition" ${n ? '' : 'disabled'}
         class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-ink">
         <option value="">mark selected as…</option>
@@ -1070,6 +1073,7 @@ function renderActions(ctx) {
     e.target.value = '';
     if (value) bulkDisposition(ctx, value);
   });
+  host.querySelector('#wl-disposition-reason')?.addEventListener('input', (e) => { bulkReason = e.target.value; });
 }
 
 function renderLegend() {
@@ -2741,18 +2745,13 @@ function renderProgress(html) {
   if (el) el.innerHTML = `<div class="flex flex-wrap items-baseline gap-s3 text-caveat">${html}</div>`;
 }
 
+/** What is typed in the reason box: the bar is drawn again at every tick, and the words must outlive that. */
+let bulkReason = '';
+
 async function bulkDisposition(ctx, disposition) {
   const slugs = [...grid.selected];
-  const asked = await inPagePrompt({
-    title: `Mark ${slugs.length} as ${disposition}`,
-    message: `Why are these ${slugs.length} being marked "${disposition}"?\n\n`
-      + 'The reason is stored with the verdict and is what the trail is for. '
-      + 'Leave blank to record none.',
-    label: 'Reason (optional)',
-    confirmLabel: 'Mark',
-  });
-  if (asked === null) return;      // cancelled -- nothing marked
-  const reason = asked;
+  // One press marks them; the reason is what the box beside the control held, kept with each.
+  const reason = bulkReason.trim();
   const failed = [];
   const noUrl = [];
   for (const slug of slugs) {
@@ -2763,9 +2762,14 @@ async function bulkDisposition(ctx, disposition) {
       p.disposition = disposition;
     } catch (err) { failed.push(`${slug}: ${err.message}`); }
   }
+  if (!failed.length) {      // kept after a failure, so it can be shortened or tried again
+    bulkReason = '';
+    const box = document.getElementById('wl-disposition-reason');
+    if (box) box.value = '';
+  }
   const ok = slugs.length - failed.length - noUrl.length;
   note([
-    ok ? `<span class="tnum">${ok}</span> marked ${esc(disposition)}${reason ? ` — “${esc(reason)}”` : ' with no reason recorded'}` : '',
+    ok ? `<span class="tnum">${ok}</span> marked ${esc(disposition)}${reason ? ` — “${esc(reason)}”` : ' with no reason given'}` : '',
     noUrl.length ? `<span class="text-state-warn"><span class="tnum">${noUrl.length}</span> have no GitHub URL and could not be marked: ${esc(noUrl.join(', '))}</span>` : '',
     failed.length ? `<span class="text-state-warn">${esc(failed.join('; '))}</span>` : '',
   ].filter(Boolean).join(' · '));

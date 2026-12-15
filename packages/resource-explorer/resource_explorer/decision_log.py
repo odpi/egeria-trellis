@@ -198,8 +198,9 @@ def decision(registry, kind: str, action: str, *, entity_type: str = "", entity_
 
     d = Decision(kind=kind, action=action, entity_type=entity_type, entity_slug=entity_slug, stage=stage,
                  offer=offer, choice=choice, outcome_of=outcome_of, actor=actor, reason=reason,
-                 root=root if root is not None else request_root(registry, root_type, root_slug))
-    scope = {"root_type": d.root.root_type, "root_slug": d.root.root_slug, "activity_ids": []}
+                 root=root if root is not None else request_root(registry, root_type, root_slug),
+                 id=uuid.uuid4().hex)
+    scope = {"decision_id": d.id, "root_type": d.root.root_type, "root_slug": d.root.root_slug, "activity_ids": []}
     token = DECISION_SCOPE.set(scope)
     try:
         with registry.ambient_transaction() as conn:
@@ -235,6 +236,13 @@ def disposition_decision(registry, entity_type: str, entity_slug: str, chosen: s
 
 
 # ── route decoration ────────────────────────────────────────────────────────────────────────────────────────────────
+
+def current_id() -> str:
+    """Inside a ``decision`` block: the id its row will have, for the answer to name (a reason may be added to it)."""
+    from resource_explorer.registry import DECISION_SCOPE
+
+    return (DECISION_SCOPE.get() or {}).get("decision_id", "")
+
 
 def recorded(kind: str, action: str):
     """Marks a route that records its decision inline (the scan test reads ``__decision__``)."""

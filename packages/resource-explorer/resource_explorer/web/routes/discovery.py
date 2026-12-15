@@ -565,6 +565,7 @@ class DispositionResponse(BaseModel):
     status: str
     github_url: str
     disposition: str
+    decision_id: str = ""      # the decision just recorded: a reason may be added to it (POST /api/v1/decisions/{id}/reason)
 
 
 def _reason(text: str) -> str:
@@ -602,7 +603,8 @@ async def set_repo_disposition(body: DispositionRequest) -> DispositionResponse:
             body.github_url, body.disposition, reason=reason,
             resource_slug=project.slug if project else "",
         )
-    return DispositionResponse(status="ok", github_url=body.github_url, disposition=body.disposition)
+    return DispositionResponse(status="ok", github_url=body.github_url, disposition=body.disposition,
+                               decision_id=d.id)
 
 
 # ── named discovery sources (D1/D2) ─────────────────────────────────────────
@@ -915,6 +917,7 @@ class EntityDispositionResponse(BaseModel):
     entity_type: str
     entity_slug: str
     disposition: str
+    decision_id: str = ""
 
 
 @router.get("/disposition/{entity_type}/{slug}")
@@ -948,7 +951,7 @@ async def set_entity_disposition_route(
             entity_type, slug, body.disposition, reason=reason,
         )
     return EntityDispositionResponse(
-        status="ok", entity_type=entity_type, entity_slug=slug, disposition=body.disposition,
+        status="ok", entity_type=entity_type, entity_slug=slug, disposition=body.disposition, decision_id=d.id,
     )
 
 

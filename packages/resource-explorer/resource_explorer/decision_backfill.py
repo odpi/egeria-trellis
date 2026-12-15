@@ -28,7 +28,8 @@ private investigation's history stays its owner's.
 (the trace recorded them, or they were not a person's choice).
 
 **Reasons**: a disposition's decision row whose reason is blank is given the one its history row holds, only where the
-two are certainly the same choice: a backfilled row by the history row it came from; a live one only when it is the one
+two are certainly the same choice: a backfilled row by the history row it came from, unless a live decision could be that
+choice too (a backfilled row has no root, so anyone may read it, and the live one may be private); a live one only when it is the one
 decision that could be that row's (same resource and disposition, within two seconds) and that row is the only one that
 could be its own. It then keeps the history row's id too. Everything uncertain is counted and left alone. A blank reason
 in the history fills nothing: it does not prove that none was given, so the decision still says "not recorded".
@@ -277,6 +278,9 @@ def _insert(conn, row: Row) -> int:
     ).rowcount or 0
 
 
+LIVE_TWIN = "a live decision could be the same choice, and may be private"
+
+
 def _kept(reason) -> str:
     """A history row's reason as a decision may keep it: '' when it is longer than one may be (never cut short)."""
     try:
@@ -285,25 +289,37 @@ def _kept(reason) -> str:
         return ""
 
 
-def _plan_reasons(registry, report: Report) -> set[str]:
+def _has_live_twin(h: dict, by_entity: dict, rooted: list) -> bool:
+    """Whether a live decision could be this history row's choice: of this resource, or made inside something (which may
+    be private) for a resource of this kind, whose slug may have changed since. The wide window: a doubt leaves it."""
+    return any(dr.could_be(h, d, c, dr.HIDE_SECONDS)
+               for d, c in [*by_entity.get((h["entity_type"], h["entity_slug"]), []), *rooted])
+
+
+def _plan_reasons(registry, report: Report) -> tuple[set[str], set[str]]:
     """Which blank decision rows take which history row's reason (the module doc's rule), into the report. Returns the
     history rows a live decision already records, or could: a history row is written just before its decision, so the
-    first one of the trace is older than the trace's own start, and must not be derived a second time."""
+    first one of the trace is older than the trace's own start, and must not be derived a second time. Also returns the
+    ones a live decision might be (``_has_live_twin``): a row derived from one of those takes no reason."""
     history = _rows(registry, "SELECT id, entity_type, entity_slug, disposition, reason, decided_at"
                               " FROM repo_disposition_history ORDER BY id")
-    made_from, linked, loose = {}, set(), []
-    for d in _rows(registry, "SELECT id, ts, entity_type, entity_slug, choice_json, reason_text, source, source_key"
+    made_from, linked, loose, rooted = {}, set(), [], []
+    for d in _rows(registry, "SELECT id, ts, root_type, entity_type, entity_slug, choice_json, reason_text, source, source_key"
                              " FROM decisions WHERE kind = 'disposition' AND stage <> 'investigation'"):
         choice = dr.choice_of(d)
         if d["source"] == SOURCE:
             made_from[d["source_key"]] = d
-        elif choice.get("history_id") is not None:
+            continue
+        if d["root_type"] != dl.UNFILED:
+            rooted.append((d, choice))
+        if choice.get("history_id") is not None:
             linked.add(str(choice["history_id"]))
         else:
             loose.append((d, choice))
     by_entity: dict[tuple, list] = {}
     for d, choice in loose:
         by_entity.setdefault((d["entity_type"], d["entity_slug"]), []).append((d, choice))
+    twins: set[str] = set()
     could: dict[str, list] = {}                     # history id -> the live decisions that could be its own
     claims: Counter = Counter()                     # decision id -> how many history rows it could belong to
     for h in history:
@@ -320,7 +336,10 @@ def _plan_reasons(registry, report: Report) -> set[str]:
         if own is not None and own["reason_text"]:
             continue
         reason = _kept(h["reason"])
-        if not reason:
+        if (own is not None or not could[hid]) and _has_live_twin(h, by_entity, rooted):
+            report.reasons_left[LIVE_TWIN] += 1
+            twins.add(hid)
+        elif not reason:
             report.reasons_left["longer than a decision keeps"] += 1
         elif own is not None:
             report.reasons.append((own["id"], None, reason, None))
@@ -331,7 +350,7 @@ def _plan_reasons(registry, report: Report) -> set[str]:
         else:
             d, choice = could[hid][0]
             report.reasons.append((d["id"], h["id"], reason, choice))
-    return linked | {hid for hid, near in could.items() if near}
+    return linked | {hid for hid, near in could.items() if near}, twins
 
 
 def _fill_reasons(conn, report: Report) -> int:
@@ -385,7 +404,10 @@ def run(registry, *, dry_run: bool = True) -> Report:
             continue
         rows.append(row)
     present = _present(registry, [r.id for r in rows])
-    live = _plan_reasons(registry, report)
+    live, twins = _plan_reasons(registry, report)
+    for r in rows:
+        if r.source == "repo_disposition_history" and r.key in twins:
+            r.reason = ""
     recorded = {r.id for r in rows if r.source == "repo_disposition_history" and r.key in live and r.id not in present}
     if recorded:
         report.skipped["repo_disposition_history: a live decision already records it"] += len(recorded)

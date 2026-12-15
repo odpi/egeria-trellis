@@ -15,7 +15,7 @@ migration.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from resource_explorer import decision_log
@@ -841,6 +841,10 @@ async def get_dispositions(slug: str) -> dict:
     return reg.investigation_dispositions(slug)
 
 
+#: The response header naming the decision a disposition route has just recorded.
+DECISION_HEADER = "X-RE-Decision"
+
+
 class DispositionReason(BaseModel):
     reason: str = ""
 
@@ -854,7 +858,7 @@ class DispositionReason(BaseModel):
                     reason=lambda kw: decision_log.body_of(kw).get("reason") or "")
 async def set_disposition(slug: str, entity_type: str, entity_slug: str,
                           disposition: str = "", body: DispositionReason | None = None,
-                          request: Request = None) -> dict:
+                          request: Request = None, response: Response = None) -> dict:
     """Set (or clear) a resource's disposition within this investigation, with the reason in the body when one is given.
 
     Clearing leaves it in the Folio — in scope, unjudged — rather than removing
@@ -877,6 +881,9 @@ async def set_disposition(slug: str, entity_type: str, entity_slug: str,
             status_code=400,
             detail=f"unknown disposition '{disposition}'; valid: {list(reg.WORKING_SET_DISPOSITIONS)}",
         )
+    if response is not None:
+        # The answer's keys are dispositions, so the decision is named beside it: a reason may be added to it later.
+        response.headers[DECISION_HEADER] = decision_log.current_id()
     return reg.set_investigation_disposition(slug, entity_type, entity_slug,
                                              disposition, rationale=reason)
 

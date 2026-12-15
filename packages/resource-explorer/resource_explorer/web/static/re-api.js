@@ -119,7 +119,7 @@ function withDecisionRoot(options) {
   return { ...options, headers: { ...headers, 'X-RE-Root': root } };
 }
 
-async function request(path, options = {}) {
+async function request(path, options = {}, read = (res) => res.json()) {
   let res;
   options = withDecisionRoot(options);
   try {
@@ -147,7 +147,7 @@ async function request(path, options = {}) {
   }
   if (!res.ok) throw await apiErrorFrom(res, path);
   if (res.status === 204) return null;
-  return res.json();
+  return read(res);
 }
 
 const get = (path) => request(path);
@@ -1159,10 +1159,18 @@ export const getInvestigationDispositions = (slug) =>
   get(`/api/investigations/${encodeURIComponent(slug)}/dispositions`);
 
 export const setInvestigationDisposition = (slug, entityType, entitySlug, disposition = '', reason = '') =>
-  // the reason goes in the body: an address is kept by proxies and logs
-  post(`/api/investigations/${encodeURIComponent(slug)}/dispositions/`
+  // The reason goes in the body: an address is kept by proxies and logs. Answers {decision_id}: the decision just
+  // recorded, which a reason can be added to (addDecisionReason).
+  request(`/api/investigations/${encodeURIComponent(slug)}/dispositions/`
        + `${encodeURIComponent(entityType)}/${encodeURIComponent(entitySlug)}`
-       + `?disposition=${encodeURIComponent(disposition)}`, { reason });
+       + `?disposition=${encodeURIComponent(disposition)}`,
+  { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ reason }) },
+  async (res) => ({ decision_id: res.headers?.get?.('X-RE-Decision') || '' }));
+
+/** Add the reason to a choice already saved: on that decision, whatever is open or has been chosen since. Once, and
+ *  only by the person who made it. */
+export const addDecisionReason = (decisionId, reason) =>
+  post(`/api/v1/decisions/${encodeURIComponent(decisionId)}/reason`, { reason });
 
 export const getInvestigationNextSteps = (slug) =>
   get(`/api/investigations/${encodeURIComponent(slug)}/next-steps`);
