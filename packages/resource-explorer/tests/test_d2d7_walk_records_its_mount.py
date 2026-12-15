@@ -61,6 +61,7 @@ def test_the_librarys_type_tables_are_resource_explorers():
 
     assert OdsReader.MOUNT_NETWORK == ms.NETWORK
     assert OdsReader.MOUNT_LOCAL == ms.LOCAL
+    assert OdsReader.MOUNT_MACFUSE == ms.MACFUSE
 
 
 def test_the_library_read_of_a_stored_walk_takes_the_walks_own_record(reg, tmp_path, monkeypatch):
@@ -72,6 +73,37 @@ def test_the_library_read_of_a_stored_walk_takes_the_walks_own_record(reg, tmp_p
     reg.add_filesystem_survey("share", run_id, sd)
     m = OdsReader(reg.database_url).filesystem_mount("share", run_id)
     assert (m["kind"], m["family"], m["source"]) == ("network", "SMB", "walk")
+
+
+SSHFS_ON_MACOS = "someone@fileserver:/srv/data on {root} (macfuse, nodev)\n"
+OTHER_FUSE = "rclone-remote on {root} (macfuse, nodev)\n"
+table = pytest.mark.parametrize("table,kind,family", [(SSHFS_ON_MACOS, "network", "SSHFS"), (OTHER_FUSE, "unknown", "")],
+                                ids=["sshfs", "not proven"])
+
+
+@table
+def test_a_walk_of_a_macos_fuse_mount_is_read_back_as_the_walk_recorded_it(reg, tmp_path, monkeypatch, table, kind, family):
+    from trellis_analytics_re.ods import OdsReader
+
+    sd = _walk(reg, tmp_path, monkeypatch, table)
+    assert sd["walk_limits"]["mount"] == {"fstype": "macfuse", "family": family, "kind": kind}
+    sd.pop("walk_files", None)
+    reg.add_filesystem_survey("share", sd["surveyed_at"], sd)
+    got = OdsReader(reg.database_url).filesystem_mount("share", sd["surveyed_at"])
+    assert (got["source"], got["fstype"], got["kind"], got["family"]) == ("walk", "macfuse", kind, family)
+
+
+@table
+def test_the_stored_file_system_row_reads_a_macos_fuse_mount_the_same_way(reg, tmp_path, monkeypatch, table, kind, family):
+    from trellis_analytics_re.ods import OdsReader
+
+    _walk(reg, tmp_path, monkeypatch, "")                       # registers the share; this walk recorded no mount
+    root = str(tmp_path / "tree")
+    source = ms.source_of(root, ms.parse_macos(table.format(root=root)))
+    reg.update_filesystem_fields("share", source.record("2026-12-01T00:00:00+00:00"))
+    got = OdsReader(reg.database_url).filesystem_mount("share", "")
+    assert (got["source"], got["fstype"], got["kind"], got["family"]) == ("file_system", "macfuse", kind, family)
+    assert "fileserver" not in json.dumps(got)
 
 
 def test_a_step_is_handed_the_mount_read():

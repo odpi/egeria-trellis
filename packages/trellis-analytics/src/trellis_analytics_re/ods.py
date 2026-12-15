@@ -374,12 +374,19 @@ class OdsReader:
     #: Truly local disk types (resource_explorer.mount_source.LOCAL).
     MOUNT_LOCAL = frozenset({"apfs", "hfs", "ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "ntfs", "ntfs3", "exfat",
                              "msdos", "vfat", "tmpfs", "overlay"})
+    #: macOS FUSE types (resource_explorer.mount_source.MACFUSE): the type alone does not say what is mounted.
+    MOUNT_MACFUSE = frozenset({"macfuse", "osxfuse"})
+    MOUNT_KINDS = frozenset({"network", "local", "unknown"})
     #: The older declared reach provenance (`file_systems.mount_kind`): what a person said at registration.
     MOUNT_KIND_FAMILY: ClassVar[dict[str, str]] = {"smb": "SMB", "nfs": "NFS", "nfs4": "NFS", "sshfs": "SSHFS"}
     NOT_RECORDED_MOUNT: ClassVar[dict[str, str]] = {"kind": "not_recorded", "family": "", "fstype": "", "source": "", "seen_at": ""}
 
-    def _mount_kind_of(self, fstype: str) -> tuple[str, str]:
+    def _mount_kind_of(self, fstype: str, server: object = "") -> tuple[str, str]:
+        """(kind, family) of a type. A macOS FUSE mount is SSHFS only when a server was stored for it: Resource Explorer
+        stores one only where the mount's source proves it."""
         t = (fstype or "").strip().lower()
+        if t in self.MOUNT_MACFUSE and str(server or "").strip():
+            return "network", "SSHFS"
         if t in self.MOUNT_NETWORK:
             return "network", self.MOUNT_NETWORK[t]
         return ("local" if t in self.MOUNT_LOCAL else "unknown"), ""
@@ -400,13 +407,16 @@ class OdsReader:
                     (s, str(run_id))):
                 m = _json_dict(_json_dict(_json_dict(r.get("survey_data")).get("walk_limits")).get("mount"))
                 if str(m.get("fstype") or "").strip():
-                    kind, family = self._mount_kind_of(m["fstype"])
+                    # what the walk said it read: it saw the mount's source, and the type alone can say less (macfuse)
+                    kind, family = str(m.get("kind") or ""), str(m.get("family") or "")
+                    if kind not in self.MOUNT_KINDS:
+                        kind, family = self._mount_kind_of(m["fstype"])
                     return {"kind": kind, "family": family, "fstype": str(m["fstype"]), "source": "walk",
                             "seen_at": str(run_id)}
         for r in self.query("SELECT * FROM file_systems WHERE slug = ?", (s,)):
             fstype = str(r.get("mount_fstype") or "").strip()
             if fstype:
-                kind, family = self._mount_kind_of(fstype)
+                kind, family = self._mount_kind_of(fstype, r.get("mount_server"))
                 return {"kind": kind, "family": family, "fstype": fstype, "source": "file_system",
                         "seen_at": str(r.get("mount_seen_at") or "")}
             declared = str(r.get("mount_kind") or "").strip().lower()
