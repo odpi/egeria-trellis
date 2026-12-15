@@ -23,6 +23,8 @@ import json
 import logging
 from datetime import UTC, datetime
 
+from resource_explorer import repo_read_again
+
 log = logging.getLogger(__name__)
 
 # The UI's kind words (kind-names.js) and the registry's entity_type for each.
@@ -152,7 +154,7 @@ def staleness(kind: str, *, surveyed_at=None, imported_at=None, source_modified_
     `import_unread`: the last re-import could not be read, so `imported_at` is the original import. Only "the source
     changed after it" is said (Re-import stays offered); the import's age is not known, so no age rule applies to it.
     Returns
-    `{"stale", "fix" ("survey"|"import"|None), "why", "source_words"}`."""
+    `{"stale", "fix" ("survey"|"import"|None), "why", "source_words"}`, and `source_changed` True when a check is why."""
     if limits is None:
         from resource_explorer.config import get_config
 
@@ -168,8 +170,8 @@ def staleness(kind: str, *, surveyed_at=None, imported_at=None, source_modified_
 
     if source_changed and (surveyed is not None or imported is not None):
         at = parse_time(source_changed.get("checked_at"))
-        return stale(IMPORT if kind == "open_data" else SURVEY,
-                     f"checked {_day(at) if at else 'since then'}, {source_changed['words']}")
+        return {**stale(IMPORT if kind == "open_data" else SURVEY,
+                        f"checked {_day(at) if at else 'since then'}, {source_changed['words']}"), "source_changed": True}
     if surveyed is not None and imported is not None and surveyed < imported:
         return stale(SURVEY, f"surveyed {_day(surveyed)}, before the data imported {_day(imported)}")
     if imported is not None and source is not None and imported < source:
@@ -993,7 +995,7 @@ DATABASE_SCOUTING_STEPS = (("schema_inventory", "Schema inventory"), ("row_count
 def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published: bool | None,
            in_flight: bool, taken_on: bool = True, stale: dict | None = None, can_reimport: bool = True,
            matched: bool | None = None, unread: bool = False, attach_first: bool = False, lab: bool = False,
-           match_prerequisite: dict | None = None) -> dict:
+           match_prerequisite: dict | None = None, read_again: str = "") -> dict:
     """The card's one primary button, from its state, in the design's order: never surveyed → Get a quick overview,
     proposals waiting → Review, confirmed but not sent → Publish, the resource itself not published and taken on
     (`taken_on`: investigating, using or tracking) → Publish, stale → Survey again or Re-import, else Up to date. A
@@ -1007,7 +1009,10 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
 
     `attach_first` (a file system only, needs_root_attach): the overview says it attaches the root folder to Egeria
     first (ATTACH_OVERVIEW_WORDS) and carries `attach_first`, so the one press does both. `lab`: a Lab file system's
-    overview is unchanged and carries `lab`, so its hover says nothing is sent to Egeria."""
+    overview is unchanged and carries `lab`, so its hover says nothing is sent to Egeria.
+
+    `read_again` (a repository whose code a check found changed): Survey again reads the code (repo_read_again), since
+    the quick overview reads none, and these words say its cost before it starts (`reads`)."""
     stale = stale or {}
     if not surveyed:
         state = OVERVIEW
@@ -1044,6 +1049,9 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
             out["attach_first"] = True
         elif kind == "filesystem" and lab:
             out["lab"] = True
+        if state == SURVEY_AGAIN and kind == "repo" and read_again:
+            out["run"] = repo_read_again.RUN
+            out["reads"] = read_again
         if kind == "db":
             out["steps"] = [{"kind": "analysis", "analysis_id": a, "label": label} for a, label in DATABASE_SCOUTING_STEPS]
         if out["run"] is None:
@@ -1070,7 +1078,7 @@ def _disposition(registry, kind: str, slug: str) -> str | None:
 
 
 def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime | None = None,
-         limits=None, viewer_id: str = "") -> dict | None:
+         limits=None, viewer_id: str = "", start_refusal=None) -> dict | None:
     """One card's numbers, status line, needs-you lines, button and in-flight state. None when the resource is not
     there. Every reader is guarded: a failure shows on its own line.
 
@@ -1079,6 +1087,9 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
     on (TAKEN_ON_DISPOSITIONS), or whose disposition could not be read: unknown is not "not taken on", so a failed
     read never drops a card out of Needs you, and the line says why it counts (`taken_on` is then None, not False).
     `not_published` says it whatever the disposition, for the "Not published" chip.
+    `start_refusal(entity_type, slug)` answers why the person looking may not start a survey of it, or "". It is asked only
+    for a repository whose button would start one (the check may read Egeria): refused, the button is disabled with that
+    reason (`refused`), never refused after the press.
     `stale` says whether the last survey or import is out of date (`staleness`). `now` and `limits` are for tests."""
     if kind not in READERS:
         raise ValueError(f"unknown kind {kind!r}")
@@ -1155,13 +1166,23 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
                       surveyed_at=got.get("surveyed_at"), imported_at=got.get("imported_at"),
                       source_modified_at=got.get("source_modified_at"), now=now, limits=limits,
                       import_unread=bool(got.get("import_unread")))
+    read_again = ""
+    if kind == "repo" and stale.get("source_changed"):
+        read_again = _read("what reading the code again takes", lambda: repo_read_again.plan(registry, slug)["words"], kind, slug)
+        if read_again == COULD_NOT_READ:
+            read_again = "Downloads the code again. How long it takes could not be read."
     b = button(kind, surveyed=got["surveyed"], to_review=got["to_review"], to_send=got["to_send"],
                published=published, in_flight=act["in_flight"], taken_on=counts_unpublished, stale=stale,
                can_reimport=got.get("can_reimport", True), matched=got.get("matched"), unread=bool(unread_parts),
                attach_first=bool(got.get("attach_first")), lab=bool(got.get("lab")),
-               match_prerequisite=got.get("match_prerequisite"))
+               match_prerequisite=got.get("match_prerequisite"), read_again=read_again)
     if "link" in b:
         b["link"]["resource"] = slug
+    if start_refusal is not None and kind == "repo" and b["enabled"] and b["state"] in (OVERVIEW, SURVEY_AGAIN):
+        refused = _read("who may start a survey", lambda: start_refusal(ENTITY_TYPE[kind], slug), kind, slug)
+        if refused:
+            b.update(enabled=False, refused=True,
+                     why="Whether you may start a survey could not be checked." if refused == COULD_NOT_READ else refused)
     parts = got["status"]
     attention = failed_counts or any(n["counts"] for n in needs) or b["state"] in (REVIEW, PUBLISH)
     problem = _read("the last run", lambda: last_run_problem(registry, kind, slug, act, viewer_id=viewer_id), kind, slug)

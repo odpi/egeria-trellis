@@ -109,8 +109,59 @@ test('a card with nothing to compare with offers no check', async () => {
 
 const ANSWERS = { batch_id: 'b1', counts: { changed: 1, unchanged_at_level: 1, could_not_tell: 1, waiting: 0 },
   words: '1 changed, 1 unchanged, 1 could not tell',
-  checks: [{ slug: 'crm', result: 'changed' }, { slug: 'erp', result: 'unchanged_at_level' }, { slug: 'hr', result: 'could_not_tell' }] };
+  checks: [{ kind: 'database', slug: 'crm', result: 'changed' }, { slug: 'erp', result: 'unchanged_at_level' }, { slug: 'hr', result: 'could_not_tell' }] };
 const WAITING = { ...ANSWERS, counts: { ...ANSWERS.counts, waiting: 2 }, words: '1 changed, 0 unchanged, 0 could not tell, 2 still waiting' };
+
+test('batchHtml links only the changed names and escapes them', async () => {
+  dom();
+  const { batchHtml, batchWords } = await import('/static/next/change-checks.js');
+  const batch = { words: '2 changed', checks: [{ kind: 'repo', slug: '<b>x' }, { kind: 'filesystem', slug: 'a&b', result: 'changed' }, { kind: 'repo', slug: '<i>y', result: 'changed' }] };
+  const el = document.createElement('div');
+  el.innerHTML = batchHtml(batch, 1);
+  assert.equal(text(el), batchWords(batch, 1), 'the same words');
+  assert.deepEqual([...el.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')]),
+    [['a&b', '?type=filesystem&resource=a%26b'], ['<i>y', '?type=repo&resource=%3Ci%3Ey']]);
+  assert.equal(el.querySelector('i'), null);
+});
+
+test('Survey again on a changed repository says what reading the code costs, then queues that and no Scouting scan', async () => {
+  const { document } = dom();
+  const posts = [];
+  globalThis.fetch = async (url, opts = {}) => { if (opts.method === 'POST') posts.push(String(url)); return ok({ activity_id: 'a1' }); };
+  const sv = await import('/static/next/start-view.js');
+  const button = { state: 'survey_again', words: 'Survey again', enabled: true, run: 'repo_read_code_again', reads: 'Downloads the code again. Last time: about 4m 00s.' };
+  const host = document.createElement('div');
+  host.innerHTML = sv.buttonHtml(button);
+  assert.equal(host.querySelector('button').title, sv.BUTTON_HELP.read_code_again);
+  const press = () => sv.runOverview('repo', 'r', () => {}, button.run, [], { button });
+  let going = press(); await tick();
+  assert.match(text(document.querySelector('[data-confirm-dialog]') || document.body), /Last time: about 4m 00s/);
+  document.querySelector('[data-confirm-no]').click();
+  assert.equal((await going).cancelled, true);
+  assert.deepEqual(posts, [], 'Cancel starts nothing');
+  going = press(); await tick();
+  document.querySelector('[data-confirm-yes]').click();
+  assert.equal((await going).activity_id, 'a1');
+  assert.deepEqual(posts, ['/api/projects/r/read-code-again']);
+});
+
+test('a person who may not start a survey sees the button disabled with the reason, surveyed before or not', async () => {
+  const why = 'You may not start an action on this resource.';
+  const button = { state: 'survey_again', words: 'Survey again', enabled: false, refused: true, why, run: 'repo_read_code_again' };
+  for (const numbers of [CARD.numbers, [{ label: 'files', state: 'not_surveyed', words: 'not surveyed' }]]) {
+    const t = await home({ before: { ...CHANGED, numbers, button } });
+    const b = t.el().querySelector('[data-start-button]');
+    assert.equal(b.disabled, true);
+    assert.equal(text(b), 'Survey again');
+    assert.equal(b.title, why);
+    assert.equal(text(t.el().querySelector('[data-start-why]')), why);
+    assert.doesNotMatch(text(t.el()), /Survey it in the workbench|Get a quick overview/);
+    b.click(); await tick();
+    assert.equal(document.querySelector('[data-confirm-dialog]'), null, 'no dialog first');
+    assert.deepEqual(t.calls.filter((c) => c.method === 'POST'), []);
+    assert.ok(t.press(), 'the check only reads, so it is still offered');
+  }
+});
 
 test('checkAll: queued, then waiting, then the summary with what changed; a second press while it runs says so', async () => {
   dom();
@@ -140,7 +191,7 @@ test('checkAll gives up waiting with words, and says a failure', async () => {
   let last = [];
   await checkAll({ workList: 'wl-2' }, (...a) => { last = a; }, { intervalMs: 1, maxMs: 0 });
   assert.match(last[0], /2 still waiting\..*Some are still waiting/);
-  assert.deepEqual(last[1], { warn: true });
+  assert.equal(last[1].warn, true);
   globalThis.fetch = async () => refused(404, "No work list 'x'.");
   await checkAll({ workList: 'x' }, (...a) => { last = a; });
   assert.equal(last[0], "Could not check for changes: No work list 'x'.");
@@ -170,6 +221,7 @@ test('a work list offers Check all for changes and says the summary in its note'
   b.click(); await tick(60);
   assert.deepEqual(posts, [{ work_list: 'wl-9' }]);
   assert.match(text(el.querySelector('[data-check-all]')), /^1 changed, 1 unchanged, 1 could not tell\. Changed: crm\.$/);
+  assert.equal(el.querySelector('[data-check-all] [data-check-open="crm"]').getAttribute('href'), '?type=db&resource=crm', 'its name opens it');
 });
 
 test('an investigation offers it on its scope, to a person who may not change the investigation too', async () => {
@@ -205,6 +257,7 @@ test('an investigation offers it on its scope, to a person who may not change th
   b.click(); await tick(60);
   assert.deepEqual(posts, [{ investigation: 'c360' }]);
   assert.match(text(document.getElementById('inv-scope-note')), /^1 changed, 1 unchanged, 1 could not tell\./);
+  assert.equal(document.querySelector('#inv-scope-note [data-check-open="crm"]').getAttribute('href'), '?type=db&resource=crm');
 });
 
 test('Automate: the check can be scheduled by name, and its schedule offers notify me', async () => {

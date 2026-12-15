@@ -1059,8 +1059,8 @@ function renderActions(ctx) {
   host.querySelector('[data-act="export-csv"]')?.addEventListener('click', () => exportCsv());
   host.querySelector('[data-act="check-changes"]')?.addEventListener('click', () => {
     const { slug } = grid.workList;
-    checkAll({ workList: slug }, (words, { warn = false } = {}) => {
-      if (grid.workList && grid.workList.slug === slug) note(`<span data-check-all class="${warn ? 'text-state-warn' : ''}">${esc(words)}</span>`);
+    checkAll({ workList: slug }, (words, { warn = false, html = '' } = {}) => {
+      if (grid.workList && grid.workList.slug === slug) note(`<span data-check-all class="${warn ? 'text-state-warn' : ''}">${html || esc(words)}</span>`);
     });
   });
   bindDeleteList(host, () => grid.workList, ctx);

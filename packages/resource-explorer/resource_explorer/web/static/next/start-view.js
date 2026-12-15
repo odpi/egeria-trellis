@@ -19,7 +19,7 @@
  *
  * app.js owns navigation: `mountStart(host, deps)` is given `onOpen(link)` (open the workbench at a link) and
  * `onAdd(kind)` (open that kind's existing register flow). Pure functions are exported for the tests. */
-import { getStartCards, getStartCard, queueRepoScoutingScan, getFolderSurvey,
+import { getStartCards, getStartCard, queueRepoScoutingScan, queueRepoReadCodeAgain, getFolderSurvey,
   queueFilesystemPress, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData,
   attachFilesystemRoot, runFilesystemStageSurvey, runDatabaseChain, runFilesystemWithPrerequisites,
   removeInvestigationMember, withdrawPublishWait, acceptMountSource, startChangeCheck } from '/static/re-api.js';
@@ -35,6 +35,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 /** Placeholder words, in one table, for the wording pass (slice c). */
 export const START_WORDS = {
+  readCodeTitle: 'Read the code and survey it again?',
+  readCodeYes: 'Survey again',
   partOf: 'Part of',                // P1: a part names the resource it is in
   // P1: a resource counts the parts made resources of their own, and opens their list. Not "sub-resources": that word
   // stays off the screen (wording-component-files-blueprint.test.mjs).
@@ -92,6 +94,7 @@ export const START_WORDS = {
   reachRefused: (sentence) => `The reach check says: ${sentence}. Nothing was surveyed.`,
   reachNotRun: (why) => `The reach check could not run (${why}). Nothing was surveyed.`,
   openSurveyStep: 'Open the Survey card in the workbench',
+  notSurveyedYet: 'Not surveyed yet.',
   notSurveyed: (labels, canOverview) => `Not surveyed yet. ${canOverview ? 'Get a quick overview' : 'Survey it in the workbench'} to count ${labels}.`,
 };
 
@@ -151,6 +154,8 @@ const linkAttr = (link) => esc(JSON.stringify(link || {}));
  *  one gets the meaning by hover alone (T71-4 Part 4). Each line is about 12 words or fewer. */
 export const helpAttr = (text) => (text ? `title="${esc(text)}" aria-description="${esc(text)}"` : '');
 
+/** Survey again for a repository whose code a check found changed (repo_read_again.py RUN). */
+const READ_CODE_AGAIN = 'repo_read_code_again';
 /** What the card's one button does, by its state (start_summary.BUTTON_WORDS). */
 export const BUTTON_HELP = {
   // Not "changes nothing in Egeria": where Egeria leads a file system's survey, this starts Egeria's Folder Survey,
@@ -160,6 +165,7 @@ export const BUTTON_HELP = {
   attach_overview: 'Writes the root folder to Egeria, then runs the Scouting steps.',
   lab_overview: 'Runs the Scouting steps. Lab: nothing is sent to Egeria.',
   survey_again: 'Runs the quick overview again to bring the numbers up to date.',
+  read_code_again: 'Downloads the code and surveys it again. Says how long first.',
   match: "Matches the profiled columns to Egeria's data classes. Nothing is sent.",
   match_prerequisites: 'Profiles the data files first, then matches them. Nothing is sent.',
   review: 'Opens the data classes to confirm or reject each one.',
@@ -224,6 +230,12 @@ export function buttonHtml(b) {
     return `<button type="button" data-start-button="${esc(b.state)}" disabled aria-busy="true" ${helpAttr(START_WORDS.busyHelp)}
     class="shrink-0 cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink disabled:cursor-default">${esc(START_WORDS.busy)}</button>`;
   }
+  if (b.refused) {
+    // This person may not start a survey of it: the button stays, disabled, and the card says why (`data-start-why`). The
+    // workbench is not offered instead: it would be the same refusal.
+    return `<button type="button" data-start-button="${esc(b.state)}" data-start-refused disabled ${helpAttr(b.why)}
+    class="shrink-0 rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink-muted disabled:cursor-default">${esc(b.words)}</button>`;
+  }
   if (!b.enabled && b.why) {
     // The reason is said as text on the card (`data-start-why`); the hover says what this button does.
     return `<button type="button" data-start-button="${esc(b.state)}" data-start-open data-start-instead ${helpAttr(LINE_HELP.open)}
@@ -233,7 +245,7 @@ export function buttonHtml(b) {
   const attrs = b.run ? `data-start-run="${esc(b.run)}"`
     : b.link ? `data-start-link="${linkAttr(b.link)}"` : '';
   const help = b.attach_first ? BUTTON_HELP.attach_overview : b.lab && b.state === 'overview' ? BUTTON_HELP.lab_overview
-    : b.prerequisites ? BUTTON_HELP.match_prerequisites : BUTTON_HELP[b.state];
+    : b.prerequisites ? BUTTON_HELP.match_prerequisites : b.run === READ_CODE_AGAIN ? BUTTON_HELP.read_code_again : BUTTON_HELP[b.state];
   const why = ` ${helpAttr(help || b.why || '')}${b.attach_first ? ' data-start-attach-first' : ''}`;
   return `<button type="button" data-start-button="${esc(b.state)}" ${attrs} ${on ? '' : 'disabled'}${why}
     class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(b.words)}</button>`;
@@ -543,12 +555,12 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const nums = (card.numbers || []).slice(0, 3);
   const never = nums.length && nums.every((n) => n.state === 'not_surveyed');
   const numbers = never
-    ? `<div data-start-not-surveyed class="text-answer text-ink-muted">${esc(START_WORDS.notSurveyed(listWords(nums.map((n) => n.label)), !!(card.button && card.button.run)))}</div>`
+    ? `<div data-start-not-surveyed class="text-answer text-ink-muted">${esc(card.button && card.button.refused ? START_WORDS.notSurveyedYet : START_WORDS.notSurveyed(listWords(nums.map((n) => n.label)), !!(card.button && card.button.run)))}</div>`
     : nums.map(numberHtml).join('');
   const line = statusLine(card);
   const needs = (card.needs_you || []).slice(0, 3);
   const flight = card.in_flight ? `<div data-start-inflight ${helpAttr(LINE_HELP.inFlight)} class="mt-s1 text-provenance text-ink">${esc(START_WORDS.inFlight(card.in_flight_words || '', card.in_flight_since || ''))}</div>` : '';
-  const why = card.button && card.button.why && !card.button.enabled && !never
+  const why = card.button && card.button.why && !card.button.enabled && (!never || card.button.refused)
     ? `<div data-start-why class="mt-[2px] text-provenance text-ink-muted">${esc(card.button.why)}</div>` : '';
   const lastFailed = card.last_run_failed && !card.in_flight
     ? (card.last_run_problem ? problemHtml(card.last_run_problem)
@@ -809,6 +821,14 @@ export async function runOverview(kind, slug, onLine = () => {}, run = '', steps
   if (kind === 'open_data' || run === 'open_data_reimport') {
     // Re-import: the existing one-dataset re-read from its portal, queued; the card follows its activity row.
     const out = await reimportOpenData(slug);
+    onLine(START_WORDS.started);
+    return { failed: [], activity_id: out && out.activity_id };
+  }
+  if (kind === 'repo' && run === READ_CODE_AGAIN) {
+    // The quick overview reads no code, so it could not clear the change. What this reads and its cost are said first.
+    const ok = await inPageConfirm({ title: START_WORDS.readCodeTitle, message: button.reads || '', confirmLabel: START_WORDS.readCodeYes });
+    if (!ok) return { cancelled: true, failed: [] };
+    const out = await queueRepoReadCodeAgain(slug);
     onLine(START_WORDS.started);
     return { failed: [], activity_id: out && out.activity_id };
   }

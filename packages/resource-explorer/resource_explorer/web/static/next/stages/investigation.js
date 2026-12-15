@@ -872,8 +872,8 @@ function bindDetail(inv, members) {
   });
   el.querySelector('[data-act="inv-check-changes"]')?.addEventListener('click', () => {
     const note = $('inv-scope-note');
-    checkAll({ investigation: inv.slug }, (words, { warn = false } = {}) => {
-      note.textContent = words;
+    checkAll({ investigation: inv.slug }, (words, { warn = false, html = '' } = {}) => {
+      if (html) note.innerHTML = html; else note.textContent = words;
       note.className = `text-caveat ${warn ? 'text-state-warn' : 'text-ink-muted'}`;
     });
   });

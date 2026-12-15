@@ -443,6 +443,10 @@ export const getChangeCheck = (id) => get(`/api/v1/change-checks/${encodeURIComp
 /** A repository's quick overview: the queued Scouting Scan (routes/projects.py). `{ slug, activity_id, run_id }`. */
 export const queueRepoScoutingScan = (slug) => post(`/api/projects/${encodeURIComponent(slug)}/scouting-scan`);
 
+/** Survey again for a repository whose code a check found changed: the survey steps that read its code, over the code as
+ *  it is now (repo_read_again.py). The Scouting Scan reads no code. Answers as the Scouting Scan does. */
+export const queueRepoReadCodeAgain = (slug) => post(`/api/projects/${encodeURIComponent(slug)}/read-code-again`);
+
 /* ── Catalogue scope (Curate, database: what gets catalogued) ────────────
  * web/routes/catalogue_scope.py. A declared, signed, dated choice stored in
  * RE; the scope routes reach nothing of Egeria's (the commit routes below do).

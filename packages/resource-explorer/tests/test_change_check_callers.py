@@ -18,8 +18,12 @@ from resource_explorer import start_summary as ss
 from resource_explorer.config import StartSettings
 from resource_explorer.registry import FileSystemEntity
 from tests.test_change_check import (  # noqa: F401 -- fixtures and fixtures' helpers
+    WALK_AT,
+    FakeGitHub,
+    _db,
     _fs,
     _open_data,
+    _repo,
     registry,
     signed_in,
 )
@@ -78,14 +82,123 @@ def test_neither_could_not_tell_nor_another_method_clears_a_change(registry, sha
     assert card["stale"]["stale"] is True and card["change_check"]["result"] == cc.COULD_NOT_TELL
 
 
-def test_a_check_from_before_the_last_survey_says_nothing_about_now(registry, share):  # noqa: F811
-    (share / "top.csv").write_text("changed")
-    cc.run_check(registry, "filesystem", "share")
+def _surveyed_later(registry, table, slug):  # noqa: F811
     later = (datetime.now(UTC) + timedelta(minutes=1)).isoformat()
     with registry._conn() as conn:
-        conn.execute("UPDATE file_systems SET last_surveyed_at = ? WHERE slug = 'share'", (later,))
+        conn.execute(f"UPDATE {table} SET last_surveyed_at = ? WHERE slug = ?", (later, slug))
+    return later
+
+
+def test_a_change_stands_until_the_walk_it_was_compared_with_is_renewed(registry, share):  # noqa: F811
+    (share / "top.csv").write_text("changed")
+    cc.run_check(registry, "filesystem", "share")
+    later = _surveyed_later(registry, "file_systems", "share")
+    assert _card(registry)["stale"]["stale"] is True, "a survey that did not walk again clears nothing"
+    rows = registry.list_filesystem_walk_files("share", registry.list_filesystem_walk_runs("share")[0]["run_id"])
+    registry.add_filesystem_walk_files("share", later, [{**r, "hash_state": "not_hashed"} for r in rows])
     card = _card(registry)
     assert card["stale"]["stale"] is False and card["change_check"] is None
+
+
+def test_an_old_walk_egeria_will_never_renew_does_not_keep_a_change_standing(registry, share, monkeypatch):  # noqa: F811
+    (share / "top.csv").write_text("changed")
+    cc.run_check(registry, "filesystem", "share")
+    _surveyed_later(registry, "file_systems", "share")
+    monkeypatch.setattr(cc, "_egeria_leads", lambda reg, fs: True)
+    assert _card(registry)["stale"]["stale"] is False
+
+
+@pytest.mark.parametrize("method, live, table, renewed", [
+    ("structure", [{"table_schema": "s", "table_name": "t2", "column_name": "id", "data_type": "integer"}], "database_tables",
+     {"schema_name": "s", "table_name": "t2", "row_count": 5}),
+    ("statistics", [{"schemaname": "s", "relname": "t", "n_tup_ins": 9, "n_tup_upd": 0, "n_tup_del": 0}], "database_table_activity",
+     {"schema_name": "s", "table_name": "t", "rows_inserted": 9, "rows_updated": 0, "rows_deleted": 0})])
+def test_a_databases_change_stands_until_what_its_method_compares_with_is_renewed(registry, monkeypatch, method, live, table, renewed):  # noqa: F811
+    _db(registry, monkeypatch, live=live)
+    assert cc.run_check(registry, "database", "db", {"method": method})["result"] == cc.CHANGED
+    later = (datetime.now(UTC) + timedelta(minutes=1)).isoformat()
+    assert cc.held_at(registry, "database", "db", method) == WALK_AT
+    assert cc.notice(registry, "database", "db", later)["changed"], "a survey that renewed something else"
+    registry.write_detail_rows(table, "db", later, rows=[renewed])
+    assert cc.notice(registry, "database", "db", later)["changed"] is None
+
+
+# ── a repository: the code that was read, not the last survey of any kind ───────────────────────────────────────────
+
+@pytest.fixture
+def repo(registry):  # noqa: F811
+    """A repository whose code was read at commit aaaaaaa, then found by a check to be at ccccccc."""
+    _repo(registry)
+    for key, month, sha, ms in (("repo_file_inventory", 12, "a" * 40, {"wall_ms": 40000, "acquisition_ms": 20000}),
+                                ("repo_file_inventory", 11, "9" * 40, {"wall_ms": 999000}),
+                                ("repo_health", 12, None, {"wall_ms": 5000})):
+        registry.record_step_run("r", key, f"2026-{month}-01T10:00:00+00:00", metrics=ms, survey_commit_sha=sha)
+    with registry._conn() as conn:
+        conn.execute("UPDATE projects SET last_surveyed_at = ? WHERE slug = 'r'", ((datetime.now(UTC) - timedelta(minutes=5)).isoformat(),))
+    assert cc.run_check(registry, "repo", "r", github=FakeGitHub(head="c" * 40))["result"] == cc.CHANGED
+    return registry
+
+
+def test_a_scouting_scan_does_not_clear_a_repositorys_change_and_reading_the_code_does(repo):
+    _surveyed_later(repo, "projects", "r")                                          # the Scouting scan: no code read
+    card = _card(repo, "repo", "r")
+    assert card["stale"]["stale"] is True and "head moved from aaaaaaa to ccccccc" in card["stale"]["why"]
+    repo.record_repo_branch_runs("r", "run2", [{"ref_name": "main", "ref_kind": "branch", "surveyed_commit": "c" * 40,
+                                                "tier": "surveyed", "is_default": 1}])
+    assert _card(repo, "repo", "r")["stale"]["stale"] is False
+    assert cc.run_check(repo, "repo", "r", github=FakeGitHub(head="c" * 40))["result"] == cc.UNCHANGED
+
+
+def test_survey_again_on_a_changed_repository_reads_the_code_and_says_what_it_costs(repo, monkeypatch):
+    from resource_explorer import repo_read_again as again
+
+    stale = {"stale": True, "fix": ss.SURVEY, "why": "x", "source_changed": True}
+    state = {"surveyed": True, "to_review": 0, "to_send": 0, "published": None, "in_flight": False}
+    plan = again.plan(repo, "r")
+    assert plan["steps"] == ["repo_file_inventory"], "only the steps that read code"
+    assert plan["words"] == ("Downloads the code again and reruns the survey step that reads it. "
+                             "Last time: about 1m 00s."), "the newest run's time and its download"
+    b = ss.button("repo", **state, stale=stale, read_again=plan["words"])
+    assert b["state"] == ss.SURVEY_AGAIN and b["run"] == again.RUN and b["reads"] == plan["words"]
+    assert ss.button("repo", **state, stale={**stale, "source_changed": False})["run"] == "repo_scouting_scan", "old by age only"
+    seen = {}
+    real = ss.button
+    monkeypatch.setattr(ss, "button", lambda kind, **kw: seen.update(kw) or real(kind, **kw))
+    _card(repo, "repo", "r")
+    assert seen["read_again"] == plan["words"], "the card gives the button its cost"
+
+
+def test_the_cost_is_never_guessed(registry):  # noqa: F811
+    from resource_explorer import repo_read_again as again
+
+    _repo(registry)
+    plan = again.plan(registry, "r")
+    assert plan["steps"] == [again.DEFAULT_STEP] and plan["words"].endswith("has not been measured yet.")
+    registry.record_step_run("r", "repo_file_inventory", "2026-12-01T10:00:00+00:00", metrics={"wall_ms": 3000}, survey_commit_sha="a" * 40)
+    registry.record_step_run("r", "repo_secret_scan", "2026-12-01T10:00:00+00:00", metrics={}, survey_commit_sha="a" * 40)
+    plan = again.plan(registry, "r")
+    assert plan["steps"] == ["repo_file_inventory", "repo_secret_scan"]
+    assert plan["words"].endswith("the 2 survey steps that read it. Last time: about 3s (1 of 2 steps timed).")
+
+
+def test_the_route_queues_the_code_steps_once_and_no_scouting_scan(repo, signed_in, monkeypatch):  # noqa: F811
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from resource_explorer.auth import create_access_token
+    from resource_explorer.web.app import app
+    from tests.zone_fakes import open_access
+
+    open_access(monkeypatch)
+    headers = {"Authorization": "Bearer " + create_access_token(user_id="alice", egeria_token="t")}
+    got = TestClient(app).post("/api/projects/r/read-code-again", headers=headers)
+    assert got.status_code == 200, got.text
+    with repo._conn() as conn:
+        rows = [dict(r) for r in conn.execute("SELECT id, kind, target, result_ref FROM runs").fetchall()]
+    assert [(r["id"], r["kind"], r["result_ref"]) for r in rows] == [(got.json()["run_id"], "stage_batch", got.json()["activity_id"])]
+    assert json.loads(rows[0]["target"]) == {"slug": "r", "stage": "code-reading", "step_keys": ["repo_file_inventory"]}
+    assert TestClient(app).post("/api/projects/none/read-code-again", headers=headers).status_code == 404
 
 
 def test_open_data_that_changed_is_fixed_by_reimport():
@@ -98,6 +211,70 @@ def test_open_data_that_changed_is_fixed_by_reimport():
 def test_a_resource_never_surveyed_offers_no_check(registry, tmp_path):  # noqa: F811
     registry.register_filesystem(FileSystemEntity(slug="bare", display_name="Bare", local_mount_point=str(tmp_path)))
     assert _card(registry, slug="bare")["can_check"] is False
+
+
+def _access(monkeypatch, allowed):
+    """Who may start a survey, decided here; returns what was asked."""
+    from types import SimpleNamespace
+
+    asked = []
+
+    def decide(registry_, entity_type, slug, write, **kw):
+        asked.append((entity_type, slug, write))
+        return SimpleNamespace(allowed=allowed, reason="" if allowed else "alice may not start an action on this resource")
+
+    monkeypatch.setattr("resource_explorer.workflows.curate.resource_access", decide)
+    return asked
+
+
+@pytest.mark.parametrize("path", ["read-code-again", "scouting-scan"])
+def test_starting_a_repository_survey_needs_the_start_right_as_a_file_system_does(repo, signed_in, monkeypatch, path):  # noqa: F811
+    from fastapi.testclient import TestClient
+
+    from resource_explorer.auth import create_access_token
+    from resource_explorer.web.app import app
+
+    headers = {"Authorization": "Bearer " + create_access_token(user_id="alice", egeria_token="t")}
+    asked = _access(monkeypatch, False)
+    before = len(repo.list_activity(entity_type="repo", entity_slug="r", limit=50))
+    r = TestClient(app).post(f"/api/projects/r/{path}", headers=headers)
+    assert r.status_code == 403 and r.json()["detail"] == "alice may not start an action on this resource"
+    assert asked == [("repo", "r", "start_action")]
+    assert _n_runs(repo) == 0 and len(repo.list_activity(entity_type="repo", entity_slug="r", limit=50)) == before
+    _access(monkeypatch, True)
+    assert TestClient(app).post(f"/api/projects/r/{path}", headers=headers).status_code == 200 and _n_runs(repo) == 1
+
+
+def test_the_repositorys_button_is_disabled_with_the_reason_before_any_press(repo, signed_in, monkeypatch):  # noqa: F811
+    from fastapi.testclient import TestClient
+
+    from resource_explorer.auth import create_access_token
+    from resource_explorer.web.app import app
+
+    headers = {"Authorization": "Bearer " + create_access_token(user_id="alice", egeria_token="t")}
+    asked = _access(monkeypatch, False)
+    b = TestClient(app).get("/api/start/repo/r", headers=headers).json()["button"]
+    assert (b["state"], b["enabled"], b["refused"]) == (ss.SURVEY_AGAIN, False, True)
+    assert b["why"] == "alice may not start an action on this resource" and asked == [("repo", "r", "start_action")]
+    _access(monkeypatch, True)
+    b = TestClient(app).get("/api/start/repo/r", headers=headers).json()["button"]
+    assert b["enabled"] is True and "refused" not in b
+
+
+def test_who_may_start_is_asked_only_where_the_button_starts_a_repository_survey(repo, share):
+    asked = []
+
+    def ask(entity_type, slug):
+        asked.append(slug)
+        raise RuntimeError("Egeria did not answer")
+
+    b = ss.card(repo, "repo", "r", limits=StartSettings(), start_refusal=ask)["button"]
+    assert b["enabled"] is False and b["why"] == "Whether you may start a survey could not be checked."
+    ss.card(repo, "filesystem", "share", limits=StartSettings(), start_refusal=ask)
+    repo.record_repo_branch_runs("r", "run2", [{"ref_name": "main", "ref_kind": "branch", "surveyed_commit": "c" * 40,
+                                                "tier": "surveyed", "is_default": 1}])
+    assert ss.card(repo, "repo", "r", limits=StartSettings(), start_refusal=ask)["button"]["state"] not in (ss.OVERVIEW, ss.SURVEY_AGAIN)
+    assert asked == ["r"], "not for a file system, nor for a repository with nothing to start"
 
 
 # ── a schedule ──────────────────────────────────────────────────────────────────────────────────────────────────────

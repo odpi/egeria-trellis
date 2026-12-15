@@ -90,7 +90,8 @@ class Answer:
 
 
 def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
+    """To the microsecond, as a survey's own time is kept: which of the two came first decides whether a change stands."""
+    return datetime.now(UTC).isoformat()
 
 
 def _int_env(name: str, default: int) -> int:
@@ -296,25 +297,57 @@ def _brief(a: dict) -> dict:
 
 
 def notice(registry, kind: str, slug: str, since=None) -> dict:
-    """What the checks made since the last survey or import say: `{"latest": brief | None, "changed": brief | None}`.
+    """What the checks say now: `{"latest": brief | None, "changed": brief | None}`, `latest` being the newest check since
+    the last survey or import (`since`).
 
-    A check compares with what that survey or import stored, so one from before it says nothing about now. "Changed"
-    stands until a check of the SAME method and options says unchanged: "could not tell" never clears it, and neither
-    does a different or shallower method (an unchanged structure says nothing about the rows)."""
+    "Changed" stands until the record it was compared with is renewed (`held_at`), or a check of the SAME method and
+    options says unchanged. A survey that did not renew that record (a repository's Scouting scan reads no code) does not
+    clear it. "Could not tell" never clears it, and neither does a different or shallower method (an unchanged structure
+    says nothing about the rows)."""
     from resource_explorer.start_summary import parse_time
 
     start = parse_time(since)
-    rows = [a for a in history(registry, kind, slug, limit=200)
-            if start is None or ((at := parse_time(a.get("checked_at"))) is not None and at >= start)]
+
+    def after(a: dict, moment) -> bool:
+        at = parse_time(a.get("checked_at"))
+        return at is not None and at >= moment
+
+    every = history(registry, kind, slug, limit=200)
+    rows = [a for a in every if start is None or after(a, start)]
     changed, decided = None, set()
-    for a in rows:                              # newest first
+    for a in every:                             # newest first
         key = (a.get("method"), repr(sorted((a.get("options") or {}).items())))
         if a.get("result") == COULD_NOT_TELL or key in decided:
             continue
         decided.add(key)
-        if a.get("result") == CHANGED and changed is None:
+        if a.get("result") == CHANGED and changed is None and (
+                start is None or after(a, parse_time(held_at(registry, kind, slug, str(a.get("method") or ""))) or start)):
             changed = a
     return {"latest": _brief(rows[0]) if rows else None, "changed": _brief(changed) if changed else None}
+
+
+def held_at(registry, kind: str, slug: str, method: str = "") -> str:
+    """When the record a check of this method compares with was stored: the newest commit a survey read, the newest walk,
+    the newest inventory or activity snapshot. "" when the last survey or import is what renews it (open data), when
+    nothing is stored, or when Egeria leads the file system's survey (RE then walks no more, so an old walk is never
+    renewed)."""
+    kind = normalise_kind(kind)
+    if kind == "repo":
+        held = _surveyed_branches(registry, slug)
+        return str(held[0].get("recorded_at") or "") if held else ""
+    if kind == "filesystem":
+        fs = registry.get_filesystem(slug)
+        runs = [] if fs is None or _egeria_leads(registry, fs) else registry.list_filesystem_walk_runs(slug)
+        return str(runs[0].get("run_id") or "") if runs else ""
+    if kind == "database":
+        if method == "statistics":
+            rows = registry.query_detail_rows("database_table_activity", slug)
+            return max((str(r.get("surveyed_at") or "") for r in rows), default="")
+        from resource_explorer import quality_batch
+
+        keys = quality_batch._inventory_keys(registry, slug)
+        return str(keys[0][0] or "") if keys else ""
+    return ""
 
 
 def scheduled_news(registry, kind: str, slug: str) -> tuple[str, str]:
