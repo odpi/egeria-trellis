@@ -299,7 +299,10 @@ STEP_ODS_METHODS = ("row_count_snapshots", "commit_proofs", "catalogue_scope_eve
                     "schema_inventory",
                     # the folder of the install's own layout profiles, from config.py, not the registry (RE layout L1:
                     # fs_layout_conformance runs a profile the owner chose from it; project owner's decision, 2026-12-09)
-                    "layout_profile_dirs")
+                    "layout_profile_dirs",
+                    # what kind of mount a walk read, names only (D2/D7: fs_activity's access times and fs_permissions'
+                    # modes are the mount's on SMB or NFS, not the files')
+                    "filesystem_mount")
 
 #: Names a step's reader carries that are NOT reads: the host's own answers, never sent to the reader's thread and not
 #: among the library's declared reads (`ODS_READS`). `keeps_layout_findings`: RE layout L3, see `StepOds`.

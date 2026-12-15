@@ -10,7 +10,7 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any, Iterator
+from typing import Any, ClassVar, Iterator
 
 from trellis_analytics.readers import OdsUnreadable  # noqa: F401 - defined by the seam; this name stays importable
 
@@ -361,6 +361,59 @@ class OdsReader:
         are none. Not a registry read: the host answers it from its own settings (Resource Explorer: `layout.profiles_dir`
         in config.py, overriding this). A reader with no host settings has none."""
         return []
+
+    #: Network file-system types by family, as Resource Explorer's mount table reading names them
+    #: (resource_explorer.mount_source.NETWORK; a test in RE pins the two equal). Names only: never a server or share.
+    MOUNT_NETWORK: ClassVar[dict[str, str]] = {
+        "smbfs": "SMB", "cifs": "SMB", "smb3": "SMB", "smb2": "SMB",
+        "nfs": "NFS", "nfs4": "NFS",
+        "afpfs": "AFP",
+        "webdav": "WebDAV", "davfs": "WebDAV", "fuse.davfs": "WebDAV",
+        "fuse.sshfs": "SSHFS", "sshfs": "SSHFS",
+    }
+    #: Truly local disk types (resource_explorer.mount_source.LOCAL).
+    MOUNT_LOCAL = frozenset({"apfs", "hfs", "ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "ntfs", "ntfs3", "exfat",
+                             "msdos", "vfat", "tmpfs", "overlay"})
+    #: The older declared reach provenance (`file_systems.mount_kind`): what a person said at registration.
+    MOUNT_KIND_FAMILY: ClassVar[dict[str, str]] = {"smb": "SMB", "nfs": "NFS", "nfs4": "NFS", "sshfs": "SSHFS"}
+    NOT_RECORDED_MOUNT: ClassVar[dict[str, str]] = {"kind": "not_recorded", "family": "", "fstype": "", "source": "", "seen_at": ""}
+
+    def _mount_kind_of(self, fstype: str) -> tuple[str, str]:
+        t = (fstype or "").strip().lower()
+        if t in self.MOUNT_NETWORK:
+            return "network", self.MOUNT_NETWORK[t]
+        return ("local" if t in self.MOUNT_LOCAL else "unknown"), ""
+
+    def filesystem_mount(self, slug: str, run_id: str = "") -> dict:
+        """What kind of mount a walk read: `{"kind", "family", "fstype", "source", "seen_at"}`.
+
+        `kind` is "network" (with its `family`: "SMB", "NFS", ...), "local", "unknown" (a type that is neither) or
+        "not_recorded". `source` says where the fact comes from, most trusted first: "walk" (the walk run's own record,
+        `walk_limits.mount`, taken from the mount table when it walked), "file_system" (the file system's row, detected
+        from the mount table at registration or an earlier walk: `seen_at` is when, so a reader says "as of"), or
+        "registration" (the reach provenance a person declared). Never a server, share or path. Two parameterised
+        statements at most; a registry without the columns reads "not_recorded"."""
+        s = normalize_slug(slug)
+        if run_id:
+            for r in self.query(
+                    "SELECT survey_data FROM filesystem_surveys WHERE filesystem_slug = ? AND surveyed_at = ?",
+                    (s, str(run_id))):
+                m = _json_dict(_json_dict(_json_dict(r.get("survey_data")).get("walk_limits")).get("mount"))
+                if str(m.get("fstype") or "").strip():
+                    kind, family = self._mount_kind_of(m["fstype"])
+                    return {"kind": kind, "family": family, "fstype": str(m["fstype"]), "source": "walk",
+                            "seen_at": str(run_id)}
+        for r in self.query("SELECT * FROM file_systems WHERE slug = ?", (s,)):
+            fstype = str(r.get("mount_fstype") or "").strip()
+            if fstype:
+                kind, family = self._mount_kind_of(fstype)
+                return {"kind": kind, "family": family, "fstype": fstype, "source": "file_system",
+                        "seen_at": str(r.get("mount_seen_at") or "")}
+            declared = str(r.get("mount_kind") or "").strip().lower()
+            if declared in self.MOUNT_KIND_FAMILY:
+                return {"kind": "network", "family": self.MOUNT_KIND_FAMILY[declared], "fstype": "",
+                        "source": "registration", "seen_at": ""}
+        return dict(self.NOT_RECORDED_MOUNT)
 
     def filesystem_walk_not_walked(self, slug: str, run_id: str) -> dict | None:
         """The directories one walk run did not enter, by noise name (`{".git": 3, "node_modules": 12}`), from the stored

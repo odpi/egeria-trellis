@@ -201,6 +201,13 @@ def _without(text: str, keys) -> object:
     return data
 
 
+#: D2/D7 bumped three steps; their version is named in the card's "step not installed here" sentence. The fixture keeps
+#: the versions it was recorded with: each new version is mapped back to its old one before the bytes are compared.
+STEP_VERSIONS_BUMPED = {"trellis-step-fs-activity 0.3.0": "trellis-step-fs-activity 0.2.1",
+                        "trellis-step-fs-duplicates 0.2.0": "trellis-step-fs-duplicates 0.1.1",
+                        "trellis-step-fs-permissions 0.2.0": "trellis-step-fs-permissions 0.1.1"}
+
+
 def test_nothing_recorded_renders_the_bytes_main_rendered(rendered):
     rendered = {k: _host_free(k, v, live=True) for k, v in rendered.items()}     # the host keys asserted, then <HOST>
     if not EXPECTED.exists():
@@ -211,6 +218,8 @@ def test_nothing_recorded_renders_the_bytes_main_rendered(rendered):
     assert sorted(rendered) == sorted(expected)
     for key, base in expected.items():
         now = rendered[key]
+        for bumped, was in STEP_VERSIONS_BUMPED.items():
+            now = now.replace(bumped, was)              # D2/D7's step bumps, read as the fixture's versions
         if key == "summary":
             # the declared difference: six keys at the end of each row; the rest is equal, keys and order included
             rows_now = json.loads(now)

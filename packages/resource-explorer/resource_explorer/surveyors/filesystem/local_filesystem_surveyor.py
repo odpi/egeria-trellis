@@ -153,10 +153,25 @@ class LocalFileSystemSurveyor:
         survey_data = self._scan_structure(walk_extensions=walk_extensions, content_work=content_work)
         if profile_contents:
             self._profile_data_files(survey_data)
+        self._record_walk_mount(survey_data)
         if first_seen is not None:
             # A row from before sources were kept: recorded now that the walk has succeeded, and said.
             survey_data["mount_source_note"] = mount_source.record_first_seen(self.registry, self.filesystem, first_seen)
         return survey_data
+
+    def _record_walk_mount(self, survey_data: dict) -> None:
+        """D2/D7: what kind of mount THIS walk read, from the mount table now, in the walk's own `walk_limits.mount`:
+        the file-system type, its network family and its kind (network, local, unknown). The library's steps read it
+        (`filesystem_mount`) to say access times and modes on an SMB or NFS mount are not the files' own. Names only:
+        never a server, share or path. Not recorded for a remote reach or where the mount table cannot be read here."""
+        from resource_explorer import mount_source
+
+        limits = survey_data.get("walk_limits")
+        if not isinstance(limits, dict) or str(getattr(self.filesystem, "protocol", "local") or "local") != "local":
+            return
+        src = mount_source.source_of(self.filesystem.local_mount_point)
+        if src is not None:
+            limits["mount"] = {"fstype": src.fstype, "family": src.family, "kind": src.kind}
 
     def _scan_structure(self, *, walk_extensions: bool = False, content_work: "we.ContentWork | None" = None) -> dict:
         """Phase 1: one walk, one `stat()` per file. Collects counts, OS-level

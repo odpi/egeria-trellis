@@ -3644,7 +3644,7 @@ filesystem_analyses:
       package: trellis-step-fs-activity
       entry_point: fs_activity
       step: fs_activity
-      version: 0.2.1
+      version: 0.3.0
       kind: step
       source: ods
       credential_tier: none
@@ -3820,7 +3820,7 @@ filesystem_analyses:
       package: trellis-step-fs-duplicates
       entry_point: fs_duplicates
       step: fs_duplicates
-      version: 0.1.1
+      version: 0.2.0
       kind: step
       source: ods
       credential_tier: none
@@ -3859,6 +3859,7 @@ filesystem_analyses:
         - Redundant Files
         - Redundant Bytes
         - Files Not Hashed
+        - Coverage
         - Files Also Elsewhere
         - Matches By File System
         - asOf
@@ -4121,7 +4122,7 @@ filesystem_analyses:
       package: trellis-step-fs-permissions
       entry_point: fs_permissions
       step: fs_permissions
-      version: 0.1.1
+      version: 0.2.0
       kind: step
       source: ods
       credential_tier: none
