@@ -54,7 +54,7 @@
 import { esc } from '/static/next/app.js';
 import { inPageConfirm, inPageNotice } from '/static/next/confirm-dialog.js';
 import {
-  listDiscoverySources, createDiscoverySource, deleteDiscoverySource,
+  listDiscoverySources, createDiscoverySource, deleteDiscoverySource, getRemovalRefusal,
   runDiscoverySource, previewSourceRefresh, applySourceRefresh,
   searchDiscoveryRepos, listQuickListSources, importDiscoveredRepos, listGroups,
 } from '/static/re-api.js';
@@ -463,6 +463,13 @@ async function doRefresh(slug) {
 }
 
 async function doDelete(slug, name) {
+  // Who may remove (resource_rights): a discovery source is an admin's or curator's alone. When the server would refuse,
+  // its words are said instead of the confirm; a failed read goes on to the confirm (the route asks again).
+  const refusal = await getRemovalRefusal('discovery_source', slug).catch(() => '');
+  if (refusal) {
+    await inPageNotice({ message: refusal });
+    return;
+  }
   if (!(await inPageConfirm({ message: `Remove discovery source "${name}"? This only deletes the saved search/list config — `
     + 'it does not affect any repositories already imported from it (they live in the registry independently '
     + 'of the source that found them).', confirmLabel: 'Confirm' }))) return;

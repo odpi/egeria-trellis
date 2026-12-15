@@ -175,6 +175,9 @@ class HybridDatabaseSurveyor:
             else:
                 # Fall back to native Egeria trigger (no local data or local failed)
                 log.info(f"Cataloging + triggering native Egeria survey for {db_entity.slug}")
+                # Before the trigger: the report this survey produces is the one surveyed after this moment
+                # (egeria_async_survey_result.resolve_triggered_survey_report), which is how the pending row settles.
+                triggered_at = now_utc_iso()
                 egeria_result = egeria_surveyor.catalog_and_survey(
                     db_entity=db_entity,
                     db_user=db_user,
@@ -198,6 +201,8 @@ class HybridDatabaseSurveyor:
                         "surveyed_at": now_utc_iso(),
                         "status": "pending",
                         "engine_action_guid": engine_action_guid,
+                        "triggered_at": triggered_at,
+                        "database_guid": egeria_result.get("database_guid", ""),
                         "message": "Egeria survey triggered. Results will be available in Egeria after processing.",
                         "errors": [],
                     }

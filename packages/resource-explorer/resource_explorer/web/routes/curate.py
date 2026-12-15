@@ -15,6 +15,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from resource_explorer import decision_log
 from resource_explorer.auth import get_current_user
 from resource_explorer.config import get_config
 from resource_explorer.feedback_store import FeedbackStore
@@ -294,12 +295,23 @@ def egeria_sync(entity_type: str, slug: str, request: Request, body: EgeriaSync 
     raise HTTPException(status_code=409, detail=SEND_WITH_PUBLISH)
 
 
+def _investigation_read(entity_type: str, slug: str) -> None:
+    """An investigation's ratings, notes and feedback state are its own: 401 signed out, and 404 for one
+    the caller may not see, in the words of one that does not exist. Any other kind is unchanged."""
+    if entity_type != "investigation":
+        return
+    from resource_explorer.web.visibility import visible_investigation_or_404
+
+    visible_investigation_or_404(None, slug, registry=_registry(), not_found=f"Investigation '{slug}' not found")
+
+
 @router.get("/feedback-state/{entity_type}/{slug}")
 def feedback_state(entity_type: str, slug: str, request: Request) -> dict:
     """Brief F: per rating and per journal entry, what it is in Egeria ("saved · will publish", "published 10-11",
     "not sent · <reason>", "<person>'s · waiting for them", "replaced by a newer rating"), as the signed-in viewer
     sees it (their own entries are theirs to send). Read from RE's rows and the outbox rows
     (`feedback_egeria.feedback_plan`, the same function the Publish acts on). No Egeria call."""
+    _investigation_read(entity_type, slug)
     from resource_explorer.feedback_egeria import feedback_plan, plan_as_dict
 
     user = get_current_user(request)
@@ -496,10 +508,13 @@ def list_all_feedback(
 
 @router.get("/feedback/{entity_type}/{slug}")
 def list_feedback(entity_type: str, slug: str) -> list[dict]:
+    _investigation_read(entity_type, slug)
     return _registry().list_resource_feedback(entity_type, slug)
 
 
 @router.post("/feedback/{entity_type}/{slug}")
+@decision_log.route("feedback", "give", entity_type=lambda kw: kw["entity_type"], stage="curate",
+                    choice=lambda kw, r: {"rating": kw["body"].rating, "category": kw["body"].category})
 def add_feedback(entity_type: str, slug: str, body: FeedbackCreate, request: Request) -> dict:
     author = _require_author(request, "leave feedback")
     if not body.message.strip():
@@ -514,6 +529,7 @@ def add_feedback(entity_type: str, slug: str, body: FeedbackCreate, request: Req
 
 @router.get("/notes/{entity_type}/{slug}")
 def list_notes(entity_type: str, slug: str) -> list[dict]:
+    _investigation_read(entity_type, slug)
     return _registry().list_curator_notes(entity_type, slug)
 
 
@@ -616,6 +632,10 @@ def list_blueprint_verdicts(entity_type: str, slug: str) -> dict[str, dict]:
 
 
 @router.post("/blueprint-verdicts/{entity_type}/{slug}")
+@decision_log.route("proposal", lambda kw: decision_log.verdict_action(kw["body"].verdict),
+                    entity_type=lambda kw: kw["entity_type"], stage="curate", external=True,
+                    choice=lambda kw, r: {k: getattr(kw["body"], k) for k in
+                                          ("perspective", "cluster_name", "verdict", "shape", "identifier")})
 def add_blueprint_verdict(entity_type: str, slug: str, body: BlueprintVerdictCreate) -> dict:
     if not body.perspective.strip() or not body.cluster_name.strip():
         raise HTTPException(status_code=400, detail="perspective and cluster_name must not be empty")

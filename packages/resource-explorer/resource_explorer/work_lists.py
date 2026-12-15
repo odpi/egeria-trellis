@@ -299,6 +299,15 @@ def _stored_filter(raw, slug: str) -> dict | None:
     return got if isinstance(got, dict) else {"unreadable": "the stored filter is not a mapping"}
 
 
+def _skipped_words(skipped: int) -> str:
+    return f" · {skipped} skipped, not permitted" if skipped else ""
+
+
+def _queued_words(queued: int, skipped: int) -> str:
+    """What a batch did, with the members it left out counted, so a partial run never reads as a whole one."""
+    return f"{queued} run{'' if queued == 1 else 's'} queued{_skipped_words(skipped)}"
+
+
 class WorkLists:
     """Work-list storage, over the shared registry's connection."""
 
@@ -409,8 +418,11 @@ class WorkLists:
 
     def list_all(self, *, investigation: str = "", user_id: str | None = None) -> list[dict]:
         """Every list (or an investigation's), each with `hidden`: this caller's own view preference (W38)."""
-        from resource_explorer.registry import current_user_id
+        from resource_explorer.registry import current_user_id, viewer_user_id
 
+        # the view preference is the person's own bucket; what they may SEE is the viewer's (signed out
+        # sees no list linked to a private investigation)
+        viewer = viewer_user_id() if user_id is None else user_id
         user_id = current_user_id() if user_id is None else user_id
         with self._conn() as conn:
             hidden_slugs = {r["work_list_slug"] for r in conn.execute(
@@ -435,7 +447,7 @@ class WorkLists:
                 d.pop("filter_json", None)
                 d["hidden"] = d["slug"] in hidden_slugs
                 out.append(d)
-        return self._visible_to(out, user_id)
+        return self._visible_to(out, viewer)
 
     def _visible_to(self, lists: list[dict], user_id: str) -> list[dict]:
         """TR-147: a list linked to an investigation the caller cannot see is not theirs to know about, so it is left out (not marked, not
@@ -717,19 +729,18 @@ class WorkLists:
         slugs = list(dict.fromkeys(entity_slugs))
         if not slugs:
             raise ValueError("a batch needs at least one resource")
-        # Brief Z3: `refusal(slug) -> str` checks each member's Egeria write as the caller
-        # (`egeria_work_access.batch_refusal`). A refused member gets no run and comes back in `not_permitted`
+        # `refusal(slug) -> str` checks each member as the caller: may they start work on it, and make its Egeria write
+        # (`egeria_work_access.start_batch_refusal`). A refused member gets no run and comes back in `not_permitted`
         # with its words; the rest run. Nothing permitted at all raises `CurationDenied` (the route's 403).
         not_permitted: list[dict] = []
         if refusal is not None:
             from resource_explorer.workflows.curate import CurationDenied
-            from resource_explorer.workflows.egeria_work_access import per_member
+            from resource_explorer.workflows.egeria_work_access import all_refused_words, per_member
 
             slugs, refused = per_member(slugs, refusal)
             not_permitted = [{"entity_slug": s, "words": why} for s, why in refused]
             if not slugs:
-                reasons = sorted({why.removeprefix("not permitted · ") for _, why in refused})
-                raise CurationDenied(reasons[0] if len(reasons) == 1 else "; ".join(reasons))
+                raise CurationDenied(all_refused_words(refused))
         set_id = f"set-{uuid.uuid4().hex[:12]}"
         now = _now()
         enqueued: list[dict] = []
@@ -749,7 +760,8 @@ class WorkLists:
                      analysis_id, now))
         log.info("batch %s: enqueued %s across %d resource(s)", set_id, analysis_id, len(slugs))
         return {"set_id": set_id, "analysis_id": analysis_id,
-                "work_list_slug": work_list_slug, "runs": enqueued, "not_permitted": not_permitted}
+                "work_list_slug": work_list_slug, "runs": enqueued, "not_permitted": not_permitted,
+                "skipped": len(not_permitted), "words": _queued_words(len(enqueued), len(not_permitted))}
 
     def enqueue_per_kind(self, analyses: dict[str, str], members: list[tuple[str, str]], *,
                          work_list_slug: str = "", requested_by: str = "", refusal_for=None) -> dict:
@@ -782,13 +794,14 @@ class WorkLists:
             except CurationDenied as exc:
                 refused.append(str(exc))
                 runs.append({"entity_type": kind, "analysis_id": analysis_id, "set_id": "", "runs": [],
-                             "not_permitted": [], "refused": f"not permitted · {exc}"})
+                             "not_permitted": [], "skipped": len(set(slugs)), "refused": f"not permitted · {exc}"})
                 continue
             runs.append({"entity_type": kind, **started})
         if refused and not any(r["runs"] for r in runs):
             raise CurationDenied("; ".join(sorted(set(refused))))
-        return {"work_list_slug": work_list_slug, "runs": runs, "not_run": not_run,
-                "words": f"{len([r for r in runs if r['runs']])} run(s), one per kind"}
+        skipped = sum(r["skipped"] for r in runs)
+        return {"work_list_slug": work_list_slug, "runs": runs, "not_run": not_run, "skipped": skipped,
+                "words": f"{len([r for r in runs if r['runs']])} run(s), one per kind{_skipped_words(skipped)}"}
 
     def batch_set_owner(self, set_id: str) -> dict | None:
         """Who a batch set belongs to, or None when there is no such set: `{work_list_slug, requested_by}`. The set's work list ("" when it

@@ -129,7 +129,7 @@ def _caps_words(step: Step) -> str:
                 f"{we.NARRATIVE_MAX_READS:,} narrative files")
     if step.press in ("survey", "measure") and step.content == "hashes":
         return (f"{walk}; hashes files up to {format_bytes(we.HASH_MAX_BYTES_DEFAULT)}, reading at most "
-                f"{format_bytes(we.HASH_BUDGET_BYTES_DEFAULT)} or {we.HASH_BUDGET_SECONDS_DEFAULT} s in all")
+                f"{format_bytes(we.HASH_BUDGET_BYTES_DEFAULT)} or {we.HASH_BUDGET_SECONDS_DEFAULT} s of hashing")
     if step.press in ("survey", "measure"):
         return f"{walk}; opens no file"
     if step.press == "profile":
@@ -170,6 +170,51 @@ def _minutes_words(seconds: float) -> str:
         return "under a minute"
     minutes = round(seconds / 60)
     return f"about {minutes} minute{'' if minutes == 1 else 's'}"
+
+
+def short_caps_words(step: Step) -> str:
+    """S8g C1: the stage line's caps for a step that opens files, short: "reads at most 2.1 GB or 300 s of hashing". ''
+    for a step that opens no file (its cost is the walk's, or a read of stored rows)."""
+    from resource_explorer.byte_format import format_bytes
+    from resource_explorer.surveyors.filesystem import file_class_match as fcm
+    from resource_explorer.surveyors.filesystem import file_profiles as fp
+    from resource_explorer.surveyors.filesystem import walk_extensions as we
+
+    if step.kind != "press":
+        return ""
+    if step.content == "hashes":
+        budget = we.HashBudget()
+        return f"reads at most {format_bytes(budget.max_bytes)} or {int(budget.max_seconds)} s of hashing"
+    if step.content == "heads":
+        return (f"reads at most {format_bytes(we.NARRATIVE_READ_BYTES)} of each of at most "
+                f"{we.NARRATIVE_MAX_READS:,} narrative files")
+    if step.press == "profile":
+        return f"reads at most {format_bytes(fp.PROFILE_LIMIT_BYTES)} of each data file"
+    if step.press == "match-classes":
+        return f"reads at most {format_bytes(fcm.SAMPLE_BYTES)} of each profiled file"
+    return ""
+
+
+#: The provenance's own mount kinds (reach_provenance) that are network mounts, by family.
+_NETWORK_KINDS = {"smb": "SMB", "nfs4": "NFS", "nfs": "NFS", "sshfs": "SSHFS"}
+
+
+def on_network_mount(registry, slug: str) -> str:
+    """S8g C1: the network family a file system is read through ("SMB", "NFS", ...), '' when local or not recorded. From
+    the mount the last walk or check recorded (mount_source.stored), else the reach provenance's own `mount_kind`."""
+    from resource_explorer import mount_source
+
+    try:
+        fs = registry.get_filesystem(slug)
+    except Exception:
+        log.warning("%s: could not read the file system's mount", slug, exc_info=True)
+        return ""
+    if fs is None:
+        return ""
+    src = mount_source.stored(fs)
+    if src is not None and src.network:
+        return src.family
+    return _NETWORK_KINDS.get(str(getattr(fs, "mount_kind", "") or "").lower(), "")
 
 
 def estimate(registry, slug: str, step: Step, files: int | None) -> dict:
@@ -241,6 +286,8 @@ def sensitive_line(class_match: dict | None, prerequisite: dict | None = None) -
     (`prerequisite`, step_prerequisites: no data-file profiles), the press offered is the one that runs the missing step
     first, named for both steps, with what it reads (`reads`), never a Match the server would refuse."""
     run = (class_match or {}).get("run") if isinstance(class_match, dict) else None
+    if not run and prerequisite and prerequisite.get("cannot"):
+        return {"state": "needs", "words": prerequisite["cannot"]}
     if not run and prerequisite:
         return {"state": "needs", "words": f"needs {prerequisite['words']} (Analysis)", "press": "with-prerequisites",
                 "for": "match-classes", "label": prerequisite["words"], "reads": prerequisite.get("reads", "")}
@@ -324,25 +371,49 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
     catalog = _catalog()
     lead = _lead(fork)
     threshold = ask_threshold_seconds("filesystem")
+    network = on_network_mount(registry, slug)
+    from resource_explorer import walk_reuse
+
     out = []
+    memo: dict = {}
     for stage in STAGES:
         steps, total, all_measured = [], 0.0, True
+        caps: list[str] = []          # what the steps that open files, with no measured cost, read at most (S8g C1)
         for n, s in enumerate(steps_for(stage, lead), start=1):
             cc = s.cost_class or catalog.get(s.catalog_id, "")
-            est = estimate(registry, slug, s, files)
+            # T71 S8f: a walk or check the run would not repeat (a fresh stored one is used) costs nothing here, and says so.
+            reuse = walk_reuse.plan_words(registry, slug, s.id, s.press, s.content, lead=lead,
+                                          memo=memo)
+            est = ({"measured": True, "seconds": 0.0, "words": reuse["words"], "reused": True}
+                   if reuse and reuse.get("words") else estimate(registry, slug, s, files))
+            if reuse and reuse.get("why"):
+                est["walks_because"] = reuse["why"]
             if est["seconds"] is None:
                 all_measured = False
             else:
                 total += est["seconds"]
+            cap = "" if est.get("reused") else short_caps_words(s)
+            if cap and not est["measured"]:
+                caps.append(cap)
             steps.append({"id": s.id, "n": n, "label": s.label, "kind": s.kind, "press": s.press, "content": s.content,
                           "analysis_id": s.analysis_id, "catalog_id": s.catalog_id, "cost_class": cc,
                           "cost_words": cost_words(cc), "estimate": est})
         measured_any = any(st["estimate"]["measured"] for st in steps)
         words = (_minutes_words(total) + ("" if all_measured else " for the measured steps; the rest not measured yet")
                  if measured_any else NOT_MEASURED_YET)
+        if caps:
+            # S8g C1: with no measured history the line still says what the stage reads at most, never only
+            # "not measured yet".
+            words = f"{'; '.join(caps)} · {words}"
+        # Above the threshold it asks once. A stage with a step that opens files over a network mount and has not been
+        # measured asks too: its time there is not known, and a read over the network can take far longer than one on a
+        # disk. Steps that read only stored rows do not count: they never touch the mount.
+        ask_network = bool(network and caps)
         row = {"stage": stage, "label": STAGE_LABEL[stage], "default": stage == "scouting", "steps": steps,
                "estimate": {"seconds": total if measured_any else None, "words": words},
-               "ask": bool(measured_any and total > threshold)}
+               "ask": bool((measured_any and total > threshold) or ask_network)}
+        if ask_network:
+            row["ask_why"] = f"reads file contents over {network}; how long that takes here is not measured yet"
         if stage == "discovery":
             row["known"] = known_lines(registry, slug)
             from resource_explorer import discovery_contents
@@ -350,6 +421,15 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
             row["contents"] = discovery_contents.lines(registry, slug)
             # The line's own press, offered only when the server would run it (the same read): never offered, then refused.
             row["contents_press"] = discovery_contents.line_press(registry, slug)
+            from resource_explorer import sub_resource_candidates
+
+            # P0 (D-SUB-2, a proposal): one line saying how many folders may be resources of their own, to Analysis.
+            row["sub_resources_hint"] = sub_resource_candidates.hint(registry, slug)
+        if stage == "analysis":
+            from resource_explorer import sub_resource_candidates
+
+            # P0: folders that may be resources of their own, as clusters (a listing; nothing is pressed here).
+            row["sub_resources"] = sub_resource_candidates.section(registry, slug)
         if stage == "assessment":
             row["sensitive"] = sensitive_line(class_match, match_prerequisite(registry, slug, files))
         out.append(row)
@@ -357,9 +437,14 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
             "rule": "The stage is a suggested order, not a gate: any survey can run at any stage."}
 
 
+#: S8g B1: Match needs profiles, profiles need a walk, and no step can walk this file system here.
+CANNOT_WALK_WORDS = "needs a walk of the folders first, and none can be taken here"
+
+
 def match_prerequisite(registry, slug: str, files: int | None = None) -> dict | None:
     """T71-8a: Match data classes with its missing prerequisites first, when any is missing: {steps, words, reads}, else
-    None (Match runs on its own). A read that fails is None: the press then says the server's refusal, as before."""
+    None (Match runs on its own). S8g B1: a missing walk is a prerequisite too; where no step can walk the file system
+    here, {cannot: <words>} and no steps, so nothing is offered that would only be refused. A read that fails is None: the press then says the server's refusal, as before."""
     from resource_explorer import step_prerequisites as sp
 
     try:
@@ -367,9 +452,40 @@ def match_prerequisite(registry, slug: str, files: int | None = None) -> dict | 
             return None
         steps = sp.chain_steps(registry, slug, "match-classes")
         return {"steps": steps, "words": sp.words(steps), "reads": sp.reads_words(registry, slug, steps, files)}
+    except sp.CannotWalkHere as exc:
+        # S8g B1: no step can walk here, so the chain's first step would refuse: no press, the reason instead.
+        return {"steps": [], "words": "", "reads": "", "cannot": f"{CANNOT_WALK_WORDS} · {exc}"}
     except Exception:
         log.warning("%s: could not read Match's prerequisites", slug, exc_info=True)
         return None
+
+
+def stage_of_run(detail: dict) -> str:
+    """S8g B2: the stage a file system run belongs to, by T71-3, from its activity row's detail: the stage survey it was a
+    step of (`chain`), the stage a chain recorded for its first failed step (`failed_stage`), else the stage that holds
+    its step (by `step_id`, by press and content work, or by derived step). "" when none says: the caller keeps the row's
+    own intent. Every press row is written with intent "discovery", so the intent alone sent a failed Profile to
+    Discovery."""
+    if not isinstance(detail, dict):
+        return ""
+    chain = detail.get("chain")
+    if isinstance(chain, dict) and chain.get("stage") in STAGES:
+        return chain["stage"]
+    if detail.get("failed_stage") in STAGES:
+        return detail["failed_stage"]
+    step_id = str(detail.get("step_id") or "")
+    press = str(detail.get("press_id") or "")
+    content = str(detail.get("content") or "")
+    aid = str(detail.get("analysis_id") or "")
+    for stage, steps in STEPS.items():
+        for s in steps:
+            if step_id and s.id == step_id:
+                return stage
+            if not step_id and press and s.kind == "press" and s.press == press and s.content == content:
+                return stage
+            if not step_id and not press and aid and s.kind == "analysis" and s.analysis_id == aid:
+                return stage
+    return ""
 
 
 def chain_label(stage: str, n: int, m: int) -> str:

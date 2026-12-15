@@ -329,7 +329,20 @@ def bulk_resource_facts(
         )
 
     ids = [a.strip() for a in analysis_ids.split(",") if a.strip()]
-    ids = ids or sorted(get_adapter(entity_type).analysis_results_map())
+    if not ids:
+        from resource_explorer.surveyors.survey_definition_executor import (
+            SurveyDefinitionExecutorError,
+        )
+
+        try:
+            ids = sorted(get_adapter(entity_type).analysis_results_map())
+        except SurveyDefinitionExecutorError:
+            # A kind with no analyses of this kind (open data: its reads are its own routes, /api/open-data). An
+            # empty answer that says why, not a 500: nothing here was asked that could have been answered.
+            empty = {"analysis_ids": [], "requested": len(subjects), "returned": 0,
+                     "words": f"No analyses report facts for {entity_type!r} resources here."}
+            return ({**empty, "states": {}, "projection": True} if states_only
+                    else {**empty, "subjects": {}, "unreadable": {}})
 
     if states_only:
         # THE CHEAP PATH. Two grouped queries for the whole matrix instead of

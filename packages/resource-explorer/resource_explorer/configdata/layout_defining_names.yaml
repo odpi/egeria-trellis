@@ -1,0 +1,9 @@
+# The names a layout profile cannot be recognised without (P0 item 5, false matches; the project owner's walk,
+# 2026-12-14). The layout ranking scores names that look loosely alike; a profile listed here is a candidate only when
+# at least one of its defining patterns matches a path in the folder. A profile not listed here answers to the score
+# floor alone. Patterns are Python regular expressions, matched against each path with a leading "/".
+profiles:
+  lakehouse-partitions:
+    - '/[^/=]+=[^/]+/'                      # a key=value partition folder (year=2024/, region=eu/)
+    - '/_delta_log/'                         # a Delta Lake table's log
+    - '/metadata/[^/]*\.metadata\.json$'     # an Iceberg table's metadata/ (v1.metadata.json, 00001-....metadata.json)

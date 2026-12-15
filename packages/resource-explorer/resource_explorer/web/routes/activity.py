@@ -6,6 +6,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
+from resource_explorer import decision_log
 from resource_explorer.auth import get_current_user
 from resource_explorer.registry import ProjectRegistry
 from resource_explorer.rfas import flatten_rfas
@@ -161,6 +162,8 @@ def list_rfa_dismissals(include_cleared: bool = Query(False)) -> list[dict]:
 
 
 @router.post("/rfas/{rfa_id}/dismiss")
+@decision_log.route("dismiss_rfa", "dismiss", entity_type="rfa", entity_slug=lambda kw: kw["rfa_id"],
+                    choice=lambda kw, r: {"reason": kw["body"].reason})
 def dismiss_rfa(rfa_id: str, body: RfaDismissRequest, request: Request) -> dict:
     """Suppress a finding as not-applicable / won't-do.
 
@@ -208,6 +211,8 @@ def dismiss_rfa(rfa_id: str, body: RfaDismissRequest, request: Request) -> dict:
 
 
 @router.post("/rfas/dismissals/{dismissal_id}/clear")
+@decision_log.route("dismiss_rfa", "clear", entity_type="rfa_dismissal",
+                    entity_slug=lambda kw: kw["dismissal_id"], choice={"cleared": True})
 def clear_rfa_dismissal(dismissal_id: str, body: RfaDismissalClearRequest, request: Request) -> dict:
     """Reverse a dismissal. The row survives with cleared_at/cleared_by set,
     so "we decided this was not applicable, then changed our mind" stays

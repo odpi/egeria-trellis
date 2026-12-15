@@ -536,6 +536,9 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                 elif v is _MISSING:
                     absence = _ABSENCE_OF.get(fact.get("state", ""), "not_measured") if not known else "nothing_found"
                     reason = why_none = ""
+                    # A reader's own status words say it best (S8g A3: "nothing to read · the walk of <date> found no
+                    # narrative file"), as a record's reason does above.
+                    own_words = str(((raw if isinstance(raw, dict) else {}).get("_status") or {}).get("words") or "")
                     if known:
                         # The result's own check says whether the missing count is a measured zero or was never
                         # measured; the row says the same (F42).
@@ -548,7 +551,8 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                             # The reader holds the field as None: not measured by this surveyor, never "measured
                             # nothing" (an Egeria-led survey's count Egeria does not make, F39).
                             absence, why_none = "not_measured", held_why
-                    words = f"Not measured: {why_none}." if why_none else dec.absence.sentence(absence) + reason
+                    words = (own_words if own_words and not known else
+                             f"Not measured: {why_none}." if why_none else dec.absence.sentence(absence) + reason)
                     row.update(value=None, value_words="—", absence=absence, absence_words=words)
                 else:
                     row.update(value=v, value_words=_value_words(v, unit) if _scalar(v) else f"a {type(v).__name__}")
@@ -561,6 +565,10 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                     if words:
                         # The same words as every other surface (declared_words): "226 of 266 tables (85%)", "at least ...".
                         row.update(value_words=words)
+                    note = ((source.get("_notes") or {}) if isinstance(source, dict) else {}).get(m.value_field)
+                    if note:
+                        # What the number includes, in the reader's words (the same words as the section that shows it).
+                        row.update(value_words=f"{row['value_words']}, {note}")
                     if _is_capped(m, source, run):
                         # A lower bound publishes as one: the flag travels with the number, the words say so.
                         row.update(capped=True)

@@ -39,6 +39,9 @@ def current_user_id() -> str:
     `''` is the shared/legacy bucket: every row written before user scoping
     existed, plus anything a service-account path writes. It is a real value
     with a real meaning, not a null-shaped "unknown".
+
+    This answers "who did this" (attribution, a person's own buckets). "What may this caller SEE" is
+    ``viewer_user_id``, which never lets a signed-out caller see everything.
     """
     try:
         from resource_explorer.a2a_auth import caller
@@ -50,8 +53,33 @@ def current_user_id() -> str:
     return identity.user_id or ""
 
 
+def viewer_user_id() -> str:
+    """Whose view of investigation-scoped data a read takes, when the caller passed none.
+
+    **Signed out is not the service.** A web request that carries no identity, and an anonymous A2A caller, read as
+    ``SIGNED_OUT_VIEWER``: shared and ownerless rows, never a private one. Only a call with no caller at all and no
+    web request behind it (a background job, the worker, the registry's own maintenance, a CLI with no session) reads
+    as ``SHARED_USER_ID``, the service identity that sees everything. A signed-in caller reads as themselves.
+    """
+    try:
+        from resource_explorer.a2a_auth import caller, signed_out_request
+    except ImportError:  # pragma: no cover - import cycle safety only
+        return ""
+    identity = caller()
+    if identity is None:
+        return SIGNED_OUT_VIEWER if signed_out_request.get() else SHARED_USER_ID
+    if identity.auth_source == "anonymous" or not (identity.user_id or "").strip():
+        return SIGNED_OUT_VIEWER
+    return identity.user_id
+
+
 #: The shared/legacy bucket every scoped read falls back to.
 SHARED_USER_ID = ""
+
+#: Who a signed-out web request (or an anonymous A2A caller) reads as: nobody. It owns nothing, so a private
+#: investigation is never theirs; it is not ``SHARED_USER_ID``, so it does not see everything. Printable (Postgres
+#: text holds no NUL), with a space and brackets so it cannot be a real sign-in id.
+SIGNED_OUT_VIEWER = "(signed out)"
 
 
 class ProjectStatus(str, Enum):
@@ -210,6 +238,14 @@ class FileSystemEntity:
     copied_at: str = ""             # UTC ISO (with copy)
     copy_source: str = ""           # host:path (with copy)
     lab_no_egeria: bool = False     # RE-led only; nothing is sent to Egeria (lab_mode)
+    # Where a local path really comes from (mount_source; FILE_SYSTEMS_MOUNT_SOURCE_COLUMNS): DETECTED from the mount
+    # table at registration, checked before files are read. '' = not recorded yet (recorded on the next walk).
+    # Server and share only: the user part of a network source is never kept.
+    mount_fstype: str = ""
+    mount_server: str = ""
+    mount_share: str = ""
+    mount_point: str = ""
+    mount_seen_at: str = ""
 
 
 @dataclass
@@ -773,6 +809,121 @@ EGERIA_RESETS_DDL = (
         note                 TEXT
     )
     """,
+)
+
+#: DDL for the decision trace (D0; the project owner's word 2026-12-14, "Lets do D0 now"). ONE additive, idempotent
+#: block: CREATE ... IF NOT EXISTS only. One row per choice a person made in RE, written in the same transaction as the
+#: change it records (`decision_log`). `offer_json` / `choice_json` hold references only (ids, names, versions, counts,
+#: chosen enum values), never file or column contents; what goes in them changes by `schema_version`, not by migration.
+#: `outcome_of` names an earlier decision this one reverses or changes; `request_id` is the `activity_log.id` the same
+#: action wrote, '' when it wrote none. `visibility` is the root's when the choice was made ('shared' or
+#: 'creator-only'); the read route asks the root itself first (`decision_log.visible_to`).
+DECISIONS_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS decisions (
+        id              TEXT PRIMARY KEY,
+        ts              TEXT NOT NULL,
+        actor           TEXT NOT NULL,
+        root_type       TEXT NOT NULL,
+        root_slug       TEXT NOT NULL DEFAULT '',
+        entity_type     TEXT NOT NULL DEFAULT '',
+        entity_slug     TEXT NOT NULL DEFAULT '',
+        stage           TEXT NOT NULL DEFAULT '',
+        kind            TEXT NOT NULL,
+        action          TEXT NOT NULL,
+        offer_json      TEXT NOT NULL,
+        choice_json     TEXT NOT NULL,
+        reason_code     TEXT NOT NULL DEFAULT '',
+        reason_text     TEXT NOT NULL DEFAULT '',
+        outcome_of      TEXT NOT NULL DEFAULT '',
+        request_id      TEXT NOT NULL DEFAULT '',
+        visibility      TEXT NOT NULL DEFAULT 'shared',
+        schema_version  INTEGER NOT NULL DEFAULT 1
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_decisions_root ON decisions(root_type, root_slug, ts)",
+    "CREATE INDEX IF NOT EXISTS idx_decisions_entity ON decisions(entity_type, entity_slug, ts)",
+    "CREATE INDEX IF NOT EXISTS idx_decisions_actor ON decisions(actor, ts)",
+)
+
+#: The one ambient transaction a decision scope opens (`ProjectRegistry.ambient_transaction`): while it is open, every
+#: `_conn()` of the same registry URL on the same thread joins it, each on its own savepoint, so a choice's decision row
+#: commits with the writes it records. Another thread never joins (it keeps its own connection, as before).
+import contextvars as _contextvars
+
+_AMBIENT_TX: _contextvars.ContextVar = _contextvars.ContextVar("registry_ambient_tx", default=None)
+#: While a decision scope is open: {"root_type", "root_slug", "activity_ids": [...]} so an activity row written inside
+#: it carries the root, and the decision row can name the activity row (`request_id`).
+DECISION_SCOPE: _contextvars.ContextVar = _contextvars.ContextVar("decision_scope", default=None)
+
+
+def _activity_who_where(entry_id: str) -> tuple[str, str, str]:
+    """D0: an activity row's actor (the signed-in caller, '' for service work, as `current_user_id`) and, inside a
+    decision scope, its root; the scope also learns the row's id (the decision's `request_id`)."""
+    scope = DECISION_SCOPE.get()
+    if scope is None:
+        return current_user_id(), "", ""
+    if entry_id and entry_id not in scope["activity_ids"]:
+        scope["activity_ids"].append(entry_id)
+    return current_user_id(), scope["root_type"], scope["root_slug"]
+
+
+class _AmbientTx:
+    def __init__(self, url: str, conn):
+        self.url, self.conn, self.thread, self.open, self.n = url, conn, threading.get_ident(), True, 0
+
+
+class _JoinedConnection:
+    """A savepoint-scoped view of the ambient connection: commit is the outer scope's, close is a no-op."""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self.is_postgres = inner.is_postgres
+        self.raw_conn = inner.raw_conn
+        #: Set by the ambient block's owner: on an exception, commit what was written instead of rolling it back.
+        self.keep_on_error = False
+
+    def execute(self, sql, params=None):
+        return self._inner.execute(sql, params)
+
+    def executemany(self, sql, param_list):
+        return self._inner.executemany(sql, param_list)
+
+    def cursor(self):
+        return self._inner.cursor()
+
+    def commit(self):
+        return None
+
+    def close(self):
+        return None
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+#: DDL for the generic parent link of a sub-resource (P1, D-SUB-7; the project owner's word 2026-12-14: a new table).
+#: ONE additive, idempotent block: CREATE ... IF NOT EXISTS only, no ALTER of an existing table, no data migration, no
+#: question mark or colon-name token. One row per CHILD, keyed (entity_type, entity_slug), so any resource kind can be a
+#: child later without a column on each kind's table. `parent_locator` is the child's root relative to the parent's root
+#: ('/'-separated, never absolute, never '..'). `from_walk` is the parent's walk run the child's first rows were copied
+#: from ('' when none). No FK: the link spans kinds, and a removal clears it explicitly. The repository's own
+#: `Project.parent_slug` is a different, older thing and is left alone (P5 maps it).
+RESOURCE_PARENTS_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS resource_parents (
+        entity_type     TEXT NOT NULL,
+        entity_slug     TEXT NOT NULL,
+        parent_kind     TEXT NOT NULL,
+        parent_slug     TEXT NOT NULL,
+        parent_locator  TEXT NOT NULL,
+        from_walk       TEXT NOT NULL DEFAULT '',
+        created_by      TEXT NOT NULL DEFAULT '',
+        created_at      TEXT NOT NULL,
+        PRIMARY KEY (entity_type, entity_slug)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_resource_parents_parent ON resource_parents(parent_kind, parent_slug)",
 )
 
 #: DDL for the API reference of a repository (owner ruling 2026-10-15: the fetched and committed specs live in
@@ -1854,6 +2005,17 @@ FILE_SYSTEMS_REACH_PROVENANCE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("lab_no_egeria", "INTEGER DEFAULT 0"),
 )
 
+#: Where a local file system's path comes from (mount_source), detected from the mount table. Additive ADD COLUMNs with
+#: defaults and no backfill: an existing row reads "not recorded" and records its source on its next walk. Applied by
+#: `_apply_filesystem_mount_source_columns` at startup.
+FILE_SYSTEMS_MOUNT_SOURCE_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("mount_fstype", "TEXT DEFAULT ''"),
+    ("mount_server", "TEXT DEFAULT ''"),
+    ("mount_share", "TEXT DEFAULT ''"),
+    ("mount_point", "TEXT DEFAULT ''"),
+    ("mount_seen_at", "TEXT DEFAULT ''"),
+)
+
 #: Columns added after the tables above first shipped. Empty at introduction;
 #: this is the seam so a later column lands on existing checkouts the same way
 #: `database_surveys.source` and the `file_systems` columns did, rather than
@@ -2337,7 +2499,59 @@ class ProjectRegistry:
         logging.getLogger(__name__).info("%s", describe_registry(self.database_url))
 
     @contextmanager
+    def ambient_transaction(self):
+        """One transaction for everything this thread writes through this registry until the block ends (the decision
+        trace: a choice and its record commit together). Inside, `_conn()` joins it on a savepoint; an exception rolls
+        back only the block that raised it, exactly as a separate connection would have. Yields the joined connection.
+        Nested: joins the open one."""
+        amb = _AMBIENT_TX.get()
+        if amb is not None and amb.open and amb.url == self.database_url and amb.thread == threading.get_ident():
+            with self._conn() as conn:
+                yield conn
+            return
+        is_postgres = self.database_url.startswith("postgresql")
+        raw_conn = self.engine.raw_connection()
+        if not is_postgres:
+            raw_conn.row_factory = sqlite3.Row
+            raw_conn.execute("PRAGMA foreign_keys=ON")
+            # An explicit BEGIN: in SQLite, RELEASE of an outermost savepoint with no BEGIN before it COMMITS, which
+            # would let each joined write commit on its own. Postgres opens the transaction on the first statement.
+            raw_conn.execute("BEGIN")
+        conn = ConnectionWrapper(raw_conn, is_postgres, getattr(self, "_statement_counter", None))
+        amb = _AmbientTx(self.database_url, conn)
+        token = _AMBIENT_TX.set(amb)
+        joined = _JoinedConnection(conn)
+        try:
+            yield joined
+            conn.commit()
+        except BaseException:
+            # `keep_on_error`: the block's caller says the writes already made stand (each sat on its own savepoint,
+            # as each once had its own connection); otherwise everything rolls back.
+            if joined.keep_on_error:
+                conn.commit()
+            else:
+                raw_conn.rollback()
+            raise
+        finally:
+            amb.open = False
+            _AMBIENT_TX.reset(token)
+            conn.close()
+
+    @contextmanager
     def _conn(self):
+        amb = _AMBIENT_TX.get()
+        if amb is not None and amb.open and amb.url == self.database_url and amb.thread == threading.get_ident():
+            amb.n += 1
+            sp = f"re_amb_{amb.n}"
+            amb.conn.execute(f"SAVEPOINT {sp}")
+            try:
+                yield _JoinedConnection(amb.conn)
+            except BaseException:
+                amb.conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                amb.conn.execute(f"RELEASE SAVEPOINT {sp}")
+                raise
+            amb.conn.execute(f"RELEASE SAVEPOINT {sp}")
+            return
         is_postgres = self.database_url.startswith("postgresql")
         raw_conn = self.engine.raw_connection()
         if not is_postgres:
@@ -3981,6 +4195,8 @@ class ProjectRegistry:
             self._apply_filesystem_remote_reach_columns(conn)
             # Reach provenance and the lab flag: the same additive, idempotent shape.
             self._apply_filesystem_reach_provenance_columns(conn)
+            # Mount source (detected): the same additive, idempotent shape.
+            self._apply_filesystem_mount_source_columns(conn)
 
             # File system survey results table
             conn.execute("""
@@ -4074,6 +4290,10 @@ class ProjectRegistry:
             existing_activity = self._get_table_columns(conn, "activity_log")
             if "publish_run_id" not in existing_activity:
                 conn.execute("ALTER TABLE activity_log ADD COLUMN publish_run_id TEXT DEFAULT ''")
+            # D0: who did it and in which root, so an operation joins to its decision. '' for every older row.
+            for _col in ("actor", "root_type", "root_slug"):
+                if _col not in existing_activity:
+                    conn.execute(f"ALTER TABLE activity_log ADD COLUMN {_col} TEXT DEFAULT ''")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_activity_log_publish_run_id "
                 "ON activity_log(publish_run_id)"
@@ -4245,6 +4465,19 @@ class ProjectRegistry:
             # egeria_resets: ONE additive, idempotent statement (see EGERIA_RESETS_DDL; owner's word 2026-10-23).
             for _ddl in EGERIA_RESETS_DDL:
                 conn.execute(_ddl)
+            # resource_parents: ONE additive, idempotent block (see RESOURCE_PARENTS_DDL; owner's word 2026-12-14).
+            for _ddl in RESOURCE_PARENTS_DDL:
+                conn.execute(_ddl)
+            # decisions: ONE additive, idempotent block (see DECISIONS_DDL; owner's word 2026-12-14, D0).
+            for _ddl in DECISIONS_DDL:
+                conn.execute(_ddl)
+            # The D0 backfill: where a row came from ('live' for every row D0 writes; 'backfill' for rows the one-time
+            # backfill derived from older history) and that source row's stable key (the backfill's idempotence).
+            _dcols = {c.lower() for c in self._get_table_columns(conn, "decisions")}
+            if "source" not in _dcols:
+                conn.execute("ALTER TABLE decisions ADD COLUMN source TEXT NOT NULL DEFAULT 'live'")
+            if "source_key" not in _dcols:
+                conn.execute("ALTER TABLE decisions ADD COLUMN source_key TEXT NOT NULL DEFAULT ''")
             # ── doc_sources — declared documentation sources (Enrichment) ──
             #
             # `BRIEF-DATABASE-DOCUMENTATION-SOURCES.md`, slice 1 ("Declare
@@ -6071,6 +6304,9 @@ class ProjectRegistry:
         "first_index",
         # Rebuilding a repository's chat index from scratch, alongside the live one (reindex.py, R1b).
         "reindex",
+        # One member's Check for changes, from "Check all for changes" on a work list or investigation
+        # (change_check.py, run by run_queue._handle_change_check_run). Reads the source; writes no survey.
+        "change_check_run",
     )
 
     #: States that occupy a user's one fairness slot.
@@ -6591,6 +6827,10 @@ class ProjectRegistry:
                        updated_at = excluded.updated_at""",
                 (key, value, datetime.utcnow().isoformat()),
             )
+
+    def delete_setting(self, key: str) -> None:
+        with self._conn() as conn:
+            conn.execute("DELETE FROM app_settings WHERE key = ?", (key,))
 
     def add_setting_once(self, key: str, value: str) -> None:
         """Insert a setting that must never be updated: raises if the key exists. Used where each entry is
@@ -9419,9 +9659,10 @@ class ProjectRegistry:
     def query_step_runs(
         self, slug: str | None = None, step_key: str | None = None,
         surveyed_at: str | None = None, entity_type: str | None = None,
-        limit: int = 5000,
+        limit: int = 5000, not_step_key: str | None = None, metrics_like: str | None = None,
     ) -> list[dict]:
-        """Rows with `metrics`/`declared` already decoded to dicts.
+        """Rows with `metrics`/`declared` already decoded to dicts. `not_step_key` leaves one kind of row out before the
+        limit is applied; `metrics_like` is a LIKE pattern over the stored JSON text.
 
         Decoded here rather than at each call site: the column is TEXT-holding-
         JSON on both backends (see the CREATE TABLE's own note), and leaving
@@ -9435,6 +9676,12 @@ class ProjectRegistry:
             if value is not None:
                 where.append(f"{column} = ?")
                 params.append(value)
+        if not_step_key is not None:
+            where.append("step_key <> ?")
+            params.append(not_step_key)
+        if metrics_like is not None:
+            where.append("metrics LIKE ?")
+            params.append(metrics_like)
         sql = "SELECT * FROM step_runs"
         if where:
             sql += " WHERE " + " AND ".join(where)
@@ -12396,7 +12643,7 @@ class ProjectRegistry:
     def set_disposition(
         self, github_url: str, disposition: str,
         reason: str = "", decided_by: str = "", resource_slug: str = "",
-    ) -> None:
+    ) -> int:
         """Upsert the current triage disposition for a repo — repo-specific
         convenience over `set_disposition_for_entity` (entity_type='repo',
         entity_slug=`resolve_repo_entity_slug(github_url)`). Applies whether
@@ -12411,7 +12658,7 @@ class ProjectRegistry:
         themselves that this method computes once, correctly, either way."""
         key = self._normalize_github_url(github_url)
         entity_slug = self.resolve_repo_entity_slug(github_url)
-        self.set_disposition_for_entity(
+        return self.set_disposition_for_entity(
             "repo", entity_slug, disposition,
             reason=reason, decided_by=decided_by,
             github_url=key, project_slug=resource_slug,
@@ -12431,7 +12678,7 @@ class ProjectRegistry:
     def set_disposition_for_entity(
         self, entity_type: str, entity_slug: str, disposition: str,
         reason: str = "", decided_by: str = "", github_url: str = "", project_slug: str = "",
-    ) -> None:
+    ) -> int:
         """Upsert the current triage disposition for any entity — one row
         per (entity_type, entity_slug), overwriting any prior decision
         (unlike the append-only findings/metrics tables, there's only ever
@@ -12442,7 +12689,10 @@ class ProjectRegistry:
         generalized primitive (Backlog.md, "Disposition is NOT fixed
         here", 2026-09-22) — `database`/`filesystem` callers use this
         directly; repo callers go through `set_disposition`, which resolves
-        `entity_slug` and always passes `entity_type='repo'`."""
+        `entity_slug` and always passes `entity_type='repo'`.
+
+        Returns the history row's id, which the decision keeps (`history_id`) so a reader of the reason can be checked
+        against it."""
         decided_at = datetime.utcnow().isoformat()
         with self._conn() as conn:
             conn.execute(
@@ -12458,23 +12708,27 @@ class ProjectRegistry:
                        project_slug = excluded.project_slug""",
                 (entity_type, entity_slug, github_url, disposition, reason, decided_by, decided_at, project_slug),
             )
-            conn.execute(
+            made = conn.execute(
                 """INSERT INTO repo_disposition_history
                        (entity_type, entity_slug, github_url, disposition, reason, decided_by, decided_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                 (entity_type, entity_slug, github_url, disposition, reason, decided_by, decided_at),
-            )
+            ).fetchone()
+        return int(made["id"])
 
     def get_disposition_for_entity(self, entity_type: str, entity_slug: str) -> dict | None:
         """The current disposition for any entity, or None if nobody has
         ever decided on it (callers should treat that the same as
-        "undecided")."""
+        "undecided"). A reason this caller may not read is left out, with
+        `reason_hidden` set (disposition_reasons)."""
+        from resource_explorer.disposition_reasons import withhold
+
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT * FROM repo_dispositions WHERE entity_type = ? AND entity_slug = ?",
                 (entity_type, entity_slug),
             ).fetchone()
-        return dict(row) if row else None
+        return withhold(self, [dict(row)])[0] if row else None
 
     def get_dispositions_for_entities(
         self, entity_type: str, entity_slugs: list[str],
@@ -12499,8 +12753,10 @@ class ProjectRegistry:
 
         A slug with no row (nobody has ever decided) is simply absent from
         the returned dict — same "undecided" contract as the singular
-        form's `None`.
+        form's `None`. Reasons are withheld as in the singular form.
         """
+        from resource_explorer.disposition_reasons import withhold
+
         if not entity_slugs:
             return {}
         slugs = list(dict.fromkeys(entity_slugs))  # de-dup, preserve order
@@ -12511,22 +12767,30 @@ class ProjectRegistry:
                 f"AND entity_slug IN ({placeholders})",
                 tuple([entity_type, *slugs]),
             ).fetchall()
-        return {r["entity_slug"]: dict(r) for r in rows}
+        return {r["entity_slug"]: r for r in withhold(self, [dict(r) for r in rows])}
 
-    def get_disposition_history_for_entity(self, entity_type: str, entity_slug: str) -> list[dict]:
+    def get_disposition_history_for_entity(self, entity_type: str, entity_slug: str,
+                                           *, with_ids: bool = False) -> list[dict]:
         """Every disposition ever set for this entity, oldest first — backs
         the Disposition sub-tab's timeline view. `depth_offer` comes back
-        parsed (a dict) or None — never the raw JSON string."""
+        parsed (a dict) or None — never the raw JSON string. A reason this
+        caller may not read is left out, with `reason_hidden` set. The routes
+        answer `disposition_reasons.history`, which adds the ones chosen
+        inside an investigation."""
+        from resource_explorer.disposition_reasons import withhold
+
         with self._conn() as conn:
             rows = conn.execute(
-                "SELECT disposition, reason, decided_by, decided_at, depth_offer "
+                "SELECT id, entity_type, entity_slug, disposition, reason, decided_by, decided_at, depth_offer "
                 "FROM repo_disposition_history WHERE entity_type = ? AND entity_slug = ? "
                 "ORDER BY decided_at ASC",
                 (entity_type, entity_slug),
             ).fetchall()
         result = []
-        for r in rows:
-            d = dict(r)
+        for d in withhold(self, [dict(r) for r in rows]):
+            del d["entity_type"], d["entity_slug"]
+            if not with_ids:
+                del d["id"]
             raw = d.get("depth_offer")
             d["depth_offer"] = json.loads(raw) if raw else None
             result.append(d)
@@ -12953,12 +13217,18 @@ class ProjectRegistry:
           means "RE does not show it to others", no more.
 
         A row nobody owns (`created_by == SHARED_USER_ID`) is visible to
-        everyone even when creator-only — see the migration comment.
+        everyone signed in even when creator-only — see the migration comment.
+        A signed-out viewer (`SIGNED_OUT_VIEWER`) never sees a creator-only row,
+        ownerless or not: the F56 migration made older PersonalProject and
+        Experiment investigations creator-only, and the ones made before
+        scoping have no creator.
 
         Keyed on the `visibility` column (F56), never on the kind.
         """
         if not self.is_creator_only(row):
             return True
+        if user_id == SIGNED_OUT_VIEWER:
+            return False         # signed out: shared rows only, never a creator-only one
         owner = (row.get("created_by") or SHARED_USER_ID)
         if owner == SHARED_USER_ID:
             return True          # ownerless: has always been visible to all
@@ -13084,7 +13354,7 @@ class ProjectRegistry:
         new route is exactly the place a per-route check gets forgotten. Routes
         then 404 with no change of their own.
         """
-        user_id = current_user_id() if user_id is None else user_id
+        user_id = viewer_user_id() if user_id is None else user_id
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT * FROM investigations WHERE slug = ?", (slug,)
@@ -13138,7 +13408,7 @@ class ProjectRegistry:
         # Resolved once and passed down rather than left to each
         # get_investigation() call: the answer cannot change mid-list, and a
         # per-row lookup would invite a future caller to think it could.
-        user_id = current_user_id() if user_id is None else user_id
+        user_id = viewer_user_id() if user_id is None else user_id
         with self._conn() as conn:
             rows = conn.execute("SELECT slug FROM investigations ORDER BY created_at DESC").fetchall()
         # get_investigation() returns None for anything this caller may not
@@ -13335,7 +13605,7 @@ class ProjectRegistry:
         centric ("what's in this investigation"), not "which investigations
         is this repo in".
         """
-        user_id = current_user_id() if user_id is None else user_id
+        user_id = viewer_user_id() if user_id is None else user_id
         with self._conn() as conn:
             rows = conn.execute(
                 """SELECT i.slug AS investigation_slug, i.display_name, i.status,
@@ -13373,9 +13643,9 @@ class ProjectRegistry:
         folio = self.get_or_create_folio(investigation_slug)
         if not folio:
             return {}
-        # Anything with a disposition is in scope by definition.
-        self.add_working_set_member(folio["slug"], entity_type, entity_slug,
-                                    membership_rationale=rationale)
+        # Anything with a disposition is in scope by definition. Why it is in scope is a different question from why it
+        # got this disposition, so a member already there keeps what was said for it.
+        self.add_working_set_member(folio["slug"], entity_type, entity_slug, keep_existing=True)
         with self._conn() as conn:
             existing = conn.execute(
                 """SELECT ws.slug, ws.disposition FROM working_sets ws
@@ -13420,6 +13690,18 @@ class ProjectRegistry:
                    for m in members):
                 return disp
         return ""
+
+    def set_investigation_owner(self, slug: str, owner: str) -> dict | None:
+        """Give an investigation an owner (its ``created_by``, the id ``investigation_rights`` compares): an admin's
+        or curator's act (the route asks). Returns the updated row, or None when there is no such investigation.
+        A private investigation becomes the new owner's to see, as ownership and visibility are one column."""
+        owner = (owner or "").strip()
+        if not owner:
+            raise ValueError("an owner is a user id; blank is not an owner")
+        with self._conn() as conn:
+            n = conn.execute("UPDATE investigations SET created_by = ?, updated_at = ? WHERE slug = ?",
+                             (owner, now_utc_iso(), slug)).rowcount
+        return self.get_investigation(slug, user_id=SHARED_USER_ID) if n else None
 
     def update_investigation(self, slug: str, *, display_name: str | None = None,
                              description: str | None = None,
@@ -13671,7 +13953,7 @@ class ProjectRegistry:
         The worker is unaffected: it runs as the shared identity, which sees
         everything, so queued surveys still inherit and publish normally.
         """
-        user_id = current_user_id() if user_id is None else user_id
+        user_id = viewer_user_id() if user_id is None else user_id
         with self._conn() as conn:
             row = conn.execute(
                 """SELECT i.slug, i.display_name, i.egeria_project_guid,
@@ -13817,6 +14099,9 @@ class ProjectRegistry:
         "flow_run_results": "a dispatched step's output, per surveyed resource (by flow_run_id), never an "
                             "investigation; pruned after 30 days",
         "sub_resources": "per surveyed resource, never an investigation",
+        "resource_parents": "a resource's link to the resource it was made from (P1), never an investigation",
+        "decisions": "the record of choices people made (D0), kept when an investigation is deleted (retention is the "
+                     "project owner's open question); a deleted root's rows are read under their stored visibility",
         "feedback_rfas": "the one RFA routed per question (closed-loop step 2b), keyed by the resource the answer "
                          "was about or the catalog/questions pseudo-entity, never an investigation; the RFA itself "
                          "is activity_log history and stays",
@@ -14443,24 +14728,24 @@ class ProjectRegistry:
                 (datetime.utcnow().isoformat(), slug),
             )
 
-    def database_slug_for_asset_guid(self, guid: str) -> str:
-        """The slug of the registered database whose Egeria Asset is `guid`, or `""` for none.
-
-        Unscoped, like `private_owner_for_entity`: the engine host asks it as a daemon, before it may
-        claim an action, to find the resource the action targets and whether it is privately owned."""
+    def resources_for_asset_guid(self, guid: str) -> list[tuple[str, str]]:
+        """Every registered resource whose Egeria Asset is `guid`, as (kind, slug): databases, then repositories, then
+        file systems, each by slug. Unscoped, like `private_owner_for_entity`: the engine host asks it as a daemon,
+        before it may claim an action, to find what the action targets and whether ANY of it is privately owned."""
         guid = (guid or "").strip()
         if not guid:
-            return ""
+            return []
+        out: list[tuple[str, str]] = []
         with self._conn() as conn:
-            row = conn.execute(
-                "SELECT slug FROM databases WHERE egeria_asset_guid = ? ORDER BY slug LIMIT 1", (guid,)
-            ).fetchone()
-        return row["slug"] if row else ""
+            for kind, table in (("database", "databases"), ("repo", "projects"), ("filesystem", "file_systems")):
+                rows = conn.execute(f"SELECT slug FROM {table} WHERE egeria_asset_guid = ? ORDER BY slug",  # noqa: S608
+                                    (guid,)).fetchall()
+                out.extend((kind, r["slug"]) for r in rows)
+        return out
 
     def repo_slug_for_asset_guid(self, guid: str) -> str:
         """The slug of the registered repository whose Egeria Asset is `guid`, or `""` for none. Unscoped, like
-        `database_slug_for_asset_guid`: the engine host asks it before it may claim an action (case 3 claims
-        repository request types), to leave a privately owned target unclaimed."""
+        `resources_for_asset_guid`, which is what the engine host asks."""
         guid = (guid or "").strip()
         if not guid:
             return ""
@@ -14518,20 +14803,6 @@ class ProjectRegistry:
                     and target.get("process_step_guid") == process_step_guid):
                 out.append(dict(row))
         return out
-
-    def resource_kind_for_asset_guid(self, guid: str) -> str:
-        """`"repo"` or `"filesystem"` when a resource of that kind is registered with this Egeria Asset GUID,
-        else `""`. Unscoped, like `database_slug_for_asset_guid`: the engine host says which kind of thing an
-        action's target is when it is not a database."""
-        guid = (guid or "").strip()
-        if not guid:
-            return ""
-        with self._conn() as conn:
-            for kind, table in (("repo", "projects"), ("filesystem", "file_systems")):
-                if conn.execute(f"SELECT 1 FROM {table} WHERE egeria_asset_guid = ? LIMIT 1",  # noqa: S608
-                                (guid,)).fetchone():
-                    return kind
-        return ""
 
     def engine_action_run_exists(self, engine_action_guid: str) -> bool:
         """Any `engine_action` runs row (in any state) whose target names this Egeria engine action."""
@@ -14961,6 +15232,51 @@ class ProjectRegistry:
         # the newest by PARSED time (not MAX() over text, which orders 'Z', '+00:00' and spaces wrongly)
         marks = [r["read_at"] or "" for r in rows] + [self.latest_egeria_reset_at() or ""]
         return max(marks, key=_ts, default="")
+
+    # ── the parent link of a sub-resource (RESOURCE_PARENTS_DDL, P1) ──────────
+
+    def set_resource_parent(self, entity_type: str, entity_slug: str, *, parent_kind: str, parent_slug: str,
+                            parent_locator: str, from_walk: str = "", created_by: str = "") -> dict:
+        """Record that this resource is a part of another (one parent per child). Returns the stored link."""
+        row = {"entity_type": entity_type, "entity_slug": self._normalize_slug(entity_slug), "parent_kind": parent_kind,
+               "parent_slug": self._normalize_slug(parent_slug), "parent_locator": parent_locator,
+               "from_walk": from_walk or "", "created_by": created_by or "",
+               "created_at": datetime.now(UTC).isoformat(timespec="seconds")}
+        with self._conn() as conn:
+            conn.execute("DELETE FROM resource_parents WHERE entity_type = ? AND entity_slug = ?",
+                         (row["entity_type"], row["entity_slug"]))
+            conn.execute("INSERT INTO resource_parents (entity_type, entity_slug, parent_kind, parent_slug, parent_locator, "
+                         "from_walk, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", tuple(row.values()))
+        return row
+
+    def get_resource_parent(self, entity_type: str, entity_slug: str) -> dict | None:
+        """The parent link of this resource, or None for a top-level one."""
+        with self._conn() as conn:
+            r = conn.execute("SELECT * FROM resource_parents WHERE entity_type = ? AND entity_slug = ?",
+                             (entity_type, self._normalize_slug(entity_slug))).fetchone()
+        return dict(r) if r else None
+
+    def list_resource_children(self, parent_kind: str, parent_slug: str) -> list[dict]:
+        """The links of every resource whose parent is this one, by locator."""
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM resource_parents WHERE parent_kind = ? AND parent_slug = ? "
+                                "ORDER BY parent_locator", (parent_kind, self._normalize_slug(parent_slug))).fetchall()
+        return [dict(r) for r in rows]
+
+    def list_resource_parent_links(self, entity_type: str | None = None) -> list[dict]:
+        """Every parent link (of one child kind, or all): Start reads them once per list."""
+        sql, params = "SELECT * FROM resource_parents", ()
+        if entity_type:
+            sql, params = sql + " WHERE entity_type = ?", (entity_type,)
+        with self._conn() as conn:
+            return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+    def clear_resource_parent(self, entity_type: str, entity_slug: str) -> bool:
+        """Make this resource top-level again. True when a link was cleared."""
+        with self._conn() as conn:
+            n = conn.execute("DELETE FROM resource_parents WHERE entity_type = ? AND entity_slug = ?",
+                             (entity_type, self._normalize_slug(entity_slug))).rowcount
+        return bool(n)
 
     # ── the record of Egeria resets (EGERIA_RESETS_DDL) ──────────────────────
 
@@ -15778,6 +16094,26 @@ class ProjectRegistry:
             if col not in existing:
                 conn.execute(f"ALTER TABLE file_systems ADD COLUMN {col} {ddl}")
 
+    def _apply_filesystem_mount_source_columns(self, conn) -> None:
+        """ALTER TABLE ... ADD COLUMN for each of FILE_SYSTEMS_MOUNT_SOURCE_COLUMNS not yet present (a no-op once applied)."""
+        existing = self._get_table_columns(conn, "file_systems")
+        for col, ddl in FILE_SYSTEMS_MOUNT_SOURCE_COLUMNS:
+            if col not in existing:
+                conn.execute(f"ALTER TABLE file_systems ADD COLUMN {col} {ddl}")
+
+    def update_filesystem_fields(self, slug: str, fields: dict) -> None:
+        """Set a file system's mount-source fields (mount_source.FIELDS only; anything else is refused)."""
+        allowed = {c for c, _ in FILE_SYSTEMS_MOUNT_SOURCE_COLUMNS}
+        bad = set(fields) - allowed
+        if bad:
+            raise ValueError(f"not a mount-source field: {', '.join(sorted(bad))}")
+        if not fields:
+            return
+        cols = sorted(fields)
+        with self._conn() as conn:
+            conn.execute(f"UPDATE file_systems SET {', '.join(f'{c} = ?' for c in cols)} WHERE slug = ?",
+                         (*[str(fields[c] or '') for c in cols], self._normalize_slug(slug)))
+
     def register_filesystem(self, fs: FileSystemEntity) -> None:
         """Register a filesystem entity in the registry."""
         data = asdict(fs)
@@ -15797,6 +16133,7 @@ class ProjectRegistry:
                     protocol, endpoint_url, region, bucket, root_prefix, path_style, tls_verify,
                     credential_kind, credential_ref, access_key_id,
                     reach_mode, reach_host, mount_kind, copied_at, copy_source, lab_no_egeria,
+                    mount_fstype, mount_server, mount_share, mount_point, mount_seen_at,
                     file_count, data_file_count
                 ) VALUES (
                     :slug, :display_name, :local_mount_point, :canonical_mount_point,
@@ -15806,6 +16143,7 @@ class ProjectRegistry:
                     :protocol, :endpoint_url, :region, :bucket, :root_prefix, :path_style, :tls_verify,
                     :credential_kind, :credential_ref, :access_key_id,
                     :reach_mode, :reach_host, :mount_kind, :copied_at, :copy_source, :lab_no_egeria,
+                    :mount_fstype, :mount_server, :mount_share, :mount_point, :mount_seen_at,
                     :file_count, :data_file_count
                 )""",
                 data,
@@ -15868,6 +16206,11 @@ class ProjectRegistry:
             # The root-folder proof rows (below) live in catalogue_commit_proofs under a namespaced key.
             conn.execute("DELETE FROM catalogue_commit_proofs WHERE database_slug = ?",
                          (self._filesystem_proof_key(normalized),))
+            # P1 (RESOURCE_PARENTS_DDL): its own parent link goes with it, and its children stay as top-level
+            # resources (the link cleared). Removing the children too is the caller's choice, asked first
+            # (`web/routes/filesystems.delete_filesystem`'s `children=remove`).
+            conn.execute("DELETE FROM resource_parents WHERE (entity_type = 'filesystem' AND entity_slug = ?) "
+                         "OR (parent_kind = 'filesystem' AND parent_slug = ?)", (normalized, normalized))
             conn.execute("DELETE FROM file_systems WHERE slug = ?", (normalized,))
 
     # ── Root-folder proof rows (Files step 1; no DDL) ──
@@ -16351,6 +16694,15 @@ class ProjectRegistry:
         with self._conn() as conn:
             return [dict(r) for r in conn.execute(sql, tuple(params)).fetchall()]
 
+    def filesystem_walk_state_totals(self, fs_slug: str, run_id: str, hash_state: str) -> tuple[int, int]:
+        """(files, bytes) of one run's rows in one hash state, summed by the database: no per-file row is loaded."""
+        with self._conn() as conn:
+            r = conn.execute(
+                "SELECT COUNT(*) AS files, COALESCE(SUM(size_bytes), 0) AS bytes FROM filesystem_walk_files "
+                "WHERE filesystem_slug = ? AND run_id = ? AND hash_state = ?",
+                (self._normalize_slug(fs_slug), run_id, hash_state)).fetchone()
+        return int(r["files"] or 0), int(r["bytes"] or 0)
+
     def filesystem_walk_folder_totals(self, fs_slug: str, run_id: str) -> list[dict]:
         """Files and bytes held DIRECTLY in each folder of one run, derived from the stored rows (a second way to get the
         walk's folder numbers, used to prove them)."""
@@ -16440,6 +16792,13 @@ class ProjectRegistry:
             result.append(d)
         return result
 
+    def set_filesystem_survey_data(self, survey_id: int, survey_data: dict) -> None:
+        """Replace one stored survey row's blob (T71 S8f: narrative heads read later from that walk's own rows are kept on
+        the walk's row, so they name the walk they came from). Counts and times are untouched."""
+        with self._conn() as conn:
+            conn.execute("UPDATE filesystem_surveys SET survey_data = ? WHERE id = ?",
+                         (json.dumps(survey_data), int(survey_id)))
+
     def newest_narratives_survey(self, fs_slug: str) -> dict | None:
         """TR-107 D-107-9: the survey row `narrative_docs.newest_narratives` selects, decoding rows one at a time instead
         of all of them. A read only; not a survey writer.
@@ -16499,16 +16858,49 @@ class ProjectRegistry:
         with self._conn() as conn:
             self._insert_activity(conn, entry)
 
+    def write_activity_once(self, entry: ActivityEntry) -> bool:
+        """Insert `entry` only if no row has its id; True when this call wrote it. A row that closes another is keyed
+        on the closed row's id, so two closes racing write one row and the loser changes nothing (never an upsert:
+        the first close's outcome stands)."""
+        actor, root_type, root_slug = _activity_who_where(entry.id)
+        with self._conn() as conn:
+            n = conn.execute(
+                """INSERT INTO activity_log
+                   (id, ts, operation, intent, entity_type, entity_slug,
+                    entity_name, entity_location, status, summary, detail,
+                    items_json, annotations_json, actor, root_type, root_slug)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO NOTHING""",
+                (entry.id, entry.ts, entry.operation, entry.intent, entry.entity_type, entry.entity_slug,
+                 entry.entity_name, entry.entity_location, entry.status, entry.summary, entry.detail,
+                 json.dumps(entry.items), json.dumps(entry.annotations), actor, root_type, root_slug),
+            ).rowcount
+        return bool(n)
+
+
+    def activity_ids_present(self, ids: list[str]) -> set[str]:
+        """Which of `ids` have an activity row, however old (asked by id, not by scanning the newest N rows)."""
+        want = [str(i) for i in ids if i]
+        found: set[str] = set()
+        with self._conn() as conn:
+            for k in range(0, len(want), 500):
+                part = want[k:k + 500]
+                rows = conn.execute(f"SELECT id FROM activity_log WHERE id IN ({','.join('?' * len(part))})",  # noqa: S608
+                                    tuple(part)).fetchall()
+                found.update(str(r["id"] if hasattr(r, "keys") else r[0]) for r in rows)
+        return found
+
     @staticmethod
     def _insert_activity(conn, entry: ActivityEntry) -> None:
         """The activity upsert, on a connection the caller owns (so a write can put its activity row in the same
-        transaction as the change it records)."""
+        transaction as the change it records). D0: a new row records its actor and root; an update keeps them."""
+        actor, root_type, root_slug = _activity_who_where(entry.id)
         conn.execute(
             """INSERT INTO activity_log
                (id, ts, operation, intent, entity_type, entity_slug,
                 entity_name, entity_location, status, summary, detail,
-                items_json, annotations_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                items_json, annotations_json, actor, root_type, root_slug)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(id) DO UPDATE SET
                  status=excluded.status,
                  summary=excluded.summary,
@@ -16519,7 +16911,7 @@ class ProjectRegistry:
                 entry.id, entry.ts, entry.operation, entry.intent,
                 entry.entity_type, entry.entity_slug, entry.entity_name,
                 entry.entity_location, entry.status, entry.summary, entry.detail,
-                json.dumps(entry.items), json.dumps(entry.annotations),
+                json.dumps(entry.items), json.dumps(entry.annotations), actor, root_type, root_slug,
             ),
         )
 
@@ -17047,7 +17439,9 @@ class ProjectRegistry:
             with self._conn() as conn:
                 rows = conn.execute(
                     "SELECT step_key, surveyed_at FROM step_runs "
-                    "WHERE entity_type = ? AND slug = ? "
+                    # A Check for changes (change_check.py) is kept here but surveys nothing: counted, it would stand
+                    # in for the steps of any survey written within two hours of it (_covered_by_step_runs).
+                    "WHERE entity_type = ? AND slug = ? AND step_key <> 'change_check' "
                     "ORDER BY surveyed_at DESC LIMIT ?",
                     (entity_type, slug, limit),
                 ).fetchall()

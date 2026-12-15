@@ -16,6 +16,14 @@ from github import GithubException
 from resource_explorer.registry import Project, ProjectRegistry
 
 
+def _as_curator() -> dict:
+    """A Portal curator's session: removal routes ask who is calling (``resource_rights``)."""
+    from resource_explorer.auth import create_access_token
+
+    return {"Authorization": "Bearer " + create_access_token(user_id="cura", egeria_token="t", role="curator",
+                                                            role_claims={"role_source": "egeria"})}
+
+
 @pytest.fixture(autouse=True)
 def _clear_in_flight():
     from resource_explorer.github import org_importer
@@ -275,7 +283,7 @@ class TestDiscoverySourcesRoutes:
         resp = client.get("/api/discovery/sources")
         assert [s["slug"] for s in resp.json()] == ["cncf_data"]
 
-        resp = client.delete("/api/discovery/sources/cncf-data")
+        resp = client.delete("/api/discovery/sources/cncf-data", headers=_as_curator())
         assert resp.status_code == 200
         assert client.get("/api/discovery/sources").json() == []
 

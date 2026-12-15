@@ -171,3 +171,58 @@ def test_e2e_read_cannot_connect_is_not_a_refusal(client, monkeypatch):
     r = _login(client)
     assert r.status_code == 200, r.text
     assert r.json().get("check") == "could not check with Egeria"
+
+
+# ── the same check on a Portal sign-in ──────────────────────────────────────
+
+PORTAL_REFUSED_WORDS = ("Egeria refuses requests made as rover. Resource Explorer needs a user this Egeria server knows; "
+                        "if you are one, your Portal sign-in may have ended, so sign in to the Portal again.")
+
+
+def _portal(client):
+    import jwt
+
+    token = jwt.encode({"sub": "rover", "role": "admin", "display_name": "Rover", "egeria_token": _token("rover"),
+                        "exp": 9999999999}, "portal-secret-for-this-test-only", algorithm="HS256")
+    return client.post("/api/auth/portal", json={"portal_token": token})
+
+
+@pytest.fixture
+def portal(client, monkeypatch):
+    import resource_explorer.auth as re_auth
+
+    monkeypatch.setenv("RE_PORTAL_SECRET", "portal-secret-for-this-test-only")
+    re_auth.reset_auth_secrets_cache()
+    yield client
+    re_auth.reset_auth_secrets_cache()
+
+
+def test_a_portal_token_egeria_refuses_gives_no_session(portal, monkeypatch):
+    import resource_explorer.egeria_clients as ec
+    from resource_explorer import egeria_roles
+
+    monkeypatch.setattr(ec, "check_token_accepted", lambda user, token: "refused")
+    monkeypatch.setattr(egeria_roles, "role_at_sign_in", lambda *a, **k: pytest.fail("no role is read for a refusal"))
+    r = _portal(portal)
+    assert r.status_code == 401 and r.json()["detail"] == PORTAL_REFUSED_WORDS
+    assert "access_token" not in r.json()
+
+
+def test_a_portal_sign_in_goes_on_when_egeria_is_out_of_reach_and_says_so(portal, monkeypatch, caplog):
+    import resource_explorer.egeria_clients as ec
+
+    monkeypatch.setattr(ec, "check_token_accepted", lambda user, token: "unreachable")
+    with caplog.at_level("WARNING"):
+        r = _portal(portal)
+    assert r.status_code == 200 and r.json()["access_token"]
+    assert r.json()["check"] == "could not check with Egeria" and "could not check with Egeria" in caplog.text
+
+
+def test_an_accepted_portal_token_is_checked_once_as_its_person(portal, monkeypatch):
+    import resource_explorer.egeria_clients as ec
+
+    asked = []
+    monkeypatch.setattr(ec, "check_token_accepted", lambda user, token: asked.append((user, token)) or "accepted")
+    r = _portal(portal)
+    assert r.status_code == 200 and "check" not in r.json()
+    assert asked == [("rover", _token("rover"))]

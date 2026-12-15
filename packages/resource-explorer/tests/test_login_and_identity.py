@@ -130,7 +130,8 @@ def _app_token(user_id: str = "peterprofile", *, role: str = "user",
                egeria_token: str = "egeria-token-abc") -> str:
     from resource_explorer.auth import create_access_token
 
-    return create_access_token(user_id=user_id, egeria_token=egeria_token, role=role)
+    return create_access_token(user_id=user_id, egeria_token=egeria_token, role=role,
+                               role_claims={"role_source": "egeria", "role_checked_at": "2026-12-15T02:40:00+00:00"})
 
 
 # ---------------------------------------------------------------------------
@@ -259,7 +260,10 @@ class TestAuthRoutes:
         """`{sub, role, display_name, egeria_token, exp}` — not the retired
         `{egeria_user, egeria_password}` shape nothing ever produced."""
         import resource_explorer.auth as re_auth
-        monkeypatch.setattr(re_auth, "validate_egeria_token", lambda t: True)
+        monkeypatch.setattr("resource_explorer.egeria_clients.check_token_accepted", lambda u, t: "accepted")
+        # The role is Egeria's to give, whatever the Portal's token says (egeria_roles; tests/test_egeria_roles.py).
+        from resource_explorer import egeria_roles
+        monkeypatch.setattr(egeria_roles, "role_at_sign_in", lambda u, t: egeria_roles.Role("user", "egeria"))
 
         portal_token = jwt.encode(
             {
@@ -275,7 +279,7 @@ class TestAuthRoutes:
         assert r.status_code == 200
         claims = jwt.decode(r.json()["access_token"], SECRET, algorithms=["HS256"])
         assert claims["user_id"] == "garygeeke"
-        assert claims["role"] == "curator"
+        assert claims["role"] == "user"
         assert claims["egeria_token"] == _egeria_token("garygeeke")
 
     def test_portal_rejects_the_retired_password_contract_by_name(self, client):
@@ -292,7 +296,8 @@ class TestAuthRoutes:
                        headers={"Authorization": f"Bearer {_app_token('dan')}"})
         assert r.json() == {
             "authenticated": True, "user_id": "dan", "egeria_user": "dan",
-            "role": "user", "display_name": "dan",
+            "role": "user", "display_name": "dan", "role_source": "egeria",
+            "role_checked_at": "2026-12-15T02:40:00+00:00", "role_words": "user, from Egeria at 2026-12-15 02:40 UTC",
         }
 
     def test_me_is_public_and_says_so_when_nobody_is_signed_in(self, client):

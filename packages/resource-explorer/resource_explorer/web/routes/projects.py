@@ -9,6 +9,8 @@ import logging
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from resource_explorer import decision_log
+
 log = logging.getLogger(__name__)
 router = APIRouter()
 
@@ -709,11 +711,14 @@ async def run_scouting_scan(slug: str) -> ScoutingScanStarted:
     """
     from resource_explorer.activity_logger import log_survey
     from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.web.routes.curate import authorize_resource_write
 
     registry = ProjectRegistry()
     project = registry.get(slug)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project '{slug}' not found")
+
+    await authorize_resource_write(registry, "repo", slug, write="start_action")     # the file systems' start rule
 
     activity_id = log_survey(
         registry, entity_type="repo", entity_slug=slug,
@@ -728,6 +733,24 @@ async def run_scouting_scan(slug: str) -> ScoutingScanStarted:
     log.info("enqueued scouting_scan run %s for %s (activity %s)", run_id, slug, activity_id)
 
     return ScoutingScanStarted(slug=slug, activity_id=activity_id, run_id=run_id)
+
+
+@router.post("/{slug}/read-code-again", response_model=ScoutingScanStarted)
+async def read_code_again(slug: str) -> ScoutingScanStarted:
+    """Queue the survey steps that read this repository's code, over its code as it is now (repo_read_again): the card's
+    "Survey again" after a Check for changes found that the code changed. The Scouting scan reads no code. Who may start
+    it: the file systems' rule (`start_action`); 403 with the reason."""
+    from resource_explorer import repo_read_again
+    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.web.routes.curate import authorize_resource_write
+
+    registry = ProjectRegistry()
+    project = registry.get(slug)
+    if not project:
+        raise HTTPException(status_code=404, detail=f"Project '{slug}' not found")
+    await authorize_resource_write(registry, "repo", project.slug, write="start_action")
+    got = repo_read_again.start(registry, project, requested_by=_requested_by())
+    return ScoutingScanStarted(slug=project.slug, activity_id=got["activity_id"], run_id=got["run_id"])
 
 
 class QuestionChecklistEntry(BaseModel):
@@ -899,6 +922,7 @@ async def run_single_analysis(slug: str, analysis_id: str,
     """
     from resource_explorer.activity_logger import log_analysis_run
     from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.web.routes.curate import authorize_resource_write
 
     if publish is not None and publish not in ("wait", "background"):
         raise HTTPException(
@@ -910,6 +934,7 @@ async def run_single_analysis(slug: str, analysis_id: str,
     project = registry.get(slug)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project '{slug}' not found")
+    await authorize_resource_write(registry, "repo", project.slug, write="start_action")     # the file systems' start rule
 
     # action:"ingest" (currently just rag_ingestion) isn't a SurveyOrchestrator
     # step at all — it re-embeds content into pgvector via IncrementalIndexer,
@@ -1067,6 +1092,9 @@ class CatalogueDepthOfferOutcome(BaseModel):
 
 
 @router.post("/{slug}/curate/commits/{cid}/layer2-offer")
+@decision_log.route("proposal", lambda kw: decision_log.depth_offer_action(kw["body"].outcome), atomic=True,
+                    entity_type="repo", stage="curate", offer=lambda kw: {"commit_id": kw["cid"]},
+                    choice=lambda kw, r: {"outcome": kw["body"].outcome})
 async def record_catalogue_depth_offer(slug: str, cid: str, body: CatalogueDepthOfferOutcome,
                                        request: Request) -> dict:
     """Record the outcome of the layer-2 catalogue-depth offer on ONE
@@ -1399,9 +1427,13 @@ class RefreshResult(BaseModel):
 async def refresh_project(slug: str) -> RefreshResult:
     """Incremental re-index + data profiling, runs synchronously in a thread."""
     from resource_explorer.registry import ProjectRegistry
-    project = ProjectRegistry().get(slug)
+    from resource_explorer.web.routes.curate import authorize_resource_write
+
+    registry = ProjectRegistry()
+    project = registry.get(slug)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project '{slug}' not found")
+    await authorize_resource_write(registry, "repo", project.slug, write="start_action")     # the file systems' start rule
 
     output_lines: list[str] = []
     outcome: list[str] = []
@@ -1430,6 +1462,7 @@ async def refresh_project(slug: str) -> RefreshResult:
 
 
 @router.delete("/{slug}")
+@decision_log.route("remove", "remove", entity_type="repo", choice={"removed": True})
 async def remove_project(slug: str) -> dict:
     from resource_explorer.registry import ProjectRegistry
     from resource_explorer.vector_store_pg import MultiCollectionStore
@@ -1437,6 +1470,9 @@ async def remove_project(slug: str) -> dict:
     project = registry.get(slug)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project '{slug}' not found")
+    from resource_explorer.resource_rights import require_removal
+
+    require_removal(registry, "repo", slug)         # 403 with words, before anything changes
 
     def _do_remove():
         store = MultiCollectionStore()
@@ -1575,6 +1611,9 @@ async def post_scope_events(slug: str, body: ScopeEventsRequest, request: Reques
 
 
 @router.post("/{slug}/sub-resources/catalog", response_model=SubResourceCatalogResult)
+@decision_log.route("scope", "confirm", entity_type="repo", stage="catalogue",
+                    choice=lambda kw, r: {"items": [i.locator for i in kw["body"].items][:200],
+                                          "kinds": sorted({i.kind for i in kw["body"].items})})
 async def catalog_sub_resources(slug: str, body: SubResourceCatalogRequest, request: Request) -> SubResourceCatalogResult:
     """Publish exactly the items the selection record says are chosen (files and folders), plus the container
     folders a file needs (Egeria's NestedFile needs a FileFolder), as FileFolder/DataFile assets under the
@@ -1616,6 +1655,8 @@ async def catalog_sub_resources(slug: str, body: SubResourceCatalogRequest, requ
 
 
 @router.delete("/{slug}/sub-resources")
+@decision_log.route("remove", "remove", entity_type="repo",
+                    choice=lambda kw, r: {"removed": kw.get("locator") or ""})
 async def uncatalog_sub_resource(slug: str, locator: str = "") -> dict:
     """Reversible (D4) — removes RE's local tracking record only; does not
     touch anything already published to Egeria. locator is a query param
@@ -1624,6 +1665,9 @@ async def uncatalog_sub_resource(slug: str, locator: str = "") -> dict:
     registry = ProjectRegistry()
     if not registry.get(slug):
         raise HTTPException(status_code=404, detail=f"Repository '{slug}' not found")
+    from resource_explorer.resource_rights import require_removal
+
+    require_removal(registry, "repo", slug)         # the repository's rule: 403 with words, before anything changes
     registry.uncatalog_sub_resource("repo", slug, locator)
     return {"slug": slug, "locator": locator, "uncataloged": True}
 
@@ -1651,11 +1695,13 @@ async def run_scoped_analysis(slug: str, analysis_id: str, body: ScopedAnalysisR
         REPO_ANALYSIS_SOURCE_STEPS,
     )
     from resource_explorer.surveyors.survey_orchestrator import SurveyOrchestrator
+    from resource_explorer.web.routes.curate import authorize_resource_write
 
     registry = ProjectRegistry()
     project = registry.get(slug)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project '{slug}' not found")
+    await authorize_resource_write(registry, "repo", project.slug, write="start_action")     # the file systems' start rule
 
     sub_resource = next(
         (r for r in registry.list_sub_resources("repo", slug) if r["locator"] == body.locator), None,
@@ -1798,6 +1844,9 @@ class ConfirmDependencies(BaseModel):
 
 
 @router.post("/{slug}/dependencies/confirm")
+@decision_log.route("proposal", lambda kw: decision_log.verdict_action(kw["body"].verdict),
+                    entity_type="repo", stage="analysis",
+                    choice=lambda kw, r: {"keys": list(kw["body"].keys)[:200], "verdict": kw["body"].verdict})
 def confirm_dependencies(slug: str, body: ConfirmDependencies, request: Request) -> dict:
     """A person confirms (or withdraws) proposed RUNTIME dependency rows. Append-only: a change is a new
     entry. Returns the table re-read, so the screen's words come from the record."""
@@ -1924,6 +1973,12 @@ class PromoteSelection(BaseModel):
 
 
 @router.post("/{slug}/members/{analysis_id}/promote")
+@decision_log.route("promote", "promote", entity_type="repo", stage="analysis", external=True,
+                    offer=lambda kw: {"analysis_id": kw["analysis_id"], "total": kw["body"].total,
+                                      "metric": kw["body"].metric, "facet": kw["body"].facet,
+                                      "run_at": kw["body"].run_at},
+                    choice=lambda kw, r: {"action": kw["body"].action, "investigation": kw["body"].investigation,
+                                          "members": list(kw["body"].members)[:200]})
 def promote_members(slug: str, analysis_id: str, body: PromoteSelection, request: Request,
                     entity_type: str = _REQUIRED_KIND) -> dict:
     """Promote a member-list selection: to a work list (I will deal with
@@ -2026,6 +2081,9 @@ def curate_plan(slug: str) -> dict:
 
 
 @router.post("/{slug}/curate/commit")
+@decision_log.route("proposal", "confirm", entity_type="repo", stage="curate", external=True,
+                    choice=lambda kw, r: {"confirm": list(kw["body"].confirm)[:200], "data_files": kw["body"].data_files,
+                                          "resurvey_stale": kw["body"].resurvey_stale})
 def curate_commit(slug: str, body: CurateSelection, request: Request) -> dict:
     """Catalogue →. Records the act (who, when, what was selected, what the
     manifest said), logs an activity entry the pane polls, and enqueues the
@@ -2476,6 +2534,10 @@ class BranchVerdicts(BaseModel):
 
 
 @router.post("/{slug}/components/verdicts")
+@decision_log.route("proposal", lambda kw: decision_log.verdict_action(kw["body"].verdict),
+                    entity_type="repo", stage="analysis", external=True,
+                    choice=lambda kw, r: {"scope_locators": list(kw["body"].scope_locators)[:200],
+                                          "verdict": kw["body"].verdict, "only_scopes": list(kw["body"].only_scopes)[:200]})
 def branch_verdicts(slug: str, body: BranchVerdicts, request: Request) -> dict:
     """Accept or reject at the branch. One verdict row per scope given -- a
     branch path is a scope like any other, and every component under it
@@ -2534,6 +2596,7 @@ def architecture_publish_plan(slug: str) -> dict:
 
 
 @router.post("/{slug}/architecture/publish")
+@decision_log.route("publish", "publish", entity_type="repo", stage="analysis")
 def architecture_publish(slug: str, request: Request) -> dict:
     """Publish for the architecture: the one verb that writes accepted components and blueprints to Egeria.
     Queues ONE run (kind publish_architecture) for the items in the plan, so the pane returns at once. With

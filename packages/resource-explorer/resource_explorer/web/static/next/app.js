@@ -151,6 +151,7 @@ import { mountFolderSurvey, reloadWhenFolderSurveySettles } from '/static/next/f
 import { renderRail, renderRailScope, openQuestionTurn } from '/static/next/chat.js';
 import {
   ApiError,
+  setDecisionRootSource,
   VALID_DISPOSITIONS,
   addInvestigationMember,
   CHART_MEASURE,
@@ -213,6 +214,9 @@ import {
   raiseCapabilityRfa,
   removeInvestigationMember,
   removeEntity,
+  getRemovalRefusal,
+  removeFilesystemAndParts,
+  listFilesystemParts,
   runAnalysis, runAnalysisWithCredential,
   setDisposition,
   setEntityDisposition,
@@ -334,6 +338,11 @@ export const state = {
   // rather than a blocking popup with no author.
   editingAnswer: '',
 };
+
+// D0 decision trace: every write names where the person is working, the open work list first, else the open
+// investigation (re-api.js sends it as X-RE-Root). Read when the request is made, so it always follows the screen.
+setDecisionRootSource(() => (state.workListSlug ? `work_list:${state.workListSlug}`
+  : state.investigation ? `investigation:${state.investigation}` : ''));
 
 /** Three classes of nav item — RULING-NAV-GROUPING.md, answering a peer
  *  critique of the nine-item intent row. This replaces the old "eight
@@ -649,11 +658,13 @@ async function loadIcons() {
 }
 
 /** An inline icon. `title` is required wherever the icon is the only label —
- *  an unlabelled pictogram is the emoji problem with better provenance. */
-export function icon(name, { size = 15, cls = '', title = '' } = {}) {
+ *  an unlabelled pictogram is the emoji problem with better provenance. `mirror` flips the same symbol left to
+ *  right (the left pane's toggle is the chat toggle's icon, mirrored), so a pair needs no second icon. */
+export function icon(name, { size = 15, cls = '', title = '', mirror = false } = {}) {
+  const flip = mirror ? ` transform="matrix(-1 0 0 1 ${Number(size)} 0)" data-mirrored="true"` : '';
   return `<svg width="${size}" height="${size}" class="inline-block shrink-0 align-[-2px] ${cls}"
     aria-hidden="${title ? 'false' : 'true'}" ${title ? `role="img"` : ''}
-    ><use href="#i-${esc(name)}"/>${title ? `<title>${esc(title)}</title>` : ''}</svg>`;
+    ><use href="#i-${esc(name)}"${flip}/>${title ? `<title>${esc(title)}</title>` : ''}</svg>`;
 }
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -943,6 +954,8 @@ export function renderTopBar() {
   markStartButton();
   $('whoami').textContent =
     (state.me && (state.me.user_id || state.me.username || state.me.egeria_user)) || unconfirmedWord();
+  // The role and where it came from ("curator, from Egeria at …", "admin (as of …; Egeria not reachable)").
+  $('whoami').title = state.me && state.me.role_words ? `Your role: ${state.me.role_words}` : '';
   $('activity-count').textContent =
     state.counts.activity === null ? '–' : state.counts.activity;
   wireActivityButton();
@@ -1102,11 +1115,15 @@ export function renderIntentNav() {
 
   // T71-4 Part 1: the way back to Start, at the start of the row, when this workbench was reached from a Start card.
   const fromStart = state.view !== 'start' && history.state && typeof history.state === 'object' && history.state.fromStart;
-  const backHtml = fromStart ? `<button id="back-to-start" type="button" title="Back to Start, where you were"
-      class="cursor-pointer bg-transparent px-3 py-[9px] font-heading text-accent-on-dark underline">← Start</button>${NAV_MIDDOT}` : '';
+  const backHtml = fromStart ? `<button id="back-to-start" type="button" title="Back to Resource Explorer Home, where you were"
+      class="cursor-pointer bg-transparent px-3 py-[9px] font-heading text-accent-on-dark underline">← Home</button>${NAV_MIDDOT}` : '';
   const items = `${backHtml}${frameHtml}${runHtml}${crossHtml ? `${NAV_MIDDOT}${crossHtml}` : ''}`;
 
-  nav.innerHTML = `${items}${NAV_MIDDOT}
+  // The left pane collapses like the chat rail (the project owner, 2026-12-14): its toggle opens the nav row, the
+  // chat's closes it. Wide layouts only; below 780px the masthead's "Resources" drawer button is the way in.
+  const sidebarToggle = `<button id="sidebar-collapse" type="button" aria-controls="sidebar" aria-expanded="true"
+      class="cursor-pointer bg-transparent px-[10px] py-[9px] text-accent-on-dark"></button>`;
+  nav.innerHTML = `${sidebarToggle}${items}${NAV_MIDDOT}
     <!-- Work lists sit at the end of the frame row because, like
          Investigation, they are a FRAME around the stages rather than a stage:
          Investigation is why a body of work exists, a work list is which
@@ -1134,6 +1151,8 @@ export function renderIntentNav() {
     setRailOpen(!nowOpen, { persist: !railCrowdsPage() });
   });
   setRailOpen(railIsOpen() && !railCrowdsPage(), { persist: false });
+  $('sidebar-collapse').addEventListener('click', () => setSidebarOpen(!sidebarIsShowing()));
+  setSidebarOpen(sidebarIsOpen(), { persist: false });
 
   wireSidebarDrawer();
   wireTextSize();
@@ -2377,7 +2396,7 @@ export function renderSidebar() {
     ${workListsSidebarHtml()}
 
     ${state.view === 'start' ? `<div data-sidebar-start-note class="mb-s2 text-caps text-chrome-muted"
-      >Start's own bar filters the page while Start is showing.</div>` : ''}
+      >Resource Explorer Home's own bar filters the page while it is showing.</div>` : ''}
     <div data-sidebar-filters ${state.view === 'start' ? 'hidden' : ''}>
     <input id="resource-filter" placeholder="Filter ${kindWord(state.resourceType, 2)}…" value="${esc(state.filter)}"
       class="mb-s2 w-full rounded-sm border border-chrome-line bg-transparent px-[9px] py-[5px]
@@ -2615,6 +2634,9 @@ function selectActionsHtml() {
       ${invName ? '' : `<span class="text-chrome-muted" data-scope-reason>${SCOPE_WORDING.noneReason}</span>`}
     </div>
     <div class="mt-s1 flex flex-wrap gap-s2" data-bar-group="judgement">
+      <input data-bulk-reason type="text" value="${esc(bulkReason)}" aria-label="Reason (optional)"
+        placeholder="reason (optional), then mark" title="Kept with each resource you mark"
+        class="w-[28ch] rounded-sm border border-chrome-line bg-chrome px-2 py-[2px] text-chrome-ink placeholder:text-chrome-muted">
       <select data-act="sel-disposition"
         title="Set the disposition on every selected ${kindNoun(entityType)}"
         class="rounded-sm border border-chrome-line bg-chrome px-2 py-[2px] text-chrome-ink">
@@ -2848,8 +2870,9 @@ function bindSidebar() {
   el.querySelector('[data-act="sel-disposition"]')?.addEventListener('change', (e) => {
     const value = e.target.value;
     e.target.value = '';
-    if (value) bulkDisposition(value);
+    if (value) bulkDisposition(value, bulkReason.trim());
   });
+  el.querySelector('[data-bulk-reason]')?.addEventListener('input', (e) => { bulkReason = e.target.value; });
 
   const acts = {
     'show-empty-facets': () => { state.showEmptyFacets = true; renderSidebar(); },
@@ -2983,7 +3006,11 @@ async function bulkHide() {
   renderSidebar();
 }
 
-async function bulkDisposition(disposition) {
+/** What is typed in the bulk bar's reason box: the bar is drawn again at every tick, and the words must outlive that. */
+let bulkReason = '';
+
+/** One choice marks every selected resource; `reason` is what the box beside it held, kept with each. */
+async function bulkDisposition(disposition, reason = '') {
   const slugs = [...state.selected];
   if (!slugs.length) return;
   const isRepo = state.resourceType === 'repo';
@@ -3001,8 +3028,8 @@ async function bulkDisposition(disposition) {
     // `getEntityDisposition`'s own comment in re-api.js).
     if (isRepo && !p?.github_url) { noUrl.push(slug); continue; }
     try {
-      if (isRepo) await setDisposition(p.github_url, disposition);
-      else await setEntityDisposition(entityType, slug, disposition);
+      if (isRepo) await setDisposition(p.github_url, disposition, reason);
+      else await setEntityDisposition(entityType, slug, disposition, reason);
       if (p) p.disposition = disposition;
     } catch (err) { failed.push(`${slug}: ${err.message}`); }
   }
@@ -3011,6 +3038,7 @@ async function bulkDisposition(disposition) {
   if (ok) parts.push(`<span class="tnum">${ok}</span> marked ${esc(disposition)}`);
   if (noUrl.length) parts.push(`<span class="text-accent-on-dark"><span class="tnum">${noUrl.length}</span> have no GitHub URL and could not be marked</span>`);
   if (failed.length) parts.push(`<span class="text-accent-on-dark">${esc(failed.join('; '))}</span>`);
+  else bulkReason = '';      // kept after a failure, so it can be shortened or tried again
   sidebarNote(parts.join(' · '));
   renderSidebar();
 }
@@ -3031,14 +3059,36 @@ async function bulkDisposition(disposition) {
  * resource's, worded for N (`removeConfirmationHtml` takes a list); the sidebar
  * is scoped to one kind, so a bulk removal is always one kind.
  */
+/** P1: the sub-resources of the file systems about to be removed (those not removed with them), read before the
+ *  confirm so it can ask about them. A failed read counts none and is logged; the removal then keeps them (the server's
+ *  default). */
+async function subResourcesOf(entityType, slugs) {
+  if (entityType !== 'filesystem') return [];
+  const got = await Promise.allSettled(slugs.map((s) => listFilesystemParts(s)));
+  return got.flatMap((g) => (g.status === 'fulfilled' ? g.value || [] : [])).filter((k) => !slugs.includes(k.slug));
+}
+
+/** The removal's question about sub-resources: keep them as resources of their own (the default), or remove them too. */
+export function removeChildrenHtml(kids) {
+  if (!kids.length) return '';
+  const n = kids.length;
+  return `<fieldset data-remove-children class="mt-s2 text-chrome-ink">
+    <legend>${n} resource${n === 1 ? '' : 's'} inside: ${esc(kids.map((k) => k.name).join(', '))}</legend>
+    <label class="block"><input type="radio" name="remove-children" value="keep" checked> Keep ${n === 1 ? 'it' : 'them'} as resource${n === 1 ? '' : 's'} of ${n === 1 ? 'its' : 'their'} own</label>
+    <label class="block"><input type="radio" name="remove-children" value="remove"> Remove ${n === 1 ? 'it' : 'them'} too</label>
+  </fieldset>`;
+}
+
 function confirmBulkRemove() {
   const slugs = [...state.selected];
   if (!slugs.length) return;
   const entityType = apiEntityType(state.resourceType);
   const n = slugs.length;
+  let kids = [];
   sidebarNote(`
     <div class="text-chrome-ink" data-remove-sentence>${removeConfirmationHtml(entityType, slugs)}</div>
     <div class="mt-s1 break-words text-chrome-muted">${esc(slugs.join(', '))}</div>
+    <div data-remove-children-slot></div>
     <div class="mt-s2 flex gap-s2">
       <button data-act="sel-remove-confirm"
         class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[2px] text-accent-on-dark"
@@ -3047,19 +3097,36 @@ function confirmBulkRemove() {
         class="cursor-pointer bg-transparent text-chrome-ink underline">Cancel</button>
     </div>`);
   $('sidebar-action').querySelector('[data-act="sel-remove-confirm"]')
-    .addEventListener('click', () => bulkRemove(slugs));
+    .addEventListener('click', () => {
+      const pick = $('sidebar-action').querySelector('input[name="remove-children"]:checked');
+      bulkRemove(slugs, { children: pick ? pick.value : 'keep', hadChildren: kids.length > 0 });
+    });
+  // Who may remove (resource_rights): one refused resource disables the whole removal, naming it with the words.
+  Promise.all(slugs.map((s) => getRemovalRefusal(entityType, s).catch(() => ''))).then((answers) => {
+    const refused = slugs.filter((s, i) => answers[i]);
+    if (!refused.length) return;
+    const words = `You cannot remove ${refused.join(', ')}: ${answers[slugs.indexOf(refused[0])]}`;
+    disableRemoval($('sidebar-action'), '[data-act="sel-remove-confirm"]', words, 'text-accent-on-dark');
+  });
+  // P1: the confirm draws at once; the question about parts made resources of their own joins it when they are read.
+  subResourcesOf(entityType, slugs).then((got) => {
+    kids = got;
+    const slot = $('sidebar-action').querySelector('[data-remove-children-slot]');
+    if (slot) slot.innerHTML = removeChildrenHtml(kids);
+  });
   $('sidebar-action').querySelector('[data-act="sel-remove-cancel"]')
     .addEventListener('click', () => { $('sidebar-action').innerHTML = ''; });
 }
 
-async function bulkRemove(slugs) {
+async function bulkRemove(slugs, { children = 'keep', hadChildren = false } = {}) {
   const entityType = apiEntityType(state.resourceType);
   const listKey = state.resourceType === 'repo' ? 'projects'
     : state.resourceType === 'db' ? 'databases' : 'filesystems';
   const failed = [];
   for (const slug of slugs) {
     try {
-      await removeEntity(entityType, slug);
+      if (children === 'remove' && entityType === 'filesystem') await removeFilesystemAndParts(slug);
+      else await removeEntity(entityType, slug);
       state[listKey] = state[listKey].filter((p) => p.slug !== slug);
       state.selected.delete(slug);
       if (state.selectedSlug === slug) state.selectedSlug = null;
@@ -3068,6 +3135,7 @@ async function bulkRemove(slugs) {
   renderSidebar();
   renderTopBar();
   renderRailScope();
+  if (hadChildren) await refreshGroupsAndSidebar();   // P1: kept parts lost their parent, removed ones are gone
   sidebarNote(failed.length
     ? `<span class="text-accent-on-dark">${esc(failed.join('; '))}</span>`
     : `<span class="tnum">${slugs.length - failed.length}</span> removed.`);
@@ -3371,13 +3439,47 @@ export function railCrowdsPage() {
   return window.matchMedia(`(max-width: ${RAIL_CROWDS_AT}px)`).matches;
 }
 
-function setRailOpen(open, { persist = true } = {}) {
+/** Whether the person last left the left pane open (persisted, like the rail). Default open. */
+export function sidebarIsOpen() {
+  return LS.get('re-next.sidebarOpen', 'true') !== 'false';
+}
+
+/** Whether the left pane is showing now. */
+export function sidebarIsShowing() {
+  const grid = $('app-grid');
+  return !!grid && !grid.classList.contains('sidebar-closed');
+}
+
+/** Open or close the left pane (wide layouts; the CSS scopes `sidebar-closed` to them). Closing hides the pane and its
+ *  seam and gives its column to the content; `--sidebar-w` is untouched, so reopening restores the width last dragged
+ *  to. The toggle in the nav row is always there, so a closed pane can always be reopened, and nothing that selects a
+ *  resource (a Home card, a deep link) needs the pane: the selection lives in `state`, and the pane redraws on reopen. */
+export function setSidebarOpen(open, { persist = true } = {}) {
+  if (persist) LS.set('re-next.sidebarOpen', open ? 'true' : 'false');
+  const grid = $('app-grid');
+  if (grid) grid.classList.toggle('sidebar-closed', !open);
+  const btn = $('sidebar-collapse');
+  if (btn) {
+    // The chat toggle's own icon, mirrored for the left side; open and closed mirror the chat's states.
+    btn.innerHTML = `${icon(open ? 'panel-right-close' : 'panel-right-open', { size: 14, mirror: true })} Resources`;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.title = open ? 'Hide resources' : 'Show resources';
+    btn.setAttribute('aria-label', btn.title);
+    btn.className = open
+      ? 'cursor-pointer bg-transparent px-[10px] py-[9px] text-accent-on-dark'
+      : 'cursor-pointer bg-transparent px-[10px] py-[9px] text-chrome-muted hover:text-chrome-ink';
+  }
+}
+
+export function setRailOpen(open, { persist = true } = {}) {
   if (persist) LS.set('re-next.railOpen', open ? 'true' : 'false');
   $('app-grid').classList.toggle('rail-closed', !open);
   const btn = $('chat-toggle');
   if (btn) {
     btn.innerHTML = `Chat ${icon(open ? 'panel-right-close' : 'panel-right-open', { size: 14 })}`;
     btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.title = open ? 'Hide chat' : 'Show chat';
+    btn.setAttribute('aria-label', btn.title);
     btn.className = open
       ? 'cursor-pointer bg-transparent px-[10px] py-[9px] text-accent-on-dark'
       : 'cursor-pointer bg-transparent px-[10px] py-[9px] text-chrome-muted hover:text-chrome-ink';
@@ -3479,7 +3581,7 @@ function leaveStart() {
   if (was && $('sidebar')) renderSidebar();
 }
 
-/** The header's "Start" (index.html): bound once, and marked as the current page while Start is open. */
+/** The header's "Home" (index.html; the view `start`): bound once, and marked as the current page while it is open. */
 function markStartButton() {
   const b = $('start-open-btn');
   if (!b) return;
@@ -3487,7 +3589,7 @@ function markStartButton() {
   b.setAttribute('aria-current', state.view === 'start' ? 'page' : 'false');
 }
 
-/** The header's "Start": back to the Start page from anywhere. */
+/** The header's "Home": back to Resource Explorer Home (the view `start`) from anywhere. */
 export function showStart() {
   state.view = 'start';
   writeUrl();
@@ -3968,8 +4070,10 @@ async function renderDispositionHistory(entityType, identifier, target = 'dispos
   // sequence. One formatter for both views -- they had drifted into two
   // layouts of one fact.
   const ordered = [...rows].sort((a, b) => whenMs(a.decided_at) - whenMs(b.decided_at));
+  // The resource's own disposition changed; one chosen inside an investigation is that investigation's.
+  const own = ordered.filter((r) => !r.investigation).length;
   el.innerHTML = `<div class="mb-[3px] uppercase tracking-caps text-caps">History${
-      ordered.length > 1 ? ` · ${changedTimesHtml(ordered.length - 1)}` : ''}</div>`
+      own > 1 ? ` · ${changedTimesHtml(own - 1)}` : ''}</div>`
     + ordered.map((r) => `<div>${verdictLineHtml(r, esc)}</div>`).join('');
 }
 
@@ -3985,15 +4089,18 @@ function dispositionPickerHtml(p) {
           ? 'border border-accent text-accent-ink'
           : 'border border-rule-strong text-ink hover:border-accent'}"
       >${esc(d)}</button>`).join('')}
+    <input data-disp-reason type="text" aria-label="Reason (optional)" placeholder="reason (optional), then choose"
+      class="w-[28ch] rounded-sm border border-rule-strong bg-transparent px-[6px] py-[1px] text-caveat text-ink placeholder:text-ink-muted">
   </div>`;
 }
 
 /** Verdicts that end a line of work. People explain why they stopped and
  *  not why they continued, in every system anyone has built, so a first
- *  verdict never asks for a reason. Where the absence costs something is
- *  the REVERSAL -- a `using` repo later abandoned with nothing on the
- *  record about why it was adopted -- so reversing one of these asks
- *  (FUNNEL-COST-RULINGS §4, 2026-09-13). */
+ *  verdict offers the reason box and never stops to ask. Where the absence
+ *  costs something is the REVERSAL -- a `using` repo later abandoned with
+ *  nothing on the record about why it was adopted -- so reversing one of
+ *  these asks (FUNNEL-COST-RULINGS §4, 2026-09-13). The answer is optional
+ *  there too (project owner, 2026-12-15: a reason is never required). */
 const TERMINAL_DISPOSITIONS = new Set(['using', 'abandoned', 'ignored']);
 
 /* ── The depth offer ─────────────────────────────────────────────────────
@@ -4031,7 +4138,7 @@ async function renderDepthOffer(p, host, { afterVerdict = false } = {}) {
   if (!afterVerdict) {
     try {
       const rows = await getDispositionHistory(p.github_url);
-      const latest = [...(rows || [])].sort((a, b) => whenMs(b.decided_at) - whenMs(a.decided_at))[0];
+      const latest = (rows || []).filter((r) => !r.investigation).sort((a, b) => whenMs(b.decided_at) - whenMs(a.decided_at))[0];
       if (!latest || latest.depth_offer) { host.innerHTML = ''; return; }
     } catch { host.innerHTML = ''; return; }
   }
@@ -4132,13 +4239,14 @@ function wireDispositionPicker(host, p, { note, onSet }, entityType, entitySlug 
     const value = b.dataset.disp;
     const current = p.disposition || 'undecided';
     if (value === current) return;
-    if (!TERMINAL_DISPOSITIONS.has(current)) { await commit(value); return; }
+    const typed = (host.querySelector('[data-disp-reason]')?.value || '').trim();
+    if (typed || !TERMINAL_DISPOSITIONS.has(current)) { await commit(value, typed); return; }
     // A reversal: the record should say why the earlier verdict no longer
     // holds. The prompt exists before there is data for it, on purpose.
     host.querySelector('[data-reversal]')?.remove();
     host.insertAdjacentHTML('beforeend', `
       <div data-reversal class="mt-s2 flex flex-wrap items-baseline gap-s2 text-caveat">
-        <span class="text-ink">Reversing <em>${esc(current)}</em> → <em>${esc(value)}</em> — why?</span>
+        <span class="text-ink">Reversing <em>${esc(current)}</em> → <em>${esc(value)}</em> — why? (optional)</span>
         <input data-reversal-reason type="text" placeholder="what changed since it was ${esc(current)}"
           class="w-[28ch] rounded-sm border border-rule-strong bg-transparent px-[6px] py-[1px] text-caveat text-ink placeholder:text-ink-muted">
         <button data-reversal-go class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[1px] text-provenance text-accent-ink">record</button>
@@ -4148,8 +4256,7 @@ function wireDispositionPicker(host, p, { note, onSet }, entityType, entitySlug 
     const input = box.querySelector('[data-reversal-reason]');
     input.focus();
     const go = async () => {
-      const reason = input.value.trim();
-      if (!reason) { input.placeholder = 'a reversal needs a reason — one line'; input.focus(); return; }
+      const reason = input.value.trim();        // optional: blank records none
       box.remove();
       await commit(value, reason);
     };
@@ -4427,6 +4534,25 @@ function openRemovePanel() {
     </div>`, slug);
   panel.querySelector('[data-act="remove-cancel"]').addEventListener('click', closeControlsPanel);
   panel.querySelector('[data-act="remove-confirm"]').addEventListener('click', () => commitResourceRemoval(entityType, slug));
+  // Who may remove (resource_rights): when the server would refuse, the commit is disabled and its words are said.
+  // A failed read leaves the commit as it is; the server asks again on the press.
+  getRemovalRefusal(entityType, slug).then((words) => disableRemoval(panel, '[data-act="remove-confirm"]', words, 'text-state-warn'))
+    .catch(() => {});
+}
+
+/** The server would refuse this removal: the commit button is disabled and the refusal's words stand beside it. */
+function disableRemoval(host, selector, words, tone) {
+  const btn = host && host.querySelector(selector);
+  if (!btn || !words) return;
+  btn.disabled = true;
+  btn.title = words;
+  btn.classList.add('cursor-default', 'opacity-60');
+  btn.classList.remove('cursor-pointer');
+  const say = document.createElement('div');
+  say.dataset.removeRefusal = '';
+  say.className = tone === 'text-accent-on-dark' ? 'mt-s1 text-accent-on-dark' : 'mt-s1 text-state-warn';
+  say.textContent = words;
+  btn.parentElement.after(say);
 }
 
 async function commitResourceRemoval(entityType, slug) {
@@ -6049,7 +6175,8 @@ function bindNativeSurveysPane(root, slug, res, reload) {
     }
     // Each stage shows its own survey press and its own steps; every other step is under "Run one step…" (T71-8c).
     const stage = ['scouting', 'discovery', 'assessment', 'analysis'].includes(state.stage) ? state.stage : '';
-    mountFolderSurvey(host, slug, { stage, onChange: (act, { failed } = {}) => { if (act === 'survey' && !failed) refreshFilesystemSummary(slug).finally(() => reload()); } });
+    // S8e: a folded line from another stage opens that stage, as its tab would.
+    mountFolderSurvey(host, slug, { stage, onGoStage: (to) => document.querySelector(`#intent-nav button[data-stage="${to}"]`)?.click(), onChange: (act, { failed } = {}) => { if (act === 'survey' && !failed) refreshFilesystemSummary(slug).finally(() => reload()); } });
   }
   if (res.rows && res.rows.length) {
     // The definition cards follow the same rows: while one's run is in flight its run line is repainted in place from
@@ -6190,18 +6317,25 @@ async function loadEnrichmentByAnalysisSummaryPane() {
 /** Why the survey list is not narrowed to the stage, in short words, from the route's own `scoping_reason`.
  *  `no_questions`: the question catalog has none for this kind of resource at this stage (nothing to retry).
  *  `none_resolved`: questions exist, no published survey is scoped to them (a retry can change that).
- *  No reason (an older server): the old words, which claimed more than the response shows. */
+ *  No reason (an older server): the old words, which claimed more than the response shows.
+ *  S8e: the two known reasons are said in plain words, as a fact and not a warning (scopeIsWarning). */
 export function scopeFallbackHtml(data, stage) {
   const retry = `<button type="button" data-act="rescope" class="cursor-pointer bg-transparent underline">retry</button>`;
   const kind = esc(apiEntityType(state.resourceType) || 'this kind');
+  const label = esc(String(stage || '').replace(/^./, (c) => c.toUpperCase()));
   if (data.scoping_reason === 'no_questions') {
-    return `<span data-scope-reason="no_questions">all stages — no ${esc(stage)} questions for a ${kind} yet</span>`;
+    return `<span data-scope-reason="no_questions">every survey is listed: none is marked for ${label} for a ${kind} yet</span>`;
   }
   if (data.scoping_reason === 'none_resolved') {
-    return `<span data-scope-reason="none_resolved">all stages — no published survey is scoped to ${esc(stage)} · ${retry}</span>`;
+    return `<span data-scope-reason="none_resolved">every survey is listed: none is marked for ${label} yet · ${retry}</span>`;
   }
   return `all tiers — stage filter unavailable · ${retry}`;
 }
+
+/** S8e: the scope badge is drawn as a warning only when the server gave no reason (an older server); a known reason is a
+ *  plain fact about the catalog, never red. */
+export const scopeIsWarning = (data, all) => data.scoping === 'full-scan' && all.length > 0
+  && !['no_questions', 'none_resolved'].includes(data.scoping_reason);
 
 /** Survey definition runs still going (per the persisted activity row) are followed to their end, then the pane is
  *  re-read once. One follower per activity id; a launch from this page reloads the pane itself and is skipped. */
@@ -6317,7 +6451,7 @@ export async function loadSurveyPane() {
       <span class="text-caps uppercase tracking-caps text-ink-muted">Survey definitions ·
         ${esc(data.technology_type || 'unknown technology type')}</span>
       <span class="ml-auto rounded-sm border ${
-        data.scoping === 'full-scan' && all.length ? 'border-state-warn text-state-warn' : 'border-rule-strong text-ink-muted'}
+        scopeIsWarning(data, all) ? 'border-state-warn text-state-warn' : 'border-rule-strong text-ink-muted'}
         px-2 py-[1px] text-provenance">
         Scope: ${data.scoping === 'full-scan' && all.length ? scopeFallbackHtml(data, stage) : esc(stage)}</span>
     </div>

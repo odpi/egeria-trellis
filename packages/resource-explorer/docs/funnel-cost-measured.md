@@ -136,6 +136,10 @@ explain why they stopped, not why they continued. Prompt for a reason only when 
 **reverses a terminal one**; never on a first verdict. No reversal has happened yet; the prompt
 should exist before one does. → /next session.
 
+**Decision (project owner, 2026-12-15):** "the reason for a change can be blank". This replaces the ruling above: every
+control that sets a disposition offers an optional reason. A reversal still asks why, and accepts a blank answer, shown
+as "no reason given".
+
 Databases and filesystems have **no disposition mechanism**. On a non-repo the disposition row should
 say *no verdict can be recorded for a database yet*, not render an empty chip set. → /next session.
 

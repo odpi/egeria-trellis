@@ -12,6 +12,8 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from resource_explorer import decision_log
+
 router = APIRouter()
 log = logging.getLogger(__name__)
 
@@ -496,6 +498,11 @@ async def stream(request: QueryRequest) -> StreamingResponse:
 
 
 @router.post("/feedback")
+@decision_log.route("feedback", "give", entity_type=lambda kw: kw["request"].entity_type,
+                    entity_slug=lambda kw: kw["request"].resource_slug, stage="understanding",
+                    offer=lambda kw: {"answer_id": kw["request"].exchange_id, "query_hash": kw["request"].query_hash,
+                                      "compile_id": kw["request"].compile_id},
+                    choice=lambda kw, r: {"vote": kw["request"].vote})
 async def feedback(request: FeedbackRequest) -> dict:
     """Record a chat vote twice, for two readers: query_log's hash row (chunk scoring; it keeps no text, Q5) and
     an `answer` feedback item with the question, the answer and the signed-in user, which Admin → Feedback lists.

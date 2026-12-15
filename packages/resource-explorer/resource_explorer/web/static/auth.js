@@ -209,7 +209,13 @@ const Auth = (() => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ portal_token: portalToken }),
       });
-      if (!r.ok) return false;
+      if (!r.ok) {
+        // Say why: without this the person sees the plain sign-in form and no reason. Strong, so init's own prompt does
+        // not replace it; not shown over a session that still works.
+        const detail = (await r.json().catch(() => null))?.detail;
+        if (typeof detail === 'string' && detail && !isAuthenticated()) showLogin(detail, REASON_EGERIA);
+        return false;
+      }
       const data = await r.json();
       setToken(data.access_token);
       document.dispatchEvent(new CustomEvent('re:authenticated', { detail: { user: data.egeria_user } }));

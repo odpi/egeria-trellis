@@ -23,6 +23,8 @@ import json
 import logging
 from datetime import UTC, datetime
 
+from resource_explorer import repo_read_again
+
 log = logging.getLogger(__name__)
 
 # The UI's kind words (kind-names.js) and the registry's entity_type for each.
@@ -61,7 +63,7 @@ NO_OVERVIEW_WORDS = "There is no quick overview for this kind yet. Survey it in 
 #: the overview, and says so in its label (project owner, 2026-12-10: one labelled combined press). The first press on
 #: Start that writes to Egeria.
 ATTACH_OVERVIEW_WORDS = "Attach to Egeria, then get a quick overview"
-NO_SURVEY_AGAIN_WORDS = "This kind cannot be surveyed again from Start yet. Survey it in the workbench."
+NO_SURVEY_AGAIN_WORDS = "This kind cannot be surveyed again from Resource Explorer Home yet. Survey it in the workbench."
 NO_REIMPORT_WORDS = ("This dataset was not imported from a portal, so there is no portal to re-import it from. "
                      "Open it in the workbench.")
 #: What a stale card's button runs: the same press as the overview for a repository or file system, and for open data
@@ -73,8 +75,15 @@ LABEL_ONE = {"files": "file", "data files": "data file", "kinds of data found": 
              "tables": "table", "columns": "column", "files written here": "file written here",
              "formats offered": "format offered"}
 
-# Activity statuses that mean a run is still going (registry ActivityEntry, fs-press-queue.js:47).
-LIVE_STATUSES = frozenset({"running", "queued", "claimed", "pending", "submitted"})
+# Activity statuses that mean a run is still going (registry ActivityEntry, fs-press-queue.js:47). Not `pending`: the
+# only activity rows written with it are a publish waiting for a private investigation's owner (private_publish
+# WAITING_STATUS), which is a wait, not a run, and an RFA, which is a request; a card shows a wait as its own line
+# (`publish_waits`) and never polls for it. The third (review of #1248): the CLI's database survey (cli/main.py,
+# `survey database`) writes `pending` when Egeria's own survey is still working. That IS a real run, but nothing on
+# Resource Explorer's side ever settles that row (no follower reads Egeria's result back into it), so counted as live
+# the card would say "running" forever. The card shows it as neither running nor failed; its own row in the activity
+# log still says it was pending.
+LIVE_STATUSES = frozenset({"running", "queued", "claimed", "submitted"})
 FAILED_STATUSES = frozenset({"error", "failed"})
 
 #: Dispositions Start hides until asked (slice d): the page lists them, and its disposition chips leave them off by
@@ -125,9 +134,11 @@ def _day(t: datetime) -> str:
 
 
 def staleness(kind: str, *, surveyed_at=None, imported_at=None, source_modified_at=None, now: datetime | None = None,
-              limits=None, import_unread: bool = False) -> dict:
+              limits=None, import_unread: bool = False, source_changed: dict | None = None) -> dict:
     """Whether a resource's survey or import is out of date, and why, in this order (brief T71-4 walk-2 §5):
 
+    - a Check for changes made since then found the source changed (`source_changed`, change_check.notice): re-import
+      for open data, survey again for every other kind;
     - surveyed before the current data arrived (survey older than the import): survey again;
     - imported before the source last changed, where the source reports a modified date: re-import;
     - older than the limit for that fact and kind (`StartSettings`, 30 days by default): survey again or re-import.
@@ -143,7 +154,7 @@ def staleness(kind: str, *, surveyed_at=None, imported_at=None, source_modified_
     `import_unread`: the last re-import could not be read, so `imported_at` is the original import. Only "the source
     changed after it" is said (Re-import stays offered); the import's age is not known, so no age rule applies to it.
     Returns
-    `{"stale", "fix" ("survey"|"import"|None), "why", "source_words"}`."""
+    `{"stale", "fix" ("survey"|"import"|None), "why", "source_words"}`, and `source_changed` True when a check is why."""
     if limits is None:
         from resource_explorer.config import get_config
 
@@ -157,6 +168,10 @@ def staleness(kind: str, *, surveyed_at=None, imported_at=None, source_modified_
     def stale(fix: str, why: str) -> dict:
         return {**out, "stale": True, "fix": fix, "why": why}
 
+    if source_changed and (surveyed is not None or imported is not None):
+        at = parse_time(source_changed.get("checked_at"))
+        return {**stale(IMPORT if kind == "open_data" else SURVEY,
+                        f"checked {_day(at) if at else 'since then'}, {source_changed['words']}"), "source_changed": True}
     if surveyed is not None and imported is not None and surveyed < imported:
         return stale(SURVEY, f"surveyed {_day(surveyed)}, before the data imported {_day(imported)}")
     if imported is not None and source is not None and imported < source:
@@ -329,7 +344,37 @@ def cards(registry, *, user_id: str | None = None, members: list[dict] | None = 
         unread.append("open_data")
     order = {k: i for i, k in enumerate(KINDS)}
     out.sort(key=lambda c: (order[c["kind"]], c["name"].lower()))
-    return {"cards": out, "unread": unread}
+    return {"cards": nest_children(registry, out, folded=scope is None), "unread": unread}
+
+
+def nest_children(registry, heads: list[dict], *, folded: bool) -> list[dict]:
+    """P1: a sub-resource sits under its parent. Every parent's head carries `children` ([{slug, name}], Start's
+    "Resources inside it: N" line) and every child's carries `parent` ({slug, name}). `folded` (the everything view): a child
+    whose parent is listed is not a card of its own, so a parent with many parts never fills the first view (the
+    SECTION_LIMIT gate); it is reached from the parent's line. An investigation's view shows each member as its own
+    card, whether or not its parent is a member. A failed read of the links is logged and nests nothing."""
+    try:
+        links = registry.list_resource_parent_links("filesystem")
+    except Exception:
+        log.warning("Start: the sub-resource links could not be read", exc_info=True)
+        return heads
+    if not links:
+        return heads
+    by = {(h["kind"], h["slug"]): h for h in heads}
+    names = {h["slug"]: h["name"] for h in heads if h["kind"] == "filesystem"}
+    folded_out: set[str] = set()
+    for link in sorted(links, key=lambda x: x["parent_locator"]):
+        child = by.get(("filesystem", link["entity_slug"]))
+        parent = by.get((link["parent_kind"], link["parent_slug"]))
+        if child is not None:
+            child["parent"] = {"slug": link["parent_slug"], "name": names.get(link["parent_slug"]) or link["parent_slug"]}
+        if parent is not None:
+            parent.setdefault("children", []).append(
+                {"slug": link["entity_slug"], "name": names.get(link["entity_slug"]) or link["entity_slug"],
+                 "locator": link["parent_locator"]})
+            if folded and child is not None:
+                folded_out.add(link["entity_slug"])
+    return [h for h in heads if not (h["kind"] == "filesystem" and h["slug"] in folded_out)]
 
 
 #: The re-import's stored result: a successful run of the one-dataset re-read keeps one (a failed one raises).
@@ -443,10 +488,34 @@ def _activity(registry, kind: str, slug: str) -> dict:
             failed = _failure_words(rows[0])
             label = _run_label(rows[0])
             stage = str(rows[0].get("intent") or "")
+            if kind == "filesystem":
+                # S8g B2: the stage of the step that failed (T71-3), never the press row's blanket "discovery".
+                from resource_explorer.filesystem_stage_surveys import stage_of_run
+
+                stage = stage_of_run(_detail_of(rows[0])) or stage
     return {"in_flight": bool(live), "in_flight_words": (live[0].get("summary") or live[0].get("operation") or "running")
-            if live else "", "last_activity_at": (rows[0].get("ts") if rows else None), "last_run_failed": failed,
+            if live else "", "in_flight_since": (live[0].get("ts") or None) if live else None,
+            "last_activity_at": (rows[0].get("ts") if rows else None), "last_run_failed": failed,
             "last_run_label": label, "last_run_overview": overview,
             "last_run_stage": "scouting" if overview else stage}
+
+
+def _publish_waits(registry, kind: str, slug: str, viewer_id: str, now: datetime | None = None) -> list[dict]:
+    """The resource's open publish waits, after closing what is due (`publish_waits.sweep`), as the card says them:
+    `yours` for the owner it waits on; else "waiting for <owner> to publish since <date>", and whether this viewer
+    is the person it ran as (`withdraw`; the server checks again on the press)."""
+    from resource_explorer import publish_waits
+
+    out = []
+    for w in publish_waits.sweep(registry, ENTITY_TYPE[kind], slug, now=now):
+        yours = bool(viewer_id) and viewer_id == w["owner"]
+        words = ("publish: this waits for you to publish its private survey report" if yours
+                 else f"waiting for {w['owner'] or 'its owner'} to publish since {_date(w['since'])}")
+        if w.get("close_failed"):
+            words += " · it is due to close, but could not be closed just now"
+        out.append({"id": w["id"], "owner": w["owner"], "since": w["since"], "yours": yours, "words": words,
+                    "withdraw": bool(viewer_id) and viewer_id in {w["asked_by"], w["owner"]} - {""}})
+    return out
 
 
 def _run_label(row: dict) -> str:
@@ -493,6 +562,22 @@ def _private_kind_problem(registry, kind: str, slug: str, viewer_id: str) -> dic
     return {"line": f"Not published · publishing from a private investigation {not_yet}", "action": None}
 
 
+#: The refusal mount_source.SourceChanged writes: a local path that now comes from another server or disk.
+SOURCE_CHANGED_MARK = " now comes from "
+ACCEPT_SOURCE_WORDS = "Accept the new source"
+
+
+def _source_changed_problem(kind: str, slug: str, why: str) -> dict:
+    """"<path> now comes from <new>, not <old>" as the line; the next action accepts the new source (asked first). The
+    other way out, remounting the old source, needs no press: the next walk finds it unchanged."""
+    said = next((p.strip() for p in why.split(" · ") if SOURCE_CHANGED_MARK in p), why)
+    return {"line": f"Not read · {said}",
+            "action": {"kind": "accept_source", "words": ACCEPT_SOURCE_WORDS, "entity_slug": slug,
+                       "confirm": f"{said}. Accept it as this file system's source from now on? Its walks and history "
+                                  "then continue from the new source. If this is the wrong share or disk, remount the "
+                                  "right one instead and walk again."}}
+
+
 #: The stages a run happens on; a failure's link opens the one it ran on (Scouting when the row does not say).
 RUN_STAGES = ("scouting", "discovery", "assessment", "analysis")
 
@@ -514,6 +599,8 @@ def last_run_problem(registry, kind: str, slug: str, act: dict, *, viewer_id: st
         return None
     if PRIVATE_KIND_MARK in why and "not built yet" in why:
         got = _private_kind_problem(registry, kind, slug, viewer_id)
+    elif kind == "filesystem" and SOURCE_CHANGED_MARK in why and "nothing read" in why:
+        got = _source_changed_problem(kind, slug, why)
     elif act.get("last_run_overview"):
         got = {"line": f"{why.split(':', 1)[0].replace(' failed', ' did not finish')} of the overview", "action": None}
     else:
@@ -641,6 +728,12 @@ def egeria_folder_survey_in_flight(registry, slug: str) -> dict | None:
     return {"since": derived.get("started_at") or derived.get("submitted_at") or ""}
 
 
+def _from_parent(registry, slug: str, surveyed_at: str) -> str:
+    from resource_explorer.sub_resources import from_parent_words
+
+    return from_parent_words(registry, slug, surveyed_at)
+
+
 def _filesystem(registry, slug: str) -> dict:
     from resource_explorer import fs_review
     from resource_explorer.surveyors.filesystem import file_class_match as fcm
@@ -706,10 +799,18 @@ def _filesystem(registry, slug: str) -> dict:
     for n, label in zip(numbers, ("files", "data files")):
         n["label"], n["label_one"] = label, LABEL_ONE[label]     # the reader built them unlabelled: "1 file", never "1 files"
 
-    status = [_part(EGERIA_SURVEYED_WORDS if by_egeria else "surveyed", surveyed_at) if surveyed
+    # P1: a sub-resource's first counts are its parent's walk, copied once; it says so until its own walk replaces them.
+    copied = "" if by_egeria or not surveyed else _read(
+        "the parent link", lambda: _from_parent(registry, slug, surveyed_at), "filesystem", slug)
+    copied = "" if copied == COULD_NOT_READ else copied
+    status = [_part(EGERIA_SURVEYED_WORDS if by_egeria else (copied or "surveyed"), surveyed_at) if surveyed
               else _part("not surveyed yet")]
     if ran_at:
         status.append(_part("data classes matched", ran_at))
+    from resource_explorer import mount_source
+
+    if (where := mount_source.describe(fs)):
+        status.append(_part(where))       # where the path comes from: "on fileserver · SMB", or "local disk"
 
     needs: list[dict] = []
     to_review = to_send = 0
@@ -740,6 +841,12 @@ def _filesystem(registry, slug: str) -> dict:
                     needs.append(_need(to_send, "confirmed data class to publish",
                                        "confirmed data classes to publish",
                                        _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
+    # S8e: columns with a pattern no data class has are a need: a person may make a new data class for them. The link is
+    # Curate's data-class review, which already counts them (curate-bands.js patternedLineHtml); no new place.
+    patterned = int((match[2] or {}).get("patterned") or 0) if match != COULD_NOT_READ and len(match) > 2 else 0
+    if patterned:
+        needs.append(_need(patterned, "column may need a new data class", "columns may need a new data class",
+                           _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
     attach = _read("the reach check", lambda: needs_root_attach(registry, fs), "filesystem", slug)
     # T71-8a: Match's own input (data-file profiles) may be missing: then the button runs the missing step first.
     prereq = None
@@ -893,7 +1000,7 @@ DATABASE_SCOUTING_STEPS = (("schema_inventory", "Schema inventory"), ("row_count
 def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published: bool | None,
            in_flight: bool, taken_on: bool = True, stale: dict | None = None, can_reimport: bool = True,
            matched: bool | None = None, unread: bool = False, attach_first: bool = False, lab: bool = False,
-           match_prerequisite: dict | None = None) -> dict:
+           match_prerequisite: dict | None = None, read_again: str = "") -> dict:
     """The card's one primary button, from its state, in the design's order: never surveyed → Get a quick overview,
     proposals waiting → Review, confirmed but not sent → Publish, the resource itself not published and taken on
     (`taken_on`: investigating, using or tracking) → Publish, stale → Survey again or Re-import, else Up to date. A
@@ -907,7 +1014,10 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
 
     `attach_first` (a file system only, needs_root_attach): the overview says it attaches the root folder to Egeria
     first (ATTACH_OVERVIEW_WORDS) and carries `attach_first`, so the one press does both. `lab`: a Lab file system's
-    overview is unchanged and carries `lab`, so its hover says nothing is sent to Egeria."""
+    overview is unchanged and carries `lab`, so its hover says nothing is sent to Egeria.
+
+    `read_again` (a repository whose code a check found changed): Survey again reads the code (repo_read_again), since
+    the quick overview reads none, and these words say its cost before it starts (`reads`)."""
     stale = stale or {}
     if not surveyed:
         state = OVERVIEW
@@ -930,7 +1040,11 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
     if state == MATCH:
         out["run"] = MATCH_RUNS[kind]
         out["steps"] = MATCH_STEPS[kind]
-        if kind == "filesystem" and match_prerequisite:
+        if kind == "filesystem" and match_prerequisite and match_prerequisite.get("cannot"):
+            # S8g B1: no step can walk this file system here, so any chain would refuse at its first step: say why.
+            out["enabled"] = False
+            out["why"] = match_prerequisite["cannot"]
+        elif kind == "filesystem" and match_prerequisite:
             # T71-8a: never offer a Match the server would refuse for a missing input: name the step actually needed
             # first, run both as one chain, and say what the prerequisite reads before it starts.
             out["words"] = match_prerequisite["words"]
@@ -944,6 +1058,9 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
             out["attach_first"] = True
         elif kind == "filesystem" and lab:
             out["lab"] = True
+        if state == SURVEY_AGAIN and kind == "repo" and read_again:
+            out["run"] = repo_read_again.RUN
+            out["reads"] = read_again
         if kind == "db":
             out["steps"] = [{"kind": "analysis", "analysis_id": a, "label": label} for a, label in DATABASE_SCOUTING_STEPS]
         if out["run"] is None:
@@ -970,7 +1087,7 @@ def _disposition(registry, kind: str, slug: str) -> str | None:
 
 
 def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime | None = None,
-         limits=None, viewer_id: str = "") -> dict | None:
+         limits=None, viewer_id: str = "", start_refusal=None) -> dict | None:
     """One card's numbers, status line, needs-you lines, button and in-flight state. None when the resource is not
     there. Every reader is guarded: a failure shows on its own line.
 
@@ -979,6 +1096,9 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
     on (TAKEN_ON_DISPOSITIONS), or whose disposition could not be read: unknown is not "not taken on", so a failed
     read never drops a card out of Needs you, and the line says why it counts (`taken_on` is then None, not False).
     `not_published` says it whatever the disposition, for the "Not published" chip.
+    `start_refusal(entity_type, slug)` answers why the person looking may not start a survey of it, or "". It is asked only
+    for a repository whose button would start one (the check may read Egeria): refused, the button is disabled with that
+    reason (`refused`), never refused after the press.
     `stale` says whether the last survey or import is out of date (`staleness`). `now` and `limits` are for tests."""
     if kind not in READERS:
         raise ValueError(f"unknown kind {kind!r}")
@@ -1017,6 +1137,17 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
     # T71-8b (review of #1242): counted, but not one of the card's three needs lines, so it never pushes a real need
     # out of view; the failure shows as its own line above them (`last_run_problem`), with its own next action.
     failed_counts = bool(act.get("last_run_failed") and not act["in_flight"])
+    # A publish waiting for a private investigation's owner: for the owner, a needs line (publish); for anyone else a
+    # plain line, withdrawable by the person it ran as. Closes that are due are written as the card is read.
+    waits = [] if kind == "open_data" else _read(
+        "the publish waits", lambda: _publish_waits(registry, kind, slug, viewer_id, now), kind, slug)
+    if waits == COULD_NOT_READ:
+        unread_parts.append("the publish waits")
+        needs.append({"count": None, "words": "the publish waits could not be read", "counts": True,
+                      "could_not_read": True, "link": _link(kind, slug)})
+        waits = []
+    needs += [{"count": None, "words": w["words"], "counts": True, "waits_for_you": True,
+               "link": _link(kind, slug, section="publish")} for w in waits if w["yours"]]
     needs += [{**n, "counts": True} for n in got["needs"]]
     if kind != "open_data":
         if got.get("description") is not None and not (got.get("description") or "").strip():
@@ -1028,16 +1159,39 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
                       "link": _link(kind, slug, section="publish") if kind != "open_data"
                       else _link(kind, slug, stage="curate", tab=None, section="publish")})
 
-    stale = staleness(kind, surveyed_at=got.get("surveyed_at"), imported_at=got.get("imported_at"),
+    # What the checks made since the last survey or import say. One that could not be read is said as a line of its own
+    # (`change_check.words`); it never makes the card fresh or stale.
+    from resource_explorer import change_check
+
+    since = max((t for t in (parse_time(got.get("surveyed_at")), parse_time(got.get("imported_at"))) if t),
+                default=None)
+    checks = {"latest": None, "changed": None} if since is None else _read(
+        "the checks for changes", lambda: change_check.notice(registry, ENTITY_TYPE[kind], slug, since.isoformat()),
+        kind, slug)
+    if checks == COULD_NOT_READ:
+        checks = {"latest": {"result": COULD_NOT_READ, "words": "the checks for changes could not be read"},
+                  "changed": None}
+    stale = staleness(kind, source_changed=checks["changed"],
+                      surveyed_at=got.get("surveyed_at"), imported_at=got.get("imported_at"),
                       source_modified_at=got.get("source_modified_at"), now=now, limits=limits,
                       import_unread=bool(got.get("import_unread")))
+    read_again = ""
+    if kind == "repo" and stale.get("source_changed"):
+        read_again = _read("what reading the code again takes", lambda: repo_read_again.plan(registry, slug)["words"], kind, slug)
+        if read_again == COULD_NOT_READ:
+            read_again = "Downloads the code again. How long it takes could not be read."
     b = button(kind, surveyed=got["surveyed"], to_review=got["to_review"], to_send=got["to_send"],
                published=published, in_flight=act["in_flight"], taken_on=counts_unpublished, stale=stale,
                can_reimport=got.get("can_reimport", True), matched=got.get("matched"), unread=bool(unread_parts),
                attach_first=bool(got.get("attach_first")), lab=bool(got.get("lab")),
-               match_prerequisite=got.get("match_prerequisite"))
+               match_prerequisite=got.get("match_prerequisite"), read_again=read_again)
     if "link" in b:
         b["link"]["resource"] = slug
+    if start_refusal is not None and kind == "repo" and b["enabled"] and b["state"] in (OVERVIEW, SURVEY_AGAIN):
+        refused = _read("who may start a survey", lambda: start_refusal(ENTITY_TYPE[kind], slug), kind, slug)
+        if refused:
+            b.update(enabled=False, refused=True,
+                     why="Whether you may start a survey could not be checked." if refused == COULD_NOT_READ else refused)
     parts = got["status"]
     attention = failed_counts or any(n["counts"] for n in needs) or b["state"] in (REVIEW, PUBLISH)
     problem = _read("the last run", lambda: last_run_problem(registry, kind, slug, act, viewer_id=viewer_id), kind, slug)
@@ -1049,10 +1203,13 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
             "in_flight_since": act.get("in_flight_since"),
             "last_activity_at": act["last_activity_at"], "last_run_failed": act.get("last_run_failed", ""),
             "last_run_problem": problem,
+            "publish_waits": [w for w in waits if not w["yours"]],
             "published": published,
             "disposition": disposition, "taken_on": taken_on,
             "needs_attention": attention,
-            "not_published": published is False, "stale": stale, "could_not_read": unread_parts,
+            "not_published": published is False, "stale": stale, "change_check": checks["latest"],
+            # Offered once there is something to compare with: a survey or an import.
+            "can_check": since is not None, "could_not_read": unread_parts,
             "surveyed_at": got.get("surveyed_at") or None, "surveyed_by": got.get("surveyed_by") or None,
             "imported_at": None if got.get("import_unread") else (got.get("imported_at") or None),
             "import_unread": bool(got.get("import_unread")),

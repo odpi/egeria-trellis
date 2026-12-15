@@ -293,6 +293,9 @@ def run_narrative_docs(fs_entity, registry, *, store_factory: Callable[[], objec
     root = Path(fs_entity.local_mount_point)
     if not root.is_dir():
         raise NotReachable(f"The mount point {fs_entity.local_mount_point} cannot be reached from here · nothing read.")
+    from resource_explorer import mount_source
+
+    mount_source.check(fs_entity)          # raises SourceChanged when the path now comes from another source: nothing read
     claim_key = f"{STEP_KEY}:{registry._normalize_slug(slug)}"
     started_at = _now()      # `ran_at` below is the end of the run; fs_activity needs when the files began to be read (TR-114)
     holder = f"{machine()}:{os.getpid()}:{started_at}"

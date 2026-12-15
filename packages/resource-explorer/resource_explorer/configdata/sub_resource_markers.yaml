@@ -1,0 +1,32 @@
+# Possible sub-resources (sub_resource_candidates.py): the names that say a folder inside a file system may be a
+# resource of its own. Read from the walk's stored per-file rows only; no file is opened.
+#
+# Each marker:
+#   name:  a file name (match: file), or a folder path that must hold files (match: path, e.g. conf/base)
+#   kind:  what a folder holding it looks like, said on the line ("3 sub-folders look like code repositories")
+#
+# `kinds` is the order a folder holding markers of several kinds is called by: the first listed wins (a kedro project
+# has a pyproject.toml too, and is called a kedro project). `one` is said for a single folder ("looks like a ...").
+#
+# A `.git` FOLDER is never walked (local_filesystem_surveyor.IGNORE_DIRS: counted by name, never stored by path), so
+# a cloned repository is found by its other markers. A `.git` FILE (a submodule or a worktree) is stored and matched.
+kinds:
+  - {name: kedro projects, one: a kedro project}
+  - {name: BIDS datasets, one: a BIDS dataset}
+  - {name: data packages, one: a data package}
+  - {name: code repositories, one: a code repository}
+
+markers:
+  - {name: kedro.yml, match: file, kind: kedro projects}
+  - {name: .kedro.yml, match: file, kind: kedro projects}
+  - {name: conf/base, match: path, kind: kedro projects}
+  - {name: dataset_description.json, match: file, kind: BIDS datasets}
+  - {name: datapackage.json, match: file, kind: data packages}
+  - {name: .git, match: file, kind: code repositories}
+  - {name: pyproject.toml, match: file, kind: code repositories}
+  - {name: setup.py, match: file, kind: code repositories}
+  - {name: package.json, match: file, kind: code repositories}
+  - {name: pom.xml, match: file, kind: code repositories}
+  - {name: build.gradle, match: file, kind: code repositories}
+  - {name: go.mod, match: file, kind: code repositories}
+  - {name: Cargo.toml, match: file, kind: code repositories}

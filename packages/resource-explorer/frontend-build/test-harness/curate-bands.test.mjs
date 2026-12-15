@@ -189,7 +189,7 @@ test('Curate on a database draws the three bands with the real controls', async 
   // the kind's own work (Brief S2): the proposals and rules are on Structure, with the sentence naming what they wait for
   const k = host(document).querySelector('[data-curate-tab-panel="structure"]').textContent;
   assert.match(k, /Glossary terms on tables and columns/);
-  assert.match(k, /each column needs a data class \(Match data classes, on Start\), there must be a glossary to match against/);   // T71-6 wording (e)
+  assert.match(k, /each column needs a data class \(Match data classes, on Resource Explorer Home\), there must be a glossary to match against/);   // T71-6 wording (e)
   assert.match(k, /Logical schema match/);
   assert.match(k, /needs the logical schemas Egeria knows to be read/);
   assert.match(k, /none detected for databases yet/, 'dependencies: present and explained');

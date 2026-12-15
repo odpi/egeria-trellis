@@ -2211,6 +2211,7 @@ def database_survey(
 
     # Log successful database survey
     try:
+        from resource_explorer import cli_survey_waits
         from resource_explorer.activity_logger import log_survey
         db_entity = registry.get_database(slug)
         source_label = results.get("source", "unknown")
@@ -2230,7 +2231,10 @@ def database_survey(
                 f"Database survey ({source_label}): "
                 f"{schema_info.get('total_tables', results.get('annotation_count', 0))} tables"
             ),
-            detail=results.get("message", ""),
+            # A pending row carries what settles it (cli_survey_waits): the engine action, when it was triggered,
+            # and the database's Egeria guid. The server closes it; this process exits.
+            detail=(cli_survey_waits.pending_detail(results) if results.get("status") == "pending"
+                    else results.get("message", "")),
         )
     except Exception:
         pass
@@ -3392,6 +3396,176 @@ _runs_commands.register(app)
 from resource_explorer.cli import dr_egeria_commands as _dr_egeria_commands  # noqa: E402
 
 _dr_egeria_commands.register(app)
+
+
+
+# ── decisions sub-group (the decision trace, D0) ──────────────────────────────
+
+decisions_app = typer.Typer(name="decisions", help="Read the decision trace: the choices people made in RE.")
+app.add_typer(decisions_app)
+
+
+def _decision_rows(root_type, root_slug, entity_type, entity_slug, actor, since, limit):
+    from resource_explorer import decision_log
+    from resource_explorer.registry import ProjectRegistry
+
+    return decision_log.list_decisions(ProjectRegistry(), root_type=root_type or "", root_slug=root_slug or "",
+                                       entity_type=entity_type or "", entity_slug=entity_slug or "",
+                                       actor=actor or "", since=since or "", limit=limit)
+
+
+@decisions_app.command(name="list")
+def decisions_list(
+    root_type: str | None = typer.Option(None, "--root-type", help="investigation, work_list or unfiled"),
+    root_slug: str | None = typer.Option(None, "--root-slug"),
+    entity_type: str | None = typer.Option(None, "--entity-type"),
+    entity_slug: str | None = typer.Option(None, "--entity-slug"),
+    actor: str | None = typer.Option(None, "--actor"),
+    since: str | None = typer.Option(None, "--since", help="ISO time; decisions at or after it"),
+    limit: int = typer.Option(50, "--limit"),
+):
+    """The newest decisions this identity may see, one line each."""
+    rows = _decision_rows(root_type, root_slug, entity_type, entity_slug, actor, since, limit)
+    if not rows:
+        console.print("[dim]No decisions recorded for that selection.[/dim]")
+        return
+    for r in rows:
+        root = r["root_type"] + (f":{r['root_slug']}" if r["root_slug"] else "")
+        what = f"{r['entity_type']}:{r['entity_slug']}" if r["entity_slug"] else "-"
+        console.print(f"{r['ts'][:19]}  {r['actor']}  {root}  {what}  {r['kind']}/{r['action']}")
+
+
+@decisions_app.command(name="export")
+def decisions_export(
+    since: str | None = typer.Option(None, "--since", help="ISO time; decisions at or after it"),
+    fmt: str = typer.Option("jsonl", "--format", help="jsonl (one decision per line)"),
+    root_type: str | None = typer.Option(None, "--root-type"),
+    root_slug: str | None = typer.Option(None, "--root-slug"),
+    limit: int = typer.Option(100000, "--limit"),
+):
+    """Every decision this identity may see, as JSON lines on stdout (to look at the data while we iterate)."""
+    import json as _json
+
+    if fmt != "jsonl":
+        console.print(f"[red]Unknown format {fmt!r}: jsonl is the one export.[/red]")
+        raise typer.Exit(2)
+    for r in _decision_rows(root_type, root_slug, None, None, None, since, limit):
+        typer.echo(_json.dumps(r, sort_keys=True, default=str))
+
+
+
+@decisions_app.command(name="backfill")
+def decisions_backfill(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Count what it would add, per source and kind; write nothing"),
+):
+    """One-time: derive decisions from the history kept before the trace went live (resource_explorer.decision_backfill).
+
+    Idempotent: a second run adds nothing. Writes to this install's registry (unless --dry-run), and sets an owner on
+    an ownerless investigation only from a recorded creator."""
+    from resource_explorer import decision_backfill
+    from resource_explorer.registry import ProjectRegistry
+
+    report = decision_backfill.run(ProjectRegistry(), dry_run=dry_run)
+    for line in report.lines():
+        typer.echo(line)
+    if dry_run:
+        typer.echo("dry run: nothing written")
+    else:
+        typer.echo(f"written: {report.written} decision rows; owners set: {len(report.owners)}; "
+                   f"reasons filled: {len(report.reasons)}")
+
+
+roles_app = typer.Typer(name="roles", help="Who may do what in RE: read from Egeria's security groups. Read-only.")
+app.add_typer(roles_app)
+
+
+@roles_app.command(name="list")
+def roles_list(
+    user: str | None = typer.Argument(None, help="read this person's account from Egeria now (your own, or anyone's if "
+                                                 "you are a platform operator); without it, what RE last read"),
+):
+    """What RE last read for each person at sign-in, or one person's role from Egeria now. Changes nothing.
+
+    ResourceExplorerAdmins gives admin, ResourceExplorerCurators curator. The groups are changed in Egeria."""
+    from resource_explorer import egeria_roles
+    from resource_explorer.registry import ProjectRegistry
+
+    if user is None:
+        rows = egeria_roles.copies(ProjectRegistry())
+        if not rows:
+            typer.echo("no one has signed in since roles are read from Egeria")
+        for who, r in rows:
+            typer.echo(f"{who}: {r.role} · read {r.checked_at[:16].replace('T', ' ')} UTC"
+                       + (f" · {', '.join(r.groups)}" if r.groups else ""))
+        return
+    from resource_explorer.cli.session import require_and_activate
+
+    me = require_and_activate(console)
+    try:
+        r = egeria_roles.role_of_account(egeria_roles.read_account(me.user_id, me.token or "", user))
+    except egeria_roles.RoleNotReadable as exc:
+        console.print(f"[red]{user}: not read: {exc}[/red]")
+        raise typer.Exit(1) from None
+    why = {"Egeria returned no account for you": "Egeria returned no such account"}.get(
+        r.why, r.why.replace("your Egeria account", "the Egeria account"))
+    typer.echo(f"{user}: {egeria_roles.words(r.role, r.source, r.checked_at, why)}"
+               + (f" · {', '.join(r.groups)}" if r.groups else ""))
+
+
+@app.command(name="check-changes")
+def check_changes(
+    kind: str = typer.Argument(..., help="repo, open_data, database or filesystem"),
+    slug: str = typer.Argument(..., help="the resource's slug"),
+    as_json: bool = typer.Option(False, "--json", help="print the answer as JSON"),
+    wait: bool = typer.Option(False, "--wait", help="if a check of it is already running, wait for that answer "
+                                                    "(up to 2 minutes) instead of refusing"),
+    method: str = typer.Option("", "--method", help="open data: portal-date or resource-headers; database: "
+                                                    "structure or statistics"),
+    depth: int | None = typer.Option(None, "--depth", help="file system: 1 or 2 folder levels (default 2)"),
+    branch: str = typer.Option("", "--branch", help="repo: the branch (default: the one last surveyed)"),
+):
+    """Ask the resource's source whether it changed since RE last read it. Re-surveys nothing.
+
+    Exit codes: 0 unchanged at the level checked, 10 changed, 20 could not tell, 2 not signed in, 3 refused
+    (no such resource, a bad option, or already checking), 1 any other failure."""
+    import json as _json
+    import time as _time
+
+    from resource_explorer import change_check as cc
+    from resource_explorer.cli.session import require_and_activate
+    from resource_explorer.registry import ProjectRegistry
+
+    identity = require_and_activate(console)
+    options: dict = {}
+    if method:
+        options["method"] = method
+    if depth is not None:
+        options["depth"] = depth
+    if branch:
+        options["branch"] = branch
+    registry = ProjectRegistry()
+    deadline = _time.monotonic() + 120
+    while True:
+        try:
+            answer = cc.run_check(registry, kind, slug, options, actor=identity.user_id)
+            break
+        except cc.CheckRefused as exc:
+            running = cc.in_flight(registry, cc.normalise_kind(kind), slug) if exc.status == 409 else ""
+            if wait and running and _time.monotonic() < deadline:
+                _time.sleep(2)
+                done = cc.get_check(registry, running)
+                if done:
+                    answer = done
+                    break
+                continue
+            console.print(f"[red]{exc.words}[/red]")
+            raise typer.Exit(3) from None
+    if as_json:
+        typer.echo(_json.dumps(answer, sort_keys=True, default=str))
+    else:
+        typer.echo(cc.summary_words(answer))
+        typer.echo(f"compared: {answer['compared']} · method: {answer['method']} · {answer['basis'] or 'no basis'}")
+    raise typer.Exit(cc.EXIT_CODES[answer["result"]])
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from resource_explorer import decision_log
 from resource_explorer.open_data import service
 from resource_explorer.open_data.adapters import discover_adapters
 from resource_explorer.open_data.absence import NOT_REPORTED
@@ -220,9 +221,18 @@ def add_portal_seed(body: SeedAdd, request: Request) -> dict:
 
 
 @router.delete("/portals/{slug}")
+@decision_log.route("remove", "remove", entity_type="portal", choice={"removed": True})
 def remove_portal(slug: str, request: Request) -> dict:
+    """Remove a registered portal. Signed out: 401 (this router's rule). A portal is held by no investigation, so only
+    an admin or curator may remove it (``resource_rights``): 403 with words, before anything changes."""
+    from resource_explorer.resource_rights import require_removal
+
     _signed_in_user(request)
-    return {"removed": _store().remove_portal(slug)}
+    store = _store()
+    if not store.get_portal(slug):
+        raise HTTPException(status_code=404, detail=f"No portal '{slug}'.")
+    require_removal(store.registry, "portal", slug)
+    return {"removed": store.remove_portal(slug)}
 
 
 @router.post("/portals/{slug}/search")
@@ -598,6 +608,7 @@ def publish_state(slug: str) -> dict:
 
 
 @router.post("/datasets/{slug}/publish")
+@decision_log.route("publish", "publish", entity_type="open_data", stage="catalogue")
 def publish_run(slug: str, request: Request) -> dict:
     """Publish one dataset to Egeria as the signed-in person, then read it back by GUID."""
     from resource_explorer.open_data import publish

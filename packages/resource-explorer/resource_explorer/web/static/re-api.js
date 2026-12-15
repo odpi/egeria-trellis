@@ -102,8 +102,26 @@ async function apiErrorFrom(res, path) {
   return err;
 }
 
-async function request(path, options = {}) {
+/** D0 decision trace: where the person is working when they choose (the open work list, else the open
+ *  investigation), sent on every write as `X-RE-Root` so the server records the choice under that root and never has
+ *  to guess it from membership. app.js registers the source; with none, or nothing open, no header is sent
+ *  ("unfiled"). */
+let decisionRootSource = () => '';
+export function setDecisionRootSource(fn) { decisionRootSource = typeof fn === 'function' ? fn : () => ''; }
+
+function withDecisionRoot(options) {
+  const method = String(options.method || 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD') return options;
+  let root = '';
+  try { root = String(decisionRootSource() || ''); } catch { root = ''; }
+  if (!root) return options;
+  const headers = options.headers instanceof Headers ? Object.fromEntries(options.headers.entries()) : { ...(options.headers || {}) };
+  return { ...options, headers: { ...headers, 'X-RE-Root': root } };
+}
+
+async function request(path, options = {}, read = (res) => res.json()) {
   let res;
+  options = withDecisionRoot(options);
   try {
     res = await fetch(path, options);
   } catch (err) {
@@ -129,7 +147,7 @@ async function request(path, options = {}) {
   }
   if (!res.ok) throw await apiErrorFrom(res, path);
   if (res.status === 204) return null;
-  return res.json();
+  return read(res);
 }
 
 const get = (path) => request(path);
@@ -238,7 +256,7 @@ export const openDataScoutPrice = (wl) => get(od(`/work-lists/${encodeURICompone
 export const scoutOpenData = (wl) => post(od(`/work-lists/${encodeURIComponent(wl)}/scout`), {});
 /** Re-import ONE dataset: read it again from its portal and refresh what is stored (the queued `external_data_scout`
  *  run, the same read the work list's scout makes per dataset). Returns {status, activity_id, run_id, price}. */
-export const reimportOpenData = (slug, pressedOn = 'Start') =>
+export const reimportOpenData = (slug, pressedOn = 'Resource Explorer Home') =>
   post(od(`/datasets/${encodeURIComponent(slug)}/analyses/external_data_scout/run?pressed_on=${encodeURIComponent(pressedOn)}`), {});
 export const openDataProfileView = (wl) => get(od(`/work-lists/${encodeURIComponent(wl)}/profile`));
 export const profileOpenData = (wl) => post(od(`/work-lists/${encodeURIComponent(wl)}/profile`), {});
@@ -386,6 +404,12 @@ export const runFilesystemDerive = (slug) => post(`/api/filesystems/${encodeURIC
  *  finish ("Profile data files, then Match data classes"). Answers as the stage survey does, plus `words`. */
 export const runFilesystemWithPrerequisites = (slug, press) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/with-prerequisites`, { press });
+/** S8g C2: "Go beyond the limits…": what one hash pass past the caps would read, cost and be allowed (`offer`), starting
+ *  it (one queued run), and cancelling it (hashing stops; what is done is kept). */
+export const getHashBeyondLimits = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/hash-beyond-limits`);
+export const startHashBeyondLimits = (slug) => post(`/api/filesystems/${encodeURIComponent(slug)}/hash-beyond-limits`);
+export const cancelHashBeyondLimits = (slug) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/hash-beyond-limits/cancel`);
 /** T71-1: a database's multi-step press on Start as ONE queued server run: `name` 'scouting' (the quick overview) or
  *  'match' (Match data classes). Answers as the stage survey. */
 export const runDatabaseChain = (slug, name) =>
@@ -402,8 +426,26 @@ export const getStartCards = (investigation = '') =>
   get(`/api/start${investigation ? `?investigation=${encodeURIComponent(investigation)}` : ''}`);
 /** One card: numbers, status line, needs-you lines, the button, and whether a run is in flight. */
 export const getStartCard = (kind, slug) => get(`/api/start/${encodeURIComponent(kind)}/${encodeURIComponent(slug)}`);
+/** Withdraw a publish that waits for a private investigation's owner (routes/start.py). Writes a close row; nothing is
+ *  deleted. `{ withdrawn, activity_id }`. */
+export const withdrawPublishWait = (kind, slug, waitId) =>
+  post(`/api/start/${encodeURIComponent(kind)}/${encodeURIComponent(slug)}/waits/${encodeURIComponent(waitId)}/withdraw`);
+/** Accept a local file system's current mount source as its source from now on (routes/filesystems.py, mount_source).
+ *  One activity row says from what to what. `{ source, was, activity_id }`. */
+export const acceptMountSource = (slug) => post(`/api/filesystems/${encodeURIComponent(slug)}/mount-source/accept`);
+/** Check for changes (routes/change_checks.py): ask one resource's source now, or queue one check per member of a work
+ *  list or an investigation. Reads the source only. The answer `{ result, compared, level, details, … }`, or the batch
+ *  `{ batch_id, queued, not_checked }`; `getChangeCheck` reads either back by its id. */
+export const startChangeCheck = (kind, slug, options = {}) => post('/api/v1/change-checks', { kind, slug, options });
+export const startChangeCheckBatch = ({ workList = '', investigation = '' }) =>
+  post('/api/v1/change-checks', workList ? { work_list: workList } : { investigation });
+export const getChangeCheck = (id) => get(`/api/v1/change-checks/${encodeURIComponent(id)}`);
 /** A repository's quick overview: the queued Scouting Scan (routes/projects.py). `{ slug, activity_id, run_id }`. */
 export const queueRepoScoutingScan = (slug) => post(`/api/projects/${encodeURIComponent(slug)}/scouting-scan`);
+
+/** Survey again for a repository whose code a check found changed: the survey steps that read its code, over the code as
+ *  it is now (repo_read_again.py). The Scouting Scan reads no code. Answers as the Scouting Scan does. */
+export const queueRepoReadCodeAgain = (slug) => post(`/api/projects/${encodeURIComponent(slug)}/read-code-again`);
 
 /* ── Catalogue scope (Curate, database: what gets catalogued) ────────────
  * web/routes/catalogue_scope.py. A declared, signed, dated choice stored in
@@ -864,14 +906,36 @@ export const removeProject = (slug) =>
  */
 export const removeDatabase = (slug) =>
   request(`/api/databases/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+/** P1: `children` is 'keep' (the default: they stay as top-level resources) or 'remove' (they go too). */
 export const removeFilesystem = (slug) =>
   request(`/api/filesystems/${encodeURIComponent(slug)}/`, { method: 'DELETE' });
+
+/** P1: remove a file system and the parts made resources of their own from it. `removeFilesystem` keeps them,
+ *  as resources of their own with the link cleared (the route's default, `children=keep`). */
+export const removeFilesystemAndParts = (slug) =>
+  request(`/api/filesystems/${encodeURIComponent(slug)}/?children=remove`, { method: 'DELETE' });
+
+/** P1 "Make it a resource": what the confirm offers for one folder, and the press itself. */
+export const getSubResourceOptions = (slug, locator, current = '') =>
+  get(`/api/filesystems/${encodeURIComponent(slug)}/sub-resources/options?locator=${encodeURIComponent(locator)}`
+    + `&current=${encodeURIComponent(current || '')}`);
+export const listFilesystemParts = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/sub-resources`);
+export const makeSubResource = (slug, body) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/sub-resources`, body);
 
 /** Dispatch to whichever of the three deletes above matches an
  *  `apiEntityType()`-translated entity type — the frontend's equivalent of
  *  `POST /{slug}/group`'s server-side dispatch by resource type
  *  (projects.py), since repo/database/filesystem deletion are three
  *  genuinely different registry operations with no single shared route. */
+/** Why this caller may not remove the resource, or '' when they may: the server's own rule (`resource_rights`,
+ *  `GET /api/resource-rights/{kind}/{slug}/removal`). The screens hide or disable Remove with these words; the
+ *  removal route asks again and stays the gate. `entityType` is the server's kind: repo, database, filesystem,
+ *  server, discovery_source, portal. */
+export const getRemovalRefusal = (entityType, slug) =>
+  get(`/api/resource-rights/${encodeURIComponent(entityType)}/${encodeURIComponent(slug)}/removal`)
+    .then((r) => (r && r.refusal) || '');
+
 export const removeEntity = (entityType, slug) =>
   entityType === 'database' ? removeDatabase(slug)
     : entityType === 'filesystem' ? removeFilesystem(slug)
@@ -1042,6 +1106,10 @@ export const suspendInvestigation = (slug) => post(`/api/investigations/${encode
 
 export const reopenInvestigation = (slug) => post(`/api/investigations/${encodeURIComponent(slug)}/reopen`);
 
+/** Give an investigation an owner (a Portal admin's or curator's act; 403 with words for anyone else). */
+export const setInvestigationOwner = (slug, owner) =>
+  put(`/api/investigations/${encodeURIComponent(slug)}/owner`, { owner });
+
 export const bindInvestigationEgeriaProject = (slug, {
   status = 'unset', egeriaProjectGuid = '', egeriaProjectQualifiedName = '', freeTextName = '',
 } = {}) =>
@@ -1090,10 +1158,19 @@ export const syncInvestigationEgeria = (slug) =>
 export const getInvestigationDispositions = (slug) =>
   get(`/api/investigations/${encodeURIComponent(slug)}/dispositions`);
 
-export const setInvestigationDisposition = (slug, entityType, entitySlug, disposition = '', rationale = '') =>
-  post(`/api/investigations/${encodeURIComponent(slug)}/dispositions/`
+export const setInvestigationDisposition = (slug, entityType, entitySlug, disposition = '', reason = '') =>
+  // The reason goes in the body: an address is kept by proxies and logs. Answers {decision_id}: the decision just
+  // recorded, which a reason can be added to (addDecisionReason).
+  request(`/api/investigations/${encodeURIComponent(slug)}/dispositions/`
        + `${encodeURIComponent(entityType)}/${encodeURIComponent(entitySlug)}`
-       + `?disposition=${encodeURIComponent(disposition)}&rationale=${encodeURIComponent(rationale)}`);
+       + `?disposition=${encodeURIComponent(disposition)}`,
+  { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ reason }) },
+  async (res) => ({ decision_id: res.headers?.get?.('X-RE-Decision') || '' }));
+
+/** Add the reason to a choice already saved: on that decision, whatever is open or has been chosen since. Once, and
+ *  only by the person who made it. */
+export const addDecisionReason = (decisionId, reason) =>
+  post(`/api/v1/decisions/${encodeURIComponent(decisionId)}/reason`, { reason });
 
 export const getInvestigationNextSteps = (slug) =>
   get(`/api/investigations/${encodeURIComponent(slug)}/next-steps`);

@@ -144,14 +144,17 @@ _PLACEMENT_SCAN, _PLACEMENT_SHOW = 500, 20
 
 
 def _recent_placements(registry=None) -> list[dict] | dict:
-    """The most recent step_runs rows that record a placement (TR-11 F-AB-3, R1), newest first. A registry that
+    """The most recent step_runs rows that record a placement (TR-11 F-AB-3, R1), newest first. Checks for changes are
+    kept in step_runs too and are never placed, so they are left out before the scan is cut off. A registry that
     cannot be read gives {"error": ...}, never an empty list that would read as "nothing ran"."""
+    from resource_explorer.change_check import STEP_KEY as CHANGE_CHECK
+
     try:
         if registry is None:
             from resource_explorer.registry import ProjectRegistry
 
             registry = ProjectRegistry()
-        rows = registry.query_step_runs(limit=_PLACEMENT_SCAN)
+        rows = registry.query_step_runs(limit=_PLACEMENT_SCAN, not_step_key=CHANGE_CHECK)
     except Exception as exc:  # noqa: BLE001 - reported in the payload
         return {"error": f"{type(exc).__name__}: {exc}"}
     out = []

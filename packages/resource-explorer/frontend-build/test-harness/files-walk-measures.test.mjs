@@ -124,6 +124,21 @@ test('a spent hashing budget is said on the card, and absent when the budget hel
   assert.equal(host.querySelector('[data-fs-measures-hash-budget]'), null);
 });
 
+test('S8g C3: the hashes say how much they cover: capped with its share of bytes, or full', async () => {
+  const { host, fs } = await setUp();
+  const capped = { state: 'capped', percent_bytes: '5%', words: 'capped: covers 5% of bytes · hashed 0 of 19,201 files' };
+  host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.re_only, EXT({ hashing: { ...EXT().hashing, coverage: capped } })));
+  const c = host.querySelector('[data-fs-measures-hash-coverage]');
+  assert.equal(c.getAttribute('data-fs-measures-hash-coverage'), 'capped');
+  assert.match(text(c), /capped: covers 5% of bytes · hashed 0 of 19,201 files/);
+  const full = { state: 'full', percent_bytes: '100%', words: 'full: every file under the limit was hashed · covers 100% of bytes' };
+  host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.re_only, EXT({ hashing: { ...EXT().hashing, coverage: full } })));
+  assert.equal(host.querySelector('[data-fs-measures-hash-coverage]').getAttribute('data-fs-measures-hash-coverage'), 'full');
+  host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.re_only, EXT({ hashing: { algorithm: 'SHA-256', limit_bytes: 0, off: true,
+    hashed_files: 0, coverage: capped } })));
+  assert.equal(host.querySelector('[data-fs-measures-hash-coverage]'), null, 'hashing off says so on its own line');
+});
+
 test('hashing off is said, not shown as zero files hashed', async () => {
   const { host, fs } = await setUp();
   host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.re_only, EXT({ hashing: { algorithm: 'SHA-256', limit_bytes: 0, off: true, hashed_files: 0 } })));
@@ -212,4 +227,17 @@ test('publishing the beside-Egeria measures posts and the re-read says what land
   assert.ok(calls.some((c) => c.method === 'POST' && /\/lake\/walk-extensions\/publish$/.test(c.url)));
   assert.match(text(host.querySelector('[data-fs-measures-published]')), /published · 8 of 8 annotations in Egeria/);
   assert.equal(host.querySelector('[data-fs-act="publish-measures"]'), null);
+});
+
+test('S8g A follow-up: the folders read as one pair, the server\'s words, the same as the Publish table', async () => {
+  const { host, fs } = await setUp();
+  const pair = { total: 350, with_files: 309, no_file: 41,
+    words: '350 folders below the top · 309 with files at or below them · 41 with no file at any depth',
+    note: 'including 41 with no file at any depth' };
+  host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.re_only, EXT({ folder_pair: pair })));
+  const m = host.querySelector('[data-fs-measures]');
+  assert.match(text(m.querySelector('[data-fs-measures-folders]')),
+    /Folders\s?350 folders below the top · 309 with files at or below them · 41 with no file at any depth/);
+  assert.match(text(m), /309 folders with files/, 'the summary counts folders below the top, not the top folder');
+  assert.doesNotMatch(text(m), /Folders holding files/);
 });

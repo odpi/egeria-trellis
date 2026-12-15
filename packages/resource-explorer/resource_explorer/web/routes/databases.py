@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from resource_explorer import decision_log
 from resource_explorer.web.routes._annotation_items import build_annotation_items
 from resource_explorer.credential_crypto import (
     CREDENTIAL_UNREADABLE_REASON,
@@ -738,11 +739,13 @@ async def run_single_database_analysis(slug: str, analysis_id: str,
         database_analysis_has_runner,
         database_analysis_needs_credentials,
     )
+    from resource_explorer.web.routes.curate import authorize_resource_write
 
     registry = ProjectRegistry()
     db = _get_database_for_use(registry, slug)
     if not db:
         raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
+    await authorize_resource_write(registry, "database", slug, write="start_action")     # the file systems' start rule
 
     if body is not None and body.db_pwd:
         return _start_override_analysis(registry, db, slug, analysis_id, body)
@@ -797,10 +800,12 @@ def run_database_chain(slug: str, body: DatabaseChainBody) -> dict:
     database is a 409 with words. No credential is asked for: the stored one, as the per-card Run."""
     from resource_explorer import database_chain
     from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.web.routes.curate import require_resource_write
 
     registry = ProjectRegistry()
     if not _get_database_for_use(registry, slug):
         raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
+    require_resource_write(registry, "database", slug, "start_action")      # the single Run's rule, once, before anything is queued
     if body.name not in database_chain.CHAINS_WORDS:
         raise HTTPException(status_code=422, detail=f"name must be one of: {', '.join(database_chain.CHAINS_WORDS)}; not {body.name!r}")
     return database_chain.enqueue(registry, slug, body.name)
@@ -858,6 +863,7 @@ def _start_override_analysis(registry, db, slug: str, analysis_id: str,
 
 
 @router.delete("/{slug}")
+@decision_log.route("remove", "remove", entity_type="database", choice={"removed": True})
 async def remove_database(slug: str) -> dict:
     """Remove a database from the registry."""
     from resource_explorer.registry import ProjectRegistry
@@ -866,7 +872,9 @@ async def remove_database(slug: str) -> dict:
     database = registry.get_database(slug, allow_unreadable=True)
     if not database:
         raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
-    
+    from resource_explorer.resource_rights import require_removal
+
+    require_removal(registry, "database", slug)     # 403 with words, before anything changes
     registry.remove_database(slug)
     return {"removed": slug}
 
@@ -1040,6 +1048,7 @@ async def _send_with_publish(registry, entity_type: str, slug: str, asset_guid: 
 
 
 @router.post("/{slug}/publish", response_model=PublishResult)
+@decision_log.route("publish", "publish", entity_type="database", stage="catalogue")
 async def publish_database_survey(slug: str, req: PublishRequest = PublishRequest()) -> PublishResult:
     """Publish the latest local database survey to Egeria.
 
@@ -1332,6 +1341,8 @@ def get_database_review(slug: str) -> dict:
 
 
 @router.put("/{slug}/review/verdict")
+@decision_log.route("proposal", lambda kw: decision_log.verdict_action(kw["body"].verdict),
+                    entity_type="database", stage="review", choice=lambda kw, r: decision_log.body_of(kw))
 def put_database_review_verdict(slug: str, body: DbReviewVerdictBody, request: Request) -> dict:
     """One signed confirm or reject on one data-class match. Nothing leaves Resource Explorer: Send writes to Egeria."""
     from resource_explorer import db_review
@@ -1351,6 +1362,7 @@ def put_database_review_verdict(slug: str, body: DbReviewVerdictBody, request: R
 
 
 @router.post("/{slug}/review/send-data-classes")
+@decision_log.route("publish", "publish", entity_type="database", stage="review")
 def send_database_data_classes(slug: str, request: Request) -> dict:
     """Send: each confirmed data-class match becomes a VALIDATED DataValueAssignment, and each sent match rejected since
     becomes DEPRECATED (`EgeriaDatabaseSurveyor.publish_confirmed_data_classes`). One Activity row per press.

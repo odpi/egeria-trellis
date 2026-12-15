@@ -301,14 +301,19 @@ def create_access_token(
     egeria_token: str,
     role: str = "user",
     display_name: Optional[str] = None,
+    role_claims: dict[str, Any] | None = None,
 ) -> str:
     """RE's session JWT, carrying the user's Egeria bearer token.
+
+    `role_claims` says where `role` came from (`egeria_roles.Role.claims`). A role without it is not honoured
+    (`egeria_roles.role_of_claims`): a session that only names a role is a user's.
 
     `exp` is capped at the Egeria token's own expiry by `trellis_auth`, so a
     session never outlives the credential it carries.
     """
     return _create_access_token(
-        user_id, egeria_token, auth_config(), role=role, display_name=display_name
+        user_id, egeria_token, auth_config(), role=role, display_name=display_name,
+        extra_claims=role_claims or None,
     )
 
 
@@ -359,11 +364,13 @@ def identity_from_claims(claims: Dict[str, Any]):
     which is precisely the coupling the ContextVar exists to remove.
     """
     from resource_explorer.a2a_auth import CallerIdentity
+    from resource_explorer.egeria_roles import role_of_claims, session_words
 
     return CallerIdentity(
         user_id=str(claims.get("user_id") or claims.get("sub") or "unknown"),
         egeria_token=claims.get("egeria_token") or None,
         auth_source="app-jwt",
-        role=str(claims.get("role") or "user"),
+        role=role_of_claims(claims),
         display_name=str(claims.get("display_name") or ""),
+        role_words=session_words(claims),
     )

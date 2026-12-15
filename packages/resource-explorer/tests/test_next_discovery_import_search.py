@@ -226,13 +226,14 @@ class TestDispositionCanBeSetBeforeImport:
         for d in ("tracking", "investigating", "recommended", "using", "abandoned", "ignored"):
             assert f"{d}:" in src  # DISPOSITION_EMOJI keys
 
-    def test_hidden_dispositions_prompt_for_a_reason(self):
+    def test_every_disposition_offers_an_optional_reason(self):
         src = _discovery_import_src()
         fn = src[src.index("async function setRowDisposition"):]
         fn = fn[:fn.index("\n}\n")]
-        assert "HIDDEN_DISPOSITIONS.has(disposition)" in fn
-        assert "inPagePrompt" in fn
+        assert "HIDDEN_DISPOSITIONS" not in fn          # not only the ones that hide a row
+        assert "inPagePrompt" not in fn                 # one press saves; "add a reason" follows
+        assert "data-add-reason" in src and "askLateReason" in src
 
     def test_disposition_write_goes_through_the_shared_endpoint(self):
         src = _discovery_import_src()
-        assert "setDisposition(r.html_url, disposition, reason)" in src
+        assert "setDisposition(r.html_url, disposition)" in src

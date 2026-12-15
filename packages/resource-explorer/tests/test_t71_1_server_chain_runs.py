@@ -323,7 +323,7 @@ def test_a_database_overview_is_one_run_of_its_scouting_steps(world, monkeypatch
     assert body["status"] == "started" and len(registry.list_runs(kind=DB_KIND)) == 1
     assert _execute_one(registry) is not None
     assert [a for a, _ in ran] == [a for a, _ in DATABASE_SCOUTING_STEPS], "every step, in order, past the failed one"
-    assert all(where == "Start" for _, where in ran)
+    assert all(where == "Resource Explorer Home" for _, where in ran)
     chain_row = registry.get_activity(body["activity_id"])
     d = _detail(chain_row)
     assert chain_row["status"] == "error" and d["failed"] == ["Row counts: row_count_snapshot broke"]

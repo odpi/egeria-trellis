@@ -91,6 +91,9 @@ abandoned, with nothing on the record about why it was adopted. So: **prompt for
 a reason when a verdict reverses a terminal one, never on a first verdict.** No
 data for that case yet, as you say; the prompt should exist before there is.
 
+> **Replaced. Decision (project owner, 2026-12-15):** "the reason for a change can be blank". Every control that sets a
+> disposition now offers an optional reason; a reversal still asks, and accepts a blank answer.
+
 ## 5 · Databases and filesystems have no disposition — say so where it is missed
 
 *You can only record a verdict about a repo* is a finding, and it should be

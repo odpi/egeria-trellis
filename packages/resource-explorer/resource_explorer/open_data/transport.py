@@ -162,3 +162,12 @@ class HttpTransport:
                 return bytes(buf), size if size is not None else len(buf), False
 
         return _reaching(url, attempt)
+
+    def head(self, url: str, timeout: float = 10.0) -> tuple[int, dict]:
+        """One HEAD: (status, headers). Reads no body; a redirect is followed. Used by Check for changes, which compares
+        ETag, Last-Modified and Content-Length (change_check.head). A failure to reach the server raises."""
+        import httpx
+
+        resp = httpx.head(url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"},
+                          timeout=httpx.Timeout(timeout, connect=timeout), follow_redirects=True)
+        return resp.status_code, dict(resp.headers)

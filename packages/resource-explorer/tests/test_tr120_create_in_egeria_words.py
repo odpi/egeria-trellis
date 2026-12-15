@@ -29,7 +29,10 @@ def client(reg, monkeypatch):
     from resource_explorer.web.routes import investigations as routes
 
     monkeypatch.setattr(routes, "_registry", lambda: reg)
-    return TestClient(app)
+    from resource_explorer.auth import create_access_token
+
+    # /api/investigations refuses a signed-out caller
+    return TestClient(app, headers={"Authorization": "Bearer " + create_access_token(user_id="tr120", egeria_token="t")})
 
 
 def test_an_api_create_with_the_egeria_binding_says_the_project_is_not_created_yet(client):

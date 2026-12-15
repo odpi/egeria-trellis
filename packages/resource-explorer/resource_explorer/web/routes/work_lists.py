@@ -16,6 +16,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from resource_explorer import decision_log
 from resource_explorer.work_lists import WorkLists
 
 log = logging.getLogger(__name__)
@@ -129,6 +130,15 @@ async def list_work_lists(investigation: str = "") -> list[dict]:
 
 
 @router.post("/")
+@decision_log.route("define", "create", entity_type="work_list", stage="scouting",
+                    entity_slug=decision_log.result_slug,
+                    root=lambda kw: ("work_list", decision_log.result_slug(kw)),
+                    choice=lambda kw, r: {"display_name": decision_log.body_of(kw)["display_name"],
+                                          "entity_type": kw["body"].entity_type,
+                                          "investigation": kw["body"].investigation,
+                                          "members": [*kw["body"].entity_slugs,
+                                                      *(m.entity_slug for m in kw["body"].members
+                                                        if getattr(m, "entity_slug", ""))][:200]})
 async def create_work_list(body: WorkListCreate, request: Request) -> dict:
     from resource_explorer.member_assets import MEMBER_ENTITY_TYPES
 
@@ -216,13 +226,13 @@ async def enqueue_batch(body: BatchRunRequest, request: Request) -> dict:
             status_code=400,
             detail=f"unknown analysis {body.analysis_id!r}: {exc}") from exc
 
-    # Brief Z3: each member's Egeria write is checked as the caller (`egeria_work_access.batch_refusal`, the one
-    # decision); a refused member gets no run and comes back in `not_permitted` with its words, the rest run.
+    # Each member is checked as the caller (`egeria_work_access.start_batch_refusal`): the single Run's start rule, then its
+    # Egeria write. A refused member gets no run and comes back in `not_permitted` with its words, the rest run.
     # Nothing permitted at all is a 403. Off the event loop: the check may read Egeria (bounded).
     import asyncio
 
     from resource_explorer.workflows.curate import CurationDenied
-    from resource_explorer.workflows.egeria_work_access import batch_refusal
+    from resource_explorer.workflows.egeria_work_access import start_batch_refusal
     from resource_explorer.zone_access import EgeriaAccessReader
 
     registry = wls.registry
@@ -231,7 +241,7 @@ async def enqueue_batch(body: BatchRunRequest, request: Request) -> dict:
         return await asyncio.to_thread(
             wls.enqueue_batch, body.analysis_id, slugs,
             work_list_slug=body.work_list_slug, requested_by=_requested_by(),
-            entity_type=entity_type, refusal=lambda s: batch_refusal(registry, entity_type, s, reader=reader))
+            entity_type=entity_type, refusal=lambda s: start_batch_refusal(registry, entity_type, s, reader=reader))
     except CurationDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
@@ -246,7 +256,7 @@ async def enqueue_per_kind(slug: str, body: PerKindRunRequest) -> dict:
 
     from resource_explorer.workflows.analysis import resolve_analysis_plan
     from resource_explorer.workflows.curate import CurationDenied
-    from resource_explorer.workflows.egeria_work_access import batch_refusal
+    from resource_explorer.workflows.egeria_work_access import start_batch_refusal
     from resource_explorer.zone_access import EgeriaAccessReader
 
     wls = WorkLists()
@@ -276,7 +286,7 @@ async def enqueue_per_kind(slug: str, body: PerKindRunRequest) -> dict:
     try:
         return await asyncio.to_thread(
             wls.enqueue_per_kind, body.analyses, held, work_list_slug=slug, requested_by=_requested_by(),
-            refusal_for=lambda kind: (lambda s: batch_refusal(registry, kind, s, reader=reader)))
+            refusal_for=lambda kind: (lambda s: start_batch_refusal(registry, kind, s, reader=reader)))
     except CurationDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
@@ -337,8 +347,13 @@ def list_set_steps(slug: str) -> dict:
 @router.post("/{slug}/set-steps/{step}/run")
 def run_set_step_route(slug: str, step: str) -> dict:
     """Run one set step over the list's members as they are now: one producing run, a result per member, one roll-up. Egeria
-    dispatch of set steps is out of scope; this runs in RE and stores in RE's registry."""
+    dispatch of set steps is out of scope; this runs in RE and stores in RE's registry.
+
+    It gives each member a result, so each is asked the single Run's start rule: the run is over the permitted members,
+    the others are named in `not_permitted`, and it is a 403 only when every member is refused."""
     from resource_explorer.surveyors.survey_step_host import discover_set_steps, run_set_step, set_members
+    from resource_explorer.workflows.egeria_work_access import all_refused_words, per_member, start_refusal
+    from resource_explorer.zone_access import EgeriaAccessReader
 
     who = _requested_by()
     if not who:
@@ -354,8 +369,14 @@ def run_set_step_route(slug: str, step: str) -> dict:
                      if n == step), None)
     if manifest is None:
         raise HTTPException(status_code=404, detail=f"no set step {step!r} is installed for this list's members")
+    reader = EgeriaAccessReader()      # one run: controls and accounts read once
+    members, refused = per_member(members, lambda m: start_refusal(wls.registry, m[0], m[1], reader=reader))
+    if not members:
+        raise HTTPException(status_code=403, detail=all_refused_words(refused))
+    not_permitted = [{"entity_slug": s, "entity_type": kind, "words": why} for (kind, s), why in refused]
     try:
-        return {**run_set_step(manifest, wls.registry, slug, members), "requested_by": who}
+        return {**run_set_step(manifest, wls.registry, slug, members), "requested_by": who,
+                "not_permitted": not_permitted, "skipped": len(not_permitted)}
     except Exception as exc:  # noqa: BLE001 - the step's refusal is the answer, in its words
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -391,6 +412,8 @@ class HiddenBody(BaseModel):
 
 
 @router.put("/{slug}/hidden")
+@decision_log.route("define", "hide", entity_type="work_list", stage="scouting", before=decision_log.work_list_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"hidden": bool(kw["body"].hidden)})
 async def set_work_list_hidden(slug: str, body: HiddenBody) -> dict:
     """Hide or unhide the list for the signed-in person only (W38). Anyone may, for themselves."""
     wls = WorkLists()
@@ -419,6 +442,9 @@ def _may_delete(request: Request, wl: dict, caller: str) -> bool:
 
 
 @router.delete("/{slug}")
+@decision_log.route("define", "delete", entity_type="work_list", stage="scouting", before=decision_log.work_list_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"deleted": True,
+                                               "members": len(pre["item"].get("members") or pre["item"].get("entity_slugs") or [])})
 async def delete_work_list(slug: str, request: Request) -> dict:
     """Remove the list locally. Any Egeria Collection it published stays.
 
@@ -455,6 +481,8 @@ async def delete_work_list(slug: str, request: Request) -> dict:
 
 
 @router.post("/{slug}/members")
+@decision_log.route("define", "add_member", entity_type="work_list", stage="scouting", before=decision_log.work_list_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"entity_slug": kw["body"].entity_slug, "entity_type": kw["body"].entity_type})
 async def set_member(slug: str, body: MemberUpdate) -> dict:
     from resource_explorer.member_assets import MEMBER_ENTITY_TYPES
 
@@ -472,6 +500,8 @@ async def set_member(slug: str, body: MemberUpdate) -> dict:
 
 
 @router.delete("/{slug}/members/{entity_slug}")
+@decision_log.route("define", "remove_member", entity_type="work_list", stage="scouting", before=decision_log.work_list_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"entity_slug": kw["entity_slug"], "entity_type": kw.get("entity_type") or ""})
 async def remove_member(slug: str, entity_slug: str, entity_type: str = "") -> dict:
     """Remove one member. `entity_type` is needed only when two kinds in the list share the slug (422 otherwise)."""
     wls = WorkLists()
@@ -484,7 +514,14 @@ async def remove_member(slug: str, entity_slug: str, entity_type: str = "") -> d
     return wls.get(slug)
 
 
+#: A list linked to an investigation the caller may not see: refused without naming it (review of #1246).
+UNLINK_HIDDEN_WORDS = "This list belongs to an investigation you can't change."
+
+
 @router.put("/{slug}/investigation")
+@decision_log.route("define", "attach", entity_type="work_list", stage="scouting", before=decision_log.work_list_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: decision_log.changes(pre["item"], {"investigation": kw["body"].investigation})
+                    or {"unchanged": True})
 async def link_investigation(slug: str, body: LinkInvestigation) -> dict:
     """Tag a saved list with the investigation it belongs to (or untag it).
 
@@ -492,16 +529,39 @@ async def link_investigation(slug: str, body: LinkInvestigation) -> dict:
     investigation happened to be current; nothing could set it afterwards.
     """
     wls = WorkLists()
-    if not wls.get(slug):
+    wl = wls.get(slug)
+    if not wl:
         raise HTTPException(status_code=404, detail=f"work list {slug!r} not found")
-    if body.investigation and not wls.registry.get_investigation(body.investigation):
+    inv = wls.registry.get_investigation(body.investigation) if body.investigation else None
+    if body.investigation and not inv:
         raise HTTPException(status_code=404,
                             detail=f"Investigation {body.investigation!r} not found")
+    from resource_explorer.investigation_rights import caller_refusal
+
+    # W8 row 24 (review of #1246): linking a list to an investigation, or taking it off one, changes what that
+    # investigation holds, so both ends answer to the investigation's own rule, before anything is written.
+    if inv:
+        refused = caller_refusal(inv)
+        if refused:
+            raise HTTPException(status_code=403, detail=refused)
+    was = str(wl.get("investigation") or "")
+    if was and was != body.investigation:
+        # The list's current investigation is read WITHOUT the caller's visibility filter: one private to someone
+        # else reads as None to the caller, and the check would be skipped. Its refusal never names it.
+        from resource_explorer.registry import SHARED_USER_ID
+
+        current = wls.registry.get_investigation(was, user_id=SHARED_USER_ID)
+        if current and caller_refusal(current):
+            seen = wls.registry.get_investigation(was)
+            raise HTTPException(status_code=403, detail=caller_refusal(current) if seen else UNLINK_HIDDEN_WORDS)
     wls.set_investigation(slug, body.investigation)
     return wls.get(slug)
 
 
 @router.post("/{slug}/add-to-investigation")
+@decision_log.route("define", "attach", entity_type="work_list", stage="scouting", before=decision_log.work_list_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"added_to_investigation": kw["body"].investigation,
+                                               "entity_slugs": list(kw["body"].entity_slugs or [])[:200]})
 async def add_to_investigation(slug: str, body: AddToInvestigation) -> dict:
     """Put this list's members (or the ticked subset) in an investigation's scope.
 
@@ -522,6 +582,11 @@ async def add_to_investigation(slug: str, body: AddToInvestigation) -> dict:
     if not inv:
         raise HTTPException(status_code=404,
                             detail=f"Investigation {body.investigation!r} not found")
+    from resource_explorer.investigation_rights import caller_refusal
+
+    refused = caller_refusal(inv)           # W8 row 24: the members route's own rule, before anything is written
+    if refused:
+        raise HTTPException(status_code=403, detail=refused)
     if inv.get("status") not in (None, "", "open"):
         raise HTTPException(
             status_code=409,
@@ -561,6 +626,9 @@ async def add_to_investigation(slug: str, body: AddToInvestigation) -> dict:
 
 
 @router.post("/{slug}/promote")
+@decision_log.route("promote", "promote", entity_type="work_list", stage="scouting", atomic=True,
+                    root=lambda kw: ("work_list", kw["slug"]),
+                    choice=lambda kw, r: {"survivors": list(kw["body"].survivors)[:200]})
 async def promote(slug: str, body: PromoteRequest) -> dict:
     """The survivors become a new, narrower list that records its parent."""
     try:
@@ -588,6 +656,8 @@ async def reapply(slug: str, body: ReapplyRequest) -> dict:
 
 
 @router.post("/{slug}/publish")
+@decision_log.route("publish", "publish", entity_type="work_list", stage="scouting",
+                    root=lambda kw: ("work_list", kw["slug"]))
 async def publish(slug: str) -> dict:
     """Publish to Egeria as a `WorkingSet` Collection.
 

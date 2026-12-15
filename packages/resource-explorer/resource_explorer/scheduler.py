@@ -77,6 +77,7 @@ import time
 
 log = logging.getLogger(__name__)
 
+from resource_explorer import change_check
 from resource_explorer.quality_batch import WORK_LIST_ENTITY, run_scheduled_batch
 from resource_explorer.registry import TARGET_ANALYSIS, TARGET_SURVEY
 
@@ -227,6 +228,18 @@ def _readback_pass() -> None:
             _drain_egeria_outbox()
         except Exception:
             log.exception("Egeria outbox drain iteration failed")
+        try:
+            _settle_cli_survey_waits()
+        except Exception:
+            log.exception("Settling pending CLI database surveys failed")
+
+
+def _settle_cli_survey_waits() -> None:
+    """Close the CLI database surveys still pending (cli_survey_waits). No open row: no Egeria call."""
+    from resource_explorer import cli_survey_waits
+    from resource_explorer.registry import ProjectRegistry
+
+    cli_survey_waits.settle(ProjectRegistry())
 
 
 def _drop_expired_previous_indexes() -> None:
@@ -491,9 +504,15 @@ def _run_due() -> None:
         analysis_name = _analysis_display_name(entity_type, analysis_id)
         batch_result: dict = {}
         survey_report: dict = {}
+        check: dict = {}
         try:
             batch_key = (entity_slug, analysis_id)
-            if entity_type == WORK_LIST_ENTITY:
+            if analysis_id == change_check.STEP_KEY:
+                # Not as the schedule's creator: the trace says the schedule noticed it, and names who set it.
+                entity_name, entity_location, errors = _run_change_check(
+                    entity_type, entity_slug, registry, actor=change_check.SCHEDULE_ACTOR,
+                    set_by=(sched.get("created_by") or "").strip(), report=check)
+            elif entity_type == WORK_LIST_ENTITY:
                 # Quality Q3: a schedule on a work list runs the definition across its members as they are now,
                 # one queued run per database, skipping each whose inventory did not change (`quality_batch`).
                 with _as_schedule_creator(sched):
@@ -539,7 +558,8 @@ def _run_due() -> None:
                                  "members": [{k: o.get(k) for k in ("entity_slug", "outcome", "words", "run_id")}
                                              for o in batch_result["members"]]})
         try:
-            activity_id = log_survey(
+            # A check wrote its own Activity row. A second, 'survey' row would be counted as a survey of the resource.
+            activity_id = (check.get("activity_id") or "") if check else log_survey(
                 registry=registry,
                 entity_type=entity_type,
                 entity_slug=entity_slug,
@@ -585,6 +605,19 @@ def _check_subscriptions(entity_type: str, entity_slug: str, analysis_id: str, e
         return
 
     now = _now_iso()
+    if analysis_id == change_check.STEP_KEY:
+        headline, words = change_check.scheduled_news(registry, entity_type, entity_slug)
+        for sub in subs:
+            registry.record_subscription_checked(sub["id"], now)
+            if not headline:
+                continue
+            try:
+                log_rfa(registry=registry, entity_type=entity_type, entity_slug=entity_slug, entity_name=entity_name,
+                        status="pending", summary=f"{sub['label'] or entity_name}: {headline}", detail=words)
+                registry.record_subscription_notified(sub["id"], now)
+            except Exception:
+                log.exception("Scheduler: failed to deliver notification for subscription %s", sub["id"])
+        return
     # Database analyses persist to structured tables, not to
     # project_analysis_findings/metrics (those are repo-only — FK'd to
     # projects(slug)), so the generic findings/metrics-backed detector has
@@ -629,6 +662,8 @@ def _analysis_display_name(entity_type: str, analysis_id: str) -> str:
     """Best-effort human-readable name for the summary line — falls back to
     the raw id (e.g. a Discovery Survey Definition's qualified_name, which
     isn't in the local analysis_catalog) if no catalog entry matches."""
+    if analysis_id == change_check.STEP_KEY:
+        return change_check.DISPLAY_NAME
     try:
         from resource_explorer.surveyors.analysis_catalog_reader import get_analyses
         for a in get_analyses(entity_type, include_egeria_live=False):
@@ -667,6 +702,11 @@ def _execute(
     Dispatch — see module docstring for the (a)/(b)/(c)/(d) breakdown
     (database) and the repo-specific paragraph beneath it.
     """
+    if analysis_id == change_check.STEP_KEY:
+        # "Run now" on a check's schedule: the same check, as whoever pressed (the timer has its own branch).
+        from resource_explorer.run_queue import requested_by as presser
+
+        return _run_change_check(entity_type, entity_slug, registry, actor=presser() or "", report=report)
     if entity_type == WORK_LIST_ENTITY:
         # "Run now" on a work-list schedule (the timer goes through `_run_due`'s own branch, which keeps the
         # per-member outcomes for its activity row): the same batch, as whoever pressed.
@@ -688,6 +728,26 @@ def _execute(
 
 
 OPEN_DATA_ENTITY = "open_data"
+
+
+def _run_change_check(entity_type: str, slug: str, registry, *, actor: str, set_by: str = "",
+                      report: dict | None = None) -> tuple[str, str, list[str]]:
+    """Check for changes on a schedule (or its "run now"): asks the source and keeps the answer. It only flags: it
+    starts no survey and no import, whatever the answer. "Could not tell" is an answer, so it is not an error; a check
+    that was refused (the resource is gone, one is already running) is, and gets its own Activity row."""
+    from resource_explorer.activity_logger import log_press
+
+    try:
+        answer = change_check.run_check(registry, entity_type, slug, actor=actor, set_by=set_by)
+    except change_check.CheckRefused as exc:
+        refused = {"activity_id": log_press(registry, entity_type, slug, slug, what=change_check.DISPLAY_NAME,
+                                            outcome=exc.words, by=actor, status="error")}
+        if report is not None:
+            report.update(refused)
+        return (slug, "", [exc.words])
+    if report is not None:
+        report.update(answer)
+    return (change_check._resolve(registry, answer["kind"], answer["slug"])[1], "", [])
 
 
 def _run_open_data(slug: str, analysis_id: str, registry) -> tuple[str, str, list[str]]:

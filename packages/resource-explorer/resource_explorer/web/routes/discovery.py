@@ -37,6 +37,8 @@ import logging
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
 
+from resource_explorer import decision_log
+
 router = APIRouter()
 
 # Referenced by discover_from_list's unreachable-URL reporting. Its absence
@@ -563,9 +565,21 @@ class DispositionResponse(BaseModel):
     status: str
     github_url: str
     disposition: str
+    decision_id: str = ""      # the decision just recorded: a reason may be added to it (POST /api/v1/decisions/{id}/reason)
+
+
+def _reason(text: str) -> str:
+    """The reason as it is kept, or a 400 that says how long it may be. Asked before anything is written."""
+    from resource_explorer import disposition_reasons
+
+    try:
+        return disposition_reasons.check(text)
+    except disposition_reasons.ReasonRefused as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
 
 
 @router.post("/disposition", response_model=DispositionResponse)
+@decision_log.recorded("disposition", "by-request")
 async def set_repo_disposition(body: DispositionRequest) -> DispositionResponse:
     """The one write endpoint every disposition control calls — the
     Scouting overview card for a registered repo, and each row's control in
@@ -578,13 +592,19 @@ async def set_repo_disposition(body: DispositionRequest) -> DispositionResponse:
             detail=f"Invalid disposition '{body.disposition}' — must be one of {sorted(_VALID_DISPOSITIONS)}",
         )
 
+    reason = _reason(body.reason)
     registry = ProjectRegistry()
     project = registry.get_by_github_url(body.github_url)
-    registry.set_disposition(
-        body.github_url, body.disposition, reason=body.reason,
-        resource_slug=project.slug if project else "",
-    )
-    return DispositionResponse(status="ok", github_url=body.github_url, disposition=body.disposition)
+    entity_slug = registry.resolve_repo_entity_slug(body.github_url)
+    previous = (registry.get_disposition(body.github_url) or {}).get("disposition", "")
+    with decision_log.disposition_decision(registry, "repo", entity_slug, body.disposition, previous,
+                                           _VALID_DISPOSITIONS, stage="scouting", reason=reason) as d:
+        d.choice["history_id"] = registry.set_disposition(
+            body.github_url, body.disposition, reason=reason,
+            resource_slug=project.slug if project else "",
+        )
+    return DispositionResponse(status="ok", github_url=body.github_url, disposition=body.disposition,
+                               decision_id=d.id)
 
 
 # ── named discovery sources (D1/D2) ─────────────────────────────────────────
@@ -666,11 +686,15 @@ async def create_discovery_source(body: DiscoverySourceCreate) -> DiscoverySourc
 
 
 @router.delete("/sources/{slug}")
+@decision_log.route("remove", "remove", entity_type="discovery_source", choice={"removed": True})
 async def delete_discovery_source(slug: str) -> dict:
     from resource_explorer.registry import ProjectRegistry
     registry = ProjectRegistry()
     if not registry.get_discovery_source(slug):
         raise HTTPException(status_code=404, detail=f"Discovery source '{slug}' not found")
+    from resource_explorer.resource_rights import require_removal
+
+    require_removal(registry, "discovery_source", slug)   # held by no investigation: an admin's or curator's
     registry.delete_discovery_source(slug)
     return {"removed": slug}
 
@@ -811,6 +835,7 @@ class DepthOfferDispositionRequest(BaseModel):
 
 
 @router.post("/disposition/depth-offer")
+@decision_log.recorded("proposal", "by-request")
 async def record_depth_offer_route(body: DepthOfferDispositionRequest) -> dict:
     """Record the outcome of the /next pane's DepthOffer (designer,
     2026-09-13) on the latest disposition-history row for this url — once
@@ -834,11 +859,18 @@ async def record_depth_offer_route(body: DepthOfferDispositionRequest) -> dict:
         )
 
     registry = ProjectRegistry()
+    action = decision_log.depth_offer_action(body.outcome)
     try:
-        return registry.record_depth_offer(
-            body.github_url, body.outcome, body.analysis_ids, body.run_ids,
-            decided_by=requested_by(),
-        )
+        # The DepthOffer's verdict. Its offer (the analyses proposed) is not sent to this route: not recorded.
+        with decision_log.decision(registry, "proposal", action, entity_type="repo",
+                                   entity_slug=registry.resolve_repo_entity_slug(body.github_url), stage="scouting",
+                                   offer=decision_log.NOT_RECORDED,
+                                   choice={"outcome": body.outcome, "analysis_ids": list(body.analysis_ids),
+                                           "run_ids": list(body.run_ids)}):
+            return registry.record_depth_offer(
+                body.github_url, body.outcome, body.analysis_ids, body.run_ids,
+                decided_by=requested_by(),
+            )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -849,9 +881,14 @@ async def record_depth_offer_route(body: DepthOfferDispositionRequest) -> dict:
 async def get_disposition_history(github_url: str) -> list[dict]:
     """Every disposition ever set for a repo, oldest first — backs the
     Scouting Disposition sub-tab's timeline view ("Scouting workflow
-    redesign" plan, D6)."""
+    redesign" plan, D6). Each says its reason, or that none was given or
+    recorded, or that this reader may not see it; those chosen inside an
+    investigation the reader can see are listed too, labelled with it."""
+    from resource_explorer import disposition_reasons
     from resource_explorer.registry import ProjectRegistry
-    return ProjectRegistry().get_disposition_history(github_url)
+
+    registry = ProjectRegistry()
+    return disposition_reasons.history(registry, "repo", registry.resolve_repo_entity_slug(github_url))
 
 
 # ── entity-generic disposition (database/filesystem) ────────────────────────
@@ -880,6 +917,7 @@ class EntityDispositionResponse(BaseModel):
     entity_type: str
     entity_slug: str
     disposition: str
+    decision_id: str = ""
 
 
 @router.get("/disposition/{entity_type}/{slug}")
@@ -892,6 +930,7 @@ async def get_entity_disposition_route(entity_type: str, slug: str) -> dict:
 
 
 @router.post("/disposition/{entity_type}/{slug}", response_model=EntityDispositionResponse)
+@decision_log.recorded("disposition", "by-request")
 async def set_entity_disposition_route(
     entity_type: str, slug: str, body: EntityDispositionRequest,
 ) -> EntityDispositionResponse:
@@ -903,16 +942,23 @@ async def set_entity_disposition_route(
             status_code=400,
             detail=f"Invalid disposition '{body.disposition}' — must be one of {sorted(_VALID_DISPOSITIONS)}",
         )
-    ProjectRegistry().set_disposition_for_entity(
-        entity_type, slug, body.disposition, reason=body.reason,
-    )
+    reason = _reason(body.reason)
+    registry = ProjectRegistry()
+    previous = (registry.get_disposition_for_entity(entity_type, slug) or {}).get("disposition", "")
+    with decision_log.disposition_decision(registry, entity_type, slug, body.disposition, previous,
+                                           _VALID_DISPOSITIONS, stage="scouting", reason=reason) as d:
+        d.choice["history_id"] = registry.set_disposition_for_entity(
+            entity_type, slug, body.disposition, reason=reason,
+        )
     return EntityDispositionResponse(
-        status="ok", entity_type=entity_type, entity_slug=slug, disposition=body.disposition,
+        status="ok", entity_type=entity_type, entity_slug=slug, disposition=body.disposition, decision_id=d.id,
     )
 
 
 @router.get("/disposition-history/{entity_type}/{slug}")
 async def get_entity_disposition_history_route(entity_type: str, slug: str) -> list[dict]:
     """The database/filesystem sibling of `GET /disposition-history` above."""
+    from resource_explorer import disposition_reasons
     from resource_explorer.registry import ProjectRegistry
-    return ProjectRegistry().get_disposition_history_for_entity(entity_type, slug)
+
+    return disposition_reasons.history(ProjectRegistry(), entity_type, slug)

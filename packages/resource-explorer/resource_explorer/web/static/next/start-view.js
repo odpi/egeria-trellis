@@ -19,21 +19,31 @@
  *
  * app.js owns navigation: `mountStart(host, deps)` is given `onOpen(link)` (open the workbench at a link) and
  * `onAdd(kind)` (open that kind's existing register flow). Pure functions are exported for the tests. */
-import { getStartCards, getStartCard, queueRepoScoutingScan, getFolderSurvey,
+import { getStartCards, getStartCard, queueRepoScoutingScan, queueRepoReadCodeAgain, getFolderSurvey,
   queueFilesystemPress, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData,
   attachFilesystemRoot, runFilesystemStageSurvey, runDatabaseChain, runFilesystemWithPrerequisites,
-  removeInvestigationMember } from '/static/re-api.js';
+  removeInvestigationMember, withdrawPublishWait, acceptMountSource, startChangeCheck } from '/static/re-api.js';
+import { CHECK_WORDS } from '/static/next/change-checks.js';
 import { kindNoun, kindTitle } from '/static/next/kind-names.js';
-import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, runStageSurvey } from '/static/next/fs-stage-survey.js';
+import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, askMessage, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { QUEUE_WORDS, pressLineOf, followPress } from '/static/next/fs-press-queue.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
 import { ago } from '/static/next/format.js';
+import { detailsKey } from '/static/next/sections.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /** Placeholder words, in one table, for the wording pass (slice c). */
 export const START_WORDS = {
-  title: 'Start',
+  readCodeTitle: 'Read the code and survey it again?',
+  readCodeYes: 'Survey again',
+  partOf: 'Part of',                // P1: a part names the resource it is in
+  // P1: a resource counts the parts made resources of their own, and opens their list. Not "sub-resources": that word
+  // stays off the screen (wording-component-files-blueprint.test.mjs).
+  subResources: 'Resources inside it',
+  // The project owner's naming rule (2026-12-14, "Go with Home"): the header button says Home, beside "Resource
+  // Explorer"; every heading, help text and message says "Resource Explorer Home". The view's id stays `start`.
+  title: 'Resource Explorer Home',
   scope: (words) => `Showing ${words}.`,
   add: 'Add a resource',
   addKind: (kind) => `Add ${kind === 'open_data' ? 'open data' : `a ${kindNoun(kind)}`}`,
@@ -51,7 +61,11 @@ export const START_WORDS = {
   // Says what it counts: any run on the resource (its newest activity row), not a survey, so "last activity 15d ago"
   // beside "Not surveyed yet" is no contradiction (the project owner's walk).
   lookedAt: (iso) => (iso ? `last activity ${ago(iso)}` : 'no activity yet'),
-  inFlight: (words) => `Running now: ${words}`,
+  // S8e: one line while a run is in flight, "Running: <step> · started <time>"; a bare "Running…" is never the step.
+  inFlight: (words, since = '') => {
+    const w = /^running…?$/i.test(String(words || '').trim()) ? '' : String(words || '').trim();
+    return `Running: ${w || 'a run'}${since ? ` · started ${when(since)}` : ''}`;
+  },
   runFailed: (why) => `the quick overview did not start: ${why}`,
   busy: 'Working…',
   busyHelp: 'A run is in progress; this card follows it.',
@@ -60,6 +74,14 @@ export const START_WORDS = {
   lastFailed: (why) => `The last run failed: ${why}`,
   why: 'Why?',
   takenOut: 'Taken out of the investigation. Publish it again when you are ready.',
+  // A publish waiting for a private investigation's owner (publish_waits): a wait, never a run in flight.
+  withdraw: 'Withdraw',
+  withdrawTitle: 'Withdraw this publish?',
+  withdrawAsk: 'It will not be published unless someone publishes it again. The wait stays in the activity log.',
+  withdrawn: 'Withdrawn: not published.',
+  withdrawFailed: (why) => `It could not be withdrawn: ${why}`,
+  sourceAccepted: (words) => `Source accepted: ${words}. Walk it again when you are ready.`,
+  acceptFailed: (why) => `The source was not accepted: ${why}`,
   countedOn: (iso) => `(counted ${String(iso || '').slice(0, 10)})`,
   started: 'started; this card updates when it finishes',
   noNeeds: 'Nothing needs you right now.',
@@ -72,6 +94,7 @@ export const START_WORDS = {
   reachRefused: (sentence) => `The reach check says: ${sentence}. Nothing was surveyed.`,
   reachNotRun: (why) => `The reach check could not run (${why}). Nothing was surveyed.`,
   openSurveyStep: 'Open the Survey card in the workbench',
+  notSurveyedYet: 'Not surveyed yet.',
   notSurveyed: (labels, canOverview) => `Not surveyed yet. ${canOverview ? 'Get a quick overview' : 'Survey it in the workbench'} to count ${labels}.`,
 };
 
@@ -131,6 +154,8 @@ const linkAttr = (link) => esc(JSON.stringify(link || {}));
  *  one gets the meaning by hover alone (T71-4 Part 4). Each line is about 12 words or fewer. */
 export const helpAttr = (text) => (text ? `title="${esc(text)}" aria-description="${esc(text)}"` : '');
 
+/** Survey again for a repository whose code a check found changed (repo_read_again.py RUN). */
+const READ_CODE_AGAIN = 'repo_read_code_again';
 /** What the card's one button does, by its state (start_summary.BUTTON_WORDS). */
 export const BUTTON_HELP = {
   // Not "changes nothing in Egeria": where Egeria leads a file system's survey, this starts Egeria's Folder Survey,
@@ -140,6 +165,7 @@ export const BUTTON_HELP = {
   attach_overview: 'Writes the root folder to Egeria, then runs the Scouting steps.',
   lab_overview: 'Runs the Scouting steps. Lab: nothing is sent to Egeria.',
   survey_again: 'Runs the quick overview again to bring the numbers up to date.',
+  read_code_again: 'Downloads the code and surveys it again. Says how long first.',
   match: "Matches the profiled columns to Egeria's data classes. Nothing is sent.",
   match_prerequisites: 'Profiles the data files first, then matches them. Nothing is sent.',
   review: 'Opens the data classes to confirm or reject each one.',
@@ -158,8 +184,11 @@ export const LINE_HELP = {
   stale: 'The last survey or import is out of date.',
   lastFailed: 'The newest run on this resource failed; the reason is shown.',
   takeOut: 'Asks first, then removes it from your private investigation.',
+  wait: 'A publish waiting for its owner. It expires if nobody publishes it.',
+  acceptSource: 'Asks first, then keeps where the path comes from now.',
   inFlight: 'A run is in progress; this card follows it.',
   status: 'When this resource was last surveyed, matched or read.',
+  check: 'What the source said when it was last asked if it changed.',
 };
 /** What a number's state means, beside its words. */
 export const NUMBER_HELP = {
@@ -201,6 +230,12 @@ export function buttonHtml(b) {
     return `<button type="button" data-start-button="${esc(b.state)}" disabled aria-busy="true" ${helpAttr(START_WORDS.busyHelp)}
     class="shrink-0 cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink disabled:cursor-default">${esc(START_WORDS.busy)}</button>`;
   }
+  if (b.refused) {
+    // This person may not start a survey of it: the button stays, disabled, and the card says why (`data-start-why`). The
+    // workbench is not offered instead: it would be the same refusal.
+    return `<button type="button" data-start-button="${esc(b.state)}" data-start-refused disabled ${helpAttr(b.why)}
+    class="shrink-0 rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink-muted disabled:cursor-default">${esc(b.words)}</button>`;
+  }
   if (!b.enabled && b.why) {
     // The reason is said as text on the card (`data-start-why`); the hover says what this button does.
     return `<button type="button" data-start-button="${esc(b.state)}" data-start-open data-start-instead ${helpAttr(LINE_HELP.open)}
@@ -210,7 +245,7 @@ export function buttonHtml(b) {
   const attrs = b.run ? `data-start-run="${esc(b.run)}"`
     : b.link ? `data-start-link="${linkAttr(b.link)}"` : '';
   const help = b.attach_first ? BUTTON_HELP.attach_overview : b.lab && b.state === 'overview' ? BUTTON_HELP.lab_overview
-    : b.prerequisites ? BUTTON_HELP.match_prerequisites : BUTTON_HELP[b.state];
+    : b.prerequisites ? BUTTON_HELP.match_prerequisites : b.run === READ_CODE_AGAIN ? BUTTON_HELP.read_code_again : BUTTON_HELP[b.state];
   const why = ` ${helpAttr(help || b.why || '')}${b.attach_first ? ' data-start-attach-first' : ''}`;
   return `<button type="button" data-start-button="${esc(b.state)}" ${attrs} ${on ? '' : 'disabled'}${why}
     class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(b.words)}</button>`;
@@ -475,10 +510,12 @@ export const importedWords = (head) => (head.import_unread ? 'import time could 
 export const datesWords = (head) => (head.kind === 'open_data' || head.imported_at
   ? [importedWords(head), surveyedWords(head)] : [surveyedWords(head)]);
 
-/** What a card is, from the list: drawn before its detail arrives. `order` "survey" also shows when it was surveyed. */
+/** What a card is, from the list: drawn before its detail arrives. `order` "survey" also shows when it was surveyed.
+ *  The name is the clearest thing on the card: a step above a question title, in the theme's accent ink (AA on the
+ *  card's paper in every look: 8.1, 6.6 and 6.0 to 1), never a status colour, and it wraps rather than overflowing. */
 export function cardHeadHtml(head, { order = '' } = {}) {
   return `<div class="flex flex-wrap items-baseline gap-s2">
-      <span data-start-name class="font-heading text-question font-bold text-ink">${esc(head.name)}</span>
+      <span data-start-name class="min-w-0 break-words font-heading text-card-title font-bold text-accent-ink">${esc(head.name)}</span>
       ${kindBadgeHtml(head.kind)}${dispositionHtml(head)}</div>
     <div data-start-what class="mt-[2px] text-provenance text-ink-muted">${esc(START_WORDS.owner(head.owner_words || 'no owner recorded'))} · <span data-start-looked>${esc(START_WORDS.lookedAt(head.last_looked_at))}</span></div>
     <div data-start-dates class="text-provenance text-ink-muted">${datesWords(head).map((w) => `<span data-start-date>${esc(w)}</span>`).join(' · ')}</div>`;
@@ -491,22 +528,39 @@ export function problemHtml(p) {
   const a = p.action || null;
   const act = !a ? '' : a.kind === 'take_out'
     ? `<button type="button" data-start-take-out ${helpAttr(LINE_HELP.takeOut)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(a.words)}</button>`
+    : a.kind === 'accept_source'
+    ? `<button type="button" data-start-accept-source ${helpAttr(LINE_HELP.acceptSource)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(a.words)}</button>`
     : a.link ? `<button type="button" data-start-link="${linkAttr(a.link)}" data-start-problem-open ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(a.words)}</button>` : '';
   return `<div data-start-last-failed ${helpAttr(LINE_HELP.lastFailed)} class="mt-s1 text-provenance text-state-warn">${esc(p.line)}</div>
     ${act ? `<div data-start-problem-action class="mt-[2px]">${act}</div>` : ''}
     ${p.why ? `<details data-start-why-more class="mt-[2px] text-provenance text-ink-muted"><summary class="cursor-pointer">${esc(START_WORDS.why)}</summary><div data-start-why-text class="mt-[2px]">${esc(p.why)}</div></details>` : ''}`;
 }
 
+/** A publish waiting for someone else (`publish_waits`): one plain line each, and Withdraw for the person it ran as. */
+export function waitsHtml(waits) {
+  return (waits || []).map((w) => `<div data-start-wait="${esc(w.id)}" ${helpAttr(LINE_HELP.wait)} class="mt-s1 text-provenance text-ink-muted">${esc(w.words)}${w.withdraw
+    ? ` <button type="button" data-start-withdraw="${esc(w.id)}" class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.withdraw)}</button>` : ''}</div>`).join('');
+}
+
+/** What the newest check since the last survey or import said. A change is not said twice: the stale line says it. "Could
+ *  not tell" is said in the warning tone, never as unchanged. */
+export function checkHtml(c) {
+  if (!c || c.result === 'changed') return '';
+  const unsure = c.result !== 'unchanged_at_level';
+  return `<div data-start-check="${esc(c.result)}" ${helpAttr(LINE_HELP.check)} class="mt-[2px] text-provenance ${unsure ? 'text-state-warn' : 'text-ink-muted'}">${
+    esc(c.checked_at ? CHECK_WORDS.answer(ago(c.checked_at) || String(c.checked_at).slice(0, 10), c.words) : c.words)}</div>`;
+}
+
 export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const nums = (card.numbers || []).slice(0, 3);
   const never = nums.length && nums.every((n) => n.state === 'not_surveyed');
   const numbers = never
-    ? `<div data-start-not-surveyed class="text-answer text-ink-muted">${esc(START_WORDS.notSurveyed(listWords(nums.map((n) => n.label)), !!(card.button && card.button.run)))}</div>`
+    ? `<div data-start-not-surveyed class="text-answer text-ink-muted">${esc(card.button && card.button.refused ? START_WORDS.notSurveyedYet : START_WORDS.notSurveyed(listWords(nums.map((n) => n.label)), !!(card.button && card.button.run)))}</div>`
     : nums.map(numberHtml).join('');
   const line = statusLine(card);
   const needs = (card.needs_you || []).slice(0, 3);
-  const flight = card.in_flight ? `<div data-start-inflight ${helpAttr(LINE_HELP.inFlight)} class="mt-s1 text-provenance text-ink">${esc(START_WORDS.inFlight(card.in_flight_words || 'running'))}</div>` : '';
-  const why = card.button && card.button.why && !card.button.enabled && !never
+  const flight = card.in_flight ? `<div data-start-inflight ${helpAttr(LINE_HELP.inFlight)} class="mt-s1 text-provenance text-ink">${esc(START_WORDS.inFlight(card.in_flight_words || '', card.in_flight_since || ''))}</div>` : '';
+  const why = card.button && card.button.why && !card.button.enabled && (!never || card.button.refused)
     ? `<div data-start-why class="mt-[2px] text-provenance text-ink-muted">${esc(card.button.why)}</div>` : '';
   const lastFailed = card.last_run_failed && !card.in_flight
     ? (card.last_run_problem ? problemHtml(card.last_run_problem)
@@ -521,13 +575,15 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const next = failedHere && b.enabled && b.run && b.words && !ui.busy
     ? `<div data-start-next class="mt-[2px] text-provenance text-ink">${esc(START_WORDS.next(b.words))}</div>` : '';
   const needsList = `<ul data-start-needs class="mt-s2">${needs.length ? needs.map(needHtml).join('')
-    : failedHere ? '' : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>`;
-  const lines = `${flight}${lastFailed}
-    ${ui.line ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
+    : failedHere || card.in_flight ? '' : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>`;
+  // S8e: while in flight the flight line is the one running line; the press's own progress words are not said again.
+  const lines = `${flight}${lastFailed}${waitsHtml(card.publish_waits)}${checkHtml(card.change_check)}
+    ${ui.line && !card.in_flight ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
     ${ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}${next}${ui.link
     ? `<div class="mt-[2px]"><button type="button" data-start-link="${linkAttr(ui.link)}" data-start-step-link ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.openSurveyStep)}</button></div>` : ''}`;
   const actions = `<div class="mt-s2 flex flex-wrap items-baseline gap-s2">${buttonHtml(card.button)}
-      <button type="button" data-start-open ${helpAttr(LINE_HELP.open)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button></div>`;
+      <button type="button" data-start-open ${helpAttr(LINE_HELP.open)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button>
+      ${card.can_check && !card.in_flight ? `<button type="button" data-start-check-changes ${helpAttr(CHECK_WORDS.oneHelp)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(CHECK_WORDS.one)}</button>` : ''}</div>`;
   if (layout === 'list') {
     // One row: the numbers, then the survey line and what needs you, then the button. The row's grid (cardShellHtml)
     // lays these out; at a narrow width they wrap under the name.
@@ -557,9 +613,23 @@ export function cardShellHtml(head, { error = '', layout = 'cards', order = '' }
   return `<article data-start-card="${esc(head.kind)}/${esc(head.slug)}" data-start-kind-id="${esc(head.kind)}" data-start-slug="${esc(head.slug)}"
       data-start-layout="${list ? 'list' : 'cards'}"
       class="min-w-0 rounded-sm border border-rule-strong bg-paper ${list ? 'p-s2' : 'p-s3'}"${list ? ` style="${ROW_GRID}"` : ''}>
-    ${list ? `<div class="min-w-0">${cardHeadHtml(head, { order })}</div>` : cardHeadHtml(head, { order })}
+    ${list ? `<div class="min-w-0">${cardHeadHtml(head, { order })}${familyHtml(head)}</div>` : cardHeadHtml(head, { order }) + familyHtml(head)}
     <div data-start-body${list ? ' style="display: contents;"' : ''}>${body}</div>
   </article>`;
+}
+
+/** P1: where a resource sits among its parts. A child says "Part of <parent>"; a parent says "Sub-resources: N", which
+ *  opens the list of them (in the everything view a child under a listed parent is not a card of its own, so many
+ *  parts never fill the first view). Each name opens that resource. */
+export function familyHtml(head) {
+  const link = (r) => `<button type="button" data-start-open-related="${esc(r.slug)}" ${helpAttr(`Open ${r.name}`)}
+      class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(r.name)}</button>`;
+  const part = head.parent ? `<div data-start-part-of class="mt-[2px] text-provenance text-ink-muted">${esc(START_WORDS.partOf)} ${link(head.parent)}</div>` : '';
+  const kids = head.children || [];
+  const subs = kids.length ? `<details data-start-parts class="mt-[2px] text-provenance">
+      <summary class="cursor-pointer text-ink">${esc(START_WORDS.subResources)}: <span class="tnum">${kids.length.toLocaleString('en-US')}</span></summary>
+      <ul class="ml-s3">${kids.map((k) => `<li data-start-part="${esc(k.slug)}">${link(k)}</li>`).join('')}</ul></details>` : '';
+  return part + subs;
 }
 
 /** The "Add a resource" control: one entry per kind, each opening that kind's existing register flow. */
@@ -690,7 +760,7 @@ async function matchClasses(kind, slug, steps, onLine, { prerequisites = false, 
   if (prerequisites) {
     // T71-8a: Match's input is missing: the missing step runs first, in the same queued run, said before it starts.
     const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.prereqTitle(words || 'both steps'),
-      message: STAGE_SURVEY_WORDS.prereqAsk(reads), confirmLabel: STAGE_SURVEY_WORDS.prereqYes });
+      message: STAGE_SURVEY_WORDS.prereqAsk(reads, words), confirmLabel: STAGE_SURVEY_WORDS.prereqYes });
     if (!ok) return { cancelled: true, failed: [] };
     return runStageSurvey(p, { start: () => runFilesystemWithPrerequisites(slug, 'match-classes'), onLine });
   }
@@ -727,7 +797,7 @@ async function fileSystemOverview(slug, onLine, { attachFirst = false } = {}) {
   if (!p) throw new Error('this file system has no Scouting survey to run');
   if (asksFirst(p)) {
     const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.askTitle(p.label),
-      message: STAGE_SURVEY_WORDS.ask(p.estimate.words, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
+      message: askMessage(p, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
     if (!ok) return { cancelled: true, failed: [] };
   }
   return runStageSurvey(p, fileSystemIo(slug, onLine));
@@ -751,6 +821,14 @@ export async function runOverview(kind, slug, onLine = () => {}, run = '', steps
   if (kind === 'open_data' || run === 'open_data_reimport') {
     // Re-import: the existing one-dataset re-read from its portal, queued; the card follows its activity row.
     const out = await reimportOpenData(slug);
+    onLine(START_WORDS.started);
+    return { failed: [], activity_id: out && out.activity_id };
+  }
+  if (kind === 'repo' && run === READ_CODE_AGAIN) {
+    // The quick overview reads no code, so it could not clear the change. What this reads and its cost are said first.
+    const ok = await inPageConfirm({ title: START_WORDS.readCodeTitle, message: button.reads || '', confirmLabel: START_WORDS.readCodeYes });
+    if (!ok) return { cancelled: true, failed: [] };
+    const out = await queueRepoReadCodeAgain(slug);
     onLine(START_WORDS.started);
     return { failed: [], activity_id: out && out.activity_id };
   }
@@ -804,9 +882,18 @@ export function mountStart(host, deps = {}) {
       const looked = el.querySelector('[data-start-looked]');
       if (looked) looked.textContent = START_WORDS.lookedAt(card.last_activity_at);
     }
+    // S8e: the head's dates come from the same read as the body, so "not surveyed" never sits over a surveyed body.
+    if ('surveyed_at' in card) {
+      const dates = el.querySelector('[data-start-dates]');
+      if (dates) dates.innerHTML = datesWords({ ...head, surveyed_at: card.surveyed_at }).map((w) => `<span data-start-date>${esc(w)}</span>`).join(' · ');
+    }
     const u = ui.get(key) || {};
-    el.querySelector('[data-start-body]').innerHTML = cardBodyHtml(u.busy ? { ...card, in_flight: true, in_flight_words: card.in_flight_words || u.line || 'running',
+    // S8e: a fold on the card (every one is drawn closed) that a person opened stays open when the card is read again.
+    const body = el.querySelector('[data-start-body]');
+    const opened = new Set([...body.querySelectorAll('details[open]')].map(detailsKey).filter(Boolean));
+    body.innerHTML = cardBodyHtml(u.busy ? { ...card, in_flight: true, in_flight_words: card.in_flight_words || u.line || '',
       button: { ...card.button, enabled: false, busy: true } } : card, u, { layout: f.layout });
+    body.querySelectorAll('details').forEach((d) => { if (opened.has(detailsKey(d))) d.open = true; });
     bindCard(key);
   };
 
@@ -884,6 +971,23 @@ export function mountStart(host, deps = {}) {
     await readCard(key);
   };
 
+  // Check for changes: asks the source, surveys nothing. The card is read again after, so its line, its stale state and
+  // its button are the server's. A refusal ("already checking") is said on the card.
+  const checkChanges = async (key) => {
+    const head = heads.get(key);
+    const u = { line: CHECK_WORDS.checking, error: '', busy: true };
+    ui.set(key, u);
+    paint(key);
+    try {
+      await startChangeCheck(head.kind, head.slug);
+    } catch (e) {
+      u.error = CHECK_WORDS.failed((e && e.message) || String(e));
+    }
+    u.line = '';
+    u.busy = false;
+    await readCard(key);
+  };
+
   // T71-8b: the refusal's next action. Asked first; the card is read again after, so its button and line follow.
   const takeOut = async (key) => {
     const a = (((details.get(key) || {}).last_run_problem) || {}).action || {};
@@ -903,6 +1007,44 @@ export function mountStart(host, deps = {}) {
     await readCard(key);
   };
 
+  // A publish waiting for its owner: withdrawn by the person it ran as, asked first; the card is read again after.
+  const withdraw = async (key, waitId) => {
+    const head = heads.get(key);
+    const ok = await inPageConfirm({ title: START_WORDS.withdrawTitle, message: START_WORDS.withdrawAsk,
+      confirmLabel: START_WORDS.withdraw });
+    if (!ok || !head) return;
+    const u = { line: '', error: '', busy: true };
+    ui.set(key, u);
+    paint(key);
+    try {
+      await withdrawPublishWait(head.kind, head.slug, waitId);
+      u.line = START_WORDS.withdrawn;
+    } catch (e) {
+      u.error = START_WORDS.withdrawFailed((e && e.message) || String(e));
+    }
+    u.busy = false;
+    await readCard(key);
+  };
+
+  // mount_source: the path now comes from another server or disk. Accepting it is asked first; the card is read again.
+  const acceptSource = async (key) => {
+    const a = (((details.get(key) || {}).last_run_problem) || {}).action || {};
+    if (a.kind !== 'accept_source') return;
+    const ok = await inPageConfirm({ title: a.words, message: a.confirm || '', confirmLabel: a.words });
+    if (!ok) return;
+    const u = { line: '', error: '', busy: true };
+    ui.set(key, u);
+    paint(key);
+    try {
+      const out = await acceptMountSource(a.entity_slug);
+      u.line = START_WORDS.sourceAccepted((out && out.source) || '');
+    } catch (e) {
+      u.error = START_WORDS.acceptFailed((e && e.message) || String(e));
+    }
+    u.busy = false;
+    await readCard(key);
+  };
+
   function bindCard(key) {
     const el = cardEl(key);
     if (!el || el.dataset.bound === '1') return;
@@ -913,8 +1055,12 @@ export function mountStart(host, deps = {}) {
       const t = ev.target && ev.target.closest ? ev.target.closest('button') : null;
       if (!t || !el.contains(t)) return;
       if (t.hasAttribute('data-start-open')) { onOpen({ type: head.kind, resource: head.slug }); return; }
+      if (t.hasAttribute('data-start-open-related')) { onOpen({ type: head.kind, resource: t.dataset.startOpenRelated }); return; }
       if (t.hasAttribute('data-start-run')) { if (!t.disabled) press(key, t.dataset.startRun); return; }
+      if (t.hasAttribute('data-start-check-changes')) { checkChanges(key); return; }
       if (t.hasAttribute('data-start-take-out')) { takeOut(key); return; }
+      if (t.hasAttribute('data-start-withdraw')) { withdraw(key, t.dataset.startWithdraw); return; }
+      if (t.hasAttribute('data-start-accept-source')) { acceptSource(key); return; }
       if (t.hasAttribute('data-start-link')) {
         let link = null;
         try { link = JSON.parse(t.dataset.startLink); } catch { link = null; }

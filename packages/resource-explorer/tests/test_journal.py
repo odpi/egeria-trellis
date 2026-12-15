@@ -88,6 +88,12 @@ class TestRoute:
             lambda self, db_path=None: setattr(self, "__dict__", registry.__dict__) or None,
         )
         monkeypatch.setenv("TRELLIS_ANONYMOUS_READ", "true")
+        # The identity middleware publishes whoever the journal routes' patched `get_current_user` names,
+        # so a test's sign-in (or its anonymous case) reaches the investigation checks too
+        import resource_explorer.web.routes.journal as journal_routes
+
+        monkeypatch.setattr("resource_explorer.auth.get_current_user",
+                            lambda request: journal_routes.get_current_user(request))
         from resource_explorer.web.app import app
         return TestClient(app)
 
@@ -129,6 +135,11 @@ class TestInvestigationJournal:
         monkeypatch.setenv("TRELLIS_ANONYMOUS_READ", "true")
         monkeypatch.setattr("resource_explorer.web.routes.journal.get_current_user",
                             lambda request: {"user_id": "peterprofile"})
+        # The identity middleware publishes the same signed-in person
+        import resource_explorer.web.routes.journal as journal_routes
+
+        monkeypatch.setattr("resource_explorer.auth.get_current_user",
+                            lambda request: journal_routes.get_current_user(request))
         from resource_explorer.web.app import app
         return TestClient(app)
 

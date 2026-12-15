@@ -5,9 +5,11 @@ import asyncio
 import logging
 from typing import Any
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, model_serializer
 
+from resource_explorer import decision_log
 from resource_explorer.web.routes._annotation_items import build_annotation_items
+from resource_explorer.mount_source import SourceChanged
 from resource_explorer.registry import FileSystemEntity, ProjectRegistry
 
 log = logging.getLogger(__name__)
@@ -59,13 +61,29 @@ class FileSystemSummary(BaseModel):
     copied_at: str = ""
     copy_source: str = ""
     lab_no_egeria: bool = False
+    # Detected, not typed (mount_source): "on fileserver · SMB" or "local disk". Left out of the JSON when not recorded,
+    # so a row with nothing recorded answers the same bytes as before (the reach-bytes rule).
+    mount_source: str = ""
+
+    @model_serializer(mode="wrap")
+    def _drop_unrecorded_mount_source(self, handler):
+        out = handler(self)
+        if isinstance(out, dict) and not out.get("mount_source"):
+            out.pop("mount_source", None)
+        return out
 
 
 def _provenance_summary(fs) -> dict:
     """The six reach-provenance keys of a summary, as stored."""
+    from resource_explorer import mount_source
     from resource_explorer.reach_provenance import TEXT_FIELDS, _text
 
-    return {**{k: _text(fs, k) for k in TEXT_FIELDS}, "lab_no_egeria": getattr(fs, "lab_no_egeria", False) is True}
+    out = {**{k: _text(fs, k) for k in TEXT_FIELDS}, "lab_no_egeria": getattr(fs, "lab_no_egeria", False) is True}
+    # Detected, not typed (mount_source): where the path comes from, for the header. Absent until recorded, so a row
+    # with nothing recorded answers the same bytes as before.
+    if (where := mount_source.describe(fs)):
+        out["mount_source"] = where
+    return out
 
 
 class S3Fields(BaseModel):
@@ -223,6 +241,10 @@ def _logged_press(what: str, *, publish: bool = False, outcome=None, cost_press:
                 raise
             except PermissionError:
                 raise
+            except SourceChanged as exc:
+                # The path now comes from another source (mount_source): refused with its own words, nothing read.
+                _press_row(slug, label, status="error", outcome=f"refused · {exc}", publish=publish, **row)
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
             except Exception as exc:  # noqa: BLE001
                 _press_row(slug, label, status="error", outcome=f"failed · {type(exc).__name__}: {str(exc)[:160]}",
                            publish=publish, **row)
@@ -467,6 +489,22 @@ def check_s3_reach(req: S3ReachCheck) -> dict:
                                                  datetime.now(timezone.utc).isoformat())}
 
 
+def _mount_source_fields(path: str) -> dict:
+    """Where a local path comes from now (mount_source), recorded at registration: the mount holding it, its type, and a
+    network mount's server and share (never the user part). Nothing when the mount table cannot be read here: the
+    first walk records it then."""
+    from datetime import UTC, datetime
+
+    from resource_explorer import mount_source
+
+    try:
+        src = mount_source.source_of(path)
+    except Exception:
+        log.warning("could not read where %s is mounted from", path, exc_info=True)
+        return {}
+    return src.record(datetime.now(UTC).isoformat(timespec="seconds")) if src else {}
+
+
 @router.post("/", response_model=FileSystemSummary)
 def register_filesystem(registration: FileSystemRegistration):
     """Register a new filesystem connection."""
@@ -515,6 +553,7 @@ def register_filesystem(registration: FileSystemRegistration):
         egeria_server=registration.egeria_server,
         group_slug=registration.group_slug,
         **_provenance_fields(registration),
+        **_mount_source_fields(registration.local_mount_point),
     )
     
     try:
@@ -700,22 +739,108 @@ async def get_filesystem_questions(
 
 
 @router.delete("/{slug}/")
-def delete_filesystem(slug: str):
-    """Remove a filesystem registration and all its surveys from the registry."""
+@decision_log.route("remove", "remove", entity_type="filesystem",
+                    choice=lambda kw, r: {"removed": True, "children": kw.get("children") or "keep"})
+def delete_filesystem(slug: str, children: str = "keep"):
+    """Remove a filesystem registration and all its surveys from the registry.
+
+    P1: a file system with sub-resources keeps them as top-level resources (`children=keep`, the default: the parent
+    link is cleared), or removes them too (`children=remove`). Removing a sub-resource never touches its parent.
+
+    Who may (``resource_rights``): 403 with words, before anything changes. With `children=remove` the parent AND every
+    part that would go are checked first; if any is refused, the whole request is refused, naming them."""
+    from resource_explorer import resource_rights
+
     registry = ProjectRegistry()
     if not registry.filesystem_exists(slug):
         raise HTTPException(
             status_code=404,
             detail=f"FileSystem '{slug}' not found."
         )
+    if children not in ("keep", "remove"):
+        raise HTTPException(status_code=422, detail="children is keep (the default) or remove.")
+    resource_rights.require_removal(registry, "filesystem", slug)
+    going = []
+    if children == "remove":
+        going = [c["entity_slug"] for c in registry.list_resource_children("filesystem", slug)
+                 if c["entity_type"] == "filesystem" and registry.filesystem_exists(c["entity_slug"])]
+        refused = resource_rights.removal_refusals(registry, [("filesystem", s) for s in going])
+        if refused:
+            raise HTTPException(status_code=403, detail=resource_rights.WORDS["children"].format(
+                names=", ".join(refused), words=next(iter(refused.values()))))
     try:
+        gone = []
+        for kid in going:
+            registry.remove_filesystem(kid)
+            gone.append(kid)
+        kept = [c["entity_slug"] for c in registry.list_resource_children("filesystem", slug)]
         registry.remove_filesystem(slug)
-        return {"status": "ok", "message": f"FileSystem '{slug}' removed."}
+        return {"status": "ok", "message": f"FileSystem '{slug}' removed.", "children_removed": gone,
+                "children_kept": kept}
     except Exception as exc:
         raise HTTPException(
             status_code=500,
             detail=f"Failed to delete filesystem '{slug}': {exc}"
         )
+
+
+class SubResourcePress(BaseModel):
+    """P1's "Make it a resource": the folder (relative to the file system's root), its name, and where it goes:
+    {"mode": "existing", "slug": <investigation>} or {"mode": "new", "name": <title>}."""
+    locator: str
+    name: str = ""
+    investigation: dict = {}
+
+
+@router.get("/{slug}/sub-resources")
+def list_sub_resources(slug: str) -> list[dict]:
+    """The folders of this file system made resources of their own (P1): [{slug, name, locator, found}]. `found` is
+    False when the folder is not in this file system's newest walk, None when no walk kept rows."""
+    from resource_explorer import sub_resources
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return sub_resources.children_view(registry, slug)
+
+
+@router.get("/{slug}/sub-resources/options")
+def sub_resource_options(slug: str, locator: str, current: str = "") -> dict:
+    """What the confirm offers for this folder: the default name and the investigations (the parent's first; `current`,
+    the one open in the browser, is the default when it holds the parent). `refusal` is why the press would be refused
+    ("" when it would not); the press asks again, on the server."""
+    from resource_explorer import sub_resources
+    from resource_explorer.a2a_auth import caller
+
+    try:
+        return sub_resources.options(ProjectRegistry(), slug, locator, caller(), current=current)
+    except sub_resources.Refused as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.words)
+
+
+@router.post("/{slug}/sub-resources")
+@decision_log.route("scope", "confirm", entity_type="filesystem", stage="scouting",
+                    choice=lambda kw, r: {"locator": kw["req"].locator, "made": decision_log.refs(r, "slug", "entity_type")})
+def make_sub_resource(slug: str, req: SubResourcePress) -> dict:
+    """Make one folder of this file system a file system of its own (P1, `sub_resources.promote`). 403 with words for
+    anyone but the owner of an investigation holding the file system, or an admin or curator; 400 for a folder
+    outside its root; 409 for a folder already made one. Every check is made before anything is written."""
+    from resource_explorer import sub_resources
+    from resource_explorer.a2a_auth import caller
+
+    registry = ProjectRegistry()
+    identity = caller()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    refusal = sub_resources.press_refusal(registry, slug, identity)
+    if refusal:
+        raise HTTPException(status_code=403, detail=refusal)
+    _require_registration_right(registry)        # it registers a file system: the same gate as registering one
+    try:
+        return sub_resources.promote(registry, slug, req.locator, identity, name=req.name,
+                                     investigation=req.investigation)
+    except sub_resources.Refused as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.words)
 
 
 @router.get("/{slug}/surveys/latest")
@@ -955,6 +1080,29 @@ def _egeria_actions_running(registry, slug: str) -> list[str]:
         if nsr.derive_native_state(run, stored_annotation_count=stored)["state"] in nsr.IN_FLIGHT_STATES:
             running.append(key.split(":", 1)[-1] if ":" in key else key)
     return running
+
+
+@router.post("/{slug}/mount-source/accept")
+@decision_log.route("proposal", "confirm", entity_type="filesystem", stage="discovery")
+def accept_mount_source(slug: str) -> dict:
+    """Accept the path's current source as this file system's source from now on (mount_source.accept): for when the path
+    now comes from another server or disk on purpose. The same rights as editing its details; one activity row says from
+    what to what. Remounting the old source instead needs nothing here: the next walk finds it unchanged."""
+    from resource_explorer import mount_source
+    from resource_explorer.run_queue import requested_by
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    registry = ProjectRegistry()
+    fs = registry.get_filesystem(slug)
+    if not fs:
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    if (fs.protocol or "local") != "local":
+        raise HTTPException(status_code=400, detail="Only a local path has a mount source to accept.")
+    require_resource_write(registry, "filesystem", slug, "decision")
+    try:
+        return mount_source.accept(registry, fs, requested_by() or "")
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.patch("/{slug}")
@@ -1335,6 +1483,7 @@ def run_filesystem_walk_extensions(slug: str, req: WalkExtensionsRequest = WalkE
 
 
 @router.post("/{slug}/walk-extensions/publish")
+@decision_log.route("publish", "publish", entity_type="filesystem", stage="analysis")
 @_logged_press("Publish measures", publish=True, outcome=_published_words)
 def publish_filesystem_walk_extensions(slug: str) -> dict:
     """Publish the newest stored beside-Egeria extensions run (nothing is walked again). 409 when there is none."""
@@ -1361,6 +1510,7 @@ def publish_filesystem_walk_extensions(slug: str) -> dict:
 
 
 @router.post("/{slug}/folder-survey/publish")
+@decision_log.route("publish", "publish", entity_type="filesystem", stage="discovery")
 @_logged_press("Publish walk", publish=True, outcome=_published_words)
 def publish_filesystem_folder_survey(slug: str) -> dict:
     """Publish the newest stored Resource Explorer walk (nothing is walked again). 409 when there is none."""
@@ -1398,6 +1548,8 @@ def get_filesystem_review(slug: str) -> dict:
 
 
 @router.put("/{slug}/review/verdict")
+@decision_log.route("proposal", lambda kw: decision_log.verdict_action(kw["body"].verdict),
+                    entity_type="filesystem", stage="review", choice=lambda kw, r: decision_log.body_of(kw))
 def put_filesystem_review_verdict(slug: str, body: ReviewVerdictBody, request: Request) -> dict:
     """One signed confirm or reject on one proposal. Nothing leaves Resource Explorer."""
     from resource_explorer import fs_review
@@ -1416,6 +1568,7 @@ def put_filesystem_review_verdict(slug: str, body: ReviewVerdictBody, request: R
 
 
 @router.post("/{slug}/review/publish-data-classes")
+@decision_log.route("publish", "publish", entity_type="filesystem", stage="review")
 @_logged_press("Publish data classes", publish=True,
                outcome=lambda r: (NOTHING_NEW_WORDS if r.get("nothing_new") else f"published {r.get('sent')} confirmed data-class matches"))
 def publish_filesystem_data_classes(slug: str) -> dict:
@@ -1454,6 +1607,7 @@ def publish_filesystem_data_classes(slug: str) -> dict:
 
 
 @router.post("/{slug}/walk-extensions/publish-fingerprints")
+@decision_log.route("publish", "publish", entity_type="filesystem", stage="analysis")
 @_logged_press("Publish fingerprints", publish=True,
                outcome=lambda r: NOTHING_NEW_WORDS if r.get("nothing_new") else r.get("words", ""),
                cost_press="fingerprints")
@@ -1713,6 +1867,7 @@ def _layout_publish_run(registry: ProjectRegistry, slug: str, body: LayoutPublis
 
 
 @router.post("/{slug}/layout-publish")
+@decision_log.route("publish", "publish", entity_type="filesystem", stage="layout")
 @_logged_press("Publish layout to Egeria", publish=True, outcome=_layout_publish_words)
 def publish_filesystem_layout(slug: str, body: LayoutPublishBody, request: Request) -> dict:
     """WRITES TO EGERIA, on the person's press only: the profile's layout (shared), the layout-standard rule for this
@@ -1847,6 +2002,7 @@ queued_layout_compare.press_meta = ("Compare layout with Egeria", _layout_compar
 
 
 @router.post("/{slug}/layout-withdraw")
+@decision_log.route("publish", "withhold", entity_type="filesystem", stage="layout")
 @_logged_press("Withdraw layout from Egeria", publish=True,
                outcome=lambda r: ("ok", str(r.get("words") or "")[:200]))
 def withdraw_filesystem_layout(slug: str, body: LayoutWithdrawBody, request: Request) -> dict:
@@ -2005,7 +2161,8 @@ def run_filesystem_stage_survey(slug: str, body: StageSurveyBody) -> dict:
 
 
 class WithPrerequisitesBody(BaseModel):
-    #: The press to run after its missing prerequisites (step_prerequisites.PREREQUISITES): "match-classes".
+    #: The press to run after its missing prerequisites (step_prerequisites.PREREQUISITES): "match-classes" or
+    #: "profile".
     press: str
 
 
@@ -2023,9 +2180,55 @@ def run_filesystem_with_prerequisites(slug: str, body: WithPrerequisitesBody) ->
     require_resource_write(registry, "filesystem", slug, "start_action")
     if body.press not in sp.PREREQUISITES:
         raise HTTPException(status_code=422, detail=f"press must be one of: {', '.join(sp.PREREQUISITES)}; not {body.press!r}")
-    steps = sp.chain_steps(registry, slug, body.press)
+    try:
+        steps = sp.chain_steps(registry, slug, body.press)
+    except sp.CannotWalkHere as exc:
+        # S8g B1: the chain's first step would be a walk nobody can take here: refused before anything is queued.
+        raise HTTPException(status_code=409, detail=f"{body.press}: needs a walk of the folders first, and none can be "
+                                                    f"taken here · {exc}")
     out = _queue_chain(slug, "with-prerequisites", steps, {"for": body.press, "stop_on_fail": True})
     return {**out, "words": sp.words(steps)} if isinstance(out, dict) else out
+
+
+@router.get("/{slug}/hash-beyond-limits")
+def filesystem_hash_beyond_limits_offer(slug: str) -> dict:
+    """S8g C2: what "Go beyond the limits…" would do here, said before any press: the files and bytes the newest pass did
+    not hash for want of budget, the time it would take (measured here, or not), what it reads, the administrator's
+    ceiling, whether this caller may press it and why not, and the pass running now. Reads stored rows only."""
+    from resource_explorer import hash_override
+    from resource_explorer.a2a_auth import caller
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return hash_override.offer(registry, slug, caller())
+
+
+@router.post("/{slug}/hash-beyond-limits")
+def start_filesystem_hash_beyond_limits(slug: str) -> dict:
+    """S8g C2: one hash pass past the caps, for this run only, queued in the background (hash_override.start). The
+    owner of an investigation holding it, or an RE admin or curator; never past the administrator's ceiling."""
+    from resource_explorer import hash_override
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.run_queue import requested_by
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return hash_override.start(registry, slug, caller(), requested_by())
+
+
+@router.post("/{slug}/hash-beyond-limits/cancel")
+def cancel_filesystem_hash_beyond_limits(slug: str) -> dict:
+    """S8g C2: stop the running pass at its next file; the walk keeps what it hashed, and a later pass continues it."""
+    from resource_explorer import hash_override
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.run_queue import requested_by
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return hash_override.cancel(registry, slug, caller(), requested_by())
 
 
 @router.post("/{slug}/derive")
@@ -2240,6 +2443,7 @@ def read_filesystem_file_profiles_from_egeria(slug: str) -> dict:
 
 
 @router.post("/{slug}/file-profiles/publish")
+@decision_log.route("publish", "publish", entity_type="filesystem", stage="analysis")
 @_logged_press("Publish profiles", publish=True, outcome=lambda r: f"published {r.get('columns')} columns")
 def publish_filesystem_file_profiles(slug: str) -> dict:
     """Publish Resource Explorer's column profiles of the newest run, only the columns whose profile differs from the last

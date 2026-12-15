@@ -6,6 +6,8 @@ import asyncio
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from resource_explorer import decision_log
+
 router = APIRouter()
 
 
@@ -272,11 +274,15 @@ async def update_server_egeria_host(slug: str, req: ServerEgeriaHostUpdate) -> d
 
 
 @router.delete("/{slug}")
+@decision_log.route("remove", "remove", entity_type="server", choice={"removed": True})
 async def remove_server(slug: str):
     from resource_explorer.registry import ProjectRegistry
     registry = ProjectRegistry()
     if not registry.get_server(slug):
         raise HTTPException(404, f"Server '{slug}' not found")
+    from resource_explorer.resource_rights import require_removal
+
+    require_removal(registry, "server", slug)       # it removes the server's databases too: an admin's or curator's
     registry.remove_server(slug)
     return {"removed": slug}
 

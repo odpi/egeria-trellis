@@ -269,7 +269,7 @@ def test_the_per_kind_route_checks_each_analysis_against_its_own_kind(client, wl
             raise KeyError(aid)
 
     monkeypatch.setattr("resource_explorer.workflows.analysis.resolve_analysis_plan", plan)
-    monkeypatch.setattr("resource_explorer.workflows.egeria_work_access.batch_refusal", lambda *a, **k: "")
+    monkeypatch.setattr("resource_explorer.workflows.egeria_work_access.start_batch_refusal", lambda *a, **k: "")
     monkeypatch.setattr("resource_explorer.zone_access.EgeriaAccessReader", lambda: object())
     monkeypatch.setattr(wls.registry, "enqueue_run", lambda kind, target, requested_by="": "run-1")
     r = client.post(f"/api/work-lists/{got['slug']}/runs/per-kind", json={"analyses": {"database": "bad"}})

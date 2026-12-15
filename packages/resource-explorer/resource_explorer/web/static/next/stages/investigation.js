@@ -43,7 +43,7 @@ import {
   listInvestigations, getInvestigationClassifications,
   getInvestigation, createInvestigation, updateInvestigation,
   listInvestigationMembers, addInvestigationMember, removeInvestigationMember,
-  closeInvestigation, suspendInvestigation, reopenInvestigation,
+  closeInvestigation, suspendInvestigation, reopenInvestigation, setInvestigationOwner,
   bindInvestigationEgeriaProject, promoteInvestigation, reclassifyInvestigation,
   relinkInvestigationMembers, syncInvestigationEgeria, getInvestigationLinkStatus,
   getInvestigationDispositions, setInvestigationDisposition, getInvestigationNextSteps,
@@ -59,7 +59,9 @@ import {
 import { openDialog, closeCellDetail } from '/static/next/worklist.js';
 import { renderMarkdown } from '/static/trellis-ui/markdown.js';
 import { saveCsv } from '/static/next/download.js';
+import { CHECK_WORDS, checkAll } from '/static/next/change-checks.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
+import { askLateReason } from '/static/next/late-reason.js';
 import { cue } from '/static/next/stages/repo-manifest.js';
 import { mayOfferDelete, deleteButtonHtml, showRememberedStop, startDelete } from '/static/next/stages/investigation-delete.js';
 
@@ -490,6 +492,9 @@ async function renderDetail(slug) {
   if (stale()) return;
 
   const isCurrent = inv.slug === state.investigation;
+  // What this caller may change, asked once by the server from the rule every write route uses. An older server
+  // sends no `rights`: everything stays offered and a refusal still shows the server's words after the press.
+  const rights = inv.rights || { can_change: true, words: '', can_set_owner: false, owner: inv.created_by || '' };
   const lifecycleButtons = inv.status === 'open'
     ? `<button data-act="inv-suspend" class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60">Suspend</button>
        <button data-act="inv-close" class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60">Close</button>`
@@ -506,6 +511,7 @@ async function renderDetail(slug) {
       ${inv.visibility === 'creator-only' ? `<span title="${esc(inv.visibility_note || 'only its creator sees it in Resource Explorer')}">· 🔒</span>` : ''}
     </div>
     <p class="max-w-[70ch] text-answer text-ink">${esc(inv.description || 'No description.')}</p>
+    ${rightsNoteHtml(rights)}
     <div class="mb-s3 flex flex-wrap gap-s2">
       <button data-act="inv-make-current" class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60" ${isCurrent ? 'disabled' : ''}>${
         isCurrent ? 'Current investigation' : 'Make current'}</button>
@@ -513,7 +519,10 @@ async function renderDetail(slug) {
       <button data-act="inv-reclassify" class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60">Reclassify…</button>
       ${lifecycleButtons}
       ${mayOfferDelete(inv, state.me) ? deleteButtonHtml() : ''}
+      ${rights.can_set_owner ? `<button data-act="inv-set-owner" type="button" class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60">${
+        rights.owner ? 'Change owner…' : 'Set owner…'}</button>` : ''}
     </div>
+    <div id="inv-owner-form"></div>
     <div id="inv-delete-result"></div>
     <div id="inv-edit-form"></div>
     <div id="inv-reclass-form"></div>
@@ -546,6 +555,8 @@ async function renderDetail(slug) {
         class="cursor-pointer bg-transparent text-caveat text-accent-ink underline"
         title="Download the in-scope members as CSV. Loading it into another investigation adds the resources; the status_ columns are for a reader and are never read back."
         >Export CSV</button>
+      ${members.length ? `<button data-act="inv-check-changes" type="button" class="cursor-pointer bg-transparent text-caveat text-accent-ink underline"
+        title="${esc(CHECK_WORDS.allHelp)}">${esc(CHECK_WORDS.all)}</button>` : ''}
       <span id="inv-scope-note" class="text-caveat text-ink-muted"></span>
     </div>
     <div id="inv-add-menu"></div>
@@ -556,6 +567,8 @@ async function renderDetail(slug) {
     <div id="inv-journal"><p class="text-caveat text-ink-muted">Loading the journal…</p></div>`;
 
   bindDetail(inv, members);
+  if (!rights.can_change) disableChanges($('content'), rights.words);
+  if (rights.can_delete === false) disableDelete($('content'), rights.delete_words);
   mountDataRequestBand(document.getElementById('inv-data-request'), inv.slug);
   loadJournal(inv, stale);
 }
@@ -627,6 +640,55 @@ async function loadJournal(inv, stale) {
       btn.disabled = false;
       note.textContent = err.loginRequired ? 'Sign in to publish.' : `Not published: ${err.message}`;
     }
+  });
+}
+
+/** The words of a refused press: the server's own (a 403 carries who may change this), else what failed. */
+export function refusedWords(err) {
+  const words = String((err && err.message) || 'no reason given');
+  return err && err.status === 403 ? words : `not done: ${words}`;
+}
+
+/** The reason this caller cannot change the investigation, said once near the top (the controls below are
+ *  disabled, not refused after the press). An ownerless investigation says who can give it an owner. */
+export function rightsNoteHtml(rights) {
+  if (!rights || rights.can_change) {
+    return rights && !rights.owner && rights.can_set_owner
+      ? '<p data-inv-rights-note class="mb-s2 max-w-[70ch] text-caveat text-ink-muted">This investigation has no recorded owner. You can give it one: Set owner…</p>'
+      : '';
+  }
+  return `<p data-inv-rights-note role="note" class="mb-s2 max-w-[70ch] text-caveat text-state-warn">${esc(rights.words)}</p>`;
+}
+
+/** Set or change the owner: an admin's or curator's act (the server refuses anyone else, with words). */
+function openOwnerForm(inv) {
+  const host = $('inv-owner-form');
+  if (!host) return;
+  if (host.innerHTML.trim()) { host.innerHTML = ''; return; }
+  host.innerHTML = `<div data-inv-owner-form class="mb-s3 flex flex-wrap items-center gap-s2 text-caveat">
+      <label for="inv-owner-id" class="text-ink-muted">Owner (user id)</label>
+      <input id="inv-owner-id" type="text" value="${esc(inv.created_by || '')}"
+        class="rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink">
+      <button id="inv-owner-save" type="button" class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60">Save</button>
+      <button id="inv-owner-cancel" type="button" class="cursor-pointer bg-transparent text-caveat text-ink-muted underline">Cancel</button>
+      <span id="inv-owner-error" role="status" class="text-caveat text-state-warn"></span>
+    </div>`;
+  host.querySelector('#inv-owner-cancel').addEventListener('click', () => { host.innerHTML = ''; });
+  host.querySelector('#inv-owner-save').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const owner = host.querySelector('#inv-owner-id').value.trim();
+    const errEl = host.querySelector('#inv-owner-error');
+    if (!owner) { errEl.textContent = 'Name the owner: a user id.'; return; }
+    btn.disabled = true;
+    try {
+      await setInvestigationOwner(inv.slug, owner);
+    } catch (err) {
+      btn.disabled = false;
+      errEl.textContent = refusedWords(err);
+      return;
+    }
+    await refreshInvestigationsAndSidebar();
+    renderDetail(inv.slug);
   });
 }
 
@@ -728,19 +790,38 @@ function slugListRows(entityType) {
 
 function addMemberFormHtml() {
   return `<div class="mb-s3 flex flex-wrap items-center gap-s2">
-    <select id="inv-add-type" class="rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink">
+    <select id="inv-add-type" class="rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink disabled:cursor-default disabled:opacity-60">
       ${ENTITY_TYPES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
     </select>
     <input id="inv-add-slug" list="inv-add-slug-list" type="text" placeholder="slug"
-      class="rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink">
+      class="rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink disabled:cursor-default disabled:opacity-60">
     <datalist id="inv-add-slug-list">
       ${slugListRows('repo').map((p) => `<option value="${esc(p.slug)}">`).join('')}
     </datalist>
     <input id="inv-add-rationale" type="text" placeholder="why (optional)"
-      class="flex-1 min-w-[160px] rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink">
+      class="flex-1 min-w-[160px] rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink disabled:cursor-default disabled:opacity-60">
     <button data-act="inv-add-member" class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60">Add</button>
     <span id="inv-add-error" class="text-caveat text-state-warn"></span>
   </div>`;
+}
+
+/** After a disposition is saved: "add a reason" beside its control, for that decision. The next choice replaces it. */
+function offerLateReason(sel, decisionId, what, disposition) {
+  sel.parentElement.querySelector('[data-add-reason]')?.remove();
+  if (!decisionId) return;
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.dataset.addReason = decisionId;
+  b.className = 'ml-s2 cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline';
+  b.textContent = 'add a reason';
+  b.addEventListener('click', async () => {
+    try {
+      if (await askLateReason({ decisionId, what, disposition })) b.replaceWith('reason added');
+    } catch (err) {
+      inlineNote(sel, err.message);
+    }
+  });
+  sel.insertAdjacentElement('afterend', b);
 }
 
 function membersTableHtml(inv, members, dispositions) {
@@ -768,7 +849,7 @@ function membersTableHtml(inv, members, dispositions) {
         <td class="py-s2 pr-s3 text-answer text-ink">${esc(m.entity_slug)}</td>
         <td class="py-s2 pr-s3 text-caveat">
           <select data-disposition="${esc(m.entity_type)}|${esc(m.entity_slug)}"
-            class="rounded-sm border border-rule bg-paper px-1 py-[2px] text-caveat text-ink">
+            class="rounded-sm border border-rule bg-paper px-1 py-[2px] text-caveat text-ink disabled:cursor-default disabled:opacity-60">
             <option value="" ${current ? '' : 'selected'}>◌ undecided</option>
             ${Object.entries(DISPOSITION_GLYPH).map(([d, g]) => `<option value="${d}" ${
               current === d ? 'selected' : ''}>${g} ${d}</option>`).join('')}
@@ -777,7 +858,7 @@ function membersTableHtml(inv, members, dispositions) {
         <td class="py-s2 pr-s3 text-caveat" data-inv-member-link-cell>${memberLinkCellHtml(inv, m, _linkMembers[inv.slug])}</td>
         <td class="py-s2">
           <button data-remove-member="${esc(m.entity_type)}|${esc(m.entity_slug)}"
-            class="cursor-pointer bg-transparent text-caveat text-state-warn underline">Remove</button>
+            class="cursor-pointer bg-transparent text-caveat text-state-warn underline disabled:cursor-default disabled:opacity-60">Remove</button>
         </td>
       </tr>`;
     }).join('')}</tbody>
@@ -788,6 +869,7 @@ function bindDetail(inv, members) {
   const el = $('content');
   const back = () => { _detailSlug = null; renderInvestigation(); };
   el.querySelectorAll('[data-act="inv-back"]').forEach((b) => b.addEventListener('click', back));
+  el.querySelector('[data-act="inv-set-owner"]')?.addEventListener('click', () => openOwnerForm(inv));
 
   // Scope's "＋ add…": the ways to put resources in scope other than the slug
   // form below. "from a file" opens the Find dialog on its From-a-file tab with
@@ -806,6 +888,13 @@ function bindDetail(inv, members) {
       // open page after a confirm), and a static import here would be a cycle.
       const mod = await import('/static/next/db-server-discovery.js');
       mod.openFindDbServersDialog({ tab: 'file', investigation: inv.slug });
+    });
+  });
+  el.querySelector('[data-act="inv-check-changes"]')?.addEventListener('click', () => {
+    const note = $('inv-scope-note');
+    checkAll({ investigation: inv.slug }, (words, { warn = false, html = '' } = {}) => {
+      if (html) note.innerHTML = html; else note.textContent = words;
+      note.className = `text-caveat ${warn ? 'text-state-warn' : 'text-ink-muted'}`;
     });
   });
   el.querySelector('[data-act="inv-export-scope"]')?.addEventListener('click', async () => {
@@ -961,19 +1050,37 @@ function bindDetail(inv, members) {
     },
   }));
 
-  el.querySelector('[data-act="inv-close"]')?.addEventListener('click', async () => {
+  el.querySelector('[data-act="inv-close"]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
     if (!(await inPageConfirm({ title: 'Close investigation?', message: `Close '${inv.display_name || inv.slug}'? Its findings stay queryable; it just drops out of the default scope. Nothing is deleted.`, confirmLabel: 'Close' }))) return;
-    await closeInvestigation(inv.slug);
+    try {
+      await closeInvestigation(inv.slug);
+    } catch (err) {
+      inlineNote(btn, refusedWords(err));
+      return;
+    }
     await refreshInvestigationsAndSidebar();
     renderDetail(inv.slug);
   });
-  el.querySelector('[data-act="inv-suspend"]')?.addEventListener('click', async () => {
-    await suspendInvestigation(inv.slug);
+  el.querySelector('[data-act="inv-suspend"]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    try {
+      await suspendInvestigation(inv.slug);
+    } catch (err) {
+      inlineNote(btn, refusedWords(err));
+      return;
+    }
     await refreshInvestigationsAndSidebar();
     renderDetail(inv.slug);
   });
-  el.querySelector('[data-act="inv-reopen"]')?.addEventListener('click', async () => {
-    await reopenInvestigation(inv.slug);
+  el.querySelector('[data-act="inv-reopen"]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    try {
+      await reopenInvestigation(inv.slug);
+    } catch (err) {
+      inlineNote(btn, refusedWords(err));
+      return;
+    }
     await refreshInvestigationsAndSidebar();
     renderDetail(inv.slug);
   });
@@ -1011,9 +1118,15 @@ function bindDetail(inv, members) {
     });
   });
 
-  el.querySelector('[data-act="inv-unbind"]')?.addEventListener('click', async () => {
+  el.querySelector('[data-act="inv-unbind"]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
     if (!(await inPageConfirm({ title: 'Unbind?', message: 'Unbind this investigation from its Egeria Project? The Egeria Project itself is not deleted.', confirmLabel: 'Unbind' }))) return;
-    await bindInvestigationEgeriaProject(inv.slug, { status: 'unset' });
+    try {
+      await bindInvestigationEgeriaProject(inv.slug, { status: 'unset' });
+    } catch (err) {
+      inlineNote(btn, refusedWords(err));
+      return;
+    }
     await refreshInvestigationsAndSidebar();
     renderDetail(inv.slug);
   });
@@ -1210,10 +1323,14 @@ function bindDetail(inv, members) {
   el.querySelectorAll('[data-disposition]').forEach((sel) => sel.addEventListener('change', async () => {
     const [entityType, entitySlug] = sel.dataset.disposition.split('|');
     const disposition = sel.value;
+    const was = sel.dataset.was ?? [...sel.options].find((o) => o.defaultSelected)?.value ?? '';
     sel.disabled = true;
     try {
-      await setInvestigationDisposition(inv.slug, entityType, entitySlug, disposition);
+      const saved = await setInvestigationDisposition(inv.slug, entityType, entitySlug, disposition);
+      sel.dataset.was = disposition;
+      offerLateReason(sel, saved?.decision_id, entitySlug, disposition);
     } catch (err) {
+      sel.value = was;
       inlineNote(sel, `not saved: ${err.message}`);
     } finally {
       sel.disabled = false;
@@ -1230,3 +1347,31 @@ function bindDetail(inv, members) {
     inlineNote(b, `This step points at ${action}, which this pane does not deep-link to yet.`);
   }));
 }
+
+/** Disable every control that changes the investigation; reading, Make current and export stay. */
+export function disableChanges(root, words = '') {
+  const sel = ['[data-act="inv-edit"]', '[data-act="inv-reclassify"]', '[data-act="inv-suspend"]',
+    '[data-act="inv-close"]', '[data-act="inv-reopen"]', '[data-act="inv-bind"]', '[data-act="inv-promote"]',
+    '[data-act="inv-add-menu"]', '[data-act="inv-add-member"]', '[data-act="inv-add-from-file"]',
+    '[data-act="inv-unbind"]', '[data-act="inv-relink"]', '[data-act="inv-sync"]',
+    '[data-remove-member]', '[data-disposition]',
+    '#inv-add-type', '#inv-add-slug', '#inv-add-rationale'].join(',');
+  root.querySelectorAll(sel).forEach((c) => {
+    c.disabled = true;
+    c.setAttribute('aria-disabled', 'true');
+    c.setAttribute('data-rights-disabled', '');
+    if (words) c.title = words;                  // the same reason the note says, on each control it disables
+  });
+}
+
+/** Delete follows its own rule (the owner, or a Portal admin or curator): when this caller may not, the button is
+ *  disabled with the server's words as its title, not refused after the press. */
+export function disableDelete(root, words) {
+  const b = root.querySelector('[data-act="inv-delete"]');
+  if (!b) return;
+  b.disabled = true;
+  b.setAttribute('aria-disabled', 'true');
+  b.setAttribute('data-rights-disabled', '');
+  if (words) b.title = words;
+}
+

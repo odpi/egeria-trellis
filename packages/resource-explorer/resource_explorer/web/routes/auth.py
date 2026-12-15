@@ -31,6 +31,14 @@ class PortalTokenRequest(BaseModel):
     portal_token: str
 
 
+async def _role_at_sign_in(user_id: str, egeria_token: str):
+    """What this person may do here, from their Egeria groups (`egeria_roles`), read off the event loop."""
+    from resource_explorer import egeria_roles
+
+    return await asyncio.get_event_loop().run_in_executor(
+        None, egeria_roles.role_at_sign_in, user_id, egeria_token)
+
+
 @router.post("/login")
 async def auth_login(req: LoginRequest) -> Dict[str, Any]:
     """Exchange Egeria credentials for RE's session JWT.
@@ -72,7 +80,9 @@ async def auth_login(req: LoginRequest) -> Dict[str, Any]:
             detail=(f"Egeria accepted {req.username}'s password but refuses its requests. "
                     "Sign in as a user this Egeria server knows."),
         )
-    token = create_access_token(user_id=req.username, egeria_token=egeria_token)
+    role = await _role_at_sign_in(req.username, egeria_token)
+    token = create_access_token(user_id=req.username, egeria_token=egeria_token, role=role.role,
+                                role_claims=role.claims())
     reply = {"access_token": token, "token_type": "bearer", "egeria_user": req.username}
     if verdict == TOKEN_UNREACHABLE:
         # Not a refusal: the old behaviour (signed in, live calls may fail), said out loud.
@@ -90,14 +100,15 @@ async def auth_portal(req: PortalTokenRequest) -> Dict[str, Any]:
     resulting bearer token as `{sub, role, display_name, egeria_token, exp}`.
     We validate that under the shared secret (`RE_PORTAL_SECRET`) and re-sign
     it as our own session, so a Portal user never sees a second login.
-    """
-    from resource_explorer.auth import (
-        create_access_token,
-        exchange_portal_token,
-        validate_egeria_token,
-    )
 
-    from resource_explorer.egeria_clients import DaemonSignInRefused, refuse_daemon_sign_in
+    The Portal's `role` is not used: what a person may do in RE comes from their Egeria groups, as on RE's own
+    sign-in, so a Portal "admin" who is in neither RE group is a user here.
+    """
+    from resource_explorer import egeria_clients
+    from resource_explorer.auth import create_access_token, exchange_portal_token
+    from resource_explorer.egeria_clients import (
+        TOKEN_REFUSED, TOKEN_UNREACHABLE, DaemonSignInRefused, refuse_daemon_sign_in,
+    )
 
     payload = exchange_portal_token(req.portal_token)
     egeria_user = payload.get("sub", "")
@@ -107,32 +118,39 @@ async def auth_portal(req: PortalTokenRequest) -> Dict[str, Any]:
     except DaemonSignInRefused as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from None
 
-    # Liveness check, deliberately NOT a gate: the token was minted by someone
-    # else, so confirming it works is worth one cheap call — but a briefly
-    # unreachable Egeria should degrade SSO to "signed in, live calls may
-    # fail", which is exactly what a self-minted token would do anyway.
-    ok = await asyncio.get_event_loop().run_in_executor(
-        None, validate_egeria_token, egeria_token
+    # The same check as RE's own sign-in: a person Egeria refuses gets no session, and an Egeria that could not be asked
+    # does not stop a Portal user signing in.
+    verdict = await asyncio.get_event_loop().run_in_executor(
+        None, egeria_clients.check_token_accepted, egeria_user, egeria_token
     )
-    if not ok:
-        log.warning(
-            "auth: Portal token for %r did not validate against Egeria; issuing the "
-            "session anyway (live calls may 401)", egeria_user,
+    if verdict == TOKEN_REFUSED:
+        log.warning("auth: Egeria refused the first read made with %r's Portal token; sign-in refused", egeria_user)
+        raise HTTPException(
+            status_code=401,
+            detail=(f"Egeria refuses requests made as {egeria_user}. Resource Explorer needs a user this Egeria server "
+                    "knows; if you are one, your Portal sign-in may have ended, so sign in to the Portal again."),
         )
 
+    role = await _role_at_sign_in(egeria_user, egeria_token)
     token = create_access_token(
         user_id=egeria_user,
         egeria_token=egeria_token,
-        role=payload.get("role", "user"),
+        role=role.role,
         display_name=payload.get("display_name") or egeria_user,
+        role_claims=role.claims(),
     )
-    return {"access_token": token, "token_type": "bearer", "egeria_user": egeria_user}
+    reply = {"access_token": token, "token_type": "bearer", "egeria_user": egeria_user}
+    if verdict == TOKEN_UNREACHABLE:
+        log.warning("auth: could not check with Egeria that %r's Portal token is honoured; sign-in accepted", egeria_user)
+        reply["check"] = "could not check with Egeria"
+    return reply
 
 
 @router.get("/me")
 async def auth_me(request: Request) -> Dict[str, Any]:
     """Who this request is, if anyone. Public — answers `{authenticated: false}`."""
     from resource_explorer.auth import get_current_user
+    from resource_explorer.egeria_roles import NOT_READ, role_of_claims, session_words
 
     user = get_current_user(request)
     if user is None:
@@ -142,7 +160,11 @@ async def auth_me(request: Request) -> Dict[str, Any]:
         "authenticated": True,
         "user_id": user_id,
         "egeria_user": user_id,
-        "role": user.get("role", "user"),
+        "role": role_of_claims(user),
+        # Where the role came from: "egeria", "cached" (as of role_checked_at), "bootstrap" or "not_read".
+        "role_source": user.get("role_source") or NOT_READ,
+        "role_checked_at": user.get("role_checked_at") or "",
+        "role_words": session_words(user),
         "display_name": user.get("display_name") or user_id,
     }
 

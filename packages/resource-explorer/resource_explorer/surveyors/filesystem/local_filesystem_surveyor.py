@@ -145,9 +145,17 @@ class LocalFileSystemSurveyor:
         `content_work` says which content work this walk may do (T71-3a): `None` is the default walk's, which hashes no file
         and reads no narrative head (the operator's environment can switch either on); `ContentWork(hash=True)` is the
         Assessment hash pass; `ContentWork(heads=True)` reads the narrative heads (Discovery)."""
+        from resource_explorer import mount_source
+
+        # Before anything is read: the path must still come from the mount it was registered on (mount_source). A changed
+        # source raises SourceChanged here, with its own words; nothing is walked or written.
+        first_seen = mount_source.check(self.filesystem) if self.root_path.is_dir() else None
         survey_data = self._scan_structure(walk_extensions=walk_extensions, content_work=content_work)
         if profile_contents:
             self._profile_data_files(survey_data)
+        if first_seen is not None:
+            # A row from before sources were kept: recorded now that the walk has succeeded, and said.
+            survey_data["mount_source_note"] = mount_source.record_first_seen(self.registry, self.filesystem, first_seen)
         return survey_data
 
     def _scan_structure(self, *, walk_extensions: bool = False, content_work: "we.ContentWork | None" = None) -> dict:
@@ -181,12 +189,17 @@ class LocalFileSystemSurveyor:
         walk_rows: list[dict] = []
         work = we.resolve_content_work(content_work)
         hash_limit = we.hash_limit_bytes(work) if walk_extensions else 0
-        hash_budget = we.HashBudget() if walk_extensions else None
+        # S8g C2: an override run (hash_override, one run only) replaces the budget and keeps the newest pass's hashes
+        override = we.HASH_OVERRIDE.get() if walk_extensions and hash_limit > 0 else None
+        hash_budget = (override.budget() if override else we.HashBudget()) if walk_extensions else None
+        prior = override.prior if override else None
 
         # The walk's own wall time (stat and hashing), kept with its limits: F12's price line reads it as this machine's
         # measured rate. Not a price for a different machine.
         walk_started = time.monotonic()
         walk = self._walk(inaccessible_files)
+        # S8g D6: the listing's own time, said apart from hashing's (the hash budget counts hashing only).
+        listing_seconds = round(time.monotonic() - walk_started, 3)
         broken_links = walk["broken_symlinks"]
         for p in walk["files"]:
             total_files += 1
@@ -236,7 +249,8 @@ class LocalFileSystemSurveyor:
 
             if walk_extensions:
                 walk_rows.append(we.build_row(rel_path, p, stat, is_symlink=is_symlink or link_unknown, limit=hash_limit,
-                                              modified_at=modify_iso, budget=hash_budget, accessed_at=access_iso))
+                                              modified_at=modify_iso, budget=hash_budget, accessed_at=access_iso,
+                                              prior=prior))
 
             file_info = {
                 "file_path": rel_path,
@@ -348,6 +362,7 @@ class LocalFileSystemSurveyor:
         # "capped at 100,000 entries": said on every result, so a capped walk never reads as the whole tree.
         survey_data["walk_limits"]["capped_words"] = we.capped_words(survey_data["walk_limits"])
         survey_data["walk_limits"]["walk_seconds"] = round(time.monotonic() - walk_started, 3)
+        survey_data["walk_limits"]["listing_seconds"] = listing_seconds
         survey_data["walk_limits"]["machine"] = socket.gethostname()
         if walk_extensions:
             survey_data["walk_files"] = walk_rows

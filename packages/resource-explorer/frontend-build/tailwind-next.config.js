@@ -102,6 +102,9 @@ module.exports = {
         subtab: ['0.875rem', '1.2'],      // 14 — was 13
         name: ['1.625rem', '1.15'],       // 26
         question: ['1.0625rem', '1.25'],  // 17
+        // A Home card's resource name: a step above a question title, so the name is the clearest thing on the card
+        // (the project owner, 2026-12-14: "make the titles ... stand out even more").
+        'card-title': ['1.1875rem', '1.25'],  // 19
         // 15px, not the handoff's original 14.5. Lora has a generous
         // x-height but is optically lighter than a grotesque at the same
         // size, and 14.5 was matching the current app's density rather than

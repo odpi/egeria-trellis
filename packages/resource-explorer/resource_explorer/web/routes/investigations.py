@@ -15,10 +15,29 @@ migration.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from resource_explorer import decision_log
+
 router = APIRouter()  # prefix/tags applied in web/app.py, matching every other route module
+
+
+def _require_change(slug: str):
+    """W8 row 24: the front of every write route that changes an investigation. The row (404 when missing or not
+    visible to the caller, exactly as `get_investigation`), then the caller's rights (403 with words: the owner, or an
+    admin or curator; `investigation_rights`). A refusal changes nothing: it is asked before any write."""
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.investigation_rights import change_rights
+
+    reg = _registry()
+    inv = reg.get_investigation(slug)
+    if not inv:
+        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    allowed, words = change_rights(inv, caller())
+    if not allowed:
+        raise HTTPException(status_code=403, detail=words)
+    return reg, inv
 
 
 class InvestigationCreate(BaseModel):
@@ -254,6 +273,11 @@ async def list_investigations(include_closed: bool = False) -> list[dict]:
 
 
 @router.post("/")
+@decision_log.route("define", "create", entity_type="investigation", stage="investigation",
+                    entity_slug=decision_log.result_slug,
+                    root=lambda kw: ("investigation", decision_log.result_slug(kw)),
+                    choice=lambda kw, r: decision_log.changes({}, {k: v for k, v in decision_log.body_of(kw, "req").items()
+                                                                   if v not in ("", None, [])}))
 async def create_investigation(req: InvestigationCreate) -> dict:
     if not req.display_name.strip():
         raise HTTPException(status_code=400, detail="display_name is required")
@@ -286,7 +310,39 @@ async def get_investigation(slug: str) -> dict:
         raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
     # A delete that stopped part-way and was not followed by a finished one: read from the activity log, so the page
     # shows what remains after a reload, not just in the session that pressed Delete.
-    return {**inv, "delete_stop": _registry().latest_investigation_delete_stop(slug)}
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.investigation_rights import page_rights
+
+    # The page asks once what it may offer (the same rule every write route asks): it disables what this caller
+    # cannot change and shows the reason once, instead of refusing after the press.
+    return {**inv, "delete_stop": _registry().latest_investigation_delete_stop(slug),
+            "rights": page_rights(inv, caller())}
+
+
+class OwnerBody(BaseModel):
+    owner: str
+
+
+@router.put("/{slug}/owner")
+@decision_log.route("define", "set_owner", entity_type="investigation", stage="investigation",
+                    before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"owner": {"old": (pre["item"].get("created_by") or ""),
+                                                         "new": kw["body"].owner.strip()}})
+async def set_owner(slug: str, body: OwnerBody) -> dict:
+    """Give an investigation an owner, or change it: an admin's or curator's act alone (403 with words for
+    anyone else). An ownerless investigation is otherwise only theirs to change."""
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.investigation_rights import owner_rights
+
+    reg = _registry()
+    if not reg.get_investigation(slug):
+        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    allowed, words = owner_rights(caller())
+    if not allowed:
+        raise HTTPException(status_code=403, detail=words)
+    if not body.owner.strip():
+        raise HTTPException(status_code=422, detail="Name the owner: a user id.")
+    return reg.set_investigation_owner(slug, body.owner)
 
 
 @router.get("/{slug}/members")
@@ -323,6 +379,9 @@ async def export_scope(slug: str):
 
 
 @router.post("/{slug}/members")
+@decision_log.route("define", "add_member", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"entity_type": kw["req"].entity_type, "entity_slug": kw["req"].entity_slug,
+                                               "state": kw["req"].state})
 async def add_member(slug: str, req: MemberAdd) -> list[dict]:
     """Add one resource to this investigation's working set.
 
@@ -337,9 +396,7 @@ async def add_member(slug: str, req: MemberAdd) -> list[dict]:
         raise HTTPException(status_code=422, detail=(
             f"'{req.entity_type}' is not a kind an investigation can hold; "
             f"the kinds are {', '.join(MEMBER_ENTITY_TYPES)}."))
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
     ws = reg.get_or_create_working_set(slug)
     reg.add_working_set_member(
         ws["slug"], req.entity_type, req.entity_slug,
@@ -349,10 +406,10 @@ async def add_member(slug: str, req: MemberAdd) -> list[dict]:
 
 
 @router.delete("/{slug}/members/{entity_type}/{entity_slug}")
+@decision_log.route("define", "remove_member", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"entity_type": kw["entity_type"], "entity_slug": kw["entity_slug"]})
 async def remove_member(slug: str, entity_type: str, entity_slug: str) -> list[dict]:
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
     ws_slug = reg.investigation_working_set_slug(slug)
     if ws_slug:
         reg.remove_working_set_member(ws_slug, entity_type, entity_slug)
@@ -360,35 +417,40 @@ async def remove_member(slug: str, entity_type: str, entity_slug: str) -> list[d
 
 
 @router.post("/{slug}/close")
+@decision_log.route("define", "close", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"status": {"old": pre["item"].get("status", ""), "new": "closed"}})
 async def close_investigation(slug: str) -> dict:
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
     return reg.close_investigation(slug)
 
 
 @router.post("/{slug}/suspend")
+@decision_log.route("define", "suspend", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"status": {"old": pre["item"].get("status", ""), "new": "suspended"}})
 async def suspend_investigation(slug: str) -> dict:
     """Pause without unbinding — see INVESTIGATION_STATUSES for why this is a
     different word from `closed` rather than the same action under a nicer name."""
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
     return reg.set_investigation_status(slug, "suspended")
 
 
 @router.post("/{slug}/reopen")
+@decision_log.route("define", "reopen", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"status": {"old": pre["item"].get("status", ""), "new": "open"}})
 async def reopen_investigation(slug: str) -> dict:
     """The route that did not exist: `close` had no way back except a direct
     SQL update, which is what turned one accidental click into a data-recovery
     incident. Works from either `closed` or `suspended` — both land on `open`."""
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
     return reg.set_investigation_status(slug, "open")
 
 
 @router.put("/{slug}/egeria-project")
+@decision_log.route("define", "link", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: decision_log.changes(pre["item"], {
+                        "egeria_project_guid": kw["req"].egeria_project_guid,
+                        "egeria_project_qualified_name": kw["req"].egeria_project_qualified_name})
+                    | {"status": kw["req"].status})
 async def bind_egeria_project(slug: str, req: EgeriaProjectBinding) -> dict:
     """Bind (or clear) this investigation's Egeria Project.
 
@@ -397,9 +459,7 @@ async def bind_egeria_project(slug: str, req: EgeriaProjectBinding) -> dict:
     setting. Two controls answering "which project does this work belong to"
     is two answers to one question.
     """
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
     # Brief Z3: the working set this may create under the Project (CREATE on the Project's zones, ATTACH), checked
     # before the binding is recorded so a refusal changes nothing.
     from resource_explorer.workflows.egeria_work_access import bind_writes
@@ -436,6 +496,10 @@ async def bind_egeria_project(slug: str, req: EgeriaProjectBinding) -> dict:
 
 
 @router.post("/{slug}/promote")
+@decision_log.route("promote", "promote", entity_type="investigation", stage="investigation",
+                    root=lambda kw: ("investigation", kw["slug"]),
+                    choice=lambda kw, r: {k: v for k, v in decision_log.body_of(kw, "req").items()
+                                          if k in ("project_classification", "visibility")} or {"promoted": True})
 async def promote_to_egeria(slug: str, req: PromoteRequest | None = None) -> dict:
     """Create the Egeria side of this investigation — Project, working-set
     Collection, ResourceList and CollectionMembership.
@@ -449,10 +513,7 @@ async def promote_to_egeria(slug: str, req: PromoteRequest | None = None) -> dic
         EgeriaInvestigationPublisher,
     )
 
-    reg = _registry()
-    inv = reg.get_investigation(slug)
-    if not inv:
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, inv = _require_change(slug)
 
     # F56: the dialog's kind + visibility. Validated here so a bad answer is a 400 before anything is asked of
     # Egeria; the access check below then judges the Project that will actually be sent (its zones follow the
@@ -508,6 +569,8 @@ async def promote_to_egeria(slug: str, req: PromoteRequest | None = None) -> dic
 
 
 @router.post("/{slug}/journal/publish")
+@decision_log.route("publish", "publish", entity_type="investigation", stage="investigation",
+                    root=lambda kw: ("investigation", kw["slug"]))
 async def publish_journal(slug: str, request: Request) -> dict:
     """Send the signed-in user's own journal entries to the investigation's Egeria Project, one Note each in the
     Project's NoteLog (`feedback_egeria.publish_my_feedback`, the machinery a resource's Publish uses). Entries
@@ -534,12 +597,13 @@ async def publish_journal(slug: str, request: Request) -> dict:
 
 
 @router.patch("/{slug}")
+@decision_log.route("define", "edit", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: decision_log.changes(
+                        pre["item"], kw["req"].model_dump(exclude_unset=True)) or {"unchanged": True})
 async def update_investigation(slug: str, req: InvestigationUpdate) -> dict:
     """Rename or re-describe. The slug is an identifier and never changes —
     members, the Egeria binding and inherited context rows all reference it."""
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
     try:
         return reg.update_investigation(
             slug, display_name=req.display_name, description=req.description,
@@ -586,8 +650,12 @@ async def delete_investigation_preview(slug: str) -> dict:
 
 
 @router.delete("/{slug}")
+@decision_log.route("define", "delete", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    external=True,
+                    choice=lambda kw, r, pre: {"deleted": True, "in_egeria_too": bool(kw.get("egeria")),
+                                               "status_before": pre["item"].get("status", "")})
 async def delete_investigation(slug: str, egeria: bool = False, confirmed: str = "") -> dict:
-    """Delete an investigation: permanent in Resource Explorer. Its owner or a Portal admin or curator only.
+    """Delete an investigation: permanent in Resource Explorer. Its owner or an admin or curator only.
 
     `?egeria=false` (default) deletes in Resource Explorer only: the Egeria Project, its working-set Collection and
     its journal Notes stay in Egeria. `?egeria=true` ARCHIVES in Egeria (never deletes): the Project, with everything
@@ -627,6 +695,11 @@ async def delete_investigation(slug: str, egeria: bool = False, confirmed: str =
 
 
 @router.post("/{slug}/reclassify")
+@decision_log.route("define", "reclassify", entity_type="investigation", stage="investigation", before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: decision_log.changes(pre["item"], {
+                        "project_classification": kw["req"].project_classification,
+                        "visibility": kw["req"].visibility, "hypothesis": kw["req"].hypothesis or None})
+                    or {"unchanged": True})
 async def reclassify_investigation(slug: str, req: ReclassifyRequest) -> dict:
     """Change the classification, moving the Egeria elements with it.
 
@@ -644,9 +717,7 @@ async def reclassify_investigation(slug: str, req: ReclassifyRequest) -> dict:
         InvestigationReclassifier,
     )
 
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
 
     # In a thread for the same reason promote is: pyegeria's synchronous methods
     # drive their own event loop and raise inside a running one. `asyncio.to_thread`
@@ -693,9 +764,7 @@ async def relink_members(slug: str) -> dict:
         EgeriaInvestigationPublisher,
     )
 
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, _inv = _require_change(slug)
     # Brief Z3: the Folio's end (ATTACH, judged on its Project) once, then each member's end inside relink; a
     # refused member is reported with its words and the rest are linked; 403 when nothing is permitted.
     from resource_explorer.workflows.egeria_work_access import investigation_member_refusal, relink_writes
@@ -747,10 +816,7 @@ async def sync_egeria_project(slug: str) -> dict:
         EgeriaInvestigationPublisher,
     )
 
-    reg = _registry()
-    inv = reg.get_investigation(slug)
-    if not inv:
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    reg, inv = _require_change(slug)
     # Brief Z3: UPDATE_PROPERTIES on the bound Project, as the caller.
     from resource_explorer.workflows.egeria_work_access import sync_writes
 
@@ -775,25 +841,51 @@ async def get_dispositions(slug: str) -> dict:
     return reg.investigation_dispositions(slug)
 
 
+#: The response header naming the decision a disposition route has just recorded.
+DECISION_HEADER = "X-RE-Decision"
+
+
+class DispositionReason(BaseModel):
+    reason: str = ""
+
+
 @router.post("/{slug}/dispositions/{entity_type}/{entity_slug}")
+@decision_log.route("disposition", lambda kw: "set" if kw.get("disposition") else "clear", atomic=True,
+                    entity_type=lambda kw: kw["entity_type"], entity_slug=lambda kw: kw["entity_slug"],
+                    stage="investigation", root=lambda kw: ("investigation", kw["slug"]),
+                    offer=lambda kw: decision_log.working_set_offer(),
+                    choice=lambda kw, r: {"disposition": kw.get("disposition") or "undecided"},
+                    reason=lambda kw: decision_log.body_of(kw).get("reason") or "")
 async def set_disposition(slug: str, entity_type: str, entity_slug: str,
-                          disposition: str = "", rationale: str = "") -> dict:
-    """Set (or clear) a resource's disposition within this investigation.
+                          disposition: str = "", body: DispositionReason | None = None,
+                          request: Request = None, response: Response = None) -> dict:
+    """Set (or clear) a resource's disposition within this investigation, with the reason in the body when one is given.
 
     Clearing leaves it in the Folio — in scope, unjudged — rather than removing
     it, because "we have not decided yet" is a real state and losing the
     resource would be the wrong way to express it.
     """
-    reg = _registry()
-    if not reg.get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    from resource_explorer import disposition_reasons
+
+    reg, _inv = _require_change(slug)
+    if {"rationale", "reason"} & set(request.query_params if request is not None else ()):
+        # An address is kept by proxies and logs. The refusal does not repeat what was sent.
+        raise HTTPException(status_code=400, detail="Send the reason in the request body, not in the address. "
+                                                    "Nothing was changed.")
+    try:
+        reason = disposition_reasons.check(body.reason if body else "")
+    except disposition_reasons.ReasonRefused as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     if disposition and disposition != "undecided" and disposition not in reg.WORKING_SET_DISPOSITIONS:
         raise HTTPException(
             status_code=400,
             detail=f"unknown disposition '{disposition}'; valid: {list(reg.WORKING_SET_DISPOSITIONS)}",
         )
+    if response is not None:
+        # The answer's keys are dispositions, so the decision is named beside it: a reason may be added to it later.
+        response.headers[DECISION_HEADER] = decision_log.current_id()
     return reg.set_investigation_disposition(slug, entity_type, entity_slug,
-                                             disposition, rationale=rationale)
+                                             disposition, rationale=reason)
 
 
 @router.get("/{slug}/next-steps")

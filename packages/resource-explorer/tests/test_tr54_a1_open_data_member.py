@@ -21,10 +21,19 @@ from test_open_data import FakeTransport, _chosen, _register_demo, reg, store  #
 from resource_explorer.open_data import service  # noqa: E402
 
 NEXT = Path(__file__).parent.parent / "resource_explorer" / "web" / "static" / "next"
+TESTER = "tester"
 
 
 def _investigation(reg_) -> str:
-    return reg_.create_investigation("Water study")["slug"]
+    """Created by TESTER, the signed-in caller of `client`: only an investigation's owner (or an admin) may change
+    its members (W8 row 24, tests/test_investigation_owner_check.py)."""
+    from resource_explorer.a2a_auth import CallerIdentity, current_caller
+
+    token = current_caller.set(CallerIdentity(user_id=TESTER, egeria_token="tok", auth_source="app-jwt"))
+    try:
+        return reg_.create_investigation("Water study")["slug"]
+    finally:
+        current_caller.reset(token)
 
 
 def _members(reg_, slug: str) -> list[tuple[str, str]]:
@@ -99,11 +108,13 @@ def test_the_member_rationale_names_where_the_dataset_came_from(store, reg):
 def client(reg, monkeypatch):
     from fastapi.testclient import TestClient
 
+    from resource_explorer.auth import create_access_token
     from resource_explorer.web.app import app
     from resource_explorer.web.routes import investigations as inv_routes
 
     monkeypatch.setattr(inv_routes, "_registry", lambda: reg)
-    return TestClient(app)
+    return TestClient(app, headers={"Authorization": "Bearer " + create_access_token(user_id=TESTER,
+                                                                                    egeria_token="tok")})
 
 
 def test_the_members_route_accepts_open_data(client, reg):
