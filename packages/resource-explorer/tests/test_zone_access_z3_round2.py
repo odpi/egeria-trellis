@@ -75,7 +75,7 @@ class TestRevivedRowRequester:
 # ── F3: RFA notes ────────────────────────────────────────────────────────────────────────────────────────
 
 def _note_patches(monkeypatch, todo: str):
-    monkeypatch.setattr(ProjectRegistry, "get_activity", lambda self, eid: {"id": eid})
+    monkeypatch.setattr(ProjectRegistry, "get_activity", lambda self, eid: {"id": eid, "entity_type": "repo"})
     monkeypatch.setattr(ProjectRegistry, "get_rfa_action", lambda self, rid: {"id": rid, "egeria_todo_guid": todo})
     saved = []
     monkeypatch.setattr(ProjectRegistry, "upsert_rfa_note", lambda self, **kw: saved.append(kw["notes"]))
@@ -203,7 +203,7 @@ class TestRfaUnreadableStaysLocal:
         fake = _install(monkeypatch)
         _zone(fake, "td", [USER])
         fake.fail_element = "td"
-        monkeypatch.setattr(ProjectRegistry, "get_activity", lambda self, eid: {"id": eid})
+        monkeypatch.setattr(ProjectRegistry, "get_activity", lambda self, eid: {"id": eid, "entity_type": "repo"})
         monkeypatch.setattr(ProjectRegistry, "get_rfa_action", lambda self, rid: {"id": rid, "egeria_todo_guid": "td"})
         saved, errors, synced = [], {}, []
         monkeypatch.setattr(ProjectRegistry, "upsert_rfa_action", lambda self, **kw: saved.append(kw["status"]))
@@ -292,7 +292,7 @@ class TestRound3:
         client, _ = web
         fake = _install(monkeypatch)
         _zone(fake, "td", ["dbas"])                       # a zoned, existing ToDo
-        monkeypatch.setattr(ProjectRegistry, "get_activity", lambda self, eid: {"id": eid})
+        monkeypatch.setattr(ProjectRegistry, "get_activity", lambda self, eid: {"id": eid, "entity_type": "repo"})
         registry.upsert_rfa_action(rfa_id="e1::0", entry_id="e1", annotation_index=0, status="open",
                                    activity_status="REQUESTED", assignee="", defer_until="", resolution_note="")
         registry.mark_rfa_synced("e1::0", "td")

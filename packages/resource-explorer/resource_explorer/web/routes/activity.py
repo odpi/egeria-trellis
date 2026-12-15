@@ -61,6 +61,19 @@ def _registry() -> ProjectRegistry:
     return ProjectRegistry()
 
 
+def _viewer(registry):
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.run_rights import Viewer
+
+    return Viewer(registry, caller())
+
+
+def _entry(registry, entry_id: str) -> dict | None:
+    """The row, or None when there is none or it is not the caller's to know about (`run_rights`): one answer for both."""
+    entry = registry.get_activity(entry_id)
+    return entry if entry is not None and _viewer(registry).may_see_row(entry) else None
+
+
 def _split_rfa_id(rfa_id: str) -> tuple[str, int, int | None]:
     """`{entry_id}::{annotation_index}` or, for one of several requests grouped under an annotation,
     `{entry_id}::{annotation_index}::{sub}` (`_emit_rfa`). The routes used to `rsplit('::', 1)`, which read
@@ -124,9 +137,12 @@ def list_activity(
     operation: str | None = Query(None),
     status: str | None = Query(None),
     since: str | None = Query(None),
-    limit: int = Query(200, le=1000),
+    limit: int = Query(200, ge=0, le=1000),
 ) -> list[dict]:
-    return _registry().list_activity(
+    """The newest rows the caller may see: one on a resource in someone else's private investigation is left out unless
+    they did it (`run_rights`), before the limit and without saying so."""
+    registry = _registry()
+    return registry.list_activity(
         entity_type=entity_type,
         entity_slug=entity_slug,
         intent=intent,
@@ -134,6 +150,7 @@ def list_activity(
         status=status,
         since=since,
         limit=limit,
+        keep=_viewer(registry).may_see_row,
     )
 
 
@@ -141,11 +158,20 @@ def list_activity(
 def list_rfas(
     entity_type: str | None = Query(None),
     entity_slug: str | None = Query(None),
-    limit: int = Query(500, le=2000),
+    limit: int = Query(500, ge=0, le=2000),
 ) -> list[dict]:
     """Return all RequestForAction annotations across all activity log entries, with response actions
     overlaid and dismissals marked -- see `resource_explorer.rfas.flatten_rfas`."""
-    return flatten_rfas(_registry(), entity_type, entity_slug, limit)
+    registry = _registry()
+    return flatten_rfas(registry, entity_type, entity_slug, limit, keep=_viewer(registry).may_see_row)
+
+
+def _visible_dismissals(registry, include_cleared: bool) -> list[dict]:
+    """A dismissal is about the finding's resource, so it is seen as that resource's rows are, and by who dismissed it."""
+    viewer = _viewer(registry)
+    return [d for d in registry.list_rfa_dismissals(include_cleared=include_cleared)
+            if viewer.may_see_row({**d, "entity_slug": "" if d.get("entity_slug") == registry.RFA_SYSTEM_SCOPE
+                                   else d.get("entity_slug")}, by="created_by")]
 
 
 def _dismissal_subject(registry, entry, ann, member) -> tuple[str, str, str, str]:
@@ -158,7 +184,7 @@ def list_rfa_dismissals(include_cleared: bool = Query(False)) -> list[dict]:
     Dan's "a future admin setting that allows you to reset or clear some of
     these decisions". `include_cleared=true` adds the ones already reversed,
     which stay in the table as history rather than being deleted."""
-    return _registry().list_rfa_dismissals(include_cleared=include_cleared)
+    return _visible_dismissals(_registry(), include_cleared)
 
 
 @router.post("/rfas/{rfa_id}/dismiss")
@@ -181,7 +207,7 @@ def dismiss_rfa(rfa_id: str, body: RfaDismissRequest, request: Request) -> dict:
     registry = _registry()
     entry_id, idx, sub = _split_rfa_id(rfa_id)
 
-    entry = registry.get_activity(entry_id)
+    entry = _entry(registry, entry_id)
     if entry is None:
         raise HTTPException(status_code=404, detail=f"No activity entry {entry_id}")
     annotations = entry.get("annotations") or []
@@ -217,7 +243,9 @@ def clear_rfa_dismissal(dismissal_id: str, body: RfaDismissalClearRequest, reque
     """Reverse a dismissal. The row survives with cleared_at/cleared_by set,
     so "we decided this was not applicable, then changed our mind" stays
     readable — an undelete would lose both halves of that."""
-    row = _registry().clear_rfa_dismissal(dismissal_id, cleared_by=_acting_user(request, body.cleared_by))
+    registry = _registry()
+    row = (registry.clear_rfa_dismissal(dismissal_id, cleared_by=_acting_user(request, body.cleared_by))
+           if any(d["id"] == dismissal_id for d in _visible_dismissals(registry, include_cleared=True)) else None)
     if row is None:
         raise HTTPException(status_code=404, detail=f"No dismissal {dismissal_id}")
     return {"status": "success", "dismissal": row}
@@ -253,7 +281,7 @@ def update_rfa_action(rfa_id: str, body: RfaActionUpdateRequest) -> dict:
     entry_id, annotation_index, _sub = _split_rfa_id(rfa_id)
 
     registry = _registry()
-    if registry.get_activity(entry_id) is None:
+    if _entry(registry, entry_id) is None:
         raise HTTPException(status_code=404, detail="No activity entry backs this RFA id")
 
     # Brief Z3: the Egeria ToDo this creates (CREATE) or updates (UPDATE_PROPERTIES on its own zones), checked as
@@ -304,7 +332,7 @@ def update_rfa_note(rfa_id: str, body: RfaNoteRequest) -> dict:
     entry_id, annotation_index, _sub = _split_rfa_id(rfa_id)
 
     registry = _registry()
-    if registry.get_activity(entry_id) is None:
+    if _entry(registry, entry_id) is None:
         raise HTTPException(status_code=404, detail="No activity entry backs this RFA id")
 
     # Brief Z3 round 2 (F3): the NoteLog and Note this creates on the RFA's ToDo (CREATE, judged on the ToDo as
@@ -335,7 +363,7 @@ def update_rfa_note(rfa_id: str, body: RfaNoteRequest) -> dict:
 
 @router.get("/{entry_id}")
 def get_activity_entry(entry_id: str) -> dict:
-    entry = _registry().get_activity(entry_id)
+    entry = _entry(_registry(), entry_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="Activity entry not found")
     return entry
@@ -357,7 +385,7 @@ def get_declared_vs_received(entry_id: str) -> dict:
     """
     from resource_explorer.run_reconciliation import reconcile_run
 
-    entry = _registry().get_activity(entry_id)
+    entry = _entry(_registry(), entry_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="Activity entry not found")
     rec = reconcile_run(entry, _registry())

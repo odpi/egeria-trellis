@@ -14039,22 +14039,47 @@ class ProjectRegistry:
         one query behind `private_owner_for_entity` (and W66's naming), so the two can never choose differently."""
         with self._conn() as conn:
             row = conn.execute(
-                """SELECT i.created_by, i.slug, i.display_name, i.project_classification, i.visibility,
-                          i.egeria_binding, i.egeria_project_guid
-                    FROM working_set_members m
+                "SELECT i.created_by, i.slug, i.display_name, i.project_classification, i.visibility, "  # noqa: S608
+                "i.egeria_binding, i.egeria_project_guid "
+                f"{self._PRIVATE_MEMBERS} AND m.entity_type = ? AND m.entity_slug = ? ORDER BY i.created_at ASC",
+                (self.VISIBILITY_CREATOR_ONLY, entity_type, entity_slug),
+            ).fetchone()
+        return dict(row) if row else None
+
+    #: The members of owned creator-only investigations: what makes a resource private, for one resource or for all.
+    _PRIVATE_MEMBERS = """FROM working_set_members m
                     JOIN working_sets ws ON ws.slug = m.working_set_slug
                                          AND ws.collection_kind = 'folio'
                     JOIN investigation_resource_lists rl
                       ON rl.working_set_slug = m.working_set_slug
                     JOIN investigations i ON i.slug = rl.investigation_slug
-                    WHERE m.entity_type = ? AND m.entity_slug = ?
-                      AND m.state <> 'excluded'
+                    WHERE m.state <> 'excluded'
                       AND i.visibility = ?
-                      AND i.created_by IS NOT NULL AND i.created_by <> ''
-                    ORDER BY i.created_at ASC""",
-                (entity_type, entity_slug, self.VISIBILITY_CREATOR_ONLY),
-            ).fetchone()
-        return dict(row) if row else None
+                      AND i.created_by IS NOT NULL AND i.created_by <> ''"""
+
+    def private_owners(self) -> dict[tuple[str, str], str]:
+        """{(entity_type, slug as the member row spells it): owner} for every private resource, in one query: what
+        `private_owner_for_entity` answers for each (the oldest owner), for a reader of many rows. Unscoped, as it is."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                f"SELECT m.entity_type, m.entity_slug, i.created_by {self._PRIVATE_MEMBERS} "  # noqa: S608
+                "ORDER BY i.created_at ASC", (self.VISIBILITY_CREATOR_ONLY,)).fetchall()
+        out: dict[tuple[str, str], str] = {}
+        for r in rows:
+            out.setdefault((r["entity_type"], r["entity_slug"]), r["created_by"])
+        return out
+
+    def investigations_visible_to(self, user_id: str) -> set[str]:
+        """The slugs of the investigations `user_id` may see (`_may_see_investigation`), in one query."""
+        with self._conn() as conn:
+            rows = conn.execute("SELECT slug, visibility, created_by FROM investigations").fetchall()
+        return {r["slug"] for r in rows if self._may_see_investigation(dict(r), user_id)}
+
+    def work_list_investigations(self) -> dict[str, str]:
+        """{work list slug: the investigation it is linked to, '' for none}, in one query."""
+        with self._conn() as conn:
+            rows = conn.execute("SELECT slug, investigation FROM work_lists").fetchall()
+        return {r["slug"]: (r["investigation"] or "").strip() for r in rows}
 
     def private_investigation_for_entity(self, entity_type: str, entity_slug: str) -> dict | None:
         """The creator-only investigation `private_owner_for_entity` answers from (the same query, the same
@@ -16925,7 +16950,11 @@ class ProjectRegistry:
         since: str | None = None,
         limit: int = 200,
         exclude_operations: "tuple[str, ...] | list[str] | None" = None,
+        keep=None,
     ) -> list[dict]:
+        """The newest `limit` rows that match, newest first. `keep` (a row -> bool, given the stored columns) takes rows
+        out BEFORE the limit, so fewer than `limit` come back only when there are no more. No `keep`: every row, which is
+        what the worker, the schedulers and the shell commands read."""
         filters: list[str] = []
         params: list = []
         if exclude_operations:
@@ -16950,12 +16979,20 @@ class ProjectRegistry:
             filters.append("ts >= ?")
             params.append(since)
         where = ("WHERE " + " AND ".join(filters)) if filters else ""
-        params.append(limit)
-        with self._conn() as conn:
-            rows = conn.execute(
-                f"SELECT * FROM activity_log {where} ORDER BY ts DESC LIMIT ?",  # noqa: S608
-                params,
-            ).fetchall()
+        ask = limit if keep is None else max(limit, 1)
+        while True:
+            with self._conn() as conn:
+                rows = conn.execute(
+                    f"SELECT * FROM activity_log {where} ORDER BY ts DESC LIMIT ?",  # noqa: S608
+                    [*params, ask],
+                ).fetchall()
+            if keep is None:
+                break
+            kept = [r for r in rows if keep(dict(r))]
+            if len(kept) >= limit or len(rows) < ask:
+                rows = kept[:limit]
+                break
+            ask *= 4
         result = []
         for r in rows:
             d = dict(r)

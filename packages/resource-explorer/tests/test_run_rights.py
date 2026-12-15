@@ -203,7 +203,7 @@ def test_when_what_is_private_cannot_be_read_a_run_is_hidden(client, registry, r
     def fail(self, *a):
         raise RuntimeError("alpha is dana's")
 
-    monkeypatch.setattr(type(registry), "private_owner_for_entity", fail)
+    monkeypatch.setattr(type(registry), "private_owners", fail)
     assert listed(client, OTHER) == [no_resource]
     assert client.get(f"/api/runs/{run_id}", headers=as_user(OTHER)).status_code == 404
     assert cancel(client, run_id, OTHER).status_code == 404 and state(registry, run_id) == "queued"

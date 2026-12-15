@@ -221,7 +221,7 @@ ROUTES = [
       "resource_explorer.registry.ProjectRegistry.has_assigned_egeria_project": lambda self, et, s: True,
       "resource_explorer.registry.ProjectRegistry.enqueue_run": _reached}),
     ("RFA status (ToDo update)", "patch", "/api/activity/rfas/e1::0", {"status": "deferred"}, "td",
-     {"resource_explorer.registry.ProjectRegistry.get_activity": lambda self, eid: {"id": eid},
+     {"resource_explorer.registry.ProjectRegistry.get_activity": lambda self, eid: {"id": eid, "entity_type": "repo"},
       "resource_explorer.registry.ProjectRegistry.get_rfa_action":
       lambda self, rid: {"id": rid, "egeria_todo_guid": "td"},
       "resource_explorer.registry.ProjectRegistry.upsert_rfa_action": _reached}),

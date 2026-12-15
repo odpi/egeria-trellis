@@ -1,8 +1,11 @@
-"""Who may see a queued run, and who may cancel one: one rule for every kind, asked by the routes in `web/routes/runs.py`.
+"""Who may see a queued run or an activity row, and who may cancel a run: one rule for every kind, asked by the routes in
+`web/routes/runs.py`, `web/routes/activity.py` and `discovery.py`'s import status.
 
 **See.** A run on a resource in someone else's private investigation is hidden: left out of the list, and unknown by its
 id. The person who asked for the run always sees it. Whether a resource is private is `private_owner_for_entity`, the
-check that decides where its artifacts are written. What cannot be read counts as hidden.
+check that decides where its artifacts are written (`private_owners` reads the same for all at once). What cannot be read
+counts as hidden. An activity row follows the same rule, with its `actor` as the person who asked (project owner,
+2026-12-15); `ON_NO_RESOURCE` says which kinds of row are about no resource.
 
 **Cancel** (project owner, 2026-12-15). The person who asked for the run, or someone who may start work (`start_action`)
 on its resource: on every one of them, when it names several. A run on no resource, and a rebuild of a chat index (which
@@ -17,6 +20,7 @@ import logging
 
 from resource_explorer import first_index
 from resource_explorer.resource_rights import is_curator, signed_in
+from resource_explorer.resource_types import MEMBER_RESOURCE_TYPES
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +41,24 @@ RESOURCE_OF_KIND = {
     "filesystem_analysis_run": "filesystem", "filesystem_press_run": "filesystem",
     "open_data_analysis_run": "open_data",
     "discovery_expand": None,
+}
+#: The kinds of activity row that are about no resource, and why each is shown to everyone. A kind that is neither here
+#: nor what an investigation can hold, an investigation or a work list, is hidden from all but its actor; a test holds
+#: the list to what RE writes.
+ON_NO_RESOURCE = {
+    "ui": "a person's change of look",
+    "registry": "an Egeria Alignment step over the whole registry",
+    "egeria": "what RE set up in Egeria for itself (data classes, investigation purposes)",
+    "governance_engine": "which engine runs a kind of work",
+    "open_data_portal": "a portal being added or read, not a dataset of it",
+    "dr_egeria_document": "a Dr.Egeria document run on this host",
+    "catalog": "a question the catalog does not answer, raised when no resource was in scope",
+    "discovery_source": "a place to look for repositories",
+    "portal": "an open data portal's settings",
+    "server": "a database server, not a database on it",
+    "reindex_run": "a rebuild that could not be recorded, named by its run id only",
+    "rfa": "an answer to a request that could not be recorded, named by neither",
+    "rfa_dismissal": "a dismissal that could not be recorded, named by neither",
 }
 #: Started by an admin whatever the resource's own rule says, so the start rule does not decide who may cancel one.
 ADMIN_STARTED = frozenset({"reindex"})
@@ -71,22 +93,67 @@ class Viewer:
     def __init__(self, registry, identity):
         self.registry, self.identity = registry, identity
         self.person = identity.user_id if signed_in(identity) else ""
-        self._private: dict[tuple[str, str], bool] = {}
-        self._reader = None
+        self._read: dict = {}
 
     def asked_for(self, run: dict) -> bool:
         return bool(self.person) and run.get("requested_by") == self.person
 
+    def _once(self, name: str, read):
+        """What `read` answers, read once for the request. A failure is kept too: every row it decides is then hidden."""
+        if name not in self._read:
+            try:
+                self._read[name] = read()
+            except Exception as exc:
+                self._read[name] = exc
+        if isinstance(self._read[name], Exception):
+            raise self._read[name]
+        return self._read[name]
+
+    def _private_owners(self) -> dict[tuple[str, str], set[str]]:
+        """{(entity type, slug): owners}. A member row keeps the slug it was added with, and the registry normalises slugs
+        ('-' to '_'), so every spelling of one resource is one key here."""
+        out: dict[tuple[str, str], set[str]] = {}
+        for (entity_type, slug), owner in self.registry.private_owners().items():
+            out.setdefault((entity_type, self.registry._normalize_slug(slug)), set()).add(owner)
+        return out
+
     def _is_anothers(self, entity_type: str, slug: str) -> bool:
-        """In a private investigation of someone else's. A member row keeps the slug it was added with, and the registry
-        normalises slugs ('-' to '_'), so each spelling is asked."""
-        key = (entity_type, slug)
-        if key not in self._private:
-            plain = self.registry._normalize_slug(slug)
-            owners = {self.registry.private_owner_for_entity(entity_type, s)
-                      for s in dict.fromkeys((slug, plain, plain.replace("_", "-")))} - {""}
-            self._private[key] = bool(owners) and self.person not in owners
-        return self._private[key]
+        """In a private investigation of someone else's."""
+        owners = self._once("owners", self._private_owners).get((entity_type, self.registry._normalize_slug(slug)))
+        return bool(owners) and self.person not in owners
+
+    def _may_see_investigation(self, slug: str) -> bool:
+        """One that exists and is theirs to see: nothing shows that one no longer there was ever public."""
+        from resource_explorer.registry import SIGNED_OUT_VIEWER
+
+        return slug in self._once(
+            "investigations", lambda: self.registry.investigations_visible_to(self.person or SIGNED_OUT_VIEWER))
+
+    def _may_see_work_list(self, slug: str) -> bool:
+        """As the work lists page: every list but one linked to an investigation they may not see (TR-147)."""
+        lists = self._once("work lists", self.registry.work_list_investigations)
+        return slug in lists and (not lists[slug] or self._may_see_investigation(lists[slug]))
+
+    def may_see_row(self, row: dict, by: str = "actor") -> bool:
+        """Whether an activity row (or a dismissal, whose person is in `by`) is theirs to know about."""
+        if self.person and row.get(by) == self.person:
+            return True
+        entity_type, slug = row.get("entity_type") or "", (row.get("entity_slug") or "").strip()
+        try:
+            if entity_type in MEMBER_RESOURCE_TYPES:
+                if not slug:                              # about no one resource (a batch, a queue), except a lost
+                    return row.get("operation") != "decision"    # decision: that one says which only in its words
+                return not self._is_anothers(entity_type, slug)
+            if entity_type == "investigation":
+                return self._may_see_investigation(slug)
+            if entity_type == "work_list":
+                return self._may_see_work_list(slug)
+            return entity_type in ON_NO_RESOURCE
+        except Exception as exc:
+            if "said" not in self._read:                  # once for the request, not once a row
+                self._read["said"] = True
+                log.warning("activity: could not check what is private (%s): those rows are hidden", type(exc).__name__)
+            return False
 
     def hidden(self, run: dict) -> bool:
         """This run is not theirs to know about. What cannot be read is hidden, and the log names nothing."""
@@ -94,7 +161,7 @@ class Viewer:
             return False
         try:
             return any(self._is_anothers(*r) for r in resources_of(self.registry, run))
-        except Exception as exc:  # noqa: BLE001 - fail closed
+        except Exception as exc:
             log.warning("runs: could not check whether run %s is private (%s)", run.get("id"), type(exc).__name__)
             return True
 
