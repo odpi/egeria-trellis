@@ -3506,7 +3506,7 @@ def roles_list(
     except egeria_roles.RoleNotReadable as exc:
         console.print(f"[red]{user}: not read: {exc}[/red]")
         raise typer.Exit(1) from None
-    why = {"Egeria has no account for you": "Egeria has no such account"}.get(
+    why = {"Egeria returned no account for you": "Egeria returned no such account"}.get(
         r.why, r.why.replace("your Egeria account", "the Egeria account"))
     typer.echo(f"{user}: {egeria_roles.words(r.role, r.source, r.checked_at, why)}"
                + (f" · {', '.join(r.groups)}" if r.groups else ""))

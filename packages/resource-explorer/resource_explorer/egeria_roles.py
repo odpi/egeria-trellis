@@ -8,12 +8,15 @@ that shares the signing secret (``role_of_claims``).
 
 **The answer, in this order** (``role_at_sign_in``):
 
-- Egeria answered: its answer, removals included, and the local copy is updated. An account that is not ``AVAILABLE``,
-  or that Egeria does not have, is a user whatever its groups;
+- Egeria answered: its answer, removals included, and the local copy is updated. An account that is not ``AVAILABLE``
+  is a user whatever its groups;
+- Egeria returned no account: a user for this session, and the local copy is left as it was. Egeria answers the same way
+  when it has no such account and when its own read of it failed, so nothing is known that could replace the copy;
 - Egeria refused the read (401/403): a user. It was reached, so the copy is not used;
 - Egeria could not be reached: the local copy when it is younger than ``RE_ROLE_CACHE_DAYS`` (default 7), said as
   "as of"; an older one, or none, is a user;
-- this install has no Egeria at all: the host's ``RE_BOOTSTRAP_ADMINS``, each use logged.
+- this install has no Egeria at all (``EGERIA_PLATFORM_URL`` is set to empty; left unset, it is a local address): the
+  host's ``RE_BOOTSTRAP_ADMINS``, each use logged.
 
 The role is written into RE's session, so a removed admin keeps it until that session ends; every sign-in reads again.
 
@@ -42,7 +45,9 @@ SOURCES = (EGERIA, CACHED, BOOTSTRAP, NOT_READ)
 CACHE_DAYS_ENV, DEFAULT_CACHE_DAYS = "RE_ROLE_CACHE_DAYS", 7
 BOOTSTRAP_ENV = "RE_BOOTSTRAP_ADMINS"
 COPY_PREFIX = "re_role::"
-READ_TIMEOUT_SECONDS = 15
+#: The longest a sign-in waits for this one read; past it, Egeria counts as not reachable.
+READ_TIMEOUT_SECONDS = 5
+NO_ACCOUNT = "Egeria returned no account for you"
 #: Said on the session: an older copy may still be there, and would be used when Egeria is next out of reach.
 COPY_NOT_KEPT = "Resource Explorer could not keep this answer for when Egeria is out of reach"
 
@@ -93,7 +98,7 @@ def bootstrap_admins() -> set[str]:
 # ── reading Egeria ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 def read_account(user_id: str, token: str, account: str = "") -> dict | None:
-    """The person's own account as Egeria holds it, None when Egeria has no such account. Read as them, with the token
+    """The person's own account as Egeria holds it, None when Egeria returned none (it has none, or could not read it). Read as them, with the token
     they just signed in with. ``account`` names someone else's, which Egeria gives only to a platform operator. Raises RoleNotReadable when there is no answer, which is never read as "no groups"."""
     from resource_explorer.concurrency import run_sync
     from resource_explorer.egeria_clients import (
@@ -136,7 +141,7 @@ def role_of_account(account: dict | None) -> Role:
     """The role an account's groups give. Pure."""
     at = _now().isoformat(timespec="seconds")
     if account is None:
-        return Role(USER, EGERIA, [], at, "Egeria has no account for you")
+        return Role(USER, EGERIA, [], at, NO_ACCOUNT)
     status = str(account.get("userAccountStatus") or "")
     if status != AVAILABLE:
         return Role(USER, EGERIA, [], at, f"your Egeria account is {status or 'not marked available'}")
@@ -182,8 +187,12 @@ def role_at_sign_in(user_id: str, token: str, *, registry=None) -> Role:
             log.warning("roles: %r is an admin from %s (this install has no Egeria)", user_id, BOOTSTRAP_ENV)
             return Role(ADMIN, BOOTSTRAP, [], _now().isoformat(timespec="seconds"))
         return Role(why="this install has no Egeria to read groups from")
+    if user_id in bootstrap_admins():
+        log.warning("roles: %s names %r but is not used: this install has an Egeria (EGERIA_PLATFORM_URL is not empty)",
+                    BOOTSTRAP_ENV, user_id)
     try:
-        role = role_of_account(read_account(user_id, token))
+        account = read_account(user_id, token)
+        role = role_of_account(account)
     except RoleNotReadable as exc:
         if exc.refused:
             return Role(why=str(exc))
@@ -191,6 +200,9 @@ def role_at_sign_in(user_id: str, token: str, *, registry=None) -> Role:
     except Exception as exc:  # noqa: BLE001 -- a sign-in is never lost to its role; it is a user, and says why
         log.warning("roles: no role read for %r: %s", user_id, type(exc).__name__)
         return _from_copy(user_id, "Egeria not reachable", registry)
+    if account is None:
+        log.warning("roles: Egeria returned no account for %r; the kept copy is left as it was", user_id)
+        return role
     try:
         save_copy(registry or _registry(), user_id, role)
     except Exception as exc:  # noqa: BLE001 -- the answer stands without its copy, and the session says so
