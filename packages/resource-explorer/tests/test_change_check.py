@@ -467,6 +467,16 @@ def test_changed_writes_a_decision_and_every_check_an_activity_row_and_no_survey
     assert cc.history(registry, "filesystem", "share")[0]["id"] == a["id"]
 
 
+def test_a_check_does_not_stand_in_for_a_surveys_steps(registry, tmp_path):
+    """A survey row counts as "its steps are on record" when any step run started in the two hours before it. A check
+    is kept in step_runs but surveys nothing, so it must not hide a survey whose steps were never recorded."""
+    _fs(registry, tmp_path)
+    a = cc.run_check(registry, "filesystem", "share")
+    times = registry._step_run_times("filesystem", "share")
+    assert cc.STEP_KEY not in {k for k, _ in times}
+    assert not registry._covered_by_step_runs(a["checked_at"], [t for t in times if t[1] == a["checked_at"]])
+
+
 def test_one_check_at_a_time(registry, tmp_path):
     _fs(registry, tmp_path)
     assert cc._claim("filesystem", "share")

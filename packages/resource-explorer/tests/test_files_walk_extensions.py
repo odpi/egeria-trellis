@@ -765,19 +765,49 @@ def test_the_hashing_budget_by_bytes_stops_hashing_and_says_so():
             paths.append(p)
         states = [we.hash_file(p, 6, is_symlink=False, name=p.name, limit=1000, budget=budget)[1] for p in paths]
     assert states == ["hashed", "over_budget", "over_budget", "over_budget"]       # 6 fits, 12 does not, and it stays spent
-    assert budget.words() == "hashing stopped at 10 B: 3 files not hashed"
+    assert budget.words() == "hashing stopped at 10 B: hashed 1 file, 3 not hashed"
 
 
-def test_the_hashing_budget_by_time_stops_hashing(tmp_path):
+def test_the_hashing_budget_by_time_stops_hashing(tmp_path, monkeypatch):
+    """S8g D6: the clock counts hashing only. Time between files (the walk's listing, its stats and checks) does not
+    spend the budget; time reading a file to hash it does."""
     clock = _Clock()
     budget = we.HashBudget(max_bytes=10**9, max_seconds=60, clock=clock)
-    a, b = tmp_path / "a.txt", tmp_path / "b.txt"
-    a.write_text("a")
-    b.write_text("b")
+    a, b, c = tmp_path / "a.txt", tmp_path / "b.txt", tmp_path / "c.txt"
+    for p in (a, b, c):
+        p.write_text(p.stem)
+    clock.t = 500                     # the listing took 500 s: nothing is spent yet
     assert we.hash_file(a, 1, is_symlink=False, name="a.txt", limit=1000, budget=budget)[1] == "hashed"
-    clock.t = 61
+    real = we.read_plain_file
+
+    def slow(*args, **kwargs):        # reading b takes 61 s: that is hashing time
+        clock.t += 61
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(we, "read_plain_file", slow)
     assert we.hash_file(b, 1, is_symlink=False, name="b.txt", limit=1000, budget=budget) == ("", "over_budget")
-    assert budget.words() == "hashing stopped at 60 seconds: 1 file not hashed"
+    monkeypatch.setattr(we, "read_plain_file", real)
+    assert we.hash_file(c, 1, is_symlink=False, name="c.txt", limit=1000, budget=budget) == ("", "over_budget")
+    assert budget.words() == "hashing stopped at 60 seconds of hashing: hashed 1 file, 2 not hashed"
+    assert budget.as_dict()["seconds_hashing"] == 61 and budget.as_dict()["files_hashed"] == 1
+
+
+def test_time_between_files_never_spends_the_hashing_budget(tmp_path):
+    """S8g D6: the gate walk's "hashing stopped at 300 seconds", "0 files hashed": the listing and the per-file stats
+    over a network share spent the budget before the first hash. Now a walk that took far longer than the budget to
+    list still hashes."""
+    clock = _Clock()
+    budget = we.HashBudget(max_bytes=10**9, max_seconds=300, clock=clock)
+    paths = []
+    for i in range(5):
+        p = tmp_path / f"f{i}.txt"
+        p.write_text(str(i))
+        paths.append(p)
+    states = []
+    for p in paths:
+        clock.t += 1000               # each file's stat and checks take 1,000 s over the share
+        states.append(we.hash_file(p, 1, is_symlink=False, name=p.name, limit=1000, budget=budget)[1])
+    assert states == ["hashed"] * 5 and budget.words() == ""
 
 
 def test_the_budget_defaults_and_env_overrides(monkeypatch):
@@ -799,7 +829,11 @@ def test_a_walk_over_budget_says_how_many_files_were_not_hashed_on_the_result_th
     rows = registry.list_filesystem_walk_files("walkme", sd["surveyed_at"])
     n = sum(1 for r in rows if r["hash_state"] == "over_budget")
     assert n > 0 and h["over_budget_files"] == n and h["budget_stopped_by"] == "bytes"
-    assert h["budget_words"] == f"hashing stopped at 5 B: {n} file{'s' if n != 1 else ''} not hashed"
+    k = sum(1 for r in rows if r["hash_state"] == "hashed")
+    assert h["budget_words"] == f"hashing stopped at 5 B: hashed {k:,} file{'s' if k != 1 else ''}, {n} not hashed"
+    # S8g C3: a capped result says how much it covers, never a plain count
+    assert h["coverage"]["state"] == "capped" and h["coverage"]["words"].startswith("capped: covers ")
+    assert h["coverage"]["words"].endswith(f"hashed {k:,} of {len(rows):,} files")
     props = {s["annotation_type_name"]: s for s in we.extension_specs(sd)}[we.CAPTURE_CONTENT_HASHES]["resource_properties"]
     assert props["Files not hashed (hashing budget spent)"] == str(n) and props["Hashing stopped by"] == "bytes"
     assert "budget" not in json.dumps(sd["walk_extensions"]["narratives"])

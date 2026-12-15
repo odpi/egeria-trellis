@@ -25,7 +25,7 @@ import { getStartCards, getStartCard, queueRepoScoutingScan, getFolderSurvey,
   removeInvestigationMember, withdrawPublishWait, acceptMountSource, startChangeCheck } from '/static/re-api.js';
 import { CHECK_WORDS } from '/static/next/change-checks.js';
 import { kindNoun, kindTitle } from '/static/next/kind-names.js';
-import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, runStageSurvey } from '/static/next/fs-stage-survey.js';
+import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, askMessage, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { QUEUE_WORDS, pressLineOf, followPress } from '/static/next/fs-press-queue.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
 import { ago } from '/static/next/format.js';
@@ -785,7 +785,7 @@ async function fileSystemOverview(slug, onLine, { attachFirst = false } = {}) {
   if (!p) throw new Error('this file system has no Scouting survey to run');
   if (asksFirst(p)) {
     const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.askTitle(p.label),
-      message: STAGE_SURVEY_WORDS.ask(p.estimate.words, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
+      message: askMessage(p, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
     if (!ok) return { cancelled: true, failed: [] };
   }
   return runStageSurvey(p, fileSystemIo(slug, onLine));
