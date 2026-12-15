@@ -941,6 +941,8 @@ def test_the_feedback_state_of_an_investigation_you_cannot_see_is_a_404(registry
     monkeypatch.setattr("resource_explorer.registry.ProjectRegistry.__init__",
                         lambda self, db_path=None, **kw: setattr(self, "__dict__", registry.__dict__) or None)
     monkeypatch.setattr(curate_routes, "get_current_user", lambda request: {"user_id": "alice"})
+    # The identity middleware publishes the same signed-in person
+    monkeypatch.setattr("resource_explorer.auth.get_current_user", lambda request: {"user_id": "alice"})
     from resource_explorer.web.app import app
     client = TestClient(app)
     slug = _investigation(registry, "Seen study", promoted=False)

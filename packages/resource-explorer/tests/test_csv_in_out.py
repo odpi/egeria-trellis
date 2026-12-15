@@ -498,11 +498,17 @@ def test_export_routes_name_their_files(client, registry):
     assert SECRET not in r.text
 
     inv = _investigation_with(registry, "Customer 360", [("database", "regional_pg_orders", "in-scope")])
-    r = client.get(f"/api/investigations/{inv['slug']}/scope.csv")
+    # An investigation's scope is refused to a signed-out caller; this one is shared, so any person sees it
+    from resource_explorer.auth import create_access_token
+
+    r = client.get(f"/api/investigations/{inv['slug']}/scope.csv",
+                   headers={"Authorization": "Bearer " + create_access_token(user_id="reader", egeria_token="t")})
     assert r.status_code == 200, r.text
     assert f'filename="re-scope-{inv["slug"]}-{date}.csv"' in r.headers["content-disposition"]
     assert "in scope" in r.text and SECRET not in r.text
-    assert client.get("/api/investigations/nope/scope.csv").status_code == 404
+    assert client.get("/api/investigations/nope/scope.csv",
+                      headers={"Authorization": "Bearer " + create_access_token(user_id="reader", egeria_token="t")}
+                      ).status_code == 404
 
     from resource_explorer.work_lists import WorkLists
     wl = WorkLists(registry).create("Q4 cohort", ["regional_pg_orders"], entity_type="database",

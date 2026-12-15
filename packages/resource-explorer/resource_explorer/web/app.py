@@ -416,7 +416,7 @@ async def _identity_middleware(request, call_next):
     reaches here without a token is on the public allowlist, and the right
     thing to publish for it is "nobody".
     """
-    from resource_explorer.a2a_auth import current_caller
+    from resource_explorer.a2a_auth import current_caller, signed_out_request
 
     from resource_explorer.auth import get_current_user, identity_from_claims
 
@@ -445,6 +445,8 @@ async def _identity_middleware(request, call_next):
     from resource_explorer.egeria_clients import client_scope
 
     reset = current_caller.set(identity)
+    # A request with no identity reads as nobody, never as the service identity that sees everything.
+    signed_out_reset = signed_out_request.set(identity is None)
     # D0: the screen's root (the open investigation or work list) for any decision this request records.
     root_reset = REQUEST_ROOT.set((request.headers.get(ROOT_HEADER) or "")[:300])
     try:
@@ -453,6 +455,7 @@ async def _identity_middleware(request, call_next):
             return await call_next(request)
     finally:
         REQUEST_ROOT.reset(root_reset)
+        signed_out_request.reset(signed_out_reset)
         current_caller.reset(reset)
 
 
@@ -539,7 +542,13 @@ app.include_router(feedback.router, prefix="/api/feedback", tags=["feedback"])
 app.include_router(journal.router, prefix="/api/journal", tags=["journal"])
 app.include_router(discovery.router, prefix="/api/discovery", tags=["discovery"])
 app.include_router(diagrams.router, prefix="/api/diagrams", tags=["diagrams"])
-app.include_router(investigations.router, prefix="/api/investigations", tags=["investigations"])
+# Every investigations route refuses a signed-out caller (401, with words) before it reads anything.
+from fastapi import Depends as _Depends
+
+from resource_explorer.web.visibility import require_signed_in as _require_signed_in
+
+app.include_router(investigations.router, prefix="/api/investigations", tags=["investigations"],
+                   dependencies=[_Depends(_require_signed_in)])
 app.include_router(repair.router, prefix="/api/admin/repair", tags=["repair"])
 app.include_router(logs_routes.router, prefix="/api/logs", tags=["logs"])
 app.include_router(first_index_routes.router, prefix="/api/first-index", tags=["first-index"])

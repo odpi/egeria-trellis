@@ -264,6 +264,11 @@ class TestEveryRoute:
         _patch(monkeypatch, patches)
         who["identity"] = False
         r = _call(client, method, path, body)               # never Reached
+        if path.startswith("/api/investigations"):
+            # /api/investigations refuses a signed-out caller first, before the zone check is asked
+            assert r.status_code == 401, r.text
+            assert r.json()["detail"] == "Sign in to see investigations."
+            return
         assert r.status_code == 403, r.text
         assert r.json()["detail"].startswith("sign in to curate")
         assert decisions and decisions[-1].basis == "anonymous"

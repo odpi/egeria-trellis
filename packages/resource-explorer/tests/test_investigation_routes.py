@@ -72,13 +72,20 @@ def _isolated_registry(pg_test_schema, monkeypatch):
     return url
 
 
+#: `/api/investigations` refuses a signed-out caller (401), so the plain `client` signs in as READER: a
+#: person who owns nothing here and is not an admin. What it reads is what any signed-in non-owner sees.
+READER = "reader"
+
+
 @pytest.fixture(scope="module")
 def client():
-    return TestClient(app)
+    from resource_explorer.auth import create_access_token
+
+    return TestClient(app, headers={"Authorization": "Bearer " + create_access_token(user_id=READER, egeria_token="tok")})
 
 
-#: W8 row 24 (#1246): only an investigation's owner (or a Portal admin or curator) may change it. The plain `client`
-#: carries no caller, so an investigation it creates has no owner and its write routes answer 403. A test that drives
+#: W8 row 24 (#1246): only an investigation's owner (or a Portal admin or curator) may change it. An investigation
+#: `made()` with no `as_user` has no owner (made by the service, as before), so its write routes answer 403. A test that drives
 #: a write route makes the investigation as OWNER (`made(as_user=OWNER)`) and calls through `owner_client`.
 OWNER = "tester"
 
@@ -106,10 +113,13 @@ def made(client, _isolated_registry):
                 inv = ProjectRegistry().create_investigation(body.pop("display_name"), **body)
             created.append(inv["slug"])
             return inv
-        r = client.post("/api/investigations/", json=body)
-        assert r.status_code == 200, r.text
-        created.append(r.json()["slug"])
-        return r.json()
+        # no owner: made by the service identity, as a signed-out POST did before signed-out reads were refused
+        from resource_explorer.registry import ProjectRegistry
+
+        with _as(""):
+            inv = ProjectRegistry().create_investigation(body.pop("display_name"), **body)
+        created.append(inv["slug"])
+        return inv
 
     yield _make
     from resource_explorer.registry import ProjectRegistry
@@ -321,8 +331,15 @@ def test_the_service_identity_still_sees_private_investigations(made):
         inv = reg.create_investigation("Alice Queued",
                                        project_classification="PersonalProject")
     try:
-        with _as(""):
+        # the worker with no requester publishes NO caller (run_queue: `current_caller.set(... if requester else
+        # None)`): that is the service identity. A caller with a blank id is signed out, not the service.
+        from resource_explorer.a2a_auth import current_caller
+
+        reset = current_caller.set(None)
+        try:
             assert reg.get_investigation(inv["slug"]) is not None
+        finally:
+            current_caller.reset(reset)
     finally:
         with reg._conn() as conn:
             conn.execute("DELETE FROM investigations WHERE slug = ?", (inv["slug"],))

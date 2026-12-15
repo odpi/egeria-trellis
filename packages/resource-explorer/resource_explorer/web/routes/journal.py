@@ -20,10 +20,10 @@ def _check_investigation(entity_type: str, slug: str) -> None:
     everyone else, never a 403 that would confirm it exists."""
     if entity_type != INVESTIGATION:
         return
-    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.web.visibility import visible_investigation_or_404
 
-    if not ProjectRegistry().get_investigation(slug):
-        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    # Signed out is 401 with words, never the service view that sees every investigation
+    visible_investigation_or_404(None, slug, not_found=f"Investigation '{slug}' not found")
 
 
 class JournalWrite(BaseModel):
