@@ -150,7 +150,7 @@ async def auth_portal(req: PortalTokenRequest) -> Dict[str, Any]:
 async def auth_me(request: Request) -> Dict[str, Any]:
     """Who this request is, if anyone. Public — answers `{authenticated: false}`."""
     from resource_explorer.auth import get_current_user
-    from resource_explorer.egeria_roles import NOT_READ, role_of_claims, session_words
+    from resource_explorer.egeria_roles import NOT_READ, role_details, role_of_claims, session_words
 
     user = get_current_user(request)
     if user is None:
@@ -165,6 +165,8 @@ async def auth_me(request: Request) -> Dict[str, Any]:
         "role_source": user.get("role_source") or NOT_READ,
         "role_checked_at": user.get("role_checked_at") or "",
         "role_words": session_words(user),
+        # What the role allows, and how roles are given: the connection panel's lines under the role.
+        **role_details(user),
         "display_name": user.get("display_name") or user_id,
     }
 

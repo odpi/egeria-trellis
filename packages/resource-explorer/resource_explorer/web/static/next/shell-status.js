@@ -146,6 +146,7 @@ export function engineLine(status) {
  *    - 'parity_unchecked': a worker is live but advertises no commit, so RE cannot check it runs RE's code.
  *    - 'workers_elsewhere': RE's own worker is live on another pool than the one RE dispatches to, so it gets no
  *      step (its --pool differs from the web app's PREFECT_WORK_POOL). In the other states the summary says it.
+ *    - 'starting': Resource Explorer just started and no usable worker has registered yet; not a warning.
  *  Nothing is drawn while the pool is unread (reachable null), while a worker on a known commit is live, or when Prefect is off by
  *  configuration (enabled false: every step runs locally by choice). Nothing waits in either warning state. */
 export function prefectPoolLine(status) {
@@ -160,6 +161,10 @@ export function prefectPoolLine(status) {
     return { kind: 'pool_missing', word: `Prefect: ${p.summary || 'pool does not exist'}`, runsLocally: p.runs_locally_words || '' };
   }
   if (p.reachable !== true) return null;
+  if (p.starting) {
+    // The monitor started under two minutes ago: the worker is still registering, so nothing is wrong yet.
+    return { kind: 'starting', word: 'Prefect: checking for the worker…', runsLocally: '' };
+  }
   if (p.live_count === 0) {
     return { kind: 'no_live', word: `Prefect: ${p.summary || 'no live worker'}`, runsLocally: p.runs_locally_words || '' };
   }
@@ -180,8 +185,8 @@ export function prefectPoolLine(status) {
 
 function poolLineHtml(pool) {
   if (!pool) return '';
-  return `<span data-prefect-pool-line="${esc(pool.kind)}" class="basis-full text-state-warn">`
-    + `<span aria-hidden="true">⚠</span> <span data-prefect-pool-word>${esc(pool.word)}</span>`
+  return `<span data-prefect-pool-line="${esc(pool.kind)}" class="basis-full ${pool.kind === 'starting' ? 'text-accent-ink' : 'text-state-warn'}">`
+    + `<span aria-hidden="true">${pool.kind === 'starting' ? '◔' : '⚠'}</span> <span data-prefect-pool-word>${esc(pool.word)}</span>`
     + (pool.runsLocally ? ` · <span data-prefect-pool-runs-locally>${esc(pool.runsLocally)}</span>` : '')
     + '</span>';
 }
@@ -348,12 +353,23 @@ export function identityInEgeriaWords(whoami) {
   return f && f.reason ? `${base} · last owner-profile lookup failed (${f.user_id}): ${f.reason}` : base;
 }
 
+/** Pure: the role rows of a signed-in person, in the server's own words (/api/auth/me); none when nobody is. */
+function roleRows(me) {
+  if (!me) return [];
+  return [
+    ['Role', me.role_words || null],
+    ...(me.role_allows ? [['What it allows', me.role_allows]] : []),
+    ...(me.role_note ? [['How roles are set', me.role_note]] : []),
+  ];
+}
+
 /** Pure: the popover's rows from what was read. Each value is a string or null (not read). */
 export function connectionRows({ me, whoami, status }) {
   const who = me && (me.user_id || me.username || me.egeria_user);
   const heal = lastHeal(status);
   return [
     ['Signed in as', who || null],
+    ...roleRows(who ? me : null),
     ['View server', whoami?.view_server || null],
     ['Platform', whoami?.platform_url || null],
     ['Build', whoami ? (whoami.build_sha || null) : null],
@@ -371,7 +387,7 @@ export async function openConnectionPopover(doc, anchor, { me, getInfo = getWhoa
   pop.id = POPOVER_ID;
   pop.setAttribute('role', 'dialog');
   pop.setAttribute('aria-label', 'Connection details');
-  pop.className = 'fixed right-s4 top-[40px] z-50 w-[22.5rem] max-w-[92vw] rounded-sm border border-rule-strong bg-paper p-s3 text-caveat text-ink shadow-lg';
+  pop.className = 'fixed right-s4 top-[40px] z-50 w-[26rem] max-w-[92vw] rounded-sm border border-rule-strong bg-paper p-s3 text-caveat text-ink shadow-lg';
   pop.innerHTML = '<p class="text-ink-muted">reading…</p>';
   doc.body.appendChild(pop);
   const onKey = (e) => { if (e.key === 'Escape') { closeConnectionPopover(doc); doc.removeEventListener('keydown', onKey); } };
@@ -392,7 +408,7 @@ export async function openConnectionPopover(doc, anchor, { me, getInfo = getWhoa
   pop.innerHTML = `<div class="mb-s2 font-heading text-answer text-ink">Connection</div>
     <dl class="m-0 grid grid-cols-[9rem_1fr] gap-x-s2 gap-y-[3px]">${rows.map(([k, v]) => `
       <dt class="text-ink-muted">${esc(k)}</dt>
-      <dd data-conn="${esc(k)}" class="m-0 break-all font-mono text-provenance"${k === 'Build' && v ? ` title="${esc(v)}"` : ''}>${
+      <dd data-conn="${esc(k)}" class="m-0 min-w-0 break-words font-mono text-provenance"${k === 'Build' && v ? ` title="${esc(v)}"` : ''}>${
         v ? esc(k === 'Build' ? String(v).slice(0, 10) : v) : NOT_READ}</dd>`).join('')}</dl>
     <p class="mt-s2 text-provenance text-ink-muted">What you start runs as you in Egeria; scheduled and queued work runs as the service account, recorded as yours.</p>`;
   return pop;
