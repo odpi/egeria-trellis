@@ -1,6 +1,6 @@
 """Who may remove a registered resource (``resource_rights``): one rule, asked by every removal route before it writes.
 
-The project owner's rule (2026-12-14, "b1", amending "b"): a Portal admin or curator, OR someone who can change EVERY
+The project owner's rule (2026-12-14, "b1", amending "b"): a member of ResourceExplorerCurators or ResourceExplorerAdmins, OR someone who can change EVERY
 investigation that holds the resource, private ones included. A resource in no investigation can only be removed by an
 admin or curator. Signed out: refused.
 

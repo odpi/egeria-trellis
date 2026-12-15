@@ -295,7 +295,7 @@ def test_owner_admin_and_nobody_else(promoted, registry):
     assert delete_rights(inv, _identity(ADMIN, "admin")) == (True, "")
     assert delete_rights(inv, _identity(ADMIN, "curator")) == (True, "")
     ok, words = delete_rights(inv, _identity(OTHER))
-    assert not ok and "creat" in words and "admin" in words
+    assert not ok and "creat" in words and "ResourceExplorerAdmins" in words
     ok, words = delete_rights(inv, None)
     assert not ok and "Sign in" in words
     anon = CallerIdentity(user_id="anonymous", egeria_token=None, auth_source="anonymous", role="anonymous")
@@ -345,7 +345,7 @@ def test_route_admin_can_delete(promoted, registry, routes_on):
 def test_route_anyone_else_gets_403_with_words_and_nothing_changes(promoted, registry, routes_on):
     with pytest.raises(HTTPException) as e:
         _route(SLUG, True, who=OTHER)
-    assert e.value.status_code == 403 and "admin" in e.value.detail
+    assert e.value.status_code == 403 and "ResourceExplorerAdmins" in e.value.detail
     assert registry.get_investigation(SLUG, user_id="") is not None and routes_on.calls == []
 
 

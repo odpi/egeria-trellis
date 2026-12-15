@@ -823,7 +823,7 @@ def sub_resource_options(slug: str, locator: str, current: str = "") -> dict:
                     choice=lambda kw, r: {"locator": kw["req"].locator, "made": decision_log.refs(r, "slug", "entity_type")})
 def make_sub_resource(slug: str, req: SubResourcePress) -> dict:
     """Make one folder of this file system a file system of its own (P1, `sub_resources.promote`). 403 with words for
-    anyone but the owner of an investigation holding the file system, or a Portal admin or curator; 400 for a folder
+    anyone but the owner of an investigation holding the file system, or an admin or curator; 400 for a folder
     outside its root; 409 for a folder already made one. Every check is made before anything is written."""
     from resource_explorer import sub_resources
     from resource_explorer.a2a_auth import caller

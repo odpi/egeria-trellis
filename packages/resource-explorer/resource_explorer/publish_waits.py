@@ -10,7 +10,7 @@ Now a wait is not a run (`start_summary.LIVE_STATUSES` has no `pending`), and ev
 rows written to the activity log beside it (never a deletion; the wait row stays as written):
 
 - **published**: the awaited publish happened, a successful `catalog` row for the same resource after the wait;
-- **withdrawn**: the person it ran as, the owner, or a Portal admin or curator withdrew it (the card's press);
+- **withdrawn**: the person it ran as, the owner, or an admin or curator withdrew it (the card's press);
 - **expired**: it waited longer than `RE_PUBLISH_WAIT_DAYS` days (default 5, the project owner's 2026-12-14
   choice): "expired · not published".
 
@@ -149,7 +149,7 @@ class NotYours(PermissionError):
 
 
 def may_withdraw(wait: dict, identity) -> bool:
-    """The person it ran as, the owner it waits for, or a Portal admin or curator."""
+    """The person it ran as, the owner it waits for, or an admin or curator."""
     from resource_explorer.workflows.curate import CURATOR_ROLES
 
     if identity is None or getattr(identity, "auth_source", "") == "anonymous":
@@ -169,7 +169,10 @@ def withdraw(registry, entity_type: str, slug: str, wait_id: str, identity) -> s
     if not wait:
         raise LookupError(f"no open publish wait {wait_id!r} on {entity_type} {slug!r}")
     if not may_withdraw(wait, identity):
-        raise NotYours("Only the person it ran as, the investigation's owner, or a Portal admin or curator can "
-                       "withdraw this wait.")
+        from resource_explorer.egeria_roles import with_your_role
+
+        raise NotYours(with_your_role("Only the person it ran as, the investigation's owner, or a member of "
+                                      "ResourceExplorerCurators or ResourceExplorerAdmins can withdraw this wait.",
+                                      identity))
     who = getattr(identity, "user_id", "")
     return _close(registry, entity_type, slug, wait, "withdrawn", f"withdrawn by {who} · not published")
