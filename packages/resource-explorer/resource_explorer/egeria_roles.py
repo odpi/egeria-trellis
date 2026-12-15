@@ -180,9 +180,8 @@ def copies(registry) -> list[tuple[str, Role]]:
 
 # ── the answer ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def role_at_sign_in(user_id: str, token: str, *, registry=None, reachable: bool = True) -> Role:
-    """The role for the session being made. Never raises: what cannot be established is a user, with why. ``reachable``
-    False: the sign-in has just found Egeria out of reach, so it is not asked again and the copy answers at once."""
+def role_at_sign_in(user_id: str, token: str, *, registry=None) -> Role:
+    """The role for the session being made. Never raises: what cannot be established is a user, with why."""
     if not egeria_configured():
         if user_id in bootstrap_admins():
             log.warning("roles: %r is an admin from %s (this install has no Egeria)", user_id, BOOTSTRAP_ENV)
@@ -191,8 +190,6 @@ def role_at_sign_in(user_id: str, token: str, *, registry=None, reachable: bool 
     if user_id in bootstrap_admins():
         log.warning("roles: %s names %r but is not used: this install has an Egeria (EGERIA_PLATFORM_URL is not empty)",
                     BOOTSTRAP_ENV, user_id)
-    if not reachable:
-        return _from_copy(user_id, "Egeria not reachable", registry)
     try:
         account = read_account(user_id, token)
         role = role_of_account(account)

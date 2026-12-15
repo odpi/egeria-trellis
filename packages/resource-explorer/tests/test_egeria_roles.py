@@ -188,13 +188,16 @@ def test_an_empty_answer_is_a_user_now_and_leaves_the_copy_alone(world, monkeypa
     assert er.role_at_sign_in("erin", "t", registry=reg).role == "admin", "the last real answer still stands"
 
 
-def test_a_sign_in_that_found_egeria_out_of_reach_does_not_wait_for_it_again(world, monkeypatch):
+def test_a_token_check_that_failed_does_not_stand_for_the_role_read(world, monkeypatch):
+    """The check answers "unreachable" for anything but a refusal (a 500, a slow or unreadable answer), so it cannot say
+    that Egeria is out of reach: someone removed from the admin group would keep the copy's role."""
     reg, client = world
     _keep(reg, 1)
     asked = _egeria(monkeypatch, _account())
     monkeypatch.setattr("resource_explorer.egeria_clients.check_token_accepted", lambda u, t: "unreachable")
     me = _me(client, _sign_in(client, "re"))
-    assert asked == [] and (me["role"], me["role_source"]) == ("admin", "cached")
+    assert len(asked) == 1 and (me["role"], me["role_source"]) == ("user", "egeria")
+    assert er.read_copy(reg, "erin").role == "user"
 
 
 def test_the_read_is_given_up_at_the_bound_and_the_copy_answers(world, monkeypatch):

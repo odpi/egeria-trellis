@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from functools import partial
 from typing import Any, Dict
 
 from fastapi import APIRouter, HTTPException, Request
@@ -32,13 +31,12 @@ class PortalTokenRequest(BaseModel):
     portal_token: str
 
 
-async def _role_at_sign_in(user_id: str, egeria_token: str, *, reachable: bool = True):
-    """What this person may do here, from their Egeria groups (`egeria_roles`), read off the event loop. `reachable`
-    False when this sign-in has already found Egeria out of reach: it is not waited for a second time."""
+async def _role_at_sign_in(user_id: str, egeria_token: str):
+    """What this person may do here, from their Egeria groups (`egeria_roles`), read off the event loop."""
     from resource_explorer import egeria_roles
 
     return await asyncio.get_event_loop().run_in_executor(
-        None, partial(egeria_roles.role_at_sign_in, user_id, egeria_token, reachable=reachable))
+        None, egeria_roles.role_at_sign_in, user_id, egeria_token)
 
 
 @router.post("/login")
@@ -82,7 +80,7 @@ async def auth_login(req: LoginRequest) -> Dict[str, Any]:
             detail=(f"Egeria accepted {req.username}'s password but refuses its requests. "
                     "Sign in as a user this Egeria server knows."),
         )
-    role = await _role_at_sign_in(req.username, egeria_token, reachable=verdict != TOKEN_UNREACHABLE)
+    role = await _role_at_sign_in(req.username, egeria_token)
     token = create_access_token(user_id=req.username, egeria_token=egeria_token, role=role.role,
                                 role_claims=role.claims())
     reply = {"access_token": token, "token_type": "bearer", "egeria_user": req.username}
