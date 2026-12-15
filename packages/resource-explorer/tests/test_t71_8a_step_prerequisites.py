@@ -42,6 +42,10 @@ def world(tmp_path, monkeypatch):
     with registry._conn() as conn:          # walked by RE: counts and when, as the walk's own UPDATE leaves them
         conn.execute("UPDATE file_systems SET file_count = 1, data_file_count = 1, last_surveyed_at = ? WHERE slug = ?",
                      ("2026-12-13T10:00:00", "brainbox"))
+    # ...and the walk's per-file rows, which Profile reads (S8g B1: without them the walk is a prerequisite too)
+    registry.add_filesystem_walk_files("brainbox", "2026-12-13T10:00:00", [{"file_path": "a.csv", "folder_path": "",
+                                                                             "folder_depth": 0, "size_bytes": 8,
+                                                                             "hash_state": "hashing_off"}])
     monkeypatch.setattr("resource_explorer.run_queue.consumes_kind_here", lambda kind: True)
     headers = {"Authorization": "Bearer " + create_access_token(user_id="prereq-tester", egeria_token=TOKEN)}
     return registry, TestClient(app), headers
@@ -88,7 +92,7 @@ def _execute_one(registry):
 def test_the_prerequisite_table():
     from resource_explorer import step_prerequisites as sp
 
-    assert sp.PREREQUISITES == {"match-classes": ("profile",)}
+    assert sp.PREREQUISITES == {"match-classes": ("profile",), "profile": ("walk",)}
     assert sp.READS_CONTENT == {"profile"}
 
     class Reg:
@@ -98,9 +102,20 @@ def test_the_prerequisite_table():
         def list_filesystem_file_column_runs(self, slug):
             return self.runs
 
+        def list_filesystem_walk_runs(self, slug):
+            return [{"run_id": "w1"}]
+
     assert sp.missing(Reg([]), "x", "match-classes") == ["profile"]
     assert sp.missing(Reg(["p1"]), "x", "match-classes") == []
-    assert sp.missing(Reg([]), "x", "profile") == [], "a press with no entry has no prerequisite"
+    assert sp.missing(Reg([]), "x", "profile") == [], "walked: Profile needs nothing first"
+    assert sp.missing(Reg([]), "x", "check") == [], "a press with no entry has no prerequisite"
+
+    class Unwalked(Reg):
+        def list_filesystem_walk_runs(self, slug):
+            return []
+
+    assert sp.missing(Unwalked([]), "x", "match-classes") == ["walk", "profile"], "deepest first"
+    assert sp.missing(Unwalked(["p1"]), "x", "match-classes") == [], "profiled: the walk under it is not needed"
     steps = sp.chain_steps(Reg([]), "x", "match-classes")
     assert [s["press"] for s in steps] == ["profile", "match-classes"]
     assert sp.words(steps) == "Profile data files, then Match data classes · 2 steps"
@@ -149,7 +164,7 @@ def test_a_profile_that_does_not_finish_stops_the_run_before_match(world, monkey
 
 def test_an_unknown_press_is_refused_and_nothing_is_queued(world):
     registry, client, headers = world
-    r = client.post("/api/filesystems/brainbox/with-prerequisites", headers=headers, json={"press": "profile"})
+    r = client.post("/api/filesystems/brainbox/with-prerequisites", headers=headers, json={"press": "survey"})
     assert r.status_code == 422 and registry.list_runs(kind=KIND) == []
 
 
