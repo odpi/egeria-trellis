@@ -567,6 +567,16 @@ class DispositionResponse(BaseModel):
     disposition: str
 
 
+def _reason(text: str) -> str:
+    """The reason as it is kept, or a 400 that says how long it may be. Asked before anything is written."""
+    from resource_explorer import disposition_reasons
+
+    try:
+        return disposition_reasons.check(text)
+    except disposition_reasons.ReasonRefused as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
 @router.post("/disposition", response_model=DispositionResponse)
 @decision_log.recorded("disposition", "by-request")
 async def set_repo_disposition(body: DispositionRequest) -> DispositionResponse:
@@ -581,14 +591,15 @@ async def set_repo_disposition(body: DispositionRequest) -> DispositionResponse:
             detail=f"Invalid disposition '{body.disposition}' — must be one of {sorted(_VALID_DISPOSITIONS)}",
         )
 
+    reason = _reason(body.reason)
     registry = ProjectRegistry()
     project = registry.get_by_github_url(body.github_url)
     entity_slug = registry.resolve_repo_entity_slug(body.github_url)
     previous = (registry.get_disposition(body.github_url) or {}).get("disposition", "")
     with decision_log.disposition_decision(registry, "repo", entity_slug, body.disposition, previous,
-                                           _VALID_DISPOSITIONS, stage="scouting"):
-        registry.set_disposition(
-            body.github_url, body.disposition, reason=body.reason,
+                                           _VALID_DISPOSITIONS, stage="scouting", reason=reason) as d:
+        d.choice["history_id"] = registry.set_disposition(
+            body.github_url, body.disposition, reason=reason,
             resource_slug=project.slug if project else "",
         )
     return DispositionResponse(status="ok", github_url=body.github_url, disposition=body.disposition)
@@ -868,9 +879,14 @@ async def record_depth_offer_route(body: DepthOfferDispositionRequest) -> dict:
 async def get_disposition_history(github_url: str) -> list[dict]:
     """Every disposition ever set for a repo, oldest first — backs the
     Scouting Disposition sub-tab's timeline view ("Scouting workflow
-    redesign" plan, D6)."""
+    redesign" plan, D6). Each says its reason, or that none was given or
+    recorded, or that this reader may not see it; those chosen inside an
+    investigation the reader can see are listed too, labelled with it."""
+    from resource_explorer import disposition_reasons
     from resource_explorer.registry import ProjectRegistry
-    return ProjectRegistry().get_disposition_history(github_url)
+
+    registry = ProjectRegistry()
+    return disposition_reasons.history(registry, "repo", registry.resolve_repo_entity_slug(github_url))
 
 
 # ── entity-generic disposition (database/filesystem) ────────────────────────
@@ -923,12 +939,13 @@ async def set_entity_disposition_route(
             status_code=400,
             detail=f"Invalid disposition '{body.disposition}' — must be one of {sorted(_VALID_DISPOSITIONS)}",
         )
+    reason = _reason(body.reason)
     registry = ProjectRegistry()
     previous = (registry.get_disposition_for_entity(entity_type, slug) or {}).get("disposition", "")
     with decision_log.disposition_decision(registry, entity_type, slug, body.disposition, previous,
-                                           _VALID_DISPOSITIONS, stage="scouting"):
-        registry.set_disposition_for_entity(
-            entity_type, slug, body.disposition, reason=body.reason,
+                                           _VALID_DISPOSITIONS, stage="scouting", reason=reason) as d:
+        d.choice["history_id"] = registry.set_disposition_for_entity(
+            entity_type, slug, body.disposition, reason=reason,
         )
     return EntityDispositionResponse(
         status="ok", entity_type=entity_type, entity_slug=slug, disposition=body.disposition,
@@ -938,5 +955,7 @@ async def set_entity_disposition_route(
 @router.get("/disposition-history/{entity_type}/{slug}")
 async def get_entity_disposition_history_route(entity_type: str, slug: str) -> list[dict]:
     """The database/filesystem sibling of `GET /disposition-history` above."""
+    from resource_explorer import disposition_reasons
     from resource_explorer.registry import ProjectRegistry
-    return ProjectRegistry().get_disposition_history_for_entity(entity_type, slug)
+
+    return disposition_reasons.history(ProjectRegistry(), entity_type, slug)

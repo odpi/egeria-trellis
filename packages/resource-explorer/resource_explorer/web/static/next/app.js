@@ -3005,6 +3005,13 @@ async function bulkDisposition(disposition) {
   if (!slugs.length) return;
   const isRepo = state.resourceType === 'repo';
   const entityType = apiEntityType(state.resourceType);
+  const reason = await inPagePrompt({
+    title: `Mark ${slugs.length} as ${disposition}`,
+    message: 'The same reason is kept with each of them. Leave it blank to give none.',
+    label: 'Reason (optional)',
+    confirmLabel: 'Mark',
+  });
+  if (reason === null) return;      // cancelled: nothing marked
   const failed = [];
   const noUrl = [];
   for (const slug of slugs) {
@@ -3018,8 +3025,8 @@ async function bulkDisposition(disposition) {
     // `getEntityDisposition`'s own comment in re-api.js).
     if (isRepo && !p?.github_url) { noUrl.push(slug); continue; }
     try {
-      if (isRepo) await setDisposition(p.github_url, disposition);
-      else await setEntityDisposition(entityType, slug, disposition);
+      if (isRepo) await setDisposition(p.github_url, disposition, reason);
+      else await setEntityDisposition(entityType, slug, disposition, reason);
       if (p) p.disposition = disposition;
     } catch (err) { failed.push(`${slug}: ${err.message}`); }
   }
@@ -4059,8 +4066,10 @@ async function renderDispositionHistory(entityType, identifier, target = 'dispos
   // sequence. One formatter for both views -- they had drifted into two
   // layouts of one fact.
   const ordered = [...rows].sort((a, b) => whenMs(a.decided_at) - whenMs(b.decided_at));
+  // The resource's own disposition changed; one chosen inside an investigation is that investigation's.
+  const own = ordered.filter((r) => !r.investigation).length;
   el.innerHTML = `<div class="mb-[3px] uppercase tracking-caps text-caps">History${
-      ordered.length > 1 ? ` · ${changedTimesHtml(ordered.length - 1)}` : ''}</div>`
+      own > 1 ? ` · ${changedTimesHtml(own - 1)}` : ''}</div>`
     + ordered.map((r) => `<div>${verdictLineHtml(r, esc)}</div>`).join('');
 }
 
@@ -4076,15 +4085,18 @@ function dispositionPickerHtml(p) {
           ? 'border border-accent text-accent-ink'
           : 'border border-rule-strong text-ink hover:border-accent'}"
       >${esc(d)}</button>`).join('')}
+    <input data-disp-reason type="text" aria-label="Reason (optional)" placeholder="reason (optional), then choose"
+      class="w-[28ch] rounded-sm border border-rule-strong bg-transparent px-[6px] py-[1px] text-caveat text-ink placeholder:text-ink-muted">
   </div>`;
 }
 
 /** Verdicts that end a line of work. People explain why they stopped and
  *  not why they continued, in every system anyone has built, so a first
- *  verdict never asks for a reason. Where the absence costs something is
- *  the REVERSAL -- a `using` repo later abandoned with nothing on the
- *  record about why it was adopted -- so reversing one of these asks
- *  (FUNNEL-COST-RULINGS §4, 2026-09-13). */
+ *  verdict offers the reason box and never stops to ask. Where the absence
+ *  costs something is the REVERSAL -- a `using` repo later abandoned with
+ *  nothing on the record about why it was adopted -- so reversing one of
+ *  these asks (FUNNEL-COST-RULINGS §4, 2026-09-13). The answer is optional
+ *  there too (project owner, 2026-12-15: a reason is never required). */
 const TERMINAL_DISPOSITIONS = new Set(['using', 'abandoned', 'ignored']);
 
 /* ── The depth offer ─────────────────────────────────────────────────────
@@ -4122,7 +4134,7 @@ async function renderDepthOffer(p, host, { afterVerdict = false } = {}) {
   if (!afterVerdict) {
     try {
       const rows = await getDispositionHistory(p.github_url);
-      const latest = [...(rows || [])].sort((a, b) => whenMs(b.decided_at) - whenMs(a.decided_at))[0];
+      const latest = (rows || []).filter((r) => !r.investigation).sort((a, b) => whenMs(b.decided_at) - whenMs(a.decided_at))[0];
       if (!latest || latest.depth_offer) { host.innerHTML = ''; return; }
     } catch { host.innerHTML = ''; return; }
   }
@@ -4223,13 +4235,14 @@ function wireDispositionPicker(host, p, { note, onSet }, entityType, entitySlug 
     const value = b.dataset.disp;
     const current = p.disposition || 'undecided';
     if (value === current) return;
-    if (!TERMINAL_DISPOSITIONS.has(current)) { await commit(value); return; }
+    const typed = (host.querySelector('[data-disp-reason]')?.value || '').trim();
+    if (typed || !TERMINAL_DISPOSITIONS.has(current)) { await commit(value, typed); return; }
     // A reversal: the record should say why the earlier verdict no longer
     // holds. The prompt exists before there is data for it, on purpose.
     host.querySelector('[data-reversal]')?.remove();
     host.insertAdjacentHTML('beforeend', `
       <div data-reversal class="mt-s2 flex flex-wrap items-baseline gap-s2 text-caveat">
-        <span class="text-ink">Reversing <em>${esc(current)}</em> → <em>${esc(value)}</em> — why?</span>
+        <span class="text-ink">Reversing <em>${esc(current)}</em> → <em>${esc(value)}</em> — why? (optional)</span>
         <input data-reversal-reason type="text" placeholder="what changed since it was ${esc(current)}"
           class="w-[28ch] rounded-sm border border-rule-strong bg-transparent px-[6px] py-[1px] text-caveat text-ink placeholder:text-ink-muted">
         <button data-reversal-go class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[1px] text-provenance text-accent-ink">record</button>
@@ -4239,8 +4252,7 @@ function wireDispositionPicker(host, p, { note, onSet }, entityType, entitySlug 
     const input = box.querySelector('[data-reversal-reason]');
     input.focus();
     const go = async () => {
-      const reason = input.value.trim();
-      if (!reason) { input.placeholder = 'a reversal needs a reason — one line'; input.focus(); return; }
+      const reason = input.value.trim();        // optional: blank records none
       box.remove();
       await commit(value, reason);
     };

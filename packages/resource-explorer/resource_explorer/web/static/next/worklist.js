@@ -1459,6 +1459,7 @@ async function openResourceDetail(member) {
   // Oldest first: the point is the sequence, and a sequence read backwards is
   // a list of values.
   const ordered = [...rows].sort((a, b) => (a.decided_at || '').localeCompare(b.decided_at || ''));
+  const own = ordered.filter((r) => !r.investigation).length;      // an investigation's own is not a change of this one
   body.innerHTML = `
     <div class="mb-s2 text-caps uppercase tracking-caps text-ink-muted">Verdicts, in order</div>
     <ol class="m-0 list-none p-0">
@@ -1467,7 +1468,7 @@ async function openResourceDetail(member) {
         <span class="min-w-0 text-provenance text-ink-muted">${verdictLineHtml(r, esc)}</span>
       </li>`).join('')}
     </ol>
-    ${ordered.length > 1 ? `<p class="mt-s2">${changedTimesHtml(ordered.length - 1)}.</p>` : ''}`;
+    ${own > 1 ? `<p class="mt-s2">${changedTimesHtml(own - 1)}.</p>` : ''}`;
 }
 
 /** Name the cause of an unreadable cell, from the server's own message.

@@ -1158,10 +1158,11 @@ export const syncInvestigationEgeria = (slug) =>
 export const getInvestigationDispositions = (slug) =>
   get(`/api/investigations/${encodeURIComponent(slug)}/dispositions`);
 
-export const setInvestigationDisposition = (slug, entityType, entitySlug, disposition = '', rationale = '') =>
+export const setInvestigationDisposition = (slug, entityType, entitySlug, disposition = '', reason = '') =>
+  // the reason goes in the body: an address is kept by proxies and logs
   post(`/api/investigations/${encodeURIComponent(slug)}/dispositions/`
        + `${encodeURIComponent(entityType)}/${encodeURIComponent(entitySlug)}`
-       + `?disposition=${encodeURIComponent(disposition)}&rationale=${encodeURIComponent(rationale)}`);
+       + `?disposition=${encodeURIComponent(disposition)}`, { reason });
 
 export const getInvestigationNextSteps = (slug) =>
   get(`/api/investigations/${encodeURIComponent(slug)}/next-steps`);

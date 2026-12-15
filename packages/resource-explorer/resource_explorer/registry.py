@@ -12632,7 +12632,7 @@ class ProjectRegistry:
     def set_disposition(
         self, github_url: str, disposition: str,
         reason: str = "", decided_by: str = "", resource_slug: str = "",
-    ) -> None:
+    ) -> int:
         """Upsert the current triage disposition for a repo — repo-specific
         convenience over `set_disposition_for_entity` (entity_type='repo',
         entity_slug=`resolve_repo_entity_slug(github_url)`). Applies whether
@@ -12647,7 +12647,7 @@ class ProjectRegistry:
         themselves that this method computes once, correctly, either way."""
         key = self._normalize_github_url(github_url)
         entity_slug = self.resolve_repo_entity_slug(github_url)
-        self.set_disposition_for_entity(
+        return self.set_disposition_for_entity(
             "repo", entity_slug, disposition,
             reason=reason, decided_by=decided_by,
             github_url=key, project_slug=resource_slug,
@@ -12667,7 +12667,7 @@ class ProjectRegistry:
     def set_disposition_for_entity(
         self, entity_type: str, entity_slug: str, disposition: str,
         reason: str = "", decided_by: str = "", github_url: str = "", project_slug: str = "",
-    ) -> None:
+    ) -> int:
         """Upsert the current triage disposition for any entity — one row
         per (entity_type, entity_slug), overwriting any prior decision
         (unlike the append-only findings/metrics tables, there's only ever
@@ -12678,7 +12678,10 @@ class ProjectRegistry:
         generalized primitive (Backlog.md, "Disposition is NOT fixed
         here", 2026-09-22) — `database`/`filesystem` callers use this
         directly; repo callers go through `set_disposition`, which resolves
-        `entity_slug` and always passes `entity_type='repo'`."""
+        `entity_slug` and always passes `entity_type='repo'`.
+
+        Returns the history row's id, which the decision keeps (`history_id`) so a reader of the reason can be checked
+        against it."""
         decided_at = datetime.utcnow().isoformat()
         with self._conn() as conn:
             conn.execute(
@@ -12694,23 +12697,27 @@ class ProjectRegistry:
                        project_slug = excluded.project_slug""",
                 (entity_type, entity_slug, github_url, disposition, reason, decided_by, decided_at, project_slug),
             )
-            conn.execute(
+            made = conn.execute(
                 """INSERT INTO repo_disposition_history
                        (entity_type, entity_slug, github_url, disposition, reason, decided_by, decided_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                 (entity_type, entity_slug, github_url, disposition, reason, decided_by, decided_at),
-            )
+            ).fetchone()
+        return int(made["id"])
 
     def get_disposition_for_entity(self, entity_type: str, entity_slug: str) -> dict | None:
         """The current disposition for any entity, or None if nobody has
         ever decided on it (callers should treat that the same as
-        "undecided")."""
+        "undecided"). A reason this caller may not read is left out, with
+        `reason_hidden` set (disposition_reasons)."""
+        from resource_explorer.disposition_reasons import withhold
+
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT * FROM repo_dispositions WHERE entity_type = ? AND entity_slug = ?",
                 (entity_type, entity_slug),
             ).fetchone()
-        return dict(row) if row else None
+        return withhold(self, [dict(row)])[0] if row else None
 
     def get_dispositions_for_entities(
         self, entity_type: str, entity_slugs: list[str],
@@ -12735,8 +12742,10 @@ class ProjectRegistry:
 
         A slug with no row (nobody has ever decided) is simply absent from
         the returned dict — same "undecided" contract as the singular
-        form's `None`.
+        form's `None`. Reasons are withheld as in the singular form.
         """
+        from resource_explorer.disposition_reasons import withhold
+
         if not entity_slugs:
             return {}
         slugs = list(dict.fromkeys(entity_slugs))  # de-dup, preserve order
@@ -12747,22 +12756,30 @@ class ProjectRegistry:
                 f"AND entity_slug IN ({placeholders})",
                 tuple([entity_type, *slugs]),
             ).fetchall()
-        return {r["entity_slug"]: dict(r) for r in rows}
+        return {r["entity_slug"]: r for r in withhold(self, [dict(r) for r in rows])}
 
-    def get_disposition_history_for_entity(self, entity_type: str, entity_slug: str) -> list[dict]:
+    def get_disposition_history_for_entity(self, entity_type: str, entity_slug: str,
+                                           *, with_ids: bool = False) -> list[dict]:
         """Every disposition ever set for this entity, oldest first — backs
         the Disposition sub-tab's timeline view. `depth_offer` comes back
-        parsed (a dict) or None — never the raw JSON string."""
+        parsed (a dict) or None — never the raw JSON string. A reason this
+        caller may not read is left out, with `reason_hidden` set. The routes
+        answer `disposition_reasons.history`, which adds the ones chosen
+        inside an investigation."""
+        from resource_explorer.disposition_reasons import withhold
+
         with self._conn() as conn:
             rows = conn.execute(
-                "SELECT disposition, reason, decided_by, decided_at, depth_offer "
+                "SELECT id, entity_type, entity_slug, disposition, reason, decided_by, decided_at, depth_offer "
                 "FROM repo_disposition_history WHERE entity_type = ? AND entity_slug = ? "
                 "ORDER BY decided_at ASC",
                 (entity_type, entity_slug),
             ).fetchall()
         result = []
-        for r in rows:
-            d = dict(r)
+        for d in withhold(self, [dict(r) for r in rows]):
+            del d["entity_type"], d["entity_slug"]
+            if not with_ids:
+                del d["id"]
             raw = d.get("depth_offer")
             d["depth_offer"] = json.loads(raw) if raw else None
             result.append(d)
@@ -13615,9 +13632,9 @@ class ProjectRegistry:
         folio = self.get_or_create_folio(investigation_slug)
         if not folio:
             return {}
-        # Anything with a disposition is in scope by definition.
-        self.add_working_set_member(folio["slug"], entity_type, entity_slug,
-                                    membership_rationale=rationale)
+        # Anything with a disposition is in scope by definition. Why it is in scope is a different question from why it
+        # got this disposition, so a member already there keeps what was said for it.
+        self.add_working_set_member(folio["slug"], entity_type, entity_slug, keep_existing=True)
         with self._conn() as conn:
             existing = conn.execute(
                 """SELECT ws.slug, ws.disposition FROM working_sets ws

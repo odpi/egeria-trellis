@@ -60,7 +60,7 @@ import { openDialog, closeCellDetail } from '/static/next/worklist.js';
 import { renderMarkdown } from '/static/trellis-ui/markdown.js';
 import { saveCsv } from '/static/next/download.js';
 import { CHECK_WORDS, checkAll } from '/static/next/change-checks.js';
-import { inPageConfirm } from '/static/next/confirm-dialog.js';
+import { inPageConfirm, inPagePrompt } from '/static/next/confirm-dialog.js';
 import { cue } from '/static/next/stages/repo-manifest.js';
 import { mayOfferDelete, deleteButtonHtml, showRememberedStop, startDelete } from '/static/next/stages/investigation-delete.js';
 
@@ -1303,10 +1303,20 @@ function bindDetail(inv, members) {
   el.querySelectorAll('[data-disposition]').forEach((sel) => sel.addEventListener('change', async () => {
     const [entityType, entitySlug] = sel.dataset.disposition.split('|');
     const disposition = sel.value;
+    const was = sel.dataset.was ?? [...sel.options].find((o) => o.defaultSelected)?.value ?? '';
+    const reason = await inPagePrompt({
+      title: `Mark as ${disposition || 'undecided'}`,
+      message: `Why mark ${entitySlug} as ${disposition || 'undecided'} in this investigation? (optional)`,
+      label: 'Reason (optional)',
+      confirmLabel: 'Mark',
+    });
+    if (reason === null) { sel.value = was; return; }      // cancelled: not changed
     sel.disabled = true;
     try {
-      await setInvestigationDisposition(inv.slug, entityType, entitySlug, disposition);
+      await setInvestigationDisposition(inv.slug, entityType, entitySlug, disposition, reason);
+      sel.dataset.was = disposition;
     } catch (err) {
+      sel.value = was;
       inlineNote(sel, `not saved: ${err.message}`);
     } finally {
       sel.disabled = false;

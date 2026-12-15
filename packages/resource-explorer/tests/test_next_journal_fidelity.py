@@ -110,17 +110,18 @@ class TestPromotionSelectionInTheShell:
 
 class TestDispositionRulings:
     """FUNNEL-COST-RULINGS §4 and §5 (designer, 2026-09-13). Verified in a
-    browser: 'Reversing using → abandoned — why?' with record / keep, an
-    empty reason refused, cancel restoring; the DBs sidebar reading the
+    browser: 'Reversing using → abandoned — why?' with record / keep, cancel
+    restoring (an empty reason was refused until the project owner's
+    2026-12-15 ruling: a reason is offered everywhere and never required); the DBs sidebar reading the
     sentence with no facet chips."""
 
     def test_a_reason_is_asked_only_when_a_terminal_verdict_is_reversed(self):
         app = (NEXT / "app.js").read_text(encoding="utf-8")
         body = app[app.index("function wireDispositionPicker("):app.index("async function loadDispositionPane(")]
         assert "const TERMINAL_DISPOSITIONS = new Set(['using', 'abandoned', 'ignored']);" in app
-        assert "if (!TERMINAL_DISPOSITIONS.has(current)) { await commit(value); return; }" in body   # first verdicts never ask
-        assert "Reversing <em>${esc(current)}</em> → <em>${esc(value)}</em> — why?" in body
-        assert "a reversal needs a reason" in body and "setDisposition(p.github_url, value, reason)" in body
+        assert "if (typed || !TERMINAL_DISPOSITIONS.has(current)) { await commit(value, typed); return; }" in body   # first verdicts never ask
+        assert "Reversing <em>${esc(current)}</em> → <em>${esc(value)}</em> — why? (optional)" in body
+        assert "a reversal needs a reason" not in body and "setDisposition(p.github_url, value, reason)" in body
 
     def test_a_non_repo_now_renders_real_disposition_chips_not_the_old_apology(self):
         """SUPERSEDED (re/multiselect-groups-dbfs, 2026-09-23): FUNNEL-COST-

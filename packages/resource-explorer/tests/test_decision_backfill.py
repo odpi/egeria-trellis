@@ -2,8 +2,8 @@
 
 Pinned: running it twice adds nothing; the dry run writes nothing; every row says ``source='backfill'``, an offer of
 ``not_recorded``, the source's own time, an actor only where recorded (``unknown`` otherwise), a root only where
-recorded (``unfiled`` otherwise); a private investigation's history stays its owner's; a note's text and a disposition's
-reason never appear, and a long description keeps only its first 200 characters; disposition changes chain by
+recorded (``unfiled`` otherwise); a private investigation's history stays its owner's; a note's text never appears, a
+disposition's reason appears only as its own decision's reason (project owner, 2026-12-15), and a long description keeps only its first 200 characters; disposition changes chain by
 ``outcome_of``; history at or after the first live decision is left to the live trace; an ownerless investigation gets
 an owner only from a recorded creator.
 """
@@ -20,7 +20,7 @@ from resource_explorer.registry import ProjectRegistry
 
 OWNER, OTHER = "owen", "olive"
 NOTE = "a private note the journal kept: never copied"
-REASON = "a disposition reason a person typed: never copied"
+REASON = "a disposition reason a person typed: kept as the reason, nowhere else"
 OLD = "2026-01-0{}T10:00:00+00:00"
 
 
@@ -146,10 +146,12 @@ def test_a_private_investigations_history_stays_private(reg):
     assert all(x["visibility"] == "creator-only" for x in mine)
 
 
-def test_no_text_a_person_wrote_is_copied(reg):
+def test_no_text_a_person_wrote_is_copied_but_a_dispositions_reason_as_its_reason(reg):
     r, _shared, private = reg
     bf.run(r, dry_run=False)
-    dump = json.dumps(_decisions(r))
+    rows = _decisions(r)
+    assert [x["reason_text"] for x in rows if x["kind"] == "disposition"] == [REASON, REASON]
+    dump = json.dumps([{k: v for k, v in x.items() if k != "reason_text" or x["kind"] != "disposition"} for x in rows])
     assert NOTE not in dump and REASON not in dump and "d" * 600 not in dump
     created = next(x for x in _decisions(r) if x["action"] == "create" and x["entity_slug"] == private)
     assert json.loads(created["choice_json"])["description"]["new"] == {"head": "d" * 200, "more": 400, "length": 600}

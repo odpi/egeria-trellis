@@ -411,17 +411,15 @@ function resultsHtml() {
 async function setRowDisposition(el, i, disposition) {
   const r = view.results[i];
   if (!r) return;
-  let reason = '';
-  if (HIDDEN_DISPOSITIONS.has(disposition)) {
-    const typed = await inPagePrompt({
-      title: disposition === 'abandoned' ? 'Abandon' : 'Ignore',
-      message: `Why ${disposition === 'abandoned' ? 'abandon' : 'ignore'} ${r.full_name}? (optional)`,
-      label: 'Reason (optional)',
-      confirmLabel: disposition === 'abandoned' ? 'Abandon' : 'Ignore',
-    });
-    if (typed === null) return;      // cancelled -- not marked
-    reason = typed;
-  }
+  const verb = { abandoned: 'Abandon', ignored: 'Ignore' }[disposition];
+  const reason = await inPagePrompt({
+    title: verb || `Mark as ${disposition}`,
+    message: verb ? `Why ${verb.toLowerCase()} ${r.full_name}? (optional)`
+      : `Why mark ${r.full_name} as ${disposition}? (optional)`,
+    label: 'Reason (optional)',
+    confirmLabel: verb || 'Mark',
+  });
+  if (reason === null) return;      // cancelled -- not marked
   try {
     await setDisposition(r.html_url, disposition, reason);
     r.disposition = disposition;
