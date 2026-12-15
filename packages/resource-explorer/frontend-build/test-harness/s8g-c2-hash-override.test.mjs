@@ -111,7 +111,7 @@ test('the press asks once in the server\'s words; Cancel starts nothing; yes pos
 });
 
 test('a caller who may not sees the cap and the reason, never the press', async () => {
-  const why = 'Only the owner of an investigation that holds this file system, or a Portal admin or curator, can go beyond the hashing limits.';
+  const why = 'Only the owner of an investigation that holds this file system, or a member of ResourceExplorerCurators or ResourceExplorerAdmins, can go beyond the hashing limits.';
   const { host } = await setUp({ offer: OFFER({ can_press: false, refusal: why, refusal_kind: 'rights' }) });
   assert.equal(line(host).dataset.fsHashOverride, 'refused');
   assert.match(text(line(host)), new RegExp(`Going beyond the limits: ${why.replace(/[.?]/g, '\\$&')}`));

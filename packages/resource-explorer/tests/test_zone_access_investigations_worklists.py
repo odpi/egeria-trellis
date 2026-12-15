@@ -140,7 +140,7 @@ def web(registry, monkeypatch):
                         lambda self, db_path=None: setattr(self, "__dict__", registry.__dict__) or None)
     monkeypatch.setenv("TRELLIS_ANONYMOUS_READ", "true")
     claims = lambda request: {"user_id": who["user_id"], "egeria_token": f"tok-{who['user_id']}",  # noqa: E731
-                              "role": who["role"]}
+                              "role": who["role"], "role_source": "egeria"}     # as RE's sign-in records it
     monkeypatch.setattr("resource_explorer.auth.get_current_user", claims)
     from resource_explorer import auth as _auth
 

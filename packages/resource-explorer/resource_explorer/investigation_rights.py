@@ -1,4 +1,4 @@
-"""Who may change an investigation (W8 row 24): its owner, or a Portal admin or curator. Nobody else.
+"""Who may change an investigation (W8 row 24): its owner, or an admin or curator. Nobody else.
 
 Until this rule, only Delete checked the caller (``investigation_delete.delete_rights``). Every other write route on
 ``/api/investigations/{slug}`` answered "404 if missing" and then wrote: a signed-in person who was not the owner could
@@ -9,7 +9,7 @@ those presses (S8b); the server did not refuse them.
 One rule, written once, used by Delete and by every other write route (``web/routes/investigations.py``):
 
 - **owner**: the signed-in user whose id equals the investigation's ``created_by``;
-- **admin**: a signed-in user whose Portal role is in ``CURATOR_ROLES`` (the override ``curation_access`` uses);
+- **admin**: a signed-in user whose role (``egeria_roles``: their Egeria groups) is in ``CURATOR_ROLES`` (the override ``curation_access`` uses);
 - **anyone else**, and anyone not signed in, is refused, with words. An investigation with no recorded owner is an
   admin's alone.
 
@@ -19,18 +19,20 @@ Visibility is not this module's question: a private investigation is not readabl
 """
 from __future__ import annotations
 
+from resource_explorer.egeria_roles import with_your_role
+
 #: The words of a refused change (403). Delete keeps its own (``investigation_delete.WORDS``), same rule.
 CHANGE_WORDS = {
     "sign_in": "Sign in to change an investigation.",
-    "not_yours": "Only the person who created this investigation, or a Portal admin or curator, can change it.",
-    "ownerless": "This investigation has no recorded owner, so only a Portal admin or curator can change it, "
+    "not_yours": "Only the person who created this investigation, or a member of ResourceExplorerCurators or ResourceExplorerAdmins, can change it.",
+    "ownerless": "This investigation has no recorded owner, so only a member of ResourceExplorerCurators or ResourceExplorerAdmins can change it, "
                  "or give it an owner.",
 }
 
 #: The words of a refused set-owner (403): only an admin or curator assigns an owner.
 OWNER_WORDS = {
     "sign_in": "Sign in to set an investigation's owner.",
-    "not_admin": "Only a Portal admin or curator can set an investigation's owner.",
+    "not_admin": "Only a member of ResourceExplorerCurators or ResourceExplorerAdmins can set an investigation's owner.",
 }
 
 
@@ -47,7 +49,7 @@ def rights(inv: dict, identity, words: dict) -> tuple[bool, str]:
     owner = (inv.get("created_by") or "").strip()
     if owner and owner == identity.user_id:
         return True, ""
-    return False, words["not_yours"] if owner else words["ownerless"]
+    return False, with_your_role(words["not_yours"] if owner else words["ownerless"], identity)
 
 
 def change_rights(inv: dict, identity) -> tuple[bool, str]:
@@ -65,7 +67,7 @@ def caller_refusal(inv: dict) -> str:
 
 
 def is_admin(identity) -> bool:
-    """A signed-in Portal admin or curator (``CURATOR_ROLES``): may change any investigation and set its owner."""
+    """A signed-in admin or curator (``CURATOR_ROLES``): may change any investigation and set its owner."""
     from resource_explorer.workflows.curate import CURATOR_ROLES
 
     return (identity is not None and getattr(identity, "auth_source", "") != "anonymous"
@@ -73,10 +75,10 @@ def is_admin(identity) -> bool:
 
 
 def owner_rights(identity) -> tuple[bool, str]:
-    """May this caller set an investigation's owner? Only a Portal admin or curator."""
+    """May this caller set an investigation's owner? Only an admin or curator."""
     if identity is None or getattr(identity, "auth_source", "") == "anonymous" or not getattr(identity, "user_id", ""):
         return False, OWNER_WORDS["sign_in"]
-    return (True, "") if is_admin(identity) else (False, OWNER_WORDS["not_admin"])
+    return (True, "") if is_admin(identity) else (False, with_your_role(OWNER_WORDS["not_admin"], identity))
 
 
 def page_rights(inv: dict, identity) -> dict:

@@ -25,8 +25,8 @@ router = APIRouter()  # prefix/tags applied in web/app.py, matching every other 
 
 def _require_change(slug: str):
     """W8 row 24: the front of every write route that changes an investigation. The row (404 when missing or not
-    visible to the caller, exactly as `get_investigation`), then the caller's rights (403 with words: the owner, or a
-    Portal admin or curator; `investigation_rights`). A refusal changes nothing: it is asked before any write."""
+    visible to the caller, exactly as `get_investigation`), then the caller's rights (403 with words: the owner, or an
+    admin or curator; `investigation_rights`). A refusal changes nothing: it is asked before any write."""
     from resource_explorer.a2a_auth import caller
     from resource_explorer.investigation_rights import change_rights
 
@@ -329,7 +329,7 @@ class OwnerBody(BaseModel):
                     choice=lambda kw, r, pre: {"owner": {"old": (pre["item"].get("created_by") or ""),
                                                          "new": kw["body"].owner.strip()}})
 async def set_owner(slug: str, body: OwnerBody) -> dict:
-    """Give an investigation an owner, or change it: a Portal admin's or curator's act alone (403 with words for
+    """Give an investigation an owner, or change it: an admin's or curator's act alone (403 with words for
     anyone else). An ownerless investigation is otherwise only theirs to change."""
     from resource_explorer.a2a_auth import caller
     from resource_explorer.investigation_rights import owner_rights
@@ -655,7 +655,7 @@ async def delete_investigation_preview(slug: str) -> dict:
                     choice=lambda kw, r, pre: {"deleted": True, "in_egeria_too": bool(kw.get("egeria")),
                                                "status_before": pre["item"].get("status", "")})
 async def delete_investigation(slug: str, egeria: bool = False, confirmed: str = "") -> dict:
-    """Delete an investigation: permanent in Resource Explorer. Its owner or a Portal admin or curator only.
+    """Delete an investigation: permanent in Resource Explorer. Its owner or an admin or curator only.
 
     `?egeria=false` (default) deletes in Resource Explorer only: the Egeria Project, its working-set Collection and
     its journal Notes stay in Egeria. `?egeria=true` ARCHIVES in Egeria (never deletes): the Project, with everything

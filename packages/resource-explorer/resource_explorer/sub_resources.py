@@ -18,7 +18,7 @@ What the child is:
   investigation is chosen in the confirm. No schedule is made.
 
 Who may press (the owner-or-curator rule of PR A, ``investigation_rights``): a resource has no owner of its own, so the
-parent's owner is the owner of an investigation holding it. The caller must be a Portal admin or curator, or able to
+parent's owner is the owner of an investigation holding it. The caller must be an admin or curator, or able to
 change one of the parent's investigations; and able to change the investigation the child lands in (a new one is
 theirs). Registering a file system is also gated as registration is (``_require_registration_right`` in the route).
 
@@ -56,9 +56,9 @@ WORDS = {
     "no_parent": "No such file system.",
     "already": "That folder is already a resource of its own: {name}.",
     "sign_in": "Sign in to make a folder a resource of its own.",
-    "no_owner": ("This file system is in no investigation, so nobody owns it here: only a Portal admin or curator can "
+    "no_owner": ("This file system is in no investigation, so nobody owns it here: only a member of ResourceExplorerCurators or ResourceExplorerAdmins can "
                  "make part of it a resource."),
-    "not_owner": ("Only the owner of an investigation that holds this file system, or a Portal admin or curator, can "
+    "not_owner": ("Only the owner of an investigation that holds this file system, or a member of ResourceExplorerCurators or ResourceExplorerAdmins, can "
                   "make part of it a resource."),
     "private": ("This file system is only in private investigations, so its part stays private: choose a private "
                 "investigation, or a new one."),

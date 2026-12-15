@@ -3,7 +3,7 @@
 Pinned:
 - ``GET /api/investigations/{slug}`` says what this caller may do, from the same rule every write route asks:
   ``rights.can_change`` with the refusal's words, and ``rights.can_set_owner``;
-- ``PUT /api/investigations/{slug}/owner`` is a Portal admin's or curator's act alone: the owner, anyone else and
+- ``PUT /api/investigations/{slug}/owner`` is an admin's or curator's act alone: the owner, anyone else and
   anyone signed out are refused with words, and nothing changes;
 - an admin can give an ownerless investigation an owner, who can then change it; the act is a
   ``define / set_owner`` decision naming the old and the new owner;

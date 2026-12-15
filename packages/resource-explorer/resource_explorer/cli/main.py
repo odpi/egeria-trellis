@@ -3474,6 +3474,43 @@ def decisions_backfill(
         typer.echo(f"written: {report.written} decision rows; owners set: {len(report.owners)}")
 
 
+roles_app = typer.Typer(name="roles", help="Who may do what in RE: read from Egeria's security groups. Read-only.")
+app.add_typer(roles_app)
+
+
+@roles_app.command(name="list")
+def roles_list(
+    user: str | None = typer.Argument(None, help="read this person's account from Egeria now (your own, or anyone's if "
+                                                 "you are a platform operator); without it, what RE last read"),
+):
+    """What RE last read for each person at sign-in, or one person's role from Egeria now. Changes nothing.
+
+    ResourceExplorerAdmins gives admin, ResourceExplorerCurators curator. The groups are changed in Egeria."""
+    from resource_explorer import egeria_roles
+    from resource_explorer.registry import ProjectRegistry
+
+    if user is None:
+        rows = egeria_roles.copies(ProjectRegistry())
+        if not rows:
+            typer.echo("no one has signed in since roles are read from Egeria")
+        for who, r in rows:
+            typer.echo(f"{who}: {r.role} · read {r.checked_at[:16].replace('T', ' ')} UTC"
+                       + (f" · {', '.join(r.groups)}" if r.groups else ""))
+        return
+    from resource_explorer.cli.session import require_and_activate
+
+    me = require_and_activate(console)
+    try:
+        r = egeria_roles.role_of_account(egeria_roles.read_account(me.user_id, me.token or "", user))
+    except egeria_roles.RoleNotReadable as exc:
+        console.print(f"[red]{user}: not read: {exc}[/red]")
+        raise typer.Exit(1) from None
+    why = {"Egeria has no account for you": "Egeria has no such account"}.get(
+        r.why, r.why.replace("your Egeria account", "the Egeria account"))
+    typer.echo(f"{user}: {egeria_roles.words(r.role, r.source, r.checked_at, why)}"
+               + (f" · {', '.join(r.groups)}" if r.groups else ""))
+
+
 @app.command(name="check-changes")
 def check_changes(
     kind: str = typer.Argument(..., help="repo, open_data, database or filesystem"),

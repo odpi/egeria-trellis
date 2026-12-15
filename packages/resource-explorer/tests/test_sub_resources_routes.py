@@ -162,7 +162,7 @@ class TestUncatalogRoute:
     def _a_curator(self, monkeypatch):
         """Removing asks who is calling (``resource_rights``): a Portal curator may."""
         monkeypatch.setattr("resource_explorer.auth.get_current_user",
-                            lambda request: {"user_id": "peterprofile", "role": "curator"})
+                            lambda request: {"user_id": "peterprofile", "role": "curator", "role_source": "egeria"})
 
     def test_removes_the_row(self, client, registry):
         registry.catalog_sub_resource("repo", "myproj", "docs", "folder")

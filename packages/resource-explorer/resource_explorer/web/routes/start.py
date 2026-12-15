@@ -76,7 +76,7 @@ async def get_start_card(kind: str, slug: str) -> dict:
 
 @router.post("/{kind}/{slug}/waits/{wait_id}/withdraw")
 async def withdraw_publish_wait(kind: str, slug: str, wait_id: str) -> dict:
-    """Withdraw one publish wait (`publish_waits`): the person it ran as, the owner it waits for, or a Portal admin
+    """Withdraw one publish wait (`publish_waits`): the person it ran as, the owner it waits for, or an admin
     or curator. Writes the close row beside the wait; nothing is deleted. 404 when the wait is not open; 403 with
     words when the caller may not."""
     from resource_explorer import publish_waits, start_summary
