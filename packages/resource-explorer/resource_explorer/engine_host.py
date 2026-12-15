@@ -31,16 +31,17 @@ exactly as native leaves it:
   So is a library step's whose package is not installed here: the start-up line, which names every installed step
   per host ("library steps · Egeria host: <installed> (M missing: <names>) · Files host: ..."), names it, and its
   actions are skipped as `library_step_not_installed` (§3.3; Q-M7 is still open);
-* none of its targets is a database with a private owner (`registry.private_owner_for_entity`: a resource in a
+* none of its targets is a resource of any kind (database, repository, file system) with a private owner
+  (`registry.private_owner_for_entity`: a resource in a
   creator-only investigation — keyed on the investigation's `visibility`, F56, never its kind). The engine
   host is unattended, so it is a daemon; private work never runs as the service account (owner, Q-O3). The
   owner runs such work attended from RE. Claiming and then refusing would write a FAILED action into a
   private context (§3.5).
 
-An action with no target, or with a target that is not a database RE has registered
-(`registry.database_slug_for_asset_guid`) and no private one, IS claimed, and then completed `survey-invalid`
-with the reason: "not a database registered in Resource Explorer" for a target RE knows as a repo or file
-system, else "not registered in Resource Explorer" (owner rulings, 2026-10-14; native claims such an action
+An action with no target, or with a target that is not a resource RE has registered of the kind the step needs
+(`registry.resources_for_asset_guid`, `step_entity_type`) and no private one, IS claimed, and then completed
+`survey-invalid` with the reason: "not a database registered in Resource Explorer" (or the kind the step needs) for a
+target RE knows as another kind, else "not registered in Resource Explorer" (owner rulings, 2026-10-14; native claims such an action
 too, NO_TARGET_ASSET). An action RE already holds whose target has since gone private is completed once,
 survey-invalid, "target is now private to its owner".
 
@@ -137,12 +138,19 @@ GUARD_STATUS = {SURVEY_COMPLETED: "ACTIONED", SURVEY_INVALID: "INVALID", SURVEY_
 #: `SurveyActionServiceHandler.java`): native always adds it; RE adds it whenever a report exists.
 SURVEY_REPORT_TARGET = "surveyReport"
 
-#: Owner rulings, 2026-10-14: an action whose target is not a database RE has registered is claimed and
+#: Owner rulings, 2026-10-14: an action whose target is not a resource RE has registered, of the kind the step needs
+#: (`not_this_kind`), is claimed and
 #: completed `survey-invalid` with this reason ("the supplied information (such as the asset) is invalid for
 #: this type of survey", `SurveyActionGuard.SURVEY_INVALID`). A target RE knows as another kind of resource
 #: says so instead.
 NOT_REGISTERED_SENTENCE = "not registered in Resource Explorer"
-NOT_A_DATABASE_SENTENCE = "not a database registered in Resource Explorer"
+_KIND_WORDS = {"database": "database", "repo": "repository", "filesystem": "file system"}
+
+
+def not_this_kind(entity_type: str) -> str:
+    """The words for a target that is not the kind of resource the step needs."""
+    return f"not a {_KIND_WORDS[entity_type]} registered in Resource Explorer"
+
 
 #: Case 3 (H1): the same process step started twice in one process run (duplicate NextGovernanceActionProcessStep
 #: links each fire). The second is completed survey-invalid with this (`step_outcome.TRIGGERED_TWICE_SENTENCE`,
@@ -193,7 +201,9 @@ ENGINE_HOST_STEPS = ("db_derived",)
 #: a future step can be held the same way.
 HELD_FROM_DECLARATION: dict[str, str] = {}
 
-#: The resource kind every admitted step targets (all are database steps today).
+#: The one kind of resource whose steps the engine host RUNS so far, and so the kind its library steps, its one-run
+#: credentials and RE's "run by Egeria" offers are for. It is not the kind of an action's target: that is the step's
+#: own (`step_entity_type`), and it rides on the run row as `entity_type`.
 ENTITY_TYPE = "database"
 
 #: The `runs` kind a claim enqueues (registry.RUN_KINDS).
@@ -437,6 +447,12 @@ def registry_steps() -> dict[str, RegistryStep]:
                                  "step registries; its request type would dispatch to two steps")
             out[key] = RegistryStep(key, entity_type, info)
     return out
+
+
+def step_entity_type(step_key: str) -> str:
+    """The kind of resource this step surveys: a registry step's own kind, else the kind RE's library steps are for."""
+    step = registry_steps().get(step_key)
+    return step.entity_type if step is not None else ENTITY_TYPE
 
 
 def out_of_scope_reason(step_key: str) -> str:
@@ -917,17 +933,23 @@ class EngineHost:
                                   f"step ({', '.join(sorted(predecessor_reports)) or 'it linked none'})")
         else:
             reports = []
-        slugs = [self.registry.database_slug_for_asset_guid(t["guid"]) for t in targets]
+        # What each target is in RE, of any kind (`registry.resources_for_asset_guid`, the one place that says).
+        found = [self.registry.resources_for_asset_guid(t["guid"]) for t in targets]
         # Private first: if ANY target is a resource in a creator-only investigation (F56: its `visibility`, not its
         # kind — a shared PersonalProject's resources are claimed) the action is left unclaimed,
         # whatever else it names (owner, Q-O3; claiming and refusing would write a FAILED action into a
-        # private context, §3.5). A repository target counts too (case 3 claims repository request types).
-        for t, slug in zip(targets, slugs):
-            kind, private_slug = (ENTITY_TYPE, slug) if slug else ("repo", self._repo_slug(t["guid"]))
-            if private_slug and self.registry.private_owner_for_entity(kind, private_slug):
+        # private context, §3.5). Every resource registered with the asset is asked, whatever kind the step needs.
+        for kind, private_slug in (r for resources in found for r in resources):
+            if self.registry.private_owner_for_entity(kind, private_slug):
                 # `ours`: RE already holds the claim (it was claimed before the target went private).
                 return "private_target", {"slug": private_slug, "ours": adopt}
+        needs = step_entity_type(step_key)
+        slugs = [next((slug for kind, slug in resources if kind == needs), "") for resources in found]
+        wrong_kind = [f"{t['guid']}: {not_this_kind(needs)} (it is registered as a {resources[0][0]})"
+                      for t, resources, slug in zip(targets, found, slugs) if resources and not slug]
+        unregistered = [f"{t['guid']}: {NOT_REGISTERED_SENTENCE}" for t, resources in zip(targets, found) if not resources]
         facts = {"request_type": request_type, "step_key": step_key, "targets": all_targets, "slug": "",
+                 "entity_type": needs,
                  "asset_guid": "", "refusal": "", "other_targets": [], "source_report": reports[0] if reports else "",
                  # Case 3: which process step of which RE definition this action is (`_process_facts`), and the
                  # guards its authored next-step links take (None when it is no definition's step).
@@ -943,20 +965,15 @@ class EngineHost:
             # Claimed, then completed survey-invalid: the supplied information is invalid for this survey.
             facts["refusal"] = report_refusal
         elif scope:
-            # Claimed, then completed survey-invalid naming why (owner, 2026-10-15); never run.
-            facts["refusal"] = scope
+            # Claimed, then completed survey-invalid naming why (owner, 2026-10-15); never run. A target RE knows as
+            # another kind is said too: that is wrong whether or not RE runs the step.
+            facts["refusal"] = "; ".join([*wrong_kind, scope])
         elif not targets:
             facts["refusal"] = NO_TARGET_SENTENCE
         elif not all(slugs):
             # Owner rulings, 2026-10-14: claimed, then completed survey-invalid with the reason (step 1 left it
             # unclaimed). An unregistered target cannot be private in RE (privacy is a registered resource's).
-            words = []
-            for t, slug in zip(targets, slugs):
-                if not slug:
-                    kind = self.registry.resource_kind_for_asset_guid(t["guid"])
-                    words.append(f"{t['guid']}: " + (f"{NOT_A_DATABASE_SENTENCE} (it is registered as a {kind})"
-                                                     if kind else NOT_REGISTERED_SENTENCE))
-            facts["refusal"] = "; ".join(words)
+            facts["refusal"] = "; ".join(wrong_kind + unregistered)
         else:
             facts["slug"], facts["asset_guid"] = slugs[0], targets[0]["guid"]
             # Several database targets: the first is surveyed and the completion message names the rest.
@@ -1004,11 +1021,6 @@ class EngineHost:
             return ""
         return (f"{TRIGGERED_TWICE_SENTENCE} (engine action "
                 f"{_row_target_json(first[0]).get('engine_action_guid') or first[0].get('id')})")
-
-    def _repo_slug(self, guid: str) -> str:
-        """The registered repository whose Egeria Asset is `guid`, or "" (a registry without the lookup: "")."""
-        lookup = getattr(self.registry, "repo_slug_for_asset_guid", None)
-        return lookup(guid) if callable(lookup) else ""
 
     def _process_facts(self, action: dict, instance: str) -> dict:
         """Case 3: which step of which RE Survey Definition this action is, read from the action itself
@@ -1360,7 +1372,7 @@ class EngineHost:
         result.run_ids.append(run_id)
         log.info("engine host: %s engine action %s (%s on %s %s) for %s; queued run %s%s",
                  "adopted RE's own earlier claim of" if adopted else "claimed", guid, facts["request_type"],
-                 ENTITY_TYPE, facts["slug"] or "-", requester or "nobody recorded", run_id,
+                 facts["entity_type"], facts["slug"] or "-", requester or "nobody recorded", run_id,
                  f" (to be completed: {facts['refusal']})" if facts.get("refusal") else "")
 
 
@@ -1407,7 +1419,7 @@ def _row_target(action: dict, guid: str, facts: dict, engine_guid: str) -> dict:
         "governance_engine_guid": engine_guid,
         "request_type": facts["request_type"],
         "step_key": facts["step_key"],
-        "entity_type": ENTITY_TYPE,
+        "entity_type": facts["entity_type"],
         "slug": facts["slug"],
         # The database asset the SurveyReport hangs off (ReportSubject), as native uses the action target.
         "asset_guid": facts.get("asset_guid", ""),
@@ -2049,6 +2061,7 @@ def _decide_steps(registry, target: dict, cancelled=None, on_publish=None, *, us
         # Owner ruling, 2026-10-14: survey-invalid ("the supplied information (such as the asset) is invalid").
         return _outcome(SURVEY_INVALID, f"Resource Explorer did not run {target.get('request_type')}: {refusal}")
     slug, step_key = target.get("slug") or "", target.get("step_key") or ""
+    kind = target.get("entity_type") or ENTITY_TYPE
     request_type = target.get("request_type") or ""
     library = None
     runner_kwargs: dict = {}
@@ -2173,7 +2186,7 @@ def _decide_steps(registry, target: dict, cancelled=None, on_publish=None, *, us
         # run's own failures.
         with redacting_logs(_redactable(runner_kwargs.get("db_pwd"), scope)):
             ran = SurveyDefinitionExecutor(registry).run_synthetic_step(
-                entity_type=ENTITY_TYPE, slug=slug, re_analysis_step=step_key, executes_at="resource-explorer",
+                entity_type=kind, slug=slug, re_analysis_step=step_key, executes_at="resource-explorer",
                 # In this process, never Prefect (Prefect-only steps are not in the slice, §5.4).
                 engine_override="resource-explorer", publisher=publisher, credential_scope=scope,
                 capability_consented=bool(ran_as), request_parameters=request_parameters,
@@ -2396,7 +2409,7 @@ def _record_submission(registry, target: dict, principal) -> str:
     """The native-survey row the Understanding pane lists (`native_survey_run.native_survey_rows`), written
     once per engine action: the existing read-back then fills Egeria's status and the report through
     `report_guid_for_action`, as for a PostgreSQLSurvey run. "" when written or already there, else why not."""
-    slug, guid = target.get("slug") or "", target["engine_action_guid"]
+    kind, slug, guid = target.get("entity_type") or ENTITY_TYPE, target.get("slug") or "", target["engine_action_guid"]
     if not slug:
         return ""
     process_qn = governance_action_type_qn_for(target.get("request_type") or
@@ -2416,7 +2429,7 @@ def _record_submission(registry, target: dict, principal) -> str:
     try:
         if extra:
             # One row per process instance, whoever writes first (review L5): a row the Run press wrote is kept.
-            registry.record_native_survey_submission_once(ENTITY_TYPE, slug, process_qn, _now_iso(),
+            registry.record_native_survey_submission_once(kind, slug, process_qn, _now_iso(),
                                                           engine_action_guid=guid,
                                                           submitted_by=(principal.requested_by or "").strip(),
                                                           started_as="engine-host",
@@ -2424,9 +2437,9 @@ def _record_submission(registry, target: dict, principal) -> str:
                                                           **extra)
             return ""
         if any(r.get("engine_action_guid") == guid
-               for r in registry.list_native_survey_runs(ENTITY_TYPE, slug, process_qn)):
+               for r in registry.list_native_survey_runs(kind, slug, process_qn)):
             return ""
-        registry.record_native_survey_submission(ENTITY_TYPE, slug, process_qn, _now_iso(),
+        registry.record_native_survey_submission(kind, slug, process_qn, _now_iso(),
                                                  engine_action_guid=guid,
                                                  submitted_by=(principal.requested_by or "").strip(),
                                                  started_as="engine-host")
