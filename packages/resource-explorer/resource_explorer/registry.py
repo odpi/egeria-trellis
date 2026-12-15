@@ -6304,6 +6304,9 @@ class ProjectRegistry:
         "first_index",
         # Rebuilding a repository's chat index from scratch, alongside the live one (reindex.py, R1b).
         "reindex",
+        # One member's Check for changes, from "Check all for changes" on a work list or investigation
+        # (change_check.py, run by run_queue._handle_change_check_run). Reads the source; writes no survey.
+        "change_check_run",
     )
 
     #: States that occupy a user's one fairness slot.
