@@ -2184,6 +2184,47 @@ def run_filesystem_with_prerequisites(slug: str, body: WithPrerequisitesBody) ->
     return {**out, "words": sp.words(steps)} if isinstance(out, dict) else out
 
 
+@router.get("/{slug}/hash-beyond-limits")
+def filesystem_hash_beyond_limits_offer(slug: str) -> dict:
+    """S8g C2: what "Go beyond the limits…" would do here, said before any press: the files and bytes the newest pass did
+    not hash for want of budget, the time it would take (measured here, or not), what it reads, the administrator's
+    ceiling, whether this caller may press it and why not, and the pass running now. Reads stored rows only."""
+    from resource_explorer import hash_override
+    from resource_explorer.a2a_auth import caller
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return hash_override.offer(registry, slug, caller())
+
+
+@router.post("/{slug}/hash-beyond-limits")
+def start_filesystem_hash_beyond_limits(slug: str) -> dict:
+    """S8g C2: one hash pass past the caps, for this run only, queued in the background (hash_override.start). The
+    owner of an investigation holding it, or an RE admin or curator; never past the administrator's ceiling."""
+    from resource_explorer import hash_override
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.run_queue import requested_by
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return hash_override.start(registry, slug, caller(), requested_by())
+
+
+@router.post("/{slug}/hash-beyond-limits/cancel")
+def cancel_filesystem_hash_beyond_limits(slug: str) -> dict:
+    """S8g C2: stop the running pass at its next file; the walk keeps what it hashed, and a later pass continues it."""
+    from resource_explorer import hash_override
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.run_queue import requested_by
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return hash_override.cancel(registry, slug, caller(), requested_by())
+
+
 @router.post("/{slug}/derive")
 def run_filesystem_derive(slug: str) -> dict:
     """Derive as ONE queued run: every installed derived step over the newest walk's kept rows, in turn, in the worker
