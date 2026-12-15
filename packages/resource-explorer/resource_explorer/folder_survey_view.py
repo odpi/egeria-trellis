@@ -197,13 +197,19 @@ def extensions_view(registry, slug: str) -> dict | None:
     publish = _pre_reset(publish, _reset_at(registry, slug) if publish else "",
                          proof.get("at") or (pub_row or {}).get("surveyed_at") or "")
     narratives = sd.get("folder_narratives") or []
+    from resource_explorer.surveyors.filesystem.walk_extensions import folder_pair
+
     return {
         "run_id": run_id, "surveyed_at": sd.get("surveyed_at") or newest.get("surveyed_at") or "",
         "led_by": ext.get("led_by", ""), "capped_words": ext.get("capped_words") or (sd.get("walk_limits") or {}).get("capped_words", ""),
         "limits": sd.get("walk_limits"),
         "report_sentence": sd.get("report_sentence") or ((sd.get("surveyed_by") or {}).get("reach") or {}).get("report_sentence")
         or "surveyed by Resource Explorer",
-        "folders": ext.get("folders"), "owners": ext.get("owners"), "modes": ext.get("modes"), "hashing": ext.get("hashing"),
+        "folders": ext.get("folders"),
+        # S8g A follow-up: the walk's folders as one pair, the same words as Curate's Publish table (directories).
+        "folder_pair": folder_pair(ext.get("folders"), sd.get("total_directories"),
+                                   capped=bool((sd.get("walk_limits") or {}).get("capped"))),
+        "owners": ext.get("owners"), "modes": ext.get("modes"), "hashing": ext.get("hashing"),
         "narratives_summary": ext.get("narratives"), "narratives": narratives[:NARRATIVES_SHOWN],
         "narratives_not_shown": max(0, len(narratives) - NARRATIVES_SHOWN),
         "not_walked_by_name": (sd.get("walk_limits") or {}).get("not_walked_by_name") or {},
