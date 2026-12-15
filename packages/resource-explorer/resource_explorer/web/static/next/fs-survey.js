@@ -430,6 +430,7 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null, o
   const f = ext.folders || {};
   const h = ext.hashing || {};
   const o = ext.owners || {};
+  const own = ext.ownership || null;             // D2/D7: not measured on an SMB or NFS mount, or the caveat beside the counts
   const rows = ext.rows || {};
   const capped = ext.capped_words
     ? `<div data-fs-measures-capped class="text-caveat text-state-warn"><span class="font-glyph" aria-hidden="true">⚠</span> ${esc(ext.capped_words)} · not the whole tree</div>`
@@ -461,10 +462,12 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null, o
       ${statRow('Deepest level', num(f.deepest_folder_depth))}
       ${pair && pair.words ? `<div data-fs-measures-folders>${statRow('Folders', pair.words)}</div>`
     : statRow('Folders holding files', f.folders_with_files == null ? dash : `${num(f.folders_with_files)} · the top folder included; empty folders are not`)}
+      ${own && !own.measured ? `<div data-fs-measures-ownership="not-measured">${statRow('Owners and modes', own.words)}</div>` : `
       ${statRow('Owners', seenThrough(num(o.distinct_owners), fidelity, 'owner'))}
       ${statRow('Groups', seenThrough(num(o.distinct_groups), fidelity, 'group'))}
       ${statRow('World-readable', num(o.world_readable_files))}
       ${statRow('Modes', modes || dash)}
+      ${own && own.words ? `<div data-fs-measures-ownership="caveat" class="text-caveat text-ink-muted">${esc(`owners and modes: ${own.words}`)}</div>` : ''}`}
       ${statRow('Not walked', notWalked || 'none')}
     </div>
     ${h.budget_words ? `<div data-fs-measures-hash-budget class="text-caveat text-state-warn"><span class="font-glyph" aria-hidden="true">⚠</span> ${esc(h.budget_words)}</div>` : ''}

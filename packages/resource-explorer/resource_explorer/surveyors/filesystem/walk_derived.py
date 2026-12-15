@@ -250,6 +250,7 @@ def report_annotations(registry, slug: str, walk_run: str) -> dict:
     from resource_explorer.surveyors import survey_step_host
     from resource_explorer.surveyors.survey_report import (RequestForActionAnnotation, ResourceMeasureAnnotation,
                                                            ResourceProfileAnnotation)
+    from resource_explorer.walk_mount import RUN_AGAIN, held_back
 
     try:
         entries = _catalogued_steps(include_held=True)
@@ -281,6 +282,8 @@ def report_annotations(registry, slug: str, walk_run: str) -> dict:
                     why = NEVER_PUBLISHED[step]
                 elif ann_type not in REPORT_ANNOTATION_TYPES:
                     why = f"{ann_type} is not a type the file-system survey report carries"
+                elif held := held_back(r):
+                    why = f"{RUN_AGAIN}: {held}"
                 elif state not in REPORT_STATES:
                     why = f"not measured ({state.replace('_', ' ') or 'no state recorded'}): nothing to publish"
                 elif row["as_of"] != walk_run:

@@ -566,6 +566,7 @@ class EgeriaFileSystemSurveyor:
         # Files build step 1: the walk's extensions (folder bulk and depth, owner and mode, hashes, narratives) publish beside
         # Egeria's own types, as COUNTS ONLY (walk_extensions.extension_specs). A run that measured ONLY the extensions (beside an
         # Egeria-led folder survey) has none of the counts Egeria keeps, so the folder-survey specs are not built for it.
+        from resource_explorer import walk_mount
         from resource_explorer.surveyors.filesystem.walk_extensions import extension_specs
 
         extensions_only = bool(survey_data.get("walk_extensions")) and not survey_data.get("surveyed_by")
@@ -574,7 +575,8 @@ class EgeriaFileSystemSurveyor:
             envelope["hashAlgorithm"] = (survey_data["walk_extensions"].get("hashing") or {}).get("algorithm", "")
             if limits.get("capped_words"):
                 envelope["walkCappedAt"] = limits["capped_words"]
-        specs = ([] if extensions_only else folder_specs(survey_data, directory_name=canonical_mount)) + extension_specs(survey_data)
+        specs = ([] if extensions_only else folder_specs(survey_data, directory_name=canonical_mount)) + extension_specs(
+            survey_data, walk_mount.of_walk(survey_data, registry, fs_entity.slug))
         # measurementScope: how much of the tree this walk measured. On RE's own annotations and on the report; never
         # on a measure Egeria's folder survey also writes (`to_annotations`).
         scope = walk_scope(limits, envelope)
