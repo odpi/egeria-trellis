@@ -20,6 +20,7 @@ import { fmtBytesDecimal } from '/static/next/stages/native-report.js';
 import { ago } from '/static/next/format.js';
 import { getFirstIndexAsk, queueFirstIndex, withdrawFirstIndex, getFirstIndexProgress } from '/static/re-api.js';
 import { openDialog } from '/static/next/worklist.js';
+import { skippedHtml } from '/static/next/worklist-set-steps.js';
 import { state, esc, $ } from '/static/next/app.js';
 import { indexStateCueHtml, ordinal, INDEX_IT_WORD } from '/static/next/stages/repo-header.js';
 
@@ -207,7 +208,7 @@ function renderSingle(el, body, r) {
   });
 }
 
-/* The batch model. `answer`: 'pending' (not asked) | 'yes' | 'skip'. `runId`/`position` come from the queue call. */
+/* The batch model. `answer`: 'pending' (not asked) | 'yes' | 'skip' | 'refused' (the person may not start it; `why`). `runId`/`position` come from the queue call. */
 function renderBatch(el, body, repos, { listOpen }) {
   const batchId = newBatchId();
   const m = {
@@ -217,6 +218,7 @@ function renderBatch(el, body, repos, { listOpen }) {
     filter: '',                // '' | 'queued' | 'skipped' | 'notasked' (which rows the summary counts opened)
     listOpen,
     note: '',
+    whoCan: '',
   };
   const total = () => m.rows.filter((r) => r.ticked).length;
   const lineOf = (r) => state.firstIndex?.lines?.[r.slug];
@@ -225,6 +227,7 @@ function renderBatch(el, body, repos, { listOpen }) {
   const wordOf = (r) => {
     const l = lineOf(r);
     if (r.answer === 'skip') return 'skipped';
+    if (r.answer === 'refused') return 'not permitted';
     if (r.answer === 'pending') return m.mode === 'stepping' && m.rows[m.current] === r ? 'asking now' : 'not asked yet';
     if (!l || l.state === 'waiting') return `yes · queued ${r.position ? ordinal(r.position) : ''}`.trim();
     if (l.state === 'indexing') return 'indexing';
@@ -233,7 +236,7 @@ function renderBatch(el, body, repos, { listOpen }) {
   };
   const glyph = (r) => {
     const w = wordOf(r);
-    if (r.answer === 'skip') return '–';
+    if (r.answer === 'skip' || r.answer === 'refused') return '–';
     if (w === 'asking now') return '▸';
     if (r.answer === 'pending') return '○';
     if (w.startsWith('indexed')) return '✓';
@@ -243,13 +246,27 @@ function renderBatch(el, body, repos, { listOpen }) {
   };
 
   const queueRows = async (rows, path) => {
-    const res = await queueFirstIndex({ slugs: rows.map((r) => r.slug), batchId, batchTotal: total(), path });
+    let res;
+    try { res = await queueFirstIndex({ slugs: rows.map((r) => r.slug), batchId, batchTotal: total(), path }); }
+    catch (err) {
+      if (err.status !== 403) throw err;                // 403: every one of these was refused; the message says why and who can
+      for (const r of rows) { r.answer = 'refused'; r.why = err.message; }
+      m.note = '';
+      return;
+    }
+    m.note = '';
     const bySlug = new Map((res.queued || []).map((q) => [q.slug, q]));
     for (const r of rows) {
       const q = bySlug.get(r.slug);
       if (q) { r.answer = 'yes'; r.runId = q.run_id; r.position = q.position; }
     }
-    if (res.refused?.length) m.note = res.refused.map((x) => `${x.slug}: ${x.reason}`).join(' · ');
+    const other = [];
+    for (const x of res.refused || []) {
+      const r = rows.find((y) => y.slug === x.slug);
+      if (x.status === 403 && r) { r.answer = 'refused'; r.why = x.reason; } else other.push(`${x.slug}: ${x.reason}`);
+    }
+    if (res.who_can) m.whoCan = res.who_can;
+    m.note = other.join(' · ');
     await refreshFirstIndex();
   };
 
@@ -285,16 +302,27 @@ function renderBatch(el, body, repos, { listOpen }) {
     const q = m.rows.filter((r) => r.answer === 'yes');
     const s = m.rows.filter((r) => r.answer === 'skip');
     const n = m.rows.filter((r) => r.ticked && r.answer === 'pending');
+    const x = m.rows.filter((r) => r.answer === 'refused');
     const btn = (key, label, count) => `<button type="button" data-summary="${key}" ${count ? '' : 'disabled'}
       class="cursor-pointer border-0 bg-transparent p-0 ${count ? 'text-ink underline decoration-dotted' : 'text-ink-muted'}">${count} ${label}</button>`;
-    return `<div data-summary-line class="mt-s2 text-ink">${btn('queued', 'queued', q.length)} · ${btn('skipped', 'skipped', s.length)} · ${btn('notasked', 'not asked', n.length)}
+    return `<div data-summary-line class="mt-s2 text-ink">${btn('queued', 'queued', q.length)} · ${btn('skipped', 'skipped', s.length)} · ${btn('notasked', 'not asked', n.length)}${x.length ? ` · ${btn('refused', 'not permitted', x.length)}` : ''}
       ${n.length ? `<button type="button" data-resume class="ml-s2 cursor-pointer border-0 bg-transparent p-0 text-accent-ink underline">Ask about the ${n.length} ›</button>` : ''}</div>`;
+  };
+
+  /** How many were left out and why, and who can start them: in plain sight, as a work-list run says it. */
+  const refusedHtml = () => {
+    const rows = m.rows.filter((r) => r.answer === 'refused');
+    // A 403's message ends with who can; a mixed reply gives that once, beside the reasons. Said once either way.
+    const why = (r) => (m.whoCan ? r.why.replace(m.whoCan, '') : r.why).replace(/[. ]+$/, '');
+    return rows.length ? `<p data-ask-refused class="mt-s2 text-caveat">${
+      skippedHtml(rows.map((r) => ({ entity_slug: r.name, words: why(r) })))}. ${esc(m.whoCan)}</p>` : '';
   };
 
   const listRows = () => m.rows.filter((r) => {
     if (!m.filter) return true;
     if (m.filter === 'queued') return r.answer === 'yes';
     if (m.filter === 'skipped') return r.answer === 'skip';
+    if (m.filter === 'refused') return r.answer === 'refused';
     return r.ticked && r.answer === 'pending';
   });
 
@@ -308,7 +336,7 @@ function renderBatch(el, body, repos, { listOpen }) {
         return `<li data-row="${esc(r.slug)}"><label class="flex items-center gap-s2"><input type="checkbox" data-tick="${i}" ${r.ticked ? 'checked' : ''}>
           <span>${esc(r.name)}</span><span class="text-ink-muted">${r.measured ? `${num(r.files)} files · ${fmtBytes(r.text_bytes)}` : 'not measured'}</span></label></li>`;
       }
-      const inert = r.answer === 'yes' && started(r);
+      const inert = r.answer === 'refused' || (r.answer === 'yes' && started(r));
       return `<li data-row="${esc(r.slug)}" data-row-state="${esc(wordOf(r))}"><${inert ? 'div' : 'button type="button"'} ${inert ? '' : `data-row-press="${i}"`}
         class="flex w-full items-center gap-s2 border-0 bg-transparent p-0 text-left ${inert ? '' : 'cursor-pointer'} text-ink">
         <span class="font-glyph" aria-hidden="true">${glyph(r)}</span><span>${esc(r.name)}</span><span data-row-word class="text-ink-muted">${esc(wordOf(r))}</span></${inert ? 'div' : 'button'}></li>`;
@@ -326,6 +354,7 @@ function renderBatch(el, body, repos, { listOpen }) {
       : m.mode === 'stepping' ? stepHtml() : summaryHtml();
     body.innerHTML = `${top}
       ${m.note ? `<p data-ask-note class="mt-s2 text-state-warn">${esc(m.note)}</p>` : ''}
+      ${refusedHtml()}
       ${(choose && !m.listOpen) ? '' : `<ul data-ask-list class="m-0 mt-s3 list-none p-0 text-caveat">${rowHtml}</ul>`}
 `;
     bind();
@@ -348,7 +377,7 @@ function renderBatch(el, body, repos, { listOpen }) {
     body.querySelector('[data-step-yes]')?.addEventListener('click', async () => {
       const r = m.rows[m.current];
       try { await queueRows([r], 'each'); } catch (err) { m.note = `Not queued: ${err.message}`; render(); return; }
-      if (r.answer !== 'yes') { render(); return; }
+      if (r.answer !== 'yes' && r.answer !== 'refused') { render(); return; }
       advance(); render();
     });
     body.querySelector('[data-step-skip]')?.addEventListener('click', () => { m.rows[m.current].answer = 'skip'; advance(); render(); });
@@ -372,7 +401,7 @@ function renderBatch(el, body, repos, { listOpen }) {
       }
       if (started(r)) return;
       try { await withdrawFirstIndex(r.runId); r.answer = 'skip'; r.runId = ''; r.position = 0; m.note = ''; }
-      catch { m.note = `${r.name} has already started indexing.`; }
+      catch (err) { m.note = err.status === 403 ? err.message : `${r.name} has already started indexing.`; }
       await refreshFirstIndex();
       render();
     }));
