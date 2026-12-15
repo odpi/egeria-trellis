@@ -232,6 +232,12 @@ EXEMPT = {
                             "action is theirs (never for nobody: start_summary._private_kind_problem)",
     "start.withdraw_publish_wait": "refuses everyone but the wait's person, its owner or an admin (403 with words)",
     "filesystems.make_sub_resource": "refuses a signed-out press (403 with words, resource_rights.refusal)",
+    "filesystems.start_filesystem_hash_beyond_limits": "refuses a signed-out press first (403 with words, "
+                                                      "resource_rights.refusal in hash_override.start)",
+    "filesystems.cancel_filesystem_hash_beyond_limits": "refuses a signed-out cancel (403 with words, "
+                                                       "resource_rights.refusal in hash_override.cancel)",
+    "filesystems.filesystem_hash_beyond_limits_offer": "says why: a signed-out caller gets can_press false with "
+                                                       "\"Sign in to …\" (hash_override.offer); it reads no investigation",
     "projects.curate_commit": "the identity authenticates the Egeria write; no investigation read",
     "projects.raise_gap_rfa": "the identity names who raised the request; no investigation read",
     "databases.register_database": "the identity attributes the registration in the activity row",

@@ -189,7 +189,10 @@ class LocalFileSystemSurveyor:
         walk_rows: list[dict] = []
         work = we.resolve_content_work(content_work)
         hash_limit = we.hash_limit_bytes(work) if walk_extensions else 0
-        hash_budget = we.HashBudget() if walk_extensions else None
+        # S8g C2: an override run (hash_override, one run only) replaces the budget and keeps the newest pass's hashes
+        override = we.HASH_OVERRIDE.get() if walk_extensions and hash_limit > 0 else None
+        hash_budget = (override.budget() if override else we.HashBudget()) if walk_extensions else None
+        prior = override.prior if override else None
 
         # The walk's own wall time (stat and hashing), kept with its limits: F12's price line reads it as this machine's
         # measured rate. Not a price for a different machine.
@@ -246,7 +249,8 @@ class LocalFileSystemSurveyor:
 
             if walk_extensions:
                 walk_rows.append(we.build_row(rel_path, p, stat, is_symlink=is_symlink or link_unknown, limit=hash_limit,
-                                              modified_at=modify_iso, budget=hash_budget, accessed_at=access_iso))
+                                              modified_at=modify_iso, budget=hash_budget, accessed_at=access_iso,
+                                              prior=prior))
 
             file_info = {
                 "file_path": rel_path,
