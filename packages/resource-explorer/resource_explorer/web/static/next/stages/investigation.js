@@ -563,7 +563,7 @@ async function renderDetail(slug) {
     <div id="inv-journal"><p class="text-caveat text-ink-muted">Loading the journal…</p></div>`;
 
   bindDetail(inv, members);
-  if (!rights.can_change) disableChanges($('content'));
+  if (!rights.can_change) disableChanges($('content'), rights.words);
   if (rights.can_delete === false) disableDelete($('content'), rights.delete_words);
   mountDataRequestBand(document.getElementById('inv-data-request'), inv.slug);
   loadJournal(inv, stale);
@@ -786,16 +786,16 @@ function slugListRows(entityType) {
 
 function addMemberFormHtml() {
   return `<div class="mb-s3 flex flex-wrap items-center gap-s2">
-    <select id="inv-add-type" class="rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink">
+    <select id="inv-add-type" class="rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink disabled:cursor-default disabled:opacity-60">
       ${ENTITY_TYPES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
     </select>
     <input id="inv-add-slug" list="inv-add-slug-list" type="text" placeholder="slug"
-      class="rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink">
+      class="rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink disabled:cursor-default disabled:opacity-60">
     <datalist id="inv-add-slug-list">
       ${slugListRows('repo').map((p) => `<option value="${esc(p.slug)}">`).join('')}
     </datalist>
     <input id="inv-add-rationale" type="text" placeholder="why (optional)"
-      class="flex-1 min-w-[160px] rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink">
+      class="flex-1 min-w-[160px] rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink disabled:cursor-default disabled:opacity-60">
     <button data-act="inv-add-member" class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60">Add</button>
     <span id="inv-add-error" class="text-caveat text-state-warn"></span>
   </div>`;
@@ -826,7 +826,7 @@ function membersTableHtml(inv, members, dispositions) {
         <td class="py-s2 pr-s3 text-answer text-ink">${esc(m.entity_slug)}</td>
         <td class="py-s2 pr-s3 text-caveat">
           <select data-disposition="${esc(m.entity_type)}|${esc(m.entity_slug)}"
-            class="rounded-sm border border-rule bg-paper px-1 py-[2px] text-caveat text-ink">
+            class="rounded-sm border border-rule bg-paper px-1 py-[2px] text-caveat text-ink disabled:cursor-default disabled:opacity-60">
             <option value="" ${current ? '' : 'selected'}>◌ undecided</option>
             ${Object.entries(DISPOSITION_GLYPH).map(([d, g]) => `<option value="${d}" ${
               current === d ? 'selected' : ''}>${g} ${d}</option>`).join('')}
@@ -835,7 +835,7 @@ function membersTableHtml(inv, members, dispositions) {
         <td class="py-s2 pr-s3 text-caveat" data-inv-member-link-cell>${memberLinkCellHtml(inv, m, _linkMembers[inv.slug])}</td>
         <td class="py-s2">
           <button data-remove-member="${esc(m.entity_type)}|${esc(m.entity_slug)}"
-            class="cursor-pointer bg-transparent text-caveat text-state-warn underline">Remove</button>
+            class="cursor-pointer bg-transparent text-caveat text-state-warn underline disabled:cursor-default disabled:opacity-60">Remove</button>
         </td>
       </tr>`;
     }).join('')}</tbody>
@@ -1315,7 +1315,7 @@ function bindDetail(inv, members) {
 }
 
 /** Disable every control that changes the investigation; reading, Make current and export stay. */
-export function disableChanges(root) {
+export function disableChanges(root, words = '') {
   const sel = ['[data-act="inv-edit"]', '[data-act="inv-reclassify"]', '[data-act="inv-suspend"]',
     '[data-act="inv-close"]', '[data-act="inv-reopen"]', '[data-act="inv-bind"]', '[data-act="inv-promote"]',
     '[data-act="inv-add-menu"]', '[data-act="inv-add-member"]', '[data-act="inv-add-from-file"]',
@@ -1326,6 +1326,7 @@ export function disableChanges(root) {
     c.disabled = true;
     c.setAttribute('aria-disabled', 'true');
     c.setAttribute('data-rights-disabled', '');
+    if (words) c.title = words;                  // the same reason the note says, on each control it disables
   });
 }
 

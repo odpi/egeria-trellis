@@ -261,12 +261,35 @@ def _insert(conn, row: Row) -> int:
     ).rowcount or 0
 
 
+#: Said when one source key came from more than one history row (a resource in two lists of one investigation).
+SAME_KEY = "{source}: the same {what} more than once (one decision kept, the earliest)"
+
+
+def _one_per_key(rows: list[Row], report: Report) -> list[Row]:
+    """One row per decision id, as the write keeps them: a resource in two lists of one investigation is ONE membership
+    (`investigation:type:slug`), so the dry run counts what the real run writes. The earliest is kept (a row without a
+    time sorts last); each fold is counted in the report, never dropped silently."""
+    best: dict[str, Row] = {}
+    order: list[str] = []
+    for row in rows:
+        have = best.get(row.id)
+        if have is None:
+            best[row.id] = row
+            order.append(row.id)
+            continue
+        report.skipped[SAME_KEY.format(source=row.source, what="member" if "members" in row.source else "row")] += 1
+        t_new, t_have = _when(row.ts), _when(have.ts)
+        if t_new is not None and (t_have is None or t_new < t_have):
+            best[row.id] = row
+    return [best[i] for i in order]
+
+
 def run(registry, *, dry_run: bool = True) -> Report:
     """Plan, report, and (unless ``dry_run``) write: all of it in one transaction, so a failure writes nothing."""
     report = Report()
     cutoff = _cutoff(registry)
     rows = []
-    for row in plan(registry):
+    for row in _one_per_key(plan(registry), report):
         when = _when(row.ts)
         if when is None:
             report.skipped[f"{row.source}: no time recorded"] += 1

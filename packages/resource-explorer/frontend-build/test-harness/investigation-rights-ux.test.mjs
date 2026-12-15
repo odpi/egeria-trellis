@@ -180,3 +180,37 @@ test('a refused unbind shows the server\'s words on the button', async () => {
   assert.equal(text(note), NOT_YOURS);
 });
 
+
+// #1260 follow-up: seen on an ownerless investigation as a Portal guest. The note showed and Edit, Reclassify, Suspend
+// and Close were greyed, but on the scope list each row's Remove, the "+ add…" and the Add form still LOOKED live (no
+// disabled style, no reason). Every member-change control now looks disabled and carries the note's own words; none of
+// them sends anything.
+test('with can_change false, no live Remove or Add on the scope list: each greyed with the reason', async () => {
+  const members = [{ entity_type: 'repo', entity_slug: 'crm' }, { entity_type: 'repo', entity_slug: 'erp' }];
+  const t = await setUp({ rights: { can_change: false, words: OWNERLESS, can_set_owner: false, owner: '' }, createdBy: '',
+    role: 'guest', members });
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => {
+    if ((opts.method || 'GET') !== 'GET') sent.push([opts.method, String(url)]);
+    return realFetch(url, opts);
+  };
+  const controls = [...t.document.querySelectorAll('[data-remove-member]'), ...t.document.querySelectorAll('[data-disposition]'),
+    q(t, '[data-act="inv-add-menu"]'), q(t, '[data-act="inv-add-member"]'),
+    q(t, '#inv-add-type'), q(t, '#inv-add-slug'), q(t, '#inv-add-rationale')];
+  assert.equal(t.document.querySelectorAll('[data-remove-member]').length, 2, 'one Remove per row');
+  for (const c of controls) {
+    const name = c.dataset.removeMember || c.dataset.disposition || c.dataset.act || c.id;
+    assert.equal(c.disabled, true, `${name} is disabled`);
+    assert.equal(c.getAttribute('aria-disabled'), 'true', `${name} says so to a screen reader`);
+    assert.match(c.className, /disabled:opacity-60/, `${name} looks disabled`);
+    assert.equal(c.title, OWNERLESS, `${name} carries the reason`);
+  }
+  for (const b of t.document.querySelectorAll('[data-remove-member]')) b.click();
+  q(t, '[data-act="inv-add-member"]').click();
+  q(t, '[data-act="inv-add-menu"]').click();
+  await tick();
+  assert.deepEqual(sent, [], 'nothing is sent');
+  assert.equal(q(t, '[data-add-menu]'), null, 'the add menu does not open');
+  globalThis.fetch = realFetch;
+});
