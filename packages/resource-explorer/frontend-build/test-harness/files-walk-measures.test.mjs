@@ -213,3 +213,16 @@ test('publishing the beside-Egeria measures posts and the re-read says what land
   assert.match(text(host.querySelector('[data-fs-measures-published]')), /published · 8 of 8 annotations in Egeria/);
   assert.equal(host.querySelector('[data-fs-act="publish-measures"]'), null);
 });
+
+test('S8g A follow-up: the folders read as one pair, the server\'s words, the same as the Publish table', async () => {
+  const { host, fs } = await setUp();
+  const pair = { total: 350, with_files: 309, no_file: 41,
+    words: '350 folders below the top · 309 with files at or below them · 41 with no file at any depth',
+    note: 'including 41 with no file at any depth' };
+  host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.re_only, EXT({ folder_pair: pair })));
+  const m = host.querySelector('[data-fs-measures]');
+  assert.match(text(m.querySelector('[data-fs-measures-folders]')),
+    /Folders\s?350 folders below the top · 309 with files at or below them · 41 with no file at any depth/);
+  assert.match(text(m), /309 folders with files/, 'the summary counts folders below the top, not the top folder');
+  assert.doesNotMatch(text(m), /Folders holding files/);
+});
