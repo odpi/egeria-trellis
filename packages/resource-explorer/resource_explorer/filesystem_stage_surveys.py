@@ -241,6 +241,8 @@ def sensitive_line(class_match: dict | None, prerequisite: dict | None = None) -
     (`prerequisite`, step_prerequisites: no data-file profiles), the press offered is the one that runs the missing step
     first, named for both steps, with what it reads (`reads`), never a Match the server would refuse."""
     run = (class_match or {}).get("run") if isinstance(class_match, dict) else None
+    if not run and prerequisite and prerequisite.get("cannot"):
+        return {"state": "needs", "words": prerequisite["cannot"]}
     if not run and prerequisite:
         return {"state": "needs", "words": f"needs {prerequisite['words']} (Analysis)", "press": "with-prerequisites",
                 "for": "match-classes", "label": prerequisite["words"], "reads": prerequisite.get("reads", "")}
@@ -366,9 +368,14 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
             "rule": "The stage is a suggested order, not a gate: any survey can run at any stage."}
 
 
+#: S8g B1: Match needs profiles, profiles need a walk, and no step can walk this file system here.
+CANNOT_WALK_WORDS = "needs a walk of the folders first, and none can be taken here"
+
+
 def match_prerequisite(registry, slug: str, files: int | None = None) -> dict | None:
     """T71-8a: Match data classes with its missing prerequisites first, when any is missing: {steps, words, reads}, else
-    None (Match runs on its own). A read that fails is None: the press then says the server's refusal, as before."""
+    None (Match runs on its own). S8g B1: a missing walk is a prerequisite too; where no step can walk the file system
+    here, {cannot: <words>} and no steps, so nothing is offered that would only be refused. A read that fails is None: the press then says the server's refusal, as before."""
     from resource_explorer import step_prerequisites as sp
 
     try:
@@ -376,9 +383,40 @@ def match_prerequisite(registry, slug: str, files: int | None = None) -> dict | 
             return None
         steps = sp.chain_steps(registry, slug, "match-classes")
         return {"steps": steps, "words": sp.words(steps), "reads": sp.reads_words(registry, slug, steps, files)}
+    except sp.CannotWalkHere as exc:
+        # S8g B1: no step can walk here, so the chain's first step would refuse: no press, the reason instead.
+        return {"steps": [], "words": "", "reads": "", "cannot": f"{CANNOT_WALK_WORDS} · {exc}"}
     except Exception:
         log.warning("%s: could not read Match's prerequisites", slug, exc_info=True)
         return None
+
+
+def stage_of_run(detail: dict) -> str:
+    """S8g B2: the stage a file system run belongs to, by T71-3, from its activity row's detail: the stage survey it was a
+    step of (`chain`), the stage a chain recorded for its first failed step (`failed_stage`), else the stage that holds
+    its step (by `step_id`, by press and content work, or by derived step). "" when none says: the caller keeps the row's
+    own intent. Every press row is written with intent "discovery", so the intent alone sent a failed Profile to
+    Discovery."""
+    if not isinstance(detail, dict):
+        return ""
+    chain = detail.get("chain")
+    if isinstance(chain, dict) and chain.get("stage") in STAGES:
+        return chain["stage"]
+    if detail.get("failed_stage") in STAGES:
+        return detail["failed_stage"]
+    step_id = str(detail.get("step_id") or "")
+    press = str(detail.get("press_id") or "")
+    content = str(detail.get("content") or "")
+    aid = str(detail.get("analysis_id") or "")
+    for stage, steps in STEPS.items():
+        for s in steps:
+            if step_id and s.id == step_id:
+                return stage
+            if not step_id and press and s.kind == "press" and s.press == press and s.content == content:
+                return stage
+            if not step_id and not press and aid and s.kind == "analysis" and s.analysis_id == aid:
+                return stage
+    return ""
 
 
 def chain_label(stage: str, n: int, m: int) -> str:

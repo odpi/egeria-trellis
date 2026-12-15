@@ -65,6 +65,14 @@ def _step_chain(stage: str, n: int, m: int) -> dict | None:
     return chain_of({"stage": stage, "n": n, "m": m}) if stage else None
 
 
+def _stage_of_step(step: dict, stage: str) -> str:
+    """The stage a chain step belongs to (T71-3): its stage survey's own stage, else the stage that holds the step."""
+    from resource_explorer.filesystem_stage_surveys import stage_of_run
+
+    return stage or stage_of_run({"press_id": step.get("press") or "", "content": step.get("content") or "",
+                                  "analysis_id": step.get("analysis_id") or "", "step_id": step.get("id") or ""})
+
+
 def _failure_of_row(registry, entry_id: str) -> str:
     """Why a step's row says it did not finish ('' when it finished): its own error words, else its summary."""
     row = registry.get_activity(entry_id) if entry_id else None
@@ -112,7 +120,8 @@ def _run_press(registry, target: dict, step: dict, chain: dict | None, by: str) 
     row = fp._open_activity(registry, target["slug"], step["press"], by, step_target)
     if step["press"] in fp.NEEDS_SESSION and not target.get("presser"):
         words = NO_SESSION_WORDS.format(label=step["label"])
-        fp._close(registry, row, fp.label(step_target), by, "error", words, False, step["press"], chain)
+        fp._close(registry, row, fp.label(step_target), by, "error", words, False, step["press"], chain,
+                  step.get("content") or "")
         return words
     outcome = fp.run(step_target, row)
     return "" if outcome.state == "succeeded" else (_failure_of_row(registry, row) or outcome.error or "did not finish")
@@ -177,6 +186,7 @@ def run_chain(target: dict, result_ref: str):
     what = fp.label(target)
     base = {"press": what, "press_id": target["press"], "by": by}
     failed: list[str] = []
+    failed_stage = ""   # S8g B2: the stage of the first step that did not finish, where the card's link opens
     not_run = ""
     for n, step in enumerate(steps, start=1):
         label = step.get("label") or step.get("id") or f"step {n}"
@@ -198,6 +208,7 @@ def run_chain(target: dict, result_ref: str):
             why = f"failed · {type(exc).__name__}: {str(exc)[:160]}"
         if why:
             failed.append(f"{label}: {why}")
+            failed_stage = failed_stage or _stage_of_step(step, stage)
             if target.get("stop_on_fail"):
                 # T71-8a: a prerequisite that did not finish stops the rest; the step after it would only be refused.
                 later = [s.get("label") or s.get("id") or "a step" for s in steps[n:]]
@@ -211,5 +222,6 @@ def run_chain(target: dict, result_ref: str):
     _say(registry, result_ref, what, by, status, words + (f" · {' · '.join(failed)}" if failed else ""),
          {**base, "stage": "finished", "finished_at": datetime.now(UTC).isoformat(timespec="seconds"),
           "chain_run": fp.chain_run_of(target), "steps_run": m, "failed": failed,
+          **({"failed_stage": failed_stage} if failed_stage else {}),
           **({"error": " · ".join(failed)} if failed else {})})
     return RunOutcome(state="failed" if failed else "succeeded", error=" · ".join(failed)[:2000])
