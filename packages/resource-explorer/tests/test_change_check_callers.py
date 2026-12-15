@@ -70,6 +70,25 @@ def test_unchanged_is_said_at_its_level_and_could_not_tell_is_said_as_that(regis
     assert card["change_check"]["words"].startswith("could not tell: source unreachable")
 
 
+def test_a_card_reads_one_check_unless_one_of_them_says_changed(registry, share, monkeypatch):  # noqa: F811
+    for _ in range(4):
+        cc.run_check(registry, "filesystem", "share")
+    read, real = [], registry.query_step_runs
+
+    def counted(**kw):
+        rows = real(**kw)
+        if kw.get("step_key") == cc.STEP_KEY:
+            read.append(len(rows))
+        return rows
+
+    monkeypatch.setattr(registry, "query_step_runs", counted)
+    said = cc.notice(registry, "filesystem", "share")
+    assert said["latest"]["result"] == cc.UNCHANGED and said["changed"] is None and sum(read) == 1
+    (share / "top.csv").write_text("changed")
+    cc.run_check(registry, "filesystem", "share")
+    assert cc.notice(registry, "filesystem", "share")["changed"]["result"] == cc.CHANGED
+
+
 def test_neither_could_not_tell_nor_another_method_clears_a_change(registry, share, tmp_path):  # noqa: F811
     (share / "a" / "one.txt").write_text("changed at level two")
     cc.run_check(registry, "filesystem", "share")                                  # depth 2 sees it

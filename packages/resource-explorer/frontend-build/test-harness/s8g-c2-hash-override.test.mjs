@@ -38,10 +38,10 @@ const VIEW = (coverage) => ({ state: 'measured', reach: RE, leads: RE.surveyor, 
     inaccessible: { count: 0, listed: [], requested: false } }, derived: { steps: [] } });
 const CONFIRM = 'One run only: hashes 2,280 files (38.0 GB) the last pass did not. Time: not measured here yet; could take hours. '
   + 'It reads from the source over SMB; writes nothing. Files already hashed are not read again; files with secret-looking names are '
-  + 'still skipped. Ceiling: at most 100.0 GB or about 8 hours (the default). You can cancel it at any time and keep what is done.';
+  + 'still skipped. Ceiling: at most 100.0 GB or about 8 hours of hashing (the default). You can cancel it at any time and keep what is done.';
 const OFFER = (over = {}) => ({ offered: true, can_press: true, refusal: '', running: null, press: 'survey', files: 2280,
   bytes: 38_000_000_000, what: 'hashes 2,280 files (38.0 GB) the last pass did not', estimate: 'not measured here yet; could take hours',
-  source: 'reads from the source over SMB; writes nothing', ceiling: 'at most 100.0 GB or about 8 hours', confirm: CONFIRM, ...over });
+  source: 'reads from the source over SMB; writes nothing', ceiling: 'at most 100.0 GB or about 8 hours of hashing', confirm: CONFIRM, ...over });
 
 function backend({ view = VIEW(CAPPED), offer = OFFER(), offerFails = false } = {}) {
   const calls = [];

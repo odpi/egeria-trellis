@@ -111,7 +111,7 @@ def test_the_offer_says_what_it_reads_how_long_where_from_and_the_ceiling(world)
     assert o["offered"] is True and o["can_press"] is True and o["files"] == len(capped) and o["bytes"] == SIZE * len(capped)
     assert o["what"] == f"hashes {len(capped)} files ({SIZE * len(capped)} B) the last pass did not"
     assert o["source"] == "reads from the source; writes nothing"
-    assert o["ceiling"] == "at most 100.0 GB or about 8 hours"
+    assert o["ceiling"] == "at most 100.0 GB or about 8 hours of hashing"
     assert o["ceiling_set_in"].startswith("the default; an administrator sets it with RE_OVERRIDE_MAX_GB")
     assert o["confirm"].startswith("One run only: ") and "secret-looking names are still skipped" in o["confirm"]
 
@@ -129,7 +129,7 @@ def test_the_time_comes_from_the_hashing_rate_measured_here(world, monkeypatch):
     assert o["estimate"] == "under 2 minutes at this file system's measured rate"       # 400 B at 100 B/s
     monkeypatch.setenv(ho.MAX_HOURS_ENV, "0.0001")                                     # 0.36 s: the pass is longer
     o = ho.offer(registry, "share", None)
-    assert o["estimate"].endswith("; it stops at the ceiling's under 2 minutes, and can be continued"), o["estimate"]
+    assert o["estimate"].endswith("; it stops at the ceiling's under 2 minutes of hashing, and can be continued"), o["estimate"]
 
 
 def test_with_no_measured_rate_the_time_is_said_as_not_measured(world, monkeypatch):
@@ -247,6 +247,30 @@ def test_cancel_keeps_what_was_done(world, monkeypatch):
                                       f"last pass, {FILES - 2} not hashed")
     r = client.post("/api/filesystems/share/hash-beyond-limits/cancel", headers=headers(CURATOR, "curator"))
     assert r.status_code == 409, "nothing is running now"
+    assert registry.get_setting(ho.CANCEL_KEY + out["activity_id"]) is None, "a finished run's cancel is not kept"
+
+
+def test_the_offer_loads_no_per_file_row(world, monkeypatch):
+    registry, client, headers, _root = world
+    _capped_walk(registry, client, headers)
+
+    def no_rows(*_a, **_k):
+        raise AssertionError("the page's offer read the per-file rows")
+
+    monkeypatch.setattr(registry, "list_filesystem_walk_files", no_rows, raising=False)
+    monkeypatch.setattr(type(registry), "list_filesystem_walk_files", no_rows)
+    o = client.get("/api/filesystems/share/hash-beyond-limits", headers=headers(CURATOR, "curator")).json()
+    assert o["offered"] is True and o["files"] == FILES - 2 and o["bytes"] == SIZE * (FILES - 2)
+
+
+def test_a_kept_hash_is_not_used_for_a_file_over_a_lowered_limit(tmp_path):
+    p = tmp_path / "f.txt"
+    p.write_bytes(b"x" * SIZE)
+    row = {"is_symlink": False, "modified_at": "t", "prior": {"f.txt": (SIZE, "t", "kept")}}
+    kept = we.build_row("f.txt", p, p.stat(), limit=SIZE, **row)
+    assert (kept["content_hash"], kept["hash_state"]) == ("kept", we.HASHED)
+    over = we.build_row("f.txt", p, p.stat(), limit=SIZE - 1, **row)
+    assert (over["content_hash"], over["hash_state"]) == ("", we.OVER_LIMIT)
 
 
 def test_cancel_follows_the_same_rule(world):

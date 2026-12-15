@@ -6828,6 +6828,10 @@ class ProjectRegistry:
                 (key, value, datetime.utcnow().isoformat()),
             )
 
+    def delete_setting(self, key: str) -> None:
+        with self._conn() as conn:
+            conn.execute("DELETE FROM app_settings WHERE key = ?", (key,))
+
     def add_setting_once(self, key: str, value: str) -> None:
         """Insert a setting that must never be updated: raises if the key exists. Used where each entry is
         its own key (an append-only trail), so two writers can never lose each other's entry."""
@@ -9655,9 +9659,10 @@ class ProjectRegistry:
     def query_step_runs(
         self, slug: str | None = None, step_key: str | None = None,
         surveyed_at: str | None = None, entity_type: str | None = None,
-        limit: int = 5000,
+        limit: int = 5000, not_step_key: str | None = None, metrics_like: str | None = None,
     ) -> list[dict]:
-        """Rows with `metrics`/`declared` already decoded to dicts.
+        """Rows with `metrics`/`declared` already decoded to dicts. `not_step_key` leaves one kind of row out before the
+        limit is applied; `metrics_like` is a LIKE pattern over the stored JSON text.
 
         Decoded here rather than at each call site: the column is TEXT-holding-
         JSON on both backends (see the CREATE TABLE's own note), and leaving
@@ -9671,6 +9676,12 @@ class ProjectRegistry:
             if value is not None:
                 where.append(f"{column} = ?")
                 params.append(value)
+        if not_step_key is not None:
+            where.append("step_key <> ?")
+            params.append(not_step_key)
+        if metrics_like is not None:
+            where.append("metrics LIKE ?")
+            params.append(metrics_like)
         sql = "SELECT * FROM step_runs"
         if where:
             sql += " WHERE " + " AND ".join(where)
@@ -16679,6 +16690,15 @@ class ProjectRegistry:
             params.append(int(limit))
         with self._conn() as conn:
             return [dict(r) for r in conn.execute(sql, tuple(params)).fetchall()]
+
+    def filesystem_walk_state_totals(self, fs_slug: str, run_id: str, hash_state: str) -> tuple[int, int]:
+        """(files, bytes) of one run's rows in one hash state, summed by the database: no per-file row is loaded."""
+        with self._conn() as conn:
+            r = conn.execute(
+                "SELECT COUNT(*) AS files, COALESCE(SUM(size_bytes), 0) AS bytes FROM filesystem_walk_files "
+                "WHERE filesystem_slug = ? AND run_id = ? AND hash_state = ?",
+                (self._normalize_slug(fs_slug), run_id, hash_state)).fetchone()
+        return int(r["files"] or 0), int(r["bytes"] or 0)
 
     def filesystem_walk_folder_totals(self, fs_slug: str, run_id: str) -> list[dict]:
         """Files and bytes held DIRECTLY in each folder of one run, derived from the stored rows (a second way to get the

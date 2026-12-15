@@ -129,7 +129,7 @@ def _caps_words(step: Step) -> str:
                 f"{we.NARRATIVE_MAX_READS:,} narrative files")
     if step.press in ("survey", "measure") and step.content == "hashes":
         return (f"{walk}; hashes files up to {format_bytes(we.HASH_MAX_BYTES_DEFAULT)}, reading at most "
-                f"{format_bytes(we.HASH_BUDGET_BYTES_DEFAULT)} or {we.HASH_BUDGET_SECONDS_DEFAULT} s in all")
+                f"{format_bytes(we.HASH_BUDGET_BYTES_DEFAULT)} or {we.HASH_BUDGET_SECONDS_DEFAULT} s of hashing")
     if step.press in ("survey", "measure"):
         return f"{walk}; opens no file"
     if step.press == "profile":
