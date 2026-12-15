@@ -25,6 +25,8 @@ export const STAGE_SURVEY_WORDS = {
   steps: (n) => `${n} step${n === 1 ? '' : 's'}`,
   askTitle: (label) => `Run the ${label} survey?`,
   ask: (words, minutes) => `This survey's measured cost is ${words}, above the ${minutes}-minute mark set for file systems. It runs each step in turn.`,
+  // S8g C1: a survey that reads file contents over a network mount, not measured there yet, asks too: its own reason.
+  askNetwork: (words, why) => `This survey ${why}. Before it starts: ${words}. It runs each step in turn.`,
   askYes: 'Run it',
   // T71-8a: `failed` is the run's own list ("<step>: <why>"): the line names the steps that did not finish, never a count.
   done: (m, failed) => {
@@ -181,6 +183,11 @@ export function stageSurveyHtml(plans, stage, ui = {}) {
 
 /** Whether the press asks once before it starts: the plan says the measured cost is above the threshold. */
 export const asksFirst = (p) => !!(p && p.ask);
+/** The confirm's words for a stage that asks first: over the threshold by its measured cost, or (S8g C1) reading over a
+ *  network mount with its time there not measured (`ask_why`). */
+export const askMessage = (p, minutes) => (p && p.ask_why
+  ? STAGE_SURVEY_WORDS.askNetwork((p.estimate && p.estimate.words) || '', p.ask_why)
+  : STAGE_SURVEY_WORDS.ask((p && p.estimate && p.estimate.words) || '', minutes));
 
 /** How the survey's newest run ended, when it did not finish (a step failed, or the server lost the run in a restart),
  *  in that run's own words; '' when it finished, is still running, or never ran. `entries` are the file system's activity
