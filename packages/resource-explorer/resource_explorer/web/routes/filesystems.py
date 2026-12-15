@@ -2161,7 +2161,8 @@ def run_filesystem_stage_survey(slug: str, body: StageSurveyBody) -> dict:
 
 
 class WithPrerequisitesBody(BaseModel):
-    #: The press to run after its missing prerequisites (step_prerequisites.PREREQUISITES): "match-classes".
+    #: The press to run after its missing prerequisites (step_prerequisites.PREREQUISITES): "match-classes" or
+    #: "profile".
     press: str
 
 
@@ -2179,7 +2180,12 @@ def run_filesystem_with_prerequisites(slug: str, body: WithPrerequisitesBody) ->
     require_resource_write(registry, "filesystem", slug, "start_action")
     if body.press not in sp.PREREQUISITES:
         raise HTTPException(status_code=422, detail=f"press must be one of: {', '.join(sp.PREREQUISITES)}; not {body.press!r}")
-    steps = sp.chain_steps(registry, slug, body.press)
+    try:
+        steps = sp.chain_steps(registry, slug, body.press)
+    except sp.CannotWalkHere as exc:
+        # S8g B1: the chain's first step would be a walk nobody can take here: refused before anything is queued.
+        raise HTTPException(status_code=409, detail=f"{body.press}: needs a walk of the folders first, and none can be "
+                                                    f"taken here · {exc}")
     out = _queue_chain(slug, "with-prerequisites", steps, {"for": body.press, "stop_on_fail": True})
     return {**out, "words": sp.words(steps)} if isinstance(out, dict) else out
 

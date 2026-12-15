@@ -480,6 +480,11 @@ def _activity(registry, kind: str, slug: str) -> dict:
             failed = _failure_words(rows[0])
             label = _run_label(rows[0])
             stage = str(rows[0].get("intent") or "")
+            if kind == "filesystem":
+                # S8g B2: the stage of the step that failed (T71-3), never the press row's blanket "discovery".
+                from resource_explorer.filesystem_stage_surveys import stage_of_run
+
+                stage = stage_of_run(_detail_of(rows[0])) or stage
     return {"in_flight": bool(live), "in_flight_words": (live[0].get("summary") or live[0].get("operation") or "running")
             if live else "", "in_flight_since": (live[0].get("ts") or None) if live else None,
             "last_activity_at": (rows[0].get("ts") if rows else None), "last_run_failed": failed,
@@ -1024,7 +1029,11 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
     if state == MATCH:
         out["run"] = MATCH_RUNS[kind]
         out["steps"] = MATCH_STEPS[kind]
-        if kind == "filesystem" and match_prerequisite:
+        if kind == "filesystem" and match_prerequisite and match_prerequisite.get("cannot"):
+            # S8g B1: no step can walk this file system here, so any chain would refuse at its first step: say why.
+            out["enabled"] = False
+            out["why"] = match_prerequisite["cannot"]
+        elif kind == "filesystem" and match_prerequisite:
             # T71-8a: never offer a Match the server would refuse for a missing input: name the step actually needed
             # first, run both as one chain, and say what the prerequisite reads before it starts.
             out["words"] = match_prerequisite["words"]

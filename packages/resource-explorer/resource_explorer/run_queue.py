@@ -241,6 +241,15 @@ def _handle_repo_publish_chain(target: dict, result_ref: str) -> RunOutcome:
     return repo_publish_chain.run_chain(target, result_ref)
 
 
+def _handle_change_check_run(target: dict, result_ref: str) -> RunOutcome:
+    """One member of a "Check all for changes" batch (change_check.run_queued): asks the source, keeps the answer
+    under the run's own id. Never queues a survey. "Could not tell" is an answer, not a failed run."""
+    from resource_explorer import change_check
+
+    return RunOutcome(state="succeeded" if change_check.run_queued(target) else "failed",
+                      error="" if target.get("check_id") else "no check id in the queued row")
+
+
 def _handle_open_data_analysis_run(target: dict, result_ref: str) -> RunOutcome:
     """One analysis of one open data dataset (TR-54 B1): the open-data twin of `_handle_filesystem_analysis_run`. Stored,
     never published, and it executes as the person who pressed (the queue's `requested_by`)."""
@@ -502,6 +511,7 @@ HANDLERS: dict[str, Callable[[dict, str], RunOutcome]] = {
     "engine_action": _handle_engine_action,
     "first_index": _handle_first_index,
     "reindex": _handle_reindex,
+    "change_check_run": _handle_change_check_run,
 }
 
 

@@ -46,12 +46,16 @@ UNFILED = "unfiled"
 SHARED, CREATOR_ONLY = "shared", "creator-only"
 
 KINDS = ("disposition", "proposal", "publish", "override", "promote", "remove", "feedback", "dismiss_rfa", "scope",
-         "define")
+         "define",
+         # Check for changes flagged a resource as changed at its source (change_check.py): what was noticed, by whom
+         "change_check")
 ACTIONS = ("set", "change", "clear", "confirm", "reject", "not_now", "edit_confirm", "publish", "withhold", "remove",
            "promote", "give", "dismiss",
            # kind "define": how an investigation or work list itself is defined
            "create", "edit", "add_member", "remove_member", "close", "suspend", "reopen", "reclassify", "delete", "link",
-           "attach", "hide", "set_owner")
+           "attach", "hide", "set_owner",
+           # kind "change_check": the resource was flagged as changed; nothing was re-surveyed or re-imported
+           "flag")
 
 #: Kinds whose routes write outside RE (Egeria): never in the shared transaction (``route(..., external=True)``).
 EXTERNAL_KINDS = ("publish", "promote", "remove")
