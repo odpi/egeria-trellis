@@ -4443,6 +4443,13 @@ class ProjectRegistry:
             # decisions: ONE additive, idempotent block (see DECISIONS_DDL; owner's word 2026-12-14, D0).
             for _ddl in DECISIONS_DDL:
                 conn.execute(_ddl)
+            # The D0 backfill: where a row came from ('live' for every row D0 writes; 'backfill' for rows the one-time
+            # backfill derived from older history) and that source row's stable key (the backfill's idempotence).
+            _dcols = {c.lower() for c in self._get_table_columns(conn, "decisions")}
+            if "source" not in _dcols:
+                conn.execute("ALTER TABLE decisions ADD COLUMN source TEXT NOT NULL DEFAULT 'live'")
+            if "source_key" not in _dcols:
+                conn.execute("ALTER TABLE decisions ADD COLUMN source_key TEXT NOT NULL DEFAULT ''")
             # ── doc_sources — declared documentation sources (Enrichment) ──
             #
             # `BRIEF-DATABASE-DOCUMENTATION-SOURCES.md`, slice 1 ("Declare

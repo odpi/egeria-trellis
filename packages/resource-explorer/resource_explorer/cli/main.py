@@ -3453,5 +3453,26 @@ def decisions_export(
         typer.echo(_json.dumps(r, sort_keys=True, default=str))
 
 
+
+@decisions_app.command(name="backfill")
+def decisions_backfill(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Count what it would add, per source and kind; write nothing"),
+):
+    """One-time: derive decisions from the history kept before the trace went live (resource_explorer.decision_backfill).
+
+    Idempotent: a second run adds nothing. Writes to this install's registry (unless --dry-run), and sets an owner on
+    an ownerless investigation only from a recorded creator."""
+    from resource_explorer import decision_backfill
+    from resource_explorer.registry import ProjectRegistry
+
+    report = decision_backfill.run(ProjectRegistry(), dry_run=dry_run)
+    for line in report.lines():
+        typer.echo(line)
+    if dry_run:
+        typer.echo("dry run: nothing written")
+    else:
+        typer.echo(f"written: {report.written} decision rows; owners set: {len(report.owners)}")
+
+
 if __name__ == "__main__":
     app()
