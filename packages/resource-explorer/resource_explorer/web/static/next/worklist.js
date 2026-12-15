@@ -69,6 +69,19 @@ function notPermittedHtml(rows) {
     cue('no_access', 'not permitted', String(r.words || '').replace(/^not permitted · /, ''))} ${esc(r.entity_slug)}</span>`).join('; ')}</span>`;
 }
 
+/** A batch that left members out: how many and why, in plain sight, so a partial run never reads as a whole one. Members
+ *  with the same reason share it. '' when none. */
+function skippedHtml(rows) {
+  if (!rows?.length) return '';
+  const byReason = new Map();
+  for (const r of rows) {
+    const why = String(r.words || '').replace(/^not permitted · /, '') || 'no reason given';
+    byReason.set(why, [...(byReason.get(why) || []), r.entity_slug]);
+  }
+  return `<span data-batch-skipped class="text-state-warn"><span class="tnum">${rows.length}</span> skipped, not permitted: ${
+    [...byReason].map(([why, slugs]) => `${esc(slugs.join(', '))} · ${esc(why)}`).join('; ')}</span>`;
+}
+
 /** Each queued member's add, applied inside the publish (owner's ruling 2026-10-13), by its outbox row's state
  *  afterwards: one cue plus a short word per member, the why on hover. "attached", "not permitted", "could not
  *  attach" (hover says whether the background drain retries it), "left to the background drain". '' when none. */
@@ -2362,8 +2375,8 @@ async function runRefresh(byAnalysis, ctx) {
   for (const [aid, ss] of entries) {
     try {
       last = await enqueueBatch(aid, ss, grid.workList.slug, viewKind());
-      done.push(`${aid} \u00d7 ${ss.length}`);
-      if (last?.not_permitted?.length) done.push(notPermittedHtml(last.not_permitted));
+      done.push(`${aid} \u00d7 ${last?.runs?.length ?? ss.length}`);
+      if (last?.not_permitted?.length) done.push(skippedHtml(last.not_permitted));
     } catch (err) {
       // Report what DID get queued. A failure on the fourth analysis does not
       // un-queue the first three, and "it failed" would leave three batches
@@ -2646,9 +2659,9 @@ function openRunPerKind(ctx) {
     // One run line per kind, each with its own words.
     const lines = [
       ...(out.runs || []).map((r) => `<li data-run-kind="${esc(r.entity_type)}">${esc(kindWords(r.entity_type, 2))}: ${
-        r.refused ? `<span class="text-state-warn">${esc(r.refused)}</span>`
+        r.refused ? `<span class="text-state-warn">nothing ran${r.skipped ? ` · ${r.skipped} skipped` : ''}, ${esc(r.refused)}</span>`
           : `<span class="font-mono">${esc(r.analysis_id)}</span> · <span class="tnum">${r.runs.length}</span> run(s) ·
-             batch <span class="font-mono">${esc(r.set_id)}</span>${r.not_permitted?.length ? ` ${notPermittedHtml(r.not_permitted)}` : ''}`}</li>`),
+             batch <span class="font-mono">${esc(r.set_id)}</span>${r.not_permitted?.length ? ` · ${skippedHtml(r.not_permitted)}` : ''}`}</li>`),
       ...(out.not_run || []).map((r) => `<li data-run-kind="${esc(r.entity_type)}" class="text-ink-muted">${
         esc(kindWords(r.entity_type, 2))}: not run · ${esc(r.words)}</li>`),
     ];
@@ -2678,8 +2691,7 @@ async function enqueueRun(ctx, analysisId, slugs, entityType) {
     return;
   }
   note(`Batch <span class="font-mono">${esc(started.set_id)}</span> ·
-        <span class="tnum">${started.runs.length}</span> run(s) across the set.${
-        started.not_permitted?.length ? ` ${notPermittedHtml(started.not_permitted)}` : ''}`);
+        <span class="tnum">${started.runs.length}</span> run(s) ${started.not_permitted?.length ? `queued · ${skippedHtml(started.not_permitted)}` : 'across the set.'}`);
   watchBatch(ctx, started.set_id);
 }
 

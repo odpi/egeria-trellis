@@ -401,6 +401,17 @@ def batch_refusal(registry, entity_type: str, slug: str, *, reader=None) -> str:
     return words(d)
 
 
+def start_batch_refusal(registry, entity_type: str, slug: str, *, reader=None) -> str:
+    """One member of a batch a person starts from a work list: "" when they may start work on it (`start_action`, what
+    the single Run of the same analysis asks) and make its Egeria write (`batch_refusal`), else "not permitted ·
+    <reason>". Asked of the caller, so nobody signed in is refused here as on the single Run."""
+    try:
+        why = words(_curate().resource_access(registry, entity_type, slug, "start_action", reader=reader))
+    except Exception as exc:  # noqa: BLE001 - a failure is a refusal with its reason, never a pass
+        return f"{NOT_PERMITTED} · could not check access ({type(exc).__name__}: {exc})"[:300]
+    return why or batch_refusal(registry, entity_type, slug, reader=reader)
+
+
 def definition_batch_refusal(registry, entity_type: str, slug: str, *, reader=None) -> str:
     """One member of a batch that queues Survey Definition runs (TR-95): "" when the caller may start the run
     (`start_action`, what the individual Run routes and the definition run route check) and make its Egeria write

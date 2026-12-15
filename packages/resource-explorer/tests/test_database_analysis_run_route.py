@@ -46,6 +46,9 @@ def registry(tmp_path):
 
 @pytest.fixture
 def client(registry, monkeypatch):
+    from tests.zone_fakes import open_access
+
+    open_access(monkeypatch, caller_if_none="run-tester")  # the run routes check start_action; these tests are about something else
     monkeypatch.setattr(
         "resource_explorer.registry.ProjectRegistry.__init__",
         lambda self, db_path=None: setattr(self, "__dict__", registry.__dict__) or None,

@@ -226,13 +226,13 @@ async def enqueue_batch(body: BatchRunRequest, request: Request) -> dict:
             status_code=400,
             detail=f"unknown analysis {body.analysis_id!r}: {exc}") from exc
 
-    # Brief Z3: each member's Egeria write is checked as the caller (`egeria_work_access.batch_refusal`, the one
-    # decision); a refused member gets no run and comes back in `not_permitted` with its words, the rest run.
+    # Each member is checked as the caller (`egeria_work_access.start_batch_refusal`): the single Run's start rule, then its
+    # Egeria write. A refused member gets no run and comes back in `not_permitted` with its words, the rest run.
     # Nothing permitted at all is a 403. Off the event loop: the check may read Egeria (bounded).
     import asyncio
 
     from resource_explorer.workflows.curate import CurationDenied
-    from resource_explorer.workflows.egeria_work_access import batch_refusal
+    from resource_explorer.workflows.egeria_work_access import start_batch_refusal
     from resource_explorer.zone_access import EgeriaAccessReader
 
     registry = wls.registry
@@ -241,7 +241,7 @@ async def enqueue_batch(body: BatchRunRequest, request: Request) -> dict:
         return await asyncio.to_thread(
             wls.enqueue_batch, body.analysis_id, slugs,
             work_list_slug=body.work_list_slug, requested_by=_requested_by(),
-            entity_type=entity_type, refusal=lambda s: batch_refusal(registry, entity_type, s, reader=reader))
+            entity_type=entity_type, refusal=lambda s: start_batch_refusal(registry, entity_type, s, reader=reader))
     except CurationDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
@@ -256,7 +256,7 @@ async def enqueue_per_kind(slug: str, body: PerKindRunRequest) -> dict:
 
     from resource_explorer.workflows.analysis import resolve_analysis_plan
     from resource_explorer.workflows.curate import CurationDenied
-    from resource_explorer.workflows.egeria_work_access import batch_refusal
+    from resource_explorer.workflows.egeria_work_access import start_batch_refusal
     from resource_explorer.zone_access import EgeriaAccessReader
 
     wls = WorkLists()
@@ -286,7 +286,7 @@ async def enqueue_per_kind(slug: str, body: PerKindRunRequest) -> dict:
     try:
         return await asyncio.to_thread(
             wls.enqueue_per_kind, body.analyses, held, work_list_slug=slug, requested_by=_requested_by(),
-            refusal_for=lambda kind: (lambda s: batch_refusal(registry, kind, s, reader=reader)))
+            refusal_for=lambda kind: (lambda s: start_batch_refusal(registry, kind, s, reader=reader)))
     except CurationDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 

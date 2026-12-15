@@ -44,6 +44,9 @@ def test_w55_the_pressed_on_stage_reaches_the_one_analysis_surveys_activity_row(
     from tests.test_database_library_step_run import _fake_library_step
 
     registry = ProjectRegistry(db_path=str(tmp_path / "w55.db"))
+    from tests.zone_fakes import open_access
+
+    open_access(monkeypatch, caller_if_none="run-tester")  # the run routes check start_action; these tests are about something else
     registry.register_database(DatabaseEntity(slug="nocreds", display_name="No Creds", db_type="postgresql",
                                               host="localhost", port=5432, database_name="nocreds"))
     monkeypatch.setattr("resource_explorer.registry.ProjectRegistry.__init__",
