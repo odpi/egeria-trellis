@@ -23,7 +23,14 @@ from __future__ import annotations
 CHANGE_WORDS = {
     "sign_in": "Sign in to change an investigation.",
     "not_yours": "Only the person who created this investigation, or a Portal admin or curator, can change it.",
-    "ownerless": "This investigation has no recorded owner, so only a Portal admin or curator can change it.",
+    "ownerless": "This investigation has no recorded owner, so only a Portal admin or curator can change it, "
+                 "or give it an owner.",
+}
+
+#: The words of a refused set-owner (403): only an admin or curator assigns an owner.
+OWNER_WORDS = {
+    "sign_in": "Sign in to set an investigation's owner.",
+    "not_admin": "Only a Portal admin or curator can set an investigation's owner.",
 }
 
 
@@ -55,3 +62,31 @@ def caller_refusal(inv: dict) -> str:
     from resource_explorer.a2a_auth import caller
 
     return change_rights(inv, caller())[1]
+
+
+def is_admin(identity) -> bool:
+    """A signed-in Portal admin or curator (``CURATOR_ROLES``): may change any investigation and set its owner."""
+    from resource_explorer.workflows.curate import CURATOR_ROLES
+
+    return (identity is not None and getattr(identity, "auth_source", "") != "anonymous"
+            and bool(getattr(identity, "user_id", "")) and (getattr(identity, "role", "") or "").lower() in CURATOR_ROLES)
+
+
+def owner_rights(identity) -> tuple[bool, str]:
+    """May this caller set an investigation's owner? Only a Portal admin or curator."""
+    if identity is None or getattr(identity, "auth_source", "") == "anonymous" or not getattr(identity, "user_id", ""):
+        return False, OWNER_WORDS["sign_in"]
+    return (True, "") if is_admin(identity) else (False, OWNER_WORDS["not_admin"])
+
+
+def page_rights(inv: dict, identity) -> dict:
+    """What the investigation page may offer this caller, asked once from the same rules the write routes use:
+    ``can_change`` with the refusal's ``words`` (shown once, near the top), ``can_delete`` with Delete's own words
+    (``investigation_delete.delete_rights``), and ``can_set_owner``."""
+    from resource_explorer.investigation_delete import delete_rights
+
+    allowed, words = change_rights(inv, identity)
+    may_delete, delete_words = delete_rights(inv, identity)     # Delete's own rule and words, as its route asks
+    return {"can_change": allowed, "words": words, "can_delete": may_delete, "delete_words": delete_words,
+            "can_set_owner": owner_rights(identity)[0], "owner": (inv.get("created_by") or "").strip()}
+
