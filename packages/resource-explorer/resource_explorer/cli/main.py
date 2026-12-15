@@ -3474,5 +3474,61 @@ def decisions_backfill(
         typer.echo(f"written: {report.written} decision rows; owners set: {len(report.owners)}")
 
 
+@app.command(name="check-changes")
+def check_changes(
+    kind: str = typer.Argument(..., help="repo, open_data, database or filesystem"),
+    slug: str = typer.Argument(..., help="the resource's slug"),
+    as_json: bool = typer.Option(False, "--json", help="print the answer as JSON"),
+    wait: bool = typer.Option(False, "--wait", help="if a check of it is already running, wait for that answer "
+                                                    "(up to 2 minutes) instead of refusing"),
+    method: str = typer.Option("", "--method", help="open data: portal-date or resource-headers; database: "
+                                                    "structure or statistics"),
+    depth: int | None = typer.Option(None, "--depth", help="file system: 1 or 2 folder levels (default 2)"),
+    branch: str = typer.Option("", "--branch", help="repo: the branch (default: the one last surveyed)"),
+):
+    """Ask the resource's source whether it changed since RE last read it. Re-surveys nothing.
+
+    Exit codes: 0 unchanged at the level checked, 10 changed, 20 could not tell, 2 not signed in, 3 refused
+    (no such resource, a bad option, or already checking), 1 any other failure."""
+    import json as _json
+    import time as _time
+
+    from resource_explorer import change_check as cc
+    from resource_explorer.cli.session import require_and_activate
+    from resource_explorer.registry import ProjectRegistry
+
+    identity = require_and_activate(console)
+    options: dict = {}
+    if method:
+        options["method"] = method
+    if depth is not None:
+        options["depth"] = depth
+    if branch:
+        options["branch"] = branch
+    registry = ProjectRegistry()
+    deadline = _time.monotonic() + 120
+    while True:
+        try:
+            answer = cc.run_check(registry, kind, slug, options, actor=identity.user_id)
+            break
+        except cc.CheckRefused as exc:
+            running = cc.in_flight(registry, cc.normalise_kind(kind), slug) if exc.status == 409 else ""
+            if wait and running and _time.monotonic() < deadline:
+                _time.sleep(2)
+                done = cc.get_check(registry, running)
+                if done:
+                    answer = done
+                    break
+                continue
+            console.print(f"[red]{exc.words}[/red]")
+            raise typer.Exit(3) from None
+    if as_json:
+        typer.echo(_json.dumps(answer, sort_keys=True, default=str))
+    else:
+        typer.echo(cc.summary_words(answer))
+        typer.echo(f"compared: {answer['compared']} · method: {answer['method']} · {answer['basis'] or 'no basis'}")
+    raise typer.Exit(cc.EXIT_CODES[answer["result"]])
+
+
 if __name__ == "__main__":
     app()
