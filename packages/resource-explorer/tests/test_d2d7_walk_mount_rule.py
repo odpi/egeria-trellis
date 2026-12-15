@@ -18,6 +18,7 @@ from resource_explorer.surveyors.filesystem.walk_extensions import (
     PROFILE_FILE_MODES,
     extension_specs,
 )
+from tests.library_step_install import install_steps  # noqa: F401 - the fixture
 
 RUN = "2026-12-01T10:00:00"
 SMB = {"fstype": "smbfs", "family": "SMB", "kind": "network"}
@@ -133,7 +134,8 @@ def test_the_survey_report_is_built_with_the_file_systems_mount(reg, monkeypatch
     assert (seen["mount"]["kind"], seen["mount"]["family"], seen["mount"]["source"]) == ("network", "SMB", "file_system")
 
 
-def test_the_words_are_the_steps_own():
+def test_the_words_are_the_steps_own(install_steps):  # noqa: F811
+    install_steps("fs_activity", "fs_permissions")
     import fs_activity.step as activity
     import fs_permissions.step as permissions
 
@@ -244,7 +246,8 @@ def test_a_result_that_does_not_depend_on_the_mount_is_left_alone(reg):
     assert _on_card(reg, "fs_activity", "fs_activity")["state"] == "measured"
 
 
-def test_the_installed_steps_are_at_or_past_the_version_that_reads_the_mount():
+def test_the_installed_steps_are_at_or_past_the_version_that_reads_the_mount(install_steps):  # noqa: F811
+    install_steps("fs_activity", "fs_permissions")
     import fs_activity
     import fs_permissions
 
