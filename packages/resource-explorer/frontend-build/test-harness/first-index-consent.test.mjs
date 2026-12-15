@@ -56,7 +56,7 @@ function backend() {
     if (u.startsWith('/api/first-index/withdraw/')) {
       const id = u.split('/').pop();
       const l = lines.find((x) => x.run_id === id);
-      if (!l || l.state !== 'waiting') return { ok: false, status: 409, statusText: 'x', json: async () => ({ detail: 'started' }) };
+      if (!l || l.state !== 'waiting') return { ok: false, status: 409, statusText: 'x', json: async () => ({ detail: l ? 'It has already started indexing.' : 'No such first index.' }) };
       lines.splice(lines.indexOf(l), 1);
       return ok({ run_id: id, state: 'withdrawn' });
     }
@@ -260,6 +260,22 @@ test('an answer can be changed by pressing its row until the repository starts; 
   await tick();
   assert.match(text(d.querySelector('[data-row="r2"]')), /indexing/);
   assert.equal(d.querySelector('[data-row="r2"] [data-row-press]'), null);
+});
+
+test('a yes that could not be taken back says the reason the server gave', async () => {
+  const t = await setUp();
+  const d = await openBatch(t);
+  click(d.querySelector('[data-path="all"]'));
+  await tick(60);
+  const press = (why) => { why(); click(d.querySelector('[data-row="r1"] [data-row-press]')); return tick(60); };
+  await press(() => { t.be.lines.find((l) => l.slug === 'r1').state = 'indexing'; });      // started since it was drawn
+  assert.match(text(d), /Alpha was not taken back: It has already started indexing\./);
+  t.be.lines.find((l) => l.slug === 'r1').state = 'waiting';
+  await t.fi.refreshFirstIndex();
+  await tick();
+  await press(() => { t.be.lines.splice(t.be.lines.findIndex((l) => l.slug === 'r1'), 1); });  // gone since
+  assert.match(text(d), /Alpha was not taken back: No such first index\./);
+  assert.doesNotMatch(text(d), /already started/);
 });
 
 test('closing mid-way queues nothing more', async () => {

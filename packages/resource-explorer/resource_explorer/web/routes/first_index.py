@@ -86,13 +86,14 @@ def queue(body: QueueBody) -> dict:
 @router.post("/withdraw/{run_id}")
 def withdraw(run_id: str) -> dict:
     """Take a yes back: your own, or one on a repository you may start work on (else 403). Allowed only until the
-    repository has started; after that nothing interrupts it (409)."""
+    repository has started; after that nothing interrupts it (409, with what became of it). 404: no such first index, or
+    one on a repository you cannot see."""
     registry = _registry()
     refused = fi.withdraw_refusal(registry, registry.get_run(run_id), _requested_by())
-    if refused is not None and refused.status != 404:      # 404 is the 409 below: the same words as no such run
+    if refused is not None:
         raise HTTPException(status_code=refused.status, detail=str(refused))
-    if refused is not None or not fi.withdraw(registry, run_id):
-        raise HTTPException(status_code=409, detail="That repository has already started indexing, or was never queued.")
+    if not fi.withdraw(registry, run_id):
+        raise HTTPException(status_code=409, detail=fi.not_withdrawn_words(registry.get_run(run_id)))
     return {"run_id": run_id, "state": "withdrawn"}
 
 

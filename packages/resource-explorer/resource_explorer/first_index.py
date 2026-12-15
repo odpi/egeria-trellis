@@ -319,6 +319,18 @@ def withdraw(registry, run_id: str) -> bool:
         activity_summary="First index withdrawn before it started; nothing was indexed.")
 
 
+def not_withdrawn_words(run: dict | None) -> str:
+    """Why a yes could not be taken back, from the state its run is in."""
+    state = (run or {}).get("state") or ""
+    return {
+        "claimed": "It has already started indexing, and nothing interrupts that.",
+        "running": "It has already started indexing, and nothing interrupts that.",
+        "succeeded": "It has already been indexed.",
+        "failed": "Its first index has already ended, and it failed. There is nothing to take back.",
+        "cancelled": "It was already taken back.",
+    }.get(state, "It could not be taken back, and why could not be read. Try again.")
+
+
 # ── the state of each yes, from run rows ─────────────────────────────────────
 
 

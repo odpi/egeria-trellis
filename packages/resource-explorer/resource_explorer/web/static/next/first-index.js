@@ -401,7 +401,7 @@ function renderBatch(el, body, repos, { listOpen }) {
       }
       if (started(r)) return;
       try { await withdrawFirstIndex(r.runId); r.answer = 'skip'; r.runId = ''; r.position = 0; m.note = ''; }
-      catch (err) { m.note = err.status === 403 ? err.message : `${r.name} has already started indexing.`; }
+      catch (err) { m.note = `${r.name} was not taken back: ${err.message}`; }
       await refreshFirstIndex();
       render();
     }));

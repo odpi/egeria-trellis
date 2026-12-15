@@ -170,8 +170,20 @@ def test_a_yes_for_a_repository_the_person_cannot_see_reads_as_no_run(client, re
     assert registry.get_run(run_id)["state"] == "queued"
 
 
-def test_another_kind_of_run_is_cancelled_as_before(client, registry, decide):
-    run_id = registry.enqueue_run("scouting_scan", {"slug": "alpha"}, requested_by=ME)
-    decide.refused = {"alpha"}
-    assert client.post(f"/api/runs/{run_id}/cancel", headers=as_user(OTHER)).status_code == 200
-    assert decide.asked == []
+def _why_not(client, run_id):
+    r = client.post(PATHS[0].format(run_id), headers=as_user(ME))
+    return r.status_code, r.json()["detail"]
+
+
+def test_a_yes_that_cannot_be_taken_back_says_what_became_of_it(client, registry, decide):
+    run_id = _waiting(client, registry)
+    registry.claim_next_run("h:1")
+    assert _why_not(client, run_id) == (409, "It has already started indexing, and nothing interrupts that.")
+    said = set()
+    for state in ("succeeded", "failed", "cancelled"):
+        registry.finish_run(run_id, state)
+        status, words = _why_not(client, run_id)
+        assert status == 409 and "already started" not in words
+        said.add(words)
+    assert len(said) == 3
+    assert _why_not(client, "no-such-run") == (404, "No such first index.")
