@@ -405,6 +405,33 @@ def folder_measures(rows: list[dict]) -> dict:
     }
 
 
+def folder_pair(folders: dict | None, total_directories, *, capped: bool = False) -> dict | None:
+    """The walk's folders in one set of words, the same on every page (S8g A follow-up, D8). Two counts measure different
+    things: the walk counts every folder it passes below the top (`total_directories`, empty ones included), and the
+    per-file rows give the folders with a file at or below them (`folders_with_files`, which includes the top folder).
+    Both below the top: {total, with_files, no_file, words}. None when the walk measured neither. A capped walk counts
+    folders past its limit without entering them, so "no file" is not said there (it would count unread folders)."""
+    fwf = (folders or {}).get("folders_with_files")
+    total = total_directories if isinstance(total_directories, int) and not isinstance(total_directories, bool) else None
+    if fwf is None and total is None:
+        return None
+    with_files = max(int(fwf) - 1, 0) if fwf is not None else None     # the top folder ("") is always among them
+    no_file = (total - with_files) if total is not None and with_files is not None and not capped else None
+    if no_file is not None and no_file < 0:
+        no_file = None                                                 # the two disagree: say neither as a difference
+    parts = []
+    if total is not None:
+        parts.append(f"{total:,} folder{'' if total == 1 else 's'} below the top")
+    if with_files is not None:
+        parts.append(f"{with_files:,} with files at or below them")
+    if no_file is not None:
+        parts.append(f"{no_file:,} with no file at any depth")
+    elif capped and total is not None:
+        parts.append("the walk stopped at a limit, so folders past it were counted, not looked into")
+    return {"total": total, "with_files": with_files, "no_file": no_file, "words": " · ".join(parts),
+            "note": (f"including {no_file:,} with no file at any depth" if no_file else "")}
+
+
 def summaries(rows: list[dict], *, hash_limit: int, budget: dict | None = None,
               algorithm: str = HASH_ALGORITHM) -> dict:
     """Counts only: owners, modes, hashing. Nothing here names a file, a person or a hash, so a publish may read it.

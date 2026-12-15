@@ -565,6 +565,10 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                     if words:
                         # The same words as every other surface (declared_words): "226 of 266 tables (85%)", "at least ...".
                         row.update(value_words=words)
+                    note = ((source.get("_notes") or {}) if isinstance(source, dict) else {}).get(m.value_field)
+                    if note:
+                        # What the number includes, in the reader's words (the same words as the section that shows it).
+                        row.update(value_words=f"{row['value_words']}, {note}")
                     if _is_capped(m, source, run):
                         # A lower bound publishes as one: the flag travels with the number, the words say so.
                         row.update(capped=True)
