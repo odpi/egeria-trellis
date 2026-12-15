@@ -14728,24 +14728,24 @@ class ProjectRegistry:
                 (datetime.utcnow().isoformat(), slug),
             )
 
-    def database_slug_for_asset_guid(self, guid: str) -> str:
-        """The slug of the registered database whose Egeria Asset is `guid`, or `""` for none.
-
-        Unscoped, like `private_owner_for_entity`: the engine host asks it as a daemon, before it may
-        claim an action, to find the resource the action targets and whether it is privately owned."""
+    def resources_for_asset_guid(self, guid: str) -> list[tuple[str, str]]:
+        """Every registered resource whose Egeria Asset is `guid`, as (kind, slug): databases, then repositories, then
+        file systems, each by slug. Unscoped, like `private_owner_for_entity`: the engine host asks it as a daemon,
+        before it may claim an action, to find what the action targets and whether ANY of it is privately owned."""
         guid = (guid or "").strip()
         if not guid:
-            return ""
+            return []
+        out: list[tuple[str, str]] = []
         with self._conn() as conn:
-            row = conn.execute(
-                "SELECT slug FROM databases WHERE egeria_asset_guid = ? ORDER BY slug LIMIT 1", (guid,)
-            ).fetchone()
-        return row["slug"] if row else ""
+            for kind, table in (("database", "databases"), ("repo", "projects"), ("filesystem", "file_systems")):
+                rows = conn.execute(f"SELECT slug FROM {table} WHERE egeria_asset_guid = ? ORDER BY slug",  # noqa: S608
+                                    (guid,)).fetchall()
+                out.extend((kind, r["slug"]) for r in rows)
+        return out
 
     def repo_slug_for_asset_guid(self, guid: str) -> str:
         """The slug of the registered repository whose Egeria Asset is `guid`, or `""` for none. Unscoped, like
-        `database_slug_for_asset_guid`: the engine host asks it before it may claim an action (case 3 claims
-        repository request types), to leave a privately owned target unclaimed."""
+        `resources_for_asset_guid`, which is what the engine host asks."""
         guid = (guid or "").strip()
         if not guid:
             return ""
@@ -14803,20 +14803,6 @@ class ProjectRegistry:
                     and target.get("process_step_guid") == process_step_guid):
                 out.append(dict(row))
         return out
-
-    def resource_kind_for_asset_guid(self, guid: str) -> str:
-        """`"repo"` or `"filesystem"` when a resource of that kind is registered with this Egeria Asset GUID,
-        else `""`. Unscoped, like `database_slug_for_asset_guid`: the engine host says which kind of thing an
-        action's target is when it is not a database."""
-        guid = (guid or "").strip()
-        if not guid:
-            return ""
-        with self._conn() as conn:
-            for kind, table in (("repo", "projects"), ("filesystem", "file_systems")):
-                if conn.execute(f"SELECT 1 FROM {table} WHERE egeria_asset_guid = ? LIMIT 1",  # noqa: S608
-                                (guid,)).fetchone():
-                    return kind
-        return ""
 
     def engine_action_run_exists(self, engine_action_guid: str) -> bool:
         """Any `engine_action` runs row (in any state) whose target names this Egeria engine action."""
