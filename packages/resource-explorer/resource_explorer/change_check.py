@@ -329,16 +329,17 @@ def notice(registry, kind: str, slug: str, since=None) -> dict:
 def held_at(registry, kind: str, slug: str, method: str = "") -> str:
     """When the record a check of this method compares with was stored: the newest commit a survey read, the newest walk,
     the newest inventory or activity snapshot. "" when the last survey or import is what renews it (open data), when
-    nothing is stored, or when Egeria leads the file system's survey (RE then walks no more, so an old walk is never
-    renewed)."""
+    nothing is stored, or when Egeria has surveyed the file system since RE's newest walk: that survey stores no walk, so
+    it, not the old walk, is what a change is judged from (and a new check says could not tell). A walk RE measured
+    beside Egeria's survey is a walk like any other."""
     kind = normalise_kind(kind)
     if kind == "repo":
         held = _surveyed_branches(registry, slug)
         return str(held[0].get("recorded_at") or "") if held else ""
     if kind == "filesystem":
-        fs = registry.get_filesystem(slug)
-        runs = [] if fs is None or _egeria_leads(registry, fs) else registry.list_filesystem_walk_runs(slug)
-        return str(runs[0].get("run_id") or "") if runs else ""
+        runs = registry.list_filesystem_walk_runs(slug)
+        walk = str(runs[0].get("run_id") or "") if runs else ""
+        return "" if _egeria_surveyed_since(registry, slug, walk) else walk
     if kind == "database":
         if method == "statistics":
             rows = registry.query_detail_rows("database_table_activity", slug)
@@ -743,6 +744,12 @@ def _check_filesystem(registry, slug: str, opts: dict, **_) -> Answer:
         lead = ("Egeria leads this survey and RE keeps no walk" if _egeria_leads(registry, fs)
                 else "RE keeps no walk of this file system to compare with")
         return Answer(COULD_NOT_TELL, "nothing compared", details=[lead])
+    since = _egeria_surveyed_since(registry, slug, str(runs[0].get("run_id") or ""))
+    if since:
+        again = "Measure beside Egeria's survey" if _egeria_leads(registry, fs) else "Survey again"
+        why = (f"Egeria surveyed it at {since[:16]}, after RE's newest walk, and RE keeps no walk of that survey; "
+               f"{again} gives RE a new walk to compare with")
+        return Answer(COULD_NOT_TELL, "nothing compared", details=[why])
     root = Path(fs.local_mount_point).expanduser()
     if not root.is_dir():
         return Answer(COULD_NOT_TELL, "nothing compared", details=["source unreachable: the path cannot be read here"])
@@ -789,12 +796,23 @@ def _check_filesystem(registry, slug: str, opts: dict, **_) -> Answer:
     return Answer(UNCHANGED, compared, level=level, basis=basis)
 
 
+def _egeria_surveyed_since(registry, slug: str, walk: str) -> str:
+    """When Egeria's newest completed Folder Survey was, if later than RE's walk `walk`; else ""."""
+    from resource_explorer.folder_survey_view import newest_egeria_report
+    from resource_explorer.start_summary import parse_time
+
+    at = str((newest_egeria_report(registry, slug) or {}).get("at") or "")
+    when, walked = parse_time(at), parse_time(walk)
+    return at if when is not None and walked is not None and when > walked else ""
+
+
 def _egeria_leads(registry, fs) -> bool:
-    """Whether Egeria's Folder Survey leads this file system (the stored reach probe; registry only)."""
+    """Whether Egeria's Folder Survey leads this file system, verified or expected to (the stored reach probe; registry
+    only)."""
     from resource_explorer import file_reach
 
     try:
-        return file_reach.fork_for(registry, fs).state == file_reach.EGERIA
+        return file_reach.fork_for(registry, fs).surveyor == file_reach.SURVEYOR_EGERIA
     except Exception:  # noqa: BLE001 -- not knowing who leads is said as "no walk", which is true either way
         return False
 

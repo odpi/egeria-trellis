@@ -100,12 +100,39 @@ def test_a_change_stands_until_the_walk_it_was_compared_with_is_renewed(registry
     assert card["stale"]["stale"] is False and card["change_check"] is None
 
 
-def test_an_old_walk_egeria_will_never_renew_does_not_keep_a_change_standing(registry, share, monkeypatch):  # noqa: F811
+def _egeria_survey(registry, at):  # noqa: F811
+    """A completed Egeria Folder Survey of the share whose report RE has read back."""
+    from resource_explorer.native_survey_run import FOLDER_SURVEY_QN as QN
+
+    registry.record_native_survey_submission("filesystem", "share", QN, at, engine_action_guid="ea-1", submitted_by="p")
+    registry.record_native_survey_readback("ea-1", read_at=at, status="COMPLETED")
+    registry.record_native_survey_report("ea-1", entity_type="filesystem", slug="share", process_qualified_name=QN, report_guid="r-1",
+                                         report_at=at, read_at=at, annotations=[{"guid": "a1", "annotation_type": "X"}])
+
+
+@pytest.mark.parametrize("outcome, again", [("egeria_verified", "Measure beside Egeria's survey"), ("expected_reachable", "Measure beside Egeria's survey"),
+                                            ("", "Survey again")])
+def test_after_egerias_own_survey_an_older_walk_finds_no_change_again(registry, share, outcome, again):  # noqa: F811
+    if outcome:
+        registry.record_reachability_check("share", probed_at="2026-12-01T09:00:00+00:00", outcome=outcome, probed_from="test")
     (share / "top.csv").write_text("changed")
-    cc.run_check(registry, "filesystem", "share")
-    _surveyed_later(registry, "file_systems", "share")
-    monkeypatch.setattr(cc, "_egeria_leads", lambda reg, fs: True)
-    assert _card(registry)["stale"]["stale"] is False
+    assert cc.run_check(registry, "filesystem", "share")["result"] == cc.CHANGED
+    assert _card(registry)["stale"]["stale"] is True, "Egeria has not surveyed since: it stands"
+
+    at = datetime.now(UTC).isoformat()
+    _egeria_survey(registry, at)
+    assert _card(registry)["stale"]["stale"] is False, "the survey clears it"
+    got = cc.run_check(registry, "filesystem", "share")
+    assert got["result"] == cc.COULD_NOT_TELL, "not the same change against the same old walk"
+    assert "RE keeps no walk of that survey" in got["details"][0] and again in got["details"][0]
+    card = _card(registry)
+    assert card["stale"]["stale"] is False and card["change_check"]["result"] == cc.COULD_NOT_TELL
+
+    # A walk measured beside Egeria's survey is compared with again
+    rows = registry.list_filesystem_walk_files("share", registry.list_filesystem_walk_runs("share")[0]["run_id"])
+    registry.add_filesystem_walk_files("share", datetime.now(UTC).isoformat(), [{**r, "hash_state": "not_hashed"} for r in rows])
+    assert cc.run_check(registry, "filesystem", "share")["result"] == cc.CHANGED, "those rows still hold the old size"
+    assert _card(registry)["stale"]["stale"] is True
 
 
 @pytest.mark.parametrize("method, live, table, renewed", [
