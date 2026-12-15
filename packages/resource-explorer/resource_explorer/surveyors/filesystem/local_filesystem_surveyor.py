@@ -195,6 +195,8 @@ class LocalFileSystemSurveyor:
         # measured rate. Not a price for a different machine.
         walk_started = time.monotonic()
         walk = self._walk(inaccessible_files)
+        # S8g D6: the listing's own time, said apart from hashing's (the hash budget counts hashing only).
+        listing_seconds = round(time.monotonic() - walk_started, 3)
         broken_links = walk["broken_symlinks"]
         for p in walk["files"]:
             total_files += 1
@@ -356,6 +358,7 @@ class LocalFileSystemSurveyor:
         # "capped at 100,000 entries": said on every result, so a capped walk never reads as the whole tree.
         survey_data["walk_limits"]["capped_words"] = we.capped_words(survey_data["walk_limits"])
         survey_data["walk_limits"]["walk_seconds"] = round(time.monotonic() - walk_started, 3)
+        survey_data["walk_limits"]["listing_seconds"] = listing_seconds
         survey_data["walk_limits"]["machine"] = socket.gethostname()
         if walk_extensions:
             survey_data["walk_files"] = walk_rows

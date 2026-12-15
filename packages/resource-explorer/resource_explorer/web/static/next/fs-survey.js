@@ -34,7 +34,7 @@ import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystem
   getFilesystemLayoutPublish, publishFilesystemLayout, withdrawFilesystemLayout, getFilesystemLayoutCompare, compareFilesystemLayout,
   queueFilesystemPress, listActivity, runFilesystemStageSurvey, runFilesystemDerive, runFilesystemWithPrerequisites } from '/static/re-api.js';
 import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, followChain, findRunningPress, chainRunOf, CHAIN_PRESSES } from '/static/next/fs-press-queue.js';
-import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, lastRunWords, runStageSurvey, promoteFormHtml, promoteBody } from '/static/next/fs-stage-survey.js';
+import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, askMessage, lastRunWords, runStageSurvey, promoteFormHtml, promoteBody } from '/static/next/fs-stage-survey.js';
 import { getSubResourceOptions, makeSubResource } from '/static/re-api.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
 import { LAYOUT_STEP, LAYOUT_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, layoutAnswer, layoutRows, layoutBodyHtml, wireLayoutPicks } from '/static/next/fs-layout-profiles.js';
@@ -437,6 +437,7 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null) {
     </div>
     ${h.budget_words ? `<div data-fs-measures-hash-budget class="text-caveat text-state-warn"><span class="font-glyph" aria-hidden="true">⚠</span> ${esc(h.budget_words)}</div>` : ''}
     <div class="text-provenance text-ink-muted" data-fs-measures-hash>${esc(h.off ? W.hashesOff : W.hashed(h.hashed_files, h.limit_bytes))}${notHashed ? ` · ${esc(notHashed)}` : ''}</div>
+    ${!h.off && h.coverage ? `<div class="text-provenance ${h.coverage.state === 'capped' ? 'text-state-warn' : 'text-ink-muted'}" data-fs-measures-hash-coverage="${esc(h.coverage.state)}">${esc(h.coverage.words)}</div>` : ''}
     ${(f.largest_folders || []).length ? measureTableHtml('largest', 'Heaviest folders', ['Folder', 'Depth', 'Files', 'Size'],
       f.largest_folders.map((x) => [x.path, num(x.depth), num(x.files), fmtBytes(x.bytes)])) : ''}
     ${(f.depth_histogram || []).length ? measureTableHtml('depths', 'By depth', ['Depth', 'Folders', 'Files', 'Size'],
@@ -997,7 +998,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     if (!p) return;
     if (asksFirst(p)) {
       const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.askTitle(p.label),
-        message: STAGE_SURVEY_WORDS.ask(p.estimate.words, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
+        message: askMessage(p, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
       if (!ok) return;
     }
     error = ''; queuedLine = ''; stageUi.error = ''; stageUi.last = ''; stageUi.line = '';

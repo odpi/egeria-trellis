@@ -124,6 +124,21 @@ test('a spent hashing budget is said on the card, and absent when the budget hel
   assert.equal(host.querySelector('[data-fs-measures-hash-budget]'), null);
 });
 
+test('S8g C3: the hashes say how much they cover: capped with its share of bytes, or full', async () => {
+  const { host, fs } = await setUp();
+  const capped = { state: 'capped', percent_bytes: '5%', words: 'capped: covers 5% of bytes · hashed 0 of 19,201 files' };
+  host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.re_only, EXT({ hashing: { ...EXT().hashing, coverage: capped } })));
+  const c = host.querySelector('[data-fs-measures-hash-coverage]');
+  assert.equal(c.getAttribute('data-fs-measures-hash-coverage'), 'capped');
+  assert.match(text(c), /capped: covers 5% of bytes · hashed 0 of 19,201 files/);
+  const full = { state: 'full', percent_bytes: '100%', words: 'full: every file under the limit was hashed · covers 100% of bytes' };
+  host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.re_only, EXT({ hashing: { ...EXT().hashing, coverage: full } })));
+  assert.equal(host.querySelector('[data-fs-measures-hash-coverage]').getAttribute('data-fs-measures-hash-coverage'), 'full');
+  host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.re_only, EXT({ hashing: { algorithm: 'SHA-256', limit_bytes: 0, off: true,
+    hashed_files: 0, coverage: capped } })));
+  assert.equal(host.querySelector('[data-fs-measures-hash-coverage]'), null, 'hashing off says so on its own line');
+});
+
 test('hashing off is said, not shown as zero files hashed', async () => {
   const { host, fs } = await setUp();
   host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.re_only, EXT({ hashing: { algorithm: 'SHA-256', limit_bytes: 0, off: true, hashed_files: 0 } })));

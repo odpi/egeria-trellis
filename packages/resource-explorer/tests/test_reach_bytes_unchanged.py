@@ -40,6 +40,8 @@ SUMMARY_NULL_UNTIL_SURVEYED = ("file_count", "data_file_count")
 #: The folder-survey card's read gained the stage surveys and Start's lines that need Analysis, and (T71-8d) whether
 #: Discovery's "Kinds of content and layouts" can run; the rest is byte for byte.
 CARD_KEYS_ADDED = ("stage_surveys", "start_lines", "discovery_contents")
+#: S8g D6: the walk's listing time, said apart from hashing's, in the walk's limits (the card's and its extensions').
+LIMIT_KEYS_ADDED = ("listing_seconds",)
 FIXED = 1764496800                       # every file and folder in the tree
 REGISTERED = "2026-11-30T09:00:00"
 SURVEYED = "2026-11-30T10:05:00+00:00"
@@ -123,7 +125,7 @@ def _pin(obj):
     if isinstance(obj, dict):
         out = {}
         for k, v in obj.items():
-            if k == "walk_seconds":
+            if k in ("walk_seconds", "listing_seconds"):
                 out[k] = 0.0
             elif "ctime" in k or "creat" in k:         # last_creation_time and the like: a ctime underneath
                 out[k] = "2026-11-30T00:00:00"
@@ -231,7 +233,11 @@ def test_nothing_recorded_renders_the_bytes_main_rendered(rendered):
             assert json.loads(now)["provenance"]["mode_words"] == "not recorded"
         elif key.endswith(".folder-survey"):
             # the declared difference: two keys; everything else is main's bytes, keys and order included
-            assert json.dumps(_without(now, CARD_KEYS_ADDED)) == json.dumps(json.loads(base)), key
+            card_now = _without(now, CARD_KEYS_ADDED)
+            for limits in (card_now.get("limits"), (card_now.get("extensions") or {}).get("limits")):
+                if isinstance(limits, dict):
+                    assert all(isinstance(limits.pop(k), float) for k in LIMIT_KEYS_ADDED), key
+            assert json.dumps(card_now) == json.dumps(json.loads(base)), key
             card = json.loads(now)
             assert [p["stage"] for p in card["stage_surveys"]["stages"]] == ["scouting", "discovery", "assessment", "analysis"]
             assert card["start_lines"]["files_with_data_read"]["words"] == "not looked at yet"
