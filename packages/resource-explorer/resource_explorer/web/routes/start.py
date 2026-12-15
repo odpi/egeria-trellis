@@ -45,6 +45,15 @@ async def list_start_cards(request: Request, investigation: str = "") -> dict:
     return await asyncio.to_thread(_list, request, investigation.strip())
 
 
+def _start_refusal(entity_type: str, slug: str) -> str:
+    """Why the caller may not start a survey of this resource, or "": the same decision the run routes make."""
+    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.workflows.curate import resource_access
+
+    d = resource_access(ProjectRegistry(), entity_type, slug, "start_action")
+    return "" if d.allowed else (d.reason or "You may not start a survey of it.")
+
+
 @router.get("/{kind}/{slug}")
 async def get_start_card(kind: str, slug: str) -> dict:
     """One card's numbers, status line, needs-you lines, button and in-flight state."""
@@ -58,7 +67,8 @@ async def get_start_card(kind: str, slug: str) -> dict:
     # T71-8b: the signed-in person decides whether a refusal's next action (taking it out of their own private
     # investigation) is theirs to take. Nobody signed in: nobody's.
     viewer_id = (getattr(caller(), "user_id", "") or "").strip()
-    got = await asyncio.to_thread(start_summary.card, ProjectRegistry(), kind, slug, viewer_id=viewer_id)
+    got = await asyncio.to_thread(start_summary.card, ProjectRegistry(), kind, slug, viewer_id=viewer_id,
+                                  start_refusal=_start_refusal)
     if got is None:
         raise HTTPException(status_code=404, detail=f"No {kind} {slug!r}.")
     return got
@@ -66,7 +76,7 @@ async def get_start_card(kind: str, slug: str) -> dict:
 
 @router.post("/{kind}/{slug}/waits/{wait_id}/withdraw")
 async def withdraw_publish_wait(kind: str, slug: str, wait_id: str) -> dict:
-    """Withdraw one publish wait (`publish_waits`): the person it ran as, the owner it waits for, or a Portal admin
+    """Withdraw one publish wait (`publish_waits`): the person it ran as, the owner it waits for, or an admin
     or curator. Writes the close row beside the wait; nothing is deleted. 404 when the wait is not open; 403 with
     words when the caller may not."""
     from resource_explorer import publish_waits, start_summary

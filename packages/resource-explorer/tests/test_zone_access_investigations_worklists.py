@@ -140,7 +140,7 @@ def web(registry, monkeypatch):
                         lambda self, db_path=None: setattr(self, "__dict__", registry.__dict__) or None)
     monkeypatch.setenv("TRELLIS_ANONYMOUS_READ", "true")
     claims = lambda request: {"user_id": who["user_id"], "egeria_token": f"tok-{who['user_id']}",  # noqa: E731
-                              "role": who["role"]}
+                              "role": who["role"], "role_source": "egeria"}     # as RE's sign-in records it
     monkeypatch.setattr("resource_explorer.auth.get_current_user", claims)
     from resource_explorer import auth as _auth
 
@@ -378,21 +378,24 @@ class TestBatch:
         out = r.json()
         assert [x["entity_slug"] for x in out["runs"]] == ["q"]
         assert out["not_permitted"] == [
-            {"entity_slug": "p", "words": f"not permitted · zone {SECURED} does not grant {USER} update in Egeria"}]
+            {"entity_slug": "p", "words": f"not permitted · zone {SECURED} does not grant {USER} attach in Egeria"}]
         progress = client.get(f"/api/work-lists/runs/sets/{out['set_id']}").json()
         assert [x["entity_slug"] for x in progress["runs"]] == ["q"]
         assert [x["requested_by"] for x in registry.list_runs(kind="analysis_run", limit=5)] == [USER]
 
-    def test_a_member_whose_run_writes_nothing_to_egeria_is_not_checked(self, web, monkeypatch):
+    @pytest.mark.parametrize("zoned, status", [(True, 403), (False, 200)])
+    def test_a_member_whose_run_writes_nothing_to_egeria_is_still_asked_the_start_rule(self, web, monkeypatch, zoned,
+                                                                                       status):
+        """As on the single Run: whether a run writes to Egeria decides the publish check, not who may start work."""
         client, _ = web
         fake = _install(monkeypatch)
-        _zone(fake, "g-p", ["dbas"])
+        if zoned:
+            _zone(fake, "g-p", ["dbas"])
         monkeypatch.setattr("resource_explorer.workflows.analysis.resolve_analysis_plan", lambda aid, et: None)
         monkeypatch.setattr(ProjectRegistry, "has_assigned_egeria_project", lambda self, et, s: False)
         r = client.post("/api/work-lists/runs/batch",
                         json={"analysis_id": "a1", "entity_slugs": ["p"], "entity_type": "repo"})
-        assert r.status_code == 200 and r.json()["not_permitted"] == []
-        assert fake.calls == []
+        assert r.status_code == status, r.text
 
 
 class _Clients:

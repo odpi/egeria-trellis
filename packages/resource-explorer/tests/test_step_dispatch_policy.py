@@ -338,12 +338,25 @@ def test_prefect_status_shows_recent_placements():
              "flow_run_id": "fr", "metrics": {"placement": sdp.WORKER}},
             {"step_key": "repo_b", "slug": "s", "surveyed_at": "t1", "executor": "local",
              "flow_run_id": "", "metrics": {}}]
-    registry = types.SimpleNamespace(query_step_runs=lambda limit: rows)
+    registry = types.SimpleNamespace(query_step_runs=lambda limit, not_step_key: rows)
     assert prefect_status._recent_placements(registry) == [
         {"step_key": "repo_a", "slug": "s", "surveyed_at": "t2", "executor": "prefect", "flow_run_id": "fr",
          "placement": sdp.WORKER}]
-    broken = types.SimpleNamespace(query_step_runs=lambda limit: 1 / 0)
+    broken = types.SimpleNamespace(query_step_runs=lambda limit, not_step_key: 1 / 0)
     assert "error" in prefect_status._recent_placements(broken)
+
+
+def test_many_checks_for_changes_do_not_push_a_placement_out_of_the_scan(tmp_path, monkeypatch):
+    from resource_explorer.change_check import STEP_KEY
+    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.web.routes import prefect_status
+
+    registry = ProjectRegistry(db_path=str(tmp_path / "p.db"))
+    registry.record_step_run("s", "repo_a", "2026-12-01T10:00:00+00:00", metrics={"placement": sdp.WORKER})
+    for i in range(5):
+        registry.record_step_run("s", STEP_KEY, f"2026-12-02T10:00:0{i}+00:00", metrics={"result": "unchanged"})
+    monkeypatch.setattr(prefect_status, "_PLACEMENT_SCAN", 3)
+    assert [r["step_key"] for r in prefect_status._recent_placements(registry)] == ["repo_a"]
 
 
 # ── (c): the key/token rule rests on "every registry key has '_', a token never does" ───────────────────────────

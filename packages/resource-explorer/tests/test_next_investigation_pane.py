@@ -123,13 +123,13 @@ class TestApiWrappersCoverTheFullRouteSurface:
         api = _reapi_src()
         assert api.count("export const listInvestigations = ") == 1
 
-    def test_set_disposition_uses_query_params_matching_the_route_signature(self):
-        # POST /{slug}/dispositions/{entity_type}/{entity_slug}?disposition=&rationale=
+    def test_set_disposition_sends_the_reason_in_the_body_never_in_the_address(self):
+        # POST /{slug}/dispositions/{entity_type}/{entity_slug}?disposition= with {reason}
         api = _reapi_src()
         fn = api[api.index("export const setInvestigationDisposition"):]
         fn = fn[:fn.index("\n\n")]
         assert "?disposition=" in fn
-        assert "&rationale=" in fn
+        assert "{ reason })" in fn and "rationale" not in fn
 
 
 class TestListView:

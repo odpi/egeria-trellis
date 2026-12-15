@@ -84,7 +84,7 @@ def client():
     return TestClient(app, headers={"Authorization": "Bearer " + create_access_token(user_id=READER, egeria_token="tok")})
 
 
-#: W8 row 24 (#1246): only an investigation's owner (or a Portal admin or curator) may change it. An investigation
+#: W8 row 24 (#1246): only an investigation's owner (or a member of ResourceExplorerCurators or ResourceExplorerAdmins) may change it. An investigation
 #: `made()` with no `as_user` has no owner (made by the service, as before), so its write routes answer 403. A test that drives
 #: a write route makes the investigation as OWNER (`made(as_user=OWNER)`) and calls through `owner_client`.
 OWNER = "tester"

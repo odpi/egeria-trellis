@@ -312,7 +312,7 @@ test('sweep: the fixed-pixel label and value boxes became rem or content-sized, 
   assert.match(wl, /tnum min-w-\[1\.2rem\]/);
   assert.match(wl, /tnum min-w-\[2\.2rem\]/);
   assert.match(read('app.js'), /w-\[18rem\] max-w-\[90vw\]/);
-  assert.match(read('shell-status.js'), /w-\[22\.5rem\] max-w-\[92vw\]/);
+  assert.match(read('shell-status.js'), /w-\[26rem\] max-w-\[92vw\]/);
   // 130px was 8.1rem at the base step; the new floor is wider than the old box at every step.
   for (const [, px] of Object.entries(ROOT_PX)) assert.ok(8.5 * px >= 130);
 });

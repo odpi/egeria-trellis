@@ -16,7 +16,7 @@ def _app():
 class TestSignedInWord:
     def test_header_word_comes_from_the_confirmed_answer_only(self):
         app = _app()
-        assert "|| unconfirmedWord();" in app and "openConnectionPopover(document, btn, { me: { user_id: signedInUser() } })" in app
+        assert "|| unconfirmedWord();" in app and "openConnectionPopover(document, btn, { me: { ...state.me, user_id: signedInUser() } })" in app
         body = app[app.index("function unconfirmedWord()"):]
         body = body[:body.index("\n}\n")]
         assert "authenticated === false ? 'not signed in' : 'checking sign-in…'" in body

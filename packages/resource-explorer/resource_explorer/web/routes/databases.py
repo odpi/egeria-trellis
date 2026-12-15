@@ -739,11 +739,13 @@ async def run_single_database_analysis(slug: str, analysis_id: str,
         database_analysis_has_runner,
         database_analysis_needs_credentials,
     )
+    from resource_explorer.web.routes.curate import authorize_resource_write
 
     registry = ProjectRegistry()
     db = _get_database_for_use(registry, slug)
     if not db:
         raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
+    await authorize_resource_write(registry, "database", slug, write="start_action")     # the file systems' start rule
 
     if body is not None and body.db_pwd:
         return _start_override_analysis(registry, db, slug, analysis_id, body)
@@ -798,10 +800,12 @@ def run_database_chain(slug: str, body: DatabaseChainBody) -> dict:
     database is a 409 with words. No credential is asked for: the stored one, as the per-card Run."""
     from resource_explorer import database_chain
     from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.web.routes.curate import require_resource_write
 
     registry = ProjectRegistry()
     if not _get_database_for_use(registry, slug):
         raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
+    require_resource_write(registry, "database", slug, "start_action")      # the single Run's rule, once, before anything is queued
     if body.name not in database_chain.CHAINS_WORDS:
         raise HTTPException(status_code=422, detail=f"name must be one of: {', '.join(database_chain.CHAINS_WORDS)}; not {body.name!r}")
     return database_chain.enqueue(registry, slug, body.name)

@@ -71,6 +71,7 @@ import { readableDetailHtml } from '/static/next/stages/activity.js';
 import { state, esc, $, apiEntityType } from '/static/next/app.js';
 import { openFirstIndexAsk, refreshFirstIndex, subscribeFirstIndex } from '/static/next/first-index.js';
 import { ordinal } from '/static/next/stages/repo-header.js';
+import { CHECK_ID, CHECK_WORDS, watchChecks } from '/static/next/change-checks.js';
 
 // Module-local, not on `state`: which of Automate's two sub-tabs is showing,
 // and whether the subscriptions list is filtered to the selected resource.
@@ -154,7 +155,7 @@ async function renderSubscriptions() {
     return `<tr class="border-b border-rule">
       <td class="py-s2 pr-s3 text-answer text-ink">${esc(s.label || s.analysis_id)}</td>
       <td class="py-s2 pr-s3 text-caveat text-ink-muted">${esc(s.entity_type)}/${esc(s.entity_slug)}</td>
-      <td class="py-s2 pr-s3 text-caveat text-ink-muted">${esc(s.analysis_id)}</td>
+      <td class="py-s2 pr-s3 text-caveat text-ink-muted">${esc(targetName(s.analysis_id))}</td>
       <td class="py-s2 pr-s3 text-caveat">${status}</td>
       <td class="py-s2 pr-s3 text-caveat text-ink-muted" title="${esc(checked)}">${esc(checked)}</td>
       <td class="py-s2 pr-s3 text-caveat">${notified}</td>
@@ -175,7 +176,7 @@ async function renderSubscriptions() {
       A subscription watches an analysis for change on its <em>scheduled</em> runs (see ⏱ Schedules --
       one with no active schedule for its analysis never fires) and delivers via the RFA drawer when
       something changes. Create one from the "🔔 notify me" action on a question row in Assessment or
-      Analysis${slug ? '' : ' (repositories only, for now)'}.
+      Analysis${slug ? '' : ' (repositories only, for now)'}, or on a scheduled ${esc(CHECK_WORDS.one)} in ⏱ Schedules.
     </p>
     <div class="my-s3 h-px bg-rule"></div>
     ${subs.length ? `<table class="w-full text-left">
@@ -218,6 +219,8 @@ async function renderSubscriptions() {
 /* ── ⏱ Schedules ───────────────────────────────────────────────────────── */
 
 const RESOURCE_ICON = { repo: '📁', database: '🗄', filesystem: '💾' };
+/** A schedule's or subscription's target as a person reads it: the check by its name, an analysis by its id. */
+const targetName = (id) => (id === CHECK_ID ? CHECK_WORDS.one : id);
 
 async function renderSchedules() {
   const el = $('content');
@@ -247,7 +250,7 @@ async function renderSchedules() {
     const kind = s.target_kind === 'survey' ? ' <span class="text-provenance text-ink-muted">· survey</span>' : '';
     return `<tr class="border-b border-rule" data-sched-row="${esc(key)}">
       <td class="py-s2 pr-s3 text-caveat text-ink">${RESOURCE_ICON[s.entity_type] || '•'} ${esc(s.entity_slug)}</td>
-      <td class="py-s2 pr-s3 text-caveat text-ink-muted">${esc(s.analysis_id)}${kind}</td>
+      <td class="py-s2 pr-s3 text-caveat text-ink-muted">${esc(targetName(s.analysis_id))}${kind}</td>
       <td class="py-s2 pr-s3 text-caveat text-ink-muted">${esc(s.schedule)}</td>
       <td class="py-s2 pr-s3 text-caveat">${enabledToggleHtml(s, key)}</td>
       <td class="py-s2 pr-s3 text-caveat">${status}</td>
@@ -258,6 +261,9 @@ async function renderSchedules() {
           title="Run this scheduled analysis now, through the same dispatch the timer uses. Does not change its next scheduled run."
           class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[2px]
                  text-caveat text-accent-ink">Run now</button>
+        ${s.analysis_id === CHECK_ID ? `<button type="button" data-watch-check="${esc(s.entity_type)}|${esc(s.entity_slug)}"
+          title="Tells you in the requests drawer when a scheduled check finds a change, or cannot tell several times in a row."
+          class="ml-1 cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">🔔 notify me</button>` : ''}
       </td>
       <td class="py-s2">
         <button data-delete-sched="${esc(s.entity_type)}|${esc(s.entity_slug)}|${esc(s.analysis_id)}"
@@ -312,6 +318,17 @@ async function renderSchedules() {
       b.disabled = false;
       b.textContent = err.status === 404 ? 'No schedule' : `Not run: ${err.message}`;
       setTimeout(() => { b.textContent = original; }, 4000);
+    }
+  }));
+  el.querySelectorAll('[data-watch-check]').forEach((b) => b.addEventListener('click', async () => {
+    const [entityType, entitySlug] = b.dataset.watchCheck.split('|');
+    b.disabled = true;
+    try {
+      await watchChecks(entityType, entitySlug);
+      b.textContent = '🔔 on: see Subscriptions';
+    } catch (err) {
+      b.disabled = false;
+      b.textContent = `Not saved: ${err.message}`;
     }
   }));
   el.querySelectorAll('[data-delete-sched]').forEach((b) => b.addEventListener('click', async () => {
@@ -441,6 +458,7 @@ function bindScheduleForm(el, rerender) {
 
   const fill = () => {
     const opts = targetOptions(kindSel.value, entityType, data);
+    if (kindSel.value === 'analysis') opts.push({ value: CHECK_ID, label: CHECK_WORDS.one });
     targetSel.innerHTML = opts.length
       ? opts.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')
       : `<option value="">${data.failed ? 'could not read' : 'none available'}</option>`;

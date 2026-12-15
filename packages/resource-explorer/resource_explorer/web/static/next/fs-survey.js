@@ -32,9 +32,10 @@ import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystem
   runFileProfiles, readFileProfilesFromEgeria, publishFileProfiles, publishChosenMeasures, runFilesystemAnalysis, runNarrativeDocs, runClassMatch,
   pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, getFilesystemLayoutDrift, putFilesystemLayoutProfiles,
   getFilesystemLayoutPublish, publishFilesystemLayout, withdrawFilesystemLayout, getFilesystemLayoutCompare, compareFilesystemLayout,
-  queueFilesystemPress, listActivity, runFilesystemStageSurvey, runFilesystemDerive, runFilesystemWithPrerequisites } from '/static/re-api.js';
+  queueFilesystemPress, listActivity, runFilesystemStageSurvey, runFilesystemDerive, runFilesystemWithPrerequisites,
+  getHashBeyondLimits, startHashBeyondLimits, cancelHashBeyondLimits } from '/static/re-api.js';
 import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, followChain, findRunningPress, chainRunOf, CHAIN_PRESSES } from '/static/next/fs-press-queue.js';
-import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, lastRunWords, runStageSurvey, promoteFormHtml, promoteBody } from '/static/next/fs-stage-survey.js';
+import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, askMessage, lastRunWords, runStageSurvey, promoteFormHtml, promoteBody } from '/static/next/fs-stage-survey.js';
 import { getSubResourceOptions, makeSubResource } from '/static/re-api.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
 import { LAYOUT_STEP, LAYOUT_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, layoutAnswer, layoutRows, layoutBodyHtml, wireLayoutPicks } from '/static/next/fs-layout-profiles.js';
@@ -105,6 +106,15 @@ export const FOLDER_SURVEY_WORDS = {
   rowsKept: (n, runs) => `per-file rows kept · ${num(n)} files${runs > 1 ? ` · ${num(runs)} runs held` : ''}`,
   rowsNotKept: (why) => `per-file rows not kept${why ? ` · ${why}` : ''}`,
   hashesOff: 'hashing off · no content hash taken',
+  // S8g C2: one hash pass past the caps, for one run only
+  overridePress: 'Go beyond the limits…',
+  overrideHelp: 'One run only: hashes the files the last pass did not, up to the administrator\'s ceiling. Says its cost first.',
+  overrideTitle: 'Go beyond the hashing limits for one run?',
+  overrideYes: 'Run it once',
+  overrideCancel: 'Cancel it',
+  overrideStarted: 'started: it runs in the background, and Resource Explorer Home shows its progress',
+  overrideNotYours: (why) => `Going beyond the limits: ${why}`,
+  overrideRunning: (words) => `Going beyond the limits: ${words || 'queued'}`,
   hashed: (n, limit) => `${num(n)} files hashed (SHA-256) · files over ${fmtBytes(limit)} are not hashed`,
   notHashed: (over, secret, linked, unreadable) => [
     over ? `${num(over)} over the size limit` : '', secret ? `${num(secret)} with a secret-looking name` : '',
@@ -396,7 +406,25 @@ export function measureTableHtml(id, title, headers, rows) {
 
 /** The walk's extensions (Files build step 1): bulk and depth per folder, owner and mode, hashes, noise directories, and each
  *  folder's own narrative as a proposal. What it says about the rows and about publishing comes from the view's stored proof. */
-export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null) {
+/** S8g C2: the override's line under a capped hash pass: its press (who may), the refusal (who may not, or above the
+ *  ceiling: the cap stays visible), the pass running now with its Cancel, or a failed read said as one. */
+function overrideHtml(o) {
+  const W = FOLDER_SURVEY_WORDS;
+  if (!o) return '';
+  if (o.error) return `<div data-fs-hash-override="error" class="text-caveat text-state-warn">${esc(`could not read whether a pass beyond the limits can run: ${o.error}`)}</div>`;
+  const offer = o.offer || {};
+  if (o.line) return `<div data-fs-hash-override="line" class="text-caveat text-ink">${esc(o.line)}</div>`;
+  if (offer.running) {
+    return `<div data-fs-hash-override="running" class="flex flex-wrap items-baseline gap-s2 text-caveat text-ink">${esc(W.overrideRunning(offer.running.words))}
+      <button type="button" data-fs-hash-override-act="cancel" class="rounded-sm border border-rule px-s2 py-[1px] text-caveat hover:border-rule-strong">${esc(W.overrideCancel)}</button></div>`;
+  }
+  if (!offer.offered) return '';
+  if (!offer.can_press) return `<div data-fs-hash-override="refused" class="text-caveat text-ink-muted">${esc(W.overrideNotYours(offer.refusal || ''))}</div>`;
+  return `<div data-fs-hash-override="offered" class="flex flex-wrap items-baseline gap-s2 text-caveat text-ink-muted">${esc(offer.what || '')} · ${esc(offer.estimate || '')}
+    <button type="button" data-fs-hash-override-act="start" title="${esc(W.overrideHelp)}" class="rounded-sm border border-rule px-s2 py-[1px] text-caveat text-ink hover:border-rule-strong">${esc(W.overridePress)}</button></div>`;
+}
+
+export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null, override = null) {
   const W = FOLDER_SURVEY_WORDS;
   if (!ext) return `<div data-fs-measures data-fs-measures-state="none" class="mt-s3 text-caveat text-ink-muted">${esc(W.measuresHeading)} · ${esc(W.noMeasures)}</div>`;
   const f = ext.folders || {};
@@ -417,7 +445,10 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null) {
   const narr = ext.narratives || [];
   const ns = ext.narratives_summary || {};
   const attrs = `data-fs-measures data-fs-measures-state="measured" data-fs-measures-led="${esc(ext.led_by)}"`;
-  const answer = words(f.folders_with_files == null ? '' : `${num(f.folders_with_files)} folders holding files`,
+  // S8g A follow-up, D8: the walk's folders as the server says them (folder_pair), the same words as Curate's Publish table.
+  const pair = ext.folder_pair || null;
+  const answer = words(pair && pair.with_files != null ? `${num(pair.with_files)} folders with files`
+    : (f.folders_with_files == null ? '' : `${num(f.folders_with_files)} folders holding files`),
     f.deepest_folder_depth == null ? '' : `deepest level ${num(f.deepest_folder_depth)}`, ext.capped_words ? 'capped' : '',
     `measured${day(ext.surveyed_at) ? ` · ${day(ext.surveyed_at)}` : ''}`);
   return sectionHtml('measures', !fold || fold.open, W.measuresHeading, answer, attrs, `
@@ -428,7 +459,8 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null) {
     <div class="text-provenance text-ink-muted" data-fs-measures-published>${pub}</div>
     <div class="mt-s2">
       ${statRow('Deepest level', num(f.deepest_folder_depth))}
-      ${statRow('Folders holding files', f.folders_with_files == null ? dash : `${num(f.folders_with_files)} · the top folder included; empty folders are not`)}
+      ${pair && pair.words ? `<div data-fs-measures-folders>${statRow('Folders', pair.words)}</div>`
+    : statRow('Folders holding files', f.folders_with_files == null ? dash : `${num(f.folders_with_files)} · the top folder included; empty folders are not`)}
       ${statRow('Owners', seenThrough(num(o.distinct_owners), fidelity, 'owner'))}
       ${statRow('Groups', seenThrough(num(o.distinct_groups), fidelity, 'group'))}
       ${statRow('World-readable', num(o.world_readable_files))}
@@ -437,6 +469,8 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null) {
     </div>
     ${h.budget_words ? `<div data-fs-measures-hash-budget class="text-caveat text-state-warn"><span class="font-glyph" aria-hidden="true">⚠</span> ${esc(h.budget_words)}</div>` : ''}
     <div class="text-provenance text-ink-muted" data-fs-measures-hash>${esc(h.off ? W.hashesOff : W.hashed(h.hashed_files, h.limit_bytes))}${notHashed ? ` · ${esc(notHashed)}` : ''}</div>
+    ${!h.off && h.coverage ? `<div class="text-provenance ${h.coverage.state === 'capped' ? 'text-state-warn' : 'text-ink-muted'}" data-fs-measures-hash-coverage="${esc(h.coverage.state)}">${esc(h.coverage.words)}</div>` : ''}
+    ${!h.off && h.coverage && h.coverage.state === 'capped' ? overrideHtml(override) : ''}
     ${(f.largest_folders || []).length ? measureTableHtml('largest', 'Heaviest folders', ['Folder', 'Depth', 'Files', 'Size'],
       f.largest_folders.map((x) => [x.path, num(x.depth), num(x.files), fmtBytes(x.bytes)])) : ''}
     ${(f.depth_histogram || []).length ? measureTableHtml('depths', 'By depth', ['Depth', 'Folders', 'Files', 'Size'],
@@ -793,7 +827,9 @@ function resultSectionsHtml(view, { stage, fold, publishNote, read, layout }) {
   const d = view && view.derived;
   const parts = [
     ['files', () => folderResultsHtml(view, fold('files'), publishNote)],
-    ['measures', () => walkMeasuresHtml(view && view.extensions, fold('measures'), publishNote, view && view.fidelity)],
+    ['measures', () => walkMeasuresHtml(view && view.extensions, fold('measures'), publishNote, view && view.fidelity,
+      view && (view.hash_override || view.hash_override_error || view.hash_override_line)
+        ? { offer: view.hash_override, error: view.hash_override_error, line: view.hash_override_line } : null)],
     ['narrative', () => narrativeDocsHtml(view && view.narrative_docs)],
     ['profiles', () => fileProfilesHtml(view && view.file_profiles, fold('profiles'), read)],
     ['classes', () => classMatchHtml(view && view.class_match, fold('classes'))],
@@ -933,6 +969,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     host.querySelectorAll('[data-fs-stage-run]').forEach((b) => b.addEventListener('click', () => runStage(b.dataset.fsStageRun)));
     host.querySelectorAll('[data-fs-go-stage]').forEach((b) => b.addEventListener('click', () => onGoStage(b.dataset.fsGoStage)));
     host.querySelectorAll('[data-fs-sub-promote]').forEach((b) => b.addEventListener('click', () => openPromote(host, slug, b.dataset.fsSubPromote, onPromoted)));
+    host.querySelectorAll('[data-fs-hash-override-act]').forEach((b) => b.addEventListener('click', () => overridePress(b.dataset.fsHashOverrideAct)));
     if (view && view.layout_profiles) {
       layoutDraft = layoutDraft || new Set(view.layout_profiles.chosen || []);
       wireLayoutPicks(host, { data: view.layout_profiles, draft: layoutDraft, signedIn: !!whoAmI(), step: layoutStepOf(view.derived),
@@ -975,11 +1012,35 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       try { view.layout_publish = await getFilesystemLayoutPublish(slug); view.layout_publish_error = ''; } catch (e) {
         view.layout_publish = null; view.layout_publish_error = e.message || String(e);
       }
+      // S8g C2: a capped hash pass offers one pass beyond the limits; what it would do is the server's (a failed read is said)
+      const cov = (((view.extensions || {}).hashing) || {}).coverage;
+      if (cov && cov.state === 'capped') {
+        try { view.hash_override = await getHashBeyondLimits(slug); view.hash_override_error = ''; } catch (e) {
+          view.hash_override = null; view.hash_override_error = e.message || String(e);
+        }
+      }
       // RE layout L5: the stored comparisons. Reads RE only; a failed read is said, never "0 disagreements".
       try { view.layout_compare = await getFilesystemLayoutCompare(slug); view.layout_compare_error = ''; } catch (e) {
         view.layout_compare = null; view.layout_compare_error = e.message || String(e);
       }
     }
+  };
+  // S8g C2: "Go beyond the limits…": one confirm with the server's own cost words, then one queued run; Cancel stops it
+  // at its next file and keeps what is done. The line after says what happened; a refusal is the server's words.
+  const overridePress = async (act) => {
+    const W = FOLDER_SURVEY_WORDS;
+    const offer = (view && view.hash_override) || {};
+    if (act === 'start') {
+      const ok = await inPageConfirm({ title: W.overrideTitle, message: offer.confirm || '', confirmLabel: W.overrideYes });
+      if (!ok) return;
+    }
+    try {
+      const out = act === 'start' ? await startHashBeyondLimits(slug) : await cancelHashBeyondLimits(slug);
+      view.hash_override_line = act === 'start' ? W.overrideStarted : (out && out.words) || '';
+    } catch (e) {
+      view.hash_override_line = e.message || String(e);
+    }
+    paint();
   };
   // TR-71: the slow presses are queued; the card follows the run's own activity row and shows its words on one line. A press that
   // could not be queued here answers as it always did (no activity id) and the card behaves as before.
@@ -997,7 +1058,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     if (!p) return;
     if (asksFirst(p)) {
       const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.askTitle(p.label),
-        message: STAGE_SURVEY_WORDS.ask(p.estimate.words, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
+        message: askMessage(p, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
       if (!ok) return;
     }
     error = ''; queuedLine = ''; stageUi.error = ''; stageUi.last = ''; stageUi.line = '';

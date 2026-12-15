@@ -72,7 +72,9 @@ export function daysSince(iso) {
 /** One disposition verdict, one line, the same in both views:
  *  `tracking · 32d ago (2026-08-11) · who · reason`. The reason sits in
  *  ink beside the word it explains -- a trail exists for the reasons, and
- *  rendering them dimmer than the one-word verdict says the opposite.
+ *  rendering them dimmer than the one-word verdict says the opposite. With
+ *  no reason to show, `reason_words` says which absence it is (none given,
+ *  not recorded, not shown to you). One chosen inside an investigation says so.
  *  `esc` is passed in because this module has no DOM helpers of its own. */
 export function verdictLineHtml(r, esc) {
   const when = r.decided_at || '';
@@ -81,7 +83,9 @@ export function verdictLineHtml(r, esc) {
     rel ? ` · <span class="tnum">${esc(rel)}</span>` : ''}${
     when ? ` <span class="tnum">(${esc(String(when).slice(0, 10))})</span>` : ''}${
     r.decided_by ? ` · ${esc(r.decided_by)}` : ''}${
-    r.reason ? ` · <span class="text-ink">${esc(r.reason)}</span>` : ''}${
+    r.investigation ? ` · in investigation ${esc(r.investigation_name || r.investigation)}` : ''}${
+    r.reason ? ` · <span class="text-ink">${esc(r.reason)}</span>`
+      : r.reason_words ? ` · ${esc(r.reason_words)}` : ''}${
     depthOfferText(r.depth_offer, esc)}`;
 }
 

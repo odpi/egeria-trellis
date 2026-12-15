@@ -59,7 +59,9 @@ import {
 import { openDialog, closeCellDetail } from '/static/next/worklist.js';
 import { renderMarkdown } from '/static/trellis-ui/markdown.js';
 import { saveCsv } from '/static/next/download.js';
+import { CHECK_WORDS, checkAll } from '/static/next/change-checks.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
+import { askLateReason } from '/static/next/late-reason.js';
 import { cue } from '/static/next/stages/repo-manifest.js';
 import { mayOfferDelete, deleteButtonHtml, showRememberedStop, startDelete } from '/static/next/stages/investigation-delete.js';
 
@@ -553,6 +555,8 @@ async function renderDetail(slug) {
         class="cursor-pointer bg-transparent text-caveat text-accent-ink underline"
         title="Download the in-scope members as CSV. Loading it into another investigation adds the resources; the status_ columns are for a reader and are never read back."
         >Export CSV</button>
+      ${members.length ? `<button data-act="inv-check-changes" type="button" class="cursor-pointer bg-transparent text-caveat text-accent-ink underline"
+        title="${esc(CHECK_WORDS.allHelp)}">${esc(CHECK_WORDS.all)}</button>` : ''}
       <span id="inv-scope-note" class="text-caveat text-ink-muted"></span>
     </div>
     <div id="inv-add-menu"></div>
@@ -563,7 +567,7 @@ async function renderDetail(slug) {
     <div id="inv-journal"><p class="text-caveat text-ink-muted">Loading the journal…</p></div>`;
 
   bindDetail(inv, members);
-  if (!rights.can_change) disableChanges($('content'));
+  if (!rights.can_change) disableChanges($('content'), rights.words);
   if (rights.can_delete === false) disableDelete($('content'), rights.delete_words);
   mountDataRequestBand(document.getElementById('inv-data-request'), inv.slug);
   loadJournal(inv, stale);
@@ -786,19 +790,38 @@ function slugListRows(entityType) {
 
 function addMemberFormHtml() {
   return `<div class="mb-s3 flex flex-wrap items-center gap-s2">
-    <select id="inv-add-type" class="rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink">
+    <select id="inv-add-type" class="rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink disabled:cursor-default disabled:opacity-60">
       ${ENTITY_TYPES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
     </select>
     <input id="inv-add-slug" list="inv-add-slug-list" type="text" placeholder="slug"
-      class="rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink">
+      class="rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink disabled:cursor-default disabled:opacity-60">
     <datalist id="inv-add-slug-list">
       ${slugListRows('repo').map((p) => `<option value="${esc(p.slug)}">`).join('')}
     </datalist>
     <input id="inv-add-rationale" type="text" placeholder="why (optional)"
-      class="flex-1 min-w-[160px] rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink">
+      class="flex-1 min-w-[160px] rounded-sm border border-rule bg-paper px-2 py-1 text-caveat text-ink disabled:cursor-default disabled:opacity-60">
     <button data-act="inv-add-member" class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60">Add</button>
     <span id="inv-add-error" class="text-caveat text-state-warn"></span>
   </div>`;
+}
+
+/** After a disposition is saved: "add a reason" beside its control, for that decision. The next choice replaces it. */
+function offerLateReason(sel, decisionId, what, disposition) {
+  sel.parentElement.querySelector('[data-add-reason]')?.remove();
+  if (!decisionId) return;
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.dataset.addReason = decisionId;
+  b.className = 'ml-s2 cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline';
+  b.textContent = 'add a reason';
+  b.addEventListener('click', async () => {
+    try {
+      if (await askLateReason({ decisionId, what, disposition })) b.replaceWith('reason added');
+    } catch (err) {
+      inlineNote(sel, err.message);
+    }
+  });
+  sel.insertAdjacentElement('afterend', b);
 }
 
 function membersTableHtml(inv, members, dispositions) {
@@ -826,7 +849,7 @@ function membersTableHtml(inv, members, dispositions) {
         <td class="py-s2 pr-s3 text-answer text-ink">${esc(m.entity_slug)}</td>
         <td class="py-s2 pr-s3 text-caveat">
           <select data-disposition="${esc(m.entity_type)}|${esc(m.entity_slug)}"
-            class="rounded-sm border border-rule bg-paper px-1 py-[2px] text-caveat text-ink">
+            class="rounded-sm border border-rule bg-paper px-1 py-[2px] text-caveat text-ink disabled:cursor-default disabled:opacity-60">
             <option value="" ${current ? '' : 'selected'}>◌ undecided</option>
             ${Object.entries(DISPOSITION_GLYPH).map(([d, g]) => `<option value="${d}" ${
               current === d ? 'selected' : ''}>${g} ${d}</option>`).join('')}
@@ -835,7 +858,7 @@ function membersTableHtml(inv, members, dispositions) {
         <td class="py-s2 pr-s3 text-caveat" data-inv-member-link-cell>${memberLinkCellHtml(inv, m, _linkMembers[inv.slug])}</td>
         <td class="py-s2">
           <button data-remove-member="${esc(m.entity_type)}|${esc(m.entity_slug)}"
-            class="cursor-pointer bg-transparent text-caveat text-state-warn underline">Remove</button>
+            class="cursor-pointer bg-transparent text-caveat text-state-warn underline disabled:cursor-default disabled:opacity-60">Remove</button>
         </td>
       </tr>`;
     }).join('')}</tbody>
@@ -865,6 +888,13 @@ function bindDetail(inv, members) {
       // open page after a confirm), and a static import here would be a cycle.
       const mod = await import('/static/next/db-server-discovery.js');
       mod.openFindDbServersDialog({ tab: 'file', investigation: inv.slug });
+    });
+  });
+  el.querySelector('[data-act="inv-check-changes"]')?.addEventListener('click', () => {
+    const note = $('inv-scope-note');
+    checkAll({ investigation: inv.slug }, (words, { warn = false, html = '' } = {}) => {
+      if (html) note.innerHTML = html; else note.textContent = words;
+      note.className = `text-caveat ${warn ? 'text-state-warn' : 'text-ink-muted'}`;
     });
   });
   el.querySelector('[data-act="inv-export-scope"]')?.addEventListener('click', async () => {
@@ -1293,10 +1323,14 @@ function bindDetail(inv, members) {
   el.querySelectorAll('[data-disposition]').forEach((sel) => sel.addEventListener('change', async () => {
     const [entityType, entitySlug] = sel.dataset.disposition.split('|');
     const disposition = sel.value;
+    const was = sel.dataset.was ?? [...sel.options].find((o) => o.defaultSelected)?.value ?? '';
     sel.disabled = true;
     try {
-      await setInvestigationDisposition(inv.slug, entityType, entitySlug, disposition);
+      const saved = await setInvestigationDisposition(inv.slug, entityType, entitySlug, disposition);
+      sel.dataset.was = disposition;
+      offerLateReason(sel, saved?.decision_id, entitySlug, disposition);
     } catch (err) {
+      sel.value = was;
       inlineNote(sel, `not saved: ${err.message}`);
     } finally {
       sel.disabled = false;
@@ -1315,7 +1349,7 @@ function bindDetail(inv, members) {
 }
 
 /** Disable every control that changes the investigation; reading, Make current and export stay. */
-export function disableChanges(root) {
+export function disableChanges(root, words = '') {
   const sel = ['[data-act="inv-edit"]', '[data-act="inv-reclassify"]', '[data-act="inv-suspend"]',
     '[data-act="inv-close"]', '[data-act="inv-reopen"]', '[data-act="inv-bind"]', '[data-act="inv-promote"]',
     '[data-act="inv-add-menu"]', '[data-act="inv-add-member"]', '[data-act="inv-add-from-file"]',
@@ -1326,6 +1360,7 @@ export function disableChanges(root) {
     c.disabled = true;
     c.setAttribute('aria-disabled', 'true');
     c.setAttribute('data-rights-disabled', '');
+    if (words) c.title = words;                  // the same reason the note says, on each control it disables
   });
 }
 

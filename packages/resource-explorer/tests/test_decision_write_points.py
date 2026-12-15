@@ -6,7 +6,7 @@
   pinned by name (they read as DELETE on a bare slug, not by a word in the path).
 - **One row per write point.** Each decorated route is called with its action stubbed (the route's own work is
   tested in its own files): exactly one row, with the route's kind and action, entity, a non-empty offer and choice,
-  schema_version 1. This runs every route's offer/choice builder against the route's real body model, so a builder
+  the current schema_version. This runs every route's offer/choice builder against the route's real body model, so a builder
   that reads a field the body does not have fails here, not in production.
 - **A failed action writes no row**, through the decorator, for a sync and an async route.
 - **End to end** through the app: a repo disposition (recorded inline) and a removal refused by #1256's rights rule.
@@ -260,7 +260,7 @@ def test_each_write_point_records_one_row(ep, reg):
     kind, action = ep.__decision__
     assert row["kind"] == kind
     assert action == "by-request" or row["action"] == action
-    assert row["actor"] == "owen" and row["schema_version"] == 1
+    assert row["actor"] == "owen" and row["schema_version"] == dl.SCHEMA_VERSION
     assert json.loads(row["offer_json"]) and json.loads(row["choice_json"])
     assert row["root_type"] in dl.ROOT_TYPES
 

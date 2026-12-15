@@ -224,7 +224,7 @@ def add_portal_seed(body: SeedAdd, request: Request) -> dict:
 @decision_log.route("remove", "remove", entity_type="portal", choice={"removed": True})
 def remove_portal(slug: str, request: Request) -> dict:
     """Remove a registered portal. Signed out: 401 (this router's rule). A portal is held by no investigation, so only
-    a Portal admin or curator may remove it (``resource_rights``): 403 with words, before anything changes."""
+    an admin or curator may remove it (``resource_rights``): 403 with words, before anything changes."""
     from resource_explorer.resource_rights import require_removal
 
     _signed_in_user(request)

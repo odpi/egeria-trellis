@@ -33,10 +33,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from resource_explorer import disposition_reasons
+
 logger = logging.getLogger(__name__)
 
 #: Bumped when what goes into offer_json / choice_json changes shape (no migration needed for that).
-SCHEMA_VERSION = 1
+#: 2: a disposition's reason is kept, so a blank one means none was given (disposition_reasons.REASON_VERSION).
+SCHEMA_VERSION = 2
 
 #: The offer when the route does not receive what the screen showed. Absence is said, never an empty offer.
 NOT_RECORDED = {"not_recorded": True}
@@ -46,12 +49,16 @@ UNFILED = "unfiled"
 SHARED, CREATOR_ONLY = "shared", "creator-only"
 
 KINDS = ("disposition", "proposal", "publish", "override", "promote", "remove", "feedback", "dismiss_rfa", "scope",
-         "define")
+         "define",
+         # Check for changes flagged a resource as changed at its source (change_check.py): what was noticed, by whom
+         "change_check")
 ACTIONS = ("set", "change", "clear", "confirm", "reject", "not_now", "edit_confirm", "publish", "withhold", "remove",
            "promote", "give", "dismiss",
            # kind "define": how an investigation or work list itself is defined
            "create", "edit", "add_member", "remove_member", "close", "suspend", "reopen", "reclassify", "delete", "link",
-           "attach", "hide", "set_owner")
+           "attach", "hide", "set_owner",
+           # kind "change_check": the resource was flagged as changed; nothing was re-surveyed or re-imported
+           "flag")
 
 #: Kinds whose routes write outside RE (Egeria): never in the shared transaction (``route(..., external=True)``).
 EXTERNAL_KINDS = ("publish", "promote", "remove")
@@ -94,6 +101,8 @@ class Decision:
     root: Root = field(default_factory=Root)
     skip: bool = False          # the route found nothing was chosen after all (e.g. a no-op): no row
     id: str = ""
+    actor: str = ""             # who decided, when it is not the signed-in caller (a schedule); '' = the caller
+    reason: str = ""            # what the person said for it; refused when too long (disposition_reasons.check)
 
 
 # ── the root ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -163,15 +172,16 @@ def record(conn, d: Decision, *, request_id: str = "") -> str:
         raise ValueError("a decision's choice is never empty")
     _check_values(d.offer, "offer")
     _check_values(d.choice, "choice")
+    reason = disposition_reasons.check(d.reason)
     d.id = d.id or uuid.uuid4().hex
     conn.execute(
         "INSERT INTO decisions (id, ts, actor, root_type, root_slug, entity_type, entity_slug, stage, kind, action, "
         "offer_json, choice_json, reason_code, reason_text, outcome_of, request_id, visibility, schema_version) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?)",
-        (d.id, datetime.now(UTC).isoformat(timespec="microseconds"), _caller_id() or SERVICE_ACTOR,
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)",
+        (d.id, datetime.now(UTC).isoformat(timespec="microseconds"), d.actor or _caller_id() or SERVICE_ACTOR,
          d.root.root_type, d.root.root_slug, d.entity_type or "", d.entity_slug or "", d.stage or "", d.kind, d.action,
          json.dumps(d.offer, sort_keys=True, default=str), json.dumps(d.choice, sort_keys=True, default=str),
-         d.outcome_of or "", request_id or "", d.root.visibility, SCHEMA_VERSION),
+         reason, d.outcome_of or "", request_id or "", d.root.visibility, SCHEMA_VERSION),
     )
     return d.id
 
@@ -179,7 +189,7 @@ def record(conn, d: Decision, *, request_id: str = "") -> str:
 @contextmanager
 def decision(registry, kind: str, action: str, *, entity_type: str = "", entity_slug: str = "", stage: str = "",
              offer: dict | None = None, choice: dict | None = None, root_type: str = "", root_slug: str = "",
-             outcome_of: str = "", root: Root | None = None):
+             outcome_of: str = "", root: Root | None = None, actor: str = "", reason: str = ""):
     """The one helper every choice route calls, around the action's local writes (module doc: same transaction).
 
     ``offer``: what the screen offered, by reference, or ``NOT_RECORDED``. ``choice``: what was chosen. Either can be
@@ -187,9 +197,10 @@ def decision(registry, kind: str, action: str, *, entity_type: str = "", entity_
     from resource_explorer.registry import DECISION_SCOPE
 
     d = Decision(kind=kind, action=action, entity_type=entity_type, entity_slug=entity_slug, stage=stage,
-                 offer=offer, choice=choice, outcome_of=outcome_of,
-                 root=root if root is not None else request_root(registry, root_type, root_slug))
-    scope = {"root_type": d.root.root_type, "root_slug": d.root.root_slug, "activity_ids": []}
+                 offer=offer, choice=choice, outcome_of=outcome_of, actor=actor, reason=reason,
+                 root=root if root is not None else request_root(registry, root_type, root_slug),
+                 id=uuid.uuid4().hex)
+    scope = {"decision_id": d.id, "root_type": d.root.root_type, "root_slug": d.root.root_slug, "activity_ids": []}
     token = DECISION_SCOPE.set(scope)
     try:
         with registry.ambient_transaction() as conn:
@@ -213,18 +224,25 @@ def last_decision_id(registry, kind: str, entity_type: str, entity_slug: str) ->
 
 
 def disposition_decision(registry, entity_type: str, entity_slug: str, chosen: str, previous: str, options,
-                         *, stage: str = "", root_type: str = "", root_slug: str = ""):
+                         *, stage: str = "", root_type: str = "", root_slug: str = "", reason: str = ""):
     """The decision block for a disposition: offered the options with the one in force; chose ``chosen``.
     ``set`` the first time, ``change`` after, ``clear`` back to undecided; the outcome of the last one."""
     previous = previous or ""
     action = "clear" if chosen in ("", "undecided") else ("change" if previous and previous != "undecided" else "set")
     return decision(registry, "disposition", action, entity_type=entity_type, entity_slug=entity_slug, stage=stage,
                     offer={"options": sorted(options), "in_force": previous or "undecided"},
-                    choice={"disposition": chosen or "undecided"}, root_type=root_type, root_slug=root_slug,
+                    choice={"disposition": chosen or "undecided"}, root_type=root_type, root_slug=root_slug, reason=reason,
                     outcome_of=last_decision_id(registry, "disposition", entity_type, entity_slug))
 
 
 # ── route decoration ────────────────────────────────────────────────────────────────────────────────────────────────
+
+def current_id() -> str:
+    """Inside a ``decision`` block: the id its row will have, for the answer to name (a reason may be added to it)."""
+    from resource_explorer.registry import DECISION_SCOPE
+
+    return (DECISION_SCOPE.get() or {}).get("decision_id", "")
+
 
 def recorded(kind: str, action: str):
     """Marks a route that records its decision inline (the scan test reads ``__decision__``)."""
@@ -241,7 +259,8 @@ def _call(spec, kwargs, *rest):
 
 
 def route(kind: str, action, *, entity_type="", entity_slug=lambda kw: kw.get("slug", ""), stage: str = "",
-          offer=None, choice=None, root=None, atomic: bool = False, external: bool | None = None, before=None):
+          offer=None, choice=None, root=None, atomic: bool = False, external: bool | None = None, before=None,
+          reason=None):
     """Decorate a choice route so it records one decision when it succeeds.
 
     Each of ``action``, ``entity_type``, ``entity_slug``, ``offer`` and ``root`` is a value or ``f(kwargs)`` of the
@@ -262,6 +281,8 @@ def route(kind: str, action, *, entity_type="", entity_slug=lambda kw: kw.get("s
     ``EXTERNAL_KINDS`` and False otherwise. A decision lost after a successful action is never dropped silently
     (``decision_lost``).
 
+    ``reason``: ``f(kwargs)``, what the person said for the choice.
+
     ``before``: ``f(kwargs)`` run before the action (e.g. the values an edit replaces); its answer is passed to
     ``choice`` as a third argument."""
     import functools
@@ -273,7 +294,8 @@ def route(kind: str, action, *, entity_type="", entity_slug=lambda kw: kw.get("s
         rt = _call(root, kwargs) if root is not None else None
         out = {"registry": ProjectRegistry(), "kind": kind, "action": _call(action, kwargs),
                "entity_type": _call(entity_type, kwargs) or "", "entity_slug": _call(entity_slug, kwargs) or "",
-               "stage": stage, "offer": _call(offer, kwargs) if offer is not None else NOT_RECORDED}
+               "stage": stage, "offer": _call(offer, kwargs) if offer is not None else NOT_RECORDED,
+               "reason": _call(reason, kwargs) if reason is not None else ""}
         if isinstance(rt, Root):
             out["root"] = rt
         else:
@@ -527,6 +549,9 @@ def _row(r) -> dict:
             d[k[:-5]] = json.loads(d.pop(k) or "null")
         except ValueError:
             d[k[:-5]] = None
+    if d.get("kind") == "disposition":
+        # the caller may see this row (the readers filter first), so its reason is never withheld here
+        d.update(disposition_reasons.said(d.get("reason_text") or "", d.get("schema_version")))
     return d
 
 

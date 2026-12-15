@@ -67,6 +67,10 @@ def label(target: dict) -> str:
     elif target.get("press") == "layout-compare" and target.get("profile_id"):
         what = f"{what} ({target['profile_id']})"
     content = target.get("content") or ""
+    if target.get("override"):
+        from resource_explorer.hash_override import LABEL
+
+        return LABEL           # S8g C2: its own words; never a stage survey's step
     if content in CONTENT_WORDS and (target.get("press"), content) in (("survey", "heads"), ("survey", "hashes"),
                                                                        ("measure", "hashes")):
         what = f"{what} with {CONTENT_WORDS[content]}"
@@ -163,6 +167,11 @@ def _open_activity(registry, slug: str, press: str, by: str, target: dict | None
         entity_name=fs.display_name if fs else slug, entity_location="", status="running",
         summary=f"{what} · by {by or 'an unnamed caller'} · queued",
         detail=json.dumps({"press": what, "press_id": press, "by": by, "stage": "queued", "queued_at": _now_iso(),
+                           **({"content": (target or {}).get("content")} if (target or {}).get("content") else {}),
+                           # S8g C2: who chose to go beyond the limits, the cost they were shown, and the ceiling
+                           **({"override": {k: (target or {})["override"].get(k) for k in
+                                            ("by", "chosen_at", "files", "bytes", "cost_shown", "ceiling")}}
+                              if (target or {}).get("override") else {}),
                            **({"chain": (target or {}).get("chain")} if (target or {}).get("chain") else {}),
                            **({"chain_run": chain_run_of(target)} if press in CHAIN_PRESSES else {})})))
     return entry_id
@@ -297,10 +306,12 @@ def say_progress(words: str) -> None:
 
 
 def _close(registry, entry_id: str, what: str, by: str, status: str, words: str, publish: bool, press: str,
-           chain: dict | None = None) -> None:
+           chain: dict | None = None, content: str = "") -> None:
+    # `content` (heads, hashes) is kept so the row names its step, and so its stage (stage_of_run, S8g B2).
     registry.update_activity_status(
         entry_id, status, summary=f"{what} · by {by or 'an unnamed caller'} · {words}",
         detail=json.dumps({"press": what, "press_id": press, "by": by, "stage": "finished", "finished_at": _now_iso(),
+                           **({"content": content} if content else {}),
                            **({"chain": chain} if chain else {}), **({"error": words} if status != "ok" else {})}))
 
 
@@ -332,7 +343,8 @@ def run(target: dict, result_ref: str):
         detail=json.dumps({"press": what, "press_id": press, "by": by, "stage": "started", "started_at": _now_iso(),
                            # who runs it (the claim stamped it; this write keeps it), so a run lost to a restart is
                            # found and said ("Interrupted") by the activity reconciler, never left 'running'
-                           "_runner": process_identity(), **({"chain": chain} if chain else {})}))
+                           "_runner": process_identity(), **({"chain": chain} if chain else {}),
+                           **({"content": target["content"]} if target.get("content") else {})}))
     fn = _route_function(press)
     meta = getattr(fn, "press_meta", None)
     outcome_of = meta[1] if meta else None
@@ -348,27 +360,37 @@ def run(target: dict, result_ref: str):
                 started = time.monotonic()
                 token = _progress.set(lambda words: registry.update_activity_status(
                     result_ref, "running", summary=f"{what} · by {by or 'an unnamed caller'} · {words}"))
+                over = None
+                if target.get("override"):
+                    # S8g C2: this run only, past the caps (never past the ceiling); continues and can be cancelled
+                    from resource_explorer import hash_override
+                    from resource_explorer.surveyors.filesystem.walk_extensions import HASH_OVERRIDE
+
+                    over = HASH_OVERRIDE.set(hash_override.build(registry, slug, target["override"], result_ref))
                 try:
                     result = inner(slug, req) if req is not None else inner(slug)
                 finally:
                     _progress.reset(token)
+                    if over is not None:
+                        HASH_OVERRIDE.reset(over)
+                        hash_override.finished(registry, result_ref)
                 seconds = time.monotonic() - started
     except presser_hold.PresserSignInExpired as exc:
         words = f"not done · {exc}"
-        _close(registry, result_ref, what, by, "error", words, publish, press, chain)
+        _close(registry, result_ref, what, by, "error", words, publish, press, chain, target.get("content") or "")
         return RunOutcome(state="failed", error=str(exc))
     except HTTPException as exc:
         words = f"refused · {str(exc.detail)[:200]}"
-        _close(registry, result_ref, what, by, "error", words, publish, press, chain)
+        _close(registry, result_ref, what, by, "error", words, publish, press, chain, target.get("content") or "")
         return RunOutcome(state="failed", error=str(exc.detail)[:200])
     except SourceChanged as exc:
         words = f"refused · {exc}"           # the path now comes from another source: nothing was read
-        _close(registry, result_ref, what, by, "error", words, publish, press, chain)
+        _close(registry, result_ref, what, by, "error", words, publish, press, chain, target.get("content") or "")
         return RunOutcome(state="failed", error=str(exc))
     except Exception as exc:  # noqa: BLE001 -- said in words on the row; the run is failed, not lost
         log.exception("%s %s on %s failed", RUN_KIND, press, slug)
         words = f"failed · {type(exc).__name__}: {str(exc)[:160]}"
-        _close(registry, result_ref, what, by, "error", words, publish, press, chain)
+        _close(registry, result_ref, what, by, "error", words, publish, press, chain, target.get("content") or "")
         return RunOutcome(state="failed", error=words)
     from resource_explorer.web.routes.filesystems import record_press_cost
 
@@ -378,5 +400,5 @@ def run(target: dict, result_ref: str):
     except Exception:  # noqa: BLE001 -- the words are best effort, as in the route's own decorator
         said = "done"
     status, words = said if isinstance(said, tuple) else ("ok", said)
-    _close(registry, result_ref, what, by, status, words, publish, press, chain)
+    _close(registry, result_ref, what, by, status, words, publish, press, chain, target.get("content") or "")
     return RunOutcome(state="succeeded" if status == "ok" else "failed", error="" if status == "ok" else str(words))

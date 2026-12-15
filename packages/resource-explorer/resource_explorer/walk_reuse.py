@@ -13,7 +13,7 @@ walk had already found no narrative file). Now a stage survey's chain (`filesyst
 * **The reach check** uses a check from the last `RE_REACH_FRESH_MINUTES` (default 60) when it passed. A failed check is
   never used again: it is checked anew.
 
-A walk older than the setting, none at all, a walk Egeria led, a walk whose rows are not kept or a file system read
+A walk a later Check for changes found changed, a walk older than the setting, none at all, a walk Egeria led, a walk whose rows are not kept or a file system read
 through a remote mechanism (whose reads go through the walk) walk as before, and the plan says why. Content hashes
 (Assessment) are used again only when the fresh walk hashed: hashing reads every file's bytes, so it needs a walk of
 its own otherwise. The single presses on the card ("Walk the folders" and the rest, each on its own) always do what they
@@ -104,7 +104,8 @@ def fresh_walk(registry, slug: str, *, now: datetime | None = None, need_hashes:
     """{use, run, at, words, why}: whether a stage survey uses the newest stored walk instead of walking.
 
     `use` is True only for the newest walk with per-file rows kept, led by Resource Explorer, younger than the setting,
-    on a file system read here (not through a remote mechanism); with `need_hashes`, only when that walk hashed. `why`
+    on a file system read here (not through a remote mechanism), that no later check found changed; with `need_hashes`,
+    only when that walk hashed. `why`
     says why not, in words for the plan and the row."""
     now = now or datetime.now(UTC)
     hours = walk_fresh_hours()
@@ -144,8 +145,25 @@ def fresh_walk(registry, slug: str, *, now: datetime | None = None, need_hashes:
     if need_hashes and not int(newest.get("hashed") or 0):
         out["why"] = f"the walk of {time_words(run, now)} did not hash: hashes read every file"
         return out
+    try:
+        found = _changed_since(registry, slug, run)
+    except Exception:  # not known whether the files changed: walk, and say why
+        log.warning("%s: the checks for changes could not be read", slug, exc_info=True)
+        out["why"] = "the checks for changes could not be read, so the stored walk is not used"
+        return out
+    if found:
+        out["why"] = f"a check at {time_words(found, now)} found changes since the walk of {time_words(run, now)}"
+        return out
     out.update(use=True, words=f"uses the walk of {time_words(run, now)}")
     return out
+
+
+def _changed_since(registry, slug: str, run: str) -> str:
+    """When a Check for changes found the files changed since the walk `run` (the change still stands), else ""."""
+    from resource_explorer import change_check
+
+    changed = change_check.notice(registry, "filesystem", slug, run)["changed"]
+    return str(changed.get("checked_at") or "") if changed else ""
 
 
 def fresh_reach(registry, slug: str, *, now: datetime | None = None) -> dict:

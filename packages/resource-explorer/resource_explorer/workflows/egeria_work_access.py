@@ -401,6 +401,21 @@ def batch_refusal(registry, entity_type: str, slug: str, *, reader=None) -> str:
     return words(d)
 
 
+def start_refusal(registry, entity_type: str, slug: str, *, reader=None) -> str:
+    """"" when the caller may start work on this resource (`start_action`, what the single Run asks), else "not permitted
+    · <reason>". Asked of the caller, so nobody signed in is refused here as on the single Run."""
+    try:
+        return words(_curate().resource_access(registry, entity_type, slug, "start_action", reader=reader))
+    except Exception as exc:  # noqa: BLE001 - a failure is a refusal with its reason, never a pass
+        return f"{NOT_PERMITTED} · could not check access ({type(exc).__name__}: {exc})"[:300]
+
+
+def start_batch_refusal(registry, entity_type: str, slug: str, *, reader=None) -> str:
+    """One member of a batch a person starts from a work list: "" when they may start work on it (`start_refusal`) and
+    make its Egeria write (`batch_refusal`), else "not permitted · <reason>"."""
+    return start_refusal(registry, entity_type, slug, reader=reader) or batch_refusal(registry, entity_type, slug, reader=reader)
+
+
 def definition_batch_refusal(registry, entity_type: str, slug: str, *, reader=None) -> str:
     """One member of a batch that queues Survey Definition runs (TR-95): "" when the caller may start the run
     (`start_action`, what the individual Run routes and the definition run route check) and make its Egeria write
@@ -445,6 +460,11 @@ def per_member(items: Iterable, refusal: Callable[[object], str]) -> tuple[list,
         else:
             ok.append(item)
     return ok, refused
+
+
+def all_refused_words(refused: Iterable[tuple[object, str]]) -> str:
+    """The reasons of a run whose every member was refused, each once."""
+    return "; ".join(sorted({why.removeprefix(f"{NOT_PERMITTED} · ") for _, why in refused}))
 
 
 def investigation_member_refusal(registry, slug: str, *, unattended: bool = False) -> Callable[[dict], str]:

@@ -49,8 +49,9 @@ import { saveCsv } from '/static/next/download.js';
 import { ago, daysSince, verdictLineHtml, changedTimesHtml, readBackAt } from '/static/next/format.js';
 import { STATES as GLYPH_STATES } from '/static/next/glyphs.js';
 import { addActWording, addListToInvestigation, openStartFromList, START_LABEL } from '/static/next/worklist-actions.js';
+import { CHECK_WORDS, checkAll } from '/static/next/change-checks.js';
 import { shortName } from '/static/next/investigation-picker.js';
-import { mountSetSteps } from '/static/next/worklist-set-steps.js';
+import { mountSetSteps, skippedHtml } from '/static/next/worklist-set-steps.js';
 import { contextRecordedSpec, contextRecordedState } from '/static/next/context-recorded.js';
 import { cue } from '/static/next/stages/repo-manifest.js';
 import { inPagePrompt } from '/static/next/confirm-dialog.js';
@@ -1022,6 +1023,9 @@ function renderActions(ctx) {
       : n ? `${n} selected` : 'all rows'}</span>`;
   host.innerHTML = `${runPart}
     <span class="ml-auto flex flex-wrap items-baseline gap-s3">
+      <input id="wl-disposition-reason" type="text" value="${esc(bulkReason)}" ${n ? '' : 'disabled'} aria-label="Reason (optional)"
+        placeholder="reason (optional), then mark" title="Kept with each resource you mark"
+        class="w-[28ch] rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-ink placeholder:text-ink-muted">
       <select id="wl-disposition" ${n ? '' : 'disabled'}
         class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-ink">
         <option value="">mark selected as…</option>
@@ -1033,6 +1037,8 @@ function renderActions(ctx) {
         class="cursor-pointer bg-transparent text-accent-ink underline"
         title="Run the DatabaseQualitySurvey across this list, priced first, or put the list on a schedule"
         >quality checks across this list…</button>` : ''}
+      ${(grid.workList.members || []).length ? `<button data-act="check-changes" class="cursor-pointer bg-transparent text-accent-ink underline"
+        title="${esc(CHECK_WORDS.allHelp)}">${esc(CHECK_WORDS.all)}</button>` : ''}
       <button data-act="export-csv" class="cursor-pointer bg-transparent text-accent-ink underline"
         title="Download this work list as CSV: the same columns the Find dialog reads, status_ columns for a reader only"
         >export CSV</button>
@@ -1054,6 +1060,12 @@ function renderActions(ctx) {
   host.querySelector('[data-act="add-to-investigation"]')?.addEventListener('click', () => addToInvestigation(ctx));
   host.querySelector('[data-act="start-from-list"]')?.addEventListener('click', () => startFromList(ctx));
   host.querySelector('[data-act="export-csv"]')?.addEventListener('click', () => exportCsv());
+  host.querySelector('[data-act="check-changes"]')?.addEventListener('click', () => {
+    const { slug } = grid.workList;
+    checkAll({ workList: slug }, (words, { warn = false, html = '' } = {}) => {
+      if (grid.workList && grid.workList.slug === slug) note(`<span data-check-all class="${warn ? 'text-state-warn' : ''}">${html || esc(words)}</span>`);
+    });
+  });
   bindDeleteList(host, () => grid.workList, ctx);
   host.querySelector('[data-act="quality-batch"]')?.addEventListener('click', () => openQualityBatch(ctx));
   host.querySelector('#wl-disposition')?.addEventListener('change', (e) => {
@@ -1061,6 +1073,7 @@ function renderActions(ctx) {
     e.target.value = '';
     if (value) bulkDisposition(ctx, value);
   });
+  host.querySelector('#wl-disposition-reason')?.addEventListener('input', (e) => { bulkReason = e.target.value; });
 }
 
 function renderLegend() {
@@ -1450,6 +1463,7 @@ async function openResourceDetail(member) {
   // Oldest first: the point is the sequence, and a sequence read backwards is
   // a list of values.
   const ordered = [...rows].sort((a, b) => (a.decided_at || '').localeCompare(b.decided_at || ''));
+  const own = ordered.filter((r) => !r.investigation).length;      // an investigation's own is not a change of this one
   body.innerHTML = `
     <div class="mb-s2 text-caps uppercase tracking-caps text-ink-muted">Verdicts, in order</div>
     <ol class="m-0 list-none p-0">
@@ -1458,7 +1472,7 @@ async function openResourceDetail(member) {
         <span class="min-w-0 text-provenance text-ink-muted">${verdictLineHtml(r, esc)}</span>
       </li>`).join('')}
     </ol>
-    ${ordered.length > 1 ? `<p class="mt-s2">${changedTimesHtml(ordered.length - 1)}.</p>` : ''}`;
+    ${own > 1 ? `<p class="mt-s2">${changedTimesHtml(own - 1)}.</p>` : ''}`;
 }
 
 /** Name the cause of an unreadable cell, from the server's own message.
@@ -2353,8 +2367,8 @@ async function runRefresh(byAnalysis, ctx) {
   for (const [aid, ss] of entries) {
     try {
       last = await enqueueBatch(aid, ss, grid.workList.slug, viewKind());
-      done.push(`${aid} \u00d7 ${ss.length}`);
-      if (last?.not_permitted?.length) done.push(notPermittedHtml(last.not_permitted));
+      done.push(`${aid} \u00d7 ${last?.runs?.length ?? ss.length}`);
+      if (last?.not_permitted?.length) done.push(skippedHtml(last.not_permitted));
     } catch (err) {
       // Report what DID get queued. A failure on the fourth analysis does not
       // un-queue the first three, and "it failed" would leave three batches
@@ -2637,9 +2651,9 @@ function openRunPerKind(ctx) {
     // One run line per kind, each with its own words.
     const lines = [
       ...(out.runs || []).map((r) => `<li data-run-kind="${esc(r.entity_type)}">${esc(kindWords(r.entity_type, 2))}: ${
-        r.refused ? `<span class="text-state-warn">${esc(r.refused)}</span>`
+        r.refused ? `<span class="text-state-warn">nothing ran${r.skipped ? ` · ${r.skipped} skipped` : ''}, ${esc(r.refused)}</span>`
           : `<span class="font-mono">${esc(r.analysis_id)}</span> · <span class="tnum">${r.runs.length}</span> run(s) ·
-             batch <span class="font-mono">${esc(r.set_id)}</span>${r.not_permitted?.length ? ` ${notPermittedHtml(r.not_permitted)}` : ''}`}</li>`),
+             batch <span class="font-mono">${esc(r.set_id)}</span>${r.not_permitted?.length ? ` · ${skippedHtml(r.not_permitted)}` : ''}`}</li>`),
       ...(out.not_run || []).map((r) => `<li data-run-kind="${esc(r.entity_type)}" class="text-ink-muted">${
         esc(kindWords(r.entity_type, 2))}: not run · ${esc(r.words)}</li>`),
     ];
@@ -2669,8 +2683,7 @@ async function enqueueRun(ctx, analysisId, slugs, entityType) {
     return;
   }
   note(`Batch <span class="font-mono">${esc(started.set_id)}</span> ·
-        <span class="tnum">${started.runs.length}</span> run(s) across the set.${
-        started.not_permitted?.length ? ` ${notPermittedHtml(started.not_permitted)}` : ''}`);
+        <span class="tnum">${started.runs.length}</span> run(s) ${started.not_permitted?.length ? `queued · ${skippedHtml(started.not_permitted)}` : 'across the set.'}`);
   watchBatch(ctx, started.set_id);
 }
 
@@ -2731,18 +2744,13 @@ function renderProgress(html) {
   if (el) el.innerHTML = `<div class="flex flex-wrap items-baseline gap-s3 text-caveat">${html}</div>`;
 }
 
+/** What is typed in the reason box: the bar is drawn again at every tick, and the words must outlive that. */
+let bulkReason = '';
+
 async function bulkDisposition(ctx, disposition) {
   const slugs = [...grid.selected];
-  const asked = await inPagePrompt({
-    title: `Mark ${slugs.length} as ${disposition}`,
-    message: `Why are these ${slugs.length} being marked "${disposition}"?\n\n`
-      + 'The reason is stored with the verdict and is what the trail is for. '
-      + 'Leave blank to record none.',
-    label: 'Reason (optional)',
-    confirmLabel: 'Mark',
-  });
-  if (asked === null) return;      // cancelled -- nothing marked
-  const reason = asked;
+  // One press marks them; the reason is what the box beside the control held, kept with each.
+  const reason = bulkReason.trim();
   const failed = [];
   const noUrl = [];
   for (const slug of slugs) {
@@ -2753,9 +2761,14 @@ async function bulkDisposition(ctx, disposition) {
       p.disposition = disposition;
     } catch (err) { failed.push(`${slug}: ${err.message}`); }
   }
+  if (!failed.length) {      // kept after a failure, so it can be shortened or tried again
+    bulkReason = '';
+    const box = document.getElementById('wl-disposition-reason');
+    if (box) box.value = '';
+  }
   const ok = slugs.length - failed.length - noUrl.length;
   note([
-    ok ? `<span class="tnum">${ok}</span> marked ${esc(disposition)}${reason ? ` — “${esc(reason)}”` : ' with no reason recorded'}` : '',
+    ok ? `<span class="tnum">${ok}</span> marked ${esc(disposition)}${reason ? ` — “${esc(reason)}”` : ' with no reason given'}` : '',
     noUrl.length ? `<span class="text-state-warn"><span class="tnum">${noUrl.length}</span> have no GitHub URL and could not be marked: ${esc(noUrl.join(', '))}</span>` : '',
     failed.length ? `<span class="text-state-warn">${esc(failed.join('; '))}</span>` : '',
   ].filter(Boolean).join(' · '));

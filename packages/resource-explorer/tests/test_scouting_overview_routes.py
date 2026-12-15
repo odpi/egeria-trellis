@@ -26,6 +26,9 @@ def registry(tmp_path):
 
 @pytest.fixture
 def client(registry, monkeypatch):
+    from tests.zone_fakes import open_access
+
+    open_access(monkeypatch, caller_if_none="run-tester")  # the run routes check start_action; these tests are about something else
     monkeypatch.setattr(
         "resource_explorer.registry.ProjectRegistry.__init__",
         lambda self, db_path=None: setattr(self, "__dict__", registry.__dict__) or None,
@@ -191,7 +194,10 @@ class TestScoutingScan:
         resp = client.post("/api/projects/not-a-real-repo/scouting-scan")
         assert resp.status_code == 404
 
-    def test_starts_a_background_scan_and_returns_immediately(self, client, registry):
+    def test_starts_a_background_scan_and_returns_immediately(self, client, registry, monkeypatch):
+        from tests.zone_fakes import open_access
+
+        open_access(monkeypatch, caller_if_none="scan-tester")     # the route checks start_action; this test is about the queueing
         with patch("resource_explorer.web.routes.projects._run_scouting_scan_background"):
             resp = client.post("/api/projects/myproj/scouting-scan")
 

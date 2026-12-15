@@ -1,4 +1,4 @@
-"""W8 row 24: every route that changes an investigation asks who is calling: its owner, or a Portal admin or curator.
+"""W8 row 24: every route that changes an investigation asks who is calling: its owner, or a member of ResourceExplorerCurators or ResourceExplorerAdmins.
 
 Before this, only Delete checked. A signed-in person who was not the owner could add or remove members, close,
 suspend or reopen it, set a disposition, bind it to an Egeria Project, promote, reclassify, relink or sync it, or

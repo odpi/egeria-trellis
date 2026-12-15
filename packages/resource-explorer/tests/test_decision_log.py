@@ -1,7 +1,7 @@
 """The decision trace's plumbing (D0): one row per choice, in the action's own transaction, under the root's visibility.
 
 Pinned here (the write points themselves are pinned in test_decision_write_points.py):
-- a choice writes exactly one row, with actor, root, kind, action, offer, choice and schema_version 1;
+- a choice writes exactly one row, with actor, root, kind, action, offer, choice and schema_version 2;
 - a failed action writes no row, and what it had already written stands as it did before the trace;
 - a failed decision row rolls the action back;
 - a write on another thread never joins the scope (it keeps its own connection, as before);
@@ -72,7 +72,7 @@ def test_one_choice_writes_one_row_with_its_parts(reg, as_owner):
         ("repo", "crm", "scouting", "disposition", "set")
     assert json.loads(row["offer_json"]) == {"options": ["using", "tracking"]}
     assert json.loads(row["choice_json"]) == {"disposition": "using"}
-    assert row["schema_version"] == dl.SCHEMA_VERSION == 1
+    assert row["schema_version"] == dl.SCHEMA_VERSION == 2
     assert row["visibility"] == "shared" and row["reason_code"] == "" and row["reason_text"] == ""
 
 

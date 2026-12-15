@@ -23,7 +23,8 @@ def _as_curator() -> dict:
     """A Portal curator's session: removal routes ask who is calling (``resource_rights``)."""
     from resource_explorer.auth import create_access_token
 
-    return {"Authorization": "Bearer " + create_access_token(user_id="cura", egeria_token="t", role="curator")}
+    return {"Authorization": "Bearer " + create_access_token(user_id="cura", egeria_token="t", role="curator",
+                                                            role_claims={"role_source": "egeria"})}
 
 
 @pytest.fixture
@@ -41,6 +42,9 @@ def registry(tmp_path):
 
 @pytest.fixture
 def client(registry, monkeypatch):
+    from tests.zone_fakes import open_access
+
+    open_access(monkeypatch, caller_if_none="run-tester")  # the run routes check start_action; these tests are about something else
     monkeypatch.setattr("resource_explorer.registry.ProjectRegistry.__init__",
                         lambda self, db_path=None: setattr(self, "__dict__", registry.__dict__) or None)
     from resource_explorer.web.app import app

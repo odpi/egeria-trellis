@@ -9,7 +9,7 @@ Two choices for an investigation that was promoted to an Egeria Project:
 
 An investigation that was never promoted has only the first choice.
 
-Who: its owner (``investigations.created_by``) or a Portal admin or curator (``workflows.curate.CURATOR_ROLES``, the
+Who: its owner (``investigations.created_by``) or an admin or curator (``workflows.curate.CURATOR_ROLES``, the
 role the rest of RE already honours as "may curate anything"). Nobody else; an ownerless investigation is an admin's.
 
 How Egeria archives (``egeria`` source, main 05a5e982, read for this change):
@@ -81,8 +81,8 @@ def _issue_117_words() -> str:
 #: Placeholder words (the WORDS table for the designer lives in the front end; these are the server's).
 WORDS = {
     "sign_in": "Sign in to delete an investigation.",
-    "not_yours": "Only the person who created this investigation, or a Portal admin or curator, can delete it.",
-    "ownerless": "This investigation has no recorded owner, so only a Portal admin or curator can delete it.",
+    "not_yours": "Only the person who created this investigation, or a member of ResourceExplorerCurators or ResourceExplorerAdmins, can delete it.",
+    "ownerless": "This investigation has no recorded owner, so only a member of ResourceExplorerCurators or ResourceExplorerAdmins can delete it.",
     "not_promoted": "This investigation was never promoted to Egeria, so there is nothing in Egeria to archive.",
     "publish_running": "A publish for this investigation is running now. Try again in a minute.",
     "project_not_ours": ("left in Egeria: this Project was already in Egeria when the investigation was linked to it, "
@@ -135,7 +135,7 @@ def delete_rights(inv: dict, identity) -> tuple[bool, str]:
     """May this caller delete this investigation? ``(allowed, words)``; words are "" when allowed.
 
     ``identity`` is ``a2a_auth.caller()``: owner = the signed-in user whose id equals ``created_by``; admin = a
-    signed-in user whose Portal role is in ``CURATOR_ROLES`` (the same override ``curation_access`` rule 2 uses)."""
+    signed-in user whose role (``egeria_roles``) is in ``CURATOR_ROLES`` (the same override ``curation_access`` rule 2 uses)."""
     from resource_explorer.investigation_rights import rights
 
     return rights(inv, identity, WORDS)       # W8 row 24: the one rule every write route asks, with Delete's words

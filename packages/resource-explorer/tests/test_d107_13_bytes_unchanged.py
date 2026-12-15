@@ -53,6 +53,10 @@ MOUNT_AT = (("limits",), ("extensions", "limits"))
 STEP_VERSIONS_BUMPED = {"trellis-step-fs-activity 0.3.0": "trellis-step-fs-activity 0.2.1",
                         "trellis-step-fs-duplicates 0.2.0": "trellis-step-fs-duplicates 0.1.1",
                         "trellis-step-fs-permissions 0.2.0": "trellis-step-fs-permissions 0.1.1"}
+#: S8g D6: the walk's listing time, said apart from hashing's, in the walk's limits (the card's and its extensions').
+LIMIT_KEYS_ADDED = ("listing_seconds",)
+#: Keys the card's walk extensions gained since the base (S8g A follow-up: the folders as one pair of counts).
+EXTENSION_KEYS_ADDED = ("folder_pair",)
 FROZEN_DAY = "2027-03-15T12:00:00+00:00"          # well after every fixture date
 
 
@@ -119,7 +123,7 @@ def _host_free(answer: str, text: str, *, live: bool) -> str:
 
 def _pin(obj):
     if isinstance(obj, dict):
-        return {k: (0.0 if k == "walk_seconds" else "2026-11-30T00:00:00" if ("ctime" in k or "creat" in k) else _pin(v))
+        return {k: (0.0 if k in ("walk_seconds", "listing_seconds") else "2026-11-30T00:00:00" if ("ctime" in k or "creat" in k) else _pin(v))
                 for k, v in obj.items()}
     if isinstance(obj, list):
         return [_pin(v) for v in obj]
@@ -199,7 +203,14 @@ def test_no_tie_renders_the_bytes_main_rendered(rendered):
                     holder = holder[step]
                 mount = holder.pop("mount")
                 assert set(mount) == MOUNT_KEYS and mount["fstype"] and mount["kind"], (path, mount)
+            for limits in (card.get("limits"), (card.get("extensions") or {}).get("limits")):
+                assert isinstance(limits, dict) and all(isinstance(limits.pop(k), float) for k in LIMIT_KEYS_ADDED), key
+            ext = card.get("extensions")
+            ext_added = {k: ext.pop(k) for k in EXTENSION_KEYS_ADDED} if isinstance(ext, dict) else {}
             assert json.dumps(card) == json.dumps(json.loads(base)), key
+            if ext_added:
+                fp = ext_added["folder_pair"]
+                assert fp is None or set(fp) == {"total", "with_files", "no_file", "words", "note"}
             assert [p["stage"] for p in added["stage_surveys"]["stages"]] == ["scouting", "discovery", "assessment", "analysis"]
             continue
         assert rendered[key] == base, key

@@ -68,6 +68,8 @@ for (const [name, call, param = 'entityType'] of CASES) {
   });
 }
 
+let BATCH_EXTRA = {};      // what a batch answer carries beside its runs
+
 test('every helper in the table is exported, and getResourceFacts (dead, defaulted) is gone', async () => {
   makeDomEnvironment(); ensureLoaderRegistered();
   const api = await import('/static/re-api.js');
@@ -116,7 +118,7 @@ function stubServer(calls) {
     if (/\/api\/(databases|filesystems)\/[^/]+\/questions/.test(u)) return ok({ questions: [q] });
     if (/\/api\/analyses\/(repo|database|filesystem)(\?|$)/.test(u)) return ok([{ id: 'a1', display_name: 'Row counts' }]);
     if (u.includes('/api/analyses/facts')) return ok({ states: {}, subjects: {} });
-    if (u.includes('/api/work-lists/runs/batch')) return ok({ set_id: 'set-1', runs: [{}, {}] });
+    if (u.includes('/api/work-lists/runs/batch')) return ok({ set_id: 'set-1', runs: [{}, {}], ...BATCH_EXTRA });
     if (u.includes('/api/work-lists/runs/sets/')) return ok({ counts: { succeeded: 2 }, finished: 2, total: 2, complete: true, unrecognised_states: [] });
     return ok({});
   };
@@ -176,6 +178,18 @@ test('a DATABASE work list "Run across" sends entity_type=database and starts th
   for (const c of calls.filter((x) => x.url.includes('/api/analyses/facts'))) {
     assert.match(c.url, /entity_type=database/, c.url);
   }
+});
+
+test('a batch that left members out says how many and why, sharing a reason', async () => {
+  const why = 'not permitted · you may not start <work> here';
+  BATCH_EXTRA = { runs: [{}], not_permitted: [{ entity_slug: 'beta', words: why }, { entity_slug: 'gamma', words: why }] };
+  try {
+    const { el, document } = await openWorkListPane('repo', ['alpha', 'beta', 'gamma']);
+    await clickRunAcross(el, document);
+    const note = el.querySelector('#wl-note').textContent.replace(/\s+/g, ' ');
+    assert.ok(note.includes('1 run(s) queued · 2 skipped, not permitted: beta, gamma · you may not start <work> here'), note);
+    assert.doesNotMatch(note, /across the set/);
+  } finally { BATCH_EXTRA = {}; }
 });
 
 test('a REPOSITORY work list still reads its columns from the repo route and runs across as repo', async () => {

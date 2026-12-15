@@ -23,6 +23,7 @@ from resource_explorer.web.routes import table_results as table_results_routes
 from resource_explorer.web.routes import start as start_routes
 from resource_explorer.web.routes import resource_rights as resource_rights_routes
 from resource_explorer.web.routes import decisions as decisions_routes
+from resource_explorer.web.routes import change_checks as change_checks_routes
 
 
 log = logging.getLogger(__name__)
@@ -565,6 +566,7 @@ app.include_router(quality_batch_routes.router, prefix="/api/quality-batch", tag
 app.include_router(start_routes.router, prefix="/api/start", tags=["start"])
 app.include_router(resource_rights_routes.router, prefix="/api/resource-rights", tags=["resource-rights"])
 app.include_router(decisions_routes.router, prefix="/api/v1/decisions", tags=["decisions"])
+app.include_router(change_checks_routes.router, prefix="/api/v1/change-checks", tags=["change-checks"])
 
 _STATIC = Path(__file__).parent / "static"
 # The files RE shares with EA (packages/trellis-ui: the looks, column resizing, markdown, the envelope renderer),

@@ -176,6 +176,9 @@ class TestCallersKeepWorking:
 
     def test_refresh_route_returns_the_result(self, tmp_path, monkeypatch):
         import asyncio
+        from tests.zone_fakes import open_access
+
+        open_access(monkeypatch, caller_if_none="run-tester")  # the run routes check start_action; these tests are about something else
         monkeypatch.setenv("REGISTRY_DATABASE_URL", f"sqlite:///{tmp_path / 'route.db'}")
         reg = ProjectRegistry()
         _project(reg, "egeria_trellis", [WEB_DOCS])

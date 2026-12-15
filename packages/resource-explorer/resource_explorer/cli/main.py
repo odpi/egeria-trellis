@@ -3471,7 +3471,101 @@ def decisions_backfill(
     if dry_run:
         typer.echo("dry run: nothing written")
     else:
-        typer.echo(f"written: {report.written} decision rows; owners set: {len(report.owners)}")
+        typer.echo(f"written: {report.written} decision rows; owners set: {len(report.owners)}; "
+                   f"reasons filled: {len(report.reasons)}")
+
+
+roles_app = typer.Typer(name="roles", help="Who may do what in RE: read from Egeria's security groups. Read-only.")
+app.add_typer(roles_app)
+
+
+@roles_app.command(name="list")
+def roles_list(
+    user: str | None = typer.Argument(None, help="read this person's account from Egeria now (your own, or anyone's if "
+                                                 "you are a platform operator); without it, what RE last read"),
+):
+    """What RE last read for each person at sign-in, or one person's role from Egeria now. Changes nothing.
+
+    ResourceExplorerAdmins gives admin, ResourceExplorerCurators curator. The groups are changed in Egeria."""
+    from resource_explorer import egeria_roles
+    from resource_explorer.registry import ProjectRegistry
+
+    if user is None:
+        rows = egeria_roles.copies(ProjectRegistry())
+        if not rows:
+            typer.echo("no one has signed in since roles are read from Egeria")
+        for who, r in rows:
+            typer.echo(f"{who}: {r.role} · read {r.checked_at[:16].replace('T', ' ')} UTC"
+                       + (f" · {', '.join(r.groups)}" if r.groups else ""))
+        return
+    from resource_explorer.cli.session import require_and_activate
+
+    me = require_and_activate(console)
+    try:
+        r = egeria_roles.role_of_account(egeria_roles.read_account(me.user_id, me.token or "", user))
+    except egeria_roles.RoleNotReadable as exc:
+        console.print(f"[red]{user}: not read: {exc}[/red]")
+        raise typer.Exit(1) from None
+    why = {"Egeria returned no account for you": "Egeria returned no such account"}.get(
+        r.why, r.why.replace("your Egeria account", "the Egeria account"))
+    typer.echo(f"{user}: {egeria_roles.words(r.role, r.source, r.checked_at, why)}"
+               + (f" · {', '.join(r.groups)}" if r.groups else ""))
+
+
+@app.command(name="check-changes")
+def check_changes(
+    kind: str = typer.Argument(..., help="repo, open_data, database or filesystem"),
+    slug: str = typer.Argument(..., help="the resource's slug"),
+    as_json: bool = typer.Option(False, "--json", help="print the answer as JSON"),
+    wait: bool = typer.Option(False, "--wait", help="if a check of it is already running, wait for that answer "
+                                                    "(up to 2 minutes) instead of refusing"),
+    method: str = typer.Option("", "--method", help="open data: portal-date or resource-headers; database: "
+                                                    "structure or statistics"),
+    depth: int | None = typer.Option(None, "--depth", help="file system: 1 or 2 folder levels (default 2)"),
+    branch: str = typer.Option("", "--branch", help="repo: the branch (default: the one last surveyed)"),
+):
+    """Ask the resource's source whether it changed since RE last read it. Re-surveys nothing.
+
+    Exit codes: 0 unchanged at the level checked, 10 changed, 20 could not tell, 2 not signed in, 3 refused
+    (no such resource, a bad option, or already checking), 1 any other failure."""
+    import json as _json
+    import time as _time
+
+    from resource_explorer import change_check as cc
+    from resource_explorer.cli.session import require_and_activate
+    from resource_explorer.registry import ProjectRegistry
+
+    identity = require_and_activate(console)
+    options: dict = {}
+    if method:
+        options["method"] = method
+    if depth is not None:
+        options["depth"] = depth
+    if branch:
+        options["branch"] = branch
+    registry = ProjectRegistry()
+    deadline = _time.monotonic() + 120
+    while True:
+        try:
+            answer = cc.run_check(registry, kind, slug, options, actor=identity.user_id)
+            break
+        except cc.CheckRefused as exc:
+            running = cc.in_flight(registry, cc.normalise_kind(kind), slug) if exc.status == 409 else ""
+            if wait and running and _time.monotonic() < deadline:
+                _time.sleep(2)
+                done = cc.get_check(registry, running)
+                if done:
+                    answer = done
+                    break
+                continue
+            console.print(f"[red]{exc.words}[/red]")
+            raise typer.Exit(3) from None
+    if as_json:
+        typer.echo(_json.dumps(answer, sort_keys=True, default=str))
+    else:
+        typer.echo(cc.summary_words(answer))
+        typer.echo(f"compared: {answer['compared']} · method: {answer['method']} · {answer['basis'] or 'no basis'}")
+    raise typer.Exit(cc.EXIT_CODES[answer["result"]])
 
 
 if __name__ == "__main__":

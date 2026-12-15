@@ -147,3 +147,13 @@ test('what the server says is escaped', () => {
   const html = S.outcomeHtml({ set: 's', per_member: 1, rollups: 1, step_annotations: [rec('<img onerror=x>', 'measured', '<b>x</b>'), rec('s', 'measured', 'ok')] });
   assert.doesNotMatch(html, /<img|<b>/);
 });
+
+test('members the person may not start work on are counted and named with the reason; a run with none says nothing', () => {
+  const out = { set: 's', per_member: 1, rollups: 1, step_annotations: [rec('a', 'measured', 'ok'), rec('s', 'measured', 'ok')] };
+  const html = S.outcomeHtml({ ...out, skipped: 1, not_permitted: [{ entity_slug: 'b', words: 'not permitted · <i>not the owner</i>' }] });
+  assert.match(html.replace(/<[^>]*>/g, ''), /1 skipped, not permitted: b · /);
+  assert.match(html, /not the owner/);
+  assert.match(html, /The results are for the other members only\./);
+  assert.doesNotMatch(html, /<i>/);
+  assert.doesNotMatch(S.outcomeHtml({ ...out, skipped: 0, not_permitted: [] }), /skipped/);
+});

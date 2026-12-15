@@ -85,7 +85,9 @@ def test_the_work_lists_page_offers_the_set_step_priced_and_runs_it(registry, mo
     from fastapi.testclient import TestClient
 
     from resource_explorer.web.routes import work_lists as routes
+    from tests.zone_fakes import open_access
 
+    open_access(monkeypatch, caller_if_none="erinoverview")  # the run checks start_action; this test is about something else
     m = _manifest()
     wl = {"slug": SET, "entity_type": "database", "members": [{"entity_slug": s, "entity_type": "database"} for s in "abc"]}
 

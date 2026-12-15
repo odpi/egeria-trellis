@@ -198,7 +198,10 @@ class TestRunControlsMatchRunners:
         from resource_explorer.web.app import app
         return TestClient(app)
 
-    def test_every_offered_run_control_has_a_runner_and_every_other_is_rejected(self, registry, client):
+    def test_every_offered_run_control_has_a_runner_and_every_other_is_rejected(self, registry, client, monkeypatch):
+        from tests.zone_fakes import open_access
+
+        open_access(monkeypatch, caller_if_none="run-tester")  # the run routes check start_action; these tests are about something else
         from resource_explorer.surveyors.database.database_surveyor import DATABASE_SURVEYOR_STEP_MAP
         from resource_explorer.surveyors.database.db_derived import DB_DERIVED_ANALYSES
 

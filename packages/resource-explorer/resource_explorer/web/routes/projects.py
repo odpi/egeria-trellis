@@ -711,11 +711,14 @@ async def run_scouting_scan(slug: str) -> ScoutingScanStarted:
     """
     from resource_explorer.activity_logger import log_survey
     from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.web.routes.curate import authorize_resource_write
 
     registry = ProjectRegistry()
     project = registry.get(slug)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project '{slug}' not found")
+
+    await authorize_resource_write(registry, "repo", slug, write="start_action")     # the file systems' start rule
 
     activity_id = log_survey(
         registry, entity_type="repo", entity_slug=slug,
@@ -730,6 +733,24 @@ async def run_scouting_scan(slug: str) -> ScoutingScanStarted:
     log.info("enqueued scouting_scan run %s for %s (activity %s)", run_id, slug, activity_id)
 
     return ScoutingScanStarted(slug=slug, activity_id=activity_id, run_id=run_id)
+
+
+@router.post("/{slug}/read-code-again", response_model=ScoutingScanStarted)
+async def read_code_again(slug: str) -> ScoutingScanStarted:
+    """Queue the survey steps that read this repository's code, over its code as it is now (repo_read_again): the card's
+    "Survey again" after a Check for changes found that the code changed. The Scouting scan reads no code. Who may start
+    it: the file systems' rule (`start_action`); 403 with the reason."""
+    from resource_explorer import repo_read_again
+    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.web.routes.curate import authorize_resource_write
+
+    registry = ProjectRegistry()
+    project = registry.get(slug)
+    if not project:
+        raise HTTPException(status_code=404, detail=f"Project '{slug}' not found")
+    await authorize_resource_write(registry, "repo", project.slug, write="start_action")
+    got = repo_read_again.start(registry, project, requested_by=_requested_by())
+    return ScoutingScanStarted(slug=project.slug, activity_id=got["activity_id"], run_id=got["run_id"])
 
 
 class QuestionChecklistEntry(BaseModel):
@@ -901,6 +922,7 @@ async def run_single_analysis(slug: str, analysis_id: str,
     """
     from resource_explorer.activity_logger import log_analysis_run
     from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.web.routes.curate import authorize_resource_write
 
     if publish is not None and publish not in ("wait", "background"):
         raise HTTPException(
@@ -912,6 +934,7 @@ async def run_single_analysis(slug: str, analysis_id: str,
     project = registry.get(slug)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project '{slug}' not found")
+    await authorize_resource_write(registry, "repo", project.slug, write="start_action")     # the file systems' start rule
 
     # action:"ingest" (currently just rag_ingestion) isn't a SurveyOrchestrator
     # step at all — it re-embeds content into pgvector via IncrementalIndexer,
@@ -1404,9 +1427,13 @@ class RefreshResult(BaseModel):
 async def refresh_project(slug: str) -> RefreshResult:
     """Incremental re-index + data profiling, runs synchronously in a thread."""
     from resource_explorer.registry import ProjectRegistry
-    project = ProjectRegistry().get(slug)
+    from resource_explorer.web.routes.curate import authorize_resource_write
+
+    registry = ProjectRegistry()
+    project = registry.get(slug)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project '{slug}' not found")
+    await authorize_resource_write(registry, "repo", project.slug, write="start_action")     # the file systems' start rule
 
     output_lines: list[str] = []
     outcome: list[str] = []
@@ -1668,11 +1695,13 @@ async def run_scoped_analysis(slug: str, analysis_id: str, body: ScopedAnalysisR
         REPO_ANALYSIS_SOURCE_STEPS,
     )
     from resource_explorer.surveyors.survey_orchestrator import SurveyOrchestrator
+    from resource_explorer.web.routes.curate import authorize_resource_write
 
     registry = ProjectRegistry()
     project = registry.get(slug)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project '{slug}' not found")
+    await authorize_resource_write(registry, "repo", project.slug, write="start_action")     # the file systems' start rule
 
     sub_resource = next(
         (r for r in registry.list_sub_resources("repo", slug) if r["locator"] == body.locator), None,

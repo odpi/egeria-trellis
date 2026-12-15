@@ -153,6 +153,23 @@ test('above the threshold the survey asks once; Cancel starts nothing', async ()
   assert.ok(y.calls.some((c) => c.method === 'POST' && /\/stage-survey$/.test(c.url)));
 });
 
+test('S8g C1: over a network mount, not measured there, the survey asks once with its caps and why', async () => {
+  const view = VIEW();
+  const a = view.stage_surveys.stages.find((x) => x.stage === 'assessment');
+  Object.assign(a, { ask: true, ask_why: 'reads file contents over SMB; how long that takes here is not measured yet',
+    estimate: { seconds: null, words: 'reads at most 2.1 GB or 300 s of hashing · not measured yet' } });
+  const s = await setUp('assessment', { view });
+  assert.match(text(s.host.querySelector('[data-fs-stage-cost]')), /before it starts: reads at most 2\.1 GB or 300 s of hashing · not measured yet/);
+  const { asked, stop } = autoAnswerConfirm(s.document, { answer: false });
+  runBtn(s.host, 'assessment').click();
+  await tick(200);
+  stop();
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /This survey reads file contents over SMB; how long that takes here is not measured yet\. Before it starts: reads at most 2\.1 GB or 300 s of hashing · not measured yet\./);
+  assert.doesNotMatch(asked[0], /above the .*-minute mark/, 'not a measured cost: never said as one');
+  assert.equal(s.calls.filter((c) => c.method === 'POST').length, 0, 'nothing started');
+});
+
 test('Assessment says personal or sensitive data needs Match data classes, and offers that press', async () => {
   const { host, calls } = await setUp('assessment');
   const line = host.querySelector('[data-fs-stage-sensitive]');

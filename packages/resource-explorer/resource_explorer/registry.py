@@ -6304,6 +6304,9 @@ class ProjectRegistry:
         "first_index",
         # Rebuilding a repository's chat index from scratch, alongside the live one (reindex.py, R1b).
         "reindex",
+        # One member's Check for changes, from "Check all for changes" on a work list or investigation
+        # (change_check.py, run by run_queue._handle_change_check_run). Reads the source; writes no survey.
+        "change_check_run",
     )
 
     #: States that occupy a user's one fairness slot.
@@ -6824,6 +6827,10 @@ class ProjectRegistry:
                        updated_at = excluded.updated_at""",
                 (key, value, datetime.utcnow().isoformat()),
             )
+
+    def delete_setting(self, key: str) -> None:
+        with self._conn() as conn:
+            conn.execute("DELETE FROM app_settings WHERE key = ?", (key,))
 
     def add_setting_once(self, key: str, value: str) -> None:
         """Insert a setting that must never be updated: raises if the key exists. Used where each entry is
@@ -9652,9 +9659,10 @@ class ProjectRegistry:
     def query_step_runs(
         self, slug: str | None = None, step_key: str | None = None,
         surveyed_at: str | None = None, entity_type: str | None = None,
-        limit: int = 5000,
+        limit: int = 5000, not_step_key: str | None = None, metrics_like: str | None = None,
     ) -> list[dict]:
-        """Rows with `metrics`/`declared` already decoded to dicts.
+        """Rows with `metrics`/`declared` already decoded to dicts. `not_step_key` leaves one kind of row out before the
+        limit is applied; `metrics_like` is a LIKE pattern over the stored JSON text.
 
         Decoded here rather than at each call site: the column is TEXT-holding-
         JSON on both backends (see the CREATE TABLE's own note), and leaving
@@ -9668,6 +9676,12 @@ class ProjectRegistry:
             if value is not None:
                 where.append(f"{column} = ?")
                 params.append(value)
+        if not_step_key is not None:
+            where.append("step_key <> ?")
+            params.append(not_step_key)
+        if metrics_like is not None:
+            where.append("metrics LIKE ?")
+            params.append(metrics_like)
         sql = "SELECT * FROM step_runs"
         if where:
             sql += " WHERE " + " AND ".join(where)
@@ -12629,7 +12643,7 @@ class ProjectRegistry:
     def set_disposition(
         self, github_url: str, disposition: str,
         reason: str = "", decided_by: str = "", resource_slug: str = "",
-    ) -> None:
+    ) -> int:
         """Upsert the current triage disposition for a repo — repo-specific
         convenience over `set_disposition_for_entity` (entity_type='repo',
         entity_slug=`resolve_repo_entity_slug(github_url)`). Applies whether
@@ -12644,7 +12658,7 @@ class ProjectRegistry:
         themselves that this method computes once, correctly, either way."""
         key = self._normalize_github_url(github_url)
         entity_slug = self.resolve_repo_entity_slug(github_url)
-        self.set_disposition_for_entity(
+        return self.set_disposition_for_entity(
             "repo", entity_slug, disposition,
             reason=reason, decided_by=decided_by,
             github_url=key, project_slug=resource_slug,
@@ -12664,7 +12678,7 @@ class ProjectRegistry:
     def set_disposition_for_entity(
         self, entity_type: str, entity_slug: str, disposition: str,
         reason: str = "", decided_by: str = "", github_url: str = "", project_slug: str = "",
-    ) -> None:
+    ) -> int:
         """Upsert the current triage disposition for any entity — one row
         per (entity_type, entity_slug), overwriting any prior decision
         (unlike the append-only findings/metrics tables, there's only ever
@@ -12675,7 +12689,10 @@ class ProjectRegistry:
         generalized primitive (Backlog.md, "Disposition is NOT fixed
         here", 2026-09-22) — `database`/`filesystem` callers use this
         directly; repo callers go through `set_disposition`, which resolves
-        `entity_slug` and always passes `entity_type='repo'`."""
+        `entity_slug` and always passes `entity_type='repo'`.
+
+        Returns the history row's id, which the decision keeps (`history_id`) so a reader of the reason can be checked
+        against it."""
         decided_at = datetime.utcnow().isoformat()
         with self._conn() as conn:
             conn.execute(
@@ -12691,23 +12708,27 @@ class ProjectRegistry:
                        project_slug = excluded.project_slug""",
                 (entity_type, entity_slug, github_url, disposition, reason, decided_by, decided_at, project_slug),
             )
-            conn.execute(
+            made = conn.execute(
                 """INSERT INTO repo_disposition_history
                        (entity_type, entity_slug, github_url, disposition, reason, decided_by, decided_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                 (entity_type, entity_slug, github_url, disposition, reason, decided_by, decided_at),
-            )
+            ).fetchone()
+        return int(made["id"])
 
     def get_disposition_for_entity(self, entity_type: str, entity_slug: str) -> dict | None:
         """The current disposition for any entity, or None if nobody has
         ever decided on it (callers should treat that the same as
-        "undecided")."""
+        "undecided"). A reason this caller may not read is left out, with
+        `reason_hidden` set (disposition_reasons)."""
+        from resource_explorer.disposition_reasons import withhold
+
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT * FROM repo_dispositions WHERE entity_type = ? AND entity_slug = ?",
                 (entity_type, entity_slug),
             ).fetchone()
-        return dict(row) if row else None
+        return withhold(self, [dict(row)])[0] if row else None
 
     def get_dispositions_for_entities(
         self, entity_type: str, entity_slugs: list[str],
@@ -12732,8 +12753,10 @@ class ProjectRegistry:
 
         A slug with no row (nobody has ever decided) is simply absent from
         the returned dict — same "undecided" contract as the singular
-        form's `None`.
+        form's `None`. Reasons are withheld as in the singular form.
         """
+        from resource_explorer.disposition_reasons import withhold
+
         if not entity_slugs:
             return {}
         slugs = list(dict.fromkeys(entity_slugs))  # de-dup, preserve order
@@ -12744,22 +12767,30 @@ class ProjectRegistry:
                 f"AND entity_slug IN ({placeholders})",
                 tuple([entity_type, *slugs]),
             ).fetchall()
-        return {r["entity_slug"]: dict(r) for r in rows}
+        return {r["entity_slug"]: r for r in withhold(self, [dict(r) for r in rows])}
 
-    def get_disposition_history_for_entity(self, entity_type: str, entity_slug: str) -> list[dict]:
+    def get_disposition_history_for_entity(self, entity_type: str, entity_slug: str,
+                                           *, with_ids: bool = False) -> list[dict]:
         """Every disposition ever set for this entity, oldest first — backs
         the Disposition sub-tab's timeline view. `depth_offer` comes back
-        parsed (a dict) or None — never the raw JSON string."""
+        parsed (a dict) or None — never the raw JSON string. A reason this
+        caller may not read is left out, with `reason_hidden` set. The routes
+        answer `disposition_reasons.history`, which adds the ones chosen
+        inside an investigation."""
+        from resource_explorer.disposition_reasons import withhold
+
         with self._conn() as conn:
             rows = conn.execute(
-                "SELECT disposition, reason, decided_by, decided_at, depth_offer "
+                "SELECT id, entity_type, entity_slug, disposition, reason, decided_by, decided_at, depth_offer "
                 "FROM repo_disposition_history WHERE entity_type = ? AND entity_slug = ? "
                 "ORDER BY decided_at ASC",
                 (entity_type, entity_slug),
             ).fetchall()
         result = []
-        for r in rows:
-            d = dict(r)
+        for d in withhold(self, [dict(r) for r in rows]):
+            del d["entity_type"], d["entity_slug"]
+            if not with_ids:
+                del d["id"]
             raw = d.get("depth_offer")
             d["depth_offer"] = json.loads(raw) if raw else None
             result.append(d)
@@ -13612,9 +13643,9 @@ class ProjectRegistry:
         folio = self.get_or_create_folio(investigation_slug)
         if not folio:
             return {}
-        # Anything with a disposition is in scope by definition.
-        self.add_working_set_member(folio["slug"], entity_type, entity_slug,
-                                    membership_rationale=rationale)
+        # Anything with a disposition is in scope by definition. Why it is in scope is a different question from why it
+        # got this disposition, so a member already there keeps what was said for it.
+        self.add_working_set_member(folio["slug"], entity_type, entity_slug, keep_existing=True)
         with self._conn() as conn:
             existing = conn.execute(
                 """SELECT ws.slug, ws.disposition FROM working_sets ws
@@ -14697,24 +14728,24 @@ class ProjectRegistry:
                 (datetime.utcnow().isoformat(), slug),
             )
 
-    def database_slug_for_asset_guid(self, guid: str) -> str:
-        """The slug of the registered database whose Egeria Asset is `guid`, or `""` for none.
-
-        Unscoped, like `private_owner_for_entity`: the engine host asks it as a daemon, before it may
-        claim an action, to find the resource the action targets and whether it is privately owned."""
+    def resources_for_asset_guid(self, guid: str) -> list[tuple[str, str]]:
+        """Every registered resource whose Egeria Asset is `guid`, as (kind, slug): databases, then repositories, then
+        file systems, each by slug. Unscoped, like `private_owner_for_entity`: the engine host asks it as a daemon,
+        before it may claim an action, to find what the action targets and whether ANY of it is privately owned."""
         guid = (guid or "").strip()
         if not guid:
-            return ""
+            return []
+        out: list[tuple[str, str]] = []
         with self._conn() as conn:
-            row = conn.execute(
-                "SELECT slug FROM databases WHERE egeria_asset_guid = ? ORDER BY slug LIMIT 1", (guid,)
-            ).fetchone()
-        return row["slug"] if row else ""
+            for kind, table in (("database", "databases"), ("repo", "projects"), ("filesystem", "file_systems")):
+                rows = conn.execute(f"SELECT slug FROM {table} WHERE egeria_asset_guid = ? ORDER BY slug",  # noqa: S608
+                                    (guid,)).fetchall()
+                out.extend((kind, r["slug"]) for r in rows)
+        return out
 
     def repo_slug_for_asset_guid(self, guid: str) -> str:
         """The slug of the registered repository whose Egeria Asset is `guid`, or `""` for none. Unscoped, like
-        `database_slug_for_asset_guid`: the engine host asks it before it may claim an action (case 3 claims
-        repository request types), to leave a privately owned target unclaimed."""
+        `resources_for_asset_guid`, which is what the engine host asks."""
         guid = (guid or "").strip()
         if not guid:
             return ""
@@ -14772,20 +14803,6 @@ class ProjectRegistry:
                     and target.get("process_step_guid") == process_step_guid):
                 out.append(dict(row))
         return out
-
-    def resource_kind_for_asset_guid(self, guid: str) -> str:
-        """`"repo"` or `"filesystem"` when a resource of that kind is registered with this Egeria Asset GUID,
-        else `""`. Unscoped, like `database_slug_for_asset_guid`: the engine host says which kind of thing an
-        action's target is when it is not a database."""
-        guid = (guid or "").strip()
-        if not guid:
-            return ""
-        with self._conn() as conn:
-            for kind, table in (("repo", "projects"), ("filesystem", "file_systems")):
-                if conn.execute(f"SELECT 1 FROM {table} WHERE egeria_asset_guid = ? LIMIT 1",  # noqa: S608
-                                (guid,)).fetchone():
-                    return kind
-        return ""
 
     def engine_action_run_exists(self, engine_action_guid: str) -> bool:
         """Any `engine_action` runs row (in any state) whose target names this Egeria engine action."""
@@ -16677,6 +16694,15 @@ class ProjectRegistry:
         with self._conn() as conn:
             return [dict(r) for r in conn.execute(sql, tuple(params)).fetchall()]
 
+    def filesystem_walk_state_totals(self, fs_slug: str, run_id: str, hash_state: str) -> tuple[int, int]:
+        """(files, bytes) of one run's rows in one hash state, summed by the database: no per-file row is loaded."""
+        with self._conn() as conn:
+            r = conn.execute(
+                "SELECT COUNT(*) AS files, COALESCE(SUM(size_bytes), 0) AS bytes FROM filesystem_walk_files "
+                "WHERE filesystem_slug = ? AND run_id = ? AND hash_state = ?",
+                (self._normalize_slug(fs_slug), run_id, hash_state)).fetchone()
+        return int(r["files"] or 0), int(r["bytes"] or 0)
+
     def filesystem_walk_folder_totals(self, fs_slug: str, run_id: str) -> list[dict]:
         """Files and bytes held DIRECTLY in each folder of one run, derived from the stored rows (a second way to get the
         walk's folder numbers, used to prove them)."""
@@ -17413,7 +17439,9 @@ class ProjectRegistry:
             with self._conn() as conn:
                 rows = conn.execute(
                     "SELECT step_key, surveyed_at FROM step_runs "
-                    "WHERE entity_type = ? AND slug = ? "
+                    # A Check for changes (change_check.py) is kept here but surveys nothing: counted, it would stand
+                    # in for the steps of any survey written within two hours of it (_covered_by_step_runs).
+                    "WHERE entity_type = ? AND slug = ? AND step_key <> 'change_check' "
                     "ORDER BY surveyed_at DESC LIMIT ?",
                     (entity_type, slug, limit),
                 ).fetchall()

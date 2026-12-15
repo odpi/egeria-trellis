@@ -169,6 +169,7 @@ class CallerIdentity:
     auth_source: str  # "app-jwt" | "egeria-token" | "anonymous"
     role: str = "user"
     display_name: str = ""
+    role_words: str = ""  # the role and where it came from, for a refusal's words (egeria_roles.words)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -348,14 +349,16 @@ def authenticate(
             # pre-merge session or CLI file may name it) — Brief L round 2. Raises
             # DaemonSignInRefused, which the middleware answers with 403.
             from resource_explorer.egeria_clients import refuse_daemon_sign_in
+            from resource_explorer.egeria_roles import role_of_claims, session_words
 
             refuse_daemon_sign_in(str(payload.get("user_id") or payload.get("sub") or ""))
             return CallerIdentity(
                 user_id=str(payload.get("user_id") or payload.get("sub") or "unknown"),
                 egeria_token=payload.get("egeria_token") or None,
                 auth_source="app-jwt",
-                role=str(payload.get("role") or "user"),
+                role=role_of_claims(payload),
                 display_name=str(payload.get("display_name") or ""),
+                role_words=session_words(payload),
             )
 
     # 2. A raw Egeria bearer token — validated against the view server, once. RE's own daemon

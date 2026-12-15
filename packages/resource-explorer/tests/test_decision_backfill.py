@@ -2,8 +2,8 @@
 
 Pinned: running it twice adds nothing; the dry run writes nothing; every row says ``source='backfill'``, an offer of
 ``not_recorded``, the source's own time, an actor only where recorded (``unknown`` otherwise), a root only where
-recorded (``unfiled`` otherwise); a private investigation's history stays its owner's; a note's text and a disposition's
-reason never appear, and a long description keeps only its first 200 characters; disposition changes chain by
+recorded (``unfiled`` otherwise); a private investigation's history stays its owner's; a note's text never appears, a
+disposition's reason appears only as its own decision's reason (project owner, 2026-12-15), and a long description keeps only its first 200 characters; disposition changes chain by
 ``outcome_of``; history at or after the first live decision is left to the live trace; an ownerless investigation gets
 an owner only from a recorded creator.
 """
@@ -20,7 +20,7 @@ from resource_explorer.registry import ProjectRegistry
 
 OWNER, OTHER = "owen", "olive"
 NOTE = "a private note the journal kept: never copied"
-REASON = "a disposition reason a person typed: never copied"
+REASON = "a disposition reason a person typed: kept as the reason, nowhere else"
 OLD = "2026-01-0{}T10:00:00+00:00"
 
 
@@ -146,10 +146,12 @@ def test_a_private_investigations_history_stays_private(reg):
     assert all(x["visibility"] == "creator-only" for x in mine)
 
 
-def test_no_text_a_person_wrote_is_copied(reg):
+def test_no_text_a_person_wrote_is_copied_but_a_dispositions_reason_as_its_reason(reg):
     r, _shared, private = reg
     bf.run(r, dry_run=False)
-    dump = json.dumps(_decisions(r))
+    rows = _decisions(r)
+    assert [x["reason_text"] for x in rows if x["kind"] == "disposition"] == [REASON, REASON]
+    dump = json.dumps([{k: v for k, v in x.items() if k != "reason_text" or x["kind"] != "disposition"} for x in rows])
     assert NOTE not in dump and REASON not in dump and "d" * 600 not in dump
     created = next(x for x in _decisions(r) if x["action"] == "create" and x["entity_slug"] == private)
     assert json.loads(created["choice_json"])["description"]["new"] == {"head": "d" * 200, "more": 400, "length": 600}
@@ -248,3 +250,25 @@ def test_an_entry_on_an_investigation_that_no_longer_exists_is_creator_only(reg)
     assert "gone1" not in json.dumps(dl.list_decisions(r, user_id=OTHER, limit=1000))
     assert "gone1" in json.dumps(dl.list_decisions(r, user_id=OWNER, limit=1000)), "its author still sees it"
 
+
+
+def test_a_resource_in_two_lists_of_one_investigation_is_counted_as_the_one_row_written(reg):
+    """Found on a real run: the dry run said 355 and the run wrote 350, because five resources were each in two resource
+    lists of one investigation. A membership is keyed investigation:type:slug, so the pair is ONE decision: the dry run
+    counts it once, the write writes it once (the earliest), and the fold is said in the report."""
+    r, _shared, private = reg
+    with r._conn() as c:
+        c.execute("INSERT INTO working_sets (slug, display_name, created_at) VALUES ('ws-second', 'ws2', ?)",
+                  (OLD.format(2),))
+        c.execute("INSERT INTO investigation_resource_lists (investigation_slug, working_set_slug, added_at) "
+                  "VALUES (?, 'ws-second', ?)", (private, OLD.format(2)))
+        c.execute("INSERT INTO working_set_members (working_set_slug, entity_type, entity_slug, state, added_at) "
+                  "VALUES ('ws-second', 'repo', 'crm', 'in-scope', ?)", (OLD.format(2),))     # earlier than ws-private's
+    dry = bf.run(r, dry_run=True)
+    assert dry.planned[("investigation_members", "define")] == 1
+    assert dry.skipped["investigation_members: the same member more than once (one decision kept, the earliest)"] == 1
+    real = bf.run(r, dry_run=False)
+    members = [d for d in _decisions(r) if d["source_key"].startswith("investigation_members:")]
+    assert len(members) == dry.planned[("investigation_members", "define")] == 1
+    assert bf._when(members[0]["ts"]) == bf._when(OLD.format(2))   # the earliest of the two
+    assert real.written == sum(dry.planned.values()) + len(dry.owners)

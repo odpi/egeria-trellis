@@ -761,6 +761,7 @@ async def run_survey(slug: str) -> SurveyOnlyResult:
     Survey Report tab refreshes automatically after this call completes.
     """
     project, registry = _get_project_or_404(slug)
+    await _authorize(registry, "repo", slug, "start_action")        # as every other run of a survey asks
 
     try:
         from resource_explorer.surveyors.survey_orchestrator import SurveyOrchestrator
@@ -909,6 +910,7 @@ async def resurvey_repo(slug: str, request: Request, req: ResurveyRequest | None
     from resource_explorer import repo_publish
     _project, registry = _get_project_or_404(slug)
     author = _publish_author(request, "re-survey")
+    await _authorize(registry, "repo", slug, "start_action")        # as every other run of a survey asks
     try:
         return await asyncio.to_thread(
             repo_publish.resurvey, registry, slug, author, (req.steps if req else None) or None)

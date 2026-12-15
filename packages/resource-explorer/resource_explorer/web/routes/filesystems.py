@@ -823,7 +823,7 @@ def sub_resource_options(slug: str, locator: str, current: str = "") -> dict:
                     choice=lambda kw, r: {"locator": kw["req"].locator, "made": decision_log.refs(r, "slug", "entity_type")})
 def make_sub_resource(slug: str, req: SubResourcePress) -> dict:
     """Make one folder of this file system a file system of its own (P1, `sub_resources.promote`). 403 with words for
-    anyone but the owner of an investigation holding the file system, or a Portal admin or curator; 400 for a folder
+    anyone but the owner of an investigation holding the file system, or an admin or curator; 400 for a folder
     outside its root; 409 for a folder already made one. Every check is made before anything is written."""
     from resource_explorer import sub_resources
     from resource_explorer.a2a_auth import caller
@@ -2161,7 +2161,8 @@ def run_filesystem_stage_survey(slug: str, body: StageSurveyBody) -> dict:
 
 
 class WithPrerequisitesBody(BaseModel):
-    #: The press to run after its missing prerequisites (step_prerequisites.PREREQUISITES): "match-classes".
+    #: The press to run after its missing prerequisites (step_prerequisites.PREREQUISITES): "match-classes" or
+    #: "profile".
     press: str
 
 
@@ -2179,9 +2180,55 @@ def run_filesystem_with_prerequisites(slug: str, body: WithPrerequisitesBody) ->
     require_resource_write(registry, "filesystem", slug, "start_action")
     if body.press not in sp.PREREQUISITES:
         raise HTTPException(status_code=422, detail=f"press must be one of: {', '.join(sp.PREREQUISITES)}; not {body.press!r}")
-    steps = sp.chain_steps(registry, slug, body.press)
+    try:
+        steps = sp.chain_steps(registry, slug, body.press)
+    except sp.CannotWalkHere as exc:
+        # S8g B1: the chain's first step would be a walk nobody can take here: refused before anything is queued.
+        raise HTTPException(status_code=409, detail=f"{body.press}: needs a walk of the folders first, and none can be "
+                                                    f"taken here · {exc}")
     out = _queue_chain(slug, "with-prerequisites", steps, {"for": body.press, "stop_on_fail": True})
     return {**out, "words": sp.words(steps)} if isinstance(out, dict) else out
+
+
+@router.get("/{slug}/hash-beyond-limits")
+def filesystem_hash_beyond_limits_offer(slug: str) -> dict:
+    """S8g C2: what "Go beyond the limits…" would do here, said before any press: the files and bytes the newest pass did
+    not hash for want of budget, the time it would take (measured here, or not), what it reads, the administrator's
+    ceiling, whether this caller may press it and why not, and the pass running now. Reads stored rows only."""
+    from resource_explorer import hash_override
+    from resource_explorer.a2a_auth import caller
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return hash_override.offer(registry, slug, caller())
+
+
+@router.post("/{slug}/hash-beyond-limits")
+def start_filesystem_hash_beyond_limits(slug: str) -> dict:
+    """S8g C2: one hash pass past the caps, for this run only, queued in the background (hash_override.start). The
+    owner of an investigation holding it, or an RE admin or curator; never past the administrator's ceiling."""
+    from resource_explorer import hash_override
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.run_queue import requested_by
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return hash_override.start(registry, slug, caller(), requested_by())
+
+
+@router.post("/{slug}/hash-beyond-limits/cancel")
+def cancel_filesystem_hash_beyond_limits(slug: str) -> dict:
+    """S8g C2: stop the running pass at its next file; the walk keeps what it hashed, and a later pass continues it."""
+    from resource_explorer import hash_override
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.run_queue import requested_by
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return hash_override.cancel(registry, slug, caller(), requested_by())
 
 
 @router.post("/{slug}/derive")

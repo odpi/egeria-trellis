@@ -171,6 +171,28 @@ def test_a_walk_that_lists_no_narrative_file_says_nothing_to_read_and_opens_none
     assert f"nothing to read · the walk of {wr.time_words(run)} found no narrative file" in row["summary"]
 
 
+def test_a_fresh_walk_a_later_check_found_changed_is_not_used_again(world, walks):
+    """Survey again after "Check for changes" said changed: the tree is walked, not answered from the changed walk."""
+    from resource_explorer import change_check as cc
+    from resource_explorer import walk_reuse as wr
+
+    registry, client, headers, trees = world
+    _walk(client, headers, "docs")
+    assert cc.run_check(registry, "filesystem", "docs")["result"] == cc.UNCHANGED
+    assert wr.fresh_walk(registry, "docs")["use"] is True, "unchanged: still used"
+    (trees["docs"] / "data" / "new.csv").write_text("z\n1\n")
+    assert cc.run_check(registry, "filesystem", "docs")["result"] == cc.CHANGED
+    got = wr.fresh_walk(registry, "docs")
+    assert got["use"] is False and "found changes since the walk of" in got["why"]
+    _, step = _plan_step(client, headers, "docs", "discovery", "heads")
+    assert not step["estimate"]["words"].startswith("uses the walk of")
+
+    _stage(registry, client, headers, "docs", "scouting")
+    assert walks == ["docs", "docs"], "walked again"
+    assert wr.fresh_walk(registry, "docs")["use"] is True, "the new walk can be used"
+    assert cc.run_check(registry, "filesystem", "docs")["result"] == cc.UNCHANGED, "and the change is not found again"
+
+
 def test_scouting_after_a_fresh_walk_uses_it_too_and_the_single_press_still_walks(world, walks):
     registry, client, headers, _trees = world
     _walk(client, headers, "docs")

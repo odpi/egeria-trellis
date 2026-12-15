@@ -15,7 +15,7 @@ migration.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from resource_explorer import decision_log
@@ -25,8 +25,8 @@ router = APIRouter()  # prefix/tags applied in web/app.py, matching every other 
 
 def _require_change(slug: str):
     """W8 row 24: the front of every write route that changes an investigation. The row (404 when missing or not
-    visible to the caller, exactly as `get_investigation`), then the caller's rights (403 with words: the owner, or a
-    Portal admin or curator; `investigation_rights`). A refusal changes nothing: it is asked before any write."""
+    visible to the caller, exactly as `get_investigation`), then the caller's rights (403 with words: the owner, or an
+    admin or curator; `investigation_rights`). A refusal changes nothing: it is asked before any write."""
     from resource_explorer.a2a_auth import caller
     from resource_explorer.investigation_rights import change_rights
 
@@ -329,7 +329,7 @@ class OwnerBody(BaseModel):
                     choice=lambda kw, r, pre: {"owner": {"old": (pre["item"].get("created_by") or ""),
                                                          "new": kw["body"].owner.strip()}})
 async def set_owner(slug: str, body: OwnerBody) -> dict:
-    """Give an investigation an owner, or change it: a Portal admin's or curator's act alone (403 with words for
+    """Give an investigation an owner, or change it: an admin's or curator's act alone (403 with words for
     anyone else). An ownerless investigation is otherwise only theirs to change."""
     from resource_explorer.a2a_auth import caller
     from resource_explorer.investigation_rights import owner_rights
@@ -655,7 +655,7 @@ async def delete_investigation_preview(slug: str) -> dict:
                     choice=lambda kw, r, pre: {"deleted": True, "in_egeria_too": bool(kw.get("egeria")),
                                                "status_before": pre["item"].get("status", "")})
 async def delete_investigation(slug: str, egeria: bool = False, confirmed: str = "") -> dict:
-    """Delete an investigation: permanent in Resource Explorer. Its owner or a Portal admin or curator only.
+    """Delete an investigation: permanent in Resource Explorer. Its owner or an admin or curator only.
 
     `?egeria=false` (default) deletes in Resource Explorer only: the Egeria Project, its working-set Collection and
     its journal Notes stay in Egeria. `?egeria=true` ARCHIVES in Egeria (never deletes): the Project, with everything
@@ -841,28 +841,51 @@ async def get_dispositions(slug: str) -> dict:
     return reg.investigation_dispositions(slug)
 
 
+#: The response header naming the decision a disposition route has just recorded.
+DECISION_HEADER = "X-RE-Decision"
+
+
+class DispositionReason(BaseModel):
+    reason: str = ""
+
+
 @router.post("/{slug}/dispositions/{entity_type}/{entity_slug}")
 @decision_log.route("disposition", lambda kw: "set" if kw.get("disposition") else "clear", atomic=True,
                     entity_type=lambda kw: kw["entity_type"], entity_slug=lambda kw: kw["entity_slug"],
                     stage="investigation", root=lambda kw: ("investigation", kw["slug"]),
                     offer=lambda kw: decision_log.working_set_offer(),
-                    choice=lambda kw, r: {"disposition": kw.get("disposition") or "undecided"})
+                    choice=lambda kw, r: {"disposition": kw.get("disposition") or "undecided"},
+                    reason=lambda kw: decision_log.body_of(kw).get("reason") or "")
 async def set_disposition(slug: str, entity_type: str, entity_slug: str,
-                          disposition: str = "", rationale: str = "") -> dict:
-    """Set (or clear) a resource's disposition within this investigation.
+                          disposition: str = "", body: DispositionReason | None = None,
+                          request: Request = None, response: Response = None) -> dict:
+    """Set (or clear) a resource's disposition within this investigation, with the reason in the body when one is given.
 
     Clearing leaves it in the Folio — in scope, unjudged — rather than removing
     it, because "we have not decided yet" is a real state and losing the
     resource would be the wrong way to express it.
     """
+    from resource_explorer import disposition_reasons
+
     reg, _inv = _require_change(slug)
+    if {"rationale", "reason"} & set(request.query_params if request is not None else ()):
+        # An address is kept by proxies and logs. The refusal does not repeat what was sent.
+        raise HTTPException(status_code=400, detail="Send the reason in the request body, not in the address. "
+                                                    "Nothing was changed.")
+    try:
+        reason = disposition_reasons.check(body.reason if body else "")
+    except disposition_reasons.ReasonRefused as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     if disposition and disposition != "undecided" and disposition not in reg.WORKING_SET_DISPOSITIONS:
         raise HTTPException(
             status_code=400,
             detail=f"unknown disposition '{disposition}'; valid: {list(reg.WORKING_SET_DISPOSITIONS)}",
         )
+    if response is not None:
+        # The answer's keys are dispositions, so the decision is named beside it: a reason may be added to it later.
+        response.headers[DECISION_HEADER] = decision_log.current_id()
     return reg.set_investigation_disposition(slug, entity_type, entity_slug,
-                                             disposition, rationale=rationale)
+                                             disposition, rationale=reason)
 
 
 @router.get("/{slug}/next-steps")
