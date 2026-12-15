@@ -15,6 +15,10 @@ Never a silent zero:
 - no stat fields (no row carries a mode): ``not_established``, "no stat fields";
 - a walk of an object store (every row's mode is "not reported by this source", the S3 walk's own words):
   ``not_established``, "not established · S3 objects carry no POSIX permissions";
+- the mount the walk read (the library's `filesystem_mount`): on an SMB or NFS mount the owners and modes are the
+  mount's, not the files', so both are ``not_established``, "not measured on an SMB mount: <why>"; where the mount
+  type is not recorded or not known, the counts are shown with "mount type not recorded; on a network mount these
+  may be faked"; on a local disk they are shown as measured. The value's "Mount Type" says which;
 - the walk classifies a name only when hashing is on (a link, or a walk with hashing off, leaves it unclassified):
   with no name classified, the sensitive measure is ``not_established``; unclassified files are counted on it.
 """
@@ -31,6 +35,67 @@ NOT_REPORTED = "not reported by this source"
 NO_POSIX_WORDS = "S3 objects carry no POSIX permissions"
 #: Hash states that mean the walk did NOT apply its secret-name rule to the file.
 UNCLASSIFIED = ("hashing_off", "symlink", "not_attempted")
+
+
+# ── what kind of mount the walk read (D2/D7) ──
+#: On these mounts the values are the mount's, not the files': said as "not measured on an SMB mount: <why>".
+FAKED_WHY = {
+    "SMB": "{what} on an SMB mount are set by the client from the mount's own options and cache, not read from the files",
+    "NFS": "{what} on an NFS mount are the server's as the client caches them, and may be remapped or never updated",
+}
+MAYBE_FAKED = "on a network mount these may be faked"
+
+
+def _a(word: str) -> str:
+    return f"an {word}" if word[:1].upper() in "AEFHILMNORSX" else f"a {word}"
+
+
+def _mount(inputs, slug: str, run_id: str) -> dict:
+    """The mount the walk read (the library's `filesystem_mount`): a host without the read, or a read that fails, is
+    "not recorded", which is said with the values, never taken as local."""
+    unknown = {"kind": "not_recorded", "family": "", "fstype": "", "source": "", "seen_at": ""}
+    read = getattr(inputs.ods, "filesystem_mount", None)
+    if read is None:
+        return unknown
+    try:
+        return read(slug, run_id)
+    except Exception:  # noqa: BLE001 -- not knowing the mount is said with the values, not a failure of the measure
+        return unknown
+
+
+def _mount_type(m: dict) -> str:
+    """The value's "Mount Type": "local disk", the network family ("SMB"), "not known (<type>)" or "not recorded"."""
+    if m["kind"] == "local":
+        return "local disk"
+    if m["kind"] == "network":
+        return m["family"]
+    return f"not known ({m['fstype']})" if m["kind"] == "unknown" else "not recorded"
+
+
+def _as_of(m: dict) -> str:
+    """Where the mount fact comes from, when it is not this walk's own record."""
+    if m["source"] == "file_system":
+        return f" (the mount as recorded {m['seen_at'][:10] or 'earlier'}, not on this walk)"
+    return " (as declared at registration, not detected)" if m["source"] == "registration" else ""
+
+
+def _not_measured_here(m: dict, what: str) -> tuple[str, str] | None:
+    """(summary, reason) when the mount fakes `what`; None when the values can be shown."""
+    if m["kind"] != "network" or m["family"] not in FAKED_WHY:
+        return None
+    why = FAKED_WHY[m["family"]].format(what=what)
+    return f"not measured on {_a(m['family'])} mount: {why}", f"{why}{_as_of(m)}"
+
+
+def _mount_caveat(m: dict) -> str:
+    """Words added to shown values: '' on a local disk."""
+    if m["kind"] == "local":
+        return ""
+    if m["kind"] == "network":
+        return f"; read on {_a(m['family'])} mount{_as_of(m)}: these may not be the files' own"
+    if m["kind"] == "unknown":
+        return f"; mount type not known ({m['fstype']}); {MAYBE_FAKED}"
+    return f"; mount type not recorded; {MAYBE_FAKED}"
 
 
 def _n(count: int, noun: str) -> str:
@@ -74,8 +139,17 @@ def run(inputs) -> list[dict]:
                      "summary": "the walk found no files"}]
         return [_absent(slug, why, "no stat fields"), _absent(slug, why, "no stat fields", SENSITIVE)]
 
+    mount = _mount(inputs, slug, walk["run_id"])
+    faked = _not_measured_here(mount, "owners and modes")
+    if faked:
+        summary, why = faked
+        out = {"scope": slug, "state": "not_established", "reason": f"the walk of {walk['run_id']}: {why}",
+               "summary": summary}
+        return [out, {**out, "measure": SENSITIVE}]
+    caveat = _mount_caveat(mount)
     modes = Counter(r["mode_octal"] for r, _ in stat_rows)
-    common = {"asOf": walk["run_id"], "Files Walked": len(rows), "Files Without Mode": len(rows) - len(stat_rows)}
+    common = {"asOf": walk["run_id"], "Files Walked": len(rows), "Files Without Mode": len(rows) - len(stat_rows),
+              "Mount Type": _mount_type(mount)}
     value = {**common,
              "Distinct Owners": len({r.get("owner_name") for r, _ in stat_rows if r.get("owner_name")}),
              "Distinct Groups": len({r.get("group_name") for r, _ in stat_rows if r.get("group_name")}),
@@ -88,11 +162,11 @@ def run(inputs) -> list[dict]:
     here = {"scope": slug, "state": "measured", "value": value,
             "summary": (f"{_n(value['Distinct Owners'], 'owner')}, {_n(value['Distinct Groups'], 'group')}; "
                         f"{value['World Readable Files']:,} of {_n(len(stat_rows), 'file')} world-readable, "
-                        f"{value['World Writable Files']:,} world-writable")}
-    return [here, _sensitive(slug, walk, stat_rows, common)]
+                        f"{value['World Writable Files']:,} world-writable{caveat}")}
+    return [here, _sensitive(slug, walk, stat_rows, common, caveat)]
 
 
-def _sensitive(slug: str, walk: dict, stat_rows: list, common: dict) -> dict:
+def _sensitive(slug: str, walk: dict, stat_rows: list, common: dict, mount_caveat: str = "") -> dict:
     classified = [(r, b) for r, b in stat_rows if (r.get("hash_state") or "not_attempted") not in UNCLASSIFIED]
     unclassified = len(stat_rows) - len(classified)
     if not classified:
@@ -104,7 +178,7 @@ def _sensitive(slug: str, walk: dict, stat_rows: list, common: dict) -> dict:
              "Secret Named Files": sum(1 for r, _ in classified if r.get("hash_state") == "secret_name"),
              "Files Whose Names Were Not Classified": unclassified, "basis": SENSITIVE_BASIS}
     caveat = (f"; {unclassified:,} {'file name' if unclassified == 1 else 'file names'} not classified, so not checked"
-              if unclassified else "")
+              if unclassified else "") + mount_caveat
     if found:
         return {"scope": slug, "state": "measured", "measure": SENSITIVE, "value": value,
                 "summary": (f"{found:,} world-readable file{'s' if found != 1 else ''} with a secret-looking name: "

@@ -13,7 +13,8 @@ Never a silent zero:
 - no file hashed on the newest walk ("no hashes": hashing off, every file over the limit, ...): ``not_established``,
   naming why from the walk's own hash states;
 - no other registered file system has hashed files: ``not_established`` for the cross-file-system measure;
-- files the walk did not hash are counted on every result: a duplicate among them cannot be seen.
+- files the walk did not hash are counted on every result: a duplicate among them cannot be seen, and the result says
+  how much it compared ("compared 120 of 2,400 files (5% of bytes)", its "Coverage").
 Empty files all share one content and are never counted as duplicates; they are counted apart.
 """
 from __future__ import annotations
@@ -43,6 +44,24 @@ def _n(count: int, one: str, many: str) -> str:
     return f"{count:,} {one if count == 1 else many}"
 
 
+def _percent(part: int, whole: int) -> str:
+    """"5%", "under 1%" (some, but less than one in a hundred), "100%" only when all; "-" when there is nothing to divide."""
+    if whole <= 0:
+        return "-"
+    if part >= whole:
+        return "100%"
+    pct = 100.0 * part / whole
+    return "under 1%" if 0 < pct < 1 else f"{min(99, round(pct))}%"
+
+
+def coverage_words(hashed: list[dict], rows: list[dict]) -> str:
+    """"compared 120 of 2,400 files (5% of bytes)": how much of the walk the comparison could see. A file the walk did
+    not hash is never compared, so a capped hash pass says how little it covered rather than reading as the whole tree."""
+    total = sum(int(r.get("size_bytes") or 0) for r in rows)
+    seen = sum(int(r.get("size_bytes") or 0) for r in hashed)
+    return f"compared {len(hashed):,} of {len(rows):,} files ({_percent(seen, total)} of bytes)"
+
+
 def _not_hashed_words(states: Counter) -> str:
     return ", ".join(f"{n:,} {_WHY.get(s, s)}" for s, n in states.most_common() if s != "hashed")
 
@@ -69,9 +88,10 @@ def run(inputs) -> list[dict]:
     sets = {k: n for k, n in groups.items() if n > 1}
     copies = sum(n - 1 for n in sets.values())
     copy_bytes = sum(size * (n - 1) for (_, size), n in sets.items())
+    coverage = coverage_words(hashed, rows)
     common = {"asOf": walk["run_id"], "Files Hashed": len(hashed), "Files Not Hashed": not_hashed,
-              "Empty Files Not Compared": empty, "basis": CAVEAT}
-    caveat = f"; {_n(not_hashed, 'file', 'files')} not hashed, so not compared" if not_hashed else ""
+              "Empty Files Not Compared": empty, "Files Walked": len(rows), "Coverage": coverage, "basis": CAVEAT}
+    caveat = f"; {coverage}: {_n(not_hashed, 'file', 'files')} not hashed, so not compared" if not_hashed else ""
     value = {**common, "Duplicate Sets": len(sets), "Files In Duplicate Sets": sum(sets.values()),
              "Redundant Files": copies, "Redundant Bytes": copy_bytes}
     if sets:

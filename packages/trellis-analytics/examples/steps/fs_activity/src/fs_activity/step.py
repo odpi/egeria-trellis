@@ -18,6 +18,10 @@ Never a silent zero, and "can't tell" said when it is so:
 - no file read after its last modification: ``not_established``, "access times not recorded on this mount" (what a
   mount with access-time updates off shows; a tree nobody read since writing it would look the same, so it cannot
   be told apart and is not called cold);
+- the mount the walk read (the library's `filesystem_mount`): on an SMB or NFS mount access times are the mount's,
+  not the files', so the access measure is ``not_established``, "not measured on an SMB mount: <why>"; where the
+  mount type is not recorded or not known, it is shown with "mount type not recorded; on a network mount these may
+  be faked"; on a local disk as measured. Modified times are the files' own on every mount and are not caveated;
 - Resource Explorer's own walk reads a file to hash it, so a file the PREVIOUS walk hashed, last read at or after
   that walk's start, may show Resource Explorer's read: it is counted apart, never as hot.
 - With no earlier walk that kept rows, this walk's own hashing is a read there is to name: any access at or after this
@@ -42,6 +46,67 @@ MODIFY_BASIS = "each file's modified time as the walk's stat read it, aged at th
 ACCESS_BASIS = ("each file's access time as the walk's stat read it before the walk opened the file, aged at the "
                 "walk's own time; a mount that does not update access times, and Resource Explorer's own earlier "
                 "reads, are said rather than counted")
+
+
+# ── what kind of mount the walk read (D2/D7) ──
+#: On these mounts the values are the mount's, not the files': said as "not measured on an SMB mount: <why>".
+FAKED_WHY = {
+    "SMB": "{what} on an SMB mount are set by the client from the mount's own options and cache, not read from the files",
+    "NFS": "{what} on an NFS mount are the server's as the client caches them, and may be remapped or never updated",
+}
+MAYBE_FAKED = "on a network mount these may be faked"
+
+
+def _a(word: str) -> str:
+    return f"an {word}" if word[:1].upper() in "AEFHILMNORSX" else f"a {word}"
+
+
+def _mount(inputs, slug: str, run_id: str) -> dict:
+    """The mount the walk read (the library's `filesystem_mount`): a host without the read, or a read that fails, is
+    "not recorded", which is said with the values, never taken as local."""
+    unknown = {"kind": "not_recorded", "family": "", "fstype": "", "source": "", "seen_at": ""}
+    read = getattr(inputs.ods, "filesystem_mount", None)
+    if read is None:
+        return unknown
+    try:
+        return read(slug, run_id)
+    except Exception:  # noqa: BLE001 -- not knowing the mount is said with the values, not a failure of the measure
+        return unknown
+
+
+def _mount_type(m: dict) -> str:
+    """The value's "Mount Type": "local disk", the network family ("SMB"), "not known (<type>)" or "not recorded"."""
+    if m["kind"] == "local":
+        return "local disk"
+    if m["kind"] == "network":
+        return m["family"]
+    return f"not known ({m['fstype']})" if m["kind"] == "unknown" else "not recorded"
+
+
+def _as_of(m: dict) -> str:
+    """Where the mount fact comes from, when it is not this walk's own record."""
+    if m["source"] == "file_system":
+        return f" (the mount as recorded {m['seen_at'][:10] or 'earlier'}, not on this walk)"
+    return " (as declared at registration, not detected)" if m["source"] == "registration" else ""
+
+
+def _not_measured_here(m: dict, what: str) -> tuple[str, str] | None:
+    """(summary, reason) when the mount fakes `what`; None when the values can be shown."""
+    if m["kind"] != "network" or m["family"] not in FAKED_WHY:
+        return None
+    why = FAKED_WHY[m["family"]].format(what=what)
+    return f"not measured on {_a(m['family'])} mount: {why}", f"{why}{_as_of(m)}"
+
+
+def _mount_caveat(m: dict) -> str:
+    """Words added to shown values: '' on a local disk."""
+    if m["kind"] == "local":
+        return ""
+    if m["kind"] == "network":
+        return f"; read on {_a(m['family'])} mount{_as_of(m)}: these may not be the files' own"
+    if m["kind"] == "unknown":
+        return f"; mount type not known ({m['fstype']}); {MAYBE_FAKED}"
+    return f"; mount type not recorded; {MAYBE_FAKED}"
 
 
 def _n(count: int, noun: str) -> str:
@@ -181,6 +246,12 @@ def _access(slug, walk, previous, rows, age, hot, cold, common, inputs) -> dict:
         return _absent(slug, f"access times not recorded on this walk ({_stamp(walk['run_id'])}): it was walked before "
                              "Resource Explorer kept them, so which files were read cannot be told",
                        "access times not recorded on this walk", ACCESS)
+    mount = _mount(inputs, slug, walk["run_id"])
+    faked = _not_measured_here(mount, "access times")
+    if faked:
+        summary, why = faked
+        return {"scope": slug, "state": "not_established", "measure": ACCESS,
+                "reason": f"the walk of {_stamp(walk['run_id'])}: {why}", "summary": summary}
     if not any((r.get("accessed_at") or "") > (r.get("modified_at") or "") for r in timed):
         return _absent(slug, "access times not recorded on this mount: no file's access time is later than its "
                              "modification time, which is what a mount with access-time updates off shows; a tree "
@@ -199,7 +270,8 @@ def _access(slug, walk, previous, rows, age, hot, cold, common, inputs) -> dict:
     pairs = [(a, int(r.get("size_bytes") or 0)) for r in timed
              if r["file_path"] not in ours and (a := age(r.get("accessed_at"))) is not None]
     v = {**common, **_bands(pairs, hot, cold), "Files Without An Access Time": len(rows) - len(timed),
-         "Access Possibly Resource Explorer's Own Read": len(ours), "basis": ACCESS_BASIS}
+         "Access Possibly Resource Explorer's Own Read": len(ours), "Mount Type": _mount_type(mount),
+         "basis": ACCESS_BASIS}
     newest = _newest(r.get("accessed_at") for r in timed if r["file_path"] not in ours)
     if newest:
         # The newest read counted: one that may be Resource Explorer's own is not a read of anyone's.
@@ -209,6 +281,7 @@ def _access(slug, walk, previous, rows, age, hot, cold, common, inputs) -> dict:
         # not "no own reads": the read failed, so profile, narrative and data-class reads are not separated here
         caveat += (f"; Resource Explorer's own reads could not be read ({own_unread}), so reads by its profiles, narrative "
                    "files and data-class matches are not separated")
+    caveat += _mount_caveat(mount)
     return {"scope": slug, "state": "measured", "measure": ACCESS, "value": v,
             "summary": (f"{_n(v['Hot Files'], 'file')} read within {hot} days; {v['Cold Files']:,} not read for over "
                         f"{cold} days on the walk of {_stamp(walk['run_id'])}{caveat}")}

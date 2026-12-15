@@ -279,8 +279,9 @@ def test_duplicates_sets_copies_and_bytes_empty_files_apart(fs_steps_installed, 
     assert (v["Duplicate Sets"], v["Files In Duplicate Sets"], v["Redundant Files"], v["Redundant Bytes"]) == (
         "1", "3", "2", "200")
     assert v["Empty Files Not Compared"] == "2" and v["Files Not Hashed"] == "1"
-    assert a.summary == ("1 set of identical files: 2 copies beyond the first take 200 bytes; 1 file not hashed, so "
-                         "not compared")
+    assert a.summary == ("1 set of identical files: 2 copies beyond the first take 200 bytes; compared 6 of 7 files "
+                         "(under 1% of bytes): 1 file not hashed, so not compared")
+    assert v["Coverage"] == "compared 6 of 7 files (under 1% of bytes)" and v["Files Walked"] == "7"
     assert not leaks(out, ["a/x.csv", "big.bin", "h1"])
 
 
@@ -421,3 +422,135 @@ def test_permissions_sensitive_none_and_unclassified_names(fs_steps_installed, f
     walk(reg, "tree", "2026-10-02T00:00:00", [row("a", state="hashing_off")])
     r = run(url, "fs_permissions")["world_readable_sensitive"]
     assert state(r) == "not_established" and "classified no file name" in r.explanation
+
+
+# ── D2/D7: the mount the walk read (the library's filesystem_mount) ──
+
+def _mounted(reg, slug, run_id, rows, fstype):
+    """A walk whose own record says what mount it read, as RE's walk writes it (walk_limits.mount)."""
+    reg.add_filesystem_walk_files(slug, run_id, rows)
+    reg.add_filesystem_survey(slug, run_id, {"surveyed_at": run_id, "total_files": len(rows),
+                                             "walk_limits": {"capped": False, "mount": {"fstype": fstype}}})
+
+
+#: What an SMB share shows the walk: every file 0755, one owner, and access times later than the modification.
+SMB_ROWS = [row(f"f{i}", mode="0755", owner="me", group="staff", mtime="2026-01-01T00:00:00",
+                atime="2026-10-09T00:00:00") for i in range(3)]
+
+
+def test_smb_mount_access_times_and_modes_are_not_measured(fs_steps_installed, fs_registry):
+    reg, url = fs_registry
+    _mounted(reg, "tree", "2026-10-10T00:00:00", SMB_ROWS, "smbfs")
+    a = run(url, "fs_activity")
+    acc = a["fs_access_activity"]
+    assert state(acc) == "not_established"
+    assert acc.summary.startswith("not measured on an SMB mount: access times on an SMB mount are set by the client")
+    assert "Hot Files" not in acc.resource_properties                   # never counted as read
+    assert state(a["fs_activity"]) == "measured"                        # modified times are the files' own
+    p = run(url, "fs_permissions")
+    for key in ("fs_permissions", "world_readable_sensitive"):
+        assert state(p[key]) == "not_established", key
+        assert p[key].summary.startswith("not measured on an SMB mount: owners and modes on an SMB mount"), p[key].summary
+
+
+def test_nfs_mount_is_not_measured_with_its_own_words(fs_steps_installed, fs_registry):
+    reg, url = fs_registry
+    _mounted(reg, "tree", "2026-10-10T00:00:00", SMB_ROWS, "nfs4")
+    acc = run(url, "fs_activity")["fs_access_activity"]
+    assert acc.summary.startswith("not measured on an NFS mount: access times on an NFS mount are the server's")
+
+
+def test_unrecorded_mount_shows_the_values_with_the_caveat_never_plain_not_measured(fs_steps_installed, fs_registry):
+    reg, url = fs_registry
+    walk(reg, "tree", "2026-10-10T00:00:00", SMB_ROWS)                   # no mount on the walk, none on the row
+    acc = run(url, "fs_activity")["fs_access_activity"]
+    assert state(acc) == "measured" and acc.resource_properties["Mount Type"] == "not recorded"
+    assert acc.summary.endswith("; mount type not recorded; on a network mount these may be faked"), acc.summary
+    p = run(url, "fs_permissions")
+    assert state(p["fs_permissions"]) == "measured" and p["fs_permissions"].resource_properties["Mount Type"] == "not recorded"
+    assert "mount type not recorded; on a network mount these may be faked" in p["fs_permissions"].summary
+    assert "mount type not recorded" in p["world_readable_sensitive"].summary
+
+
+def test_local_disk_shows_the_values_as_measured(fs_steps_installed, fs_registry):
+    reg, url = fs_registry
+    _mounted(reg, "tree", "2026-10-10T00:00:00", SMB_ROWS, "apfs")
+    acc = run(url, "fs_activity")["fs_access_activity"]
+    assert state(acc) == "measured" and acc.resource_properties["Mount Type"] == "local disk"
+    assert "mount" not in acc.summary
+    p = run(url, "fs_permissions")["fs_permissions"]
+    assert state(p) == "measured" and "mount" not in p.summary and p.resource_properties["Mount Type"] == "local disk"
+
+
+def test_unknown_type_is_named_with_the_caveat(fs_steps_installed, fs_registry):
+    reg, url = fs_registry
+    _mounted(reg, "tree", "2026-10-10T00:00:00", SMB_ROWS, "fuse.rclone")
+    acc = run(url, "fs_activity")["fs_access_activity"]
+    assert state(acc) == "measured" and acc.resource_properties["Mount Type"] == "not known (fuse.rclone)"
+    assert "mount type not known (fuse.rclone); on a network mount these may be faked" in acc.summary
+
+
+def test_the_walks_own_record_wins_over_an_older_row_value(fs_steps_installed, fs_registry):
+    reg, url = fs_registry
+    reg.update_filesystem_fields("tree", {"mount_fstype": "smbfs", "mount_server": "fileserver", "mount_share": "/share",
+                                          "mount_seen_at": "2026-09-01T00:00:00"})
+    _mounted(reg, "tree", "2026-10-10T00:00:00", SMB_ROWS, "apfs")       # copied to a local disk since
+    acc = run(url, "fs_activity")["fs_access_activity"]
+    assert state(acc) == "measured" and acc.resource_properties["Mount Type"] == "local disk"
+
+
+def test_an_older_walk_falls_back_to_the_row_said_as_of_its_date(fs_steps_installed, fs_registry):
+    reg, url = fs_registry
+    reg.update_filesystem_fields("tree", {"mount_fstype": "smbfs", "mount_server": "fileserver", "mount_share": "/share",
+                                          "mount_seen_at": "2026-09-01T00:00:00"})
+    walk(reg, "tree", "2026-10-10T00:00:00", SMB_ROWS)                   # a walk from before walks recorded it
+    acc = run(url, "fs_activity")["fs_access_activity"]
+    assert state(acc) == "not_established" and acc.summary.startswith("not measured on an SMB mount:")
+    assert "(the mount as recorded 2026-09-01, not on this walk)" in acc.explanation, acc.explanation
+
+
+def test_the_mount_read_names_no_server_share_or_path(fs_registry):
+    from trellis_analytics_re.ods import OdsReader
+
+    reg, url = fs_registry
+    reg.update_filesystem_fields("tree", {"mount_fstype": "smbfs", "mount_server": "fileserver", "mount_share": "/share",
+                                          "mount_point": "/Volumes/share", "mount_seen_at": "2026-09-01T00:00:00"})
+    m = OdsReader(url).filesystem_mount("tree", "")
+    assert m == {"kind": "network", "family": "SMB", "fstype": "smbfs", "source": "file_system",
+                 "seen_at": "2026-09-01T00:00:00"}
+    assert not any(n in json.dumps(m) for n in ("fileserver", "/share", "/Volumes"))
+    assert OdsReader(url).filesystem_mount("other", "")["kind"] == "not_recorded"
+
+
+def test_a_declared_network_reach_is_said_as_declared(fs_steps_installed, fs_registry, tmp_path):
+    from resource_explorer.registry import FileSystemEntity
+
+    reg, url = fs_registry
+    reg.register_filesystem(FileSystemEntity(slug="declared", display_name="declared", local_mount_point=str(tmp_path),
+                                             reach_mode="mount", mount_kind="smb"))   # a person said so at registration
+    walk(reg, "declared", "2026-10-10T00:00:00", SMB_ROWS)
+    acc = run(url, "fs_activity", slug="declared")["fs_access_activity"]
+    assert state(acc) == "not_established" and "(as declared at registration, not detected)" in acc.explanation
+
+
+def test_duplicates_say_how_much_they_compared_and_a_full_pass_says_all(fs_steps_installed, fs_registry):
+    """A capped hash pass compares a fraction of the tree: "compared K of M files (P% of bytes)" on the result and on
+    its published row (the extent's "Coverage"), never read as the whole tree."""
+    reg, url = fs_registry
+    walk(reg, "tree", "2026-10-01T00:00:00", [row(f"h{i}", size=10, digest=f"d{i}", state="hashed") for i in range(5)]
+         + [row(f"o{i}", size=10, state="over_budget") for i in range(15)])
+    out = run(url, "fs_duplicates")
+    a, e = out["fs_duplicates"], out["fs_duplicates_elsewhere"]
+    assert a.resource_properties["Coverage"] == "compared 5 of 20 files (25% of bytes)"
+    assert "compared 5 of 20 files (25% of bytes): 15 files not hashed, so not compared" in a.summary
+    assert "compared 5 of 20 files (25% of bytes)" in e.resource_properties.get("Coverage", "") or state(e) == "not_established"
+    walk(reg, "tree", "2026-10-02T00:00:00", [row(f"h{i}", size=10, digest=f"d{i}", state="hashed") for i in range(4)])
+    a = run(url, "fs_duplicates")["fs_duplicates"]
+    assert a.resource_properties["Coverage"] == "compared 4 of 4 files (100% of bytes)"
+    assert "compared" not in a.summary                       # a full pass adds no caveat
+
+
+def test_the_duplicates_published_row_carries_its_coverage(fs_steps_installed):
+    from trellis_analytics.discovery import discover
+
+    assert "Coverage" in discover()["fs_duplicates"].declaration.extents[0].fields

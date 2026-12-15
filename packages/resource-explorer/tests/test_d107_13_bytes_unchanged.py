@@ -43,6 +43,16 @@ OTHER_HOST = "ci-runner-not-this-mac"
 
 
 CARD_KEYS_ADDED = ("stage_surveys", "start_lines", "discovery_contents")      # T71-8d: whether its press can run
+#: D2/D7: the walk records the mount it read (walk_limits.mount), shown under the card's limits and its extensions'
+#: copy. Its VALUES are the host's (apfs here, ext4 or overlay on a runner), so its keys are asserted and it is removed
+#: before the bytes are compared; nothing else in the limits changed.
+MOUNT_KEYS = {"fstype", "family", "kind"}
+MOUNT_AT = (("limits",), ("extensions", "limits"))
+#: D2/D7 bumped three steps; their version is named in the card's "step not installed here" sentence. The fixture keeps
+#: the versions it was recorded with: each new version is mapped back to its old one before the bytes are compared.
+STEP_VERSIONS_BUMPED = {"trellis-step-fs-activity 0.3.0": "trellis-step-fs-activity 0.2.1",
+                        "trellis-step-fs-duplicates 0.2.0": "trellis-step-fs-duplicates 0.1.1",
+                        "trellis-step-fs-permissions 0.2.0": "trellis-step-fs-permissions 0.1.1"}
 #: S8g D6: the walk's listing time, said apart from hashing's, in the walk's limits (the card's and its extensions').
 LIMIT_KEYS_ADDED = ("listing_seconds",)
 #: Keys the card's walk extensions gained since the base (S8g A follow-up: the folders as one pair of counts).
@@ -181,8 +191,18 @@ def test_no_tie_renders_the_bytes_main_rendered(rendered):
         if key == "folder-survey":
             # the declared difference: the card's read gained the stage surveys and Start's lines that need Analysis;
             # everything else is main's bytes, keys and order included
-            card = json.loads(rendered[key])
+            text = rendered[key]
+            for now, was in STEP_VERSIONS_BUMPED.items():
+                assert now in text, now                 # each bump is in the card, then read as the fixture's version
+                text = text.replace(now, was)
+            card = json.loads(text)
             added = {k: card.pop(k) for k in CARD_KEYS_ADDED}
+            for path in MOUNT_AT:
+                holder = card
+                for step in path:
+                    holder = holder[step]
+                mount = holder.pop("mount")
+                assert set(mount) == MOUNT_KEYS and mount["fstype"] and mount["kind"], (path, mount)
             for limits in (card.get("limits"), (card.get("extensions") or {}).get("limits")):
                 assert isinstance(limits, dict) and all(isinstance(limits.pop(k), float) for k in LIMIT_KEYS_ADDED), key
             ext = card.get("extensions")
