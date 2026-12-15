@@ -22,7 +22,8 @@
 import { getStartCards, getStartCard, queueRepoScoutingScan, getFolderSurvey,
   queueFilesystemPress, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData,
   attachFilesystemRoot, runFilesystemStageSurvey, runDatabaseChain, runFilesystemWithPrerequisites,
-  removeInvestigationMember, withdrawPublishWait, acceptMountSource } from '/static/re-api.js';
+  removeInvestigationMember, withdrawPublishWait, acceptMountSource, startChangeCheck } from '/static/re-api.js';
+import { CHECK_WORDS } from '/static/next/change-checks.js';
 import { kindNoun, kindTitle } from '/static/next/kind-names.js';
 import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { QUEUE_WORDS, pressLineOf, followPress } from '/static/next/fs-press-queue.js';
@@ -181,6 +182,7 @@ export const LINE_HELP = {
   acceptSource: 'Asks first, then keeps where the path comes from now.',
   inFlight: 'A run is in progress; this card follows it.',
   status: 'When this resource was last surveyed, matched or read.',
+  check: 'What the source said when it was last asked if it changed.',
 };
 /** What a number's state means, beside its words. */
 export const NUMBER_HELP = {
@@ -528,6 +530,15 @@ export function waitsHtml(waits) {
     ? ` <button type="button" data-start-withdraw="${esc(w.id)}" class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.withdraw)}</button>` : ''}</div>`).join('');
 }
 
+/** What the newest check since the last survey or import said. A change is not said twice: the stale line says it. "Could
+ *  not tell" is said in the warning tone, never as unchanged. */
+export function checkHtml(c) {
+  if (!c || c.result === 'changed') return '';
+  const unsure = c.result !== 'unchanged_at_level';
+  return `<div data-start-check="${esc(c.result)}" ${helpAttr(LINE_HELP.check)} class="mt-[2px] text-provenance ${unsure ? 'text-state-warn' : 'text-ink-muted'}">${
+    esc(c.checked_at ? CHECK_WORDS.answer(ago(c.checked_at) || String(c.checked_at).slice(0, 10), c.words) : c.words)}</div>`;
+}
+
 export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const nums = (card.numbers || []).slice(0, 3);
   const never = nums.length && nums.every((n) => n.state === 'not_surveyed');
@@ -554,12 +565,13 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const needsList = `<ul data-start-needs class="mt-s2">${needs.length ? needs.map(needHtml).join('')
     : failedHere || card.in_flight ? '' : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>`;
   // S8e: while in flight the flight line is the one running line; the press's own progress words are not said again.
-  const lines = `${flight}${lastFailed}${waitsHtml(card.publish_waits)}
+  const lines = `${flight}${lastFailed}${waitsHtml(card.publish_waits)}${checkHtml(card.change_check)}
     ${ui.line && !card.in_flight ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
     ${ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}${next}${ui.link
     ? `<div class="mt-[2px]"><button type="button" data-start-link="${linkAttr(ui.link)}" data-start-step-link ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.openSurveyStep)}</button></div>` : ''}`;
   const actions = `<div class="mt-s2 flex flex-wrap items-baseline gap-s2">${buttonHtml(card.button)}
-      <button type="button" data-start-open ${helpAttr(LINE_HELP.open)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button></div>`;
+      <button type="button" data-start-open ${helpAttr(LINE_HELP.open)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button>
+      ${card.can_check && !card.in_flight ? `<button type="button" data-start-check-changes ${helpAttr(CHECK_WORDS.oneHelp)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(CHECK_WORDS.one)}</button>` : ''}</div>`;
   if (layout === 'list') {
     // One row: the numbers, then the survey line and what needs you, then the button. The row's grid (cardShellHtml)
     // lays these out; at a narrow width they wrap under the name.
@@ -939,6 +951,23 @@ export function mountStart(host, deps = {}) {
     await readCard(key);
   };
 
+  // Check for changes: asks the source, surveys nothing. The card is read again after, so its line, its stale state and
+  // its button are the server's. A refusal ("already checking") is said on the card.
+  const checkChanges = async (key) => {
+    const head = heads.get(key);
+    const u = { line: CHECK_WORDS.checking, error: '', busy: true };
+    ui.set(key, u);
+    paint(key);
+    try {
+      await startChangeCheck(head.kind, head.slug);
+    } catch (e) {
+      u.error = CHECK_WORDS.failed((e && e.message) || String(e));
+    }
+    u.line = '';
+    u.busy = false;
+    await readCard(key);
+  };
+
   // T71-8b: the refusal's next action. Asked first; the card is read again after, so its button and line follow.
   const takeOut = async (key) => {
     const a = (((details.get(key) || {}).last_run_problem) || {}).action || {};
@@ -1008,6 +1037,7 @@ export function mountStart(host, deps = {}) {
       if (t.hasAttribute('data-start-open')) { onOpen({ type: head.kind, resource: head.slug }); return; }
       if (t.hasAttribute('data-start-open-related')) { onOpen({ type: head.kind, resource: t.dataset.startOpenRelated }); return; }
       if (t.hasAttribute('data-start-run')) { if (!t.disabled) press(key, t.dataset.startRun); return; }
+      if (t.hasAttribute('data-start-check-changes')) { checkChanges(key); return; }
       if (t.hasAttribute('data-start-take-out')) { takeOut(key); return; }
       if (t.hasAttribute('data-start-withdraw')) { withdraw(key, t.dataset.startWithdraw); return; }
       if (t.hasAttribute('data-start-accept-source')) { acceptSource(key); return; }

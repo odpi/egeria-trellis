@@ -49,6 +49,7 @@ import { saveCsv } from '/static/next/download.js';
 import { ago, daysSince, verdictLineHtml, changedTimesHtml, readBackAt } from '/static/next/format.js';
 import { STATES as GLYPH_STATES } from '/static/next/glyphs.js';
 import { addActWording, addListToInvestigation, openStartFromList, START_LABEL } from '/static/next/worklist-actions.js';
+import { CHECK_WORDS, checkAll } from '/static/next/change-checks.js';
 import { shortName } from '/static/next/investigation-picker.js';
 import { mountSetSteps } from '/static/next/worklist-set-steps.js';
 import { contextRecordedSpec, contextRecordedState } from '/static/next/context-recorded.js';
@@ -1033,6 +1034,8 @@ function renderActions(ctx) {
         class="cursor-pointer bg-transparent text-accent-ink underline"
         title="Run the DatabaseQualitySurvey across this list, priced first, or put the list on a schedule"
         >quality checks across this list…</button>` : ''}
+      ${(grid.workList.members || []).length ? `<button data-act="check-changes" class="cursor-pointer bg-transparent text-accent-ink underline"
+        title="${esc(CHECK_WORDS.allHelp)}">${esc(CHECK_WORDS.all)}</button>` : ''}
       <button data-act="export-csv" class="cursor-pointer bg-transparent text-accent-ink underline"
         title="Download this work list as CSV: the same columns the Find dialog reads, status_ columns for a reader only"
         >export CSV</button>
@@ -1054,6 +1057,12 @@ function renderActions(ctx) {
   host.querySelector('[data-act="add-to-investigation"]')?.addEventListener('click', () => addToInvestigation(ctx));
   host.querySelector('[data-act="start-from-list"]')?.addEventListener('click', () => startFromList(ctx));
   host.querySelector('[data-act="export-csv"]')?.addEventListener('click', () => exportCsv());
+  host.querySelector('[data-act="check-changes"]')?.addEventListener('click', () => {
+    const { slug } = grid.workList;
+    checkAll({ workList: slug }, (words, { warn = false } = {}) => {
+      if (grid.workList && grid.workList.slug === slug) note(`<span data-check-all class="${warn ? 'text-state-warn' : ''}">${esc(words)}</span>`);
+    });
+  });
   bindDeleteList(host, () => grid.workList, ctx);
   host.querySelector('[data-act="quality-batch"]')?.addEventListener('click', () => openQualityBatch(ctx));
   host.querySelector('#wl-disposition')?.addEventListener('change', (e) => {

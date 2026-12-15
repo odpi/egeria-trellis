@@ -132,9 +132,11 @@ def _day(t: datetime) -> str:
 
 
 def staleness(kind: str, *, surveyed_at=None, imported_at=None, source_modified_at=None, now: datetime | None = None,
-              limits=None, import_unread: bool = False) -> dict:
+              limits=None, import_unread: bool = False, source_changed: dict | None = None) -> dict:
     """Whether a resource's survey or import is out of date, and why, in this order (brief T71-4 walk-2 §5):
 
+    - a Check for changes made since then found the source changed (`source_changed`, change_check.notice): re-import
+      for open data, survey again for every other kind;
     - surveyed before the current data arrived (survey older than the import): survey again;
     - imported before the source last changed, where the source reports a modified date: re-import;
     - older than the limit for that fact and kind (`StartSettings`, 30 days by default): survey again or re-import.
@@ -164,6 +166,10 @@ def staleness(kind: str, *, surveyed_at=None, imported_at=None, source_modified_
     def stale(fix: str, why: str) -> dict:
         return {**out, "stale": True, "fix": fix, "why": why}
 
+    if source_changed and (surveyed is not None or imported is not None):
+        at = parse_time(source_changed.get("checked_at"))
+        return stale(IMPORT if kind == "open_data" else SURVEY,
+                     f"checked {_day(at) if at else 'since then'}, {source_changed['words']}")
     if surveyed is not None and imported is not None and surveyed < imported:
         return stale(SURVEY, f"surveyed {_day(surveyed)}, before the data imported {_day(imported)}")
     if imported is not None and source is not None and imported < source:
@@ -1133,7 +1139,20 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
                       "link": _link(kind, slug, section="publish") if kind != "open_data"
                       else _link(kind, slug, stage="curate", tab=None, section="publish")})
 
-    stale = staleness(kind, surveyed_at=got.get("surveyed_at"), imported_at=got.get("imported_at"),
+    # What the checks made since the last survey or import say. One that could not be read is said as a line of its own
+    # (`change_check.words`); it never makes the card fresh or stale.
+    from resource_explorer import change_check
+
+    since = max((t for t in (parse_time(got.get("surveyed_at")), parse_time(got.get("imported_at"))) if t),
+                default=None)
+    checks = {"latest": None, "changed": None} if since is None else _read(
+        "the checks for changes", lambda: change_check.notice(registry, ENTITY_TYPE[kind], slug, since.isoformat()),
+        kind, slug)
+    if checks == COULD_NOT_READ:
+        checks = {"latest": {"result": COULD_NOT_READ, "words": "the checks for changes could not be read"},
+                  "changed": None}
+    stale = staleness(kind, source_changed=checks["changed"],
+                      surveyed_at=got.get("surveyed_at"), imported_at=got.get("imported_at"),
                       source_modified_at=got.get("source_modified_at"), now=now, limits=limits,
                       import_unread=bool(got.get("import_unread")))
     b = button(kind, surveyed=got["surveyed"], to_review=got["to_review"], to_send=got["to_send"],
@@ -1158,7 +1177,9 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
             "published": published,
             "disposition": disposition, "taken_on": taken_on,
             "needs_attention": attention,
-            "not_published": published is False, "stale": stale, "could_not_read": unread_parts,
+            "not_published": published is False, "stale": stale, "change_check": checks["latest"],
+            # Offered once there is something to compare with: a survey or an import.
+            "can_check": since is not None, "could_not_read": unread_parts,
             "surveyed_at": got.get("surveyed_at") or None, "surveyed_by": got.get("surveyed_by") or None,
             "imported_at": None if got.get("import_unread") else (got.get("imported_at") or None),
             "import_unread": bool(got.get("import_unread")),

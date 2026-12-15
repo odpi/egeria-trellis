@@ -98,6 +98,7 @@ class Decision:
     root: Root = field(default_factory=Root)
     skip: bool = False          # the route found nothing was chosen after all (e.g. a no-op): no row
     id: str = ""
+    actor: str = ""             # who decided, when it is not the signed-in caller (a schedule); '' = the caller
 
 
 # ── the root ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -172,7 +173,7 @@ def record(conn, d: Decision, *, request_id: str = "") -> str:
         "INSERT INTO decisions (id, ts, actor, root_type, root_slug, entity_type, entity_slug, stage, kind, action, "
         "offer_json, choice_json, reason_code, reason_text, outcome_of, request_id, visibility, schema_version) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?)",
-        (d.id, datetime.now(UTC).isoformat(timespec="microseconds"), _caller_id() or SERVICE_ACTOR,
+        (d.id, datetime.now(UTC).isoformat(timespec="microseconds"), d.actor or _caller_id() or SERVICE_ACTOR,
          d.root.root_type, d.root.root_slug, d.entity_type or "", d.entity_slug or "", d.stage or "", d.kind, d.action,
          json.dumps(d.offer, sort_keys=True, default=str), json.dumps(d.choice, sort_keys=True, default=str),
          d.outcome_of or "", request_id or "", d.root.visibility, SCHEMA_VERSION),
@@ -183,7 +184,7 @@ def record(conn, d: Decision, *, request_id: str = "") -> str:
 @contextmanager
 def decision(registry, kind: str, action: str, *, entity_type: str = "", entity_slug: str = "", stage: str = "",
              offer: dict | None = None, choice: dict | None = None, root_type: str = "", root_slug: str = "",
-             outcome_of: str = "", root: Root | None = None):
+             outcome_of: str = "", root: Root | None = None, actor: str = ""):
     """The one helper every choice route calls, around the action's local writes (module doc: same transaction).
 
     ``offer``: what the screen offered, by reference, or ``NOT_RECORDED``. ``choice``: what was chosen. Either can be
@@ -191,7 +192,7 @@ def decision(registry, kind: str, action: str, *, entity_type: str = "", entity_
     from resource_explorer.registry import DECISION_SCOPE
 
     d = Decision(kind=kind, action=action, entity_type=entity_type, entity_slug=entity_slug, stage=stage,
-                 offer=offer, choice=choice, outcome_of=outcome_of,
+                 offer=offer, choice=choice, outcome_of=outcome_of, actor=actor,
                  root=root if root is not None else request_root(registry, root_type, root_slug))
     scope = {"root_type": d.root.root_type, "root_slug": d.root.root_slug, "activity_ids": []}
     token = DECISION_SCOPE.set(scope)

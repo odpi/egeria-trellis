@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+from resource_explorer import change_check
 from resource_explorer.quality_batch import WORK_LIST_ENTITY
 from resource_explorer.registry import ProjectRegistry, TARGET_ANALYSIS, TARGET_SURVEY
 
@@ -92,6 +93,21 @@ def _require_open_data_analysis(entry: "ScheduleEntry") -> None:
     why = analyses.refusal(entry.analysis_id)
     if why:
         raise HTTPException(status_code=422, detail=why)
+
+
+def _require_change_check(entity_type: str, entry: ScheduleEntry) -> None:
+    """A schedule of Check for changes: a signed-in person, one resource of a kind it reads, run as an analysis."""
+    from fastapi import HTTPException
+
+    from resource_explorer.web.visibility import signed_in_user_id
+
+    signed_in_user_id(words="Sign in to schedule a check for changes.")
+    if entity_type not in change_check.KINDS:
+        raise HTTPException(status_code=422, detail=f"{change_check.DISPLAY_NAME} is scheduled on one resource "
+                                                    f"({', '.join(change_check.KINDS)}), not on a {entity_type}")
+    if entry.target_kind != TARGET_ANALYSIS:
+        raise HTTPException(status_code=422, detail=f"{change_check.DISPLAY_NAME} is scheduled as an analysis "
+                                                    "(target_kind 'analysis'), not a survey")
 
 
 def _require_quality_work_list(registry, slug: str, entry: ScheduleEntry) -> None:
@@ -225,9 +241,11 @@ def run_schedule_now(entity_type: str, slug: str, analysis_id: str) -> dict:
                    f"Use the resource's own analyses/{analysis_id}/run to run it unscheduled.")
 
     target_kind = entry.get("target_kind") or TARGET_ANALYSIS
+    answer: dict = {}
     try:
         name, location, errors = _scheduler._execute(
             entity_type, slug, analysis_id, registry, target_kind=target_kind,
+            **({"report": answer} if analysis_id == change_check.STEP_KEY else {}),
         )
     except Exception as exc:
         # Surfaced, not swallowed. A scheduled run that fails on the timer
@@ -248,6 +266,8 @@ def run_schedule_now(entity_type: str, slug: str, analysis_id: str) -> dict:
         "next_run_advanced": False,
         "schedule": entry.get("schedule", ""),
         "next_run": entry.get("next_run", ""),
+        # Check for changes only: what it answered, in the words every caller reads.
+        **({"change_check": change_check.summary_words(answer)} if answer.get("result") else {}),
     }
 
 
@@ -269,7 +289,11 @@ def save_schedule(entity_type: str, slug: str, entry: ScheduleEntry) -> dict:
             detail=f"Invalid target_kind '{entry.target_kind}'; must be "
                    f"'{TARGET_ANALYSIS}' or '{TARGET_SURVEY}'")
     registry = ProjectRegistry()
-    if entity_type == WORK_LIST_ENTITY:
+    checking = entry.analysis_id == change_check.STEP_KEY
+    if checking:
+        _require_change_check(entity_type, entry)
+        _require_resource(registry, entity_type, slug)
+    elif entity_type == WORK_LIST_ENTITY:
         _require_quality_work_list(registry, slug, entry)
     else:
         _require_resource(registry, entity_type, slug)

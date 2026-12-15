@@ -17416,7 +17416,9 @@ class ProjectRegistry:
             with self._conn() as conn:
                 rows = conn.execute(
                     "SELECT step_key, surveyed_at FROM step_runs "
-                    "WHERE entity_type = ? AND slug = ? "
+                    # A Check for changes (change_check.py) is kept here but surveys nothing: counted, it would stand
+                    # in for the steps of any survey written within two hours of it (_covered_by_step_runs).
+                    "WHERE entity_type = ? AND slug = ? AND step_key <> 'change_check' "
                     "ORDER BY surveyed_at DESC LIMIT ?",
                     (entity_type, slug, limit),
                 ).fetchall()
