@@ -1,12 +1,15 @@
 """The routes that start work on a repository or a database ask the file systems' start rule (`start_action`).
 
 A repository's Scouting scan and every file system Run already asked it. These did not: a repository's single analysis,
-the same on one sub-resource, its refresh, a database's single analysis and a database's chain of them. A refused caller
+the same on one sub-resource, its refresh, its whole survey and re-survey, a database's single analysis and a database's
+chain of them, and the prerequisite steps a person accepts on any of the three. A refused caller
 gets 403 with the rule's own words, and nothing is queued, recorded or run."""
 from __future__ import annotations
 
 import json
 import types
+from datetime import datetime
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -19,6 +22,12 @@ ROUTES = [
     ("repo", "myproj", f"{REPO}/analyses/rag_ingestion/run", None),
     ("repo", "myproj", f"{REPO}/sub-resources/analyses/api_structure/run", {"locator": "src"}),
     ("repo", "myproj", f"{REPO}/refresh", None),
+    ("repo", "myproj", "/api/egeria/myproj/survey", None),
+    ("repo", "myproj", "/api/egeria/myproj/resurvey", None),
+    ("repo", "myproj", "/api/prerequisites/run", {"entity_type": "repo", "slug": "myproj", "steps": ["repo_language"]}),
+    ("database", "mydb", "/api/prerequisites/run",
+     {"entity_type": "database", "slug": "mydb", "steps": ["postgres_schema_and_stats"]}),
+    ("filesystem", "share", "/api/prerequisites/run", {"entity_type": "filesystem", "slug": "share", "steps": ["filesystem_inventory"]}),
     ("database", "mydb", f"{DB}/analyses/schema_analysis/run", None),
     ("database", "mydb", f"{DB}/analyses/schema_analysis/run", {"db_user": "u", "db_pwd": "p"}),
     ("database", "mydb", f"{DB}/chain", {"name": "scouting"}),
@@ -39,20 +48,24 @@ def registry(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def client(registry):
+def client(registry, monkeypatch):
     from resource_explorer.web.app import app
 
+    # The re-survey route asks for a sign-in before anything else (a 401); here the rule is what is asked about.
+    monkeypatch.setattr("resource_explorer.web.routes.egeria.get_current_user", lambda request: {"user_id": "run-tester"})
     return TestClient(app)
 
 
 @pytest.fixture
 def ran(monkeypatch):
-    """What would have run in this process: the refresh, the scoped analysis, the typed-credential run."""
+    """What would have run in this process: the refresh, a survey, a prerequisite step, the typed-credential run."""
     out = []
     monkeypatch.setattr("resource_explorer.ingestion.incremental.IncrementalIndexer.refresh",
                         lambda self, *a, **k: out.append("refresh"))
     monkeypatch.setattr("resource_explorer.surveyors.survey_orchestrator.SurveyOrchestrator.run",
-                        lambda self, *a, **k: out.append("scoped"))
+                        lambda self, *a, **k: out.append("survey") or MagicMock(annotations=[], errors=[], snapshot_error="", surveyed_at=datetime(2026, 12, 15)))
+    monkeypatch.setattr("resource_explorer.surveyors.survey_definition_executor.SurveyDefinitionExecutor.run_synthetic_step",
+                        lambda self, *a, **k: out.append("step") or {"steps": [], "errors": []})
     monkeypatch.setattr("resource_explorer.workflows.survey_definition.start_in_process",
                         lambda *a, **k: out.append("in process"))
     return out
@@ -99,7 +112,7 @@ def test_the_words_are_the_ones_the_file_systems_give(client, registry, ran):
 def test_an_unknown_resource_is_still_a_404(client, registry, monkeypatch):
     asked = _decider(monkeypatch, allowed=False)
     for _type, slug, path, body in ROUTES:
-        assert client.post(path.replace(slug, "nope"), json=body).status_code == 404, path
+        assert client.post(path.replace(slug, "nope"), json={**body, "slug": "nope"} if body and "slug" in body else body).status_code == 404, path
     assert asked == []
 
 
@@ -194,3 +207,34 @@ def test_nobody_signed_in_starts_no_batch(client, registry, lists):
     r = client.post("/api/work-lists/runs/batch", json={"analysis_id": "security_scan", "work_list_slug": lists[0]})
     assert r.status_code == 403 and r.json()["detail"] == client.post(ROUTES[0][2]).json()["detail"]
     assert registry.list_runs(limit=100) == []
+
+
+# ── a set step: one run that gives every member a result ────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def set_step(monkeypatch):
+    """An installed set step, and what each press handed it."""
+    got = []
+    host = "resource_explorer.surveyors.survey_step_host."
+    monkeypatch.setattr(host + "discover_set_steps", lambda kind: {"compare": object()})
+    monkeypatch.setattr(host + "run_set_step", lambda manifest, reg, slug, members: got.append(members) or {"set": slug})
+    monkeypatch.setattr("resource_explorer.web.routes.work_lists._requested_by", lambda: "run-tester")
+    return got
+
+
+@pytest.mark.parametrize("refused, ran_on, skipped", [
+    (set(), ["myproj", "other"], []), ({"other"}, ["myproj"], ["other"]),
+])
+def test_a_set_step_runs_on_the_permitted_members_and_names_the_rest(client, lists, set_step, monkeypatch, refused,
+                                                                     ran_on, skipped):
+    _member_decider(monkeypatch, refused)
+    body = client.post(f"/api/work-lists/{lists[0]}/set-steps/compare/run").json()
+    assert set_step == [[("repo", s) for s in ran_on]]
+    assert [r["entity_slug"] for r in body["not_permitted"]] == skipped and body["skipped"] == len(skipped)
+    assert all(r["words"] == "not permitted · you may not start work on other" for r in body["not_permitted"])
+
+
+def test_a_set_step_with_every_member_refused_is_refused(client, lists, set_step, monkeypatch):
+    _member_decider(monkeypatch, {"myproj", "other"})
+    r = client.post(f"/api/work-lists/{lists[0]}/set-steps/compare/run")
+    assert r.status_code == 403 and "you may not start work on myproj" in r.json()["detail"] and set_step == []

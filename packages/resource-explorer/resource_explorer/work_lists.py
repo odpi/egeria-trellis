@@ -735,13 +735,12 @@ class WorkLists:
         not_permitted: list[dict] = []
         if refusal is not None:
             from resource_explorer.workflows.curate import CurationDenied
-            from resource_explorer.workflows.egeria_work_access import per_member
+            from resource_explorer.workflows.egeria_work_access import all_refused_words, per_member
 
             slugs, refused = per_member(slugs, refusal)
             not_permitted = [{"entity_slug": s, "words": why} for s, why in refused]
             if not slugs:
-                reasons = sorted({why.removeprefix("not permitted · ") for _, why in refused})
-                raise CurationDenied(reasons[0] if len(reasons) == 1 else "; ".join(reasons))
+                raise CurationDenied(all_refused_words(refused))
         set_id = f"set-{uuid.uuid4().hex[:12]}"
         now = _now()
         enqueued: list[dict] = []

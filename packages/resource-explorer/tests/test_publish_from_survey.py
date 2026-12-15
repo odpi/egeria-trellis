@@ -199,6 +199,9 @@ def test_resurvey_reports_a_survey_that_could_not_be_kept(registry, world):
 
 @pytest.fixture
 def client(registry, monkeypatch):
+    from tests.zone_fakes import open_access
+
+    open_access(monkeypatch, caller_if_none="dan")  # the re-survey route checks start_action; these tests are about something else
     monkeypatch.setattr("resource_explorer.registry.ProjectRegistry.__init__",
                         lambda self, db_path=None: setattr(self, "__dict__", registry.__dict__) or None)
     monkeypatch.setattr("resource_explorer.web.routes.egeria.get_current_user", lambda request: {"user_id": "dan"})

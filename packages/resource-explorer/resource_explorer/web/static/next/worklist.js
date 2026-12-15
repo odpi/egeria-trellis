@@ -51,7 +51,7 @@ import { STATES as GLYPH_STATES } from '/static/next/glyphs.js';
 import { addActWording, addListToInvestigation, openStartFromList, START_LABEL } from '/static/next/worklist-actions.js';
 import { CHECK_WORDS, checkAll } from '/static/next/change-checks.js';
 import { shortName } from '/static/next/investigation-picker.js';
-import { mountSetSteps } from '/static/next/worklist-set-steps.js';
+import { mountSetSteps, skippedHtml } from '/static/next/worklist-set-steps.js';
 import { contextRecordedSpec, contextRecordedState } from '/static/next/context-recorded.js';
 import { cue } from '/static/next/stages/repo-manifest.js';
 import { inPagePrompt } from '/static/next/confirm-dialog.js';
@@ -67,19 +67,6 @@ function notPermittedHtml(rows) {
   if (!rows?.length) return '';
   return `<span data-not-permitted>${rows.map((r) => `<span data-member-not-permitted="${esc(r.entity_slug)}">${
     cue('no_access', 'not permitted', String(r.words || '').replace(/^not permitted · /, ''))} ${esc(r.entity_slug)}</span>`).join('; ')}</span>`;
-}
-
-/** A batch that left members out: how many and why, in plain sight, so a partial run never reads as a whole one. Members
- *  with the same reason share it. '' when none. */
-function skippedHtml(rows) {
-  if (!rows?.length) return '';
-  const byReason = new Map();
-  for (const r of rows) {
-    const why = String(r.words || '').replace(/^not permitted · /, '') || 'no reason given';
-    byReason.set(why, [...(byReason.get(why) || []), r.entity_slug]);
-  }
-  return `<span data-batch-skipped class="text-state-warn"><span class="tnum">${rows.length}</span> skipped, not permitted: ${
-    [...byReason].map(([why, slugs]) => `${esc(slugs.join(', '))} · ${esc(why)}`).join('; ')}</span>`;
 }
 
 /** Each queued member's add, applied inside the publish (owner's ruling 2026-10-13), by its outbox row's state
