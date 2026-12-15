@@ -408,6 +408,7 @@ def test_the_words_match_the_checks(world, monkeypatch):
 
     reg, _client = world
     assert CURATOR_ROLES == {er.ADMIN, er.CURATOR} and er.ROLE_ALLOWS[er.ADMIN] == er.ROLE_ALLOWS[er.CURATOR]
+    assert "published only by the investigation's owner" in er.ROLE_ALLOWS[er.CURATOR]
     for role, may in ((er.ADMIN, True), (er.CURATOR, True), (er.USER, False)):
         who = CallerIdentity("erin", None, "app-jwt", role=role)
         assert change_rights({"created_by": "owen"}, who)[0] is may

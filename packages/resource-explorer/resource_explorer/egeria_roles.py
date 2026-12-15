@@ -261,7 +261,8 @@ def session_words(claims: dict) -> str:
 #: What a role lets its holder do here, in one line. A curator and an admin pass the same checks
 #: (``workflows.curate.CURATOR_ROLES``); the Admin page's own actions ask a different question, whether this host
 #: names the person as its administrator (``web.admin_auth``), so neither role claims them.
-_MAY_CURATE = ("Work on, publish or remove any resource, and change or delete any investigation you can see. "
+_MAY_CURATE = ("Work on or remove any resource, and change or delete any investigation you can see. Publish any that is not "
+               "in a private investigation; those are published only by the investigation's owner. "
                "Admin page actions are set separately.")
 ROLE_ALLOWS = {
     ADMIN: _MAY_CURATE,

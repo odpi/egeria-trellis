@@ -186,6 +186,12 @@ class TestSurveyDefinitionRunEnqueues:
         assert json.loads(detail)["survey_definition_ref"] == "RepoFullSurvey"
 
 
+def _signed_in(user: str = "enqueue-tester") -> dict:
+    from resource_explorer.auth import create_access_token
+
+    return {"Authorization": "Bearer " + create_access_token(user_id=user, egeria_token="t")}
+
+
 class TestRunsApi:
     def test_get_a_run(self, client, registry):
         run_id = registry.enqueue_run("scouting_scan", {"slug": "myproj"})
@@ -211,13 +217,13 @@ class TestRunsApi:
 
     def test_cancel_a_queued_run(self, client, registry):
         run_id = registry.enqueue_run("scouting_scan", {"slug": "a"})
-        assert client.post(f"/api/runs/{run_id}/cancel").status_code == 200
+        assert client.post(f"/api/runs/{run_id}/cancel", headers=_signed_in()).status_code == 200
         assert registry.get_run(run_id)["state"] == "cancelled"
 
     def test_cancelling_a_claimed_run_is_a_409_not_a_lie(self, client, registry):
         run_id = registry.enqueue_run("scouting_scan", {"slug": "a"})
         registry.claim_next_run("h:1")
-        resp = client.post(f"/api/runs/{run_id}/cancel")
+        resp = client.post(f"/api/runs/{run_id}/cancel", headers=_signed_in())
         assert resp.status_code == 409
         assert registry.get_run(run_id)["state"] == "claimed"
 
@@ -225,8 +231,8 @@ class TestRunsApi:
 def test_cancelling_a_held_engine_action_row_is_a_409(client, registry):
     """A held kind's row stands for an Egeria engine action RE has claimed; cancelling it locally would leave
     that action claimed with no one to complete it."""
-    run_id = registry.enqueue_run("engine_action", {"engine_action_guid": "a-1"})
-    resp = client.post(f"/api/runs/{run_id}/cancel")
+    run_id = registry.enqueue_run("engine_action", {"engine_action_guid": "a-1"}, requested_by="enqueue-tester")
+    resp = client.post(f"/api/runs/{run_id}/cancel", headers=_signed_in())
     assert resp.status_code == 409
     assert "engine_action" in resp.json()["detail"]
     assert registry.get_run(run_id)["state"] == "queued"
