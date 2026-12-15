@@ -47,7 +47,7 @@ The Postgres translator rewrites `AUTOINCREMENT` to `SERIAL`, as it does for the
 | `reason` | why it is not `checked`, in the step's words; or that there were too many findings to keep |
 | `profile_version`, `config_sha256` | the profile's version and configuration hash, as the step recorded them |
 | `findings_count` | how many findings were kept; NULL when none were kept |
-| `record_json` | for a checked profile: its `profile` and `configuration` records and its conformance and part findings (finding id, path, kind, status, rule id, reason, grain, part of) |
+| `record_json` | for a checked profile: its `profile` and `configuration` records and its conformance and part findings (finding id, path, kind, status, rule id, reason, grain, part of). For a checked or a recognised-only profile, also `units`: every unit it recognised (finding id, path, kind, part of, rule id, yields, tokens), and `walk_run`, the walk they came from |
 
 **What it holds, and what it never publishes:**
 - **Paths:** `record_json` holds paths. They stay in RE, like the walk's own rows, and nothing in this table is published.
@@ -55,6 +55,9 @@ The Postgres translator rewrites `AUTOINCREMENT` to `SERIAL`, as it does for the
   the result before the result is stored, so the stored and published result never carries it.
 - **Size:** at most 100,000 findings are kept per profile per run (`MAX_KEPT_FINDINGS`). Above that, none are kept and
   the row says how many there were.
+- **Units** (since step version 0.3.0): at most 100,000 per profile per run (`MAX_KEPT_UNITS`), counted apart from the
+  findings. Above that, none are kept and `units_too_many` says how many there were. No column was added: a row without
+  `units` was written before they were kept.
 - **What was measured on real trees:** at most 91 conformance findings per profile, about 15 KB.
 
 **Retention:** only the newest two runs per file system are kept (`LAYOUT_FINDINGS_KEEP_RUNS`). Recording a run deletes

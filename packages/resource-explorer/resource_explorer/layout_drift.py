@@ -11,6 +11,9 @@ pyegeria.layout's own `drift.diff`, fed from two outdirs rebuilt from the store 
 and `configuration`, `findings.jsonl` holding only the kept findings; Step 0 showed diff gives the same counts that way).
 New, resolved, unchanged and changed, with the new and resolved lists capped and secret-looking names withheld.
 
+The same record holds the units each profile recognised (`units`), which this module stores and never reads: they are
+`layout_units`'.
+
 **Absence is never "no change".** Every case where the two runs are not compared has its own words (`WORDS`), and "no
 change" is said only when the two runs were compared and nothing was new, resolved or changed.
 
@@ -73,8 +76,10 @@ def _rows_of(props: dict, kept: dict, state: str, reason: str) -> list[dict]:
         pid = str(b.get("profile_id") or "")
         row = {"profile_id": pid, "state": b.get("state") or "unreadable", "reason": b.get("reason") or "",
                "profile_version": b.get("version") or "", "config_sha256": b.get("config_sha256") or ""}
+        rec = kept.get(pid)
+        if row["state"] == "recognised_only" and isinstance(rec, dict):
+            row["record"] = dict(rec)                      # its units (layout_units); it has no findings to compare
         if row["state"] == "checked":
-            rec = kept.get(pid)
             if not isinstance(rec, dict):
                 row["reason"] = "the findings were not handed over"
                 row["record"] = {}
@@ -86,6 +91,8 @@ def _rows_of(props: dict, kept: dict, state: str, reason: str) -> list[dict]:
                 row["findings_count"] = len(findings) if isinstance(findings, list) else None
                 if rec.get("too_many"):
                     row["reason"] = f"too many findings to keep: {int(rec['too_many'])}"
+        if row.get("record"):
+            row["record"]["walk_run"] = str(props.get("asOf") or "")       # which walk the units were recognised on
         rows.append(row)
     return rows
 

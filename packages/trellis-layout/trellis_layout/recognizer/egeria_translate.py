@@ -12,7 +12,8 @@ The mapping:
 * a segment is required only when the profile's `required` list names it (unconditionally); everything else is
   `[optional]`, variable directories included: RE never reports a missing variable directory, so neither may the
   template (the parity rule adopted 2026-12-07);
-* a variable directory is `[multiple]`;
+* a variable directory is `[multiple]`, and so is a file glob of `allowed_only.files` (`*.step`), written as one variable
+  file segment `{file:<regex>}` with the glob's regex, as pyegeria's translator writes it;
 * siblings are written in a fixed order: the required ones in `required` order, then the other fixed names in
   `allowed_only` order (directories, then files), then the variable directories; each directory is followed by its own
   children.
@@ -39,7 +40,8 @@ from pathlib import Path
 import yaml
 
 from .egeria_layout import parse_template, shared_regex_problem
-from .layout_profile import SHIPPED_DIR, load_profile
+from .grammar import is_glob
+from .layout_profile import SHIPPED_DIR, glob_to_regex, load_profile
 
 #: A token regex that never matches: a path pattern written with it is a misnamed catch-all (gap 2).
 NEVER_MATCHES = "(?!)"
@@ -192,6 +194,13 @@ def translate(profile: str, profiles_dir: Path | str | None = None) -> Translati
             if k.variable:
                 ordered.append((k, k.name, False))
         for pat, name, is_required in ordered:
+            if pat is None and is_glob(name):                # Egeria reads `*.step` as a name; the regex says what it means
+                rx = glob_to_regex(name)[1:-1]
+                if shared_regex_problem(rx):
+                    skip(9, f"file glob {name}")
+                    continue
+                lines.append(prefix + "{file:" + rx + "} [optional] [multiple]")
+                continue
             if pat is None:
                 lines.append(prefix + name + ("" if is_required else " [optional]"))
                 continue

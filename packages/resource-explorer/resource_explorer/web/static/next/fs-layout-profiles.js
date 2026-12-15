@@ -209,7 +209,7 @@ export function layoutBodyHtml(ui) {
   const { data, error, draft, signedIn, busy, step, walkKept } = ui;
   const basis = `<div class="text-provenance text-ink-muted">${esc(W.basis)}</div>`;
   if (!data) {
-    return `<div data-fs-layout>${basis}<div data-fs-layout-error class="mt-s2 text-provenance text-state-warn">${esc(W.readFailed(error || 'unreadable'))}</div>${layoutResultHtml(step)}${driftHtml(ui.drift, ui.driftError)}</div>`;
+    return `<div data-fs-layout>${basis}<div data-fs-layout-error class="mt-s2 text-provenance text-state-warn">${esc(W.readFailed(error || 'unreadable'))}</div>${layoutResultHtml(step)}${unitsHtml(ui.units, ui.unitsError)}${driftHtml(ui.drift, ui.driftError)}</div>`;
   }
   const dirty = layoutDirty(data, draft);
   const saved = (data.chosen || []).length;
@@ -235,7 +235,7 @@ export function layoutBodyHtml(ui) {
     <div data-fs-layout-why class="mt-[2px] text-provenance text-ink-muted">${esc(whyOf(signedIn, checkWhy))}</div>
     ${error ? `<div data-fs-layout-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}
     ${layoutResultHtml(step)}
-    ${driftHtml(ui.drift, ui.driftError)}
+    ${unitsHtml(ui.units, ui.unitsError)}${driftHtml(ui.drift, ui.driftError)}
     ${layoutPublishHtml(ui)}${layoutCompareHtml(ui)}</div>`;
 }
 
@@ -428,6 +428,48 @@ export function layoutCompareHtml(ui) {
   if (!(cmp.profiles || []).length) return '';
   const opts = { signedIn: ui.signedIn, busy: ui.compareBusy || '' };
   return `<div data-fs-compare>${head}${cmp.profiles.map((p) => compareRowHtml(p, opts)).join('')}${err}</div>`;
+}
+
+// ── The units the newest check recognised (GET /layout-units) ─────────────────────────────────────────────────────────
+
+export const UNITS_WORDS = {
+  heading: 'Units recognised',
+  readFailed: (why) => `the recognised units could not be read: ${why}`,
+  show: (n) => `show ${num(n)}`,
+  more: (n) => `and ${num(n)} more`,
+  from: (walk) => `from the walk of ${walk}`,
+  notChosen: 'no longer chosen',
+  basis: 'from names only · stays in Resource Explorer · nothing published',
+};
+/** How many units of each profile the card asks for and draws; the counts are always whole. */
+export const UNITS_SHOWN = 200;
+
+function unitHtml(u) {
+  const values = Object.entries(u.tokens || {}).map(([k, v]) => `${k} ${v}`).join(', ');
+  return `<li data-fs-unit="${esc(u.kind || '')}"${u.part_of ? ' class="ml-s3"' : ''}>${esc(u.path || '')} <span class="text-ink-muted">· ${esc([u.label, values].filter(Boolean).join(' · '))}</span></li>`;
+}
+
+function unitsProfileHtml(p) {
+  const W = UNITS_WORDS;
+  const head = `<span class="text-ink">${esc(p.profile_id || '')}</span>${p.version ? ` <span class="text-ink-muted">${esc(p.version)}</span>` : ''}`;
+  const warn = !['recognised', 'none', 'profile_not_run'].includes(p.state);
+  const note = [p.walk_run ? W.from(dayOf(p.walk_run)) : '', p.chosen === false ? W.notChosen : ''].filter(Boolean).join(' · ');
+  const line = `${head} · <span data-fs-units-words class="${warn ? 'text-state-warn' : 'text-ink'}">${esc(p.words || '')}</span>${note ? ` <span class="text-ink-muted">· ${esc(note)}</span>` : ''}`;
+  const open = `data-fs-units-profile="${esc(p.profile_id || '')}" data-fs-units-state="${esc(p.state || '')}" class="mt-[2px]"`;
+  const units = p.units || [];
+  if (!units.length) return `<div ${open}>${line}</div>`;
+  return `<details ${open}><summary class="cursor-pointer">${line} <span class="text-ink-muted">· ${esc(W.show(units.length))}</span></summary>
+    <ul class="ml-s3 list-none">${units.map(unitHtml).join('')}${p.more ? `<li class="text-ink-muted" data-fs-units-more>${esc(W.more(p.more))}</li>` : ''}</ul></details>`;
+}
+
+/** One line per profile ("2 campaigns, 66 design points recognised") with the list folded under it, or in the route's
+ *  words why there is nothing to list. `units` = GET /layout-units, or null when it could not be read (`error` says why). */
+export function unitsHtml(units, error) {
+  const W = UNITS_WORDS;
+  if (!units || !units.state) return error ? `<div data-fs-units data-fs-units-state="unreadable" class="mt-s2 text-provenance text-state-warn">${esc(W.readFailed(error))}</div>` : '';
+  const top = units.words ? `<div data-fs-units-words class="ml-s3 text-ink-muted">${esc(units.words)}</div>` : '';
+  return `<div data-fs-units data-fs-units-state="${esc(units.state)}" class="mt-s2 text-provenance">
+    <div class="text-caveat text-ink">${esc(W.heading)}</div><div class="text-ink-muted">${esc(W.basis)}</div>${top}<div class="ml-s3">${(units.profiles || []).map(unitsProfileHtml).join('')}</div></div>`;
 }
 
 // ── RE layout L3: drift between the two newest kept checks (GET /layout-drift) ────────────────────────────────────────

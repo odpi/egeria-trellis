@@ -608,7 +608,7 @@ def test_a_kept_run_keeps_the_checks_score_beside_its_findings():
              "conformant": 52, "findings_total": 5, "rules": [{"rule_id": "r"}]}
     (row,) = ld._rows_of({"Profiles": json.dumps([block])}, {"cae-sweep": {"findings": [{"a": 1}]}}, "ok", "")
     assert row["record"] == {"findings": [{"a": 1}],
-                             "check": {"score": 52 / 57, "checked": 57, "conformant": 52, "findings_total": 5}}
+                             "check": {"score": 52 / 57, "checked": 57, "conformant": 52, "findings_total": 5}, "walk_run": ""}
     assert row["findings_count"] == 1
 
 

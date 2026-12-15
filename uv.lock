@@ -7872,7 +7872,7 @@ wheels = [
 
 [[package]]
 name = "pyegeria"
-version = "6.3.11"
+version = "6.3.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "altair" },
@@ -7910,9 +7910,9 @@ dependencies = [
     { name = "validators" },
     { name = "wcwidth" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/76/8b/979d1b13f5d471d66ebe796dc3bfb3ad3a53ccaac749aee64173b501512c/pyegeria-6.3.11.tar.gz", hash = "sha256:6246ce18715bdacba13cbffb4bf8ab05486e58090c8c973130efd9623912b4ee", size = 3787704, upload-time = "2026-12-09T22:50:56.102Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ac/f8/f99e78396a56648e003831ba89409a4cc7a2c8eaacc858b2ef98420d49c5/pyegeria-6.3.12.tar.gz", hash = "sha256:3ed54e6a3bdd5f52c98c89ef6f72390f011b7d87602cee061ea76c50159d24b9", size = 3817406, upload-time = "2026-12-11T16:20:04.494Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bf/1f/2eb4de37adea5a25c5165c2ee963c29de98b6755165ada521b9907022efb/pyegeria-6.3.11-py3-none-any.whl", hash = "sha256:50dbd6d942b2cf4c34e5efe7cb1094cda63679b5d3edd22f0d6964473f7ab34e", size = 3992321, upload-time = "2026-12-09T22:50:54.005Z" },
+    { url = "https://files.pythonhosted.org/packages/07/17/123f13f7754d66a3e3c7531a2c9a619adcbe4e11cc6e7fd8542d5ce9f36f/pyegeria-6.3.12-py3-none-any.whl", hash = "sha256:07c8444d0dd42f32d0d2844373aa3c8ce8058333b931fdeb5cbe3b4e73c8e741", size = 4011336, upload-time = "2026-12-11T16:20:01.974Z" },
 ]
 
 [[package]]
@@ -9033,7 +9033,7 @@ requires-dist = [
     { name = "pyarrow", specifier = ">=23.0.1" },
     { name = "pydantic", specifier = ">=2.10.0" },
     { name = "pydantic-settings", specifier = ">=2.7.0" },
-    { name = "pyegeria", specifier = ">=6.3.11" },
+    { name = "pyegeria", specifier = ">=6.3.12" },
     { name = "pygithub", specifier = ">=2.5.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.24.0" },

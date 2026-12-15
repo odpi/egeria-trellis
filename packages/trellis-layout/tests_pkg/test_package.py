@@ -44,7 +44,7 @@ def test_shipped_dir_is_pyegerias_and_its_profiles_load():
     from trellis_layout.recognizer import layout_profile
     assert layout_profile.SHIPPED_DIR == SHIPPED_DIR and SHIPPED_DIR.is_dir()
     entries = layout_profile.shipped_profiles()
-    assert len(entries) == 12 and all(e.ok for e in entries), [(e.profile_id, e.error) for e in entries if not e.ok]
+    assert len(entries) == 13 and all(e.ok for e in entries), [(e.profile_id, e.error) for e in entries if not e.ok]
     assert not list((TREE / "profiles").glob("*.yaml")), "no second copy of the shipped profiles in trellis"
 
 
