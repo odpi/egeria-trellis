@@ -31,7 +31,7 @@ const QUESTIONS = {
 const MEMBERS = [{ entity_slug: 'r1', entity_type: 'repo' }, { entity_slug: 'r2', entity_type: 'repo' },
   { entity_slug: 'd1', entity_type: 'database' }];
 
-let CALLS; let GETS;
+let CALLS; let GETS; let PER_KIND = null;
 
 function stubBackend() {
   globalThis.fetch = async (url, options = {}) => {
@@ -41,6 +41,7 @@ function stubBackend() {
     const ok = (b) => ({ ok: true, status: 200, json: async () => b });
     if (method !== 'GET') CALLS.push({ method, url: u, body }); else GETS.push(u);
     if (u === '/api/work-lists/mix/runs/per-kind') {
+      if (PER_KIND) return ok(PER_KIND);
       return ok({ runs: [{ entity_type: 'repo', analysis_id: body.analyses.repo, set_id: 'set-r', runs: [{}, {}], not_permitted: [] }],
         not_run: [{ entity_type: 'database', count: 1, words: 'no analysis chosen for the 1 database member(s)' }] });
     }
@@ -189,6 +190,25 @@ test('runs stay per kind: one analysis per kind, and a kind left out is said, no
   assert.ok(text(runs.querySelector('[data-run-kind="repo"]')).startsWith('repos: repository_health · 2 run(s) · batch set-r'));
   assert.equal(text(runs.querySelector('[data-run-kind="database"]')),
     'databases: not run · no analysis chosen for the 1 database member(s)');
+});
+
+test('a per-kind run that left members out says how many and why, in plain sight', async () => {
+  PER_KIND = { skipped: 2, not_run: [], runs: [
+    { entity_type: 'repo', analysis_id: 'repository_health', set_id: 'set-r', runs: [{}], skipped: 1,
+      not_permitted: [{ entity_slug: 'r2', words: 'not permitted · you may not start work here' }] },
+    { entity_type: 'database', analysis_id: 'si', set_id: '', runs: [], skipped: 1, not_permitted: [], refused: 'not permitted · not yours' }] };
+  try {
+    const { document } = await setUp();
+    document.querySelector('[data-act="run-per-kind"]').click();
+    await tick(60);
+    document.querySelector('[data-per-kind="repo"]').value = 'repository_health';
+    document.querySelector('#wl-detail-body [data-act="go"]').click();
+    await tick(150);
+    const runs = document.querySelector('[data-per-kind-runs]');
+    assert.ok(text(runs.querySelector('[data-run-kind="repo"]'))
+      .endsWith('1 run(s) · batch set-r · 1 skipped, not permitted: r2 · you may not start work here'));
+    assert.equal(text(runs.querySelector('[data-run-kind="database"]')), 'databases: nothing ran · 1 skipped, not permitted · not yours');
+  } finally { PER_KIND = null; }
 });
 
 test('a list of one kind has no chips and reads exactly as before', async () => {

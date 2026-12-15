@@ -216,6 +216,9 @@ def test_accepting_the_proposal_runs_exactly_what_was_offered(
     """The accept path (`/api/prerequisites/run`) goes through the ordinary
     executor, so an accepted proposal is measured like any other run rather
     than being a second, unobserved code path."""
+    from tests.zone_fakes import open_access
+
+    open_access(monkeypatch, caller_if_none="run-tester")  # the route checks start_action; this test is about something else
     import asyncio
 
     from resource_explorer.web.routes import prerequisites as route

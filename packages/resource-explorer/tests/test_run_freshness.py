@@ -28,7 +28,10 @@ def slug(request):
 
 
 @pytest.fixture
-def reg(pg_registry, slug):
+def reg(pg_registry, slug, monkeypatch):
+    from tests.zone_fakes import open_access
+
+    open_access(monkeypatch, caller_if_none="run-tester")  # the run routes check start_action; these tests are about something else
     pg_registry.add(Project(slug=slug, display_name=slug,
                             github_url=f"https://github.com/x/{slug}"))
     return pg_registry

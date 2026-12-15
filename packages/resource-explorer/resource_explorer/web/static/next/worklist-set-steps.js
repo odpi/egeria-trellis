@@ -55,6 +55,19 @@ export function priceHtml(step, price) {
 const stateOf = (rec) => (rec.additionalProperties || {}).resultState || '';
 const reasonOf = (rec) => (rec.additionalProperties || {}).resultStateReason || rec.explanation || '';
 
+/** A run that left members out: how many and why, in plain sight, so a partial run never reads as a whole one. Members
+ *  with the same reason share it. '' when none. */
+export function skippedHtml(rows) {
+  if (!rows?.length) return '';
+  const byReason = new Map();
+  for (const r of rows) {
+    const why = String(r.words || '').replace(/^not permitted · /, '') || 'no reason given';
+    byReason.set(why, [...(byReason.get(why) || []), r.entity_slug]);
+  }
+  return `<span data-batch-skipped class="text-state-warn"><span class="tnum">${rows.length}</span> skipped, not permitted: ${
+    [...byReason].map(([why, slugs]) => `${esc(slugs.join(', '))} · ${esc(why)}`).join('; ')}</span>`;
+}
+
 /** The outcome of one run: the roll-up line, then a row per member (skipped members included, with their reasons). */
 export function outcomeHtml(out) {
   if (!out) return '';
@@ -72,7 +85,8 @@ export function outcomeHtml(out) {
       ${td(r.scope)}${td(st.replace(/_/g, ' '))}${td(r.summary || '')}${td(skipped || st === 'not_established' ? reasonOf(r) : '', reasonOf(r))}</tr>`;
   }).join('');
   const counts = `${out.per_member} member result${out.per_member === 1 ? '' : 's'} and ${out.rollups} roll-up, one run`;
-  return `<div data-set-outcome class="mt-s2"><div class="text-provenance text-ink-muted">${esc(counts)}</div>${rollLine}
+  return `<div data-set-outcome class="mt-s2"><div class="text-provenance text-ink-muted">${esc(counts)}</div>${
+    out.not_permitted?.length ? `<div class="text-caveat">${skippedHtml(out.not_permitted)}. The results are for the other members only.</div>` : ''}${rollLine}
     <div class="mt-s1 max-w-full overflow-x-auto" data-set-results-table>
       <table data-rc-id="wl-set-results" class="w-full border-collapse text-caveat">
         <thead><tr>${th('Member')}${th('State')}${th('Result')}${th('Why')}</tr></thead><tbody>${rows}</tbody></table></div></div>`;

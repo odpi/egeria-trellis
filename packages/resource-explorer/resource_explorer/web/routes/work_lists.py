@@ -226,13 +226,13 @@ async def enqueue_batch(body: BatchRunRequest, request: Request) -> dict:
             status_code=400,
             detail=f"unknown analysis {body.analysis_id!r}: {exc}") from exc
 
-    # Brief Z3: each member's Egeria write is checked as the caller (`egeria_work_access.batch_refusal`, the one
-    # decision); a refused member gets no run and comes back in `not_permitted` with its words, the rest run.
+    # Each member is checked as the caller (`egeria_work_access.start_batch_refusal`): the single Run's start rule, then its
+    # Egeria write. A refused member gets no run and comes back in `not_permitted` with its words, the rest run.
     # Nothing permitted at all is a 403. Off the event loop: the check may read Egeria (bounded).
     import asyncio
 
     from resource_explorer.workflows.curate import CurationDenied
-    from resource_explorer.workflows.egeria_work_access import batch_refusal
+    from resource_explorer.workflows.egeria_work_access import start_batch_refusal
     from resource_explorer.zone_access import EgeriaAccessReader
 
     registry = wls.registry
@@ -241,7 +241,7 @@ async def enqueue_batch(body: BatchRunRequest, request: Request) -> dict:
         return await asyncio.to_thread(
             wls.enqueue_batch, body.analysis_id, slugs,
             work_list_slug=body.work_list_slug, requested_by=_requested_by(),
-            entity_type=entity_type, refusal=lambda s: batch_refusal(registry, entity_type, s, reader=reader))
+            entity_type=entity_type, refusal=lambda s: start_batch_refusal(registry, entity_type, s, reader=reader))
     except CurationDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
@@ -256,7 +256,7 @@ async def enqueue_per_kind(slug: str, body: PerKindRunRequest) -> dict:
 
     from resource_explorer.workflows.analysis import resolve_analysis_plan
     from resource_explorer.workflows.curate import CurationDenied
-    from resource_explorer.workflows.egeria_work_access import batch_refusal
+    from resource_explorer.workflows.egeria_work_access import start_batch_refusal
     from resource_explorer.zone_access import EgeriaAccessReader
 
     wls = WorkLists()
@@ -286,7 +286,7 @@ async def enqueue_per_kind(slug: str, body: PerKindRunRequest) -> dict:
     try:
         return await asyncio.to_thread(
             wls.enqueue_per_kind, body.analyses, held, work_list_slug=slug, requested_by=_requested_by(),
-            refusal_for=lambda kind: (lambda s: batch_refusal(registry, kind, s, reader=reader)))
+            refusal_for=lambda kind: (lambda s: start_batch_refusal(registry, kind, s, reader=reader)))
     except CurationDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
@@ -347,8 +347,13 @@ def list_set_steps(slug: str) -> dict:
 @router.post("/{slug}/set-steps/{step}/run")
 def run_set_step_route(slug: str, step: str) -> dict:
     """Run one set step over the list's members as they are now: one producing run, a result per member, one roll-up. Egeria
-    dispatch of set steps is out of scope; this runs in RE and stores in RE's registry."""
+    dispatch of set steps is out of scope; this runs in RE and stores in RE's registry.
+
+    It gives each member a result, so each is asked the single Run's start rule: the run is over the permitted members,
+    the others are named in `not_permitted`, and it is a 403 only when every member is refused."""
     from resource_explorer.surveyors.survey_step_host import discover_set_steps, run_set_step, set_members
+    from resource_explorer.workflows.egeria_work_access import all_refused_words, per_member, start_refusal
+    from resource_explorer.zone_access import EgeriaAccessReader
 
     who = _requested_by()
     if not who:
@@ -364,8 +369,14 @@ def run_set_step_route(slug: str, step: str) -> dict:
                      if n == step), None)
     if manifest is None:
         raise HTTPException(status_code=404, detail=f"no set step {step!r} is installed for this list's members")
+    reader = EgeriaAccessReader()      # one run: controls and accounts read once
+    members, refused = per_member(members, lambda m: start_refusal(wls.registry, m[0], m[1], reader=reader))
+    if not members:
+        raise HTTPException(status_code=403, detail=all_refused_words(refused))
+    not_permitted = [{"entity_slug": s, "entity_type": kind, "words": why} for (kind, s), why in refused]
     try:
-        return {**run_set_step(manifest, wls.registry, slug, members), "requested_by": who}
+        return {**run_set_step(manifest, wls.registry, slug, members), "requested_by": who,
+                "not_permitted": not_permitted, "skipped": len(not_permitted)}
     except Exception as exc:  # noqa: BLE001 - the step's refusal is the answer, in its words
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

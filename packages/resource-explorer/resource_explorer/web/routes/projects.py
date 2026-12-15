@@ -922,6 +922,7 @@ async def run_single_analysis(slug: str, analysis_id: str,
     """
     from resource_explorer.activity_logger import log_analysis_run
     from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.web.routes.curate import authorize_resource_write
 
     if publish is not None and publish not in ("wait", "background"):
         raise HTTPException(
@@ -933,6 +934,7 @@ async def run_single_analysis(slug: str, analysis_id: str,
     project = registry.get(slug)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project '{slug}' not found")
+    await authorize_resource_write(registry, "repo", project.slug, write="start_action")     # the file systems' start rule
 
     # action:"ingest" (currently just rag_ingestion) isn't a SurveyOrchestrator
     # step at all — it re-embeds content into pgvector via IncrementalIndexer,
@@ -1425,9 +1427,13 @@ class RefreshResult(BaseModel):
 async def refresh_project(slug: str) -> RefreshResult:
     """Incremental re-index + data profiling, runs synchronously in a thread."""
     from resource_explorer.registry import ProjectRegistry
-    project = ProjectRegistry().get(slug)
+    from resource_explorer.web.routes.curate import authorize_resource_write
+
+    registry = ProjectRegistry()
+    project = registry.get(slug)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project '{slug}' not found")
+    await authorize_resource_write(registry, "repo", project.slug, write="start_action")     # the file systems' start rule
 
     output_lines: list[str] = []
     outcome: list[str] = []
@@ -1689,11 +1695,13 @@ async def run_scoped_analysis(slug: str, analysis_id: str, body: ScopedAnalysisR
         REPO_ANALYSIS_SOURCE_STEPS,
     )
     from resource_explorer.surveyors.survey_orchestrator import SurveyOrchestrator
+    from resource_explorer.web.routes.curate import authorize_resource_write
 
     registry = ProjectRegistry()
     project = registry.get(slug)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project '{slug}' not found")
+    await authorize_resource_write(registry, "repo", project.slug, write="start_action")     # the file systems' start rule
 
     sub_resource = next(
         (r for r in registry.list_sub_resources("repo", slug) if r["locator"] == body.locator), None,

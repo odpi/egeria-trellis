@@ -222,6 +222,9 @@ async def run_prerequisites(req: RunRequest) -> dict:
         raise HTTPException(
             status_code=404,
             detail=f"{req.entity_type} '{req.slug}' not found in the registry")
+    from resource_explorer.web.routes.curate import authorize_resource_write
+
+    await authorize_resource_write(registry, req.entity_type, req.slug, write="start_action")   # as every other run asks
     # Credentials come from the registered resource, never from the request
     # body. Found by running this route against a real database: without
     # them, `postgres_schema_and_stats` reached `database_connection` with
