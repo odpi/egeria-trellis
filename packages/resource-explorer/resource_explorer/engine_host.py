@@ -43,7 +43,9 @@ An action with no target, or with a target that is not a resource RE has registe
 `survey-invalid` with the reason: "not a database registered in Resource Explorer" (or the kind the step needs) for a
 target RE knows as another kind, else "not registered in Resource Explorer" (owner rulings, 2026-10-14; native claims such an action
 too, NO_TARGET_ASSET). An action RE already holds whose target has since gone private is completed once,
-survey-invalid, "target is now private to its owner".
+survey-invalid, "target is now private to its owner". Every target is asked about again when the run starts, before
+anything goes to Egeria, and again before its completion is sent (`_privacy_stop`); nothing logged or sent about a
+private target names it, its kind or its owner.
 
 **Who RE acts as.** Owner, 2026-10-14: "when RE accepts an action or process for execution, it is acting as a
 daemon - there is no relationship to logged in users." Every Egeria call here runs under RE's existing
@@ -159,6 +161,8 @@ def not_this_kind(entity_type: str) -> str:
 #: An action RE already claimed whose target has since joined a private investigation: completed once,
 #: survey-invalid, never run as the service account (owner, Q-O3).
 NOW_PRIVATE_SENTENCE = "target is now private to its owner"
+#: The same question could not be answered: the run stops (fail closed), and names no resource and no person.
+PRIVACY_UNKNOWN_SENTENCE = "whether a target is private could not be checked"
 
 #: How long an `engine_action` row may stay queued for a request type no worker here can run (an Analytic Library
 #: step whose package is not installed where the queue runs) before the restart pass completes it survey-failed.
@@ -933,16 +937,19 @@ class EngineHost:
                                   f"step ({', '.join(sorted(predecessor_reports)) or 'it linked none'})")
         else:
             reports = []
-        # What each target is in RE, of any kind (`registry.resources_for_asset_guid`, the one place that says).
-        found = [self.registry.resources_for_asset_guid(t["guid"]) for t in targets]
         # Private first: if ANY target is a resource in a creator-only investigation (F56: its `visibility`, not its
         # kind — a shared PersonalProject's resources are claimed) the action is left unclaimed,
         # whatever else it names (owner, Q-O3; claiming and refusing would write a FAILED action into a
         # private context, §3.5). Every resource registered with the asset is asked, whatever kind the step needs.
-        for kind, private_slug in (r for resources in found for r in resources):
-            if self.registry.private_owner_for_entity(kind, private_slug):
-                # `ours`: RE already holds the claim (it was claimed before the target went private).
-                return "private_target", {"slug": private_slug, "ours": adopt}
+        private = _privacy_stop(self.registry, [t["guid"] for t in targets])
+        if private == NOW_PRIVATE_SENTENCE:
+            # `ours`: RE already holds the claim (it was claimed before the target went private). Logged by the caller,
+            # so it does not say which resource.
+            return "private_target", {"ours": adopt}
+        if private:
+            return "screen_failed", {"error": private}
+        # What each target is in RE, of any kind (`registry.resources_for_asset_guid`, the one place that says).
+        found = [self.registry.resources_for_asset_guid(t["guid"]) for t in targets]
         needs = step_entity_type(step_key)
         slugs = [next((slug for kind, slug in resources if kind == needs), "") for resources in found]
         wrong_kind = [f"{t['guid']}: {not_this_kind(needs)} (it is registered as a {resources[0][0]})"
@@ -1270,7 +1277,7 @@ class EngineHost:
                               "in Egeria although run %s read it CANCELLED; left alone", guid, row["id"],
                               level=logging.WARNING)
             return
-        outcome = stored or _outcome_from_ended_row(row)
+        outcome = _without_private_names(self.registry, target, stored or _outcome_from_ended_row(row))
         with acting_as(Daemon(DaemonReason.ENGINE_HOST, requested_by=(row.get("requested_by") or None))):
             engine = self._engine()
             # The worked targets end too, from the same outcome (a worker that died after their IN_PROGRESS left them
@@ -1394,6 +1401,37 @@ def _consumes_source_report(request_type: str, step_key: str) -> bool:
         return False
     library = library_steps().get(request_type)
     return library is not None and SOURCE_REPORT_INPUT in (getattr(library.manifest, "inputs", None) or [])
+
+
+def _privacy_stop(registry, guids, also: tuple = ()) -> str:
+    """Why these targets may not be worked on, or said anything about: "" when none is private,
+    `NOW_PRIVATE_SENTENCE` when any resource registered with any of them is (whatever its kind), and
+    `PRIVACY_UNKNOWN_SENTENCE` when that could not be read. `also` is (kind, slug) pairs to ask about besides. Names
+    nothing, in what it returns or logs: an error's own words may carry a resource or a person."""
+    try:
+        resources = [r for guid in guids for r in registry.resources_for_asset_guid(guid)] + list(also)
+        private = any(registry.private_owner_for_entity(kind, slug) for kind, slug in resources)
+    except Exception as exc:  # noqa: BLE001 -- fail closed, and only the kind of error is said
+        log.warning("engine host: %s (%s)", PRIVACY_UNKNOWN_SENTENCE, type(exc).__name__)
+        return PRIVACY_UNKNOWN_SENTENCE
+    return NOW_PRIVATE_SENTENCE if private else ""
+
+
+def _run_privacy_stop(registry, target: dict) -> str:
+    """`_privacy_stop` for a run row: every target its action named, and the resource its step runs on."""
+    slug = target.get("slug") or ""
+    return _privacy_stop(registry, [t["guid"] for t in target.get("action_targets") or []
+                                    if isinstance(t, dict) and t.get("guid")],
+                         also=((target.get("entity_type") or ENTITY_TYPE, slug),) if slug else ())
+
+
+def _without_private_names(registry, target: dict, outcome: dict) -> dict:
+    """`outcome` as it may be sent to Egeria and logged: unchanged, or, when a target is private by now (or that could
+    not be checked), with words that name nothing. Its guard and any report it published stand: they are what happened."""
+    why = _run_privacy_stop(registry, target)
+    if not why:
+        return outcome
+    return {**outcome, "message": f"Resource Explorer's run of {target.get('request_type')} ended {outcome['guard']}: {why}"}
 
 
 def _not_yet_due(action: dict) -> bool:
@@ -2059,7 +2097,8 @@ def _decide_steps(registry, target: dict, cancelled=None, on_publish=None, *, us
     refusal = (target.get("refusal") or "").strip()
     if refusal:
         # Owner ruling, 2026-10-14: survey-invalid ("the supplied information (such as the asset) is invalid").
-        return _outcome(SURVEY_INVALID, f"Resource Explorer did not run {target.get('request_type')}: {refusal}")
+        # A privacy check that failed says nothing about the asset: the survey failed.
+        return _outcome(SURVEY_FAILED if refusal == PRIVACY_UNKNOWN_SENTENCE else SURVEY_INVALID, f"Resource Explorer did not run {target.get('request_type')}: {refusal}")
     slug, step_key = target.get("slug") or "", target.get("step_key") or ""
     kind = target.get("entity_type") or ENTITY_TYPE
     request_type = target.get("request_type") or ""
@@ -2298,6 +2337,7 @@ def _publish(registry, target: dict, annotations: list, extra: dict | None = Non
     exists, before it is filled (the surveyor's `on_report_created`), never re-derived afterwards."""
     extra_props = dict(extra or {})
     from resource_explorer.egeria_clients import current_principal
+    from resource_explorer.private_publish import PrivateAwaitsOwner, PrivateKindNotSupported
     from resource_explorer.surveyors.database.egeria_database_surveyor import EgeriaDatabaseSurveyor
 
     slug, request_type = target.get("slug") or "", target.get("request_type") or ""
@@ -2314,6 +2354,10 @@ def _publish(registry, target: dict, annotations: list, extra: dict | None = Non
             request_type=request_type, engine_action_guid=guid, engine_user=identity.client_user or "",
             requester=(identity.requested_by or "").strip(), registry=registry, extra_properties=extra_props,
             on_report_created=(None if on_publish is None else (lambda g: on_publish({"report_guid": g}))))
+    except (PrivateAwaitsOwner, PrivateKindNotSupported):
+        # It went private while its step ran. The refusal's own words name the resource and its owner: never repeated.
+        return _outcome(SURVEY_INVALID, f"Resource Explorer did not publish {request_type}: {NOW_PRIVATE_SENTENCE}",
+                        annotation_count=len(annotations), **extra_props)
     except Exception as exc:  # noqa: BLE001 -- a publish that raised is a failed survey, said in its words
         return _outcome(SURVEY_FAILED, f"the survey report for {slug} was not published: {_short(exc)}",
                         annotation_count=len(annotations), **extra_props)
@@ -2491,19 +2535,25 @@ def _run_with(engine, registry, run_id: str, target: dict, principal, *, expert=
         outcome = _cancelled_outcome(request_type, slug, before_start=True)
         return _end_cancelled(engine, registry, run_id, target, outcome, target_errors,
                               f"{CANCELLED_IN_EGERIA_SENTENCE} before it started: nothing ran or was published")
-    status_error = ""
-    try:
-        engine.update_engine_action_status(guid, "IN_PROGRESS")
-    except Exception as exc:  # noqa: BLE001 -- a status line, not the work: recorded on the outcome, run goes on
-        status_error = _short(exc)
-        log.warning("engine host: could not set engine action %s IN_PROGRESS (%s); running it anyway",
-                    guid, status_error)
-    worked = worked_targets(target)
-    _set_target_statuses(engine, worked, "IN_PROGRESS", errors=target_errors, start_date=_egeria_time())
-    if target_errors:
-        # Recorded now, so a worker that dies before the end leaves them for the restart pass to add to.
-        _record_target_errors(registry, run_id, {}, target_errors)
-    listing_error = _record_submission(registry, target, principal)
+    status_error = listing_error = ""
+    # Asked again here, before anything goes to Egeria: the claim's answer is as old as the wait in the queue.
+    private = _run_privacy_stop(registry, target)
+    if private:
+        # Completed, so Egeria stops listing it; never started, listed or run. A refused run's targets all end invalid.
+        target = {**target, "slug": "", "refusal": private, "other_targets": []}
+    else:
+        try:
+            engine.update_engine_action_status(guid, "IN_PROGRESS")
+        except Exception as exc:  # noqa: BLE001 -- a status line, not the work: recorded on the outcome, run goes on
+            status_error = _short(exc)
+            log.warning("engine host: could not set engine action %s IN_PROGRESS (%s); running it anyway",
+                        guid, status_error)
+        worked = worked_targets(target)
+        _set_target_statuses(engine, worked, "IN_PROGRESS", errors=target_errors, start_date=_egeria_time())
+        if target_errors:
+            # Recorded now, so a worker that dies before the end leaves them for the restart pass to add to.
+            _record_target_errors(registry, run_id, {}, target_errors)
+        listing_error = _record_submission(registry, target, principal)
 
     def publish_proof(fields: dict) -> None:
         # Fix D1: the run row's proof that the publish began (and of the report it made), written as it happens. A
@@ -2514,6 +2564,8 @@ def _run_with(engine, registry, run_id: str, target: dict, principal, *, expert=
             log.warning("engine host: run %s: publish proof %s not written (%s)", run_id, sorted(fields), _short(exc))
 
     outcome = _decide(registry, target, cancelled, on_publish=publish_proof)
+    if not private:
+        outcome = _without_private_names(registry, target, outcome)      # it may have gone private while its step ran
     _record_ran_as(registry, target, outcome)
     # The last cancel check before the completion. A cancel that lands after it, before `record_completion_status`
     # reaches Egeria, is the one window left: Egeria then ignores the completion (no else branch in

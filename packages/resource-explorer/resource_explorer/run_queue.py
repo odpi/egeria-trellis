@@ -777,8 +777,11 @@ def execute_run(row: dict, registry=None) -> RunOutcome:
             from resource_explorer.run_reconciler import process_identity
 
             registry.set_activity_runner(result_ref, process_identity())
-        log.info("run started: id=%s kind=%s claimed_by=%s target=%s",
-                 run_id, kind, row.get("claimed_by"), target)
+        # An engine action's target may have gone private since it was queued, and the handler asks only after this
+        # line: its log line says which action and which step, never the resource.
+        told = ({k: target.get(k) for k in ("engine_action_guid", "request_type")}
+                if kind == "engine_action" and isinstance(target, dict) else target)
+        log.info("run started: id=%s kind=%s claimed_by=%s target=%s", run_id, kind, row.get("claimed_by"), told)
         try:
             from resource_explorer.observability import acquisition, llm_usage
 
