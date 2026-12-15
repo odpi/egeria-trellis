@@ -61,6 +61,7 @@ import { renderMarkdown } from '/static/trellis-ui/markdown.js';
 import { saveCsv } from '/static/next/download.js';
 import { CHECK_WORDS, checkAll } from '/static/next/change-checks.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
+import { askLateReason } from '/static/next/late-reason.js';
 import { cue } from '/static/next/stages/repo-manifest.js';
 import { mayOfferDelete, deleteButtonHtml, showRememberedStop, startDelete } from '/static/next/stages/investigation-delete.js';
 
@@ -804,6 +805,25 @@ function addMemberFormHtml() {
   </div>`;
 }
 
+/** After a disposition is saved: "add a reason" beside its control, for that decision. The next choice replaces it. */
+function offerLateReason(sel, decisionId, what, disposition) {
+  sel.parentElement.querySelector('[data-add-reason]')?.remove();
+  if (!decisionId) return;
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.dataset.addReason = decisionId;
+  b.className = 'ml-s2 cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline';
+  b.textContent = 'add a reason';
+  b.addEventListener('click', async () => {
+    try {
+      if (await askLateReason({ decisionId, what, disposition })) b.replaceWith('reason added');
+    } catch (err) {
+      inlineNote(sel, err.message);
+    }
+  });
+  sel.insertAdjacentElement('afterend', b);
+}
+
 function membersTableHtml(inv, members, dispositions) {
   if (!members.length) return '<p class="text-caveat text-ink-muted">No members yet.</p>';
   // dispositions is {disposition: [members]} -- flip to a lookup by
@@ -1303,10 +1323,14 @@ function bindDetail(inv, members) {
   el.querySelectorAll('[data-disposition]').forEach((sel) => sel.addEventListener('change', async () => {
     const [entityType, entitySlug] = sel.dataset.disposition.split('|');
     const disposition = sel.value;
+    const was = sel.dataset.was ?? [...sel.options].find((o) => o.defaultSelected)?.value ?? '';
     sel.disabled = true;
     try {
-      await setInvestigationDisposition(inv.slug, entityType, entitySlug, disposition);
+      const saved = await setInvestigationDisposition(inv.slug, entityType, entitySlug, disposition);
+      sel.dataset.was = disposition;
+      offerLateReason(sel, saved?.decision_id, entitySlug, disposition);
     } catch (err) {
+      sel.value = was;
       inlineNote(sel, `not saved: ${err.message}`);
     } finally {
       sel.disabled = false;

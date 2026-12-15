@@ -238,9 +238,9 @@ class TestGroupsAndSelectModeAreNoLongerRepoOnly:
         start = src.index("async function bulkDisposition(")
         end = src.index("\n}", start)
         body = src[start:end]
-        assert "setEntityDisposition(entityType, slug, disposition)" in body
+        assert "setEntityDisposition(entityType, slug, disposition, reason)" in body
         # Repos keep the github_url-keyed endpoint they always used.
-        assert "setDisposition(p.github_url, disposition)" in body
+        assert "setDisposition(p.github_url, disposition, reason)" in body
 
     def test_bulk_remove_dispatches_by_entity_type(self):
         # Renamed from bulkDelete (REPLY-DESIGNER-RESOURCE-CONTROLS-PLACEMENT.md

@@ -3471,7 +3471,8 @@ def decisions_backfill(
     if dry_run:
         typer.echo("dry run: nothing written")
     else:
-        typer.echo(f"written: {report.written} decision rows; owners set: {len(report.owners)}")
+        typer.echo(f"written: {report.written} decision rows; owners set: {len(report.owners)}; "
+                   f"reasons filled: {len(report.reasons)}")
 
 
 roles_app = typer.Typer(name="roles", help="Who may do what in RE: read from Egeria's security groups. Read-only.")
