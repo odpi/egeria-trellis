@@ -291,13 +291,17 @@ class TestAuthRoutes:
         assert r.status_code == 400
         assert "retired password contract" in r.json()["detail"]
 
-    def test_me_reports_the_signed_in_user(self, client):
+    def test_me_reports_the_signed_in_user(self, client, monkeypatch):
+        from resource_explorer import egeria_roles
+
+        monkeypatch.setattr(egeria_roles, "egeria_configured", lambda: True)
         r = client.get("/api/auth/me",
                        headers={"Authorization": f"Bearer {_app_token('dan')}"})
         assert r.json() == {
             "authenticated": True, "user_id": "dan", "egeria_user": "dan",
             "role": "user", "display_name": "dan", "role_source": "egeria",
             "role_checked_at": "2026-12-15T02:40:00+00:00", "role_words": "user, from Egeria at 2026-12-15 02:40 UTC",
+            "role_allows": egeria_roles.ROLE_ALLOWS["user"], "role_note": egeria_roles.ROLE_NOTE,
         }
 
     def test_me_is_public_and_says_so_when_nobody_is_signed_in(self, client):

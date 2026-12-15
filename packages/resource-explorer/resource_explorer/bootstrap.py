@@ -176,6 +176,12 @@ BATCH_MANIFEST_FILE = "_batch.json"
 # common dev case where only the Egeria container is reset while the RE web
 # process keeps running, hence a loop rather than a one-shot.
 CHECK_INTERVAL_SECONDS = 600
+#: While the Prefect pool is in a warning state, only the pool is asked again this often, until it is healthy.
+#: After a restart the new worker registers seconds after the first check; without this the banner stays wrong
+#: until the next full pass.
+PREFECT_RECHECK_SECONDS = 60
+#: How long after the monitor starts a missing worker is said as "checking", not as a warning.
+PREFECT_STARTING_SECONDS = 120
 
 # Per-document timeout for `dr_egeria --process`. scouting-questions.md is ~52KB
 # and creates 41 terms, so this is generous by design.
@@ -329,6 +335,8 @@ class UnknownBatch(KeyError):
 _heal_lock = threading.Lock()
 _stop_event: threading.Event | None = None
 _thread: threading.Thread | None = None
+#: time.monotonic() when this process's monitor loop started; None while it has not.
+_monitor_started_at: float | None = None
 
 _prefect_pool_status = PrefectPoolStatus()
 _prefect_pool_status_lock = threading.Lock()
@@ -660,6 +668,25 @@ def check_prefect_pool_workers(pool: str | None = None, *, now: datetime | None 
         global _prefect_pool_status
         _prefect_pool_status = status
     return status
+
+
+def prefect_pool_needs_recheck(status: PrefectPoolStatus) -> bool:
+    """Whether the pool's last answer is a warning a worker or server coming up would clear: not reachable, no such
+    pool, no live worker, or a live one a step would not be sent to. Never when Prefect is off by configuration, and
+    never before a first answer."""
+    if status.reachable is None or _prefect_enabled() is False:
+        return False
+    return (not status.reachable or status.pool_exists is False or status.live_count == 0
+            or bool(status.dispatch_refused))
+
+
+def _prefect_starting(status: PrefectPoolStatus) -> bool:
+    """Whether a missing worker is still expected to register: the monitor started under two minutes ago and the
+    server answered. A pool that does not exist, or a server that does not answer, is said at once."""
+    if _monitor_started_at is None or time.monotonic() - _monitor_started_at >= PREFECT_STARTING_SECONDS:
+        return False
+    return (status.reachable is True and status.pool_exists is not False
+            and prefect_pool_needs_recheck(status))
 
 
 def _now() -> str:
@@ -1960,6 +1987,8 @@ def get_status(docs_dir: Path = DOCS_DIR) -> dict:
                                    else runs_locally_words(pool_st.runs_locally_instead)),
             # With Prefect off every step runs locally by configuration: nothing to warn about.
             "enabled": _prefect_enabled(),
+            # Just started and no usable worker yet: "checking", not a warning.
+            "starting": _prefect_starting(pool_st),
             "last_heartbeat": pool_st.last_heartbeat,
             "last_checked_at": pool_st.last_checked_at,
             "last_check_error": pool_st.last_check_error,
@@ -2002,6 +2031,8 @@ def _purposes_pass(registry=None):
 def _loop(docs_dir: Path, interval: int, stop: threading.Event) -> None:
     from resource_explorer.egeria_clients import Daemon, DaemonReason, acting_as
 
+    global _monitor_started_at
+    _monitor_started_at = time.monotonic()
     while not stop.is_set():
         try:
             with acting_as(Daemon(DaemonReason.BOOTSTRAP)):
@@ -2020,7 +2051,25 @@ def _loop(docs_dir: Path, interval: int, stop: threading.Event) -> None:
             # Same tolerance as the batch-heal pass above — a worker-liveness
             # check that itself throws must not stop future ticks either.
             log.exception("bootstrap: Prefect pool worker check failed")
-        stop.wait(interval)
+        _wait_for_next_pass(interval, stop)
+
+
+def _wait_for_next_pass(interval: int, stop: threading.Event) -> None:
+    """Wait out `interval`, asking the Prefect pool alone again every PREFECT_RECHECK_SECONDS while its last answer
+    is a warning. The full pass keeps its own interval, and a state that lasts is logged once
+    (`check_prefect_pool_workers`). Returns as soon as `stop` is set."""
+    deadline = time.monotonic() + interval
+    while True:
+        remaining = deadline - time.monotonic()
+        recheck = prefect_pool_needs_recheck(_prefect_pool_status) and remaining > PREFECT_RECHECK_SECONDS
+        if stop.wait(PREFECT_RECHECK_SECONDS if recheck else max(0, remaining)) or not recheck:
+            return
+        try:
+            check_prefect_pool_workers()
+        except Exception:
+            log.exception("bootstrap: Prefect pool worker check failed")
+            stop.wait(max(0, deadline - time.monotonic()))
+            return
 
 
 def start_scheduler(docs_dir: Path = DOCS_DIR, interval: int = CHECK_INTERVAL_SECONDS) -> None:

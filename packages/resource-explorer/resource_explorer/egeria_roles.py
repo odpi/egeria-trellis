@@ -258,6 +258,29 @@ def session_words(claims: dict) -> str:
                                            ("role_source", "role_checked_at", "role_why")))
 
 
+#: What a role lets its holder do here, in one line. A curator and an admin pass the same checks
+#: (``workflows.curate.CURATOR_ROLES``); the Admin page's own actions ask a different question, whether this host
+#: names the person as its administrator (``web.admin_auth``), so neither role claims them.
+_MAY_CURATE = ("Work on, publish or remove any resource, and change or delete any investigation you can see. "
+               "Admin page actions are set separately.")
+ROLE_ALLOWS = {
+    ADMIN: _MAY_CURATE,
+    CURATOR: _MAY_CURATE,
+    USER: "Work on resources where Egeria's zones allow you, and change or delete the investigations you own.",
+}
+#: Said to a user, or to someone whose role was not read: how a role is given, and how to pick up a change.
+ROLE_NOTE = "Roles come from your Egeria groups, read when you sign in. Sign in again to pick up a change."
+
+
+def role_details(claims: dict) -> dict:
+    """What the connection panel says under the role: ``role_allows``, and ``role_note`` ("" when there is nothing to
+    add: the role is above user, or this install has no Egeria to read groups from)."""
+    role = role_of_claims(claims)
+    unread = (claims.get("role_source") or NOT_READ) == NOT_READ
+    return {"role_allows": ROLE_ALLOWS[role],
+            "role_note": ROLE_NOTE if (role == USER or unread) and egeria_configured() else ""}
+
+
 def with_your_role(refusal: str, identity) -> str:
     """A refusal for lack of role, ending with the caller's own and where it came from: "... can change it. (Your role:
     user, from Egeria at 2026-12-15 02:40 UTC.)" Unchanged when there is no refusal, or when the session says nothing
