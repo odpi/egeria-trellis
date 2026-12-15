@@ -443,25 +443,26 @@ def _headers_check(registry, slug: str, ds: dict, opts: dict, transport) -> Answ
     if not seen:
         return Answer(COULD_NOT_TELL, f"headers of {bound}", details=unread or ["no headers given"])
     earlier = _earlier_headers(registry, slug, str(ds.get("retrieved_at") or ""))
-    if earlier is None:
-        return Answer(COULD_NOT_TELL, f"headers of {bound}", basis="none yet", headers=seen,
-                      details=["first look at the files' headers: kept for the next check, nothing earlier to compare"]
-                      + unread)
+    based = [k for k in seen if earlier.get(k)]
+    if not based:
+        # Nothing to compare (a first look, a different max_headers, or an earlier look that could not read them):
+        # never unchanged. These headers are kept, so the next check has a baseline.
+        return Answer(COULD_NOT_TELL, f"headers of {bound}, none compared", basis="none yet", headers=seen,
+                      details=["no earlier headers to compare: these are kept for the next check"] + unread)
     details = []
-    for key, now in seen.items():
-        was = earlier.get(key)
-        if not was:
-            continue
+    for key in based:
+        was, now = earlier[key], seen[key]
         for h in ("etag", "last_modified", "content_length"):
             if was.get(h) and now.get(h) and was[h] != now[h]:
                 details.append(f"resource {key}: {h.replace('_', '-')} {was[h]} → {now[h]}")
-    compared = f"headers of {bound}"
-    basis = "the headers the first header check after RE's last read kept"
+    counted = f"{len(based)} of {len(shown)} compared"
+    compared = f"headers of {bound}, {counted}"
+    basis = "the headers the first header check after RE's last read kept, per resource"
+    level = f"the headers of {counted}" + (f"; {len(shown) - len(based)} had no earlier headers" if len(based) < len(shown)
+                                          else "")
     if details:
-        return Answer(CHANGED, compared, level="the files' headers", details=details, basis=basis)
-    if unread:
-        return Answer(COULD_NOT_TELL, compared, details=unread, basis=basis)
-    return Answer(UNCHANGED, compared, level=f"the headers of {bound}", basis=basis)
+        return Answer(CHANGED, compared, level="the files' headers", details=details, basis=basis, headers=seen)
+    return Answer(UNCHANGED, compared, level=level, details=unread, basis=basis, headers=seen)
 
 
 def head(transport, url: str) -> dict | str:
@@ -485,13 +486,16 @@ def head(transport, url: str) -> dict | str:
     return out
 
 
-def _earlier_headers(registry, slug: str, since: str) -> dict | None:
-    rows = registry.query_step_runs(slug=slug, step_key=STEP_KEY, entity_type="open_data", limit=200)
+def _earlier_headers(registry, slug: str, since: str) -> dict:
+    """Per resource, the headers the FIRST check since RE's last read kept for it: {resource: headers}. A resource
+    first read by a later check gets its baseline from that check; a baseline is never moved on by a later one."""
+    rows = registry.query_step_runs(slug=slug, step_key=STEP_KEY, entity_type="open_data", limit=500)
     kept = [r.get("metrics") or {} for r in rows if (r.get("metrics") or {}).get("headers")]
-    kept = [m for m in kept if str(m.get("checked_at", "")) >= since]
-    if not kept:
-        return None
-    return min(kept, key=lambda m: m.get("checked_at", ""))["headers"]
+    out: dict = {}
+    for m in sorted((m for m in kept if str(m.get("checked_at", "")) >= since), key=lambda m: m.get("checked_at", "")):
+        for key, h in m["headers"].items():
+            out.setdefault(key, h)
+    return out
 
 
 # ── databases ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -507,6 +511,9 @@ def _check_database(registry, slug: str, opts: dict, **_) -> Answer:
     from resource_explorer.surveyors.database.connection import database_connection
 
     db = registry.get_database(slug, allow_unreadable=True)
+    if str(getattr(db, "db_type", "") or "").lower() != "postgresql":
+        return Answer(COULD_NOT_TELL, "nothing compared",
+                      details=[f"method not available for this database type ({getattr(db, 'db_type', '') or 'not stated'})"])
     held = _held_structure(registry, slug) if opts["method"] == "structure" else _held_counters(registry, slug)
     if held is None:
         what = "inventory" if opts["method"] == "structure" else "activity snapshot"
@@ -650,7 +657,8 @@ def _check_filesystem(registry, slug: str, opts: dict, **_) -> Answer:
     levels = "the top folder" if depth == 1 else "the top two folder levels"
     compared = (f"{len(files)} file(s) directly in {levels} and {len(folders)} first-level folder(s), "
                 f"listed at most {bounds()['filesystem_entries']:,} entries")
-    basis = f"the walk of {walk['run_id'][:16]}"
+    basis = (f"the walk of {walk['run_id'][:16]}; folders by name and the files directly in them: a gone folder is "
+             "seen, a new folder only by its files, so a new empty folder is not seen")
     level = f"{levels} (files directly there: path, size, modified time); changes deeper down are not seen"
     if details:
         return Answer(CHANGED, compared, level=level, details=details, basis=basis)

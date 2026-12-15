@@ -275,12 +275,61 @@ def test_open_data_headers_first_look_then_unchanged_then_changed(registry):
     same = {url: (200, {"ETag": '"v1"', "Last-Modified": "Wed, 01 Oct 2026 00:00:00 GMT", "Content-Length": "10"})}
     opts = {"method": "resource-headers"}
     first = cc.run_check(registry, "open_data", "ds", opts, transport=FakePortal(heads=same))
-    assert first["result"] == cc.COULD_NOT_TELL and "first look" in first["details"][0] and first["headers"]
+    assert first["result"] == cc.COULD_NOT_TELL and first["details"][0].startswith("no earlier headers to compare")
+    assert first["headers"] and first["compared"].endswith("none compared")
     again = cc.run_check(registry, "open_data", "ds", opts, transport=FakePortal(heads=same))
     assert again["result"] == cc.UNCHANGED
     moved = {url: (200, {"ETag": '"v2"', "Content-Length": "10"})}
     third = cc.run_check(registry, "open_data", "ds", opts, transport=FakePortal(heads=moved))
     assert third["result"] == cc.CHANGED and "etag" in third["details"][0]
+
+
+def test_open_data_headers_with_no_baseline_never_say_unchanged(registry):
+    """Reviewer finding on #1269: resources read with no earlier headers (an earlier look that could not read them)
+    were skipped, and the answer was unchanged with nothing compared."""
+    _open_data(registry)
+    url = RECORD["resources"][0]["url"]
+    opts = {"method": "resource-headers"}
+    failed = cc.run_check(registry, "open_data", "ds", opts, transport=FakePortal(heads={url: OSError("timed out")}))
+    assert failed["result"] == cc.COULD_NOT_TELL and "headers" not in failed
+    ok = {url: (200, {"ETag": '"v1"'})}
+    a = cc.run_check(registry, "open_data", "ds", opts, transport=FakePortal(heads=ok))
+    assert a["result"] == cc.COULD_NOT_TELL and a["details"][0].startswith("no earlier headers to compare")
+    b = cc.run_check(registry, "open_data", "ds", opts, transport=FakePortal(heads=ok))
+    assert b["result"] == cc.UNCHANGED and b["compared"].endswith("1 of 1 compared")
+
+
+def test_open_data_headers_some_with_a_baseline_say_k_of_n(registry, monkeypatch):
+    rec = json.loads(json.dumps(RECORD))
+    rec["resources"].append({"id": "r2", "name": "more.csv", "url": "https://x.example/more.csv"})
+    monkeypatch.setitem(globals(), "RECORD", rec)
+    _open_data(registry)
+    u1, u2 = rec["resources"][0]["url"], rec["resources"][1]["url"]
+    heads = {u1: (200, {"ETag": '"a"'}), u2: (200, {"ETag": '"b"'})}
+    cc.run_check(registry, "open_data", "ds", {"method": "resource-headers", "max_headers": 1},
+                 transport=FakePortal(heads=heads))                     # a baseline for the first resource only
+    a = cc.run_check(registry, "open_data", "ds", {"method": "resource-headers", "max_headers": 2},
+                     transport=FakePortal(heads=heads))
+    assert a["result"] == cc.UNCHANGED and a["compared"].endswith("1 of 2 compared")
+    assert a["level"] == "the headers of 1 of 2 compared; 1 had no earlier headers"
+    b = cc.run_check(registry, "open_data", "ds", {"method": "resource-headers", "max_headers": 2},
+                     transport=FakePortal(heads={u1: (200, {"ETag": '"a"'}), u2: (200, {"ETag": '"b2"'})}))
+    assert b["result"] == cc.CHANGED and b["compared"].endswith("2 of 2 compared") and "r2" in b["details"][0]
+
+
+def test_open_data_headers_earlier_baseline_but_none_for_what_was_read(registry, monkeypatch):
+    rec = json.loads(json.dumps(RECORD))
+    rec["resources"].append({"id": "r2", "name": "more.csv", "url": "https://x.example/more.csv"})
+    monkeypatch.setitem(globals(), "RECORD", rec)
+    _open_data(registry)
+    u1, u2 = rec["resources"][0]["url"], rec["resources"][1]["url"]
+    cc.run_check(registry, "open_data", "ds", {"method": "resource-headers", "max_headers": 2},
+                 transport=FakePortal(heads={u1: OSError("timed out"), u2: (200, {"ETag": '"b"'})}))  # r2's only
+    a = cc.run_check(registry, "open_data", "ds", {"method": "resource-headers", "max_headers": 1},
+                     transport=FakePortal(heads={u1: (200, {"ETag": '"a"'})}))   # reads r1: no baseline for it
+    assert a["result"] == cc.COULD_NOT_TELL and a["compared"].endswith("none compared")
+    assert a["details"] == ["no earlier headers to compare: these are kept for the next check"]
+    assert a["headers"] == {"r1": {"etag": '"a"', "last_modified": "", "content_length": ""}}
 
 
 def test_open_data_head_405_or_no_headers_could_not_tell(registry):
@@ -344,6 +393,22 @@ def test_database_statistics_changed_and_reset(registry, monkeypatch):
                             [{"schemaname": "s", "relname": "t", "n_tup_ins": 1, "n_tup_upd": 0, "n_tup_del": 0}])))
     b = cc.run_check(registry, "database", "db", {"method": "statistics"})
     assert b["result"] == cc.COULD_NOT_TELL and "reset" in b["details"][0]
+
+
+def test_database_of_another_type_says_the_method_is_not_available(registry, monkeypatch):
+    _db(registry, monkeypatch, live=[])
+    with registry._conn() as conn:
+        conn.execute("UPDATE databases SET db_type = 'mysql' WHERE slug = 'db'")
+    for method in ("structure", "statistics"):
+        a = cc.run_check(registry, "database", "db", {"method": method})
+        assert a["details"] == ["method not available for this database type (mysql)"], a
+
+
+def test_filesystem_basis_says_a_new_empty_folder_is_not_seen(registry, tmp_path):
+    root = _fs(registry, tmp_path)
+    (root / "empty-new").mkdir()
+    a = cc.run_check(registry, "filesystem", "share")
+    assert a["result"] == cc.UNCHANGED and a["basis"].endswith("so a new empty folder is not seen")
 
 
 def test_database_unreachable_could_not_tell_without_the_driver_text(registry, monkeypatch):
