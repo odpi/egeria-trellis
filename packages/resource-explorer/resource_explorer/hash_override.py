@@ -18,7 +18,7 @@ The rules, as the owner set them:
   * **It continues where the cap stopped.** A file the newest pass hashed, unchanged since by size and modification
     time, keeps that hash and is not read again (walk_extensions.build_row's `prior`), so a capped run plus "continue",
     or a cancelled run plus another, costs no more than one full run.
-  * **Who:** the owner of an investigation holding the file system, or a Portal admin or curator (resource_rights, the
+  * **Who:** the owner of an investigation holding the file system, or an RE admin or curator (resource_rights, the
     rule P1's press uses). Others see the cap, and the offer without the press.
   * **Never overridden:** a file with a secret-looking name is still not read; a permission refusal stays one; the
     per-file hash limit stays (it is not a run's budget); the Profile step's own read cap is not touched.

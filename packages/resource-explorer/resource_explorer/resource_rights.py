@@ -3,10 +3,10 @@
 The project owner's rule (2026-12-14, "b1", amending "b"): a resource has no owner of its own, and removing it from
 the registry takes it out of EVERY investigation that holds it, so
 
-- a **Portal admin or curator** (a role in ``CURATOR_ROLES``) may remove it;
+- a **admin or curator** (a role in ``CURATOR_ROLES``) may remove it;
 - otherwise the caller must be able to change **every investigation that holds it**
   (``investigation_rights.change_rights`` on each), private ones included: owning one of several is not enough;
-- a resource **in no investigation** can be removed only by a Portal admin or curator;
+- a resource **in no investigation** can be removed only by an admin or curator;
 - anyone **not signed in** is refused.
 
 A kind an investigation cannot hold (a database server, a discovery source, an open-data portal: not in
@@ -24,6 +24,8 @@ and its parts, ``children=remove``), so a refusal of any one refuses the request
 """
 from __future__ import annotations
 
+from resource_explorer.egeria_roles import with_your_role
+
 #: The words for each kind, as a sentence names it.
 KIND_NOUN = {
     "filesystem": "file system",
@@ -37,14 +39,14 @@ KIND_NOUN = {
 
 WORDS = {
     "sign_in": "Sign in to {action}.",
-    "no_owner": ("This {kind} is in no investigation, so nobody owns it here: only a Portal admin or curator can "
+    "no_owner": ("This {kind} is in no investigation, so nobody owns it here: only a member of ResourceExplorerCurators or ResourceExplorerAdmins can "
                  "{action}."),
-    "not_owner": "Only the owner of an investigation that holds this {kind}, or a Portal admin or curator, can {action}.",
-    "not_every": ("Only a Portal admin or curator, or the owner of every investigation that holds this {kind}, can "
+    "not_owner": "Only the owner of an investigation that holds this {kind}, or a member of ResourceExplorerCurators or ResourceExplorerAdmins, can {action}.",
+    "not_every": ("Only a member of ResourceExplorerCurators or ResourceExplorerAdmins, or the owner of every investigation that holds this {kind}, can "
                   "{action}."),
-    "others": ("Other investigations also hold this {kind}, so only a Portal admin or curator can {action}. You can "
+    "others": ("Other investigations also hold this {kind}, so only a member of ResourceExplorerCurators or ResourceExplorerAdmins can {action}. You can "
                "remove it from your own investigation instead."),
-    "not_held": ("A {kind} is not held by investigations, so only a Portal admin or curator can {action}."),
+    "not_held": ("A {kind} is not held by investigations, so only a member of ResourceExplorerCurators or ResourceExplorerAdmins can {action}."),
     "children": "Nothing was removed: you cannot remove {names}. {words}",
 }
 
@@ -53,7 +55,7 @@ REMOVE = "remove it"
 
 
 def is_curator(identity) -> bool:
-    """A Portal admin or curator: the role ``curation_access`` overrides with."""
+    """A admin or curator: the role ``curation_access`` overrides with."""
     from resource_explorer.workflows.curate import CURATOR_ROLES
 
     return (getattr(identity, "role", "") or "").lower() in CURATOR_ROLES
@@ -110,21 +112,21 @@ def refusal(registry, entity_type: str, slug: str, identity, *, action: str = RE
     if is_curator(identity):
         return ""
     if entity_type not in MEMBER_ENTITY_TYPES:
-        return w["not_held"].format(action=action, kind=kind)
+        return with_your_role(w["not_held"].format(action=action, kind=kind), identity)
     if not every:
         held = holding_investigations(registry, entity_type, slug, identity)
         if not held:
-            return w["no_owner"].format(action=action, kind=kind)
+            return with_your_role(w["no_owner"].format(action=action, kind=kind), identity)
         if any(change_rights(inv, identity)[0] for inv in held):
             return ""
-        return w["not_owner"].format(action=action, kind=kind)
+        return with_your_role(w["not_owner"].format(action=action, kind=kind), identity)
     held = all_holding_investigations(registry, entity_type, slug)
     if not held:
-        return w["no_owner"].format(action=action, kind=kind)
+        return with_your_role(w["no_owner"].format(action=action, kind=kind), identity)
     mine = [change_rights(inv, identity)[0] for inv in held]
     if all(mine):
         return ""
-    return w["others" if any(mine) else "not_every"].format(action=action, kind=kind)
+    return with_your_role(w["others" if any(mine) else "not_every"].format(action=action, kind=kind), identity)
 
 
 def removal_refusal(registry, entity_type: str, slug: str, identity=None) -> str:

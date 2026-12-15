@@ -3,7 +3,7 @@
 Pinned here, on a real temporary tree whose first hash pass the budget stopped:
   * the offer says what will be read (files and bytes the pass did not hash), the time (measured here, or "not measured
     here yet; could take hours"), that it reads from the source and writes nothing, and the administrator's ceiling;
-  * who: the owner of an investigation holding the file system, or a Portal admin or curator; anyone else, or anyone
+  * who: the owner of an investigation holding the file system, or an RE admin or curator; anyone else, or anyone
     signed out, is refused with words and nothing is queued;
   * above the ceiling it is refused, and nothing is queued;
   * the run is one queued run, its own activity row recording who chose it, the cost shown and the ceiling;
@@ -68,7 +68,8 @@ def world(tmp_path, monkeypatch):
     client = TestClient(app)
 
     def headers(who, role="user"):
-        return {"Authorization": "Bearer " + create_access_token(user_id=who, egeria_token="tok", role=role)}
+        return {"Authorization": "Bearer " + create_access_token(user_id=who, egeria_token="tok", role=role,
+                                                                   role_claims={"role_source": "egeria"})}
 
     return registry, client, headers, root
 
@@ -152,7 +153,7 @@ def test_who_may_press_it(world, who, role, allowed):
     if allowed:
         assert r.status_code == 200 and r.json()["status"] == "started"
     else:
-        assert r.status_code == 403 and "Portal admin or curator" in r.json()["detail"]
+        assert r.status_code == 403 and "ResourceExplorerCurators or ResourceExplorerAdmins" in r.json()["detail"]
         assert o["refusal_kind"] == "rights"
         assert [t for t in registry.list_runs(kind=KIND) if json.loads(t["target"]).get("override")] == []
 

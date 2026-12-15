@@ -297,7 +297,7 @@ def api(reg, tmp_path, monkeypatch):
 def test_the_press_is_refused_403_to_a_non_owner_and_made_for_the_owner(api, reg, owned):
     body = {"locator": "tools/b", "name": "Tool B", "investigation": {"mode": "existing", "slug": owned["slug"]}}
     r = api(STRANGER).post("/api/filesystems/cae/sub-resources", json=body)
-    assert r.status_code == 403 and r.json()["detail"] == sr.WORDS["not_owner"]
+    assert r.status_code == 403 and r.json()["detail"].startswith(sr.WORDS["not_owner"] + " (Your role: user")
     assert len(reg.list_filesystems()) == 1
     r = api(OWNER).post("/api/filesystems/cae/sub-resources", json={**body, "locator": "../x"})
     assert r.status_code == 400

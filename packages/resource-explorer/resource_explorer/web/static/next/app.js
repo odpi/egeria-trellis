@@ -954,6 +954,8 @@ export function renderTopBar() {
   markStartButton();
   $('whoami').textContent =
     (state.me && (state.me.user_id || state.me.username || state.me.egeria_user)) || unconfirmedWord();
+  // The role and where it came from ("curator, from Egeria at …", "admin (as of …; Egeria not reachable)").
+  $('whoami').title = state.me && state.me.role_words ? `Your role: ${state.me.role_words}` : '';
   $('activity-count').textContent =
     state.counts.activity === null ? '–' : state.counts.activity;
   wireActivityButton();

@@ -20,7 +20,8 @@ def _as_curator() -> dict:
     """A Portal curator's session: removal routes ask who is calling (``resource_rights``)."""
     from resource_explorer.auth import create_access_token
 
-    return {"Authorization": "Bearer " + create_access_token(user_id="cura", egeria_token="t", role="curator")}
+    return {"Authorization": "Bearer " + create_access_token(user_id="cura", egeria_token="t", role="curator",
+                                                            role_claims={"role_source": "egeria"})}
 
 
 @pytest.fixture(autouse=True)
