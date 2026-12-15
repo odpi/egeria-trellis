@@ -131,6 +131,35 @@ def test_where_nobody_can_walk_no_chain_is_offered_and_the_press_is_refused(worl
     assert registry.list_runs(kind=KIND) == [], "nothing queued"
 
 
+def test_egeria_led_but_this_server_cannot_read_the_path_offers_no_chain(world, monkeypatch, tmp_path):
+    """Reviewer finding on #1264: Measure beside walks the folder HERE, so Egeria reading it is not enough. Where this
+    server cannot open the path, no 3-step chain is offered (it would fail at step 1) and the press is refused."""
+    from resource_explorer.filesystem_stage_surveys import (
+        CANNOT_WALK_WORDS,
+        match_prerequisite,
+        sensitive_line,
+    )
+    from resource_explorer.step_prerequisites import CannotWalkHere, walk_step_id
+
+    registry, client, headers = world
+    _lead(registry, EGERIA_LEADS)
+    with registry._conn() as conn:
+        conn.execute("UPDATE file_systems SET local_mount_point = ? WHERE slug = ?",
+                     (str(tmp_path / "not-mounted-here"), "trialbox"))
+    with pytest.raises(CannotWalkHere) as e:
+        walk_step_id(registry, "trialbox")
+    assert str(e.value) == ("Egeria's Folder Survey leads here, and Measure beside it walks the folder on this server, "
+                            "which cannot read it: not a folder on this server")
+    b = _card(registry, monkeypatch)["button"]
+    assert b["enabled"] is False and "prerequisites" not in b and b["why"].startswith(CANNOT_WALK_WORDS)
+    assert "Measure beside it walks the folder on this server" in b["why"]
+    line = sensitive_line(None, match_prerequisite(registry, "trialbox", 2))
+    assert "press" not in line and line["words"].startswith(CANNOT_WALK_WORDS)
+    r = client.post("/api/filesystems/trialbox/with-prerequisites", headers=headers, json={"press": "match-classes"})
+    assert r.status_code == 409 and "needs a walk of the folders first" in r.json()["detail"]
+    assert registry.list_runs(kind=KIND) == [], "nothing queued"
+
+
 def test_the_3_step_chain_walks_then_profiles_then_matches(world, monkeypatch):
     registry, client, headers = world
     _lead(registry, RE_LEADS)

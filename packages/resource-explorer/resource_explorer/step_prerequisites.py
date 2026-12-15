@@ -46,6 +46,11 @@ def _has_walk(registry, slug: str) -> bool:
 MET = {"profile": _has_profiles, "walk": _has_walk}
 
 
+#: Egeria leads, and this server cannot open the path "Measure beside Egeria's survey" would walk.
+MEASURE_CANNOT_READ = ("Egeria's Folder Survey leads here, and Measure beside it walks the folder on this server, which "
+                       "cannot read it: {why}")
+
+
 class CannotWalkHere(Exception):
     """No step can walk this file system here: the reach check says nobody can be shown to read the path. The words are
     the reach check's own."""
@@ -54,11 +59,16 @@ class CannotWalkHere(Exception):
 def walk_step_id(registry, slug: str) -> str:
     """The stage step that leaves a walk with per-file rows, by who leads (file_reach): "walk" (Survey) where Resource
     Explorer leads, "measure" (Measure beside Egeria's survey) where Egeria's Folder Survey leads. Raises CannotWalkHere
-    with the reach check's words otherwise. Registry only."""
+    with the reach check's words otherwise. Reads the registry, and where Egeria leads one stat of the path: "Measure
+    beside" walks the folder on THIS server (walk_extensions.run_alongside_egeria), so Egeria reading it is not enough."""
     from resource_explorer import file_reach
 
-    fork = file_reach.fork_for(registry, registry.get_filesystem(slug))
+    fs = registry.get_filesystem(slug)
+    fork = file_reach.fork_for(registry, fs)
     if fork.state in (file_reach.EGERIA, file_reach.EXPECTED):
+        readable, why = file_reach.re_can_read(getattr(fs, "local_mount_point", "") or "")
+        if not readable:
+            raise CannotWalkHere(MEASURE_CANNOT_READ.format(why=why))
         return "measure"
     if fork.surveyor == file_reach.SURVEYOR_RE:
         return "walk"
