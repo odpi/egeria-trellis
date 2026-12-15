@@ -104,13 +104,11 @@ async def auth_portal(req: PortalTokenRequest) -> Dict[str, Any]:
     The Portal's `role` is not used: what a person may do in RE comes from their Egeria groups, as on RE's own
     sign-in, so a Portal "admin" who is in neither RE group is a user here.
     """
-    from resource_explorer.auth import (
-        create_access_token,
-        exchange_portal_token,
-        validate_egeria_token,
+    from resource_explorer import egeria_clients
+    from resource_explorer.auth import create_access_token, exchange_portal_token
+    from resource_explorer.egeria_clients import (
+        TOKEN_REFUSED, TOKEN_UNREACHABLE, DaemonSignInRefused, refuse_daemon_sign_in,
     )
-
-    from resource_explorer.egeria_clients import DaemonSignInRefused, refuse_daemon_sign_in
 
     payload = exchange_portal_token(req.portal_token)
     egeria_user = payload.get("sub", "")
@@ -120,17 +118,17 @@ async def auth_portal(req: PortalTokenRequest) -> Dict[str, Any]:
     except DaemonSignInRefused as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from None
 
-    # Liveness check, deliberately NOT a gate: the token was minted by someone
-    # else, so confirming it works is worth one cheap call — but a briefly
-    # unreachable Egeria should degrade SSO to "signed in, live calls may
-    # fail", which is exactly what a self-minted token would do anyway.
-    ok = await asyncio.get_event_loop().run_in_executor(
-        None, validate_egeria_token, egeria_token
+    # The same check as RE's own sign-in: a person Egeria refuses gets no session, and an Egeria that could not be asked
+    # does not stop a Portal user signing in.
+    verdict = await asyncio.get_event_loop().run_in_executor(
+        None, egeria_clients.check_token_accepted, egeria_user, egeria_token
     )
-    if not ok:
-        log.warning(
-            "auth: Portal token for %r did not validate against Egeria; issuing the "
-            "session anyway (live calls may 401)", egeria_user,
+    if verdict == TOKEN_REFUSED:
+        log.warning("auth: Egeria refused the first read made with %r's Portal token; sign-in refused", egeria_user)
+        raise HTTPException(
+            status_code=401,
+            detail=(f"Egeria refuses requests made as {egeria_user}. Resource Explorer needs a user this Egeria server "
+                    "knows; if you are one, your Portal sign-in may have ended, so sign in to the Portal again."),
         )
 
     role = await _role_at_sign_in(egeria_user, egeria_token)
@@ -141,7 +139,11 @@ async def auth_portal(req: PortalTokenRequest) -> Dict[str, Any]:
         display_name=payload.get("display_name") or egeria_user,
         role_claims=role.claims(),
     )
-    return {"access_token": token, "token_type": "bearer", "egeria_user": egeria_user}
+    reply = {"access_token": token, "token_type": "bearer", "egeria_user": egeria_user}
+    if verdict == TOKEN_UNREACHABLE:
+        log.warning("auth: could not check with Egeria that %r's Portal token is honoured; sign-in accepted", egeria_user)
+        reply["check"] = "could not check with Egeria"
+    return reply
 
 
 @router.get("/me")

@@ -141,7 +141,7 @@ def test_a_person_still_signs_in(client, monkeypatch):
 def test_a_portal_token_for_the_daemon_is_refused(client, monkeypatch):
     import resource_explorer.auth as re_auth
 
-    monkeypatch.setattr(re_auth, "validate_egeria_token", lambda t: True)
+    monkeypatch.setattr("resource_explorer.egeria_clients.check_token_accepted", lambda u, t: "accepted")
     portal_token = jwt.encode({"sub": NPA, "role": "user", "egeria_token": _egeria_token(NPA),
                                "exp": 9999999999}, "test-portal-secret", algorithm="HS256")
     r = client.post("/api/auth/portal", json={"portal_token": portal_token})

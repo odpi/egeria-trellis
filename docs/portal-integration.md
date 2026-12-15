@@ -43,6 +43,8 @@ Identical mechanism, landed in c3f98e6:
 | Handoff exchange route | `POST /api/auth/portal` | `POST /api/auth/portal` (same body, same payload) |
 | Secret the app verifies with | `ADVISOR_PORTAL_SECRET` | `RE_PORTAL_SECRET` or `TRELLIS_PORTAL_SECRET` |
 | Fragment | `#pt=<token>` | `#pt=<token>` |
+| When Egeria refuses the token | 401, no session | 401, no session; the words say the user must be known to Egeria |
+| When Egeria cannot be reached | signs in (logged) | signs in (logged); the reply carries `check: "could not check with Egeria"` |
 | Reachability | `GET /health` | `GET /health/ready` |
 | Login policy (public) | `GET /api/auth/policy` → `{"login_required":true,...}` | same |
 | Lock needed | no | no (long work goes through a Postgres run queue with per-user fairness) |
