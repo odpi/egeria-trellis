@@ -458,8 +458,9 @@ def _headers_check(registry, slug: str, ds: dict, opts: dict, transport) -> Answ
     counted = f"{len(based)} of {len(shown)} compared"
     compared = f"headers of {bound}, {counted}"
     basis = "the headers the first header check after RE's last read kept, per resource"
-    level = f"the headers of {counted}" + (f"; {len(shown) - len(based)} had no earlier headers" if len(based) < len(shown)
-                                          else "")
+    no_baseline = len(seen) - len(based)
+    level = f"the headers of {counted}" + "".join(
+        f"; {n} {words}" for n, words in ((no_baseline, "had no earlier headers"), (len(unread), "not read")) if n)
     if details:
         return Answer(CHANGED, compared, level="the files' headers", details=details, basis=basis, headers=seen)
     return Answer(UNCHANGED, compared, level=level, details=unread, basis=basis, headers=seen)
@@ -488,12 +489,14 @@ def head(transport, url: str) -> dict | str:
 
 def _earlier_headers(registry, slug: str, since: str) -> dict:
     """Per resource, the headers the FIRST check since RE's last read kept for it: {resource: headers}. A resource
-    first read by a later check gets its baseline from that check; a baseline is never moved on by a later one."""
-    rows = registry.query_step_runs(slug=slug, step_key=STEP_KEY, entity_type="open_data", limit=500)
-    kept = [r.get("metrics") or {} for r in rows if (r.get("metrics") or {}).get("headers")]
+    first read by a later check gets its baseline from that check; a baseline is never moved on by a later one. Every
+    check since that read is looked at (no count bound)."""
+    with registry._conn() as conn:
+        rows = conn.execute("SELECT metrics FROM step_runs WHERE slug = ? AND step_key = ? AND entity_type = ? AND "
+                            "surveyed_at >= ? ORDER BY surveyed_at, id", (slug, STEP_KEY, "open_data", since)).fetchall()
     out: dict = {}
-    for m in sorted((m for m in kept if str(m.get("checked_at", "")) >= since), key=lambda m: m.get("checked_at", "")):
-        for key, h in m["headers"].items():
+    for r in rows:
+        for key, h in (_decode(r).get("headers") or {}).items():
             out.setdefault(key, h)
     return out
 
@@ -511,9 +514,15 @@ def _check_database(registry, slug: str, opts: dict, **_) -> Answer:
     from resource_explorer.surveyors.database.connection import database_connection
 
     db = registry.get_database(slug, allow_unreadable=True)
-    if str(getattr(db, "db_type", "") or "").lower() != "postgresql":
+    from resource_explorer.native_survey_run import _is_postgres
+
+    if not _is_postgres(db):                                    # the one list of Postgres spellings RE stores
         return Answer(COULD_NOT_TELL, "nothing compared",
                       details=[f"method not available for this database type ({getattr(db, 'db_type', '') or 'not stated'})"])
+    if db.db_type != "postgresql":                              # database_connection names the one spelling
+        import dataclasses
+
+        db = dataclasses.replace(db, db_type="postgresql")
     held = _held_structure(registry, slug) if opts["method"] == "structure" else _held_counters(registry, slug)
     if held is None:
         what = "inventory" if opts["method"] == "structure" else "activity snapshot"

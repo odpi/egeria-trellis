@@ -312,6 +312,10 @@ def test_open_data_headers_some_with_a_baseline_say_k_of_n(registry, monkeypatch
                      transport=FakePortal(heads=heads))
     assert a["result"] == cc.UNCHANGED and a["compared"].endswith("1 of 2 compared")
     assert a["level"] == "the headers of 1 of 2 compared; 1 had no earlier headers"
+    unread = cc.run_check(registry, "open_data", "ds", {"method": "resource-headers", "max_headers": 2},
+                          transport=FakePortal(heads={u1: (200, {"ETag": '"a"'}), u2: OSError("timed out")}))
+    assert unread["result"] == cc.UNCHANGED and unread["level"] == "the headers of 1 of 2 compared; 1 not read"
+    assert unread["details"][0].startswith("r2: unreachable")
     b = cc.run_check(registry, "open_data", "ds", {"method": "resource-headers", "max_headers": 2},
                      transport=FakePortal(heads={u1: (200, {"ETag": '"a"'}), u2: (200, {"ETag": '"b2"'})}))
     assert b["result"] == cc.CHANGED and b["compared"].endswith("2 of 2 compared") and "r2" in b["details"][0]
@@ -402,6 +406,24 @@ def test_database_of_another_type_says_the_method_is_not_available(registry, mon
     for method in ("structure", "statistics"):
         a = cc.run_check(registry, "database", "db", {"method": method})
         assert a["details"] == ["method not available for this database type (mysql)"], a
+
+
+def test_database_registered_as_postgres_is_checked(registry, monkeypatch):
+    """Reviewer finding on #1269: RE also stores "postgres"; the check takes both spellings (native_survey_run's list)."""
+    seen = {}
+    _db(registry, monkeypatch, live=[{"table_schema": "s", "table_name": "t", "column_name": "id", "data_type": "integer"}])
+    with registry._conn() as conn:
+        conn.execute("UPDATE databases SET db_type = 'postgres' WHERE slug = 'db'")
+
+    @contextlib.contextmanager
+    def connect(entity, creds, connect_timeout=None):
+        seen["db_type"] = entity.db_type
+        yield FakeConn([{"table_schema": "s", "table_name": "t", "column_name": "id", "data_type": "integer"}])
+
+    monkeypatch.setattr("resource_explorer.surveyors.database.connection.database_connection", connect)
+    a = cc.run_check(registry, "database", "db")
+    assert a["result"] == cc.UNCHANGED, a
+    assert seen["db_type"] == "postgresql"
 
 
 def test_filesystem_basis_says_a_new_empty_folder_is_not_seen(registry, tmp_path):
