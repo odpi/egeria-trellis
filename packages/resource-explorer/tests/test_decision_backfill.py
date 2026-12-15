@@ -248,3 +248,25 @@ def test_an_entry_on_an_investigation_that_no_longer_exists_is_creator_only(reg)
     assert "gone1" not in json.dumps(dl.list_decisions(r, user_id=OTHER, limit=1000))
     assert "gone1" in json.dumps(dl.list_decisions(r, user_id=OWNER, limit=1000)), "its author still sees it"
 
+
+
+def test_a_resource_in_two_lists_of_one_investigation_is_counted_as_the_one_row_written(reg):
+    """Found on a real run: the dry run said 355 and the run wrote 350, because five resources were each in two resource
+    lists of one investigation. A membership is keyed investigation:type:slug, so the pair is ONE decision: the dry run
+    counts it once, the write writes it once (the earliest), and the fold is said in the report."""
+    r, _shared, private = reg
+    with r._conn() as c:
+        c.execute("INSERT INTO working_sets (slug, display_name, created_at) VALUES ('ws-second', 'ws2', ?)",
+                  (OLD.format(2),))
+        c.execute("INSERT INTO investigation_resource_lists (investigation_slug, working_set_slug, added_at) "
+                  "VALUES (?, 'ws-second', ?)", (private, OLD.format(2)))
+        c.execute("INSERT INTO working_set_members (working_set_slug, entity_type, entity_slug, state, added_at) "
+                  "VALUES ('ws-second', 'repo', 'crm', 'in-scope', ?)", (OLD.format(2),))     # earlier than ws-private's
+    dry = bf.run(r, dry_run=True)
+    assert dry.planned[("investigation_members", "define")] == 1
+    assert dry.skipped["investigation_members: the same member more than once (one decision kept, the earliest)"] == 1
+    real = bf.run(r, dry_run=False)
+    members = [d for d in _decisions(r) if d["source_key"].startswith("investigation_members:")]
+    assert len(members) == dry.planned[("investigation_members", "define")] == 1
+    assert bf._when(members[0]["ts"]) == bf._when(OLD.format(2))   # the earliest of the two
+    assert real.written == sum(dry.planned.values()) + len(dry.owners)
