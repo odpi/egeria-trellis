@@ -51,7 +51,7 @@ ACTIONS = ("set", "change", "clear", "confirm", "reject", "not_now", "edit_confi
            "promote", "give", "dismiss",
            # kind "define": how an investigation or work list itself is defined
            "create", "edit", "add_member", "remove_member", "close", "suspend", "reopen", "reclassify", "delete", "link",
-           "attach", "hide")
+           "attach", "hide", "set_owner")
 
 #: Kinds whose routes write outside RE (Egeria): never in the shared transaction (``route(..., external=True)``).
 EXTERNAL_KINDS = ("publish", "promote", "remove")
@@ -571,7 +571,9 @@ def list_decisions(registry, *, root_type: str = "", root_slug: str = "", entity
     if since:
         where.append("ts >= ?")
         params.append(since)
-    uid = _caller_id() if user_id is None else user_id
+    from resource_explorer.registry import viewer_user_id
+
+    uid = viewer_user_id() if user_id is None else user_id   # signed out is never the service
     if uid != SHARED_USER_ID:
         clause, more = _visibility_clause(registry, uid)
         where.append(clause)

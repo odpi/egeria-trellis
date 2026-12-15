@@ -39,6 +39,9 @@ def current_user_id() -> str:
     `''` is the shared/legacy bucket: every row written before user scoping
     existed, plus anything a service-account path writes. It is a real value
     with a real meaning, not a null-shaped "unknown".
+
+    This answers "who did this" (attribution, a person's own buckets). "What may this caller SEE" is
+    ``viewer_user_id``, which never lets a signed-out caller see everything.
     """
     try:
         from resource_explorer.a2a_auth import caller
@@ -50,8 +53,33 @@ def current_user_id() -> str:
     return identity.user_id or ""
 
 
+def viewer_user_id() -> str:
+    """Whose view of investigation-scoped data a read takes, when the caller passed none.
+
+    **Signed out is not the service.** A web request that carries no identity, and an anonymous A2A caller, read as
+    ``SIGNED_OUT_VIEWER``: shared and ownerless rows, never a private one. Only a call with no caller at all and no
+    web request behind it (a background job, the worker, the registry's own maintenance, a CLI with no session) reads
+    as ``SHARED_USER_ID``, the service identity that sees everything. A signed-in caller reads as themselves.
+    """
+    try:
+        from resource_explorer.a2a_auth import caller, signed_out_request
+    except ImportError:  # pragma: no cover - import cycle safety only
+        return ""
+    identity = caller()
+    if identity is None:
+        return SIGNED_OUT_VIEWER if signed_out_request.get() else SHARED_USER_ID
+    if identity.auth_source == "anonymous" or not (identity.user_id or "").strip():
+        return SIGNED_OUT_VIEWER
+    return identity.user_id
+
+
 #: The shared/legacy bucket every scoped read falls back to.
 SHARED_USER_ID = ""
+
+#: Who a signed-out web request (or an anonymous A2A caller) reads as: nobody. It owns nothing, so a private
+#: investigation is never theirs; it is not ``SHARED_USER_ID``, so it does not see everything. Printable (Postgres
+#: text holds no NUL), with a space and brackets so it cannot be a real sign-in id.
+SIGNED_OUT_VIEWER = "(signed out)"
 
 
 class ProjectStatus(str, Enum):
@@ -4443,6 +4471,13 @@ class ProjectRegistry:
             # decisions: ONE additive, idempotent block (see DECISIONS_DDL; owner's word 2026-12-14, D0).
             for _ddl in DECISIONS_DDL:
                 conn.execute(_ddl)
+            # The D0 backfill: where a row came from ('live' for every row D0 writes; 'backfill' for rows the one-time
+            # backfill derived from older history) and that source row's stable key (the backfill's idempotence).
+            _dcols = {c.lower() for c in self._get_table_columns(conn, "decisions")}
+            if "source" not in _dcols:
+                conn.execute("ALTER TABLE decisions ADD COLUMN source TEXT NOT NULL DEFAULT 'live'")
+            if "source_key" not in _dcols:
+                conn.execute("ALTER TABLE decisions ADD COLUMN source_key TEXT NOT NULL DEFAULT ''")
             # ── doc_sources — declared documentation sources (Enrichment) ──
             #
             # `BRIEF-DATABASE-DOCUMENTATION-SOURCES.md`, slice 1 ("Declare
@@ -13151,12 +13186,18 @@ class ProjectRegistry:
           means "RE does not show it to others", no more.
 
         A row nobody owns (`created_by == SHARED_USER_ID`) is visible to
-        everyone even when creator-only — see the migration comment.
+        everyone signed in even when creator-only — see the migration comment.
+        A signed-out viewer (`SIGNED_OUT_VIEWER`) never sees a creator-only row,
+        ownerless or not: the F56 migration made older PersonalProject and
+        Experiment investigations creator-only, and the ones made before
+        scoping have no creator.
 
         Keyed on the `visibility` column (F56), never on the kind.
         """
         if not self.is_creator_only(row):
             return True
+        if user_id == SIGNED_OUT_VIEWER:
+            return False         # signed out: shared rows only, never a creator-only one
         owner = (row.get("created_by") or SHARED_USER_ID)
         if owner == SHARED_USER_ID:
             return True          # ownerless: has always been visible to all
@@ -13282,7 +13323,7 @@ class ProjectRegistry:
         new route is exactly the place a per-route check gets forgotten. Routes
         then 404 with no change of their own.
         """
-        user_id = current_user_id() if user_id is None else user_id
+        user_id = viewer_user_id() if user_id is None else user_id
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT * FROM investigations WHERE slug = ?", (slug,)
@@ -13336,7 +13377,7 @@ class ProjectRegistry:
         # Resolved once and passed down rather than left to each
         # get_investigation() call: the answer cannot change mid-list, and a
         # per-row lookup would invite a future caller to think it could.
-        user_id = current_user_id() if user_id is None else user_id
+        user_id = viewer_user_id() if user_id is None else user_id
         with self._conn() as conn:
             rows = conn.execute("SELECT slug FROM investigations ORDER BY created_at DESC").fetchall()
         # get_investigation() returns None for anything this caller may not
@@ -13533,7 +13574,7 @@ class ProjectRegistry:
         centric ("what's in this investigation"), not "which investigations
         is this repo in".
         """
-        user_id = current_user_id() if user_id is None else user_id
+        user_id = viewer_user_id() if user_id is None else user_id
         with self._conn() as conn:
             rows = conn.execute(
                 """SELECT i.slug AS investigation_slug, i.display_name, i.status,
@@ -13618,6 +13659,18 @@ class ProjectRegistry:
                    for m in members):
                 return disp
         return ""
+
+    def set_investigation_owner(self, slug: str, owner: str) -> dict | None:
+        """Give an investigation an owner (its ``created_by``, the id ``investigation_rights`` compares): an admin's
+        or curator's act (the route asks). Returns the updated row, or None when there is no such investigation.
+        A private investigation becomes the new owner's to see, as ownership and visibility are one column."""
+        owner = (owner or "").strip()
+        if not owner:
+            raise ValueError("an owner is a user id; blank is not an owner")
+        with self._conn() as conn:
+            n = conn.execute("UPDATE investigations SET created_by = ?, updated_at = ? WHERE slug = ?",
+                             (owner, now_utc_iso(), slug)).rowcount
+        return self.get_investigation(slug, user_id=SHARED_USER_ID) if n else None
 
     def update_investigation(self, slug: str, *, display_name: str | None = None,
                              description: str | None = None,
@@ -13869,7 +13922,7 @@ class ProjectRegistry:
         The worker is unaffected: it runs as the shared identity, which sees
         everything, so queued surveys still inherit and publish normally.
         """
-        user_id = current_user_id() if user_id is None else user_id
+        user_id = viewer_user_id() if user_id is None else user_id
         with self._conn() as conn:
             row = conn.execute(
                 """SELECT i.slug, i.display_name, i.egeria_project_guid,
@@ -16712,6 +16765,13 @@ class ProjectRegistry:
             d["survey_data"] = _json_sanitize(json.loads(d.pop("survey_data") or "{}"))
             result.append(d)
         return result
+
+    def set_filesystem_survey_data(self, survey_id: int, survey_data: dict) -> None:
+        """Replace one stored survey row's blob (T71 S8f: narrative heads read later from that walk's own rows are kept on
+        the walk's row, so they name the walk they came from). Counts and times are untouched."""
+        with self._conn() as conn:
+            conn.execute("UPDATE filesystem_surveys SET survey_data = ? WHERE id = ?",
+                         (json.dumps(survey_data), int(survey_id)))
 
     def newest_narratives_survey(self, fs_slug: str) -> dict | None:
         """TR-107 D-107-9: the survey row `narrative_docs.newest_narratives` selects, decoding rows one at a time instead

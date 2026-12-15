@@ -313,8 +313,9 @@ EXEMPT = {
     ("POST", "/{slug}/journal/publish"): "sends the signed-in author's OWN journal entries, nobody else's (its own "
                                          "author check, 401); it changes nothing in the investigation's row",
 }
-#: What a checked route calls before it writes.
-CHECKS = ("_require_change(", "_delete_context(")
+#: What a checked route calls before it writes. ``owner_rights(`` is the stricter rule of set-owner: a Portal admin
+#: or curator only, never the owner (``investigation_rights.owner_rights``).
+CHECKS = ("_require_change(", "_delete_context(", "owner_rights(")
 
 
 def test_every_write_route_on_investigations_asks_the_owner_rule():

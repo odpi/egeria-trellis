@@ -310,7 +310,39 @@ async def get_investigation(slug: str) -> dict:
         raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
     # A delete that stopped part-way and was not followed by a finished one: read from the activity log, so the page
     # shows what remains after a reload, not just in the session that pressed Delete.
-    return {**inv, "delete_stop": _registry().latest_investigation_delete_stop(slug)}
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.investigation_rights import page_rights
+
+    # The page asks once what it may offer (the same rule every write route asks): it disables what this caller
+    # cannot change and shows the reason once, instead of refusing after the press.
+    return {**inv, "delete_stop": _registry().latest_investigation_delete_stop(slug),
+            "rights": page_rights(inv, caller())}
+
+
+class OwnerBody(BaseModel):
+    owner: str
+
+
+@router.put("/{slug}/owner")
+@decision_log.route("define", "set_owner", entity_type="investigation", stage="investigation",
+                    before=decision_log.investigation_before, root=decision_log.before_root,
+                    choice=lambda kw, r, pre: {"owner": {"old": (pre["item"].get("created_by") or ""),
+                                                         "new": kw["body"].owner.strip()}})
+async def set_owner(slug: str, body: OwnerBody) -> dict:
+    """Give an investigation an owner, or change it: a Portal admin's or curator's act alone (403 with words for
+    anyone else). An ownerless investigation is otherwise only theirs to change."""
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.investigation_rights import owner_rights
+
+    reg = _registry()
+    if not reg.get_investigation(slug):
+        raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
+    allowed, words = owner_rights(caller())
+    if not allowed:
+        raise HTTPException(status_code=403, detail=words)
+    if not body.owner.strip():
+        raise HTTPException(status_code=422, detail="Name the owner: a user id.")
+    return reg.set_investigation_owner(slug, body.owner)
 
 
 @router.get("/{slug}/members")

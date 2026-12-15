@@ -172,6 +172,51 @@ def _minutes_words(seconds: float) -> str:
     return f"about {minutes} minute{'' if minutes == 1 else 's'}"
 
 
+def short_caps_words(step: Step) -> str:
+    """S8g C1: the stage line's caps for a step that opens files, short: "reads at most 2.1 GB or 300 s of hashing". ''
+    for a step that opens no file (its cost is the walk's, or a read of stored rows)."""
+    from resource_explorer.byte_format import format_bytes
+    from resource_explorer.surveyors.filesystem import file_class_match as fcm
+    from resource_explorer.surveyors.filesystem import file_profiles as fp
+    from resource_explorer.surveyors.filesystem import walk_extensions as we
+
+    if step.kind != "press":
+        return ""
+    if step.content == "hashes":
+        budget = we.HashBudget()
+        return f"reads at most {format_bytes(budget.max_bytes)} or {int(budget.max_seconds)} s of hashing"
+    if step.content == "heads":
+        return (f"reads at most {format_bytes(we.NARRATIVE_READ_BYTES)} of each of at most "
+                f"{we.NARRATIVE_MAX_READS:,} narrative files")
+    if step.press == "profile":
+        return f"reads at most {format_bytes(fp.PROFILE_LIMIT_BYTES)} of each data file"
+    if step.press == "match-classes":
+        return f"reads at most {format_bytes(fcm.SAMPLE_BYTES)} of each profiled file"
+    return ""
+
+
+#: The provenance's own mount kinds (reach_provenance) that are network mounts, by family.
+_NETWORK_KINDS = {"smb": "SMB", "nfs4": "NFS", "nfs": "NFS", "sshfs": "SSHFS"}
+
+
+def on_network_mount(registry, slug: str) -> str:
+    """S8g C1: the network family a file system is read through ("SMB", "NFS", ...), '' when local or not recorded. From
+    the mount the last walk or check recorded (mount_source.stored), else the reach provenance's own `mount_kind`."""
+    from resource_explorer import mount_source
+
+    try:
+        fs = registry.get_filesystem(slug)
+    except Exception:
+        log.warning("%s: could not read the file system's mount", slug, exc_info=True)
+        return ""
+    if fs is None:
+        return ""
+    src = mount_source.stored(fs)
+    if src is not None and src.network:
+        return src.family
+    return _NETWORK_KINDS.get(str(getattr(fs, "mount_kind", "") or "").lower(), "")
+
+
 def estimate(registry, slug: str, step: Step, files: int | None) -> dict:
     """{measured, seconds, words}. This file system's last measured run first; else the median per-file rate of other
     file systems, scaled to this one's file count ("on similar size"); else the caps and "not measured yet"."""
@@ -326,25 +371,49 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
     catalog = _catalog()
     lead = _lead(fork)
     threshold = ask_threshold_seconds("filesystem")
+    network = on_network_mount(registry, slug)
+    from resource_explorer import walk_reuse
+
     out = []
+    memo: dict = {}
     for stage in STAGES:
         steps, total, all_measured = [], 0.0, True
+        caps: list[str] = []          # what the steps that open files, with no measured cost, read at most (S8g C1)
         for n, s in enumerate(steps_for(stage, lead), start=1):
             cc = s.cost_class or catalog.get(s.catalog_id, "")
-            est = estimate(registry, slug, s, files)
+            # T71 S8f: a walk or check the run would not repeat (a fresh stored one is used) costs nothing here, and says so.
+            reuse = walk_reuse.plan_words(registry, slug, s.id, s.press, s.content, lead=lead,
+                                          memo=memo)
+            est = ({"measured": True, "seconds": 0.0, "words": reuse["words"], "reused": True}
+                   if reuse and reuse.get("words") else estimate(registry, slug, s, files))
+            if reuse and reuse.get("why"):
+                est["walks_because"] = reuse["why"]
             if est["seconds"] is None:
                 all_measured = False
             else:
                 total += est["seconds"]
+            cap = "" if est.get("reused") else short_caps_words(s)
+            if cap and not est["measured"]:
+                caps.append(cap)
             steps.append({"id": s.id, "n": n, "label": s.label, "kind": s.kind, "press": s.press, "content": s.content,
                           "analysis_id": s.analysis_id, "catalog_id": s.catalog_id, "cost_class": cc,
                           "cost_words": cost_words(cc), "estimate": est})
         measured_any = any(st["estimate"]["measured"] for st in steps)
         words = (_minutes_words(total) + ("" if all_measured else " for the measured steps; the rest not measured yet")
                  if measured_any else NOT_MEASURED_YET)
+        if caps:
+            # S8g C1: with no measured history the line still says what the stage reads at most, never only
+            # "not measured yet".
+            words = f"{'; '.join(caps)} · {words}"
+        # Above the threshold it asks once. A stage with a step that opens files over a network mount and has not been
+        # measured asks too: its time there is not known, and a read over the network can take far longer than one on a
+        # disk. Steps that read only stored rows do not count: they never touch the mount.
+        ask_network = bool(network and caps)
         row = {"stage": stage, "label": STAGE_LABEL[stage], "default": stage == "scouting", "steps": steps,
                "estimate": {"seconds": total if measured_any else None, "words": words},
-               "ask": bool(measured_any and total > threshold)}
+               "ask": bool((measured_any and total > threshold) or ask_network)}
+        if ask_network:
+            row["ask_why"] = f"reads file contents over {network}; how long that takes here is not measured yet"
         if stage == "discovery":
             row["known"] = known_lines(registry, slug)
             from resource_explorer import discovery_contents

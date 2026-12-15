@@ -572,29 +572,31 @@ def test_free_text_is_stored_apart_and_queryable_with_counts(registry):
 # ── the purposes route ────────────────────────────────────────────────────────
 
 def test_the_route_serves_the_list_with_where_it_came_from(registry, monkeypatch):
-    from fastapi.testclient import TestClient
-
     from resource_explorer.web.app import app
     from resource_explorer.web.routes import investigations as routes
 
     monkeypatch.setattr(routes, "_registry", lambda: registry)
     ip.reset_memo()
-    body = TestClient(app).get("/api/investigations/purposes").json()
-    assert sorted(body["purposes"]) == TEN and body["source"] == "seed"   # no caller, no cache, in a test
+    # /api/investigations refuses a signed-out caller, so the caller signs in; Egeria's list is not read in
+    # a test (unavailable, as it was with no caller), so the seed is served
+    def unavailable():
+        raise ip.PurposesUnavailable("not read in a test")
+
+    monkeypatch.setattr(ip, "fetch_as_caller", unavailable)
+    body = _signed_in_client(app).get("/api/investigations/purposes").json()
+    assert sorted(body["purposes"]) == TEN and body["source"] == "seed"   # Egeria unread, no cache, in a test
     assert all(v["description"] for v in body["values"])
     assert body["words"].startswith("RE's shipped list")
     ip.reset_memo()
 
 
 def test_the_free_text_route_returns_the_mining_read(registry, monkeypatch):
-    from fastapi.testclient import TestClient
-
     from resource_explorer.web.app import app
     from resource_explorer.web.routes import investigations as routes
 
     monkeypatch.setattr(routes, "_registry", lambda: registry)
     registry.create_investigation("X", purpose_text="vendor due diligence")
-    body = TestClient(app).get("/api/investigations/purposes/free-text").json()
+    body = _signed_in_client(app).get("/api/investigations/purposes/free-text").json()
     assert body["investigation_purposes"][0]["text"] == "vendor due diligence"
 
 
@@ -645,3 +647,14 @@ def test_an_unknown_picked_intended_use_warns_and_is_kept(context_client):
     assert r.json()["field"]["picked"] == "Wander"
     assert r.json()["warnings"] == [
         "intended use: purpose 'Wander' is not in the investigation-purposes list; kept as written"]
+
+
+def _signed_in_client(app):
+    """A web client with a signed-in caller: /api/investigations refuses a signed-out one."""
+    from fastapi.testclient import TestClient
+
+    from resource_explorer.auth import create_access_token
+
+    return TestClient(app, headers={"Authorization": "Bearer " + create_access_token(user_id="purposes-reader",
+                                                                                    egeria_token="t")})
+

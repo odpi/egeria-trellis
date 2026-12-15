@@ -404,6 +404,12 @@ export const runFilesystemDerive = (slug) => post(`/api/filesystems/${encodeURIC
  *  finish ("Profile data files, then Match data classes"). Answers as the stage survey does, plus `words`. */
 export const runFilesystemWithPrerequisites = (slug, press) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/with-prerequisites`, { press });
+/** S8g C2: "Go beyond the limits…": what one hash pass past the caps would read, cost and be allowed (`offer`), starting
+ *  it (one queued run), and cancelling it (hashing stops; what is done is kept). */
+export const getHashBeyondLimits = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/hash-beyond-limits`);
+export const startHashBeyondLimits = (slug) => post(`/api/filesystems/${encodeURIComponent(slug)}/hash-beyond-limits`);
+export const cancelHashBeyondLimits = (slug) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/hash-beyond-limits/cancel`);
 /** T71-1: a database's multi-step press on Start as ONE queued server run: `name` 'scouting' (the quick overview) or
  *  'match' (Match data classes). Answers as the stage survey. */
 export const runDatabaseChain = (slug, name) =>
@@ -1088,6 +1094,10 @@ export const closeInvestigation = (slug) => post(`/api/investigations/${encodeUR
 export const suspendInvestigation = (slug) => post(`/api/investigations/${encodeURIComponent(slug)}/suspend`);
 
 export const reopenInvestigation = (slug) => post(`/api/investigations/${encodeURIComponent(slug)}/reopen`);
+
+/** Give an investigation an owner (a Portal admin's or curator's act; 403 with words for anyone else). */
+export const setInvestigationOwner = (slug, owner) =>
+  put(`/api/investigations/${encodeURIComponent(slug)}/owner`, { owner });
 
 export const bindInvestigationEgeriaProject = (slug, {
   status = 'unset', egeriaProjectGuid = '', egeriaProjectQualifiedName = '', freeTextName = '',

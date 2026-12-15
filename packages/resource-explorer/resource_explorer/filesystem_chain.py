@@ -156,6 +156,55 @@ def _run_analysis(registry, slug: str, step: dict, chain: dict | None) -> str:
     return "" if result.status == "ok" else (result.error or _failure_of_row(registry, row))
 
 
+def _reused_row(registry, slug: str, what: str, words: str, by: str, chain: dict | None) -> None:
+    """A step that used what was already there (T71 S8f): its own row, as any step has, saying what it used. No cost row:
+    a step that ran nothing is not a measurement of the step."""
+    from resource_explorer.activity_logger import log_press
+    from resource_explorer.filesystem_stage_surveys import chain_label
+
+    fs = registry.get_filesystem(slug)
+    label = f"{what} {chain_label(chain['stage'], chain['n'], chain['m'])}" if chain else what
+    log_press(registry, "filesystem", slug, fs.display_name if fs else slug, what=label, outcome=words, by=by or "",
+              status="ok", publish=False, detail={"chain": chain, "reused": True} if chain else {"reused": True})
+
+
+def _reuse(registry, target: dict, step: dict, chain: dict | None, by: str, not_re_led: str) -> tuple[bool, str]:
+    """(done, why not): T71 S8f, a stage survey's walk or check step that uses the fresh stored walk or check instead of
+    running. (True, "") when the step is done that way; (False, why) when it runs as before ("" for a step that never
+    could). `not_re_led` is why Resource Explorer does not walk here ("" when it does)."""
+    from resource_explorer import walk_reuse as wr
+    from resource_explorer.filesystem_press import label as press_label
+
+    slug = target["slug"]
+    if step.get("kind") == "check":
+        fr = wr.fresh_reach(registry, slug)
+        if not fr["use"]:
+            return False, fr["why"]
+        _reused_row(registry, slug, "Check again", fr["words"], by, chain)
+        return True, ""
+    content = step.get("content") or ""
+    if step.get("kind") != "press" or step.get("press") != "survey" or content not in ("", "heads", "hashes"):
+        return False, ""
+    if not_re_led:
+        return False, not_re_led
+    fw = wr.fresh_walk(registry, slug, need_hashes=content == "hashes")
+    if not fw["use"]:
+        return False, fw["why"]
+    what = press_label({"press": "survey", **({"content": content} if content else {})})
+    if content == "heads":
+        try:
+            got = wr.heads_from_walk(registry, slug, fw["run"])
+        except wr.HeadsNeedAWalk as exc:
+            return False, str(exc)
+        from resource_explorer.filesystem_stage_surveys import store_price
+
+        store_price(registry, slug)
+        _reused_row(registry, slug, what, f"{fw['words']} · {got['words']}", by, chain)
+        return True, ""
+    _reused_row(registry, slug, what, f"{fw['words']} · no walk run", by, chain)
+    return True, ""
+
+
 def _say(registry, result_ref: str, what: str, by: str, status: str, summary_tail: str, detail: dict) -> None:
     from resource_explorer.run_reconciler import process_identity
 
@@ -188,6 +237,18 @@ def run_chain(target: dict, result_ref: str):
     failed: list[str] = []
     failed_stage = ""   # S8g B2: the stage of the first step that did not finish, where the card's link opens
     not_run = ""
+    not_re_led = "Egeria's Folder Survey leads: it walks for itself"
+    if target["press"] == "stage-survey":
+        from resource_explorer import file_reach
+
+        try:
+            fs = registry.get_filesystem(slug)
+            if fs is not None and file_reach.fork_for(registry, fs).surveyor == file_reach.SURVEYOR_RE:
+                not_re_led = ""
+        except Exception as exc:
+            # not known: every step runs as before, and the chain's row says why (never a silent fall-back)
+            log.warning("%s: who leads could not be read; no stored walk is used", slug, exc_info=True)
+            not_re_led = f"who can read the path could not be read ({type(exc).__name__})"
     for n, step in enumerate(steps, start=1):
         label = step.get("label") or step.get("id") or f"step {n}"
         _say(registry, result_ref, what, by, "running", f"step {n} of {m}: {label}",
@@ -195,6 +256,16 @@ def run_chain(target: dict, result_ref: str):
               **({"failed": failed} if failed else {})})
         chain = _step_chain(stage, n, m)
         try:
+            # T71 S8f: a stage survey's walk or check uses a fresh stored one (walk_reuse); otherwise it runs as before,
+            # and the chain's row says why it runs.
+            reused, why_not = (_reuse(registry, target, step, chain, by, not_re_led) if target["press"] == "stage-survey"
+                               else (False, ""))
+            if reused:
+                continue
+            if why_not:
+                _say(registry, result_ref, what, by, "running", f"step {n} of {m}: {label} · {why_not}",
+                     {**base, "stage": "started", "started_at": fp._now_iso(),
+                      "chain_run": fp.chain_run_of(target, n, label), **({"failed": failed} if failed else {})})
             if step.get("kind") == "check":
                 why = _run_check(slug, chain)
             elif step.get("kind") == "analysis":
