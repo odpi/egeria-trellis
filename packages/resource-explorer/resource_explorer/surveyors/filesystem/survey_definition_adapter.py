@@ -482,7 +482,12 @@ def _re_walk_inventory(registry, slug: str) -> dict:
         at = sd.get("surveyed_at") or row.get("surveyed_at") or ""
         files, dirs = sd.get("total_files"), sd.get("total_directories")
         limits = sd.get("walk_limits") or {}
+        from resource_explorer.surveyors.filesystem.walk_extensions import folder_pair
+
+        # S8g A follow-up: the folder count says what it includes, in the words Walk measures uses for the same walk.
+        pair = folder_pair((sd.get("walk_extensions") or {}).get("folders"), dirs, capped=bool(limits.get("capped")))
         return {"entry_count": files + dirs if files is not None and dirs is not None else None,
+                **({"_notes": {"directory_count": pair["note"]}} if pair and pair["note"] else {}),
                 "file_count": files, "directory_count": dirs, "data_file_count": sd.get("total_data_files"),
                 "total_size_bytes": sd.get("total_size_bytes"), "surveyed_at": at, "_run": {"surveyed_at": at},
                 # A walk that stopped at a limit is a lower bound, never the whole tree (the rows say "at least").

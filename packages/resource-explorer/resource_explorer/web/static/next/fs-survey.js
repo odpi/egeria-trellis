@@ -445,7 +445,10 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null, o
   const narr = ext.narratives || [];
   const ns = ext.narratives_summary || {};
   const attrs = `data-fs-measures data-fs-measures-state="measured" data-fs-measures-led="${esc(ext.led_by)}"`;
-  const answer = words(f.folders_with_files == null ? '' : `${num(f.folders_with_files)} folders holding files`,
+  // S8g A follow-up, D8: the walk's folders as the server says them (folder_pair), the same words as Curate's Publish table.
+  const pair = ext.folder_pair || null;
+  const answer = words(pair && pair.with_files != null ? `${num(pair.with_files)} folders with files`
+    : (f.folders_with_files == null ? '' : `${num(f.folders_with_files)} folders holding files`),
     f.deepest_folder_depth == null ? '' : `deepest level ${num(f.deepest_folder_depth)}`, ext.capped_words ? 'capped' : '',
     `measured${day(ext.surveyed_at) ? ` · ${day(ext.surveyed_at)}` : ''}`);
   return sectionHtml('measures', !fold || fold.open, W.measuresHeading, answer, attrs, `
@@ -456,7 +459,8 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null, o
     <div class="text-provenance text-ink-muted" data-fs-measures-published>${pub}</div>
     <div class="mt-s2">
       ${statRow('Deepest level', num(f.deepest_folder_depth))}
-      ${statRow('Folders holding files', f.folders_with_files == null ? dash : `${num(f.folders_with_files)} · the top folder included; empty folders are not`)}
+      ${pair && pair.words ? `<div data-fs-measures-folders>${statRow('Folders', pair.words)}</div>`
+    : statRow('Folders holding files', f.folders_with_files == null ? dash : `${num(f.folders_with_files)} · the top folder included; empty folders are not`)}
       ${statRow('Owners', seenThrough(num(o.distinct_owners), fidelity, 'owner'))}
       ${statRow('Groups', seenThrough(num(o.distinct_groups), fidelity, 'group'))}
       ${statRow('World-readable', num(o.world_readable_files))}
