@@ -232,13 +232,15 @@ def get_check(registry, check_id: str) -> dict | None:
     return _decode(r) if r else None
 
 
-def history(registry, kind: str, slug: str, limit: int = 50) -> list[dict]:
+def history(registry, kind: str, slug: str, limit: int = 50, result: str = "") -> list[dict]:
+    """The checks kept for a resource, newest first; `result` keeps only those that answered it."""
     kind = normalise_kind(kind)
     try:
         slug = _resolve(registry, kind, slug)[0]
     except CheckRefused:
         pass                                    # gone from the registry: its checks are still read by the slug given
-    rows = registry.query_step_runs(slug=slug, step_key=STEP_KEY, entity_type=kind, limit=limit)
+    rows = registry.query_step_runs(slug=slug, step_key=STEP_KEY, entity_type=kind, limit=limit,
+                                    metrics_like=f'%"result": "{result}"%' if result else None)
     return [r.get("metrics") or {} for r in rows]
 
 
@@ -303,7 +305,9 @@ def notice(registry, kind: str, slug: str, since=None) -> dict:
     "Changed" stands until the record it was compared with is renewed (`held_at`), or a check of the SAME method and
     options says unchanged. A survey that did not renew that record (a repository's Scouting scan reads no code) does not
     clear it. "Could not tell" never clears it, and neither does a different or shallower method (an unchanged structure
-    says nothing about the rows)."""
+    says nothing about the rows).
+
+    A card asks this on every load, so the newest check is read alone, and the rest only where one of them says changed."""
     from resource_explorer.start_summary import parse_time
 
     start = parse_time(since)
@@ -312,8 +316,9 @@ def notice(registry, kind: str, slug: str, since=None) -> dict:
         at = parse_time(a.get("checked_at"))
         return at is not None and at >= moment
 
-    every = history(registry, kind, slug, limit=200)
-    rows = [a for a in every if start is None or after(a, start)]
+    rows = [a for a in history(registry, kind, slug, limit=1) if start is None or after(a, start)]
+    every = (history(registry, kind, slug, limit=200)
+             if history(registry, kind, slug, limit=1, result=CHANGED) else [])
     changed, decided = None, set()
     for a in every:                             # newest first
         key = (a.get("method"), repr(sorted((a.get("options") or {}).items())))
@@ -327,7 +332,8 @@ def notice(registry, kind: str, slug: str, since=None) -> dict:
 
 
 def held_at(registry, kind: str, slug: str, method: str = "") -> str:
-    """When the record a check of this method compares with was stored: the newest commit a survey read, the newest walk,
+    """When the record a check of this method compares with was stored: the newest commit a survey read (a survey reads
+    the default branch, so an older branch has its own record only where the default was renamed), the newest walk,
     the newest inventory or activity snapshot. "" when the last survey or import is what renews it (open data), when
     nothing is stored, or when Egeria has surveyed the file system since RE's newest walk: that survey stores no walk, so
     it, not the old walk, is what a change is judged from (and a new check says could not tell). A walk RE measured

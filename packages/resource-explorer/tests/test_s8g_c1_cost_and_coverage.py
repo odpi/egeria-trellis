@@ -139,6 +139,24 @@ def test_a_pass_the_budget_never_stopped_says_full():
     assert c["words"] == "full: every file under the limit was hashed · covers under 1% of bytes"
 
 
+def test_a_full_pass_says_how_many_files_could_not_be_read():
+    rows = [_row(100, we.HASHED)] + [_row(100, we.UNREADABLE)] * 2
+    c = we.hash_coverage(rows, hash_limit=1_000)
+    assert c["state"] == "full"
+    assert c["words"] == ("full: every file under the limit that could be read was hashed, 2 unreadable · covers 33% of bytes")
+
+
+def test_every_place_that_shows_the_time_cap_says_it_is_hashing_time():
+    from resource_explorer import filesystem_stage_surveys as fss
+    from resource_explorer import hash_override as ho
+
+    step = next(s for steps in fss.STEPS.values() for s in steps if s.kind == "press" and s.content == "hashes")
+    assert fss._caps_words(step).endswith(f"{we.HASH_BUDGET_SECONDS_DEFAULT} s of hashing")
+    work = we.ContentWork(hash=True, heads=False)
+    assert "seconds of hashing)" in we.content_work_record(work, limit=1_000, budget=None)["words"]
+    assert ho.ceiling()["words"].endswith("hours of hashing")
+
+
 def test_hashing_off_has_no_coverage_line():
     assert we.hash_coverage([_row(5, we.HASHING_OFF)], hash_limit=0) is None
 

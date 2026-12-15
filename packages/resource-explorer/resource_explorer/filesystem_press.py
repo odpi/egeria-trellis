@@ -373,6 +373,7 @@ def run(target: dict, result_ref: str):
                     _progress.reset(token)
                     if over is not None:
                         HASH_OVERRIDE.reset(over)
+                        hash_override.finished(registry, result_ref)
                 seconds = time.monotonic() - started
     except presser_hold.PresserSignInExpired as exc:
         words = f"not done · {exc}"

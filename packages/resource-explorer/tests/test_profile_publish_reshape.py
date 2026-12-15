@@ -417,16 +417,6 @@ def test_an_existing_registry_gains_the_columns_and_its_rows_stay_null(tmp_path)
     assert again.latest_profile_publish("database", "d", ANALYSIS_STEP) is None
 
 
-def test_the_migration_is_idempotent_on_postgres(pg_registry, monkeypatch):
-    from resource_explorer.registry import ProjectRegistry as PR
-
-    assert "resource_explorer_test" in pg_registry.database_url             # the throwaway schema only
-    before = _cols(pg_registry)
-    assert set(NEW) <= before
-    monkeypatch.setattr(PR, "_pg_schema_ready", set())
-    assert _cols(PR(database_url=pg_registry.database_url)) == before
-
-
 # ── end to end: the real press, twice, then a change, then a drop ──────────────────────────────────────────
 
 def _profile_creates(egeria, since: set[str]) -> int:

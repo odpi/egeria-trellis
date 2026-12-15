@@ -69,7 +69,7 @@ def ceiling() -> dict:
     hours = _env_float(MAX_HOURS_ENV, MAX_HOURS_DEFAULT)
     set_in = [n for n in (MAX_GB_ENV, MAX_HOURS_ENV) if os.environ.get(n, "").strip()]
     return {"max_bytes": int(gb * 10 ** 9), "max_seconds": hours * 3600.0,
-            "words": f"at most {format_bytes(int(gb * 10 ** 9))} or {_hours_words(hours * 3600.0)}",
+            "words": f"at most {format_bytes(int(gb * 10 ** 9))} or {_hours_words(hours * 3600.0)} of hashing",
             "set_in": (f"set by the administrator ({', '.join(set_in)})" if set_in
                        else f"the default; an administrator sets it with {MAX_GB_ENV} and {MAX_HOURS_ENV}")}
 
@@ -144,12 +144,14 @@ def offer(registry, slug: str, identity=None) -> dict:
     from resource_explorer.surveyors.filesystem import walk_extensions as we
 
     out: dict = {"offered": False, "why_not": "", "can_press": False, "refusal": "", "running": None}
-    run, rows = _newest_pass(registry, slug)
+    runs = registry.list_filesystem_walk_runs(slug)
+    run = runs[0] if runs else None
     if run is None:
         out["why_not"] = "no walk with its per-file rows yet"
         return out
-    capped = [r for r in rows if r.get("hash_state") == we.OVER_BUDGET]
-    if not capped:
+    # Summed by the database: the page asks this on load, and a large tree's per-file rows are many
+    files, to_read = registry.filesystem_walk_state_totals(slug, run["run_id"], we.OVER_BUDGET)
+    if not files:
         out["why_not"] = ("the newest hash pass was not stopped by its limits" if int(run.get("hashed") or 0)
                           else "no hash pass has been stopped by its limits")
         return out
@@ -157,14 +159,12 @@ def offer(registry, slug: str, identity=None) -> dict:
     if press is None:
         out["why_not"] = "no walk can be taken here (a remote source, or a path nobody can read)"
         return out
-    files = len(capped)
-    to_read = sum(int(r.get("size_bytes") or 0) for r in capped)
     ceil = ceiling()
     rate = _measured_rate(registry, slug)
     if rate:
         secs = to_read / rate
         est = (f"{_hours_words(secs)} at this file system's measured rate"
-               + (f"; it stops at the ceiling's {_hours_words(ceil['max_seconds'])}, and can be continued"
+               + (f"; it stops at the ceiling's {_hours_words(ceil['max_seconds'])} of hashing, and can be continued"
                   if secs > ceil["max_seconds"] else ""))
     else:
         est = NOT_MEASURED_WORDS
@@ -239,6 +239,14 @@ def build(registry, slug: str, override: dict, activity_id: str):
     return we.HashOverride(max_bytes=int(override["max_bytes"]), max_seconds=float(override["max_seconds"]),
                            prior=prior, should_stop=_cancelled_by(registry, activity_id),
                            on_progress=_progress(int(override.get("files") or 0), int(override.get("bytes") or 0)))
+
+
+def finished(registry, activity_id: str) -> None:
+    """The run is over, however it ended: its cancel has been used or is too late, so it is not kept."""
+    try:
+        registry.delete_setting(CANCEL_KEY + activity_id)
+    except Exception:  # the run's own outcome matters more than a leftover setting
+        log.warning("could not clear the cancel of %s", activity_id, exc_info=True)
 
 
 def start(registry, slug: str, identity, by: str) -> dict:

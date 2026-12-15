@@ -122,7 +122,7 @@ def content_work_record(work: ContentWork, *, limit: int, budget: dict | None, r
         b = budget or {}
         parts.append(f"with hashes (each file up to {_fmt_bytes(limit)}; at most "
                      f"{_fmt_bytes(int(b.get('max_bytes') or HASH_BUDGET_BYTES_DEFAULT))} or "
-                     f"{int(b.get('max_seconds') or HASH_BUDGET_SECONDS_DEFAULT)} seconds in all)")
+                     f"{int(b.get('max_seconds') or HASH_BUDGET_SECONDS_DEFAULT)} seconds of hashing)")
     else:
         parts.append("metadata only: no file opened for a hash")
     if remote:
@@ -404,10 +404,10 @@ def build_row(rel_path: str, path: Path, st: os.stat_result, *, is_symlink: bool
     `accessed_at` is the access time from that same stat, taken BEFORE `hash_file` reads the file, so this walk's own
     read is never this walk's access time (the next walk can see it: fs_activity says so). `prior` (an override's
     continue, S8g C2): a file the newest pass hashed, unchanged since by size and modification time, keeps that hash and
-    is not opened again."""
+    is not opened again, unless it is over today's per-file limit (lowered since): it is then said as over the limit."""
     folder, _, name = rel_path.rpartition("/")
     was = (prior or {}).get(rel_path)
-    if was and not is_symlink and limit > 0 and not looks_secret(name) and (was[0], was[1]) == (st.st_size, modified_at):
+    if was and not is_symlink and st.st_size <= limit and not looks_secret(name) and (was[0], was[1]) == (st.st_size, modified_at):
         digest, state = was[2], HASHED
         if budget is not None:
             budget.reused += 1
@@ -560,7 +560,8 @@ def _percent_words(part: int, whole: int) -> str:
 def hash_coverage(rows: list[dict], *, hash_limit: int) -> dict | None:
     """S8g C3: how much of the walk the hashes cover, said on every result: "full", or "capped: covers N% of bytes" when
     the hashing budget stopped before the end. A capped zero is never a plain zero: it says what stopped it. Bytes are
-    those of every file the walk kept a row for. None when hashing was off (the result already says so)."""
+    those of every file the walk kept a row for. Files that could not be read are counted in the words: they are neither
+    hashed nor stopped by the budget. None when hashing was off (the result already says so)."""
     if hash_limit <= 0:
         return None
     total = sum(int(r.get("size_bytes") or 0) for r in rows)
@@ -572,9 +573,12 @@ def hash_coverage(rows: list[dict], *, hash_limit: int) -> dict | None:
         return {"state": "capped", "percent_bytes": pct, "bytes_hashed": hashed, "bytes_total": total,
                 "files_hashed": len(hashed_rows), "files": len(rows),
                 "words": f"capped: covers {pct} of bytes · hashed {len(hashed_rows):,} of {len(rows):,} files"}
+    unreadable = sum(1 for r in rows if r.get("hash_state") == UNREADABLE)
+    every = (f"every file under the limit that could be read was hashed, {unreadable:,} unreadable" if unreadable
+             else "every file under the limit was hashed")
     return {"state": "full", "percent_bytes": pct, "bytes_hashed": hashed, "bytes_total": total,
             "files_hashed": len(hashed_rows), "files": len(rows),
-            "words": f"full: every file under the limit was hashed · covers {pct} of bytes"}
+            "words": f"full: {every} · covers {pct} of bytes"}
 
 
 def capped_words(limits: dict | None) -> str:
