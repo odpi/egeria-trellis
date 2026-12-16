@@ -16952,9 +16952,10 @@ class ProjectRegistry:
         exclude_operations: "tuple[str, ...] | list[str] | None" = None,
         keep=None,
     ) -> list[dict]:
-        """The newest `limit` rows that match, newest first. `keep` (a row -> bool, given the stored columns) takes rows
-        out BEFORE the limit, so fewer than `limit` come back only when there are no more. No `keep`: every row, which is
-        what the worker, the schedulers and the shell commands read."""
+        """The newest `limit` rows that match, newest first. `keep` (a row -> bool, given `KEEP_COLUMNS`) takes rows out
+        BEFORE the limit, so fewer than `limit` come back only when there are no more. It may read far back to fill the
+        page, so those passes read only its columns, and the whole rows of the page are read once. No `keep`: every row,
+        which is what the worker, the schedulers and the shell commands read."""
         filters: list[str] = []
         params: list = []
         if exclude_operations:
@@ -16979,20 +16980,14 @@ class ProjectRegistry:
             filters.append("ts >= ?")
             params.append(since)
         where = ("WHERE " + " AND ".join(filters)) if filters else ""
-        ask = limit if keep is None else max(limit, 1)
-        while True:
+        if keep is None:
             with self._conn() as conn:
                 rows = conn.execute(
                     f"SELECT * FROM activity_log {where} ORDER BY ts DESC LIMIT ?",  # noqa: S608
-                    [*params, ask],
+                    [*params, limit],
                 ).fetchall()
-            if keep is None:
-                break
-            kept = [r for r in rows if keep(dict(r))]
-            if len(kept) >= limit or len(rows) < ask:
-                rows = kept[:limit]
-                break
-            ask *= 4
+        else:
+            rows = self._activity_rows_kept(where, params, limit, keep)
         result = []
         for r in rows:
             d = dict(r)
@@ -17000,6 +16995,30 @@ class ProjectRegistry:
             d["annotations"] = json.loads(d.pop("annotations_json") or "[]")
             result.append(d)
         return self._attach_publish_proofs(result)
+
+    #: What `list_activity`'s `keep` is given of a row: enough to say whose it is, none of its words.
+    KEEP_COLUMNS = ("id", "entity_type", "entity_slug", "operation", "actor")
+
+    def _activity_rows_kept(self, where: str, params: list, limit: int, keep) -> list:
+        ask = max(limit, 1)
+        while True:
+            with self._conn() as conn:
+                rows = conn.execute(
+                    f"SELECT {', '.join(self.KEEP_COLUMNS)} FROM activity_log {where} "  # noqa: S608
+                    "ORDER BY ts DESC, id DESC LIMIT ?", [*params, ask]).fetchall()
+            kept = [r["id"] for r in rows if keep(dict(r))]
+            if len(kept) >= limit or len(rows) < ask:
+                break
+            ask *= 4
+        whole: dict[str, object] = {}
+        kept = kept[:limit]
+        with self._conn() as conn:
+            for k in range(0, len(kept), 500):
+                part = kept[k:k + 500]
+                for r in conn.execute(f"SELECT * FROM activity_log WHERE id IN ({','.join('?' * len(part))})",  # noqa: S608
+                                      tuple(part)).fetchall():
+                    whole[r["id"]] = r
+        return [whole[i] for i in kept if i in whole]
 
     def rfa_row_exists_for_finding_key(self, entity_slug: str, key: str) -> bool:
         """Whether an RFA activity row for this file-system finding key exists (TR-109 W3), however old. Asked of the

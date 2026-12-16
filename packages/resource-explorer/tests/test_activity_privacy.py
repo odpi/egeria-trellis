@@ -156,6 +156,70 @@ def test_the_worker_and_the_shell_read_every_row(registry):  # noqa: F811
     assert registry.get_activity("e1") and [r["entry_id"] for r in flatten_rfas(registry, "repo")] == ["e1"]
 
 
+# ── the chat agents ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+def in_chat(user, question="which requests are open?", slug=None):
+    """What the survey assistant's answer is written from, and the request list tool's answer, for `user`."""
+    import asyncio
+
+    from resource_explorer.agents.survey_meta_agent import SurveyMetaAgent
+    from resource_explorer.agents.tools import list_rfas
+
+    async def tool():
+        return str(await list_rfas.run({"resource_slug": slug or ""}))
+
+    return acting(user, lambda: (SurveyMetaAgent()._gather_context(question, slug), asyncio.run(tool())))
+
+
+@each_resource
+def test_chat_tells_nobody_of_a_private_resource(client, registry, entity_type):  # noqa: F811
+    from resource_explorer.a2a_auth import signed_out_request
+
+    wrote(registry, "e1", entity_type, "alpha", actor=ME, summary="found in alpha")
+    wrote(registry, "e2", entity_type, "beta", ts="2026-11-01T00:00:00")
+    private(registry, entity_type, "alpha")
+
+    def named(user, slug=None):
+        ctx, listed_there = in_chat(user, slug=slug)
+        return ({r["entity_slug"] for r in ctx["recent_activity"]} & {"alpha", "beta"},
+                {r["entity"] for r in ctx["rfas"]}, "`alpha`" in listed_there)
+
+    for user in (OWNER, ME):
+        assert named(user) == ({"alpha", "beta"}, {"alpha", "beta"}, True)
+        assert named(user, "alpha") == ({"alpha"}, {"alpha"}, True)
+    assert named(OTHER) == ({"beta"}, {"beta"}, False)
+    assert named(OTHER, "alpha") == (set(), set(), False)
+    assert named("") == ({"alpha", "beta"}, {"alpha", "beta"}, True), "no person and no web request: RE itself"
+    reset = signed_out_request.set(True)
+    try:
+        assert named("") == ({"beta"}, {"beta"}, False)
+    finally:
+        signed_out_request.reset(reset)
+
+
+def test_chat_finds_a_quiet_resources_own_rows(client, registry):  # noqa: F811
+    from resource_explorer.registry import Project
+
+    registry.add(Project(slug="quiet", display_name="Quiet", github_url="https://example.org/quiet"))
+    wrote(registry, "old", "repo", "quiet", ts="2026-01-01T00:00:00")
+    for n in range(250):
+        wrote(registry, f"new{n}", "repo", "busy", ts=f"2026-12-02T00:{n // 60:02d}:{n % 60:02d}")
+    ctx, _ = in_chat(OTHER, slug="quiet")
+    assert {r["entity_slug"] for r in ctx["recent_activity"]} == {"quiet"} == {r["entity"] for r in ctx["rfas"]}
+
+
+def test_looking_far_back_reads_only_what_the_rule_needs(client, registry, monkeypatch):  # noqa: F811
+    private(registry, "repo", "alpha")
+    for n in range(30):
+        wrote(registry, f"new{n}", "repo", "alpha", ts=f"2026-12-02T00:00:{n:02d}")
+    wrote(registry, "old", "repo", "beta")
+    given = []
+    monkeypatch.setattr(rr.Viewer, "may_see_row", lambda self, row: given.append(set(row)) or row["entity_slug"] != "alpha")
+    rows = client.get("/api/activity/?entity_type=repo&limit=2", headers=as_user(OTHER)).json()
+    assert [r["id"] for r in rows] == ["old"] and rows[0]["summary"] == "s" and rows[0]["annotations"] == [FINDING]
+    assert all(keys == set(registry.KEEP_COLUMNS) for keys in given)
+
+
 # ── writing ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 WRITES = [("post", "/api/activity/rfas/{}::0/dismiss", {"reason": "wont_do"}),

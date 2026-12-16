@@ -21,7 +21,10 @@ from resource_explorer.config import get_config
 
 class QueryCache(_SharedQueryCache):
     """
-    LRU cache keyed on (normalized_query, resource_slug, intent).
+    LRU cache keyed on (normalized_query, resource_slug, intent, who is asking).
+
+    An answer is written from what the person asking may see, so one person's is never served to another, and an entry
+    stored before the person was part of the key is never found (it expires).
 
     Biggest latency win in the system — implement before optimizing retrieval.
     In-memory by default; set CACHE__BACKEND=redis + CACHE__REDIS_URL to use Redis.
@@ -54,13 +57,19 @@ class QueryCache(_SharedQueryCache):
     # ── RE's interface over the shared one ────────────────────────────────
 
     def _key(self, query: str, resource_slug: str | None, intent: str) -> str:
-        return self.key(query, resource_slug, {"intent": intent})
+        return self.key(query, resource_slug, self._asked(intent))
+
+    @staticmethod
+    def _asked(intent: str) -> dict[str, str]:
+        from resource_explorer.registry import viewer_user_id
+
+        return {"intent": intent, "viewer": viewer_user_id()}
 
     def get(self, query: str, resource_slug: str | None, intent: str) -> str | None:
-        return super().get(query, scope=resource_slug, intent=intent)
+        return super().get(query, scope=resource_slug, **self._asked(intent))
 
     def set(self, query: str, resource_slug: str | None, intent: str, response: str) -> None:
-        super().set(query, response, scope=resource_slug, intent=intent)
+        super().set(query, response, scope=resource_slug, **self._asked(intent))
 
     def invalidate_project(self, resource_slug: str) -> int:
         """Drop all cached entries for a resource (call after re-indexing).

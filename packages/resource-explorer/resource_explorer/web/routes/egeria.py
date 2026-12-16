@@ -1031,8 +1031,8 @@ class ResyncApplyRequest(BaseModel):
 
 
 @router.post("/resync/apply")
-async def resync_apply(req: ResyncApplyRequest) -> dict:
-    """Run the named repairs. Nothing runs unless it is asked for by name.
+async def resync_apply(req: ResyncApplyRequest, request: Request) -> dict:
+    """Run the named repairs. Nothing runs unless it is asked for by name. Admin only.
 
     Steps execute in dependency order regardless of the order given: clearing
     stale pointers must precede relinking, or a member is attached to an asset
@@ -1041,7 +1041,9 @@ async def resync_apply(req: ResyncApplyRequest) -> dict:
     import asyncio
 
     from resource_explorer.egeria_resync import EgeriaResync
+    from resource_explorer.web.admin_auth import require_admin
 
+    require_admin(request)
     if not req.steps:
         raise HTTPException(status_code=400, detail="no repair steps requested")
     try:

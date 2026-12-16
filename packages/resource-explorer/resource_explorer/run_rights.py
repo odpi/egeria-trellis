@@ -1,5 +1,5 @@
 """Who may see a queued run or an activity row, and who may cancel a run: one rule for every kind, asked by the routes in
-`web/routes/runs.py`, `web/routes/activity.py` and `discovery.py`'s import status.
+`web/routes/runs.py`, `web/routes/activity.py` and `discovery.py`'s import status, and by the chat agents that list activity.
 
 **See.** A run on a resource in someone else's private investigation is hidden: left out of the list, and unknown by its
 id. The person who asked for the run always sees it. Whether a resource is private is `private_owner_for_entity`, the
@@ -29,6 +29,9 @@ NOT_YOURS = ("Only the person who asked for this run, someone who may start work
              "of ResourceExplorerCurators or ResourceExplorerAdmins, can cancel it.")
 NOT_YOURS_NO_RESOURCE = ("Only the person who asked for this run, or a member of ResourceExplorerCurators or "
                          "ResourceExplorerAdmins, can cancel it.")
+
+NOT_YOURS_UNTIED = ("No run in progress here goes with this step, so only a member of ResourceExplorerCurators or "
+                    "ResourceExplorerAdmins can cancel it.")
 
 #: What each kind of run works on, when its target does not say (`entity_type`, or `kind` for a check for changes).
 #: None: the run is on no resource. Every kind in `ProjectRegistry.RUN_KINDS` is here; a test holds the two equal.
@@ -186,6 +189,37 @@ class Viewer:
             return None
         words = first_index.NOT_YOURS if run["kind"] == first_index.RUN_KIND else NOT_YOURS
         return 403, with_your_role(words, self.identity)
+
+
+def flow_run_cancel_refusal(viewer: Viewer, entity_type: str, slug: str) -> tuple[int, str] | None:
+    """`Viewer.cancel_refusal` for a Prefect flow run, which says what it works on and not which run started it. It goes
+    with the runs in progress on that resource: whoever may cancel every one of them may cancel it. With none (a schedule's
+    own work, or a step left behind), only a curator or an admin may."""
+    from resource_explorer.egeria_roles import with_your_role
+
+    if not viewer.person:
+        return 401, SIGN_IN
+    registry, tied = viewer.registry, []
+    plain = registry._normalize_slug(slug)
+    for run in [r for state in registry._RUN_ACTIVE_STATES for r in registry.list_runs(state=state, limit=10_000)]:
+        try:
+            if any(t == entity_type and registry._normalize_slug(s) == plain for t, s in resources_of(registry, run)):
+                tied.append(run)
+        except RunNotReadable:            # it may be this one: then nobody but a curator can be said to have the right
+            continue
+    if not tied:
+        return None if is_curator(viewer.identity) else (403, with_your_role(NOT_YOURS_UNTIED, viewer.identity))
+    refusals = [r for r in map(viewer.cancel_refusal, tied) if r is not None]
+    return min(refusals, key=lambda r: r[0] != 404) if refusals else None
+
+
+def rows_for_the_person_asking(registry):
+    """`keep` for `registry.list_activity`, for code that serves both a person and RE itself (the chat agents): the rows
+    the person may see, signed out included. None, every row, when no person and no web request is behind the call."""
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.registry import SHARED_USER_ID, viewer_user_id
+
+    return None if viewer_user_id() == SHARED_USER_ID else Viewer(registry, caller()).may_see_row
 
 
 def visible_runs(viewer: Viewer, *, state: str | None, kind: str | None, limit: int) -> list[dict]:

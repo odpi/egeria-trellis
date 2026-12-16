@@ -565,6 +565,8 @@ async def update_database_credentials(slug: str, req: DatabaseCredentialsUpdate)
     database = registry.get_database(slug, allow_unreadable=True)
     if not database:
         raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
+    from resource_explorer.web.routes.curate import authorize_resource_write
+    await authorize_resource_write(registry, "database", slug, write="decision")
 
     # Connect test BEFORE anything is stored or projected, against this
     # database's own host/port/database_name; off the event loop. No bypass.
