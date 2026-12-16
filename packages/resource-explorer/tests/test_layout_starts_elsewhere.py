@@ -91,6 +91,26 @@ def test_a_folder_whose_only_campaign_is_misnamed_is_scored():
     assert b["conformant"] == 0 and b["by_kind_status"]["naming"]["misnamed"] == 1
 
 
+def test_a_unit_with_nothing_right_in_it_is_not_named_as_a_start():
+    tree = ["x/y/foo/_campaign_manifest.json", "x/y/foo/notes.txt"]
+    assert _scored([p.removeprefix("x/y/foo/") for p in tree])["conformant"] == 0
+    _, b = _block(tree)
+    assert b["state"] == "not_here" and b["starts_at"] == [] and b["starts_more"] == 0
+    assert b["units_below"] == 1 and b["unit_directly_below"] is False
+
+
+def test_the_folder_that_holds_a_misnamed_campaign_is_still_a_start():
+    name = CLEAN[0].split("/")[0]
+    _, b = _block(_under("store/press", [p.replace(name, "campaign=WRONG", 1) for p in CLEAN]))
+    assert b["starts_at"] == ["store/press"] and b["unit_directly_below"] is False
+
+
+def test_a_unit_directly_below_says_the_folder_may_be_the_right_one():
+    name = CLEAN[0].split("/")[0]
+    _, b = _block([p.replace(name, "tablet_run1", 1) for p in CLEAN])
+    assert b["state"] == "not_here" and b["units_below"] == 1 and b["unit_directly_below"] is True
+
+
 def test_a_store_with_nothing_the_layout_describes_says_nothing_was_found():
     _, b = _block(["photos/a.bin", "music/b.bin"])
     assert b["state"] == "not_here" and b["starts_at"] == [] and b["units_below"] == 0 and b["names_units"] is True
