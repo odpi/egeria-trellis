@@ -43,7 +43,8 @@ jobs:
     # WRITE a database are marked live (tests/conftest.py) and skipped below.
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        # From Google's mirror of Docker Hub: Docker Hub limits how often a runner may download without a login.
+        image: mirror.gcr.io/pgvector/pgvector:pg17
         env:
           POSTGRES_USER: egeria_advisor
           POSTGRES_PASSWORD: advisor
