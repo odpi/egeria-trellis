@@ -120,3 +120,21 @@ test('Register posts the S3 payload with the key only for a key source', async (
       key: reg[0].body.access_key_id, secret: reg[0].body.secret_access_key, mount: reg[0].body.local_mount_point },
     { protocol: 's3', bucket: 'datalake', kind: 'secret_ref', key: 'AKIAEXAMPLE', secret: 'typed-secret', mount: undefined });
 });
+
+test('a host profile has no endpoint box, says where it reaches, and sends no endpoint', async () => {
+  const { window, body, calls } = await open();
+  choose(window, body, 'protocol', 's3');
+  type(window, body, 'bucket', 'datalake');
+  type(window, body, 'endpoint_url', 'https://store.example.invalid');
+  choose(window, body, 'credential_kind', 'profile');
+  assert.equal(body.querySelector('[data-fsr="endpoint_url"]'), null);
+  assert.match(text(body.querySelector('[data-fs-profile-note]')), /endpoint_url set in this profile on the server/);
+  body.querySelector('[data-act="fsr-check-reach"]').click();
+  await tick();
+  const posted = calls.filter((c) => /check-reach$/.test(c.url));
+  assert.equal(posted.length, 1);
+  assert.deepEqual([posted[0].body.credential_kind, posted[0].body.endpoint_url], ['profile', '']);
+  choose(window, body, 'credential_kind', 'none');
+  assert.equal(body.querySelector('[data-fsr="endpoint_url"]').value, 'https://store.example.invalid');
+  assert.equal(body.querySelector('[data-fs-profile-note]'), null);
+});
