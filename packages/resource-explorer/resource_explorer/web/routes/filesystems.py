@@ -1182,6 +1182,45 @@ def check_filesystem_reach(slug: str, req: ReachCheckRequest = ReachCheckRequest
     return file_reach.probe_filesystem(slug, registry).as_dict()
 
 
+class StoredKey(BaseModel):
+    """A key typed in again. Nothing else is read: the address, bucket and root are the registered ones."""
+    access_key_id: str = ""
+    secret_access_key: str = ""
+    session_token: str = ""
+
+
+@router.get("/{slug}/stored-key")
+def get_filesystem_stored_key(slug: str) -> dict:
+    """Whether the caller may type this file system's key in again, why not, and whose key it is when it is another file
+    system's. Never the key."""
+    from resource_explorer import stored_key
+
+    registry = ProjectRegistry()
+    fs = registry.get_filesystem(slug)
+    if not fs:
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return stored_key.offer(registry, fs)
+
+
+@router.put("/{slug}/stored-key")
+def put_filesystem_stored_key(slug: str, req: StoredKey) -> dict:
+    """Type an S3 file system's key in again: tried against the registered address first, and stored only if it works."""
+    from resource_explorer import stored_key
+    from resource_explorer.run_queue import requested_by
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    registry = ProjectRegistry()
+    fs = registry.get_filesystem(slug)
+    if not fs:
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "decision")
+    try:
+        return stored_key.replace_key(registry, fs, req.access_key_id, req.secret_access_key, req.session_token,
+                                      by=requested_by() or "")
+    except stored_key.Refused as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+
+
 @router.get("/{slug}/folder-survey")
 def get_filesystem_folder_survey(slug: str) -> dict:
     """The newest folder survey, whoever led it, in one shape (file types, counts, the inaccessible files, the walk's

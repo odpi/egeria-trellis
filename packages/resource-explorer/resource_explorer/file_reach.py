@@ -409,7 +409,6 @@ def probe_remote(fs, registry, *, mechanism=None) -> ForkState:
     as unreachable with its redacted reason."""
     from resource_explorer import reach_mechanisms
 
-    path = container_path_of(fs)
     try:
         mech = mechanism or reach_mechanisms.mechanism_for(fs)
         check = mech.check_reach()
@@ -421,6 +420,12 @@ def probe_remote(fs, registry, *, mechanism=None) -> ForkState:
         check = {"reachable": False, "error": str(exc), "host": s3m.re_host(),
                  "credential_name": settings.credential_name(), "protocol": getattr(fs, "protocol", ""),
                  "sentence": s3m.unreachable_sentence(s3m.re_host(), settings.credential_name(), str(exc), at)}
+    return record_remote(fs, registry, check)
+
+
+def record_remote(fs, registry, check: dict) -> ForkState:
+    """Record a remote mechanism's check, already made, as one row; the state the stored rows then prove."""
+    path = container_path_of(fs)
     outcome = "remote_reachable" if check.get("reachable") else "remote_unreachable"
     _record(registry, fs.slug, outcome, probed_from=FROM_ATTACH,
             error_code="" if check.get("reachable") else "REMOTE-REACH",

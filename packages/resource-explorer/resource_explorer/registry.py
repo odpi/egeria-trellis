@@ -16143,6 +16143,15 @@ class ProjectRegistry:
             conn.execute(f"UPDATE file_systems SET {', '.join(f'{c} = ?' for c in cols)} WHERE slug = ?",
                          (*[str(fields[c] or '') for c in cols], self._normalize_slug(slug)))
 
+    def set_filesystem_key_tail(self, credential_ref: str, tail: str) -> int:
+        """Set the key id's last four characters ("…XXXX", never the id) on every file system that uses this stored key: the
+        one it was registered with and the folders made from it. Returns how many rows that was."""
+        if len(tail) > 5 or (tail and not tail.startswith("…")):
+            raise ValueError("only the last four characters of a key id are stored")
+        with self._conn() as conn:
+            return conn.execute("UPDATE file_systems SET access_key_id = ? WHERE credential_kind = 'secret_ref' "
+                                "AND credential_ref = ?", (tail, credential_ref)).rowcount
+
     def register_filesystem(self, fs: FileSystemEntity) -> None:
         """Register a filesystem entity in the registry."""
         data = asdict(fs)

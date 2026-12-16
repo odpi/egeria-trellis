@@ -33,7 +33,7 @@ import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystem
   pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, getFilesystemLayoutDrift, getFilesystemLayoutUnits, putFilesystemLayoutProfiles,
   getFilesystemLayoutPublish, publishFilesystemLayout, withdrawFilesystemLayout, getFilesystemLayoutCompare, compareFilesystemLayout,
   queueFilesystemPress, listActivity, runFilesystemStageSurvey, runFilesystemDerive, runFilesystemWithPrerequisites,
-  getHashBeyondLimits, startHashBeyondLimits, cancelHashBeyondLimits } from '/static/re-api.js';
+  getHashBeyondLimits, startHashBeyondLimits, cancelHashBeyondLimits, getFilesystemStoredKey } from '/static/re-api.js';
 import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, followChain, findRunningPress, chainRunOf, CHAIN_PRESSES } from '/static/next/fs-press-queue.js';
 import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, askMessage, lastRunWords, runStageSurvey, promoteFormHtml, promoteBody } from '/static/next/fs-stage-survey.js';
 import { getSubResourceOptions, makeSubResource } from '/static/re-api.js';
@@ -43,6 +43,7 @@ import { enhanceTable } from '/static/trellis-ui/colresize.js';
 import { fmtBytesDecimal as fmtBytes } from '/static/next/stages/native-report.js';
 import { whenMs, localTime, daysSince } from '/static/next/format.js';
 import { readSectionPref, writeSectionPref, sectionStartsOpen, detailsKey } from '/static/next/sections.js';
+import { typeKeyForm, typeKeyPressHtml } from '/static/next/fs-type-key.js';
 export { detailsKey };
 
 /** Placeholder words, in one table, for the designer. */
@@ -714,7 +715,7 @@ export const PRESS_FILLS = { survey: 'files', measure: 'measures', profile: 'pro
  *  read-back). A stage page shows its own; every other press is under "Run one step…". Derive runs the derived steps of
  *  Assessment and Analysis both, so it is on both. */
 export const STAGE_ACTS = {
-  scouting: ['check', 'attach', 'survey', 'publish'],
+  scouting: ['check', 'type-key', 'attach', 'survey', 'publish'],
   discovery: ['measure', 'publish-measures', 'discovery-contents'],
   assessment: ['derive'],
   analysis: ['profile', 'read-egeria', 'publish-profiles', 'read-narratives', 'match-classes', 'derive'],
@@ -748,7 +749,7 @@ export function foldedLine(html) {
   return head ? `${head}${answer ? ` · ${answer}` : ''}` : '';
 }
 
-export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '', layout = null, queuedLine = '', stage = '', stageUi = null, oneStepOpen = false } = {}) {
+export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '', layout = null, queuedLine = '', stage = '', stageUi = null, oneStepOpen = false, keyNote = '' } = {}) {
   const W = FOLDER_SURVEY_WORDS;
   const reach = (view && view.reach) || {};
   const canSurvey = !!reach.surveyor;     // a state that names who leads (Egeria expected or verified; RE-led)
@@ -788,6 +789,7 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
   // Every press the card can offer now, in its usual order; a stage page shows its own and folds the rest (T71-8c).
   const presses = [
     ['check', btn('check', busy === 'check' ? W.checking : W.check, !busy, W.checkHelp)],
+    view && view.stored_key && ['type-key', typeKeyPressHtml(view.stored_key, !!busy)],
     needsAsset && ['attach', btn('attach', busy === 'attach' ? W.attaching : W.attach, !busy && sendOn('attach'), W.attachHelp)],
     ['survey', btn('survey', surveyLabel, surveyOn, surveyHelp)],
     needsPublish && ['publish', btn('publish', busy === 'publish' ? W.publishing : pendingRe ? W.publishMeasures : W.publish, !busy && sendOn('publish'), W.publishHelp)],
@@ -814,6 +816,7 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
     </div>${rest.length ? `
     <details data-fs-one-step class="mt-[2px]" ${restOpen ? 'open' : ''}><summary class="cursor-pointer text-provenance text-ink-muted" title="${esc(W.oneStepHelp)}">${esc(W.oneStep)}</summary>
       <div class="mt-[2px] flex flex-wrap items-baseline gap-s2">${rest.map((p) => p.html).join('')}</div></details>` : ''}
+    ${view && view.stored_key ? '<div data-fs-key-slot></div>' : ''}${keyNote ? `<div data-fs-key-note class="mt-[2px] text-provenance text-ink">${esc(keyNote)}</div>` : ''}
     ${pressLineHtml(queuedLine, esc)}
     ${surveyWhy ? `<div data-fs-survey-why class="mt-[2px] text-provenance text-ink-muted">${esc(surveyWhy)}</div>` : ''}${lab ? `<div data-fs-lab class="mt-[2px] text-provenance text-accent-ink">${esc(LAB_PRESS_HELP)} · publishing is off</div>` : ''}
     ${priceLineHtml(view && view.price)}
@@ -937,6 +940,8 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   let layoutPublishBusy = '';                      // RE layout L4: '<act>:<profile id>' while that press runs
   let layoutCompareError = '';                     // RE layout L5: the last Compare press's own sentence
   let layoutCompareBusy = '';                      // RE layout L5: 'layout-compare:<profile id>' while that press runs
+  let keyForm = null;                              // the open "Type the key again" form: one element, kept across redraws
+  let keyNote = '';                                // what storing the key came to, until the next press
   let queuedLine = '';                             // TR-71: the one line of a queued press (its own words), until the next press
   const stageUi = { line: '', error: '', last: '' };  // the stage survey's running line, its failures, and how its last run ended
   const touched = new Map();                       // S8e: the folds a person toggled, by detailsKey: kept across redraws
@@ -954,7 +959,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   });
   const paint = (busy = '') => {
     const open = openMap();
-    host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote, queuedLine, stage, stageUi,
+    host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote, queuedLine, stage, stageUi, keyNote,
       oneStepOpen: readSectionPref(storage(), me, slug, ONE_STEP_PREF) === 'open',
       layout: { foldList: !!STAGE_ACTS[stage], draft: layoutDraft, error: layoutError, busy: busy && busy.startsWith('layout-') ? busy : '',
         publishError: layoutPublishError, publishBusy: layoutPublishBusy, compareError: layoutCompareError, compareBusy: layoutCompareBusy } });
@@ -968,6 +973,27 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       const drawn = d.open;
       d.addEventListener('toggle', () => { if (d.open !== drawn || touched.has(k)) touched.set(k, d.open); });
     });
+    if (keyForm) host.querySelector('[data-fs-key-slot]')?.appendChild(keyForm);
+    host.querySelectorAll('[data-fs-key-open]').forEach((b) => b.addEventListener('click', () => {
+      keyNote = '';
+      keyForm = keyForm || typeKeyForm(host.ownerDocument, slug, {
+        onClose: () => { keyForm = null; paint(''); },
+        onStored: async (out) => {
+          keyForm = null;
+          error = '';
+          await read();
+          keyNote = out.words || '';
+          paint('');
+          onChange('type-key', { failed: false });
+        },
+      });
+      paint('');
+      keyForm.querySelector('[data-key-id]').focus();
+    }));
+    host.querySelectorAll('[data-fs-key-owner]').forEach((b) => b.addEventListener('click', async () => {
+      const app = await import('/static/next/app.js');
+      await app.selectResourceFromChat('filesystem', b.dataset.fsKeyOwner);
+    }));
     host.querySelectorAll('[data-fs-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsAct, b)));
     host.querySelectorAll('[data-fs-stage-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsStageAct)));
     host.querySelectorAll('[data-fs-stage-run]').forEach((b) => b.addEventListener('click', () => runStage(b.dataset.fsStageRun)));
@@ -1019,6 +1045,12 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       // RE layout L4: what is published to Egeria per chosen profile. Reads Egeria; a failed read is said, never "not published".
       try { view.layout_publish = await getFilesystemLayoutPublish(slug); view.layout_publish_error = ''; } catch (e) {
         view.layout_publish = null; view.layout_publish_error = e.message || String(e);
+      }
+      // Whether the stored S3 key may be typed in again. A failed read is said beside the press, which is then off.
+      if (view.uses_stored_key) {
+        try { view.stored_key = await getFilesystemStoredKey(slug); } catch (e) {
+          view.stored_key = { can_press: false, refusal: `could not check whether the key can be typed in here: ${e.message || e}`, owner: null };
+        }
       }
       // S8g C2: a capped hash pass offers one pass beyond the limits; what it would do is the server's (a failed read is said)
       const cov = (((view.extensions || {}).hashing) || {}).coverage;
@@ -1098,6 +1130,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     queuedLine = '';
     filled = '';
     keptNote = '';
+    keyNote = '';
     publishNote = '';
     paint(act);
     try {
