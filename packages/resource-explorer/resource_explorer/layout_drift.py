@@ -45,6 +45,8 @@ WORDS = {
     "earlier_did_not_check": "not compared: the earlier check didn't check this profile",
     "recognised_only": "recognised only, no findings to compare",
     "earlier_recognised_only": "not compared: the earlier check only recognised this profile, so it has no findings to compare",
+    "not_here": "not compared: this layout doesn't start at this folder, so this check judged nothing",
+    "earlier_not_here": "not compared: the earlier check judged nothing, because this layout doesn't start at this folder",
     "unreadable": "not compared: this check could not read this profile ({reason})",
     "earlier_unreadable": "not compared: the earlier check could not read this profile ({reason})",
     "too_many": "not compared: this check found {n:,} findings, more than the {cap:,} that are kept",
@@ -59,6 +61,16 @@ WORDS = {
 
 
 # ── keep ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+#: The step's state for a layout that does not start at this folder (fs_layout_conformance.step.NOT_HERE): nothing judged.
+NOT_HERE = "not_here"
+
+
+def not_here(registry, slug: str) -> set[str]:
+    """The profiles whose layout the newest kept check found not to start at this folder."""
+    runs = registry.layout_findings_runs(slug)
+    return {r["profile_id"] for r in runs[0]["rows"] if r["state"] == NOT_HERE} if runs else set()
+
 
 #: What a kept run keeps of each checked profile's block besides its findings: the score and counts the check card shows.
 CHECK_SUMMARY_KEYS = ("score", "checked", "conformant", "findings_total")
@@ -77,7 +89,7 @@ def _rows_of(props: dict, kept: dict, state: str, reason: str) -> list[dict]:
         row = {"profile_id": pid, "state": b.get("state") or "unreadable", "reason": b.get("reason") or "",
                "profile_version": b.get("version") or "", "config_sha256": b.get("config_sha256") or ""}
         rec = kept.get(pid)
-        if row["state"] == "recognised_only" and isinstance(rec, dict):
+        if row["state"] in ("recognised_only", NOT_HERE) and isinstance(rec, dict):
             row["record"] = dict(rec)                      # its units (layout_units); it has no findings to compare
         if row["state"] == "checked":
             if not isinstance(rec, dict):
@@ -190,6 +202,8 @@ def compare_row(row: dict, earlier_rows: list[dict] | None) -> dict:
     rec = row.get("record") or {}
     if row["state"] == "recognised_only":
         return {**base, "state": "recognised_only", "words": WORDS["recognised_only"]}
+    if row["state"] == NOT_HERE:
+        return {**base, "state": NOT_HERE, "words": WORDS["not_here"]}
     if row["state"] != "checked":
         return {**base, "state": "unreadable", "words": WORDS["unreadable"].format(reason=row.get("reason") or "unreadable")}
     if rec.get("too_many"):
@@ -207,6 +221,8 @@ def compare_row(row: dict, earlier_rows: list[dict] | None) -> dict:
         return {**base, "state": "earlier_did_not_check", "words": WORDS["earlier_did_not_check"]}
     if prev["state"] == "recognised_only":
         return {**base, "state": "earlier_recognised_only", "words": WORDS["earlier_recognised_only"]}
+    if prev["state"] == NOT_HERE:
+        return {**base, "state": "earlier_not_here", "words": WORDS["earlier_not_here"]}
     if prev["state"] != "checked":
         return {**base, "state": "earlier_unreadable",
                 "words": WORDS["earlier_unreadable"].format(reason=prev.get("reason") or "unreadable")}

@@ -75,6 +75,18 @@ def test_the_card_read_writes_nothing_and_says_each_profiles_state(api, registry
 
 
 @pytest.mark.usefixtures("signed_in_caller")
+def test_a_layout_that_does_not_start_here_is_warned_about_and_can_still_be_published(api, registry, egeria):
+    client, headers = api
+    _choose(registry, "cae-sweep")
+    assert "warning" not in client.get(f"{BASE}/layout-publish").json()["profiles"][0]
+    registry.record_layout_findings_run(SLUG, "r1", [{"profile_id": "cae-sweep", "state": "not_here"}])
+    (row,) = client.get(f"{BASE}/layout-publish").json()["profiles"]
+    assert "doesn't start at this folder" in row["warning"] and row["state"] == lp.NOT_PUBLISHED and egeria.writes == []
+    r = client.post(f"{BASE}/layout-publish", json={"profile_id": "cae-sweep", "mode": "advisory"}, headers=headers)
+    assert r.status_code == 200 and r.json()["state"] == "published", r.text
+
+
+@pytest.mark.usefixtures("signed_in_caller")
 def test_the_press_publishes_once_records_who_and_logs_it(api, registry, egeria):
     client, headers = api
     _choose(registry, "cae-sweep")

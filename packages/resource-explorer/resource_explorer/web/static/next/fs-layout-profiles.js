@@ -46,6 +46,12 @@ export const LAYOUT_WORDS = {
   readFailed: (why) => `the layout profiles could not be read: ${why}`,
   unreadable: 'unreadable',
   recognisedOnly: 'recognised only · this profile sets no conformance checks',
+  notHere: "Not checked: this layout doesn't start at this folder",
+  startsAt: (n) => (n === 1 ? 'Make it a resource of its own to check it there.' : 'Make one of these a resource of its own to check it there.'),
+  startsNowhere: ', and nothing it describes was found below.',
+  startsNotSaid: '. This profile does not name anything to look for below, so Resource Explorer cannot say where it starts.',
+  startsUnknown: (n) => `. ${n === 1 ? '1 thing' : `${n} things`} it describes ${n === 1 ? 'was' : 'were'} recognised below, but no folder where the layout starts.`,
+  startsNotTried: (n) => `${n} more place${n === 1 ? ' was' : 's were'} not tried.`,
   contentNote: 'not checked: no file content is read',
   cappedNote: 'the walk was capped, so this is the walked part only',
   more: (n) => `and ${n} more`,
@@ -145,6 +151,18 @@ const ruleHtml = (r) => `<div class="ml-s3" data-fs-layout-rule="${esc(r.rule_id
     <span class="text-ink">${esc(r.rule_id)}</span> <span class="text-ink-muted">· ${esc(r.kind)} · ${esc(r.status)} · ${num(r.count)}</span>${
   (r.examples || []).length ? `<div class="ml-s3 text-provenance text-ink-muted">${(r.examples || []).map((e) => esc(e)).join(' · ')}${r.more ? ` · ${esc(LAYOUT_WORDS.more(r.more))}` : ''}</div>` : ''}</div>`;
 
+/** A layout that does not start at this folder: no score, and the folders below where it does start. */
+function notHereHtml(b, head) {
+  const W = LAYOUT_WORDS;
+  const at = b.starts_at || [];
+  const n = at.length + (Number(b.starts_more) || 0);
+  const tail = at.length
+    ? `. It was found at: ${at.map((p) => `<code data-fs-layout-start>${esc(p)}</code>`).join(', ')}${b.starts_more ? ` ${esc(W.more(b.starts_more))}` : ''}. ${esc(W.startsAt(n))}`
+    : esc(b.units_below ? W.startsUnknown(b.units_below) : b.names_units === false ? W.startsNotSaid : W.startsNowhere);
+  return `<div data-fs-layout-block="${esc(b.profile_id)}" data-fs-layout-state="not_here" class="mt-s2">
+    ${head} · <span data-fs-layout-not-here>${esc(W.notHere)}${tail}${b.starts_not_tried ? ` ${esc(W.startsNotTried(b.starts_not_tried))}` : ''}</span></div>`;
+}
+
 function blockHtml(b) {
   const W = LAYOUT_WORDS;
   const head = `<span class="font-medium text-ink">${esc(b.profile_id)}${b.version ? ` ${esc(b.version)}` : ''}</span>`;
@@ -157,6 +175,7 @@ function blockHtml(b) {
       ${rules}${b.rules_more ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(W.moreGroups(b.rules_more))}</div>` : ''}
       <div class="ml-s3 text-provenance text-ink-muted">content fields ${esc(b.content_fields || W.contentNote)}</div></div>`;
   }
+  if (b.state === 'not_here') return notHereHtml(b, head);
   if (b.state === 'recognised_only') {
     const r = b.recognition || {};
     return `<div data-fs-layout-block="${esc(b.profile_id)}" data-fs-layout-state="recognised_only" class="mt-s2">
@@ -271,6 +290,7 @@ function publishRowHtml(p, { signedIn, busy, modes, defaultMode }) {
     ? `<div class="ml-s3 text-provenance text-ink-muted" data-fs-publish-not-carried="${esc(id)}">${esc(W.notCarried)}:
         <ul class="ml-s3 list-disc">${p.not_carried.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : '';
   const will = p.will_write ? `<div class="ml-s3 text-provenance text-ink-muted" data-fs-publish-will="${esc(id)}">${esc(W.willWrite(p.will_write))}</div>` : '';
+  const warning = p.warning ? `<div class="ml-s3 text-provenance text-state-warn" data-fs-publish-warning="${esc(id)}">${esc(p.warning)}</div>` : '';
   let controls = '';
   if (CAN_PUBLISH.has(p.state)) {
     const on = signedIn && !busy;
@@ -288,7 +308,7 @@ function publishRowHtml(p, { signedIn, busy, modes, defaultMode }) {
   return `<div data-fs-publish-row="${esc(id)}" data-fs-publish-state="${esc(p.state || '')}" class="mt-[2px]">
     <span class="text-caveat text-ink">${esc(id)} ${esc(p.version || '')}</span>
     <span class="text-provenance ${warn ? 'text-state-warn' : 'text-ink-muted'}" data-fs-publish-words> · ${esc(p.state || '')} · ${esc(p.words || '')}</span>
-    ${will}${carried}${controls}${after}</div>`;
+    ${will}${carried}${warning}${controls}${after}</div>`;
 }
 
 /** The "Publish to Egeria" part of the layout section: one row per chosen profile, with what it will write and what

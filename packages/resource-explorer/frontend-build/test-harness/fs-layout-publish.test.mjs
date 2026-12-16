@@ -94,6 +94,16 @@ test('before any press: state, what will be written and its zones, and what Eger
   assert.deepEqual(writes(), [], 'loading the card writes nothing');
 });
 
+test('a layout that does not start here is warned about before the press, which stays on', async () => {
+  const { host } = await setUp(PUB([{ ...ALPHA, warning: 'this layout starts somewhere else (synthetic)' }, BETA]));
+  const warn = row(host, 'alpha-sweep').querySelector('[data-fs-publish-warning]');
+  assert.equal(text(warn), 'this layout starts somewhere else (synthetic)');
+  const btn = row(host, 'alpha-sweep').querySelector('[data-fs-act="layout-publish"]');
+  assert.equal(btn.disabled, false);
+  assert.ok(warn.compareDocumentPosition(btn) & 4, 'said before the press');
+  assert.equal(row(host, 'beta-dataset').querySelector('[data-fs-publish-warning]'), null);
+});
+
 test('a profile that cannot be published says why and offers no press', async () => {
   const { host } = await setUp(PUB([ALPHA, BETA]));
   const b = row(host, 'beta-dataset');

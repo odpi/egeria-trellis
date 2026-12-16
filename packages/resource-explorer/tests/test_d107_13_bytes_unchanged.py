@@ -52,7 +52,10 @@ MOUNT_AT = (("limits",), ("extensions", "limits"))
 #: the versions it was recorded with: each new version is mapped back to its old one before the bytes are compared.
 STEP_VERSIONS_BUMPED = {"trellis-step-fs-activity 0.3.0": "trellis-step-fs-activity 0.2.1",
                         "trellis-step-fs-duplicates 0.2.0": "trellis-step-fs-duplicates 0.1.1",
-                        "trellis-step-fs-permissions 0.2.0": "trellis-step-fs-permissions 0.1.1"}
+                        "trellis-step-fs-permissions 0.2.0": "trellis-step-fs-permissions 0.1.1",
+                        # A layout that does not start at the folder is not scored: the step's version, and its description.
+                        "trellis-step-fs-layout-conformance 0.4.0": "trellis-step-fs-layout-conformance 0.3.0",
+                        "never scored, and a layout that does not start at this folder is not checked here.": "never scored."}
 #: S8g D6: the walk's listing time, said apart from hashing's, in the walk's limits (the card's and its extensions').
 LIMIT_KEYS_ADDED = ("listing_seconds",)
 #: Keys the card's walk extensions gained since the base (S8g A follow-up: the folders as one pair of counts; D2/D7: what

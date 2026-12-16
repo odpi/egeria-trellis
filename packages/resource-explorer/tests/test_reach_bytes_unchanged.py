@@ -207,7 +207,10 @@ def _without(text: str, keys) -> object:
 #: the versions it was recorded with: each new version is mapped back to its old one before the bytes are compared.
 STEP_VERSIONS_BUMPED = {"trellis-step-fs-activity 0.3.0": "trellis-step-fs-activity 0.2.1",
                         "trellis-step-fs-duplicates 0.2.0": "trellis-step-fs-duplicates 0.1.1",
-                        "trellis-step-fs-permissions 0.2.0": "trellis-step-fs-permissions 0.1.1"}
+                        "trellis-step-fs-permissions 0.2.0": "trellis-step-fs-permissions 0.1.1",
+                        # A layout that does not start at the folder is not scored: the step's version, and its description.
+                        "trellis-step-fs-layout-conformance 0.4.0": "trellis-step-fs-layout-conformance 0.3.0",
+                        "never scored, and a layout that does not start at this folder is not checked here.": "never scored."}
 
 
 def test_nothing_recorded_renders_the_bytes_main_rendered(rendered):
