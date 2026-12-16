@@ -339,7 +339,7 @@ export const LINK_WORDS = {
   addHelp: 'Writes to Egeria: exactly the entries and links listed here',
   signIn: 'sign in to link the folders',
   planning: 'Reading what would be added…',
-  found: (path, name) => `already in Egeria, and will be used: ${path} (${name})`,
+  found: (path, name) => `Already in Egeria, and will be used: ${path} (${name})`,
   will: (inner, outer) => `To link ${inner} to ${outer}, this will be added to Egeria:`,
   nothing: 'The folders are already linked. Nothing needs to be added.',
   entry: (path, zones) => `an entry for the folder ${path} (zones: ${zonesWords(zones)})`,
@@ -357,8 +357,10 @@ function linkPlanHtml(plan, { signedIn, busy }) {
   const press = (act, label, help, enabled) => `<button type="button" data-fs-act="${act}" data-fs-link="${esc(plan.slug)}" ${enabled ? '' : 'disabled'} title="${esc(help)}"
     class="shrink-0 cursor-pointer rounded-sm border ${enabled ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(label)}</button>`;
   if (!steps.some((s) => s.kind !== 'found')) return `<div data-fs-link-plan class="ml-s3 text-provenance text-ink-muted">${esc(W.nothing)}</div>`;
+  const found = steps.filter((s) => s.kind === 'found');
   return `<div data-fs-link-plan="${esc(plan.slug)}" class="ml-s3 mt-[2px] text-provenance text-ink">${esc(W.will(plan.inner, plan.outer))}
-    <ul class="ml-s3 list-disc">${steps.map((s) => `<li data-fs-link-step="${esc(s.kind)}">${esc(s.kind === 'entry' ? W.entry(s.path, plan.zones) : s.kind === 'found' ? W.found(s.path, s.name) : W.linkStep(s.path, s.parent))}</li>`).join('')}</ul>
+    <ul class="ml-s3 list-disc">${steps.filter((s) => s.kind !== 'found').map((s) => `<li data-fs-link-step="${esc(s.kind)}">${esc(s.kind === 'entry' ? W.entry(s.path, plan.zones) : W.linkStep(s.path, s.parent))}</li>`).join('')}</ul>
+    ${found.map((s) => `<div data-fs-link-found>${esc(W.found(s.path, s.name))}</div>`).join('')}
     <div class="text-ink-muted">${esc(plan.note || '')}</div>
     <div class="mt-[2px] flex flex-wrap items-baseline gap-s2">${press('links-add', busy ? W.linking : W.add, W.addHelp, on)}${press('links-cancel', W.cancel, '', !busy)}</div></div>`;
 }

@@ -248,7 +248,9 @@ def plan(inner_guid: str, outer_guid: str, paths: list[str], gateway: FolderGate
 
     `known` holds the paths Resource Explorer knows have an entry (its own records, the registered file systems). One of
     those that Egeria doesn't show this person is hidden from them, and is never made again. `elsewhere` holds the GUIDs of
-    folders registered on another machine: one of those with a path in between is never used."""
+    folders registered on another machine: none of those is ever linked, whichever of these paths it has."""
+    if outer_guid in elsewhere:          # two file systems at one path can share the entry found by that path
+        return Plan(refused=f"Egeria's entry for {paths[0]} is also the folder of that name on another machine. Nothing is changed.")
     out, parent = Plan(), outer_guid
     for n, path in enumerate(paths[1:], 1):
         try:

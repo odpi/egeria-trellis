@@ -206,8 +206,9 @@ def test_another_entry_than_the_one_shown_stops_the_press():
 
 def test_an_entry_registered_on_another_machine_is_never_used():
     eg = Egeria({"outer": "/s", "mid": "/s/runs", "inner": "/s/runs/a"})
-    got = fl.plan("inner", "outer", THREE, eg, elsewhere={"mid"})
-    assert "another machine" in got.refused and got.steps == []
+    for shared in ("outer", "mid", "inner"):
+        got = fl.plan("inner", "outer", THREE, eg, elsewhere={shared})
+        assert "another machine" in got.refused and got.steps == []
 
 
 @pytest.mark.parametrize("links", [[("x", "inner")], [("outer", "mid"), ("x", "inner")], [("x", "mid")], [("x", "mid"), ("mid", "inner")]])

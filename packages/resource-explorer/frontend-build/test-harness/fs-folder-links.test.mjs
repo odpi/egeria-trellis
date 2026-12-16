@@ -165,7 +165,8 @@ test('an entry already in Egeria is named in the list and sent back with it', as
   const steps = [{ kind: 'found', path: '/s/runs', parent: '', guid: 'g1', name: 'FileFolder::store:/s/runs' }, STEPS[2]];
   const host = await setUp({ read: links({ inside: NOT }), plan: { ...PLAN, steps }, press: { state: 'done', words: 'Linked.', added: [] } });
   await act(host, 'links-plan');
-  assert.match(text(block(host)), /already in Egeria, and will be used: \/s\/runs \(FileFolder::store:\/s\/runs\)/);
+  assert.deepEqual([...block(host).querySelectorAll('[data-fs-link-found]')].map(text), ['Already in Egeria, and will be used: /s/runs (FileFolder::store:/s/runs)']);
+  assert.deepEqual([...block(host).querySelectorAll('[data-fs-link-plan] li')].map(text), ['a link from /s/runs to /s/runs/a'], 'what is added is listed apart');
   await act(host, 'links-add');
   assert.deepEqual(writes()[0].body, { steps });
 });
