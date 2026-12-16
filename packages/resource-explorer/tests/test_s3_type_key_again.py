@@ -255,6 +255,17 @@ def test_a_folder_whose_file_system_was_removed_says_so(part, store):  # noqa: F
     assert _put("dl_part").json()["detail"] == stored_key.OWNER_REMOVED
 
 
+@pytest.mark.parametrize("kw", [{"endpoint_url": "https://s3.example.invalid"}, {"bucket": "another"}])
+def test_the_key_belongs_to_the_file_system_at_the_same_address_and_bucket(part, kw):
+    parent = part.get_filesystem("dl_minio")
+    part.remove_filesystem("dl_minio")
+    part.register_filesystem(FileSystemEntity(**{
+        "slug": "dl_minio", "display_name": "Same name", "local_mount_point": "s3://x", "protocol": "s3", "bucket": BUCKET,
+        "credential_kind": "secret_ref", "credential_ref": parent.credential_ref, **kw}))
+    assert _client().get(URL.format("dl_part"), headers=_headers()).json() == {
+        "can_press": False, "refusal": stored_key.OWNER_REMOVED, "owner": None}
+
+
 def test_the_card_is_told_only_for_a_stored_key_and_an_unknown_name_is_404(lake):
     assert _client().get("/api/filesystems/dl_minio/folder-survey", headers=_headers()).json()["uses_stored_key"] is True
     assert _client().get(URL.format("dl_minio"), headers=_headers()).json() == {"can_press": True, "refusal": "", "owner": None}

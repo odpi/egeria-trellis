@@ -38,12 +38,15 @@ def _holds_its_own_key(registry, fs) -> bool:
 
 
 def owner(registry, fs):
-    """The registered file system whose key this one uses: itself, the one it was made from, or None when that one has
-    been removed."""
+    """The registered file system whose key this one uses: itself, the one it was made from (the same bucket at the same
+    address), or None when that one has been removed."""
     if _holds_its_own_key(registry, fs):
         return fs
+    def points_at(o):
+        return (o.endpoint_url or "").strip(), (o.bucket or "").strip()
+
     return next((o for o in registry.list_filesystems() if uses_stored_key(o) and o.credential_ref == fs.credential_ref
-                 and _holds_its_own_key(registry, o)), None)
+                 and _holds_its_own_key(registry, o) and points_at(o) == points_at(fs)), None)
 
 
 def refusal(registry, fs) -> str:

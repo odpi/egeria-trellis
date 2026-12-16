@@ -959,6 +959,8 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   });
   const paint = (busy = '') => {
     const open = openMap();
+    const typingIn = keyForm && keyForm.contains(host.ownerDocument.activeElement) ? host.ownerDocument.activeElement : null;
+    const caret = typingIn && 'selectionStart' in typingIn ? [typingIn.selectionStart, typingIn.selectionEnd] : null;
     host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote, queuedLine, stage, stageUi, keyNote,
       oneStepOpen: readSectionPref(storage(), me, slug, ONE_STEP_PREF) === 'open',
       layout: { foldList: !!STAGE_ACTS[stage], draft: layoutDraft, error: layoutError, busy: busy && busy.startsWith('layout-') ? busy : '',
@@ -974,15 +976,21 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       d.addEventListener('toggle', () => { if (d.open !== drawn || touched.has(k)) touched.set(k, d.open); });
     });
     if (keyForm) host.querySelector('[data-fs-key-slot]')?.appendChild(keyForm);
+    if (typingIn) {                                    // a redraw while someone types leaves the cursor where it was
+      typingIn.focus({ preventScroll: true });
+      if (caret && caret[0] !== null) typingIn.setSelectionRange(...caret);
+    }
     host.querySelectorAll('[data-fs-key-open]').forEach((b) => b.addEventListener('click', () => {
       keyNote = '';
       keyForm = keyForm || typeKeyForm(host.ownerDocument, slug, {
         onClose: () => { keyForm = null; paint(''); },
         onStored: async (out) => {
-          keyForm = null;
+          keyForm = null;                              // the answer first: the read that follows can take seconds
           error = '';
-          await read();
           keyNote = out.words || '';
+          if (view && out.reach) view.reach = out.reach;
+          paint('');
+          await read();
           paint('');
           onChange('type-key', { failed: false });
         },

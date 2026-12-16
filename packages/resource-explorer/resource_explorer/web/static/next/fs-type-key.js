@@ -41,20 +41,20 @@ export function typeKeyForm(doc, slug, { onStored, onClose }) {
       ${field('token', 'password', 'session token (optional)')}
       <button type="button" data-key-save
         class="cursor-pointer rounded-sm border border-accent bg-transparent px-s3 py-[3px] text-caveat text-accent-ink">${esc(W.save)}</button>
-      <button type="button" data-key-cancel class="cursor-pointer bg-transparent text-ink underline">Cancel</button>
+      <button type="button" data-key-cancel class="cursor-pointer bg-transparent text-ink underline disabled:cursor-default">Cancel</button>
     </div>
     <div data-key-result class="mt-s2"></div>
   </div>`;
   const at = (name) => box.querySelector(`[data-key-${name}]`);
-  const [id, secret, token, save, result] = ['id', 'secret', 'token', 'save', 'result'].map(at);
+  const [id, secret, token, save, cancel, result] = ['id', 'secret', 'token', 'save', 'cancel', 'result'].map(at);
   const empty = () => { secret.value = ''; token.value = ''; };
   const fail = (why) => { result.innerHTML = `<span data-key-error class="text-state-warn">${esc(why)}</span>`; };
-  at('cancel').addEventListener('click', () => { empty(); id.value = ''; onClose(); });
+  cancel.addEventListener('click', () => { empty(); id.value = ''; onClose(); });
   save.addEventListener('click', async () => {
     if (save.disabled) return;                          // a pressed control ignores a second press
     const typed = { access_key_id: id.value.trim(), secret_access_key: secret.value.trim(), session_token: token.value.trim() };
     if (!typed.access_key_id || !typed.secret_access_key) { fail(`not stored · ${W.both}`); return; }
-    save.disabled = true;
+    save.disabled = cancel.disabled = true;             // the attempt can't be stopped, so Cancel is off until it ends
     save.textContent = W.saving;
     result.innerHTML = '';
     let stored = null;
@@ -64,7 +64,7 @@ export function typeKeyForm(doc, slug, { onStored, onClose }) {
       fail((e && e.message) || String(e));
     } finally {
       empty();
-      save.disabled = false;
+      save.disabled = cancel.disabled = false;
       save.textContent = W.save;
     }
     if (stored) { id.value = ''; await onStored(stored); }

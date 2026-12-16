@@ -15,7 +15,7 @@ const VIEW = (over = {}) => ({ reach: REACH, leads: '', state: 'none', surveyor:
   results: null, limits: null, detail_lines: [], extensions: null, file_profiles: null, price: null, derived: { steps: [] },
   egeria_asset: false, uses_stored_key: true, ...over });
 const MAY = { can_press: true, refusal: '', owner: null };
-const STORED = { slug: 'lake', key: '…Z9YZ', reach: {}, not_updated: [], words: 'The key is stored and the bucket can be reached.' };
+const STORED = { slug: 'lake', key: '…Z9YZ', reach: { state: 'nobody', sentence: 'reachable' }, not_updated: [], words: 'The key is stored and the bucket can be reached.' };
 
 async function setUp({ view = VIEW(), offer = MAY, put = { status: 200, body: STORED }, stage = '' } = {}) {
   const { document, window } = makeDomEnvironment();
@@ -127,6 +127,55 @@ test('a card redrawn while the form is open keeps the form and what was typed', 
   await tick(80);
   assert.equal(at(ctx, '[data-key-secret]').value, SECRET);
   assert.equal(ctx.host.querySelectorAll('[data-fs-key-form]').length, 1);
+});
+
+test('a card redrawn while someone types leaves the cursor where it was', async () => {
+  const ctx = await setUp();
+  at(ctx, '[data-fs-key-open]').click();
+  type(ctx);
+  const secret = at(ctx, '[data-key-secret]');
+  secret.focus();
+  secret.setSelectionRange(3, 5);
+  at(ctx, '[data-fs-act="check"]').click();
+  await tick(80);
+  assert.equal(ctx.document.activeElement, at(ctx, '[data-key-secret]'));
+  assert.deepEqual([secret.selectionStart, secret.selectionEnd], [3, 5]);
+  at(ctx, '[data-fs-act="check"]').focus();
+  at(ctx, '[data-fs-act="check"]').click();
+  await tick(80);
+  assert.notEqual(ctx.document.activeElement, secret, 'focus elsewhere is not pulled back to the form');
+});
+
+test('the answer is on screen before the card is read again', async () => {
+  const ctx = await setUp();
+  at(ctx, '[data-fs-key-open]').click();
+  type(ctx);
+  const answered = globalThis.fetch;
+  let release;
+  const held = new Promise((r) => { release = r; });
+  globalThis.fetch = async (url, options) => { if (/\/folder-survey$/.test(String(url))) await held; return answered(url, options); };
+  at(ctx, '[data-key-save]').click();
+  await tick(80);
+  assert.equal(text(at(ctx, '[data-fs-key-note]')), STORED.words);
+  assert.equal(at(ctx, '[data-fs-key-form]'), null);
+  assert.deepEqual(ctx.seen, [], 'the read has not finished');
+  release();
+  await tick(80);
+  assert.equal(text(at(ctx, '[data-fs-key-note]')), STORED.words);
+  assert.equal(ctx.seen.length, 1);
+});
+
+test('Cancel is off while the key is being tried', async () => {
+  const ctx = await setUp({ put: { status: 400, body: { detail: 'no' } } });
+  at(ctx, '[data-fs-key-open]').click();
+  type(ctx);
+  at(ctx, '[data-key-save]').click();
+  assert.equal(at(ctx, '[data-key-cancel]').disabled, true);
+  at(ctx, '[data-key-cancel]').click();
+  assert.ok(at(ctx, '[data-fs-key-form]'), 'the form stays for its answer');
+  await tick(80);
+  assert.equal(text(at(ctx, '[data-key-error]')), 'no');
+  assert.equal(at(ctx, '[data-key-cancel]').disabled, false);
 });
 
 test('without the right, or when that could not be read, the press is off and says why', async () => {
