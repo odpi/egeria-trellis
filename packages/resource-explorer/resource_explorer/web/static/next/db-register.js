@@ -216,7 +216,7 @@ export function bindRegisterOneDatabase(host, ctx) {
     st.reg = { phase: 'saving', error: '', saved: null };
     ctx.rerender();
     try {
-      await registerDatabase({
+      const registered = await registerDatabase({
         slug: f.slug, display_name: f.display_name, db_type: f.db_type, host: f.host, port: f.port || 5432,
         database_name: f.database_name, description: f.description, group_slug: f.group_slug,
         db_user: f.db_user, db_password: f.db_password,
@@ -235,6 +235,7 @@ export function bindRegisterOneDatabase(host, ctx) {
       } catch (_) {
         line = 'the save returned, but the registration could not be re-read';
       }
+      if (registered && registered.secrets_file_note) line += ` · ${registered.secrets_file_note}`;
       st.reg = { phase: 'saved', error: '', saved: line };
       ctx.onRegistered(f.slug);
     } catch (err) {

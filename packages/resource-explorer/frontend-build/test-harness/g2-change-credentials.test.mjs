@@ -15,7 +15,7 @@ const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 
 const DRIFT_OK = { slug: 'coco', collection_name: 'coco::PostgreSQL Secret', in_registry: true, in_omsecrets: true, omsecrets_configured: true, in_sync: true };
 
-function makeBackend({ patch = 'ok', drift = DRIFT_OK, servers = [] } = {}) {
+function makeBackend({ patch = 'ok', drift = DRIFT_OK, servers = [], note = '' } = {}) {
   const calls = [];
   globalThis.fetch = async (url, options = {}) => {
     const u = String(url);
@@ -26,7 +26,7 @@ function makeBackend({ patch = 'ok', drift = DRIFT_OK, servers = [] } = {}) {
     const err = (status, detail) => ({ ok: false, status, statusText: detail, json: async () => ({ detail }) });
     if (method === 'PATCH' && u === '/api/databases/coco/credentials') {
       if (patch === 'refused') return err(400, 'Credential not saved: the server at pg:5432 refused this credential (FATAL: password authentication failed)');
-      return ok({ slug: 'coco', db_user: body.db_user, credential_changed_at: new Date().toISOString() });
+      return ok({ slug: 'coco', db_user: body.db_user, credential_changed_at: new Date().toISOString(), secrets_file_note: note });
     }
     if (method === 'GET' && u === '/api/databases/coco/credential-drift') return ok(drift);
     if (method === 'GET' && u === '/api/db-servers/') return ok(servers);
@@ -117,6 +117,20 @@ test('a refused credential says not saved with the server sentence and reads no 
   assert.equal(host.querySelector('[data-cred-saved]'), null);
   assert.equal(ctx.calls.filter((c) => c.url.endsWith('/credential-drift')).length, 0);
   assert.equal(ctx.app.state.databases[0].db_user, 'old_user');
+  leakFree(ctx);
+});
+
+test('a secrets file that could not be updated is said beside the saved login, in place of the drift check', async () => {
+  const note = "The login is stored here, but Egeria's surveys won't have it yet: <b>why</b>";
+  const ctx = await setUp({ note });
+  const host = await openChange(ctx);
+  typeInto(host.querySelector('[data-cred-password]'), FAKE_PW);
+  host.querySelector('[data-cred-save]').click();
+  await tick(80);
+  assert.match(text(host.querySelector('[data-cred-saved]')), /^✓ credential changed/);
+  assert.equal(text(host.querySelector('[data-cred-drift]')), note);
+  assert.equal(host.querySelector('[data-cred-drift] b'), null, 'the sentence is text, not markup');
+  assert.equal(ctx.calls.filter((c) => c.url.endsWith('/credential-drift')).length, 0);
   leakFree(ctx);
 });
 

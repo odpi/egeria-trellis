@@ -80,8 +80,12 @@ def store_key(slug: str, access_key_id: str, secret_access_key: str, session_tok
     if not (access_key_id or "").strip() or not (secret_access_key or "").strip():
         raise ReachError("a stored key needs both its access key id and its secret access key: give both")
     ref = secret_ref(slug)
-    if not omsecrets_store.write_credential(ref, access_key_id.strip(), secret_access_key.strip(),
-                                            extra_secrets={"sessionToken": (session_token or "").strip()}):
+    try:
+        held = omsecrets_store.write_credential(ref, access_key_id.strip(), secret_access_key.strip(),
+                                                extra_secrets={"sessionToken": (session_token or "").strip()})
+    except omsecrets_store.SecretsFileUnreadable as exc:
+        raise ReachError(f"The S3 key was not stored: {exc}. Repair that file on the server, then try again.") from None
+    if not held:
         raise ReachError("No secrets store is configured on this server, so an S3 key cannot be held. Choose a public "
                          "bucket or a host profile, or configure EGERIA_SECRETS_STORE_LOCAL_PATH.")
     return ref
@@ -100,7 +104,10 @@ def _read_key(ref: str) -> tuple[str, str, str]:
     path = omsecrets_store.local_path()
     if not path:
         raise ReachError(f"No secrets store is configured on this server, so the key held as {ref!r} cannot be read")
-    entry = omsecrets_store._load(path)["secretsCollections"].get(ref) or {}
+    try:
+        entry = omsecrets_store.read(path)["secretsCollections"].get(ref) or {}
+    except omsecrets_store.SecretsFileUnreadable as exc:
+        raise ReachError(f"the S3 key held as {ref!r} can't be used: {exc}") from None
     secrets = entry.get("secrets") or {}
     key_id, secret = str(secrets.get("userId") or ""), str(secrets.get("clearPassword") or "")
     if not key_id or not secret:

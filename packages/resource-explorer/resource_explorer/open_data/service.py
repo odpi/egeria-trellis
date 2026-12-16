@@ -76,7 +76,12 @@ def store_api_key(slug: str, api_key: str) -> str:
     from resource_explorer import omsecrets_store
 
     ref = portal_secret_ref(slug)
-    if not omsecrets_store.write_credential(ref, "api_key", api_key):
+    try:
+        held = omsecrets_store.write_credential(ref, "api_key", api_key)
+    except omsecrets_store.SecretsFileUnreadable as exc:
+        raise OpenDataError(f"The portal was not registered, because its key can't be stored: {exc}. Repair that file on "
+                            "the server, then try again.") from None
+    if not held:
         raise OpenDataError("No secrets store is configured on this server, so an API key cannot be held. "
                             "Register the portal without a key, or configure EGERIA_SECRETS_STORE_LOCAL_PATH.")
     return ref

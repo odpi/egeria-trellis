@@ -71,23 +71,45 @@ def local_path() -> str:
     return (get_config().egeria.secrets_store_local_path or "").strip()
 
 
-def _load(path: str) -> dict:
-    p = Path(path)
-    if not p.exists():
-        return {"secretsCollections": {}}
+class SecretsFileUnreadable(ValueError):
+    """The secrets file exists and can't be read, so nothing may be written over it. The message names the kind of error
+    and its line at most: the file's own text may hold a password."""
+
+    def __init__(self, why: str):
+        super().__init__(f"the secrets file exists and can't be read ({why})")
+
+
+def read(path: str) -> dict:
+    """The file's content, with `secretsCollections` always a mapping. No file, or an empty one, is an empty store. Raises
+    SecretsFileUnreadable when the file can't be opened, isn't valid YAML or isn't the expected shape."""
     try:
-        with p.open("r") as f:
-            data = yaml.safe_load(f) or {}
-    except (OSError, yaml.YAMLError) as exc:
-        # Class and line only: a YAML error's text can carry a snippet of the offending line, which in
-        # this file may be a password.
+        with open(path) as f:
+            data = yaml.safe_load(f)
+    except FileNotFoundError:
+        data = None
+    except (OSError, yaml.YAMLError, ValueError) as exc:
         mark = getattr(exc, "problem_mark", None)
-        where = f"line {mark.line + 1}" if mark is not None else "an unknown line"
-        log.warning("omsecrets_store: could not read %s: %s at %s", path, type(exc).__name__, where)
-        return {"secretsCollections": {}}
-    if "secretsCollections" not in data or data["secretsCollections"] is None:
+        why = type(exc).__name__ + (f" at line {mark.line + 1}" if mark is not None else "")
+        raise SecretsFileUnreadable(why) from None
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise SecretsFileUnreadable("it isn't a mapping")
+    if data.get("secretsCollections") is None:
         data["secretsCollections"] = {}
+    if not isinstance(data["secretsCollections"], dict):
+        raise SecretsFileUnreadable("secretsCollections isn't a mapping")
     return data
+
+
+def _load(path: str) -> dict:
+    """`read` for a caller that only looks: a file that can't be read is logged and answers an empty store. Never for a
+    caller that writes the answer back."""
+    try:
+        return read(path)
+    except SecretsFileUnreadable as exc:
+        log.warning("omsecrets_store: %s: %s", path, exc)
+        return {"secretsCollections": {}}
 
 
 def _save(path: str, data: dict) -> None:
@@ -137,11 +159,13 @@ def write_credential(
     no local path is configured — this is the expected, common case, never
     logged as an error. Returns True when the file was actually written.
     `extra_secrets` adds named secrets beside userId/clearPassword (an S3
-    session token); empty values are not written."""
+    session token); empty values are not written.
+    Raises SecretsFileUnreadable, and leaves the file as it is, when the file
+    exists and can't be read: writing would drop every other login in it."""
     target = path if path is not None else local_path()
     if not target:
         return False
-    data = _load(target)
+    data = read(target)
     secrets = {"userId": user_id, "clearPassword": clear_password}
     secrets.update({k: v for k, v in (extra_secrets or {}).items() if v})
     data["secretsCollections"][collection_name] = {
@@ -151,6 +175,17 @@ def write_credential(
     }
     _save(target, data)
     return True
+
+
+def project_database_login(slug: str, user: str, password: str) -> str:
+    """Write a database's login into the file for Egeria's surveys, after the registry has stored it. "" when that is done or
+    no file is configured; when the file can't be read it is left as it is, and this is the sentence that says so."""
+    try:
+        write_credential(secrets_collection_name(slug), user, password)
+    except SecretsFileUnreadable as exc:
+        return (f"The login is stored here, but Egeria's surveys won't have it yet: {exc}. Repair that file on the server, "
+                f"then run: resource-explorer database reproject-secrets {slug}")
+    return ""
 
 
 def collection_names(path: str | None = None) -> set[str]:

@@ -98,6 +98,9 @@ class DatabaseSummary(BaseModel):
     # `surveyed_at`), so the visibility banner can say WHICH survey its counts
     # are about instead of speaking for the whole page. "" when unknown.
     credential_capability_at: str = ""
+    # Only in the answer to a press that stored a login: why Egeria's secrets file was not updated with it, and how to
+    # finish. "" when it was, or when no secrets file is configured.
+    secrets_file_note: str = ""
 
 
 class DatabaseRegistration(BaseModel):
@@ -490,9 +493,9 @@ async def register_database(req: DatabaseRegistration) -> DatabaseSummary:
         summary=f"Registered database {req.slug}", detail=current_user_id() or "",
     ))
 
-    _project_credential_to_omsecrets(req.slug, req.db_user, req.db_password)
+    note = _project_credential_to_omsecrets(req.slug, req.db_user, req.db_password)
 
-    return _to_summary(database)
+    return _to_summary(database).model_copy(update={"secrets_file_note": note})
 
 
 @router.get("/{slug}/registration")
@@ -530,7 +533,7 @@ async def get_database_credential_drift(slug: str) -> dict:
     return registry.check_credential_drift(slug)
 
 
-def _project_credential_to_omsecrets(slug: str, db_user: str, db_password: str) -> None:
+def _project_credential_to_omsecrets(slug: str, db_user: str, db_password: str) -> str:
     """Write the same credential to the `.omsecrets` file's projection for
     this database, per design REPLY-DATABASE-CREDENTIAL-CAPABILITY-
     VISIBILITY.md §7: "one secrets-collection name per (resource, role),
@@ -538,12 +541,14 @@ def _project_credential_to_omsecrets(slug: str, db_user: str, db_password: str) 
     no password was supplied or no local `.omsecrets` path is configured
     (`EGERIA_SECRETS_STORE_LOCAL_PATH`) — most deployments have neither the
     file nor a host-visible path to it, and that must never surface as an
-    error on what is otherwise a successful registry write."""
-    if not db_password:
-        return
-    from resource_explorer.omsecrets_store import secrets_collection_name, write_credential
+    error on what is otherwise a successful registry write.
 
-    write_credential(secrets_collection_name(slug), db_user, db_password)
+    Returns "" or, when the file exists and can't be read (it is then left as it is), the sentence to show."""
+    if not db_password:
+        return ""
+    from resource_explorer.omsecrets_store import project_database_login
+
+    return project_database_login(slug, db_user, db_password)
 
 
 @router.patch("/{slug}/credentials", response_model=DatabaseSummary)
@@ -582,10 +587,10 @@ async def update_database_credentials(slug: str, req: DatabaseCredentialsUpdate)
         raise HTTPException(status_code=400, detail=str(exc)) from None
 
     registry.update_database_credentials(slug, req.db_user, req.db_password)
-    _project_credential_to_omsecrets(slug, req.db_user, req.db_password)
+    note = _project_credential_to_omsecrets(slug, req.db_user, req.db_password)
 
     updated = registry.get_database(slug, allow_unreadable=True)
-    return _to_summary(updated)
+    return _to_summary(updated).model_copy(update={"secrets_file_note": note})
 
 
 class DatabaseDescriptionUpdate(BaseModel):

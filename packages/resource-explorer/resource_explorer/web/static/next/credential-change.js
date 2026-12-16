@@ -89,11 +89,13 @@ export function bindCredentialChange(host, slug, ctx = {}) {
       }
       const summary = await changeDatabaseCredentials(slug, { user: u, password: p });
       pw.value = '';                                    // its job is done
-      let drift = '';
-      try {
-        drift = driftLine(await getCredentialDrift(slug));
-      } catch (err) {
-        drift = `the drift check could not be read (${err && err.message ? err.message : err})`;
+      let drift = summary.secrets_file_note || '';      // the file could not be read: that, not a check of it
+      if (!drift) {
+        try {
+          drift = driftLine(await getCredentialDrift(slug));
+        } catch (err) {
+          drift = `the drift check could not be read (${err && err.message ? err.message : err})`;
+        }
       }
       const when = summary && summary.credential_changed_at ? ago(summary.credential_changed_at) : '';
       result.innerHTML = `<div data-cred-saved class="text-ink">✓ credential changed · ${esc(summary.db_user || u)}${
