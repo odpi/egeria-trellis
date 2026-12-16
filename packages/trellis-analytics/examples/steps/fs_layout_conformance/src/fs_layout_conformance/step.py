@@ -9,6 +9,8 @@ Two kinds of chosen profile, never confused:
 
 - a profile that declares conformance rules (a closed set, a required path): scored, with the rules that fired and a
   few example paths each (at most `FILE_CAP`, the rest counted);
+  A layout that does not start at this folder is not scored: it is "not checked here" (`starts_elsewhere`), with the
+  folders below where it does start;
 - a profile that declares none: recognised only. Its recognition shares are reported; it is never "conformant" and has
   no score.
 
@@ -30,6 +32,7 @@ Never a silent zero or a silent pass (the result's state is the library's four; 
 """
 from __future__ import annotations
 
+import bisect
 import json
 import os
 import shutil
@@ -62,6 +65,13 @@ KEPT_KEYS = ("finding_id", "path", "kind", "status", "rule_id", "reason", "grain
 MAX_KEPT_UNITS = 100_000
 #: What is kept of a unit: what it is, where, what it is part of, the rule that found it, and the values its name carries.
 KEPT_UNIT_KEYS = ("finding_id", "path", "kind", "part_of", "rule_id", "yields", "tokens")
+#: The state of a profile whose layout does not start at this folder: not judged, so no score and no findings.
+NOT_HERE = "not_here"
+NOT_HERE_WORDS = "this layout doesn't start at this folder"
+#: Folders named where the layout does start; the rest are counted.
+START_CAP = 20
+#: The most folders tried for that. On made-up trees 2,000 took about 5 s; any beyond it are counted as not tried.
+START_TRIES = 2_000
 #: The value key that carries the kept findings to the host, which takes it out before anything is stored or published.
 KEPT_VALUE_KEY = "Layout Findings"
 #: Folders this step makes are named with this prefix; a stale one (a killed worker) is removed at the next start.
@@ -179,6 +189,74 @@ def _configuration(classes: dict) -> dict:
     return {k: conf[k] for k in ("config_sha256", "default_configuration", "overlays", "chain") if k in conf}
 
 
+def starts_elsewhere(summary: dict, classes: dict) -> bool:
+    """Whether a checked layout does not start at the folder checked: nothing conforms, every finding is about structure
+    (an unexpected entry or a missing required one, never a misnamed one) at the top level, and at least one folder was
+    left unjudged below a finding."""
+    found = summary["findings"]
+    roots = ((classes.get("conformance") or {}).get("not_checked") or {}).get("roots") or []
+    return (summary["conformant"] == 0 and bool(found)
+            and all(f["kind"] == "structure" and f["status"] in ("unexpected", "missing") and "/" not in f["path"] for f in found)
+            and any(r.get("reason") == "below-finding" for r in roots))
+
+
+def _whole_units(out: Path) -> list[str]:
+    """The folders of the units recognised below the folder checked that are not part of another unit, sorted."""
+    found = set()
+    with open(out / "findings.jsonl", encoding="utf-8") as fh:
+        for line in fh:
+            f = json.loads(line) if line.strip() else {}
+            if f.get("grain") == "component" and not f.get("part_of"):
+                found.add(str(f.get("path") or ""))
+    return sorted(found - {"", "."})
+
+
+def find_starts(profile, listing: Path, out: Path, work: Path) -> dict:
+    """Where a layout that does not start here does start: {starts_at, starts_more, starts_not_tried, units_below,
+    names_units, unit_directly_below}. `names_units` is False for a profile with no rule that recognises a unit
+    (bids-dataset): nothing can be looked for, so nothing is claimed about the folders below. For each whole unit
+    recognised, the folder that holds it is checked as if it were the top, then the unit's own folder; the
+    first that something is judged in, and that is not itself `starts_elsewhere`, is named. In the unit's own folder
+    something must also conform: a unit with nothing right in it is no start, while the folder that holds a misnamed one
+    is. `unit_directly_below` says a unit is directly in the folder checked, which may then be the right one, with only
+    that unit's name wrong. The rows are the path list's own, so nothing is walked again."""
+    from trellis_layout.recognizer import conformance
+    from trellis_layout.recognizer.recognize import Recognizer
+
+    lines = listing.read_text(encoding="utf-8").split("\n")
+    lines = sorted(x for x in lines if x)
+    below = work / "below"
+    tried: dict[str, tuple] = {}                       # folder -> (the layout starts here, how much conforms)
+
+    def starts(folder: str, own_folder: bool) -> bool:
+        if folder not in tried:
+            os.utime(work)                             # a live run keeps its folder fresh (sweep_stale)
+            first, last = bisect.bisect_left(lines, folder + "/"), bisect.bisect_left(lines, folder + "0")     # "0" follows "/"
+            below.write_text("".join(x[len(folder) + 1:] + "\n" for x in lines[first:last]), encoding="utf-8")
+            own = work / "below-out"
+            shutil.rmtree(own, ignore_errors=True)
+            classes = Recognizer(profile).run(below, own)
+            s = conformance.summarize(own)
+            tried[folder] = (s["checked"]["total"] > 0 and not starts_elsewhere(s, classes), s["conformant"])
+        here, conformant = tried[folder]
+        return here and (conformant > 0 or not own_folder)
+
+    units = _whole_units(out)
+    found, not_tried = set(), 0
+    for unit in units:
+        folders = [f for f in (unit.rpartition("/")[0], unit) if f]      # "" is the folder already checked
+        if len(tried) >= START_TRIES and any(f not in tried for f in folders):
+            not_tried += 1
+            continue
+        hit = next((f for f in folders if starts(f, f == unit)), None)
+        if hit:
+            found.add(hit)
+    return {"starts_at": sorted(found)[:START_CAP], "starts_more": max(0, len(found) - START_CAP),
+            "starts_not_tried": not_tried, "units_below": len(units),
+            "names_units": any(r.grain == "component" for r in profile.rules),
+            "unit_directly_below": any("/" not in u for u in units)}
+
+
 def check_profile(profile_id: str, listing: Path, work: Path, dirs: list[str] | tuple = (), keep: bool = False) -> dict:
     """One chosen profile over the path list: its block of the result. Never raises for a profile it cannot run. `dirs`:
     the host's own profile folders; any other id is looked up across the shipped profiles and them (one file per id).
@@ -216,6 +294,15 @@ def check_profile(profile_id: str, listing: Path, work: Path, dirs: list[str] | 
         s = conformance.summarize(out)
     except (conformance.ConformanceError, OSError, ValueError) as exc:
         return {**block, "state": "unreadable", "reason": f"the conformance report could not be read: {str(exc)[:200]}"}
+    if starts_elsewhere(s, classes):
+        try:
+            where = find_starts(profile, listing, out, work)
+        except (conformance.ConformanceError, ProfileError, OSError, ValueError) as exc:
+            return {**block, "state": "unreadable", "reason": f"where the layout starts could not be checked: {str(exc)[:200]}"}
+        block.update({"declares_conformance": True, "state": NOT_HERE, "reason": NOT_HERE_WORDS, **where})
+        if keep:
+            block["_kept"] = kept_units(out)             # its units; it has no findings to compare
+        return block
     rules, rules_more = _rules(s["findings"])
     if keep:                            # only for a host that keeps them (host_keeps_findings)
         try:
@@ -280,6 +367,8 @@ def _summary(blocks: list[dict]) -> str:
             parts.append(f"{pid}: {b['headline']}")
         elif b["state"] == "recognised_only":
             parts.append(f"{pid}: recognised only (declares no conformance checks)")
+        elif b["state"] == NOT_HERE:
+            parts.append(f"{pid}: not checked: {NOT_HERE_WORDS}")
         else:
             parts.append(f"{pid}: unreadable")
             continue
@@ -327,7 +416,8 @@ def run(inputs) -> list[dict]:
         shutil.rmtree(work, ignore_errors=True)
     checked = [b for b in blocks if b["state"] == "checked"]
     recognised = [b for b in blocks if b["state"] == "recognised_only"]
-    if not checked and not recognised:
+    not_here = [b for b in blocks if b["state"] == NOT_HERE]
+    if not checked and not recognised and not not_here:
         why = "; ".join(f"{b['profile_id']}: {b.get('reason', 'unreadable')}" for b in blocks)
         return [_absent(slug, why, "unreadable: " + why)]
     kept = {b["profile_id"]: b.pop("_kept") for b in blocks if "_kept" in b}     # empty unless the host keeps them
@@ -339,6 +429,11 @@ def run(inputs) -> list[dict]:
     if kept:
         value[KEPT_VALUE_KEY] = json.dumps(kept, sort_keys=True)     # the host keeps it in RE and takes it out of the result
     caveat = "; the walk was capped, so this is the walked part only" if capped == 1 else ""
+    if not checked and not_here:
+        # No chosen profile could be judged at this folder: no score, and no number of findings.
+        del value["Findings"]
+        return [{"scope": slug, "state": "not_established", "value": value, "reason": NOT_HERE_WORDS,
+                 "summary": "not measured · " + _summary(blocks) + caveat}]
     if not checked:
         # Only recognition-only profiles were chosen: said as such, never as conformant, never with a score.
         return [{"scope": slug, "state": "not_established", "value": value,

@@ -12,7 +12,7 @@ MANIFEST = StepManifest(
     description=("Whether the file system's names follow the layout profiles its owner chose, from the names and sizes "
                  "on Resource Explorer's newest walk: per profile, how many checked items conform, which checks found "
                  "something, and a few example paths. A profile that declares no conformance checks is recognised "
-                 "only, never scored. Opens no file and publishes no name. With no profile chosen, or no walk, it is "
+                 "only, never scored, and a layout that does not start at this folder is not checked here. Opens no file and publishes no name. With no profile chosen, or no walk, it is "
                  "shown as \"not measured\", never as conforming."),
     returns="a ResourceProfileAnnotation of the conformance per chosen profile, with its envelope",
     source="ods",
@@ -38,7 +38,7 @@ MANIFEST = StepManifest(
                                annotation=AnnotationDeclaration(type="ResourceProfileAnnotation"))],
         absence=AbsenceSentences(
             not_measured=("Not measured: no layout profile is chosen for this file system, or no walk has kept "
-                          "per-file rows, so nothing could be checked."),
+                          "per-file rows, or no chosen layout starts at this folder, so nothing could be checked."),
             not_permitted="Not permitted: the walk could not list these folders, so their names are not held.",
             not_applicable="Not applicable: layout conformance is measured for file systems only.",
             nothing_found="Measured: the newest walk holds no files, so there is nothing to check."),

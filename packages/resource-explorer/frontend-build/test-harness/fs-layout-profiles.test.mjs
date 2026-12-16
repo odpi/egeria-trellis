@@ -228,6 +228,37 @@ test('a profile that declares no rules is recognised only: no score, never confo
   assert.match(text(host.querySelector('[data-fs-layout-result]')), /not established/);
 });
 
+const notHere = (over) => ({ profile_id: 'alpha-sweep', version: '1.2', declares_conformance: true, state: 'not_here',
+  reason: "this layout doesn't start at this folder", starts_at: [], starts_more: 0, starts_not_tried: 0, units_below: 0, names_units: true, ...over });
+
+for (const [name, over, words] of [
+  ['two folders', { starts_at: ['store/a', 'store/<b>'], units_below: 2 },
+    ". It was found at: store/a, store/<b>. Make one of these a resource of its own to check it there."],
+  ['one folder', { starts_at: ['store/a'], units_below: 1 }, '. It was found at: store/a. Make it a resource of its own to check it there.'],
+  ['more than are named', { starts_at: ['store/a'], starts_more: 4, starts_not_tried: 2, units_below: 7 },
+    '. It was found at: store/a and 4 more. Make one of these a resource of its own to check it there. 2 more places were not tried.'],
+  ['nothing below', {}, ', and nothing it describes was found below.'],
+  ['things below but no start', { units_below: 1 }, '. 1 thing it describes was recognised below, but no folder where the layout starts.'],
+  ['one directly below, which may only be misnamed', { starts_at: ['tablet_run1'], units_below: 1, unit_directly_below: true },
+    ". It was found at: tablet_run1. Make it a resource of its own to check it there. Or, if this is the right folder, check that folder's name."],
+  ['one directly below that is no start', { units_below: 1, unit_directly_below: true },
+    ". 1 thing it describes was recognised below, but no folder where the layout starts. Or, if this is the right folder, check that folder's name."],
+  ['a profile that names no units', { names_units: false },
+    '. This profile does not name anything to look for below, so Resource Explorer cannot say where it starts.'],
+]) {
+  test(`a layout that does not start here has no score and says where it does: ${name}`, async () => {
+    const { host } = await setUp({ layouts: [DATA(['alpha-sweep'])],
+      views: [VIEW({ steps: [STEP({ results: [RESULT({ state: 'not_established', state_words: 'not established',
+        summary: "not measured · alpha-sweep 1.2: not checked: this layout doesn't start at this folder", reason: "this layout doesn't start at this folder",
+        values: { asOf: '2026-12-02T14:00:00', 'Files Walked': 120, 'Walk Capped': 'no', Profiles: JSON.stringify([notHere(over)]) } })] })] })] });
+    const b = open(host).querySelector('[data-fs-layout-block="alpha-sweep"]');
+    assert.equal(b.dataset.fsLayoutState, 'not_here');
+    assert.equal(text(b.querySelector('[data-fs-layout-not-here]')), `Not checked: this layout doesn't start at this folder${words}`);
+    assert.equal(b.querySelector('[data-fs-layout-headline]'), null);
+    assert.doesNotMatch(text(host.querySelector('[data-fs-layout-result]')), /conformant|score|%|findings/i);
+  });
+}
+
 test('an unreadable profile is said by name, with its reason, next to a scored one', async () => {
   const profiles = JSON.stringify([checkedBlock(), badBlock()]);
   const { host } = await setUp({ layouts: [DATA(['alpha-sweep', 'beta-dataset'])],

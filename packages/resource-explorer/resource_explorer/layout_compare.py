@@ -517,6 +517,8 @@ RE_CHECKED = "checked"
 RE_NO_RUN = "no_run"
 RE_NOT_THIS_PROFILE = "not_this_profile"
 RE_NOT_KEPT = "not_kept"
+RE_NOT_HERE = "not_here"
+RE_NOT_HERE_WORDS = "Resource Explorer's own check didn't apply: this layout doesn't start at this folder"
 RE_NOT_RUN_WORDS = "Resource Explorer's own check hasn't run for this profile"
 
 
@@ -531,6 +533,8 @@ def re_check_of(runs: list[dict], profile_id: str) -> tuple[list[dict], dict]:
     row = next((r for r in run.get("rows") or [] if r.get("profile_id") == profile_id), None)
     if row is None:
         return [], {"state": RE_NOT_THIS_PROFILE, "run_id": run_id, "words": RE_NOT_RUN_WORDS}
+    if row.get("state") == RE_NOT_HERE:
+        return [], {"state": RE_NOT_HERE, "run_id": run_id, "words": RE_NOT_HERE_WORDS}
     findings = (row.get("record") or {}).get("findings")
     if row.get("state") != "checked" or not isinstance(findings, list):
         why = row.get("reason") or row.get("state") or "no findings were kept"

@@ -1759,6 +1759,11 @@ class LayoutWithdrawBody(BaseModel):
     profile_id: str
 
 
+#: Said before the press, beside a layout that Resource Explorer found does not start at this folder.
+LAYOUT_NOT_HERE_WARNING = ("Resource Explorer's newest check found that this layout doesn't start at this folder. Egeria would "
+                           "check it from the same folder, so its result would not be useful.")
+
+
 def _layout_publish_blocked(registry: ProjectRegistry, fs) -> str:
     """Why publishing a layout cannot help this file system, in #1219's words, or '': Egeria must hold its root folder
     and reach it, or there is nothing for Egeria's folder survey to check (Lab, an RE-led reach, no root asset)."""
@@ -1788,7 +1793,9 @@ def _layout_folder_zones(folder_guid: str, reader=None) -> list[str]:
 def get_filesystem_layout_publish(slug: str) -> dict:
     """Per chosen profile: whether it can be published, what Egeria will not check (`not_carried`), the names that
     would be written and their zones, and its state in Egeria (not published, published with mode, when and by whom,
-    withdrawn, two rules, not publishable). Reads Egeria; writes nothing."""
+    withdrawn, two rules, not publishable). `warning` when Resource Explorer's newest check found that the layout does
+    not start at this folder: Egeria would check it from the same place. It never blocks. Reads Egeria; writes nothing."""
+    from resource_explorer import layout_drift
     from resource_explorer import layout_profile_choice as lpc
     from resource_explorer import layout_publish as lp
 
@@ -1807,6 +1814,7 @@ def get_filesystem_layout_publish(slug: str) -> dict:
         except Exception as exc:  # noqa: BLE001 - said on every row, never "not published"
             read_error = f"Egeria could not be read ({type(exc).__name__}: {' '.join(str(exc).split())[:200]})"
     records = lp.last_records(registry, slug)
+    elsewhere = layout_drift.not_here(registry, slug)
     rows = []
     for p in preps:
         if read_error and p.state == lp.PUBLISHABLE:
@@ -1819,6 +1827,8 @@ def get_filesystem_layout_publish(slug: str) -> dict:
                 "layout": p.layout_qn, "segments": p.segment_count(), "layout_zones": p.profile_zones,
                 "rules": {m: p.rule_qn(m, folder_zones or []) for m in lp.MODES} if folder_zones is not None else {},
                 "rule_zones": folder_zones}
+            if p.profile_id in elsewhere:
+                row["warning"] = LAYOUT_NOT_HERE_WARNING
         rows.append(row)
     return {"slug": slug, "blocked": blocked, "folder_guid": folder_guid, "folder_zones": folder_zones,
             "modes": list(lp.MODES), "default_mode": lp.DEFAULT_MODE, "profiles": rows}

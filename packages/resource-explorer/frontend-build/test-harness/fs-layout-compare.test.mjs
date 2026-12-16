@@ -221,6 +221,18 @@ test('no own check line without a kept check that ran for the profile, or withou
   }
 });
 
+test("a layout that does not start here says so beside the two scores", async () => {
+  const words = "Resource Explorer's own check didn't apply: this layout doesn't start at this folder";
+  const result = { ...RESULT, counts: { ...RESULT.counts, known_gap: null }, known_gap: [], re_check: { state: 'not_here', run_id: 'r', words } };
+  const { host } = await setUp(CMP([{ ...STORED, counts: result.counts, result }]));
+  const scores = host.querySelector('[data-fs-compare-scores]');
+  assert.equal(text(scores.firstElementChild), "This layout doesn't start at this folder, so neither score says how well the data follows it.");
+  assert.equal(scores.querySelectorAll('[data-fs-compare-score]').length, 2, 'both engines ran, so both scores stay');
+  assert.match(text(host.querySelector('[data-fs-compare-gap-unknown]')), /own check didn't apply/);
+  const plain = await setUp(CMP([STORED]));
+  assert.equal(plain.host.querySelector('[data-fs-compare-scores-not-here]'), null);
+});
+
 test('several layout rules: the rules are named and the card never sends the user to survey again', async () => {
   const words = "Not compared: Egeria's newest folder survey checked this folder against 2 layout rules "
     + "(trial-Nested-Campaign-Rule, trial-Nested-Readme-Rule), and none of them is this profile's";

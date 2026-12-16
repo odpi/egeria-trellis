@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from resource_explorer import layout_profile_choice
 from resource_explorer.layout_conformance_host import WITHHELD
+from resource_explorer.layout_drift import NOT_HERE
 from resource_explorer.surveyors.filesystem.walk_extensions import looks_secret
 
 WORDS = {
@@ -68,7 +69,7 @@ def _profile(row: dict, chosen: list[str], limit: int | None) -> dict:
     def absent(state: str, **fmt) -> dict:
         return {**out, "state": state, "words": WORDS[state].format(**fmt)}
 
-    if row["state"] not in ("checked", "recognised_only"):
+    if row["state"] not in ("checked", "recognised_only", NOT_HERE):
         return absent("unreadable", reason=row.get("reason") or "no reason recorded")
     if "units" not in rec:
         return absent("before_units")
