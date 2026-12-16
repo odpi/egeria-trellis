@@ -31,6 +31,7 @@ import { shortGuid } from '/static/next/guid-label.js';
 import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystemReach, runWalkExtensions,
   runFileProfiles, readFileProfilesFromEgeria, publishFileProfiles, publishChosenMeasures, runFilesystemAnalysis, runNarrativeDocs, runClassMatch,
   pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, getFilesystemLayoutDrift, getFilesystemLayoutUnits, putFilesystemLayoutProfiles,
+  getFilesystemFolderLinks, getFilesystemFolderLinksPlan, linkFilesystemFolders,
   getFilesystemLayoutPublish, publishFilesystemLayout, withdrawFilesystemLayout, getFilesystemLayoutCompare, compareFilesystemLayout,
   queueFilesystemPress, listActivity, runFilesystemStageSurvey, runFilesystemDerive, runFilesystemWithPrerequisites,
   getHashBeyondLimits, startHashBeyondLimits, cancelHashBeyondLimits, getFilesystemStoredKey } from '/static/re-api.js';
@@ -707,7 +708,8 @@ export const SECTION_KEYS = ['files', 'measures', 'profiles', 'classes', 'layout
 /** The section a press fills, opened once for the paint after it (no preference written). */
 export const PRESS_FILLS = { survey: 'files', measure: 'measures', profile: 'profiles', 'read-egeria': 'profiles',
   'match-classes': 'classes', derive: 'derived', 'layout-save': 'layout', 'layout-check': 'layout', 'layout-suggest': 'layout',
-  'layout-choose': 'layout', 'layout-publish': 'layout', 'layout-withdraw': 'layout', 'layout-compare': 'layout' };
+  'layout-choose': 'layout', 'layout-publish': 'layout', 'layout-withdraw': 'layout', 'layout-compare': 'layout',
+  'links-plan': 'layout', 'links-add': 'layout', 'links-cancel': 'layout' };
 
 /** The whole card. `busy` is 'survey' | 'check' | 'publish' | 'measure' | 'publish-measures' | 'profile' | 'read-egeria' |
  *  'publish-profiles' | 'derive' | 'read-narratives' | 'match-classes' | ''. */
@@ -866,6 +868,8 @@ function layoutSectionHtml(view, fold, layout) {
     drift: view.layout_drift || null, driftError: view.layout_drift_error || '',
     publish: view.layout_publish || null, publishReadError: view.layout_publish_error || '',
     publishError: (layout && layout.publishError) || '', publishBusy: (layout && layout.publishBusy) || '',
+    links: view.folder_links || null, linksReadError: view.folder_links_error || '', linksPlan: (layout && layout.linksPlan) || null,
+    linksError: (layout && layout.linksError) || '', linksSaid: (layout && layout.linksSaid) || '', linksBusy: (layout && layout.linksBusy) || '',
     compare: view.layout_compare || null, compareReadError: view.layout_compare_error || '',
     compareError: (layout && layout.compareError) || '', compareBusy: (layout && layout.compareBusy) || '' };
   return sectionHtml('layout', fold.open, LAYOUT_WORDS.heading, layoutAnswer(data, step), 'data-fs-layout-section', layoutBodyHtml(ui));
@@ -939,6 +943,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   let layoutPublishError = '';                     // RE layout L4: the last publish or withdraw press's own sentence
   let layoutPublishBusy = '';                      // RE layout L4: '<act>:<profile id>' while that press runs
   let layoutCompareError = '';                     // RE layout L5: the last Compare press's own sentence
+  let folderLinks = {};                            // nested folders: the list shown, what the last press said, its error, busy
   let layoutCompareBusy = '';                      // RE layout L5: 'layout-compare:<profile id>' while that press runs
   let keyForm = null;                              // the open "Type the key again" form: one element, kept across redraws
   let keyNote = '';                                // what storing the key came to, until the next press
@@ -964,7 +969,8 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote, queuedLine, stage, stageUi, keyNote,
       oneStepOpen: readSectionPref(storage(), me, slug, ONE_STEP_PREF) === 'open',
       layout: { foldList: !!STAGE_ACTS[stage], draft: layoutDraft, error: layoutError, busy: busy && busy.startsWith('layout-') ? busy : '',
-        publishError: layoutPublishError, publishBusy: layoutPublishBusy, compareError: layoutCompareError, compareBusy: layoutCompareBusy } });
+        publishError: layoutPublishError, publishBusy: layoutPublishBusy, compareError: layoutCompareError, compareBusy: layoutCompareBusy,
+        linksPlan: folderLinks.plan, linksError: folderLinks.error, linksSaid: folderLinks.said, linksBusy: folderLinks.busy } });
     // S8e: a poll tick repaints the card while a run is in flight (followPress / followChain onTick -> paint), which drew
     // every fold as the page would start it: one a person had just opened snapped shut. A fold the person toggled keeps
     // that state across every redraw (keyed by its data-* attributes); the section a press just filled still opens once.
@@ -1053,6 +1059,10 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       // RE layout L4: what is published to Egeria per chosen profile. Reads Egeria; a failed read is said, never "not published".
       try { view.layout_publish = await getFilesystemLayoutPublish(slug); view.layout_publish_error = ''; } catch (e) {
         view.layout_publish = null; view.layout_publish_error = e.message || String(e);
+      }
+      // Whether this folder and the registered ones around it are linked in Egeria. A failed read is said, never "not linked".
+      try { view.folder_links = await getFilesystemFolderLinks(slug); view.folder_links_error = ''; } catch (e) {
+        view.folder_links = null; view.folder_links_error = e.message || String(e);
       }
       // Whether the stored S3 key may be typed in again. A failed read is said beside the press, which is then off.
       if (view.uses_stored_key) {
@@ -1223,6 +1233,20 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
           } else if (out && out.state !== 'published' && out.state !== 'withdrawn') layoutPublishError = out.words || '';
         } catch (e) { layoutPublishError = e.message || String(e); }
         layoutPublishBusy = '';
+      }
+      else if (act === 'links-plan' || act === 'links-add' || act === 'links-cancel') {
+        // Nested folders: the list is shown first; only "Add these to Egeria" writes, and only what that list said.
+        const id = (el && el.dataset && el.dataset.fsLink) || '';
+        const plan = folderLinks.plan;
+        folderLinks = act === 'links-add' ? { plan, busy: id } : {};
+        paint(act);
+        try {
+          if (act === 'links-plan') folderLinks = { plan: await getFilesystemFolderLinksPlan(id) };
+          else if (act === 'links-add' && plan && plan.slug === id) {
+            const out = await linkFilesystemFolders(id, plan.steps);
+            folderLinks = out.state === 'done' ? { said: out.words } : { error: out.words };
+          }
+        } catch (e) { folderLinks = { error: e.message || String(e) }; }
       }
       else if (act === 'layout-compare') {
         // RE layout L5: writes nothing to Egeria. A queued run's row says how far it has got; its end, how it came out.

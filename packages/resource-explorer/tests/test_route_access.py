@@ -155,6 +155,8 @@ GET /api/filesystems/{slug}/derived
 GET /api/filesystems/{slug}/egeria-surveys
 GET /api/filesystems/{slug}/egeria-surveys/{report_guid}/annotations
 GET /api/filesystems/{slug}/file-profiles
+GET /api/filesystems/{slug}/folder-links
+GET /api/filesystems/{slug}/folder-links/plan
 GET /api/filesystems/{slug}/folder-survey
 GET /api/filesystems/{slug}/hash-beyond-limits
 GET /api/filesystems/{slug}/layout-compare
@@ -418,6 +420,7 @@ POST /api/filesystems/{slug}/file-profiles
 POST /api/filesystems/{slug}/file-profiles/publish
 POST /api/filesystems/{slug}/file-profiles/read-egeria
 POST /api/filesystems/{slug}/findings/request-action
+POST /api/filesystems/{slug}/folder-links
 POST /api/filesystems/{slug}/folder-survey
 POST /api/filesystems/{slug}/folder-survey/publish
 POST /api/filesystems/{slug}/hash-beyond-limits

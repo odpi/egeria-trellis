@@ -25,10 +25,19 @@ OTHER_PARENT = "other parent"
 SKIPS_A_LEVEL = "skips a level"
 UNREADABLE = "could not read"
 NOT_KNOWN = "not known"                  # whether both are on the same machine
+NOT_IN_EGERIA = "not in Egeria"
+HIDDEN = "hidden"
+
+#: RE's record of each entry and link a press made (resource scope events on the inner file system).
+RECORD_KIND = "fs_folder_link"
 
 # How a press ended.
 DONE = "done"
 STOPPED = "stopped"
+
+
+class NotRecorded(Exception):
+    """Egeria was written, but Resource Explorer could not keep its own record of it."""
 
 
 class FolderGatewayError(Exception):
@@ -45,6 +54,9 @@ class Folder:
 
 
 class FolderGateway(Protocol):
+    def visible(self, guid: str) -> bool: ...
+    def has_layout(self, guid: str) -> bool: ...
+    def layout_results(self, *, folder: str = "", report: str = "") -> set[str]: ...
     def parents(self, guid: str) -> list[Folder]: ...
     def find_folder(self, path: str) -> str: ...
     def create_folder(self, path: str, *, name: str, file_system: str, zones: list[str]) -> str: ...
@@ -283,7 +295,10 @@ def _link(inner_guid, outer_guid, paths, gateway, agreed, zones, file_system, kn
 
     def keep(step: Step, guid: str = "") -> None:
         added.append({"kind": step.kind, "path": step.path, "parent": step.parent, "guid": guid})
-        made(added[-1])
+        try:
+            made(added[-1])
+        except Exception as exc:
+            raise NotRecorded(f"Resource Explorer could not record what it added ({type(exc).__name__}).") from exc
 
     guids = {paths[0]: outer_guid, paths[-1]: inner_guid}
     try:
@@ -309,9 +324,207 @@ def _link(inner_guid, outer_guid, paths, gateway, agreed, zones, file_system, kn
                     return stop(f"The link from {step.parent} to {step.path} could not be read back.")
     except FolderGatewayError as exc:
         return stop(f"Egeria refused or could not be read: {exc}.")
+    except NotRecorded as exc:
+        return stop(str(exc))
     return Outcome(DONE, f"Linked. Added: {_added_words(added)}.", added)
 
 
 def _added_words(added: list) -> str:
     return "; ".join(f"an entry for {a['path']}" if a["kind"] == "entry" else f"the link from {a['parent']} to {a['path']}"
                      for a in added)
+
+
+# ── a file system's card ─────────────────────────────────────────────────────────────────────────────────────────
+
+HIDDEN_WORDS = "This folder is inside another registered one, but whether Egeria links them can't be confirmed for you."
+HIDDEN_INSIDE_WORDS = "Another registered folder is inside this one, but whether Egeria links them can't be confirmed for you."
+
+
+def _name(fs) -> str:
+    return fs.display_name or fs.slug
+
+
+def _guid(fs) -> str:
+    return (getattr(fs, "egeria_asset_guid", "") or "").strip()
+
+
+def pair_state(inner, outer, gateway: FolderGateway, *, mounts=None, seen_from=None) -> State:
+    """How `inner` stands to the folder it is inside, for the card of `seen_from` (one of the two). The other one is
+    named only when Egeria shows it to this person."""
+    other = outer if seen_from is None or seen_from.slug == inner.slug else inner
+    if not _guid(other):
+        return State(NOT_IN_EGERIA, f"{_name(inner)} is inside {_name(outer)} by its path, but {_name(other)} has no entry in "
+                                    "Egeria yet. Attach its root folder first.")
+    try:
+        if not gateway.visible(_guid(other)):
+            return State(HIDDEN, HIDDEN_WORDS if other is outer else HIDDEN_INSIDE_WORDS)
+    except FolderGatewayError as exc:
+        return State(UNREADABLE, f"The links couldn't be read: {exc}")
+    same, why = same_store(outer, inner, mounts=mounts)
+    if not same:
+        return State(NOT_KNOWN, f"{_name(inner)} is inside {_name(outer)} by its path, but Resource Explorer can't tell "
+                                f"whether they are on the same machine ({why}), so it won't link them.")
+    return chain_state(_guid(inner), _guid(outer), levels(inner, outer), gateway, outer_name=_name(outer))
+
+
+def neighbours(registry, fs) -> tuple[object | None, list]:
+    """(the nearest registered folder that contains `fs`, the folders whose nearest one is `fs`)."""
+    others = registry.list_filesystems()
+    above = containing(fs, others)
+    below = [o for o in others if o.slug != fs.slug and (near := containing(o, others)) and near[0].slug == fs.slug]
+    return (above[0] if above else None), sorted(below, key=lambda o: canonical_parts(o))
+
+
+def known_entries(registry) -> set[str]:
+    """The paths Resource Explorer knows have a folder entry in Egeria: those it made, and the registered folders."""
+    found = {_path(canonical_parts(o)) for o in registry.list_filesystems() if is_local(o) and _guid(o) and canonical_parts(o)}
+    return found | set(registry.locators_recorded(RECORD_KIND, "entry"))
+
+
+def nested_checks(registry, fs, gateway: FolderGateway, report_guid: str) -> dict:
+    """The registered folders inside `fs` that have a layout, each with whether that survey of `fs` checked it: whether
+    one of the folder's own layout results is in the report. A folder this person can't see is counted, not named."""
+    rows, hidden = [], 0
+    inside_it = [o for o in registry.list_filesystems() if o.slug != fs.slug and _guid(o)
+                 and any(c.slug == fs.slug for c in containing(o, [fs]))]
+    reported = gateway.layout_results(report=report_guid) if inside_it else set()
+    for o in sorted(inside_it, key=canonical_parts):
+        if not gateway.visible(_guid(o)):
+            hidden += 1
+        elif gateway.has_layout(_guid(o)):
+            checked = bool(gateway.layout_results(folder=_guid(o)) & reported)
+            rows.append({"slug": o.slug, "name": _name(o), "checked": checked,
+                         "words": "checked in this survey" if checked else "not checked"})
+    return {"folders": rows, "hidden": hidden}
+
+
+# ── the gateway over pyegeria ────────────────────────────────────────────────────────────────────────────────────
+
+def _text(element: dict, name: str) -> str:
+    """One property of a raw metadata element (`elementProperties`) or of a typed one (`properties`)."""
+    raw = element.get("elementProperties") or {}
+    value = (raw.get("propertiesAsStrings") or {}).get(name)
+    if value is None:
+        value = ((raw.get("propertyValueMap") or {}).get(name) or {}).get("primitiveValue")
+    if value is None:
+        value = (element.get("properties") or {}).get(name)
+    return str(value or "")
+
+
+class PyegeriaFolderGateway:
+    """Every read and write as the person pressing. `link_once` makes each link, so none is ever made twice."""
+
+    #: FolderHierarchy: the containing folder is at end 1, the folder inside it at end 2.
+    INNER_END = 2
+    TYPE = "FileFolder"
+    PAGE = 100
+
+    def __init__(self, clients):
+        from pyegeria import AssetMaker, AutomatedCuration, MetadataExpert
+        from pyegeria.omvs.data_discovery import DataDiscovery
+        from pyegeria.omvs.schema_maker import SchemaMaker
+
+        self._expert, self._assets = clients.of(MetadataExpert), clients.of(AssetMaker)
+        self._curation, self._discovery = clients.of(AutomatedCuration), clients.of(DataDiscovery)
+        self._schema = clients.of(SchemaMaker)
+
+    @staticmethod
+    def _call(what: str, fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except Exception as exc:
+            raise FolderGatewayError(f"{what}: {' '.join(str(exc).split())[:300] or type(exc).__name__}") from exc
+
+    def visible(self, guid: str) -> bool:
+        from resource_explorer.egeria_absence import ABSENT, is_absent
+
+        try:
+            answer = self._expert.get_metadata_element_by_guid(guid)
+        except Exception as exc:
+            if is_absent(exc) == ABSENT or "Unauthorized" in type(exc).__name__ or "UserNotAuthorized" in str(exc):
+                return False
+            raise FolderGatewayError(f"read a folder: {' '.join(str(exc).split())[:300]}") from exc
+        if isinstance(answer, dict) and str(answer.get("elementGUID") or (answer.get("elementHeader") or {}).get("guid") or "") == guid:
+            return True
+        if is_absent(answer) == ABSENT:
+            return False
+        raise FolderGatewayError("read a folder: an answer that does not name it")
+
+    def has_layout(self, guid: str) -> bool:
+        return self._call("read a folder's layout", self._schema.get_folder_layout, guid) is not None
+
+    def layout_results(self, *, folder: str = "", report: str = "") -> set[str]:
+        found: set[str] = set()
+        start = 0
+        while True:
+            kwargs = {"survey_report_guid": report} if report else {}
+            page = self._call("read the layout results", self._discovery.get_layout_conformance, folder or None,
+                              start_from=start, page_size=self.PAGE, **kwargs)
+            if not isinstance(page, list):
+                raise FolderGatewayError("read the layout results: an answer that is not a list")
+            new = {str(a.get("guid") or "") for a in page} - found - {""}
+            found |= new
+            if len(page) < self.PAGE or not new:
+                return found
+            start += self.PAGE
+
+    def parents(self, guid: str) -> list[Folder]:
+        from resource_explorer.egeria_link_once import (
+            Unreadable,
+            _entry_element_guid,
+            related_entries,
+        )
+
+        try:
+            entries = related_entries(self._expert, "FolderHierarchy", guid, self.INNER_END)
+        except Unreadable as exc:
+            raise FolderGatewayError(f"read the folder links: {exc}") from exc
+        out: dict[str, Folder] = {}
+        for e in entries:
+            far = e.get("element") or e.get("relatedElement") or {}
+            parent = _entry_element_guid(e)
+            if not parent:
+                raise FolderGatewayError("read the folder links: a link without the folder it leads to")
+            out[parent] = Folder(parent, _text(far, "pathName"), _text(far, "displayName"))
+        return list(out.values())
+
+    def find_folder(self, path: str) -> str:
+        from resource_explorer.egeria_lookup import guid_by_exact_value
+
+        return self._call(f"look up {path}", guid_by_exact_value, self._expert, path, property_name="pathName",
+                          type_name=self.TYPE) or ""
+
+    def create_folder(self, path: str, *, name: str, file_system: str, zones: list[str]) -> str:
+        from resource_explorer.egeria_identity import zone_membership_initial_classification
+        from resource_explorer.egeria_ids import is_guid_reference
+
+        guid = self._call(f"make an entry for {path}", self._curation.create_folder_element_from_template, path, name,
+                          file_system, description="A folder on the way to a folder with its own layout.", version="1.0",
+                          initial_classifications=zone_membership_initial_classification(zones) if zones else None)
+        if not is_guid_reference(guid):
+            raise FolderGatewayError(f"make an entry for {path}: Egeria returned no GUID")
+        return guid
+
+    def link(self, parent_guid: str, child_guid: str) -> None:
+        from resource_explorer.egeria_link_once import link_once
+
+        out = link_once(self._expert, relationship_type="FolderHierarchy", read_guid=child_guid, read_end=self.INNER_END,
+                        far_guid=parent_guid, what="a folder to the one inside it",
+                        create=lambda: self._assets.link_folder_hierarchy(parent_guid, child_guid))
+        if not out.linked:
+            raise FolderGatewayError(out.error or out.outcome)
+
+    def zones_of(self, guid: str) -> list[str]:
+        from resource_explorer.zone_access import AccessUnreadable, EgeriaAccessReader
+
+        try:
+            return list(EgeriaAccessReader().element(guid).zones or [])
+        except AccessUnreadable as exc:
+            raise FolderGatewayError(f"read the zones of the new entry: {exc}") from exc
+
+
+def egeria_gateway() -> PyegeriaFolderGateway:
+    """The gateway as the signed-in person."""
+    from resource_explorer.egeria_clients import current_principal, egeria_client
+
+    return PyegeriaFolderGateway(egeria_client(current_principal(), purpose="folder links"))
