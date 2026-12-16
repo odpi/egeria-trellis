@@ -70,13 +70,14 @@ class FullCheck:
         return bool(misnamed) if "{" in pattern else _nfc(pattern.rstrip("/")).lower() in misnamed
 
     def why_not(self, finding: dict) -> str:
-        """'' when the full check has Egeria's finding too, else why not: HIDDEN (the profile hides the entry, so the full
-        check never judges it) or INCOMPLETE (the profile allows it, and the published layout does not say so)."""
+        """'' when the full check has Egeria's finding too, else why not: HIDDEN (the profile hides the entry, or
+        everything in the folder an item is missing from, so the full check never judges it) or INCOMPLETE (the profile
+        allows it, and the published layout does not say so)."""
         if self.has(finding):
             return ""
         path = _nfc(finding.get(names.OFFENDING_PATH) or "")
         missing = finding.get(names.VIOLATION_TYPE) == names.VIOLATION_MISSING_REQUIRED
-        return INCOMPLETE if missing or path in self.seen else HIDDEN
+        return INCOMPLETE if path in self.seen or (missing and not path) else HIDDEN
 
 
 def _above(path: str):
