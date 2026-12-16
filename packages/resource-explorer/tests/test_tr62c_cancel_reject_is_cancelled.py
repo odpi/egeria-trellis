@@ -137,7 +137,8 @@ class TestDeadlinePath:
 class TestAdminRoute:
     @staticmethod
     def _post(client):
-        with patch("resource_explorer.web.routes.prefect_status.re_prefect_client", return_value=client):
+        with patch("resource_explorer.web.routes.prefect_status.re_prefect_client", return_value=client), \
+                patch("resource_explorer.web.routes.prefect_status._require_cancel"):     # tests/test_remaining_rights.py
             return TestClient(app).post(f"/api/prefect/flow-runs/{RUN_ID}/cancel")
 
     def test_a_queued_run_prefect_cancelled_is_200_cancelled(self):

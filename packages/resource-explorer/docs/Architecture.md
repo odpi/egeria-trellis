@@ -162,6 +162,9 @@ polls `GET /api/activity/{id}` and reads the result out of that entry's `detail`
 carries that activity id in `result_ref`. `GET /api/runs?state=queued` is the queue's own view,
 and the way to tell "nothing is draining the queue" from "this survey is slow". Both leave out what is on a resource in
 someone else's private investigation, unless the caller asked for it; a hidden id answers as an unknown one (`run_rights.py`).
+Cancelling a Prefect flow run follows the same rule as cancelling the run it goes with. The chat reads the activity log
+by this rule too, and keeps an answer only for the person who asked. `tests/test_route_access.py` lists who may use each
+web route; a route that is not listed fails there.
 
 **`workflows/` is what makes the CLI a peer of the web tier.** Each module is a plain function
 over explicit arguments returning a result dataclass, with no FastAPI anywhere
