@@ -84,6 +84,28 @@ def test_no_value_stays_no_value_and_the_quoted_word_stays_the_word(tmp_path, re
         assert yaml.safe_load(f)["secretsCollections"]["by hand"]["secrets"]["userId"] == want
 
 
+@pytest.mark.parametrize("write", [_by_store, _by_rebuild])
+@pytest.mark.parametrize("typed", ["", " null", " ~"])
+def test_a_collection_with_no_secrets_still_has_none(tmp_path, reg, write, typed, monkeypatch):
+    """Also when it is the very entry a reader or the rebuild looks at: it has no login, and nothing fails."""
+    from resource_explorer.open_data import service
+    from resource_explorer.reach_mechanisms import ReachError, s3
+
+    path = str(tmp_path / "f")
+    with open(path, "w") as f:
+        f.write(f"secretsCollections:\n  e:\n    tokenAPI: {{httpRequestType: GET}}\n    secrets:{typed}\n"
+                f"  mydb::PostgreSQL Secret:\n    secrets:{typed}\n")
+    monkeypatch.setattr(omsecrets_store, "local_path", lambda: path)
+    want = {"tokenAPI": {"httpRequestType": "GET"}, "secrets": None}
+    assert omsecrets_store.read(path)["secretsCollections"]["e"] == want
+    write(path, reg)
+    with open(path) as f:
+        assert yaml.safe_load(f)["secretsCollections"]["e"] == want
+    with pytest.raises(ReachError, match="holds no S3 key"):
+        s3._read_key("e")
+    assert service.read_api_key("e") == ""
+
+
 def test_a_login_with_no_value_is_not_used(tmp_path, monkeypatch):
     from resource_explorer.open_data import service
     from resource_explorer.reach_mechanisms import ReachError, s3
