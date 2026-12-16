@@ -228,7 +228,7 @@ test("what only Egeria reports is listed apart from Agree, by its reason", async
   const { host } = await setUp(CMP([{ ...STORED, counts: result.counts, result }]));
   const line = (why) => host.querySelector(`[data-fs-compare-count="egeria_only_${why}"]`);
   assert.match(text(line('incomplete')), /^Only Egeria reports this: the published layout is incomplete 2 · show 2\s?x\/a=1 · UNEXPECTED_DIRECTORY\s?x\/a=2 · UNEXPECTED_DIRECTORY$/);
-  assert.match(text(line('hidden')), /^Only Egeria reports this: the profile hides it from Resource Explorer's check 1 · show 1/);
+  assert.match(text(line('hidden')), /^Only Egeria reports this: this layout tells Resource Explorer to leave it out 1 · show 1/);
   assert.match(text(host.querySelector('[data-fs-compare-count="agree"]')), /^Agree 2 /);
 });
 

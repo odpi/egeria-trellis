@@ -339,7 +339,7 @@ export const COMPARE_WORDS = {
   signIn: 'sign in to compare',
   asOf: (when, report) => `as of ${when || 'a time not recorded'}${report ? ` · Egeria's survey of ${report}` : ''} · a past result, not the folder now`,
   egeriaOnly: { incomplete: 'Only Egeria reports this: the published layout is incomplete',
-    hidden: 'Only Egeria reports this: the profile hides it from Resource Explorer\'s check' },
+    hidden: 'Only Egeria reports this: this layout tells Resource Explorer to leave it out' },
   agree: 'Agree', knownGap: 'Known gap', disagreement: 'Disagreement',
   show: (n) => `show ${num(n)}`,
   egeriaScore: (s) => `Egeria's score ${s.score == null ? '–' : num(s.score)} (${num(s.checked)} checked, ${num(s.violations)} violations)`,
