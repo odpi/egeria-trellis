@@ -16,6 +16,7 @@ def flatten_rfas(
     entity_type: str | None = None,
     entity_slug: str | None = None,
     limit: int = 500,
+    keep=None,
 ) -> list[dict]:
     """Return all RequestForAction annotations across all activity log entries.
 
@@ -26,11 +27,13 @@ def flatten_rfas(
     "open" if nothing's been recorded yet), `assignee`, `defer_until`,
     `resolution_note`, `action_updated_at`. `status` (Egeria/local
     provenance, e.g. "local") is unrelated and untouched — don't confuse
-    the two."""
+    the two.
+
+    `keep`: which activity rows to read, applied before `limit` (`registry.list_activity`)."""
     # Brief F round 3: Curate's tag add/remove bookkeeping rows carry no RFAs and must not push real ones out of
     # the newest-N window.
     entries = registry.list_activity(entity_type=entity_type, entity_slug=entity_slug, limit=limit,
-                                     exclude_operations=CURATE_BOOKKEEPING_OPERATIONS)
+                                     exclude_operations=CURATE_BOOKKEEPING_OPERATIONS, keep=keep)
     overrides = registry.list_rfa_action_overrides()
     # Dismissed RFAs are returned like every other one, carrying `dismissed`
     # and the dismissal record — NEVER filtered out here. The project owner asked for

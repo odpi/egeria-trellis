@@ -540,16 +540,22 @@ def _repo_state(entry: dict | None) -> str:
 
 @router.get("/import/{batch_id}")
 def import_status(batch_id: str) -> dict:
-    """Progress of a batch, derived only from its persisted activity rows."""
+    """Progress of a batch, derived only from its persisted activity rows. A batch, or a repository in it, that is not the
+    caller's to know about (`run_rights`) reads as one that is not there."""
+    from resource_explorer.a2a_auth import caller
     from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.run_rights import Viewer
 
     registry = ProjectRegistry()
+    viewer = Viewer(registry, caller())
     batch = registry.get_activity(batch_id)
-    if not batch or batch.get("operation") != "scout":
+    if not batch or batch.get("operation") != "scout" or not viewer.may_see_row(batch):
         raise HTTPException(status_code=404, detail="Unknown import batch")
     repos = {}
     for it in batch.get("items", []):
         e = registry.get_activity(it.get("entry_id", ""))
+        if e and not viewer.may_see_row(e):
+            continue
         repos[it["github_url"]] = {"state": _repo_state(e), "detail": (e or {}).get("detail", "")}
     return {"batch_id": batch_id, "status": batch["status"], "done": batch["status"] != "running",
             "summary": batch["summary"], "repos": repos}

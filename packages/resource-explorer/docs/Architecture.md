@@ -160,7 +160,8 @@ and returns; a `worker` process claims it (`SELECT … FOR UPDATE SKIP LOCKED`),
 30s while it runs, and writes the terminal state. The browser's contract is unchanged — it still
 polls `GET /api/activity/{id}` and reads the result out of that entry's `detail`; the queue row
 carries that activity id in `result_ref`. `GET /api/runs?state=queued` is the queue's own view,
-and the way to tell "nothing is draining the queue" from "this survey is slow".
+and the way to tell "nothing is draining the queue" from "this survey is slow". Both leave out what is on a resource in
+someone else's private investigation, unless the caller asked for it; a hidden id answers as an unknown one (`run_rights.py`).
 
 **`workflows/` is what makes the CLI a peer of the web tier.** Each module is a plain function
 over explicit arguments returning a result dataclass, with no FastAPI anywhere
