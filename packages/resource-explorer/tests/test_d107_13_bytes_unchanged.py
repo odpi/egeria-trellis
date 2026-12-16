@@ -55,8 +55,9 @@ STEP_VERSIONS_BUMPED = {"trellis-step-fs-activity 0.3.0": "trellis-step-fs-activ
                         "trellis-step-fs-permissions 0.2.0": "trellis-step-fs-permissions 0.1.1"}
 #: S8g D6: the walk's listing time, said apart from hashing's, in the walk's limits (the card's and its extensions').
 LIMIT_KEYS_ADDED = ("listing_seconds",)
-#: Keys the card's walk extensions gained since the base (S8g A follow-up: the folders as one pair of counts).
-EXTENSION_KEYS_ADDED = ("folder_pair",)
+#: Keys the card's walk extensions gained since the base (S8g A follow-up: the folders as one pair of counts; D2/D7: what
+#: the mount lets the owner and mode counts say).
+EXTENSION_KEYS_ADDED = ("folder_pair", "ownership")
 FROZEN_DAY = "2027-03-15T12:00:00+00:00"          # well after every fixture date
 
 
@@ -210,6 +211,7 @@ def test_no_tie_renders_the_bytes_main_rendered(rendered):
             assert json.dumps(card) == json.dumps(json.loads(base)), key
             if ext_added:
                 fp = ext_added["folder_pair"]
+                assert ext_added["ownership"] is None       # this walk kept no owner or mode, so there is nothing to say
                 assert fp is None or set(fp) == {"total", "with_files", "no_file", "words", "note"}
             assert [p["stage"] for p in added["stage_surveys"]["stages"]] == ["scouting", "discovery", "assessment", "analysis"]
             continue

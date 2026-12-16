@@ -10347,7 +10347,10 @@ class ProjectRegistry:
                                state: str | None = None) -> tuple[str, list[dict]]:
         """(run, rows) for the latest stored run of one step on one resource;
         ("", []) when it has never stored one. `state` keeps only the rows
-        whose envelope states it. Rows are decoded, in scope order."""
+        whose envelope states it. Rows are decoded, in scope order. A file-system result that depends on the mount, stored
+        before its step read the mount, is given as not established (`walk_mount.checked`)."""
+        from resource_explorer.walk_mount import checked
+
         slug = self._normalize_slug(slug)
         with self._conn() as conn:
             latest = conn.execute(
@@ -10375,7 +10378,8 @@ class ProjectRegistry:
             except (ValueError, TypeError):
                 d["detail"] = {}
             out.append(d)
-        return run, out
+        out = checked(entity_type, step_key, out)
+        return run, out if state is None else [d for d in out if d["result_state"] == state]
 
     def median_step_wall_ms(self, step_key: str) -> float | None:
         """Median observed `wall_ms` for a step across every resource, or None
