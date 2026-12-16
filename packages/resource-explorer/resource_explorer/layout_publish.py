@@ -62,6 +62,13 @@ RECORD_KIND = "fs_layout_publish"
 RECORD_PUBLISHED, RECORD_WITHDRAWN = "published", "withdrawn"
 
 
+#: Said of each folder in `Prepared.not_judged`.
+NOT_INSIDE_WORDS = "Egeria checks that the folder belongs here, not what is inside it"
+
+#: Said of a folder whose rule names another form of the same version of the profile's layout.
+EARLIER_FORM_WORDS = "from an earlier form of this layout; publish again to replace it"
+
+
 class LayoutGatewayError(Exception):
     """An Egeria call failed or answered in a way that cannot be read. Never the same as "not there"."""
 
@@ -77,6 +84,12 @@ def zone_hash(zones) -> str:
     the hash of the empty string). Part of the rule's name, so folders with different zones never share a rule."""
     joined = ",".join(sorted({str(z) for z in (zones or []) if z}))
     return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:8]
+
+
+def layout_hash(config_sha256: str, template: str) -> str:
+    """The first 8 hex characters of the sha256 of the configuration hash and the translated layout. The same profile
+    translated differently (a newer pyegeria) is a different layout with its own name: what other folders use stays."""
+    return hashlib.sha256(f"{config_sha256}\n{template}".encode()).hexdigest()[:8]
 
 
 def layout_qualified_name(profile_id: str, version: str, cfg8: str) -> str:
@@ -115,6 +128,7 @@ class Prepared:
     source: str = ""                             # shipped | trellis | user
     template: str = ""
     not_carried: list = field(default_factory=list)       # {"gap", "item", "what"}
+    not_judged: list = field(default_factory=list)        # path patterns of the folders Egeria does not look inside
     additional_properties: dict = field(default_factory=dict)
     description: str = ""
     segments: list = field(default_factory=list)          # template_to_segments(template)
@@ -128,8 +142,11 @@ class Prepared:
         return rule_qualified_name(self.profile_id, self.version, self.cfg8, mode, folder_zones)
 
     def not_carried_words(self) -> list[str]:
-        """What Egeria will not check, one plain sentence each."""
-        return [f"{n.get('item')}: {n.get('what')}" for n in self.not_carried]
+        """What Egeria will not check, one plain sentence each. A folder it does not look inside is named by its path,
+        not by its path pattern's id."""
+        rest = [n for n in self.not_carried if not (self.not_judged and str(n.get("item")).endswith(" contents"))]
+        return ([f"{path}: {NOT_INSIDE_WORDS}" for path in self.not_judged]
+                + [f"{n.get('item')}: {n.get('what')}" for n in rest])
 
     def segment_count(self) -> int:
         return _count(self.segments)
@@ -193,13 +210,13 @@ def prepare(profile_id: str, *, entries=None, profile_zones: list[str] | None = 
                 return Prepared(profile_id, UNLOADABLE, reason=f"it extends {pid}, which is not available")
             extended[pid] = _read_yaml(base.path, yaml)
             todo += list(base.profile.extends or ())
-        cfg8 = config_sha256(entry.profile)[:8]
+        configuration = config_sha256(entry.profile)
     except (OSError, ValueError) as exc:
         return Prepared(profile_id, UNLOADABLE, reason=f"the profile could not be read ({exc})")
     source = _source_of(entry)
     zones = [] if source in ("shipped", "trellis") else list(
         profile_zones if profile_zones is not None else profile_zones_setting())
-    base = Prepared(profile_id, PUBLISHABLE, version=str(entry.profile.version), cfg8=cfg8, source=source,
+    base = Prepared(profile_id, PUBLISHABLE, version=str(entry.profile.version), cfg8=configuration[:8], source=source,
                     profile_zones=zones)
     try:
         t = profile_to_template(raw, extended)
@@ -207,10 +224,11 @@ def prepare(profile_id: str, *, entries=None, profile_zones: list[str] | None = 
         base.state, base.reason = REFUSED, _plain_refusal(str(exc), profile_id)
         return base
     base.not_carried = list(t.not_carried)
+    base.not_judged = list(t.not_judged)
     if not t.publishable:
         base.state, base.reason = EMPTY, EMPTY_WORDS
         return base
-    base.template = t.template
+    base.template, base.cfg8 = t.template, layout_hash(configuration, t.template)
     base.additional_properties = t.additional_properties()
     base.description = t.description()
     base.segments = template_to_segments(t.template)
@@ -343,6 +361,10 @@ def _publish(prep: Prepared, mode: str, folder_guid: str, folder_zones: list[str
             prep.layout_qn, display_name=f"{prep.profile_id} {prep.version} layout", description=prep.description,
             version=prep.version, additional_properties=prep.additional_properties, zones=prep.profile_zones),
             zones=prep.profile_zones)
+        if parts["layout"]["state"] == "found":
+            progress("comparing the layout already in Egeria")
+            _unchanged(parts, prep, _guard(parts, "check", "the layout already in Egeria could not be read",
+                                           lambda: gateway.read_layout(layout_guid)))
         _segments(parts, prep, layout_guid, gateway, progress)
         progress("reading the layout back")
         stored = _guard(parts, "check", "the layout could not be read back", lambda: gateway.read_layout(layout_guid))
@@ -354,8 +376,7 @@ def _publish(prep: Prepared, mode: str, folder_guid: str, folder_zones: list[str
                         "survey would not check them")
         if _lines(segments_to_template(stored.get("segments") or [])) != _lines(prep.template):
             parts["check"] = {"ok": False}
-            raise _Stop("the layout stored in Egeria under this name differs from this profile's; a changed profile "
-                        "needs a new version")
+            raise _Stop(DIFFERS_WORDS)
         parts["check"] = {"ok": True}
         progress("the layout-standard rule and the folder's binding")
         rule_guid = _once(parts, "rule", gateway, rule_qn, "LayoutStandardRule", lambda: gateway.create_rule(
@@ -471,6 +492,38 @@ def _segments(parts: dict, prep: Prepared, layout_guid: str, gateway, progress=l
         if done % PROGRESS_EVERY == 0 or done == tally["total"]:
             progress(f"segments {done} of {tally['total']}")
     tally["state"] = "found" if not tally["created"] else "created"
+
+
+DIFFERS_WORDS = "the layout stored in Egeria under this name is not the one this profile gives"
+
+
+def _unchanged(parts: dict, prep: Prepared, stored: dict) -> None:
+    """Stops the press, before anything is written to the layout, when the layout already in Egeria has an entry this
+    profile's does not, the same entry with other settings, or the entries in another order (Egeria takes the first
+    that fits). Entries that are only missing are an earlier press that did not finish: this one adds them."""
+    from pyegeria.core.directory_layout import segments_to_template
+
+    def settings(seg: dict) -> list[str]:
+        return _lines(segments_to_template([{k: v for k, v in seg.items() if k != "children"}]))
+
+    def differences(theirs: list, ours: list, parent: str) -> list[str]:
+        mine = {s["namePattern"]: s for s in ours or []}
+        names = [str(s.get("namePattern") or "") for s in theirs or []]
+        found = [f"{parent}{n} is not in this profile's layout" for n in names if n not in mine]
+        if not found and names != [n for n in mine if n in names]:
+            found.append(f"the entries of {parent or 'the top folder'} are repeated or in another order")
+        for seg, name in zip(theirs or [], names):
+            if name in mine:
+                if settings(seg) != settings(mine[name]):
+                    found.append(f"{parent}{name} has other settings")
+                found += differences(seg.get("children"), mine[name].get("children"), f"{parent}{name}/")
+        return found
+
+    found = differences(stored.get("segments"), prep.segments, "")
+    if found:
+        parts["check"] = {"ok": False, "differences": found[:20]}
+        raise _Stop(f"{DIFFERS_WORDS} ({'; '.join(found[:3])}{'; and more' if len(found) > 3 else ''}), so nothing was "
+                    "written to it")
 
 
 def _not_linked(prep: Prepared, stored: dict) -> list[str]:
@@ -611,6 +664,8 @@ def profile_state(prep: Prepared, *, folder_guid: str, gateway: LayoutGateway | 
         r = rules[0]
         p = parse_rule_qualified_name(r.qualified_name) or {}
         current = (p.get("version"), p.get("cfg8")) == (prep.version, prep.cfg8)
+        older = ("" if current else EARLIER_FORM_WORDS if p.get("version") == prep.version
+                 else f"from version {p.get('version')} of the profile, which has changed; publish again to replace it")
         if r.content_status == DEPRECATED:
             return {**base, "state": PARTLY, "rule": r.qualified_name,
                     "words": "bound to a layout-standard rule that is marked DEPRECATED. Publish again to make it active"}
@@ -618,7 +673,7 @@ def profile_state(prep: Prepared, *, folder_guid: str, gateway: LayoutGateway | 
                 "published_by": r.created_by, "published_at": r.create_time,
                 "words": f"published ({p.get('mode', '')}) by {r.created_by or 'someone'}"
                          + (f" on {r.create_time}" if r.create_time else "")
-                         + ("" if current else f"; from version {p.get('version')} of the profile, which has changed")}
+                         + (f"; {older}" if older else "")}
     if record and record.get("choice") == RECORD_WITHDRAWN:
         return {**base, "state": WITHDRAWN, "words": f"withdrawn by {record.get('author') or 'someone'}"
                                                       f" on {record.get('changed_at', '')}".rstrip()}

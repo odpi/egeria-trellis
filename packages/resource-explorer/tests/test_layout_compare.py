@@ -353,6 +353,15 @@ def test_known_gaps_name_their_row():
     assert gaps[0]["direction"] == "Egeria to add a conditional requirement"
 
 
+def test_a_hidden_name_shown_in_some_folders_is_a_known_gap_only_there():
+    row = {"gap": 10, "item": "a file named *.log in a folder named build", "files": ["*.log"], "folders": ["build"]}
+    kept = [{"finding_id": i, "path": p, "kind": "structure", "status": s, "rule_id": "AO"} for i, p, s in (
+        ("in", "build/a.log", "unexpected"), ("below", "x/build/y/a.log", "unexpected"), ("other folder", "x/a.log", "unexpected"),
+        ("other name", "build/a.txt", "unexpected"), ("missing", "build/b.log", "missing"))]
+    assert [(g["gap"], g["finding_id"]) for g in lc.known_gaps(kept, [row, {"gap": 10, "item": "hide rule R-x"}])] == [
+        (10, "in"), (10, "below")]
+
+
 def test_known_gaps_are_counted_beside_a_full_agreement(tmp_path):
     kept = [{"finding_id": "g1", "path": "campaign=2026-11-faulty/dp=004", "kind": "structure", "status": "missing",
              "rule_id": "RQ-kpis"}]

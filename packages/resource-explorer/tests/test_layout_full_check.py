@@ -160,3 +160,82 @@ def test_the_full_check_leaves_nothing_behind(tmp_path, monkeypatch):
     root = build_tree("cae-sweep-clean", tmp_path / "tree", tmp_path / "outside")
     run.full_check_for_profile(PROFILE)(lc.walk(str(root)).entries)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["outside", "tree"]
+
+
+# ── Resource Explorer's own findings that the published layout cannot show ──────────────────────────────────────────────
+OWN = """profile_id: tiny
+version: 1.0.0
+status: proposed
+applies_to: any
+roles: [component]
+relevance: {primary: [component]}
+rules: []
+path_grammar:
+  - id: PG-run
+    pattern: "run-{n}"
+    tokens: {n: {regex: "[0-9]+"}}
+    CLAIM
+allowed_only:
+  - id: AO-root
+    under: "."
+    dirs: [PG-run]
+    CLAIM
+EXTRA"""
+CLAIM = "basis: convention\n    confidence: high\n    evidence: test"
+REQUIRED = "required:\n  - id: RQ-report\n    of: PG-run\n    path: report.pdf\n    CLAIM\n"
+
+
+def _own(tmp_path, extra, paths, *, template=None, kept=None, full_check=True):
+    """A person's own profile: its layout as it is published, its own findings kept, and the comparison."""
+    import yaml
+    from pyegeria.layout.profiles import load_profile
+    from pyegeria.layout.translate import profile_to_template
+
+    text = OWN.replace("EXTRA", extra).replace("CLAIM", CLAIM)
+    source = tmp_path / "tiny.yaml"
+    source.write_text(text)
+    profile = load_profile(str(source))
+    t = profile_to_template(yaml.safe_load(text), {})
+    root = _write(tmp_path / "data", paths)
+    check = (lambda entries: full.run(profile, entries)) if full_check else None
+    return _compare(root, template or t.template, not_carried=t.not_carried, full_check=check,
+                    re_kept_findings=kept), t
+
+
+def _finding(path, status, rule="RQ-report", fid="f1"):
+    return {"finding_id": fid, "path": path, "kind": "structure", "status": status, "rule_id": rule}
+
+
+@pytest.mark.parametrize("full_check", [True, False])
+def test_a_finding_inside_a_folder_egeria_does_not_look_into_is_a_known_gap(tmp_path, full_check):
+    got, t = _own(tmp_path, REQUIRED, ["run-1/notes.txt", "run-2/report.pdf"], full_check=full_check,
+                  kept=[_finding("run-1/report.pdf", "missing")])
+    assert t.not_judged == ["run-{n}"]
+    assert (got["counts"]["agree"], got["counts"]["known_gap"], got["counts"]["disagreement"]) == (0, 1, 0)
+    assert [(g["path"], g["note"]) for g in got["known_gap"]] == [("run-1/report.pdf", lc.NOT_INSIDE_NOTE)]
+
+
+def test_an_unexpected_file_the_published_layout_accepts_is_a_known_gap(tmp_path):
+    """The layout accepts a file name in every run folder; the profile does not."""
+    extra = "  - id: AO-run\n    under: [PG-run]\n    files: [notes.txt]\n    CLAIM\n"
+    wide = "run-{n:[0-9]+}/ [optional] [multiple]\nrun-{n:[0-9]+}/{file:.*} [optional] [multiple]\n"
+    kept = [_finding("run-7/t12.tmp", "unexpected", "AO-run")]
+    got, _ = _own(tmp_path, extra, ["run-7/t12.tmp", "run-7/notes.txt"], template=wide, kept=kept)
+    assert [(g["path"], g["note"]) for g in got["known_gap"]] == [("run-7/t12.tmp", lc.ACCEPTED_NOTE)]
+
+
+def test_a_finding_already_listed_or_no_longer_true_is_not_a_known_gap(tmp_path):
+    extra = "  - id: AO-run\n    under: [PG-run]\n    files: [notes.txt, report.pdf]\n    CLAIM\n" + REQUIRED
+    kept = [_finding("run-1/report.pdf", "missing"), _finding("stray", "unexpected", "AO-root", "f2"),
+            _finding("stray/x.bin", "unexpected", "AO-root", "f3"), _finding("run-2/report.pdf", "missing", fid="f4"),
+            _finding("run-2/old.tmp", "unexpected", "AO-run", "f5")]
+    got, t = _own(tmp_path, extra, ["run-1/notes.txt", "run-2/report.pdf", "stray/x.bin"], kept=kept)
+    assert t.not_judged == []
+    assert _paths(got["agree"]) == ["run-1", "stray"] and got["known_gap"] == []
+
+
+def test_a_misnamed_folder_egeria_reports_is_not_a_known_gap_too(tmp_path):
+    """The layout does not look inside a run folder, but it does check the folder's name."""
+    got, t = _own(tmp_path, REQUIRED, ["Run-3/report.pdf"], kept=[_finding("Run-3", "misnamed", "PG-run")])
+    assert t.not_judged == ["run-{n}"]
+    assert _paths(got["agree"]) == ["Run-3"] and got["known_gap"] == []
