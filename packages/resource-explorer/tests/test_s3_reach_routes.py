@@ -160,6 +160,81 @@ def test_a_public_bucket_registers_with_no_credential(aws, reg, no_store):
     assert fs.credential_kind == "none" and fs.credential_ref == "" and fs.access_key_id == ""
 
 
+@pytest.fixture
+def clients(monkeypatch):
+    """The endpoint of every S3 client built, as boto3 resolved it."""
+    from resource_explorer.reach_mechanisms import s3
+
+    built, build = [], s3.S3Mechanism._build_client
+
+    def seen(self):
+        client = build(self)
+        built.append(client.meta.endpoint_url)
+        return client
+    monkeypatch.setattr(s3.S3Mechanism, "_build_client", seen)
+    return built
+
+
+@pytest.fixture
+def profiles(aws, tmp_path):
+    """Two host profiles: one for AWS, one with an endpoint of its own (an address moto answers for)."""
+    (tmp_path / "aws-config").write_text(
+        "[profile plain]\nregion = us-east-1\n[profile own]\nregion = us-east-1\nendpoint_url = https://s3.us-west-2.amazonaws.com\n")
+    (tmp_path / "aws-credentials").write_text("".join(
+        f"[{name}]\naws_access_key_id = x\naws_secret_access_key = y\n" for name in ("plain", "own")))
+
+
+def _form(**kw) -> dict:
+    return {"slug": "dl", "display_name": "DL", "protocol": "s3", "bucket": BUCKET, "region": "us-east-1", "path_style": True, **kw}
+
+
+S3_ROUTES = pytest.mark.parametrize("path", ["/api/filesystems/check-reach", "/api/filesystems/"])
+
+
+@S3_ROUTES
+@pytest.mark.parametrize("name", ["plain", "own", ""])
+def test_a_host_profile_with_an_endpoint_is_refused_before_any_client(profiles, reg, clients, path, name):
+    from resource_explorer.web.routes.filesystems import PROFILE_HAS_ITS_ENDPOINT
+
+    r = _client().post(path, headers=_headers(), json=_form(
+        credential_kind=" profile ", credential_ref=name, endpoint_url="https://store.example.invalid"))
+    assert r.status_code == 400 and r.json()["detail"] == PROFILE_HAS_ITS_ENDPOINT
+    assert not clients and reg.list_filesystems() == []
+
+
+@S3_ROUTES
+@pytest.mark.parametrize("name,endpoint", [("plain", "amazonaws.com"), ("own", "https://s3.us-west-2.amazonaws.com")])
+def test_a_host_profile_reaches_aws_or_the_endpoint_it_names(profiles, reg, clients, path, name, endpoint):
+    r = _client().post(path, json=_form(credential_kind="profile", credential_ref=name), headers=_headers())
+    assert r.status_code == 200, r.text
+    assert clients and all(c.endswith(endpoint) for c in clients)
+    assert (clients[0] == "https://s3.us-west-2.amazonaws.com") == (name == "own")
+
+
+@pytest.mark.parametrize("typed", [{}, {"access_key_id": KEY_ID}, {"secret_access_key": SECRET}])
+def test_registering_with_a_stored_key_needs_the_key_typed(aws, reg, store, clients, typed):
+    from resource_explorer.reach_mechanisms.s3 import store_key
+
+    store_key("dl", "AKIAHELDBEFORE000OLD", "held-before-9876543210")
+    with open(store) as f:
+        before = f.read()
+    r = _client().post("/api/filesystems/", json=_form(credential_kind="secret_ref", **typed), headers=_headers())
+    assert r.status_code == 400 and "give both" in r.json()["detail"] and SECRET not in r.text
+    with open(store) as f:
+        assert f.read() == before
+    assert not clients and reg.list_filesystems() == []
+
+
+@S3_ROUTES
+@pytest.mark.parametrize("login", [{"credential_kind": "none"},
+                                   {"credential_kind": "secret_ref", "access_key_id": KEY_ID, "secret_access_key": SECRET}])
+def test_a_typed_key_or_a_public_bucket_takes_any_endpoint(aws, reg, store, clients, path, login):
+    endpoint = "https://s3.us-west-2.amazonaws.com"
+    r = _client().post(path, json=_form(endpoint_url=endpoint, **login), headers=_headers())
+    assert r.status_code == 200, r.text
+    assert clients and set(clients) == {endpoint}
+
+
 def test_a_validation_refusal_never_echoes_the_secret(reg):
     r = _client().post("/api/filesystems/", json={"protocol": "s3", "secret_access_key": SECRET}, headers=_headers())
     assert r.status_code == 422

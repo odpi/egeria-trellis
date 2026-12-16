@@ -78,7 +78,7 @@ def store_key(slug: str, access_key_id: str, secret_access_key: str, session_tok
     from resource_explorer import omsecrets_store
 
     if not (access_key_id or "").strip() or not (secret_access_key or "").strip():
-        raise ReachError("a stored key needs both its access key id and its secret access key")
+        raise ReachError("a stored key needs both its access key id and its secret access key: give both")
     ref = secret_ref(slug)
     if not omsecrets_store.write_credential(ref, access_key_id.strip(), secret_access_key.strip(),
                                             extra_secrets={"sessionToken": (session_token or "").strip()}):
@@ -113,7 +113,7 @@ class S3Settings:
     """What a registration gives the mechanism (the registry's additive columns)."""
 
     bucket: str
-    endpoint_url: str = ""          # blank = AWS
+    endpoint_url: str = ""          # blank = AWS, or what the host profile says
     region: str = ""
     root_prefix: str = ""
     path_style: bool = False

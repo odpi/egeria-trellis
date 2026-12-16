@@ -428,13 +428,22 @@ def _remote_summary(fs) -> dict:
     return {"protocol": fs.protocol, "location": st.location, "credential_name": st.credential_name()}
 
 
+#: The refusal for a host profile given with an endpoint.
+PROFILE_HAS_ITS_ENDPOINT = ("A host profile is used only with AWS, or with the endpoint_url set in that profile on this server: "
+                            "leave the endpoint URL blank. For another store (MinIO), set endpoint_url in the profile, or "
+                            "give a key.")
+
+
 def _s3_settings(slug: str, f: S3Fields):
-    """The mechanism settings a form describes. A typed key is named by the ref it WILL be held under."""
-    from resource_explorer.reach_mechanisms import CREDENTIAL_SECRET_REF, ReachError
+    """The mechanism settings a form describes. A typed key is named by the ref it WILL be held under. A host profile's
+    endpoint comes from the host (boto3 reads `endpoint_url` from the profile), never from the form."""
+    from resource_explorer.reach_mechanisms import CREDENTIAL_PROFILE, CREDENTIAL_SECRET_REF, ReachError
     from resource_explorer.reach_mechanisms.s3 import S3Settings, secret_ref
 
     kind = (f.credential_kind or "none").strip()
     ref = (f.credential_ref or "").strip()
+    if kind == CREDENTIAL_PROFILE and f.endpoint_url.strip():
+        raise HTTPException(status_code=400, detail=PROFILE_HAS_ITS_ENDPOINT)
     if kind == CREDENTIAL_SECRET_REF:
         ref = secret_ref(ProjectRegistry._normalize_slug(slug) if slug else "new")
     try:
@@ -587,8 +596,8 @@ def register_filesystem(registration: FileSystemRegistration):
 
 
 def _register_s3(registry: ProjectRegistry, registration: FileSystemRegistration) -> FileSystemSummary:
-    """An S3 file system. A typed key goes to the secrets store FIRST (refused when none is configured, before any row is
-    written); the registry keeps only its reference and the key id's last four characters (W42). Then the reach check
+    """An S3 file system. A key is always typed, and goes to the secrets store FIRST (refused when none is configured, before any
+    row is written); the registry keeps only its reference and the key id's last four characters (W42). Then the reach check
     runs and is recorded."""
     from resource_explorer import file_reach
     from resource_explorer.reach_mechanisms import CREDENTIAL_SECRET_REF, ReachError
@@ -599,18 +608,11 @@ def _register_s3(registry: ProjectRegistry, registration: FileSystemRegistration
     provenance = _provenance_fields(registration)       # refused before a key is stored
     settings = _s3_settings(registration.slug, registration)
     if settings.credential_kind == CREDENTIAL_SECRET_REF:
-        if registration.secret_access_key.strip():
-            try:
-                store_key(ProjectRegistry._normalize_slug(registration.slug), registration.access_key_id,
-                          registration.secret_access_key, registration.session_token)
-            except ReachError as exc:
-                raise HTTPException(status_code=400, detail=str(exc))
-        else:
-            from resource_explorer import omsecrets_store
-
-            if not omsecrets_store.has_collection(settings.credential_ref):
-                raise HTTPException(status_code=400, detail=(
-                    f"the secrets store holds no key named {settings.credential_ref!r}: type the key to hold it"))
+        try:
+            store_key(ProjectRegistry._normalize_slug(registration.slug), registration.access_key_id,
+                      registration.secret_access_key, registration.session_token)
+        except ReachError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
     fs = FileSystemEntity(
         slug=registration.slug, display_name=registration.display_name,
         local_mount_point=settings.location, canonical_mount_point=settings.location,
