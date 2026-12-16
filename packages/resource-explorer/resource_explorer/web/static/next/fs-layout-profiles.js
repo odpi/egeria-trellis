@@ -340,6 +340,8 @@ export const COMPARE_WORDS = {
     + 'findings. Writes nothing to Egeria.',
   signIn: 'sign in to compare',
   asOf: (when, report) => `as of ${when || 'a time not recorded'}${report ? ` · Egeria's survey of ${report}` : ''} · a past result, not the folder now`,
+  egeriaOnly: { incomplete: 'Only Egeria reports this: the published layout is incomplete',
+    hidden: 'Only Egeria reports this: this layout tells Resource Explorer to leave it out' },
   agree: 'Agree', knownGap: 'Known gap', disagreement: 'Disagreement',
   show: (n) => `show ${num(n)}`,
   egeriaScore: (s) => `Egeria's score ${s.score == null ? '–' : num(s.score)} (${num(s.checked)} checked, ${num(s.violations)} violations)`,
@@ -404,6 +406,17 @@ function caughtHtml(r) {
     <span class="text-ink-muted">· ${esc(W.show(rows.length))}</span></summary><ul class="ml-s3 list-none" data-fs-compare-list="caught_elsewhere">${li}</ul></details>`;
 }
 
+/** What both engines found on the published layout and Resource Explorer's full check did not: never in Agree, one list per
+ *  reason, drawn only when there are some. When the full check could not run, its words say what Agree then means. */
+function egeriaOnlyHtml(r) {
+  const full = r.full_check || {};
+  if (full.state === 'not_run') return `<div class="text-state-warn" data-fs-compare-full-not-run>${esc(full.words || '')}</div>`;
+  return Object.entries(COMPARE_WORDS.egeriaOnly).map(([why, label]) => {
+    const rows = (r.egeria_only || []).filter((x) => (x.why === 'hidden' ? 'hidden' : 'incomplete') === why).map(({ only, ...x }) => x);
+    return rows.length ? compareListHtml(`egeria_only_${why}`, label, rows) : '';
+  }).join('');
+}
+
 function compareRowHtml(p, { signedIn, busy }) {
   const W = COMPARE_WORDS;
   const id = p.profile_id || '';
@@ -437,7 +450,7 @@ function compareRowHtml(p, { signedIn, busy }) {
   const notes = ['layout_note', 'count_note', 'cross_check_note'].filter((k) => r[k])
     .map((k) => `<div class="ml-s3 text-provenance text-state-warn" data-fs-compare-note="${k}">${esc(r[k])}</div>`).join('');
   const lists = `<div class="ml-s3 text-provenance" data-fs-compare-lists>
-      ${compareListHtml('agree', W.agree, r.agree)}${knownGapHtml(r)}${caughtHtml(r)}${compareListHtml('disagreement', W.disagreement, r.disagreement)}</div>`;
+      ${compareListHtml('agree', W.agree, r.agree)}${egeriaOnlyHtml(r)}${knownGapHtml(r)}${caughtHtml(r)}${compareListHtml('disagreement', W.disagreement, r.disagreement)}</div>`;
   return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}${asOf}${lists}${scoreLines}${notes}${controls}</div>`;
 }
 
