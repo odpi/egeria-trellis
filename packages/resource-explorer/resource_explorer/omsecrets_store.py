@@ -79,15 +79,59 @@ class SecretsFileUnreadable(ValueError):
         super().__init__(f"the secrets file exists and can't be read ({why})")
 
 
+_TEXT = "tag:yaml.org,2002:str"
+_MERGE = "tag:yaml.org,2002:merge"
+_BINARY = "tag:yaml.org,2002:binary"
+#: Where text is kept as typed: the collections' names, and everything under each collection's `secrets`.
+_ROOT, _COLLECTIONS, _COLLECTION, _SECRETS = range(4)
+
+
+def _as_typed(node, place: int, done: dict):
+    """The YAML node with the file's text kept where `place` says it is text: "007", "yes" and "1.50" stay those words.
+    Every changed node is a copy, because an anchor may use the same node in a place where it is a number."""
+    key = (id(node), place)
+    if key in done:
+        return done[key]
+    if isinstance(node, yaml.ScalarNode):
+        if place == _SECRETS and node.tag.startswith("tag:yaml.org,2002:") and node.tag != _BINARY:
+            node = yaml.ScalarNode(_TEXT, node.value, node.start_mark, node.end_mark, node.style)
+        done[key] = node
+        return node
+    copy = done[key] = type(node)(node.tag, [], node.start_mark, node.end_mark, node.flow_style)
+    if isinstance(node, yaml.SequenceNode):
+        copy.value.extend(_as_typed(n, place, done) for n in node.value)
+        return copy
+    for name, value in node.value:
+        inner = place
+        if name.tag != _MERGE:                        # "<<" brings in another mapping's entries at this same place
+            if place in (_COLLECTIONS, _SECRETS):
+                name = _as_typed(name, _SECRETS, done)
+            inner = {_ROOT: _COLLECTIONS if name.value == "secretsCollections" else None, _COLLECTIONS: _COLLECTION,
+                     _COLLECTION: _SECRETS if name.value == "secrets" else None, _SECRETS: _SECRETS}[place]
+        copy.value.append((name, value if inner is None else _as_typed(value, inner, done)))
+    return copy
+
+
+def _parse(stream):
+    """`yaml.safe_load`, with text kept as it was typed (`_as_typed`)."""
+    loader = yaml.SafeLoader(stream)
+    try:
+        node = loader.get_single_node()
+        return None if node is None else loader.construct_document(_as_typed(node, _ROOT, {}))
+    finally:
+        loader.dispose()
+
+
 def read(path: str) -> dict:
-    """The file's content, with `secretsCollections` always a mapping. No file, or an empty one, is an empty store. Raises
+    """The file's content, with `secretsCollections` always a mapping. Everything under a collection's `secrets` is text,
+    exactly as it was typed, so a write puts back what it read. No file, or an empty one, is an empty store. Raises
     SecretsFileUnreadable when the file can't be opened, isn't valid YAML or isn't the expected shape."""
     try:
         with open(path) as f:
-            data = yaml.safe_load(f)
+            data = _parse(f)
     except FileNotFoundError:
         data = None
-    except (OSError, yaml.YAMLError, ValueError) as exc:
+    except (OSError, yaml.YAMLError, ValueError, RecursionError) as exc:
         mark = getattr(exc, "problem_mark", None)
         why = type(exc).__name__ + (f" at line {mark.line + 1}" if mark is not None else "")
         raise SecretsFileUnreadable(why) from None
