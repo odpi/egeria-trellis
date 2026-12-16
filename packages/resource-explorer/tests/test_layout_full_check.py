@@ -86,6 +86,18 @@ def test_an_entry_the_profile_hides_says_so_not_that_the_layout_is_incomplete(tm
     assert row["why"] == full.HIDDEN and got["agree"] == []
 
 
+def test_an_item_missing_from_a_folder_that_holds_only_hidden_files_is_hidden(tmp_path):
+    """The layout is right there: the profile hides all that is in the folder, so the full check never judges it."""
+    required = f"{SWEEP}/\n{SWEEP}/_campaign_manifest.json\n{SWEEP}/baseline/\n"
+    got = _compare(_write(tmp_path / "hidden", [f"{SWEEP}/__pycache__/x.pyc"]), required)
+    missing = [r["why"] for r in got["egeria_only"] if r["violationType"] == "MISSING_REQUIRED"]
+    assert missing == [full.HIDDEN] * 2 and got["agree"] == []
+
+    (tmp_path / "empty" / SWEEP).mkdir(parents=True)
+    got = _compare(tmp_path / "empty", required)
+    assert [r["violationType"] for r in got["agree"]] == ["MISSING_REQUIRED"] * 2 and got["egeria_only"] == []
+
+
 def test_an_empty_stray_folder_and_a_link_to_a_folder_are_judged_by_name(tmp_path):
     root, outside = _write(tmp_path / "tree", KEY_VALUE), tmp_path / "outside"
     outside.mkdir()
@@ -135,6 +147,9 @@ def test_the_activity_line_counts_them():
     counts = {"agree": 1, "known_gap": 0, "disagreement": 0, "egeria_only": 2}
     words = run.outcome_words({"profile_id": "p", "result": {"compared": True, "counts": counts}})[1]
     assert words.endswith("0 disagreement · 2 only Egeria reports")
+    assert "not run" not in words
+    not_run = run.outcome_words({"profile_id": "p", "result": {"compared": True, "counts": {**counts, "egeria_only": None}}})[1]
+    assert not_run.endswith("0 disagreement · full check not run")
     assert "only Egeria" not in run.outcome_words({"profile_id": "p", "result": {"compared": True, "counts": {**counts, "egeria_only": 0}}})[1]
 
 
