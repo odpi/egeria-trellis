@@ -68,7 +68,7 @@ def test_the_card_read_writes_nothing_and_says_each_profiles_state(api, registry
     rows = {p["profile_id"]: p for p in r.json()["profiles"]}
     assert rows["cae-sweep"]["state"] == lp.NOT_PUBLISHED and rows["cae-sweep"]["not_carried"]
     will = rows["cae-sweep"]["will_write"]
-    assert will["layout"].startswith("TrellisRE::DirectorySchemaType::cae-sweep::") and will["segments"] == 43
+    assert will["layout"].startswith("TrellisRE::DirectorySchemaType::cae-sweep::") and will["segments"] == lp.prepare("cae-sweep", profile_zones=[]).segment_count()
     assert will["layout_zones"] == [] and will["rule_zones"] == [] and set(will["rules"]) == set(lp.MODES)
     assert rows["bids-dataset"]["state"] == lp.NOT_PUBLISHABLE and rows["bids-dataset"]["kind"] == lp.REFUSED
     assert rows["code-repo"]["state"] == lp.NOT_PUBLISHABLE and rows["code-repo"]["words"] == lp.EMPTY_WORDS
@@ -193,6 +193,6 @@ def test_the_queued_run_publishes_as_the_presser_and_says_its_progress(registry,
         out = filesystems.queued_layout_publish(SLUG, req)
     finally:
         filesystem_press._progress.reset(token)
-    assert out["state"] == lp.PUBLISHED and "segments 43 of 43" in said
+    assert out["state"] == lp.PUBLISHED and f"segments {(n := lp.prepare('cae-sweep', profile_zones=[]).segment_count())} of {n}" in said
     assert lp.last_records(registry, SLUG)["cae-sweep"]["author"] == "l4-tester"
     assert filesystems.queued_layout_publish.press_meta[2] is True

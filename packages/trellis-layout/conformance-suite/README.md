@@ -22,9 +22,10 @@ alternation, lookahead; no named groups, flags, possessive quantifiers, anchors 
 RE's tests run every case on each change to trellis-layout. Egeria could run the same files through
 `DirectoryLayout.fromTemplate(...).validate(...)` in a unit test.
 
-For the cae-sweep cases, `layout.template.txt` is also the translator's expected output: `trellis_layout/recognizer/egeria_translate.py`
-writes the cae-sweep profile's conformance part byte for byte as this template (`trellis_layout/tests/test_egeria_translate.py`), and lists
-what it does not carry with its gap (1: the conditional requirement, 2: the misnamed catch-all, 6: tokens shared across levels).
+For the cae-sweep cases, `layout.template.txt` is a short hand-written form. pyegeria's translator
+(`pyegeria.layout.translate`) writes a longer one for the cae-sweep profile, which also covers dated campaigns and the names the
+profile hides; it gives the same findings, checked counts and scores on these cases
+(`trellis_layout/tests/test_egeria_translate.py`), and lists what it does not carry with its gap.
 `cae-sweep-faulty-gap1` keeps its own template: the form expected once Egeria can state a conditional requirement.
 
 A segment is required only when the profile's `required` list names it unconditionally; everything else is `[optional]`, variable

@@ -38,7 +38,8 @@ patterns differ still agrees, with a note.
 **Groups:** Agree (both engines on the published layout, and Resource Explorer's full check of the profile on the same
 walk, `layout_full_check`; a misnamed hint rides on an unexpected entry, gap 2 being closed); Known gap
 (Resource Explorer's own findings that Egeria's layouts cannot make: gap 1 conditional requirements, gap 5 checks
-Egeria's layouts do not have, gap 13 grid checks); Disagreement (one engine only, with no gap to explain it; never
+Egeria's layouts do not have, gap 13 grid checks, and whatever else the published layout cannot show: `not_shown`);
+Disagreement (one engine only, with no gap to explain it; never
 hidden); Only Egeria (both engines on the published layout, but not the full check: the published layout leaves out
 something the profile allows, or the profile hides the entry).
 
@@ -51,6 +52,7 @@ Nothing here writes to Egeria.
 """
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import os
@@ -93,7 +95,8 @@ STATE_WORDS = {
     NO_LAYOUT_CHECK: "Not compared: Egeria's newest folder survey holds no layout check (it ran without layout "
                      "analysis, or before the layout was bound): run Egeria's folder survey again",
     OTHER_LAYOUT: "Not compared: Egeria's newest folder survey checked a different layout ({checked}), not this "
-                  "profile's ({ours})",
+                  "profile's ({ours}): publish this profile's layout to the folder again if the card says it has "
+                  "changed, then run Egeria's folder survey again",
     NO_FINGERPRINT: "Not comparable: Egeria's survey ran without change detection, so it can't be shown that both "
                     "engines saw the same folder: run Egeria's folder survey again",
     FINGERPRINT_NOT_KEPT: "Not comparable: this survey report was read back before Resource Explorer kept Egeria's "
@@ -117,10 +120,14 @@ MOUNTS_UNKNOWN_STATES = ("mounts_unknown",)
 GAP_ROWS = {
     1: {"owner": "Egeria", "direction": "Egeria to add a conditional requirement"},
     5: {"owner": "the project owner, then Egeria", "direction": "undecided, per check family"},
+    10: {"owner": "Egeria", "direction": "none planned: a layout accepts a name in every folder of a kind, or in none"},
     13: {"owner": "the project owner, then Egeria", "direction": "undecided: a grid declaration in Egeria's layout, "
                                                                 "or Resource Explorer findings only"},
 }
 _GRID_STATUSES = ("duplicate", "off-grid")
+#: Said of a finding of Resource Explorer's own that the published layout cannot show, when no gap row above names it.
+NOT_INSIDE_NOTE = "Egeria checks that the folder belongs here, not what is inside it"
+ACCEPTED_NOTE = "the published layout does not say this, so Egeria cannot report it"
 
 
 # ── RE's walk: Egeria's change fingerprint and the entries check_layout reads ─────────────────────────────────────────
@@ -455,12 +462,23 @@ def pair(re_findings: list[dict], egeria_findings: list[dict], *, hints: dict | 
     return {"agree": agree, "disagreement": disagree}
 
 
+def _accepted_everywhere(path: str, not_carried: dict) -> bool:
+    """Whether `path` is a file the gap 10 row names (`files`, globs) below a folder it names (`folders`)."""
+    *above, name = path.split("/")
+    return (any(fnmatch.fnmatchcase(name, glob) for glob in not_carried["files"])
+            and not set(above).isdisjoint(not_carried["folders"]))
+
+
 def known_gaps(re_kept_findings: list[dict], not_carried: list[dict]) -> list[dict]:
     """Resource Explorer's own findings (the kept layout check, `layout_drift`) that Egeria's layouts cannot make:
-    gap 1 (a required item with a condition), gap 5 (content checks, name grammars, not-checked sets), gap 13 (grid
-    duplicate and off-grid). Each row names its gap, owner and direction (REV-1 §2)."""
+    gap 1 (a required item with a condition), gap 5 (content checks, name grammars, not-checked sets), gap 10 (a file
+    name the profile hides in most folders and not in some, which the layout accepts in all), gap 13 (grid duplicate
+    and off-grid). Each row names its gap, owner and direction (REV-1 §2)."""
     gap1_rules = {str(n.get("item") or "") for n in not_carried if n.get("gap") == 1}
-    gap5_rules = {str(n.get("item") or "").split(" ")[0] for n in not_carried if n.get("gap") == 5}
+    # "<pattern> contents" says Egeria does not look inside such a folder (`not_shown`); it still checks the folder's name.
+    gap5_rules = {str(n.get("item") or "").split(" ")[0] for n in not_carried
+                  if n.get("gap") == 5 and not str(n.get("item") or "").endswith(" contents")}
+    shown_in_some = [n for n in not_carried if n.get("gap") == 10 and n.get("files") and n.get("folders")]
     out = []
     for f in re_kept_findings:
         status, kind, rule = str(f.get("status") or ""), str(f.get("kind") or ""), str(f.get("rule_id") or "")
@@ -470,6 +488,8 @@ def known_gaps(re_kept_findings: list[dict], not_carried: list[dict]) -> list[di
             gap = 5
         elif status == "missing" and rule in gap1_rules:
             gap = 1
+        elif status == "unexpected" and any(_accepted_everywhere(str(f.get("path") or ""), n) for n in shown_in_some):
+            gap = 10
         else:
             continue
         out.append({"gap": gap, **GAP_ROWS[gap], "finding_id": str(f.get("finding_id") or ""),
@@ -488,6 +508,56 @@ def _name_matches(pattern: str, name: str) -> bool:
         return compile_name_pattern(pattern, "layout_compare").fullmatch(name) is not None
     except Exception:  # noqa: BLE001 - a pattern Egeria wrote but pyegeria cannot read is compared as text
         return pattern == name
+
+
+def _inside_unchecked(segments: list[dict], path: str) -> bool:
+    """Whether `path` is below a folder the layout accepts and gives no entries for: Egeria never looks inside one."""
+    *above, _ = path.split("/")
+    for name in above:
+        found = next((s for s in segments if s.get("segmentType") != "file"
+                      and _name_matches(str(s.get("namePattern") or ""), name)), None)
+        if found is None:
+            return False
+        segments = found.get("children") or []
+        if not segments:
+            return True
+    return False
+
+
+def not_shown(re_kept_findings: list[dict], gaps: list[dict], listed: list[dict], expression: str, full=None) -> list[dict]:
+    """Known gap rows for Resource Explorer's own findings that are in no list yet: not in `gaps` (`known_gaps`), and
+    not `listed` (every finding of either engine on the published layout) at their path or above it. Each says why in
+    `note`: the published layout does not look inside the folder, or it has no rule for the finding.
+
+    The own findings are a kept run's and can be older than this walk, so one that `full` (the full check of this walk, a
+    `layout_full_check.FullCheck`) does not have is left out, and the second reason is given only when `full` has it."""
+    from pyegeria.core.directory_layout import template_to_segments
+
+    segments = template_to_segments(expression)
+    have = {g["finding_id"] for g in gaps}
+    reported = {unicodedata.normalize("NFC", str(f.get(names.OFFENDING_PATH) or "")) for f in listed
+                if f.get(names.VIOLATION_TYPE) != names.VIOLATION_MISSING_REQUIRED}
+    out = []
+    for f in re_kept_findings:
+        path, status = unicodedata.normalize("NFC", str(f.get("path") or "").rstrip("/")), str(f.get("status") or "")
+        if not path or str(f.get("finding_id") or "") in have or (full is not None and not full.has_own(path, status)):
+            continue
+        above = path.split("/")
+        paths = ["/".join(above[:n]) for n in range(1, len(above) + 1)]
+        if not reported.isdisjoint(paths) or any(
+                _caught_by({"path": p, "status": "missing"}, x) for p in paths for x in listed if status == "missing"):
+            continue
+        if _inside_unchecked(segments, path):
+            note = NOT_INSIDE_NOTE
+        elif full is not None:
+            note = ACCEPTED_NOTE
+        else:
+            continue
+        out.append({"gap": None, "owner": "", "direction": "", "note": note,
+                    "finding_id": str(f.get("finding_id") or ""), "path": str(f.get("path") or ""),
+                    "kind": str(f.get("kind") or ""), "status": status, "rule_id": str(f.get("rule_id") or ""),
+                    "reason": str(f.get("reason") or "")})
+    return sorted(out, key=lambda r: (r["path"], r["finding_id"]))
 
 
 def _caught_by(gap: dict, finding: dict) -> bool:
@@ -604,15 +674,19 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
     mine = check_layout(egeria.expression, here.entries)
     hints = hints_for(mine["findings"]) if hints_for else {}
     rows = pair(mine["findings"], egeria.findings, hints=hints)
-    full = {}
+    listed = [f for row in rows["agree"] + rows["disagreement"] for f in (row["resource_explorer"], row["egeria"]) if f]
+    full, checked = {}, None
     if full_check is not None:
         try:
-            rows["agree"], rows["egeria_only"] = layout_full_check.split(rows["agree"], full_check(here.entries))
+            checked = full_check(here.entries)
+            rows["agree"], rows["egeria_only"] = layout_full_check.split(rows["agree"], checked)
             full = {"state": "ran", "words": ""}
         except layout_full_check.NotRun as exc:
             rows["egeria_only"] = []
             full = {"state": "not_run", "words": FULL_CHECK_NOT_RUN_WORDS.format(reason=exc)}
-    gaps, caught = caught_elsewhere(known_gaps(re_kept_findings or [], not_carried or []), egeria.nested_rules)
+    gaps = known_gaps(re_kept_findings or [], not_carried or [])
+    gaps += not_shown(re_kept_findings or [], gaps, listed, egeria.expression, checked)
+    gaps, caught = caught_elsewhere(gaps, egeria.nested_rules)
     gap_known = re_check is None or re_check.get("state") == RE_CHECKED
     out = {"state": COMPARED, "compared": True, "report_guid": egeria.report_guid, "surveyed_at": egeria.report_at,
            "enforcement_mode": egeria.enforcement_mode,
