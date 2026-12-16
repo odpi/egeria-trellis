@@ -224,7 +224,7 @@ def prepare(profile_id: str, *, entries=None, profile_zones: list[str] | None = 
         base.state, base.reason = REFUSED, _plain_refusal(str(exc), profile_id)
         return base
     base.not_carried = list(t.not_carried)
-    base.not_judged = list(getattr(t, "not_judged", None) or [])       # pyegeria before 6.4 has none
+    base.not_judged = list(t.not_judged)
     if not t.publishable:
         base.state, base.reason = EMPTY, EMPTY_WORDS
         return base
