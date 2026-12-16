@@ -73,7 +73,9 @@ def client(reg, tmp_path, monkeypatch):
         lambda self, db_path=None, database_url=None: setattr(self, "__dict__", reg.__dict__) or None,
     )
     from resource_explorer.web.app import app
-    return TestClient(app)
+    from tests.test_run_rights import as_user
+
+    return TestClient(app, headers=as_user("cora", "curator"))
 
 
 def _no_leak(blob):

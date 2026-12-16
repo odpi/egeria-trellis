@@ -1400,10 +1400,11 @@ def list_rfas_raw(resource_slug: str = "", include_closed: bool = False) -> str:
     """Read-only view of the RFA drawer, with each RFA's workflow state and any dismissal."""
     from resource_explorer.registry import ProjectRegistry
     from resource_explorer.rfas import flatten_rfas
+    from resource_explorer.run_rights import rows_for_the_person_asking
 
     registry = ProjectRegistry()
     slug = registry._normalize_slug(resource_slug) if resource_slug else None
-    rfas = flatten_rfas(registry, entity_slug=slug)
+    rfas = flatten_rfas(registry, entity_slug=slug, keep=rows_for_the_person_asking(registry))
     total = len(rfas)
     shown = [
         r for r in rfas

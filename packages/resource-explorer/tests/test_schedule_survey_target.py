@@ -265,12 +265,15 @@ class TestAScheduleMustNameAResourceThatExists:
         assert "hourly" in resp.text
 
     def test_deleting_a_stale_schedule_is_still_possible(self, monkeypatch):
-        """The guard must not reach DELETE. Removing a schedule that points at
-        a resource which no longer exists is exactly what that route is for —
-        guarding it would strand the rows it exists to clean up."""
+        """Removing a schedule that points at a resource which no longer exists is what that route is for: the 404 for a
+        missing resource must not reach it. An admin does it, as there is nothing left to hold a right on."""
         from resource_explorer.web.routes import schedules as mod
         monkeypatch.setattr(mod.ProjectRegistry, "get", lambda self, slug: None)
         monkeypatch.setattr(mod.ProjectRegistry, "delete_schedule",
                             lambda self, *a, **kw: True)
-        resp = self._client().delete("/api/schedules/repo/long_gone/rag_ingestion")
+        monkeypatch.setattr(mod.ProjectRegistry, "get_schedules",
+                            lambda self, *a: [{"analysis_id": "rag_ingestion", "target_kind": "analysis"}])
+        monkeypatch.setattr("resource_explorer.web.admin_auth.require_admin", lambda request: None)
+        from tests.test_run_rights import as_user
+        resp = self._client().delete("/api/schedules/repo/long_gone/rag_ingestion", headers=as_user("ann"))
         assert resp.status_code == 200

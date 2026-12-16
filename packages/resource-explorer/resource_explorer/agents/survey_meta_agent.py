@@ -28,6 +28,7 @@ class SurveyMetaAgent:
 
     def _gather_context(self, query: str, slug: str | None) -> dict:
         from resource_explorer.registry import ProjectRegistry
+        from resource_explorer.run_rights import rows_for_the_person_asking
         from resource_explorer.surveyors.analysis_catalog_reader import get_analyses
 
         registry = ProjectRegistry()
@@ -41,14 +42,13 @@ class SurveyMetaAgent:
                 entity_type = "repo"
             elif registry.get_database(slug, allow_unreadable=True):
                 entity_type = "database"
+            elif registry.filesystem_exists(slug):
+                entity_type = "filesystem"
 
-        # Activity log — always useful
-        limit = 20
-        if slug:
-            entries = registry.list_activity(limit=limit)
-            entries = [e for e in entries if e.get("entity_slug") == slug][:10]
-        else:
-            entries = registry.list_activity(limit=limit)
+        # Activity log — always useful. Only rows the person asking may see: the answer is written from these.
+        keep = rows_for_the_person_asking(registry)
+        about = {"entity_type": entity_type, "entity_slug": registry._normalize_slug(slug) if entity_type else slug} if slug else {}
+        entries = registry.list_activity(limit=10 if slug else 20, keep=keep, **about)
         ctx["recent_activity"] = [
             {
                 "ts": e["ts"][:16],
@@ -66,9 +66,7 @@ class SurveyMetaAgent:
         # RFAs
         if "rfa" in q or "request" in q or "annotation" in q or "open" in q:
             rfas = []
-            for entry in registry.list_activity(limit=200):
-                if slug and entry.get("entity_slug") != slug:
-                    continue
+            for entry in registry.list_activity(limit=200, keep=keep, **about):
                 for ann in (entry.get("annotations") or []):
                     if "RequestForAction" in (ann.get("annotation_type") or ""):
                         rfas.append({

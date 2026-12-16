@@ -23,6 +23,12 @@ from resource_explorer.web.app import app
 client = TestClient(app)
 
 
+@pytest.fixture(autouse=True)
+def _anyone_signed_in_may_cancel(monkeypatch):
+    """Who may cancel is `tests/test_remaining_rights.py`'s; these are about what Prefect is asked and what it says."""
+    monkeypatch.setattr("resource_explorer.web.routes.prefect_status._require_cancel", lambda flow_run_id: None)
+
+
 class TestStatus:
     def test_reports_unreachable_without_raising(self):
         with patch("resource_explorer.web.routes.prefect_status.re_prefect_client",

@@ -136,13 +136,14 @@ def _inputs(runs, files):
     return SimpleNamespace(slug="demo", ods=ods)
 
 
-def _change_step():
+def _change_step(install_steps):
+    install_steps("fs_change_rates")
     from fs_change_rates import step
     return step
 
 
-def test_change_between_two_walks_with_no_hashes_says_it_compared_size_and_time():
-    step = _change_step()
+def test_change_between_two_walks_with_no_hashes_says_it_compared_size_and_time(install_steps):  # noqa: F811
+    step = _change_step(install_steps)
     runs = [{"run_id": "2026-11-03T00:00:00", "capped": 0, "bytes": 30}, {"run_id": "2026-11-01T00:00:00", "capped": 0, "bytes": 20}]
     files = {"2026-11-01T00:00:00": [_row("a"), _row("b")],
              "2026-11-03T00:00:00": [_row("a"), _row("b", modified="2026-11-02T00:00:00"), _row("c")]}
@@ -151,8 +152,8 @@ def test_change_between_two_walks_with_no_hashes_says_it_compared_size_and_time(
     assert out["summary"].endswith(step.BY_METADATA)
 
 
-def test_change_says_content_was_compared_only_where_both_walks_hashed():
-    step = _change_step()
+def test_change_says_content_was_compared_only_where_both_walks_hashed(install_steps):  # noqa: F811
+    step = _change_step(install_steps)
     runs = [{"run_id": "2026-11-03T00:00:00", "capped": 0, "bytes": 30}, {"run_id": "2026-11-01T00:00:00", "capped": 0, "bytes": 20}]
     h = lambda p, d: _row(p, state="hashed", digest=d)           # noqa: E731
     files = {"2026-11-01T00:00:00": [h("a", "1" * 64)], "2026-11-03T00:00:00": [h("a", "2" * 64)]}
@@ -160,7 +161,8 @@ def test_change_says_content_was_compared_only_where_both_walks_hashed():
     assert out["value"]["Compared By"] == step.BY_CONTENT and out["value"]["Files Modified"] == 1
 
 
-def test_duplicates_with_no_hashes_say_not_compared_and_never_zero():
+def test_duplicates_with_no_hashes_say_not_compared_and_never_zero(install_steps):  # noqa: F811
+    install_steps("fs_duplicates")
     from fs_duplicates import step
     runs = [{"run_id": "2026-11-03T00:00:00"}]
     out = step.run(_inputs(runs, {"2026-11-03T00:00:00": [_row("a"), _row("b")]}))
@@ -168,7 +170,8 @@ def test_duplicates_with_no_hashes_say_not_compared_and_never_zero():
     assert all(o["state"] == "not_established" for o in out)
 
 
-def test_duplicates_with_hashes_off_for_another_reason_keep_their_own_words():
+def test_duplicates_with_hashes_off_for_another_reason_keep_their_own_words(install_steps):  # noqa: F811
+    install_steps("fs_duplicates")
     from fs_duplicates import step
     runs = [{"run_id": "2026-11-03T00:00:00"}]
     out = step.run(_inputs(runs, {"2026-11-03T00:00:00": [_row("a", state="over_limit")]}))

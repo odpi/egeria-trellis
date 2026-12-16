@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from resource_explorer import decision_log
@@ -377,11 +377,16 @@ async def discover_inline(req: InlineDiscoverRequest) -> dict:
 
 
 class TestConnectionRequest(BaseModel):
-    """Optional overrides for connection test — uses stored values if omitted."""
+    """What to test instead of the stored connection. Give a different host, port or user and the password goes with it."""
     host: str = ""
     port: int = 0
     db_user: str = ""
     db_password: str = ""
+
+
+#: The refusal for a test of something other than the stored connection, with no password given.
+STORED_CONNECTION_ONLY = ("The stored password is used only with this server's stored host, port and user. To test a different "
+                     "one, give its password too.")
 
 
 class InlineTestRequest(BaseModel):
@@ -421,20 +426,32 @@ async def test_connection_inline(req: InlineTestRequest):
 
 
 @router.post("/{slug}/test")
-async def test_server_connection(slug: str, req: TestConnectionRequest = TestConnectionRequest()):
-    """Test connectivity to a registered server.  Returns ok + server_version on success."""
-    from resource_explorer.registry import ProjectRegistry
-    from resource_explorer.surveyors.database.connection import server_connection
+async def test_server_connection(slug: str, request: Request, req: TestConnectionRequest = TestConnectionRequest()):
+    """Test connectivity to a registered server.  Returns ok + server_version on success.
 
+    It signs in to the server, so it needs the right to change it (`resource_rights`). The stored password is used only
+    when the host, port and user are the stored ones."""
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.resource_rights import refusal
+    from resource_explorer.surveyors.database.connection import server_connection
+    from resource_explorer.web.visibility import signed_in_user_id
+
+    signed_in_user_id(request, words="Sign in to test a server's connection.")
     registry = ProjectRegistry()
     server = registry.get_server(slug)
     if not server:
         raise HTTPException(404, f"Server '{slug}' not found")
 
-    host     = req.host     or server.host
-    port     = req.port     or server.port
-    db_user  = req.db_user  or server.db_user
-    db_pwd   = req.db_password or server.db_password
+    refused = refusal(registry, "server", slug, caller(), action="test its connection")
+    if refused:
+        raise HTTPException(403, refused)
+
+    stored = (server.host, server.port, server.db_user)
+    host, port, db_user = asked = (req.host or server.host, req.port or server.port, req.db_user or server.db_user)
+    if asked != stored and not req.db_password:
+        raise HTTPException(400, STORED_CONNECTION_ONLY)
+    db_pwd = req.db_password or server.db_password
 
     if not db_user:
         raise HTTPException(400, "No credentials stored — add a username and password to the server registration")
