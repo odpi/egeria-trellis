@@ -51,6 +51,7 @@ export const LAYOUT_WORDS = {
   startsNowhere: ', and nothing it describes was found below.',
   startsNotSaid: '. This profile does not name anything to look for below, so Resource Explorer cannot say where it starts.',
   startsUnknown: (n) => `. ${n === 1 ? '1 thing' : `${n} things`} it describes ${n === 1 ? 'was' : 'were'} recognised below, but no folder where the layout starts.`,
+  startsOrName: "Or, if this is the right folder, check that folder's name.",
   startsNotTried: (n) => `${n} more place${n === 1 ? ' was' : 's were'} not tried.`,
   contentNote: 'not checked: no file content is read',
   cappedNote: 'the walk was capped, so this is the walked part only',
@@ -159,8 +160,9 @@ function notHereHtml(b, head) {
   const tail = at.length
     ? `. It was found at: ${at.map((p) => `<code data-fs-layout-start>${esc(p)}</code>`).join(', ')}${b.starts_more ? ` ${esc(W.more(b.starts_more))}` : ''}. ${esc(W.startsAt(n))}`
     : esc(b.units_below ? W.startsUnknown(b.units_below) : b.names_units === false ? W.startsNotSaid : W.startsNowhere);
+  const orName = b.unit_directly_below ? ` ${esc(W.startsOrName)}` : '';
   return `<div data-fs-layout-block="${esc(b.profile_id)}" data-fs-layout-state="not_here" class="mt-s2">
-    ${head} · <span data-fs-layout-not-here>${esc(W.notHere)}${tail}${b.starts_not_tried ? ` ${esc(W.startsNotTried(b.starts_not_tried))}` : ''}</span></div>`;
+    ${head} · <span data-fs-layout-not-here>${esc(W.notHere)}${tail}${orName}${b.starts_not_tried ? ` ${esc(W.startsNotTried(b.starts_not_tried))}` : ''}</span></div>`;
 }
 
 function blockHtml(b) {

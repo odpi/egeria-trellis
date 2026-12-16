@@ -213,20 +213,22 @@ def _whole_units(out: Path) -> list[str]:
 
 def find_starts(profile, listing: Path, out: Path, work: Path) -> dict:
     """Where a layout that does not start here does start: {starts_at, starts_more, starts_not_tried, units_below,
-    names_units}. `names_units` is False for a profile with no rule that recognises a unit (bids-dataset): nothing can be
-    looked for, so nothing is claimed about the folders below. For
-    each whole unit recognised, the folder that holds it is checked as if it were the top, then the unit's own folder; the
-    first that something is judged in, and that is not itself `starts_elsewhere`, is named. The rows are the path list's
-    own, so nothing is walked again."""
+    names_units, unit_directly_below}. `names_units` is False for a profile with no rule that recognises a unit
+    (bids-dataset): nothing can be looked for, so nothing is claimed about the folders below. For each whole unit
+    recognised, the folder that holds it is checked as if it were the top, then the unit's own folder; the
+    first that something is judged in, and that is not itself `starts_elsewhere`, is named. In the unit's own folder
+    something must also conform: a unit with nothing right in it is no start, while the folder that holds a misnamed one
+    is. `unit_directly_below` says a unit is directly in the folder checked, which may then be the right one, with only
+    that unit's name wrong. The rows are the path list's own, so nothing is walked again."""
     from trellis_layout.recognizer import conformance
     from trellis_layout.recognizer.recognize import Recognizer
 
     lines = listing.read_text(encoding="utf-8").split("\n")
     lines = sorted(x for x in lines if x)
     below = work / "below"
-    tried: dict[str, bool] = {}
+    tried: dict[str, tuple] = {}                       # folder -> (the layout starts here, how much conforms)
 
-    def starts(folder: str) -> bool:
+    def starts(folder: str, own_folder: bool) -> bool:
         if folder not in tried:
             os.utime(work)                             # a live run keeps its folder fresh (sweep_stale)
             first, last = bisect.bisect_left(lines, folder + "/"), bisect.bisect_left(lines, folder + "0")     # "0" follows "/"
@@ -235,8 +237,9 @@ def find_starts(profile, listing: Path, out: Path, work: Path) -> dict:
             shutil.rmtree(own, ignore_errors=True)
             classes = Recognizer(profile).run(below, own)
             s = conformance.summarize(own)
-            tried[folder] = s["checked"]["total"] > 0 and not starts_elsewhere(s, classes)
-        return tried[folder]
+            tried[folder] = (s["checked"]["total"] > 0 and not starts_elsewhere(s, classes), s["conformant"])
+        here, conformant = tried[folder]
+        return here and (conformant > 0 or not own_folder)
 
     units = _whole_units(out)
     found, not_tried = set(), 0
@@ -245,12 +248,13 @@ def find_starts(profile, listing: Path, out: Path, work: Path) -> dict:
         if len(tried) >= START_TRIES and any(f not in tried for f in folders):
             not_tried += 1
             continue
-        hit = next((f for f in folders if starts(f)), None)
+        hit = next((f for f in folders if starts(f, f == unit)), None)
         if hit:
             found.add(hit)
     return {"starts_at": sorted(found)[:START_CAP], "starts_more": max(0, len(found) - START_CAP),
             "starts_not_tried": not_tried, "units_below": len(units),
-            "names_units": any(r.grain == "component" for r in profile.rules)}
+            "names_units": any(r.grain == "component" for r in profile.rules),
+            "unit_directly_below": any("/" not in u for u in units)}
 
 
 def check_profile(profile_id: str, listing: Path, work: Path, dirs: list[str] | tuple = (), keep: bool = False) -> dict:

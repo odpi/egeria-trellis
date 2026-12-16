@@ -239,6 +239,10 @@ for (const [name, over, words] of [
     '. It was found at: store/a and 4 more. Make one of these a resource of its own to check it there. 2 more places were not tried.'],
   ['nothing below', {}, ', and nothing it describes was found below.'],
   ['things below but no start', { units_below: 1 }, '. 1 thing it describes was recognised below, but no folder where the layout starts.'],
+  ['one directly below, which may only be misnamed', { starts_at: ['tablet_run1'], units_below: 1, unit_directly_below: true },
+    ". It was found at: tablet_run1. Make it a resource of its own to check it there. Or, if this is the right folder, check that folder's name."],
+  ['one directly below that is no start', { units_below: 1, unit_directly_below: true },
+    ". 1 thing it describes was recognised below, but no folder where the layout starts. Or, if this is the right folder, check that folder's name."],
   ['a profile that names no units', { names_units: false },
     '. This profile does not name anything to look for below, so Resource Explorer cannot say where it starts.'],
 ]) {
