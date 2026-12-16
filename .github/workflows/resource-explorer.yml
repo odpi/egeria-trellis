@@ -82,7 +82,8 @@ jobs:
         # pgvector's own image, not plain postgres: test_integration_pgvector.py
         # creates real vector columns and an HNSW index, which need the
         # extension present. pg17 matches the shared dev instance.
-        image: pgvector/pgvector:pg17
+        # From Google's mirror of Docker Hub: Docker Hub limits how often a runner may download without a login.
+        image: mirror.gcr.io/pgvector/pgvector:pg17
         env:
           POSTGRES_USER: egeria_advisor
           POSTGRES_PASSWORD: advisor
