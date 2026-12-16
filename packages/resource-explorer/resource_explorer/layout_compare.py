@@ -51,6 +51,7 @@ Nothing here writes to Egeria.
 """
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import os
@@ -117,6 +118,7 @@ MOUNTS_UNKNOWN_STATES = ("mounts_unknown",)
 GAP_ROWS = {
     1: {"owner": "Egeria", "direction": "Egeria to add a conditional requirement"},
     5: {"owner": "the project owner, then Egeria", "direction": "undecided, per check family"},
+    10: {"owner": "Egeria", "direction": "none planned: a layout accepts a name in every folder of a kind, or in none"},
     13: {"owner": "the project owner, then Egeria", "direction": "undecided: a grid declaration in Egeria's layout, "
                                                                 "or Resource Explorer findings only"},
 }
@@ -455,12 +457,21 @@ def pair(re_findings: list[dict], egeria_findings: list[dict], *, hints: dict | 
     return {"agree": agree, "disagreement": disagree}
 
 
+def _accepted_everywhere(path: str, not_carried: dict) -> bool:
+    """Whether `path` is a file the gap 10 row names (`files`, globs) below a folder it names (`folders`)."""
+    *above, name = path.split("/")
+    return (any(fnmatch.fnmatchcase(name, glob) for glob in not_carried["files"])
+            and not set(above).isdisjoint(not_carried["folders"]))
+
+
 def known_gaps(re_kept_findings: list[dict], not_carried: list[dict]) -> list[dict]:
     """Resource Explorer's own findings (the kept layout check, `layout_drift`) that Egeria's layouts cannot make:
-    gap 1 (a required item with a condition), gap 5 (content checks, name grammars, not-checked sets), gap 13 (grid
-    duplicate and off-grid). Each row names its gap, owner and direction (REV-1 §2)."""
+    gap 1 (a required item with a condition), gap 5 (content checks, name grammars, not-checked sets), gap 10 (a file
+    name the profile hides in most folders and not in some, which the layout accepts in all), gap 13 (grid duplicate
+    and off-grid). Each row names its gap, owner and direction (REV-1 §2)."""
     gap1_rules = {str(n.get("item") or "") for n in not_carried if n.get("gap") == 1}
     gap5_rules = {str(n.get("item") or "").split(" ")[0] for n in not_carried if n.get("gap") == 5}
+    shown_in_some = [n for n in not_carried if n.get("gap") == 10 and n.get("files") and n.get("folders")]
     out = []
     for f in re_kept_findings:
         status, kind, rule = str(f.get("status") or ""), str(f.get("kind") or ""), str(f.get("rule_id") or "")
@@ -470,6 +481,8 @@ def known_gaps(re_kept_findings: list[dict], not_carried: list[dict]) -> list[di
             gap = 5
         elif status == "missing" and rule in gap1_rules:
             gap = 1
+        elif status == "unexpected" and any(_accepted_everywhere(str(f.get("path") or ""), n) for n in shown_in_some):
+            gap = 10
         else:
             continue
         out.append({"gap": gap, **GAP_ROWS[gap], "finding_id": str(f.get("finding_id") or ""),
