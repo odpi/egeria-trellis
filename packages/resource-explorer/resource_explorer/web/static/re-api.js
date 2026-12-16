@@ -300,6 +300,10 @@ export const getFilesystemRootFolder = (slug) =>
 export const attachFilesystemRoot = (slug) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/attach-root`);
 
+/** Whether this person may type an S3 file system's key in again: {can_press, refusal, owner}. Never the key. */
+export const getFilesystemStoredKey = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/stored-key`);
+/** Type the key in again: tried first, stored only if it works. The key goes in the body and nowhere else. */
+export const putFilesystemStoredKey = (slug, key) => put(`/api/filesystems/${encodeURIComponent(slug)}/stored-key`, key);
 /** Files step 2: who can read the path, and so who leads the folder survey. `GET` reads the stored probe rows (no
  *  Egeria call); `POST` runs the probe now. Both answer `{ state: egeria | re_only | undecided | not_checked,
  *  sentence, checked_date, surveyor, why, decided }`. */
