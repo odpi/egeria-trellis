@@ -17,6 +17,10 @@ from resource_explorer.registry import ProjectRegistry
 log = logging.getLogger(__name__)
 
 
+#: Answers written from the activity log as it is now, for the person asking: asked again each time, never kept.
+NEVER_CACHED = frozenset({QueryIntent.SURVEY_META})
+
+
 class RAGSystem:
     """
     Orchestrates the full query pipeline:
@@ -36,7 +40,7 @@ class RAGSystem:
     def query(self, query: str, resource_slug: str | None = None) -> str:
         intent = self.processor.classify(query)
 
-        cached = self.cache.get(query, resource_slug, intent.value)
+        cached = self.cache.get(query, resource_slug, intent.value) if intent not in NEVER_CACHED else None
         if cached:
             threading.Thread(
                 target=self._track,
@@ -64,7 +68,8 @@ class RAGSystem:
         if usage_snapshot:
             log.info("rag query (%s) llm usage: %s", intent.value, usage_snapshot)
 
-        self.cache.set(query, resource_slug, intent.value, response)
+        if intent not in NEVER_CACHED:
+            self.cache.set(query, resource_slug, intent.value, response)
 
         threading.Thread(
             target=self._track,
@@ -138,7 +143,7 @@ class RAGSystem:
         intent = self.processor.classify(query)
         query_hash = hashlib.sha256(query.encode()).hexdigest()[:16]
 
-        cached = self.cache.get(query, resource_slug, intent.value)
+        cached = self.cache.get(query, resource_slug, intent.value) if intent not in NEVER_CACHED else None
         if cached:
             yield cached
             yield {"_done": True, "intent": intent.value, "hash": query_hash, "cached": True}
@@ -147,7 +152,8 @@ class RAGSystem:
         if intent != QueryIntent.GENERAL:
             # Agent paths: run to completion, then yield
             response, chunk_refs = self._route(query, intent, resource_slug)
-            self.cache.set(query, resource_slug, intent.value, response)
+            if intent not in NEVER_CACHED:
+                self.cache.set(query, resource_slug, intent.value, response)
             threading.Thread(
                 target=self._track,
                 args=(query, intent, resource_slug, response, 0, False, chunk_refs),

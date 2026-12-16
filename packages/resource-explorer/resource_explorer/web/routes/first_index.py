@@ -49,8 +49,15 @@ def queue(body: QueueBody) -> dict:
     """Queue first indexes for the named repositories. Each is its own run row, in the order given.
 
     A refused one (already indexed, already queued, unknown) comes back in `refused` with its sentence; the rest are
-    queued regardless. A request with nobody signed in is refused whole: a first index needs a person's recorded yes.
+    queued regardless. So does one the person may not start work on, with the reason (status 403); the request is a 403
+    only when that is the answer for every one. A request with nobody signed in is refused whole: a first index needs a
+    person's recorded yes.
     """
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.egeria_roles import with_your_role
+    from resource_explorer.workflows.egeria_work_access import all_refused_words
+    from resource_explorer.zone_access import EgeriaAccessReader
+
     who = _requested_by()
     if not who.strip():
         raise HTTPException(status_code=401, detail=fi.NO_REQUESTER_REFUSAL)
@@ -59,22 +66,34 @@ def queue(body: QueueBody) -> dict:
     registry = _registry()
     batch_id = body.batch_id or (str(uuid.uuid4()) if len(body.slugs) > 1 or body.path != "single" else "")
     queued, refused = [], []
+    reader = EgeriaAccessReader()      # one press: controls and accounts read once
     for slug in dict.fromkeys(body.slugs):
         try:
             queued.append({"slug": slug, **fi.queue(registry, slug, requested_by=who, batch_id=batch_id,
-                                                    batch_total=body.batch_total or len(body.slugs), path=body.path)})
+                                                    batch_total=body.batch_total or len(body.slugs), path=body.path,
+                                                    reader=reader)})
         except fi.FirstIndexRefused as exc:
             refused.append({"slug": slug, "reason": str(exc), "status": exc.status})
     log.info("first index: %s said yes to %d (refused %d), batch %s, path %s", who, len(queued), len(refused),
              batch_id or "-", body.path)
-    return {"queued": queued, "refused": refused, "batch_id": batch_id}
+    not_permitted = [(r["slug"], r["reason"]) for r in refused if r["status"] == 403]
+    who_can = with_your_role(fi.WHO_CAN, caller()) if not_permitted else ""
+    if not_permitted and len(not_permitted) == len(refused) and not queued:
+        raise HTTPException(status_code=403, detail=f"{all_refused_words(not_permitted)}. {who_can}")
+    return {"queued": queued, "refused": refused, "batch_id": batch_id, "who_can": who_can}
 
 
 @router.post("/withdraw/{run_id}")
 def withdraw(run_id: str) -> dict:
-    """Take a yes back. Allowed only until the repository has started; after that nothing interrupts it (409)."""
-    if not fi.withdraw(_registry(), run_id):
-        raise HTTPException(status_code=409, detail="That repository has already started indexing, or was never queued.")
+    """Take a yes back: your own, or one on a repository you may start work on (else 403). Allowed only until the
+    repository has started; after that nothing interrupts it (409, with what became of it). 404: no such first index, or
+    one on a repository you cannot see."""
+    registry = _registry()
+    refused = fi.withdraw_refusal(registry, registry.get_run(run_id), _requested_by())
+    if refused is not None:
+        raise HTTPException(status_code=refused.status, detail=str(refused))
+    if not fi.withdraw(registry, run_id):
+        raise HTTPException(status_code=409, detail=fi.not_withdrawn_words(registry.get_run(run_id)))
     return {"run_id": run_id, "state": "withdrawn"}
 
 

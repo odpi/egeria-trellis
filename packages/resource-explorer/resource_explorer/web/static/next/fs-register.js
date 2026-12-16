@@ -23,7 +23,7 @@
  * Remote reach (outcome 3, S3 slice 2026-11-02): "Where it is" chooses a local mount or an S3 bucket. The S3 fields
  * are endpoint URL (blank = AWS), region, bucket, root prefix, path style, TLS verify, and the credential source:
  * a public bucket, a key held in the secrets store (typed here, sent once, held by reference only), or the server's
- * host profile. "Check reach" makes one list call before Register and shows the outcome sentence or the refusal.
+ * host profile (its endpoint is the profile's own, so the form offers none). "Check reach" makes one list call before Register and shows the outcome sentence or the refusal.
  * When no secrets store is configured the form says so BEFORE the press and holds Register for a typed key.
  */
 import { esc, state, ensureResourceListLoaded, refreshGroupsAndSidebar, selectResourceFromChat }
@@ -51,6 +51,7 @@ export const FS_REGISTER_WORDS = {
   credNone: 'None · a public bucket',
   credKey: 'A key held in the secrets store',
   credProfile: "This server's host profile",
+  profileNote: 'Reaches AWS, or the endpoint_url set in this profile on the server. For another store, set it there or use a key.',
   keyNote: 'The key is sent once and held in the secrets store by reference; the registry keeps only the last four characters of its id (…XXXX), never the id or the secret.',
   noStore: 'no secrets store is configured on this server · a key cannot be held · choose a public bucket or a host profile',
   checkReach: 'Check reach',
@@ -228,11 +229,12 @@ export function s3Html(field) {
         </div>
         <div class="mt-s2"><span class="text-caveat text-ink-muted">${esc(FS_REGISTER_WORDS.keyNote)}</span></div>`)
     : kind === 'profile'
-      ? `<div class="mt-s2">${field('Profile name (blank = default)', '', s3Input('credential_ref', 'analytics-ro'))}</div>`
+      ? `<div class="mt-s2">${field('Profile name (blank = default)', '', s3Input('credential_ref', 'analytics-ro'))}</div>
+        <div class="mt-s2"><span data-fs-profile-note class="text-caveat text-ink-muted">${esc(FS_REGISTER_WORDS.profileNote)}</span></div>`
       : '';
   return `
     <div class="mt-s2 grid grid-cols-2 gap-s2">
-      ${field('Endpoint URL (blank = AWS)', '', s3Input('endpoint_url', 'http://127.0.0.1:8200'))}
+      ${kind === 'profile' ? '' : field('Endpoint URL (blank = AWS)', '', s3Input('endpoint_url', 'http://127.0.0.1:8200'))}
       ${field('Region', '', s3Input('region', 'us-east-1'))}
     </div>
     <div class="mt-s2 grid grid-cols-2 gap-s2">
@@ -255,7 +257,7 @@ export function s3Html(field) {
 export function s3Payload(f) {
   const key = f.credential_kind === 'secret_ref';
   return {
-    protocol: 's3', endpoint_url: f.endpoint_url, region: f.region, bucket: f.bucket, root_prefix: f.root_prefix,
+    protocol: 's3', endpoint_url: f.credential_kind === 'profile' ? '' : f.endpoint_url, region: f.region, bucket: f.bucket, root_prefix: f.root_prefix,
     path_style: !!f.path_style, tls_verify: !!f.tls_verify, credential_kind: f.credential_kind,
     credential_ref: f.credential_kind === 'profile' ? f.credential_ref : '',
     access_key_id: key ? f.access_key_id : '', secret_access_key: key ? f.secret_access_key : '',

@@ -136,9 +136,9 @@ def test_more_findings_than_are_kept_keeps_none_and_says_how_many(monkeypatch):
     assert rec["findings"] is None and rec["too_many"] > 1
 
 
-def test_a_run_that_checked_no_profile_hands_over_nothing():
+def test_a_profile_that_only_recognises_hands_over_its_units_and_no_findings():
     r = _run(BIDS, chosen=("code-repo",))
-    assert S.KEPT_VALUE_KEY not in r.get("value", {})
+    assert set(json.loads(r["value"][S.KEPT_VALUE_KEY])["code-repo"]) == {"units"}
 
 
 def test_the_value_key_the_host_takes_out_is_the_steps():

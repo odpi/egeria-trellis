@@ -251,6 +251,8 @@ EXEMPT = {
 }
 #: Exempt routes that do read investigation data, only through reads scoped to the viewer (signed out: nothing private).
 READS_SCOPED_BY_VIEWER = {
+    "discovery.import_status": "an import's progress: run_rights.Viewer hides every row on a private resource from a "
+                               "signed-out caller",
     "filesystems.sub_resource_options": "names the parent's holding investigations through "
                                         "resource_rights.holding_investigations, which reads a signed-out caller as "
                                         "nobody (pinned above)",

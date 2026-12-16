@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, model_serializer
 
 from resource_explorer import decision_log
@@ -428,13 +428,22 @@ def _remote_summary(fs) -> dict:
     return {"protocol": fs.protocol, "location": st.location, "credential_name": st.credential_name()}
 
 
+#: The refusal for a host profile given with an endpoint.
+PROFILE_HAS_ITS_ENDPOINT = ("A host profile is used only with AWS, or with the endpoint_url set in that profile on this server: "
+                            "leave the endpoint URL blank. For another store (MinIO), set endpoint_url in the profile, or "
+                            "give a key.")
+
+
 def _s3_settings(slug: str, f: S3Fields):
-    """The mechanism settings a form describes. A typed key is named by the ref it WILL be held under."""
-    from resource_explorer.reach_mechanisms import CREDENTIAL_SECRET_REF, ReachError
+    """The mechanism settings a form describes. A typed key is named by the ref it WILL be held under. A host profile's
+    endpoint comes from the host (boto3 reads `endpoint_url` from the profile), never from the form."""
+    from resource_explorer.reach_mechanisms import CREDENTIAL_PROFILE, CREDENTIAL_SECRET_REF, ReachError
     from resource_explorer.reach_mechanisms.s3 import S3Settings, secret_ref
 
     kind = (f.credential_kind or "none").strip()
     ref = (f.credential_ref or "").strip()
+    if kind == CREDENTIAL_PROFILE and f.endpoint_url.strip():
+        raise HTTPException(status_code=400, detail=PROFILE_HAS_ITS_ENDPOINT)
     if kind == CREDENTIAL_SECRET_REF:
         ref = secret_ref(ProjectRegistry._normalize_slug(slug) if slug else "new")
     try:
@@ -587,8 +596,8 @@ def register_filesystem(registration: FileSystemRegistration):
 
 
 def _register_s3(registry: ProjectRegistry, registration: FileSystemRegistration) -> FileSystemSummary:
-    """An S3 file system. A typed key goes to the secrets store FIRST (refused when none is configured, before any row is
-    written); the registry keeps only its reference and the key id's last four characters (W42). Then the reach check
+    """An S3 file system. A key is always typed, and goes to the secrets store FIRST (refused when none is configured, before any
+    row is written); the registry keeps only its reference and the key id's last four characters (W42). Then the reach check
     runs and is recorded."""
     from resource_explorer import file_reach
     from resource_explorer.reach_mechanisms import CREDENTIAL_SECRET_REF, ReachError
@@ -599,18 +608,11 @@ def _register_s3(registry: ProjectRegistry, registration: FileSystemRegistration
     provenance = _provenance_fields(registration)       # refused before a key is stored
     settings = _s3_settings(registration.slug, registration)
     if settings.credential_kind == CREDENTIAL_SECRET_REF:
-        if registration.secret_access_key.strip():
-            try:
-                store_key(ProjectRegistry._normalize_slug(registration.slug), registration.access_key_id,
-                          registration.secret_access_key, registration.session_token)
-            except ReachError as exc:
-                raise HTTPException(status_code=400, detail=str(exc))
-        else:
-            from resource_explorer import omsecrets_store
-
-            if not omsecrets_store.has_collection(settings.credential_ref):
-                raise HTTPException(status_code=400, detail=(
-                    f"the secrets store holds no key named {settings.credential_ref!r}: type the key to hold it"))
+        try:
+            store_key(ProjectRegistry._normalize_slug(registration.slug), registration.access_key_id,
+                      registration.secret_access_key, registration.session_token)
+        except ReachError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
     fs = FileSystemEntity(
         slug=registration.slug, display_name=registration.display_name,
         local_mount_point=settings.location, canonical_mount_point=settings.location,
@@ -1703,6 +1705,19 @@ def get_filesystem_layout_drift(slug: str) -> dict:
     return layout_drift.compare(registry, slug)
 
 
+@router.get("/{slug}/layout-units")
+def get_filesystem_layout_units(slug: str, limit: int | None = Query(default=None, ge=0)) -> dict:
+    """The units (campaigns, design points, packages) the newest kept layout check recognised, per profile, with the
+    walk they came from; or in words why there are none to list. Every unit unless `limit` is given (`more` counts the
+    rest); secret-looking names withheld. RE's own rows: no Egeria call, no file of the tree opened."""
+    from resource_explorer import layout_units
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return layout_units.units_of(registry, slug, limit)
+
+
 @router.put("/{slug}/layout-profiles")
 def put_filesystem_layout_profiles(slug: str, body: LayoutProfilesBody, request: Request) -> dict:
     """Replace the chosen set (an empty list clears it). Signed out is 401, then an unknown file system 404, then no write
@@ -1744,6 +1759,11 @@ class LayoutWithdrawBody(BaseModel):
     profile_id: str
 
 
+#: Said before the press, beside a layout that Resource Explorer found does not start at this folder.
+LAYOUT_NOT_HERE_WARNING = ("Resource Explorer's newest check found that this layout doesn't start at this folder. Egeria would "
+                           "check it from the same folder, so its result would not be useful.")
+
+
 def _layout_publish_blocked(registry: ProjectRegistry, fs) -> str:
     """Why publishing a layout cannot help this file system, in #1219's words, or '': Egeria must hold its root folder
     and reach it, or there is nothing for Egeria's folder survey to check (Lab, an RE-led reach, no root asset)."""
@@ -1773,7 +1793,9 @@ def _layout_folder_zones(folder_guid: str, reader=None) -> list[str]:
 def get_filesystem_layout_publish(slug: str) -> dict:
     """Per chosen profile: whether it can be published, what Egeria will not check (`not_carried`), the names that
     would be written and their zones, and its state in Egeria (not published, published with mode, when and by whom,
-    withdrawn, two rules, not publishable). Reads Egeria; writes nothing."""
+    withdrawn, two rules, not publishable). `warning` when Resource Explorer's newest check found that the layout does
+    not start at this folder: Egeria would check it from the same place. It never blocks. Reads Egeria; writes nothing."""
+    from resource_explorer import layout_drift
     from resource_explorer import layout_profile_choice as lpc
     from resource_explorer import layout_publish as lp
 
@@ -1792,6 +1814,7 @@ def get_filesystem_layout_publish(slug: str) -> dict:
         except Exception as exc:  # noqa: BLE001 - said on every row, never "not published"
             read_error = f"Egeria could not be read ({type(exc).__name__}: {' '.join(str(exc).split())[:200]})"
     records = lp.last_records(registry, slug)
+    elsewhere = layout_drift.not_here(registry, slug)
     rows = []
     for p in preps:
         if read_error and p.state == lp.PUBLISHABLE:
@@ -1804,6 +1827,8 @@ def get_filesystem_layout_publish(slug: str) -> dict:
                 "layout": p.layout_qn, "segments": p.segment_count(), "layout_zones": p.profile_zones,
                 "rules": {m: p.rule_qn(m, folder_zones or []) for m in lp.MODES} if folder_zones is not None else {},
                 "rule_zones": folder_zones}
+            if p.profile_id in elsewhere:
+                row["warning"] = LAYOUT_NOT_HERE_WARNING
         rows.append(row)
     return {"slug": slug, "blocked": blocked, "folder_guid": folder_guid, "folder_zones": folder_zones,
             "modes": list(lp.MODES), "default_mode": lp.DEFAULT_MODE, "profiles": rows}

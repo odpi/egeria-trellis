@@ -970,7 +970,7 @@ function wireWhoamiButton() {
   const btn = $('whoami');
   if (!btn) return;
   whoamiButtonWired = true;
-  btn.addEventListener('click', () => openConnectionPopover(document, btn, { me: { user_id: signedInUser() } }));
+  btn.addEventListener('click', () => openConnectionPopover(document, btn, { me: { ...state.me, user_id: signedInUser() } }));
 }
 
 /** Activity is a persistent header surface, not a STAGES entry (see

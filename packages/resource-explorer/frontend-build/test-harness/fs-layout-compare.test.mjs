@@ -221,6 +221,38 @@ test('no own check line without a kept check that ran for the profile, or withou
   }
 });
 
+test("what only Egeria reports is listed apart from Agree, by its reason", async () => {
+  const only = (path, why) => ({ finding_id: path, violationType: 'UNEXPECTED_DIRECTORY', offendingPath: path, resource_explorer: {}, egeria: {}, only: 'egeria', why });
+  const result = { ...RESULT, counts: { ...RESULT.counts, egeria_only: 3 }, full_check: { state: 'ran', words: '' },
+    egeria_only: [only('x/a=1', 'incomplete'), only('x/a=2', 'incomplete'), only('x/run.log', 'hidden')] };
+  const { host } = await setUp(CMP([{ ...STORED, counts: result.counts, result }]));
+  const line = (why) => host.querySelector(`[data-fs-compare-count="egeria_only_${why}"]`);
+  assert.match(text(line('incomplete')), /^Only Egeria reports this: the published layout is incomplete 2 · show 2\s?x\/a=1 · UNEXPECTED_DIRECTORY\s?x\/a=2 · UNEXPECTED_DIRECTORY$/);
+  assert.match(text(line('hidden')), /^Only Egeria reports this: this layout tells Resource Explorer to leave it out 1 · show 1/);
+  assert.match(text(host.querySelector('[data-fs-compare-count="agree"]')), /^Agree 2 /);
+});
+
+test("nothing is drawn for only Egeria when there is none or for an older comparison; a full check that did not run is said", async () => {
+  for (const extra of [{}, { egeria_only: [], full_check: { state: 'ran', words: '' } }]) {
+    const { host } = await setUp(CMP([{ ...STORED, result: { ...RESULT, ...extra } }]));
+    assert.equal(host.querySelector('[data-fs-compare-count^="egeria_only"], [data-fs-compare-full-not-run]'), null);
+  }
+  const { host } = await setUp(CMP([{ ...STORED, result: { ...RESULT, egeria_only: [], full_check: { state: 'not_run', words: 'the full check could not run (synthetic)' } } }]));
+  assert.equal(text(host.querySelector('[data-fs-compare-full-not-run]')), 'the full check could not run (synthetic)');
+});
+
+test("a layout that does not start here says so beside the two scores", async () => {
+  const words = "Resource Explorer's own check didn't apply: this layout doesn't start at this folder";
+  const result = { ...RESULT, counts: { ...RESULT.counts, known_gap: null }, known_gap: [], re_check: { state: 'not_here', run_id: 'r', words } };
+  const { host } = await setUp(CMP([{ ...STORED, counts: result.counts, result }]));
+  const scores = host.querySelector('[data-fs-compare-scores]');
+  assert.equal(text(scores.firstElementChild), "This layout doesn't start at this folder, so neither score says how well the data follows it.");
+  assert.equal(scores.querySelectorAll('[data-fs-compare-score]').length, 2, 'both engines ran, so both scores stay');
+  assert.match(text(host.querySelector('[data-fs-compare-gap-unknown]')), /own check didn't apply/);
+  const plain = await setUp(CMP([STORED]));
+  assert.equal(plain.host.querySelector('[data-fs-compare-scores-not-here]'), null);
+});
+
 test('several layout rules: the rules are named and the card never sends the user to survey again', async () => {
   const words = "Not compared: Egeria's newest folder survey checked this folder against 2 layout rules "
     + "(trial-Nested-Campaign-Rule, trial-Nested-Readme-Rule), and none of them is this profile's";

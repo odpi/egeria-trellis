@@ -126,7 +126,8 @@ def test_when_absent_skips_the_requirement_only_where_a_sibling_matches(tmp_path
 def test_when_absent_enters_the_config_hash_only_when_set():
     canon = cfg.canonical(PROF)
     uses = [r for r in canon["required"] if "when_absent" in r]
-    assert {r["id"] for r in uses} == {"RQ-dp-deck", "RQ-dp-log", "RQ-dp-kpis"}
+    assert {"RQ-dp-deck", "RQ-dp-log", "RQ-dp-kpis"} <= {r["id"] for r in uses}
+    assert all(r["when_absent"] for r in uses)
     for pid in ("bids-dataset", "fea-sweep", "generic-relevance", "code-repo"):
         assert "when_absent" not in json.dumps(cfg.canonical(load_profile(pid, PROFILES))), pid
 

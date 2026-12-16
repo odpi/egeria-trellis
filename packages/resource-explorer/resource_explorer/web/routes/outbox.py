@@ -128,11 +128,12 @@ def retry_outbox_element(row_id: int, request: Request) -> dict:
 
 
 @router.post("/purge")
-def purge_completed(older_than_days: int = 14) -> dict:
+def purge_completed(request: Request, older_than_days: int = 14) -> dict:
     """Drop completed rows past the retention window.
 
     Only 'done' rows — superseded ones are kept as the record, dead ones still need a human and pending ones are live
     work. See `purge_outbox_completed`.
     """
+    admin_auth.require_admin(request)     # as a retry: admin only
     removed = ProjectRegistry().purge_outbox_completed(older_than_days=older_than_days)
     return {"removed": removed, "older_than_days": older_than_days}

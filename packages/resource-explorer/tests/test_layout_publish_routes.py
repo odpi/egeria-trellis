@@ -68,10 +68,22 @@ def test_the_card_read_writes_nothing_and_says_each_profiles_state(api, registry
     rows = {p["profile_id"]: p for p in r.json()["profiles"]}
     assert rows["cae-sweep"]["state"] == lp.NOT_PUBLISHED and rows["cae-sweep"]["not_carried"]
     will = rows["cae-sweep"]["will_write"]
-    assert will["layout"].startswith("TrellisRE::DirectorySchemaType::cae-sweep::") and will["segments"] == 27
+    assert will["layout"].startswith("TrellisRE::DirectorySchemaType::cae-sweep::") and will["segments"] == 43
     assert will["layout_zones"] == [] and will["rule_zones"] == [] and set(will["rules"]) == set(lp.MODES)
     assert rows["bids-dataset"]["state"] == lp.NOT_PUBLISHABLE and rows["bids-dataset"]["kind"] == lp.REFUSED
     assert rows["code-repo"]["state"] == lp.NOT_PUBLISHABLE and rows["code-repo"]["words"] == lp.EMPTY_WORDS
+
+
+@pytest.mark.usefixtures("signed_in_caller")
+def test_a_layout_that_does_not_start_here_is_warned_about_and_can_still_be_published(api, registry, egeria):
+    client, headers = api
+    _choose(registry, "cae-sweep")
+    assert "warning" not in client.get(f"{BASE}/layout-publish").json()["profiles"][0]
+    registry.record_layout_findings_run(SLUG, "r1", [{"profile_id": "cae-sweep", "state": "not_here"}])
+    (row,) = client.get(f"{BASE}/layout-publish").json()["profiles"]
+    assert "doesn't start at this folder" in row["warning"] and row["state"] == lp.NOT_PUBLISHED and egeria.writes == []
+    r = client.post(f"{BASE}/layout-publish", json={"profile_id": "cae-sweep", "mode": "advisory"}, headers=headers)
+    assert r.status_code == 200 and r.json()["state"] == "published", r.text
 
 
 @pytest.mark.usefixtures("signed_in_caller")
@@ -181,6 +193,6 @@ def test_the_queued_run_publishes_as_the_presser_and_says_its_progress(registry,
         out = filesystems.queued_layout_publish(SLUG, req)
     finally:
         filesystem_press._progress.reset(token)
-    assert out["state"] == lp.PUBLISHED and "segments 27 of 27" in said
+    assert out["state"] == lp.PUBLISHED and "segments 43 of 43" in said
     assert lp.last_records(registry, SLUG)["cae-sweep"]["author"] == "l4-tester"
     assert filesystems.queued_layout_publish.press_meta[2] is True

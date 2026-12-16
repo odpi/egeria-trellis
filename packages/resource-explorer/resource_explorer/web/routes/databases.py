@@ -565,6 +565,8 @@ async def update_database_credentials(slug: str, req: DatabaseCredentialsUpdate)
     database = registry.get_database(slug, allow_unreadable=True)
     if not database:
         raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
+    from resource_explorer.web.routes.curate import authorize_resource_write
+    await authorize_resource_write(registry, "database", slug, write="decision")
 
     # Connect test BEFORE anything is stored or projected, against this
     # database's own host/port/database_name; off the event loop. No bypass.
@@ -1015,6 +1017,10 @@ class PublishRequest(BaseModel):
     db_pwd: str = ""
 
 
+#: The refusal for a publish as another database user with no password given.
+STORED_USER_ONLY = "The stored password is used only with the stored user. To publish with a different one, give its password too."
+
+
 class PublishResult(BaseModel):
     """Result of publishing a database survey to Egeria."""
     status: str
@@ -1072,6 +1078,8 @@ async def publish_database_survey(slug: str, req: PublishRequest = PublishReques
     # Brief Z round 2: the database's element, every operation a publish performs.
     from resource_explorer.web.routes.curate import authorize_resource_write
     await authorize_resource_write(registry, "database", slug, publish=True)
+    if req.db_user and req.db_user != database.db_user and not req.db_pwd:
+        raise HTTPException(status_code=400, detail=STORED_USER_ONLY)
 
     # The latest MEASURED row, never merely the latest row (false-zero
     # hotfix, 2026-09-30): a newer empty/egeria-published row must not be

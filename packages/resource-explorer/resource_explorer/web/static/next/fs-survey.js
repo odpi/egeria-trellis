@@ -30,7 +30,7 @@ import { esc, state } from '/static/next/app.js';
 import { shortGuid } from '/static/next/guid-label.js';
 import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystemReach, runWalkExtensions,
   runFileProfiles, readFileProfilesFromEgeria, publishFileProfiles, publishChosenMeasures, runFilesystemAnalysis, runNarrativeDocs, runClassMatch,
-  pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, getFilesystemLayoutDrift, putFilesystemLayoutProfiles,
+  pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, getFilesystemLayoutDrift, getFilesystemLayoutUnits, putFilesystemLayoutProfiles,
   getFilesystemLayoutPublish, publishFilesystemLayout, withdrawFilesystemLayout, getFilesystemLayoutCompare, compareFilesystemLayout,
   queueFilesystemPress, listActivity, runFilesystemStageSurvey, runFilesystemDerive, runFilesystemWithPrerequisites,
   getHashBeyondLimits, startHashBeyondLimits, cancelHashBeyondLimits } from '/static/re-api.js';
@@ -38,7 +38,7 @@ import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, follow
 import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, askMessage, lastRunWords, runStageSurvey, promoteFormHtml, promoteBody } from '/static/next/fs-stage-survey.js';
 import { getSubResourceOptions, makeSubResource } from '/static/re-api.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
-import { LAYOUT_STEP, LAYOUT_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, layoutAnswer, layoutRows, layoutBodyHtml, wireLayoutPicks } from '/static/next/fs-layout-profiles.js';
+import { LAYOUT_STEP, LAYOUT_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, layoutAnswer, layoutRows, layoutBodyHtml, wireLayoutPicks, UNITS_SHOWN } from '/static/next/fs-layout-profiles.js';
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
 import { fmtBytesDecimal as fmtBytes } from '/static/next/stages/native-report.js';
 import { whenMs, localTime, daysSince } from '/static/next/format.js';
@@ -430,6 +430,7 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null, o
   const f = ext.folders || {};
   const h = ext.hashing || {};
   const o = ext.owners || {};
+  const own = ext.ownership || null;             // D2/D7: not measured on an SMB or NFS mount, or the caveat beside the counts
   const rows = ext.rows || {};
   const capped = ext.capped_words
     ? `<div data-fs-measures-capped class="text-caveat text-state-warn"><span class="font-glyph" aria-hidden="true">⚠</span> ${esc(ext.capped_words)} · not the whole tree</div>`
@@ -461,10 +462,12 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null, o
       ${statRow('Deepest level', num(f.deepest_folder_depth))}
       ${pair && pair.words ? `<div data-fs-measures-folders>${statRow('Folders', pair.words)}</div>`
     : statRow('Folders holding files', f.folders_with_files == null ? dash : `${num(f.folders_with_files)} · the top folder included; empty folders are not`)}
+      ${own && !own.measured ? `<div data-fs-measures-ownership="not-measured">${statRow('Owners and modes', own.words)}</div>` : `
       ${statRow('Owners', seenThrough(num(o.distinct_owners), fidelity, 'owner'))}
       ${statRow('Groups', seenThrough(num(o.distinct_groups), fidelity, 'group'))}
       ${statRow('World-readable', num(o.world_readable_files))}
       ${statRow('Modes', modes || dash)}
+      ${own && own.words ? `<div data-fs-measures-ownership="caveat" class="text-caveat text-ink-muted">${esc(`owners and modes: ${own.words}`)}</div>` : ''}`}
       ${statRow('Not walked', notWalked || 'none')}
     </div>
     ${h.budget_words ? `<div data-fs-measures-hash-budget class="text-caveat text-state-warn"><span class="font-glyph" aria-hidden="true">⚠</span> ${esc(h.budget_words)}</div>` : ''}
@@ -856,6 +859,7 @@ function layoutSectionHtml(view, fold, layout) {
   const ui = { foldList: !!(layout && layout.foldList), data, error: (layout && layout.error) || view.layout_profiles_error || '', draft: (layout && layout.draft) || new Set((data && data.chosen) || []),
     signedIn: !!whoAmI(), busy: (layout && layout.busy) || '', step, walkKept: derivable(view).includes(LAYOUT_STEP),
     suggest: suggestStepOf(view.derived), suggestWalkKept: derivable(view).includes(SUGGEST_STEP),
+    units: view.layout_units || null, unitsError: view.layout_units_error || '',
     drift: view.layout_drift || null, driftError: view.layout_drift_error || '',
     publish: view.layout_publish || null, publishReadError: view.layout_publish_error || '',
     publishError: (layout && layout.publishError) || '', publishBusy: (layout && layout.publishBusy) || '',
@@ -1003,6 +1007,10 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     if (view) {
       try { view.layout_profiles = await getFilesystemLayoutProfiles(slug); view.layout_profiles_error = ''; } catch (e) {
         view.layout_profiles = null; view.layout_profiles_error = e.message || String(e);
+      }
+      // The units the newest check recognised. A failed read is said under the result, never "none".
+      try { view.layout_units = await getFilesystemLayoutUnits(slug, UNITS_SHOWN); view.layout_units_error = ''; } catch (e) {
+        view.layout_units = null; view.layout_units_error = e.message || String(e);
       }
       // RE layout L3: drift between the two newest kept checks. A failed read is said under the result, never "no change".
       try { view.layout_drift = await getFilesystemLayoutDrift(slug); view.layout_drift_error = ''; } catch (e) {

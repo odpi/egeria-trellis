@@ -51,7 +51,7 @@ MANIFEST = StepManifest(
             nothing_found="Measured: no two hashed files have the same content."),
         extents=[ExtentDeclaration(
             name="duplicate_content",
-            fields=["scope", "Duplicate Sets", "Redundant Files", "Redundant Bytes", "Files Not Hashed",
+            fields=["scope", "Duplicate Sets", "Redundant Files", "Redundant Bytes", "Files Not Hashed", "Coverage",
                     "Files Also Elsewhere", "Matches By File System", "asOf"],
             rows=2, order="duplicates here, then content also held elsewhere",
             truncation="{shown} of {total} results shown", token_cost=300,

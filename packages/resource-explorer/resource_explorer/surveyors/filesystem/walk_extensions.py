@@ -922,14 +922,19 @@ _TEXT = {
 }
 
 
-def extension_specs(sd: dict) -> list[dict]:
+def extension_specs(sd: dict, mount: dict | None = None) -> list[dict]:
     """Neutral annotation specs (the shape `folder_survey_annotations.to_annotations` takes) for the walk's extensions.
     Pure. COUNTS ONLY: no path, file or folder name, owner or group name, hash or narrative text goes into a spec. A section
-    the walk did not measure is left out, never written as zero."""
+    the walk did not measure is left out, never written as zero: owners and modes read on an SMB or NFS mount among them
+    (`walk_mount`). `mount`: what `walk_mount.of_walk` says this walk read; without it, the walk's own record."""
     ext = sd.get("walk_extensions")
     if not ext:
         return []
+    from resource_explorer import walk_mount
     from resource_explorer.surveyors.file_type_profile import EGERIA_ANALYSIS_STEP
+
+    seen_on = walk_mount.ownership(mount or walk_mount.of_walk(sd))
+    caveat = f" Note: {seen_on['words']}." if seen_on["words"] else ""
 
     def spec(name: str, kind: str, **extra) -> dict:
         summary, explanation = _TEXT[name]
@@ -952,17 +957,20 @@ def extension_specs(sd: dict) -> list[dict]:
         out.append(spec(PROFILE_FOLDER_DEPTHS, "profile",
                         value_count={str(h["depth"]): int(h["files"]) for h in fo.get("depth_histogram", [])}))
     ow = ext.get("owners")
-    if ow is not None:
+    if ow is not None and seen_on["measured"]:
         props = strs({"Distinct owners": ow.get("distinct_owners"), "Distinct groups": ow.get("distinct_groups"),
                       "World-readable files": ow.get("world_readable_files")})
         own = spec(CAPTURE_FILE_OWNERSHIP, "measure", resource_properties=props, json_properties=dict(props))
+        own["explanation"] += caveat
         seen = [w for w in ((ext.get("fidelity") or {}).get(s, "") for s in ("owner", "group")) if w]
         if seen:
             # The recorded reach changes who the files seem to belong to (reach_provenance.FIDELITY): said on the report.
             own["explanation"] += " Owners and groups " + "; ".join(dict.fromkeys(seen)) + "."
         out.append(own)
-    if ext.get("modes") is not None:
-        out.append(spec(PROFILE_FILE_MODES, "profile", value_count={str(k): int(v) for k, v in ext["modes"].items()}))
+    if ext.get("modes") is not None and seen_on["measured"]:
+        modes = spec(PROFILE_FILE_MODES, "profile", value_count={str(k): int(v) for k, v in ext["modes"].items()})
+        modes["explanation"] += caveat
+        out.append(modes)
     hs = ext.get("hashing")
     if hs is not None:
         props = strs({

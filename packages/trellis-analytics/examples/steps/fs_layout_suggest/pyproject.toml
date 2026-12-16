@@ -3,7 +3,7 @@ name = "trellis-step-fs-layout-suggest"
 dynamic = ["version"]
 description = "Analytic Library step: suggests the layout profiles that fit a file system, from the names on RE's walk rows only (pyegeria.layout's suggest). Installable on its own; installing it is registering it."
 requires-python = ">=3.12,<4.0"
-dependencies = ["egeria-trellis-analytics>=0.7,<0.8", "trellis-layout", "trellis-step-fs-layout-conformance"]
+dependencies = ["egeria-trellis-analytics>=0.8,<0.9", "trellis-layout", "trellis-step-fs-layout-conformance"]
 
 # Installation is registration: Resource Explorer finds the step through this entry point.
 [project.entry-points."pyegeria.analytics"]

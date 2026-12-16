@@ -1,7 +1,7 @@
 """Resource schedule API — store and retrieve analysis schedules per resource."""
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from resource_explorer import change_check
@@ -163,6 +163,32 @@ def _require_resource(registry, entity_type: str, slug: str) -> None:
         )
 
 
+def _is_gone(registry, entity_type: str, slug: str) -> bool:
+    """Whether what a schedule is on no longer exists. A kind this route cannot look up is not said to be gone."""
+    if entity_type == WORK_LIST_ENTITY:
+        from resource_explorer.work_lists import WorkLists
+
+        return not WorkLists(registry).get(slug)
+    lookup = _RESOURCE_LOOKUP.get(entity_type)
+    return lookup is not None and lookup(registry, slug) is None
+
+
+def _require_schedule_rights(registry, entity_type: str, slug: str, target_kind: str) -> None:
+    """403 unless the caller may put this on a timer, and so take it off."""
+    if entity_type in (WORK_LIST_ENTITY, OPEN_DATA_ENTITY):
+        # A work list's members are checked one by one at each run; an open data check is stored and never published.
+        return
+    # Brief Z2 round 2: a scheduled run publishes what it measures (auto-publish when the resource has an
+    # Egeria Project), so the person creating the schedule must be allowed to publish the resource. Round 3:
+    # they are recorded as `created_by` and every timer run runs as them, so the run re-checks their rights;
+    # a schedule with no creator (from before) follows the no-requester rule.
+    from resource_explorer.web.routes.curate import require_resource_write
+    if target_kind == TARGET_SURVEY:
+        # TR-95: the timer will start this definition's engine actions as them, so it needs `start_action` too.
+        require_resource_write(registry, entity_type, slug, "start_action")
+    require_resource_write(registry, entity_type, slug, "publish")
+
+
 @router.get("/")
 def list_all_schedules() -> list[dict]:
     """Every scheduled analysis across every resource — backs the Admin
@@ -180,11 +206,24 @@ def get_schedules(entity_type: str, slug: str) -> list[dict]:
 
 
 @router.delete("/{entity_type}/{slug}/{analysis_id}")
-def delete_schedule(entity_type: str, slug: str, analysis_id: str) -> dict:
-    """Remove a schedule entirely (vs. disabling it) — useful for cleaning up
-    stale schedules pointing at a resource that no longer exists."""
+def delete_schedule(entity_type: str, slug: str, analysis_id: str, request: Request) -> dict:
+    """Remove a schedule entirely (vs. disabling it): whoever could save it, or an admin when what it is on no longer
+    exists, where there is nothing left to hold a right on."""
     from fastapi import HTTPException
-    if not ProjectRegistry().delete_schedule(entity_type, slug, analysis_id):
+
+    from resource_explorer.web import admin_auth
+    from resource_explorer.web.visibility import signed_in_user_id
+
+    signed_in_user_id(request, words="Sign in to remove a schedule.")
+    registry = ProjectRegistry()
+    entry = next((s for s in registry.get_schedules(entity_type, slug) if s.get("analysis_id") == analysis_id), None)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    if _is_gone(registry, entity_type, slug):
+        admin_auth.require_admin(request)
+    else:
+        _require_schedule_rights(registry, entity_type, slug, entry.get("target_kind") or TARGET_ANALYSIS)
+    if not registry.delete_schedule(entity_type, slug, analysis_id):
         raise HTTPException(status_code=404, detail="Schedule not found")
     return {"status": "success"}
 
@@ -307,17 +346,10 @@ def save_schedule(entity_type: str, slug: str, entry: ScheduleEntry) -> dict:
             return {"status": "unchanged", "entity_type": entity_type, "entity_slug": slug,
                     "analysis_id": entry.analysis_id, "schedule": now,
                     "reason": f"already scheduled {now}, which is at least as often as {entry.schedule}"}
-    if entry.enabled and entity_type not in (WORK_LIST_ENTITY, OPEN_DATA_ENTITY):
-        # (An open data check is stored and never published, so it asks for no Egeria write right.)
-        # Brief Z2 round 2: a scheduled run publishes what it measures (auto-publish when the resource has an
-        # Egeria Project), so the person creating the schedule must be allowed to publish the resource. Round 3:
-        # they are recorded as `created_by` and every timer run runs as them, so the run re-checks their rights;
-        # a schedule with no creator (from before) follows the no-requester rule.
-        from resource_explorer.web.routes.curate import require_resource_write
-        if entry.target_kind == TARGET_SURVEY:
-            # TR-95: the timer will start this definition's engine actions as them, so it needs `start_action` too.
-            require_resource_write(registry, entity_type, slug, "start_action")
-        require_resource_write(registry, entity_type, slug, "publish")
+    # Turning one off asks what removing it does. A save over a survey's schedule asks a survey's rights, whatever it says.
+    was = next((s for s in registry.get_schedules(entity_type, slug) if s.get("analysis_id") == entry.analysis_id), None)
+    survey = TARGET_SURVEY in (entry.target_kind, (was or {}).get("target_kind"))
+    _require_schedule_rights(registry, entity_type, slug, TARGET_SURVEY if survey else TARGET_ANALYSIS)
     registry.save_schedule(
         entity_type=entity_type,
         entity_slug=slug,

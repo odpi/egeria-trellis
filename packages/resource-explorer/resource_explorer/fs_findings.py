@@ -113,8 +113,9 @@ def _count(value) -> int | None:
 def reread(registry, slug: str, step: str, finding: str, run_id: str) -> dict:
     """The finding as the STORED result of `run_id` holds it: {spec, key, count, as_of, files, more, run_id}.
     Raises FindingRefused(409, "this finding is not in that run's result") when the run is not the stored run, or the
-    result is absent, not measured, or 0."""
+    result is absent, not measured, or 0; and 409 with its own words when the result is held back until its step runs again."""
     from resource_explorer.surveyors import survey_step_host
+    from resource_explorer.walk_mount import held_back
 
     spec = spec_for(step, finding)
     absent = FindingRefused(409, "this finding is not in that run's result")
@@ -130,6 +131,8 @@ def reread(registry, slug: str, step: str, finding: str, run_id: str) -> dict:
         state = str(extra.get("resultState") or r.get("result_state") or "")
         values = detail.get("resourceProperties") or {}
         count = _count(values.get(spec.field))
+        if held := held_back(r):
+            raise FindingRefused(409, f"this result cannot be used as it is: it was {held}")
         if state != "measured" or not count or count <= 0:
             continue
         named = values.get("files") if spec.publishes_names and isinstance(values.get("files"), list) else []

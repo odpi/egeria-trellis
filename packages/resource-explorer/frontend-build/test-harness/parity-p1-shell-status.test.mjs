@@ -457,3 +457,36 @@ test('connection: the popover renders the RE identity in Egeria row', async () =
   });
   assert.equal(document.querySelector('[data-conn="RE identity in Egeria"]').textContent, 'created (ProfileIdentity)');
 });
+
+test('prefect: just after a start the line says it is checking, without a warning sign; later it is the warning', async () => {
+  const { document, mod } = await load();
+  const pool = { enabled: true, reachable: true, live_count: 1, dispatch_refused: 'other code', summary: '1 live; other code', runs_locally_words: 'steps run here' };
+  mod.renderBootstrapBanner(document, { ...STATUS({ a: B() }), prefect_pool: { ...pool, starting: true } });
+  const line = document.querySelector('[data-prefect-pool-line="starting"]');
+  assert.match(line.textContent, /Prefect: checking for the worker/);
+  assert.ok(!line.textContent.includes('⚠') && !line.className.includes('warn') && !line.textContent.includes('steps run here'));
+  mod.renderBootstrapBanner(document, { ...STATUS({ a: B() }), prefect_pool: { ...pool, starting: false } });
+  assert.match(document.querySelector('[data-prefect-pool-line="dispatch_refused"]').textContent, /⚠.*other code/);
+});
+
+test('connection: the role is in the panel itself, straight under the name, in the server\'s words', async () => {
+  const { document, mod } = await load();
+  const anchor = document.createElement('button'); document.body.appendChild(anchor);
+  const open = async (me) => {
+    await mod.openConnectionPopover(document, anchor, { me, getInfo: async () => ({ platform_url: 'https://localhost:9443' }), getStatus: async () => STATUS({ a: B() }) });
+    return [...document.querySelectorAll('[data-conn]')].map((d) => [d.dataset.conn, d.textContent]);
+  };
+  for (const words of ['admin, from Egeria at 2026-12-15 02:40 UTC', 'curator, from Egeria at 2026-12-15 02:40 UTC', 'admin (as of 2026-12-14; Egeria not reachable)']) {
+    const rows = await open({ user_id: 'erin', role_words: words, role_allows: 'Start work.', role_note: '' });
+    assert.deepEqual(rows.slice(0, 4).map((r) => r[0]), ['Signed in as', 'Role', 'What it allows', 'View server']);
+    assert.deepEqual([rows[1][1], rows[2][1]], [words, 'Start work.']);
+  }
+  const unread = await open({ user_id: 'erin', role_words: 'user; Egeria refused the read', role_allows: 'Work.', role_note: 'Sign in again.' });
+  assert.deepEqual(unread.slice(1, 4), [['Role', 'user; Egeria refused the read'], ['What it allows', 'Work.'], ['How roles are set', 'Sign in again.']]);
+  for (const me of [null, { authenticated: false, user_id: '' }]) {
+    const out = await open(me);
+    assert.ok(!out.some(([k]) => k === 'Role' || k === 'What it allows' || k === 'How roles are set'));
+  }
+  assert.deepEqual((await open({ user_id: 'erin' }))[1], ['Role', 'not read'], 'an older server');
+  assert.ok([...document.querySelectorAll('[data-conn]')].every((d) => d.className.includes('break-words') && !d.className.includes('break-all')));
+});

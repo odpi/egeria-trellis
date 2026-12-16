@@ -363,3 +363,60 @@ def test_roles_list_prints_the_copies_and_changes_nothing(world, monkeypatch):
         out = CliRunner().invoke(cli.app, ["roles", "list", "erin"])
     assert out.exit_code == 0 and "erin: user, from Egeria at " in out.output
     assert er.read_copy(reg, "erin").role == "admin", "a look from the command line does not change anyone's copy"
+
+
+# ── what the connection panel says under the role ───────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("groups, role, note", [([er.ADMIN_GROUP], "admin", ""), ([er.CURATOR_GROUP], "curator", ""),
+                                                ([], "user", er.ROLE_NOTE)])
+def test_me_says_what_the_role_allows(world, monkeypatch, groups, role, note):
+    _reg, client = world
+    _egeria(monkeypatch, _account(*groups))
+    me = _me(client, _sign_in(client, "re"))
+    assert (me["role"], me["role_allows"], me["role_note"]) == (role, er.ROLE_ALLOWS[role], note)
+
+
+def test_a_kept_role_says_what_it_allows_and_a_role_not_read_says_how_roles_are_set(world, monkeypatch):
+    reg, client = world
+    er.save_copy(reg, "erin", er.role_of_account(_account(er.CURATOR_GROUP)))
+    _egeria(monkeypatch, er.RoleNotReadable("Egeria not reachable"))
+    me = _me(client, _sign_in(client, "re"))
+    assert "(as of " in me["role_words"] and me["role_allows"] == er.ROLE_ALLOWS["curator"] and me["role_note"] == ""
+    _egeria(monkeypatch, er.RoleNotReadable("Egeria refused the read", refused=True))
+    me = _me(client, _sign_in(client, "re"))
+    assert me["role_words"] == "user; Egeria refused the read"
+    assert me["role_allows"] == er.ROLE_ALLOWS["user"] and me["role_note"] == er.ROLE_NOTE
+
+
+def test_signed_out_and_an_install_with_no_egeria_get_no_note(world, monkeypatch):
+    _reg, client = world
+    assert _me(client, {}) == {"authenticated": False}
+    monkeypatch.setattr(er, "egeria_configured", lambda: False)
+    assert er.role_details({})["role_note"] == "", "there are no groups to sign in again for"
+
+
+def test_the_words_match_the_checks(world, monkeypatch):
+    """One line for admin and curator because the checks are one. If either changes, the words must."""
+    from types import SimpleNamespace
+
+    from resource_explorer.a2a_auth import CallerIdentity
+    from resource_explorer.config import FeedbackConfig
+    from resource_explorer.investigation_rights import change_rights
+    from resource_explorer.resource_rights import refusal
+    from resource_explorer.web import admin_auth
+    from resource_explorer.workflows.curate import CURATOR_ROLES
+
+    reg, _client = world
+    assert CURATOR_ROLES == {er.ADMIN, er.CURATOR} and er.ROLE_ALLOWS[er.ADMIN] == er.ROLE_ALLOWS[er.CURATOR]
+    assert "published only by the investigation's owner" in er.ROLE_ALLOWS[er.CURATOR]
+    for role, may in ((er.ADMIN, True), (er.CURATOR, True), (er.USER, False)):
+        who = CallerIdentity("erin", None, "app-jwt", role=role)
+        assert change_rights({"created_by": "owen"}, who)[0] is may
+        assert change_rights({"created_by": "erin"}, who)[0] is True
+        assert (refusal(reg, "filesystem", "share", who) == "") is may
+    # "set separately": the Admin page's check reads the host's list, not the role.
+    monkeypatch.setattr("resource_explorer.auth.get_current_user",
+                        lambda request: {"sub": "erin", "role": "admin", "role_source": "egeria"})
+    request = SimpleNamespace(headers={})
+    assert admin_auth.is_admin_request(request, FeedbackConfig(admin_users=["owen"], admin_token="")) is False
+    assert admin_auth.is_admin_request(request, FeedbackConfig(admin_users=["erin"], admin_token="")) is True

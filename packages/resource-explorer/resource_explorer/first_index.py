@@ -10,6 +10,11 @@ There is no second indexing path.
 **What is stored, and what is not.** No new table or column. The batch is the `runs` rows (their `target` carries the batch
 id, the position among the yeses and the batch size) plus ONE activity row per batch. A repository's state on screen comes
 from its run row and from the persisted collections list (`index_state`), never from the branch the code took.
+
+**Who may say yes** (project owner, 2026-12-15: the same rule as a refresh). Whoever may start work on the repository
+(`start_action`); `queue` asks, so nothing can queue one without it. A yes is taken back by the person who said it, or by
+someone who may start work there (`withdraw_refusal`). A repository in someone else's private investigation answers a
+person the rule refuses as an unknown one does.
 "Skipped" and "not asked" are the dialog's own state: they have no run row, so nothing outside the dialog claims them.
 
 **Figures.** Measured (files, MB of text, repository size) come from the latest stored file inventory, and say which survey
@@ -44,6 +49,12 @@ MIN_BASIS_REPOS = 3
 
 #: A run that is on the queue or being worked: a second yes for the same repository is refused while one is.
 ACTIVE_STATES = ("queued", "claimed", "running")
+
+#: Who can, said beside a refusal (the words `resource_rights` uses for the two groups).
+WHO_CAN = ("Someone its zones let start work on it, or a member of ResourceExplorerCurators or ResourceExplorerAdmins, can "
+           "index it.")
+NOT_YOURS = ("Only the person who said yes, someone its zones let start work on the repository, or a member of "
+             "ResourceExplorerCurators or ResourceExplorerAdmins, can take it back.")
 
 NO_REQUESTER_REFUSAL = "A first index needs a signed-in person's yes; none is recorded for this request."
 
@@ -210,12 +221,37 @@ def active_run_for(registry, slug: str) -> dict | None:
     return None
 
 
+def _not_found(slug: str) -> "FirstIndexRefused":
+    return FirstIndexRefused(f"Project '{slug}' not found.", 404)
+
+
+def _start_refusal(registry, slug: str, reader=None) -> str:
+    """Why the caller may not start work on this repository, or ""."""
+    from resource_explorer.workflows.egeria_work_access import NOT_PERMITTED, start_refusal
+
+    return start_refusal(registry, "repo", slug, reader=reader).removeprefix(f"{NOT_PERMITTED} · ")
+
+
+def _hidden_from(registry, person: str, *slugs: str) -> bool:
+    """The repository is in a private investigation of someone else's. Unreadable counts as hidden. A member row keeps the
+    slug it was added with, so each spelling is asked."""
+    try:
+        owners = {registry.private_owner_for_entity("repo", s) for s in dict.fromkeys(slugs)} - {""}
+    except Exception as exc:  # noqa: BLE001 - fail closed
+        log.warning("first index: could not check whether a repository is private (%s)", type(exc).__name__)
+        return True
+    return bool(owners) and person not in owners
+
+
 def queue(registry, slug: str, *, requested_by: str, batch_id: str = "", batch_total: int = 0,
-          path: str = "single") -> dict:
+          path: str = "single", reader=None) -> dict:
     """Queue one yes. Returns `{run_id, activity_id, position, batch_id}`; raises `FirstIndexRefused` otherwise.
 
     `position` is the ordinal of this yes within its batch (the order of the yeses, which is the order the queue runs
     them). The requester is recorded on the run row; a yes with nobody recorded is refused here, not left to fail later.
+
+    The caller must be allowed to start work on the repository: 403 with the reason, after what is already true of it
+    (indexed, waiting, rebuilding). `reader` is a `zone_access.EgeriaAccessReader` shared across one press.
     """
     from resource_explorer.activity_logger import log_first_index
 
@@ -223,7 +259,10 @@ def queue(registry, slug: str, *, requested_by: str, batch_id: str = "", batch_t
         raise FirstIndexRefused(NO_REQUESTER_REFUSAL, 401)
     p = registry.get(slug)
     if p is None:
-        raise FirstIndexRefused(f"Project '{slug}' not found.", 404)
+        raise _not_found(slug)
+    not_permitted = _start_refusal(registry, p.slug, reader)
+    if not_permitted and _hidden_from(registry, requested_by, slug, p.slug):
+        raise _not_found(slug)
     if has_own_index(p.slug, p.collections):
         raise FirstIndexRefused(f"{p.display_name or slug} already has an index of its own; a refresh updates it.")
     if active_run_for(registry, slug) is not None:
@@ -231,6 +270,8 @@ def queue(registry, slug: str, *, requested_by: str, batch_id: str = "", batch_t
     from resource_explorer import reindex
     if reindex.is_rebuilding(registry, slug):
         raise FirstIndexRefused(f"{p.display_name or slug} has a rebuild in progress.")
+    if not_permitted:
+        raise FirstIndexRefused(not_permitted, 403)
     m = measured(registry, slug)
     position = 1
     if batch_id:
@@ -251,6 +292,22 @@ def _record_batch(registry, batch_id: str, total: int, path: str, who: str, queu
     log_first_index_batch(registry, batch_id, who, total, queued, path)
 
 
+def withdraw_refusal(registry, run: dict | None, person: str) -> FirstIndexRefused | None:
+    """Why `person` may not take this yes back, or None. 404 when it is no first index of theirs to know about."""
+    if not (person or "").strip():
+        return FirstIndexRefused("Sign in to take a first index back.", 401)
+    if run is None or run["kind"] != RUN_KIND:
+        return FirstIndexRefused("No such first index.", 404)
+    if run.get("requested_by") == person:
+        return None
+    slug = _target(run).get("slug") or ""
+    if not _start_refusal(registry, slug):
+        return None
+    if _hidden_from(registry, person, slug):
+        return FirstIndexRefused("No such first index.", 404)
+    return FirstIndexRefused(NOT_YOURS, 403)
+
+
 def withdraw(registry, run_id: str) -> bool:
     """Take a yes back before the repository has started. False once it has: nothing interrupts a started index."""
     run = registry.get_run(run_id)
@@ -260,6 +317,18 @@ def withdraw(registry, run_id: str) -> bool:
     return registry.cancel_queued_run(
         run_id, activity_status="ok",
         activity_summary="First index withdrawn before it started; nothing was indexed.")
+
+
+def not_withdrawn_words(run: dict | None) -> str:
+    """Why a yes could not be taken back, from the state its run is in."""
+    state = (run or {}).get("state") or ""
+    return {
+        "claimed": "It has already started indexing, and nothing interrupts that.",
+        "running": "It has already started indexing, and nothing interrupts that.",
+        "succeeded": "It has already been indexed.",
+        "failed": "Its first index has already ended, and it failed. There is nothing to take back.",
+        "cancelled": "It was already taken back.",
+    }.get(state, "It could not be taken back, and why could not be read. Try again.")
 
 
 # ── the state of each yes, from run rows ─────────────────────────────────────

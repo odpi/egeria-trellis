@@ -11,6 +11,7 @@ calls Egeria, so the press needs no held Egeria session (`filesystem_press.NEEDS
     and that ONE report's stored annotations (`registry.query_native_survey_annotations`), through
     `layout_compare.read_egeria`, so the fingerprint and the findings come from the same run;
   * RE's own kept findings: the newest kept layout check run for the profile (`registry.layout_findings_runs`, L3);
+  * RE's full check of the profile, over the same walk (`layout_full_check`);
   * the misnamed hints: pyegeria `misnamed_hints` with the profile's own path and name grammars.
 
 The stored row is a past result: the card says it is as of `compared_at`, never the folder's state now.
@@ -49,6 +50,18 @@ def hints_for_profile(profile_id: str):
     path_grammar = tuple(getattr(prof, "path_grammar", None) or ())
     name_grammar = tuple(getattr(prof, "name_grammar", None) or ())
     return lambda findings: misnamed_hints(findings, path_grammar, name_grammar, files)
+
+
+def full_check_for_profile(profile_id: str):
+    """`full_check(entries)` for `compare`: the profile's own check, every rule, of the walk just made."""
+    from resource_explorer import layout_full_check
+
+    def check(entries):
+        entry = _profile_entry(profile_id)
+        if entry is None:
+            raise layout_full_check.NotRun("the profile does not load")
+        return layout_full_check.run(entry.profile, entries)
+    return check
 
 
 def kept_findings(registry, slug: str, profile_id: str) -> tuple[list[dict], dict]:
@@ -109,7 +122,8 @@ def gather_and_compare(registry, slug: str, profile_id: str, *, walker=lc.walk, 
             published=published, reach=reach, egeria=egeria, has_survey=newest is not None,
             root=getattr(fs, "local_mount_point", "") or "", layout_qualified_name=layout_qn,
             template_now=prep.template, re_kept_findings=kept, re_check=re_check,
-            not_carried=prep.not_carried, hints_for=hints_for or hints_for_profile(profile_id), walker=walk_and_keep)
+            not_carried=prep.not_carried, hints_for=hints_for or hints_for_profile(profile_id), walker=walk_and_keep,
+            full_check=full_check_for_profile(profile_id))
     row["re_fingerprint"] = walked.get("fingerprint", "")
     row.update(state=result["state"], compared_at=_now_iso(), counts=result.get("counts") or {}, result=result)
     registry.record_layout_comparison(slug, profile_id, {**row, "counts_json": row["counts"],
@@ -124,6 +138,8 @@ def outcome_words(r: dict) -> tuple[str, str]:
         c = result.get("counts") or {}
         gap = (f"{c['known_gap']} known gap" if c.get("known_gap") is not None
                else (result.get("re_check") or {}).get("words") or lc.RE_NOT_RUN_WORDS)
+        only = f" · {c['egeria_only']} only Egeria reports" if c.get("egeria_only") else ""
+        unchecked = " · full check not run" if "egeria_only" in c and c["egeria_only"] is None else ""
         return "ok", (f"{r.get('profile_id')}: {c.get('agree', 0)} agree · {gap} · "
-                      f"{c.get('disagreement', 0)} disagreement")
+                      f"{c.get('disagreement', 0)} disagreement{only}{unchecked}")
     return "ok", f"{r.get('profile_id')}: {result.get('words') or r.get('state') or 'not compared'}"[:200]

@@ -24,7 +24,7 @@ SENSITIVE = {"measure": "world_readable_sensitive", "field": "World Readable Sec
 def _store(registry, step="fs_permissions", measure="world_readable_sensitive", field="World Readable Secret Named Files",
            count=3, state="measured", run=RUN, extra=None):
     key = survey_step_host.measure_step_key(step, measure)
-    registry.record_step_annotations("filesystem", "walkme", key, run=run, measured_at=run, annotations=[{
+    registry.record_step_annotations("filesystem", "walkme", key, run=run, measured_at=run, producer_version="1.0.0", annotations=[{
         "annotation_type": "RequestForActionAnnotation", "scope": "walkme", "summary": f"{count} found",
         "resourceProperties": {field: count, "asOf": run, **(extra or {})}, "additionalProperties": {"resultState": state}}])
 

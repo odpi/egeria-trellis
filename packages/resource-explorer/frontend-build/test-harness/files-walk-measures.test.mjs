@@ -81,6 +81,25 @@ async function setUp(views = [VIEW(REACH.re_only, null)]) {
   return { document, host, calls, fs };
 }
 
+test('owners and modes read on an SMB mount are said as not measured, in place of the counts', async () => {
+  const { host, fs } = await setUp();
+  const why = 'not measured on an SMB mount: owners and modes on an SMB mount are set by the client';
+  host.innerHTML = fs.walkMeasuresHtml(EXT({ owners: null, modes: null, ownership: { measured: false, words: why } }));
+  assert.match(text(host.querySelector('[data-fs-measures-ownership="not-measured"]')), /^Owners and modes ?not measured on an SMB mount: /);
+  assert.doesNotMatch(text(host), /World-readable|Groups|Modes/);
+  assert.equal(host.querySelector('[data-fs-measures-ownership="caveat"]'), null);
+});
+
+test('where the mount is not recorded the counts stay, with the caveat; on a local disk there is none', async () => {
+  const { host, fs } = await setUp();
+  host.innerHTML = fs.walkMeasuresHtml(EXT({ ownership: { measured: true, words: 'mount type not recorded; on a network mount these may be faked' } }));
+  assert.match(text(host), /World-readable\s?77/);
+  assert.equal(text(host.querySelector('[data-fs-measures-ownership="caveat"]')), 'owners and modes: mount type not recorded; on a network mount these may be faked');
+  host.innerHTML = fs.walkMeasuresHtml(EXT({ ownership: { measured: true, words: '' } }));
+  assert.match(text(host), /World-readable\s?77/);
+  assert.equal(host.querySelector('[data-fs-measures-ownership]'), null);
+});
+
 test('no walk measures is "not measured yet", never zeros', async () => {
   const { host, fs } = await setUp();
   host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.re_only, null));

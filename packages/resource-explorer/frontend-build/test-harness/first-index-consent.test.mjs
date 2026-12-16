@@ -19,9 +19,13 @@ const REPOS = [
 ].map((r) => ({ index_state: 'not_yet_indexed', seconds: null, chunks: null, seconds_source: '', chunks_source: '',
   fetch: `clones the repository${r.repo_kb ? ` (≈ ${Math.round(r.repo_kb * 1024 / 1_000_000)} MB)` : ''}`, ...r }));
 
+const WHY = 'zone draft does not grant dan attach to it in Egeria';
+const WHO_CAN = 'A member of ResourceExplorerCurators can index it.';
+
 function backend() {
   const calls = [];
   const lines = [];          // progress lines, in the order of the yeses
+  const refuse = new Set();  // the repositories the start rule refuses
   let n = 0;
   globalThis.fetch = async (url, options = {}) => {
     const u = String(url);
@@ -34,7 +38,11 @@ function backend() {
       return ok({ repositories: REPOS.filter((r) => slugs.includes(r.slug)), missing: [], basis: {}, totals: {} });
     }
     if (u === '/api/first-index/queue') {
-      const queued = body.slugs.map((slug) => {
+      const no = body.slugs.filter((s) => refuse.has(s));
+      if (no.length && no.length === body.slugs.length) {
+        return { ok: false, status: 403, statusText: 'x', json: async () => ({ detail: `${WHY}. ${WHO_CAN}` }) };
+      }
+      const queued = body.slugs.filter((s) => !refuse.has(s)).map((slug) => {
         n += 1;
         const l = { slug, name: REPOS.find((r) => r.slug === slug).name, run_id: `run-${n}`, state: 'waiting',
           reason: '', position: lines.filter((x) => x.batch_id === body.batch_id).length + 1,
@@ -42,12 +50,13 @@ function backend() {
         lines.push(l);
         return { slug, run_id: l.run_id, activity_id: `act-${n}`, position: l.position, batch_id: body.batch_id };
       });
-      return ok({ queued, refused: [], batch_id: body.batch_id });
+      return ok({ queued, refused: no.map((slug) => ({ slug, reason: WHY, status: 403 })), batch_id: body.batch_id,
+        who_can: no.length ? WHO_CAN : '' });
     }
     if (u.startsWith('/api/first-index/withdraw/')) {
       const id = u.split('/').pop();
       const l = lines.find((x) => x.run_id === id);
-      if (!l || l.state !== 'waiting') return { ok: false, status: 409, statusText: 'x', json: async () => ({ detail: 'started' }) };
+      if (!l || l.state !== 'waiting') return { ok: false, status: 409, statusText: 'x', json: async () => ({ detail: l ? 'It has already started indexing.' : 'No such first index.' }) };
       lines.splice(lines.indexOf(l), 1);
       return ok({ run_id: id, state: 'withdrawn' });
     }
@@ -58,7 +67,7 @@ function backend() {
     if (u === '/api/egeria/linkage/stale' || u.startsWith('/api/automate/subscriptions')) return ok([]);
     return ok({});
   };
-  return { calls, lines, queueCalls: () => calls.filter((c) => c.url === '/api/first-index/queue') };
+  return { calls, lines, refuse, queueCalls: () => calls.filter((c) => c.url === '/api/first-index/queue') };
 }
 
 async function setUp({ slugs = ['r1'], current = 'r1' } = {}) {
@@ -253,6 +262,22 @@ test('an answer can be changed by pressing its row until the repository starts; 
   assert.equal(d.querySelector('[data-row="r2"] [data-row-press]'), null);
 });
 
+test('a yes that could not be taken back says the reason the server gave', async () => {
+  const t = await setUp();
+  const d = await openBatch(t);
+  click(d.querySelector('[data-path="all"]'));
+  await tick(60);
+  const press = (why) => { why(); click(d.querySelector('[data-row="r1"] [data-row-press]')); return tick(60); };
+  await press(() => { t.be.lines.find((l) => l.slug === 'r1').state = 'indexing'; });      // started since it was drawn
+  assert.match(text(d), /Alpha was not taken back: It has already started indexing\./);
+  t.be.lines.find((l) => l.slug === 'r1').state = 'waiting';
+  await t.fi.refreshFirstIndex();
+  await tick();
+  await press(() => { t.be.lines.splice(t.be.lines.findIndex((l) => l.slug === 'r1'), 1); });  // gone since
+  assert.match(text(d), /Alpha was not taken back: No such first index\./);
+  assert.doesNotMatch(text(d), /already started/);
+});
+
 test('closing mid-way queues nothing more', async () => {
   const t = await setUp();
   const d = await openBatch(t);
@@ -264,6 +289,59 @@ test('closing mid-way queues nothing more', async () => {
   await tick(30);
   assert.equal(t.dialog(), null);
   assert.equal(t.be.queueCalls().length, 1);
+});
+
+const times = (hay, needle) => hay.split(needle).length - 1;
+
+test('Index all with one refused: the rest are queued; how many were skipped, why and who can are in plain sight', async () => {
+  const t = await setUp();
+  t.be.refuse.add('r2');
+  const d = await openBatch(t);
+  click(d.querySelector('[data-path="all"]'));
+  await tick(80);
+  const said = text(d.querySelector('[data-ask-refused]'));
+  assert.equal(said, `1 skipped, not permitted: Beta · ${WHY}. ${WHO_CAN}`);
+  assert.match(text(d.querySelector('[data-summary-line]')), /^2 queued · 0 skipped · 0 not asked · 1 not permitted$/);
+  assert.match(text(d.querySelector('[data-row="r2"]')), /not permitted/);
+  assert.equal(d.querySelector('[data-row="r2"] button'), null, 'a refused row offers nothing to press');
+});
+
+test('Index all with every one refused queues nothing and says so once', async () => {
+  const t = await setUp();
+  for (const r of REPOS) t.be.refuse.add(r.slug);
+  const d = await openBatch(t);
+  click(d.querySelector('[data-path="all"]'));
+  await tick(80);
+  const said = text(d.querySelector('[data-ask-refused]'));
+  assert.match(said, /^3 skipped, not permitted: Alpha, Beta, Gamma · zone draft/);
+  assert.equal(times(said, WHO_CAN), 1);
+  assert.match(text(d.querySelector('[data-summary-line]')), /^0 queued .* 3 not permitted$/);
+});
+
+test('Ask me for each: a refusal moves on to the next, and its reason stays through the next yes', async () => {
+  const t = await setUp();
+  t.be.refuse.add('r1');
+  const d = await openBatch(t);
+  click(d.querySelector('[data-path="each"]'));
+  await tick();
+  click(d.querySelector('[data-step-yes]'));
+  await tick(60);
+  assert.match(text(d.querySelector('[data-step-title]')), /Beta$/);
+  click(d.querySelector('[data-step-yes]'));
+  await tick(60);
+  const said = text(d.querySelector('[data-ask-refused]'));
+  assert.match(said, /^1 skipped, not permitted: Alpha · zone draft/);
+  assert.equal(times(said, WHO_CAN), 1);
+});
+
+test('the single ask says why it was not queued and who can', async () => {
+  const t = await setUp();
+  t.be.refuse.add('r1');
+  click(t.host.querySelector('[data-first-index-open]'));
+  await tick(60);
+  click(t.dialog().querySelector('[data-ask-yes]'));
+  await tick(60);
+  assert.equal(text(t.dialog().querySelector('[data-ask-state]')), `Not queued: ${WHY}. ${WHO_CAN}`);
 });
 
 test('Automate lists First indexing from run rows with "N of M done"', async () => {

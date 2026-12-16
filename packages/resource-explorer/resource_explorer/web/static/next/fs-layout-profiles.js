@@ -46,6 +46,13 @@ export const LAYOUT_WORDS = {
   readFailed: (why) => `the layout profiles could not be read: ${why}`,
   unreadable: 'unreadable',
   recognisedOnly: 'recognised only · this profile sets no conformance checks',
+  notHere: "Not checked: this layout doesn't start at this folder",
+  startsAt: (n) => (n === 1 ? 'Make it a resource of its own to check it there.' : 'Make one of these a resource of its own to check it there.'),
+  startsNowhere: ', and nothing it describes was found below.',
+  startsNotSaid: '. This profile does not name anything to look for below, so Resource Explorer cannot say where it starts.',
+  startsUnknown: (n) => `. ${n === 1 ? '1 thing' : `${n} things`} it describes ${n === 1 ? 'was' : 'were'} recognised below, but no folder where the layout starts.`,
+  startsOrName: "Or, if this is the right folder, check that folder's name.",
+  startsNotTried: (n) => `${n} more place${n === 1 ? ' was' : 's were'} not tried.`,
   contentNote: 'not checked: no file content is read',
   cappedNote: 'the walk was capped, so this is the walked part only',
   more: (n) => `and ${n} more`,
@@ -145,6 +152,19 @@ const ruleHtml = (r) => `<div class="ml-s3" data-fs-layout-rule="${esc(r.rule_id
     <span class="text-ink">${esc(r.rule_id)}</span> <span class="text-ink-muted">· ${esc(r.kind)} · ${esc(r.status)} · ${num(r.count)}</span>${
   (r.examples || []).length ? `<div class="ml-s3 text-provenance text-ink-muted">${(r.examples || []).map((e) => esc(e)).join(' · ')}${r.more ? ` · ${esc(LAYOUT_WORDS.more(r.more))}` : ''}</div>` : ''}</div>`;
 
+/** A layout that does not start at this folder: no score, and the folders below where it does start. */
+function notHereHtml(b, head) {
+  const W = LAYOUT_WORDS;
+  const at = b.starts_at || [];
+  const n = at.length + (Number(b.starts_more) || 0);
+  const tail = at.length
+    ? `. It was found at: ${at.map((p) => `<code data-fs-layout-start>${esc(p)}</code>`).join(', ')}${b.starts_more ? ` ${esc(W.more(b.starts_more))}` : ''}. ${esc(W.startsAt(n))}`
+    : esc(b.units_below ? W.startsUnknown(b.units_below) : b.names_units === false ? W.startsNotSaid : W.startsNowhere);
+  const orName = b.unit_directly_below ? ` ${esc(W.startsOrName)}` : '';
+  return `<div data-fs-layout-block="${esc(b.profile_id)}" data-fs-layout-state="not_here" class="mt-s2">
+    ${head} · <span data-fs-layout-not-here>${esc(W.notHere)}${tail}${orName}${b.starts_not_tried ? ` ${esc(W.startsNotTried(b.starts_not_tried))}` : ''}</span></div>`;
+}
+
 function blockHtml(b) {
   const W = LAYOUT_WORDS;
   const head = `<span class="font-medium text-ink">${esc(b.profile_id)}${b.version ? ` ${esc(b.version)}` : ''}</span>`;
@@ -157,6 +177,7 @@ function blockHtml(b) {
       ${rules}${b.rules_more ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(W.moreGroups(b.rules_more))}</div>` : ''}
       <div class="ml-s3 text-provenance text-ink-muted">content fields ${esc(b.content_fields || W.contentNote)}</div></div>`;
   }
+  if (b.state === 'not_here') return notHereHtml(b, head);
   if (b.state === 'recognised_only') {
     const r = b.recognition || {};
     return `<div data-fs-layout-block="${esc(b.profile_id)}" data-fs-layout-state="recognised_only" class="mt-s2">
@@ -209,7 +230,7 @@ export function layoutBodyHtml(ui) {
   const { data, error, draft, signedIn, busy, step, walkKept } = ui;
   const basis = `<div class="text-provenance text-ink-muted">${esc(W.basis)}</div>`;
   if (!data) {
-    return `<div data-fs-layout>${basis}<div data-fs-layout-error class="mt-s2 text-provenance text-state-warn">${esc(W.readFailed(error || 'unreadable'))}</div>${layoutResultHtml(step)}${driftHtml(ui.drift, ui.driftError)}</div>`;
+    return `<div data-fs-layout>${basis}<div data-fs-layout-error class="mt-s2 text-provenance text-state-warn">${esc(W.readFailed(error || 'unreadable'))}</div>${layoutResultHtml(step)}${unitsHtml(ui.units, ui.unitsError)}${driftHtml(ui.drift, ui.driftError)}</div>`;
   }
   const dirty = layoutDirty(data, draft);
   const saved = (data.chosen || []).length;
@@ -235,7 +256,7 @@ export function layoutBodyHtml(ui) {
     <div data-fs-layout-why class="mt-[2px] text-provenance text-ink-muted">${esc(whyOf(signedIn, checkWhy))}</div>
     ${error ? `<div data-fs-layout-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}
     ${layoutResultHtml(step)}
-    ${driftHtml(ui.drift, ui.driftError)}
+    ${unitsHtml(ui.units, ui.unitsError)}${driftHtml(ui.drift, ui.driftError)}
     ${layoutPublishHtml(ui)}${layoutCompareHtml(ui)}</div>`;
 }
 
@@ -271,6 +292,7 @@ function publishRowHtml(p, { signedIn, busy, modes, defaultMode }) {
     ? `<div class="ml-s3 text-provenance text-ink-muted" data-fs-publish-not-carried="${esc(id)}">${esc(W.notCarried)}:
         <ul class="ml-s3 list-disc">${p.not_carried.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : '';
   const will = p.will_write ? `<div class="ml-s3 text-provenance text-ink-muted" data-fs-publish-will="${esc(id)}">${esc(W.willWrite(p.will_write))}</div>` : '';
+  const warning = p.warning ? `<div class="ml-s3 text-provenance text-state-warn" data-fs-publish-warning="${esc(id)}">${esc(p.warning)}</div>` : '';
   let controls = '';
   if (CAN_PUBLISH.has(p.state)) {
     const on = signedIn && !busy;
@@ -288,7 +310,7 @@ function publishRowHtml(p, { signedIn, busy, modes, defaultMode }) {
   return `<div data-fs-publish-row="${esc(id)}" data-fs-publish-state="${esc(p.state || '')}" class="mt-[2px]">
     <span class="text-caveat text-ink">${esc(id)} ${esc(p.version || '')}</span>
     <span class="text-provenance ${warn ? 'text-state-warn' : 'text-ink-muted'}" data-fs-publish-words> · ${esc(p.state || '')} · ${esc(p.words || '')}</span>
-    ${will}${carried}${controls}${after}</div>`;
+    ${will}${carried}${warning}${controls}${after}</div>`;
 }
 
 /** The "Publish to Egeria" part of the layout section: one row per chosen profile, with what it will write and what
@@ -318,6 +340,8 @@ export const COMPARE_WORDS = {
     + 'findings. Writes nothing to Egeria.',
   signIn: 'sign in to compare',
   asOf: (when, report) => `as of ${when || 'a time not recorded'}${report ? ` · Egeria's survey of ${report}` : ''} · a past result, not the folder now`,
+  egeriaOnly: { incomplete: 'Only Egeria reports this: the published layout is incomplete',
+    hidden: 'Only Egeria reports this: this layout tells Resource Explorer to leave it out' },
   agree: 'Agree', knownGap: 'Known gap', disagreement: 'Disagreement',
   show: (n) => `show ${num(n)}`,
   egeriaScore: (s) => `Egeria's score ${s.score == null ? '–' : num(s.score)} (${num(s.checked)} checked, ${num(s.violations)} violations)`,
@@ -329,6 +353,8 @@ export const COMPARE_WORDS = {
     + (gaps || caught ? `; ${[gaps ? `the ${num(gaps)} known gap${gaps === 1 ? '' : 's'}` : '',
       caught ? `the ${num(caught)} caught under another layout-standard rule` : ''].filter(Boolean).join(' and ')} `
       + `${gaps + caught === 1 ? 'is' : 'are'} not counted in either score above` : ''),
+  /** Beside the two scores when Resource Explorer's own check did not apply, so neither reads as a verdict on the data. */
+  scoresNotHere: "This layout doesn't start at this folder, so neither score says how well the data follows it.",
   caught: 'Caught by Egeria under another layout-standard rule',
   caughtBy: (c) => `${c.rule || 'a rule not named'} on ${c.folder || 'a folder not named'}`,
   only: { egeria: 'Egeria only', resource_explorer: 'Resource Explorer only' },
@@ -380,6 +406,17 @@ function caughtHtml(r) {
     <span class="text-ink-muted">· ${esc(W.show(rows.length))}</span></summary><ul class="ml-s3 list-none" data-fs-compare-list="caught_elsewhere">${li}</ul></details>`;
 }
 
+/** What both engines found on the published layout and Resource Explorer's full check did not: never in Agree, one list per
+ *  reason, drawn only when there are some. When the full check could not run, its words say what Agree then means. */
+function egeriaOnlyHtml(r) {
+  const full = r.full_check || {};
+  if (full.state === 'not_run') return `<div class="text-state-warn" data-fs-compare-full-not-run>${esc(full.words || '')}</div>`;
+  return Object.entries(COMPARE_WORDS.egeriaOnly).map(([why, label]) => {
+    const rows = (r.egeria_only || []).filter((x) => (x.why === 'hidden' ? 'hidden' : 'incomplete') === why).map(({ only, ...x }) => x);
+    return rows.length ? compareListHtml(`egeria_only_${why}`, label, rows) : '';
+  }).join('');
+}
+
 function compareRowHtml(p, { signedIn, busy }) {
   const W = COMPARE_WORDS;
   const id = p.profile_id || '';
@@ -405,13 +442,15 @@ function compareRowHtml(p, { signedIn, busy }) {
   const ownCheck = check && typeof check.percent === 'number' && typeof check.findings_total === 'number'
     ? `<div class="text-ink-muted" data-fs-compare-score="own_check">${esc(W.ownCheck(p.profile_id, check, (r.counts || {}).known_gap || 0,
       (r.counts || {}).caught_elsewhere || 0))}</div>` : '';
-  const scoreLines = `<div class="ml-s3 text-provenance" data-fs-compare-scores>
+  const notHere = r.re_check && r.re_check.state === 'not_here'
+    ? `<div class="text-state-warn" data-fs-compare-scores-not-here>${esc(W.scoresNotHere)}</div>` : '';
+  const scoreLines = `<div class="ml-s3 text-provenance" data-fs-compare-scores>${notHere}
       <div data-fs-compare-score="egeria">${esc(W.egeriaScore(scores.egeria || {}))}${formula(scores.egeria)}</div>
       <div data-fs-compare-score="resource_explorer">${esc(W.reScore(scores.resource_explorer_parity || {}))}${formula(scores.resource_explorer_parity)}</div>${ownCheck}</div>`;
   const notes = ['layout_note', 'count_note', 'cross_check_note'].filter((k) => r[k])
     .map((k) => `<div class="ml-s3 text-provenance text-state-warn" data-fs-compare-note="${k}">${esc(r[k])}</div>`).join('');
   const lists = `<div class="ml-s3 text-provenance" data-fs-compare-lists>
-      ${compareListHtml('agree', W.agree, r.agree)}${knownGapHtml(r)}${caughtHtml(r)}${compareListHtml('disagreement', W.disagreement, r.disagreement)}</div>`;
+      ${compareListHtml('agree', W.agree, r.agree)}${egeriaOnlyHtml(r)}${knownGapHtml(r)}${caughtHtml(r)}${compareListHtml('disagreement', W.disagreement, r.disagreement)}</div>`;
   return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}${asOf}${lists}${scoreLines}${notes}${controls}</div>`;
 }
 
@@ -428,6 +467,48 @@ export function layoutCompareHtml(ui) {
   if (!(cmp.profiles || []).length) return '';
   const opts = { signedIn: ui.signedIn, busy: ui.compareBusy || '' };
   return `<div data-fs-compare>${head}${cmp.profiles.map((p) => compareRowHtml(p, opts)).join('')}${err}</div>`;
+}
+
+// ── The units the newest check recognised (GET /layout-units) ─────────────────────────────────────────────────────────
+
+export const UNITS_WORDS = {
+  heading: 'Units recognised',
+  readFailed: (why) => `the recognised units could not be read: ${why}`,
+  show: (n) => `show ${num(n)}`,
+  more: (n) => `and ${num(n)} more`,
+  from: (walk) => `from the walk of ${walk}`,
+  notChosen: 'no longer chosen',
+  basis: 'from names only · stays in Resource Explorer · nothing published',
+};
+/** How many units of each profile the card asks for and draws; the counts are always whole. */
+export const UNITS_SHOWN = 200;
+
+function unitHtml(u) {
+  const values = Object.entries(u.tokens || {}).map(([k, v]) => `${k} ${v}`).join(', ');
+  return `<li data-fs-unit="${esc(u.kind || '')}"${u.part_of ? ' class="ml-s3"' : ''}>${esc(u.path || '')} <span class="text-ink-muted">· ${esc([u.label, values].filter(Boolean).join(' · '))}</span></li>`;
+}
+
+function unitsProfileHtml(p) {
+  const W = UNITS_WORDS;
+  const head = `<span class="text-ink">${esc(p.profile_id || '')}</span>${p.version ? ` <span class="text-ink-muted">${esc(p.version)}</span>` : ''}`;
+  const warn = !['recognised', 'none', 'profile_not_run'].includes(p.state);
+  const note = [p.walk_run ? W.from(dayOf(p.walk_run)) : '', p.chosen === false ? W.notChosen : ''].filter(Boolean).join(' · ');
+  const line = `${head} · <span data-fs-units-words class="${warn ? 'text-state-warn' : 'text-ink'}">${esc(p.words || '')}</span>${note ? ` <span class="text-ink-muted">· ${esc(note)}</span>` : ''}`;
+  const open = `data-fs-units-profile="${esc(p.profile_id || '')}" data-fs-units-state="${esc(p.state || '')}" class="mt-[2px]"`;
+  const units = p.units || [];
+  if (!units.length) return `<div ${open}>${line}</div>`;
+  return `<details ${open}><summary class="cursor-pointer">${line} <span class="text-ink-muted">· ${esc(W.show(units.length))}</span></summary>
+    <ul class="ml-s3 list-none">${units.map(unitHtml).join('')}${p.more ? `<li class="text-ink-muted" data-fs-units-more>${esc(W.more(p.more))}</li>` : ''}</ul></details>`;
+}
+
+/** One line per profile ("2 campaigns, 66 design points recognised") with the list folded under it, or in the route's
+ *  words why there is nothing to list. `units` = GET /layout-units, or null when it could not be read (`error` says why). */
+export function unitsHtml(units, error) {
+  const W = UNITS_WORDS;
+  if (!units || !units.state) return error ? `<div data-fs-units data-fs-units-state="unreadable" class="mt-s2 text-provenance text-state-warn">${esc(W.readFailed(error))}</div>` : '';
+  const top = units.words ? `<div data-fs-units-words class="ml-s3 text-ink-muted">${esc(units.words)}</div>` : '';
+  return `<div data-fs-units data-fs-units-state="${esc(units.state)}" class="mt-s2 text-provenance">
+    <div class="text-caveat text-ink">${esc(W.heading)}</div><div class="text-ink-muted">${esc(W.basis)}</div>${top}<div class="ml-s3">${(units.profiles || []).map(unitsProfileHtml).join('')}</div></div>`;
 }
 
 // ── RE layout L3: drift between the two newest kept checks (GET /layout-drift) ────────────────────────────────────────

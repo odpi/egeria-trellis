@@ -11,10 +11,13 @@ That distinction matters most in the state the queue newly makes possible. A
 accepts every enqueue and executes none of them; the activity entry sits at
 "running" and looks exactly like a slow survey. `GET /api/runs?state=queued`
 is how that reads as "nothing is draining the queue" instead.
+
+Who sees a run, and who may cancel one, is `run_rights`: a run on a resource in someone else's private investigation is
+left out of the list and unknown by its id, without saying so.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 router = APIRouter()
@@ -43,18 +46,31 @@ def _registry():
     return ProjectRegistry()
 
 
+def _viewer(registry):
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.run_rights import Viewer
+
+    return Viewer(registry, caller())
+
+
+def _not_found(run_id: str) -> HTTPException:
+    return HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
+
+
 @router.get("/{run_id}", response_model=RunRow)
 def get_run(run_id: str) -> RunRow:
-    row = _registry().get_run(run_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
+    registry = _registry()
+    row = registry.get_run(run_id)
+    if row is None or _viewer(registry).hidden(row):
+        raise _not_found(run_id)
     return RunRow(**{k: v for k, v in row.items() if k in RunRow.model_fields})
 
 
 @router.get("/", response_model=list[RunRow])
-def list_runs(state: str = "", kind: str = "", limit: int = 100) -> list[RunRow]:
+def list_runs(state: str = "", kind: str = "", limit: int = Query(100, ge=0)) -> list[RunRow]:
     """Newest first. `state` and `kind` are exact matches, both optional."""
     from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.run_rights import visible_runs
 
     if state and state not in ProjectRegistry.RUN_STATES:
         raise HTTPException(
@@ -62,14 +78,15 @@ def list_runs(state: str = "", kind: str = "", limit: int = 100) -> list[RunRow]
             detail=f"Unknown state '{state}' — expected one of "
                    f"{list(ProjectRegistry.RUN_STATES)}",
         )
-    rows = _registry().list_runs(state=state or None, kind=kind or None, limit=limit)
+    rows = visible_runs(_viewer(_registry()), state=state or None, kind=kind or None, limit=limit)
     return [RunRow(**{k: v for k, v in r.items() if k in RunRow.model_fields})
             for r in rows]
 
 
 @router.post("/{run_id}/cancel", response_model=RunRow)
 def cancel_run(run_id: str) -> RunRow:
-    """Cancel a run that has not been claimed yet.
+    """Cancel a run that has not been claimed yet: your own, or one on resources you may start work on (`run_rights`:
+    401 signed out, 403 refused, 404 unknown or not yours to know about).
 
     A claimed or running row is refused with a 409 rather than marked cancelled.
     It owns a real Python thread in some worker process and Python threads
@@ -78,8 +95,9 @@ def cancel_run(run_id: str) -> RunRow:
     """
     registry = _registry()
     row = registry.get_run(run_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
+    refused = _viewer(registry).cancel_refusal(row)
+    if refused is not None:
+        raise _not_found(run_id) if refused[0] == 404 else HTTPException(status_code=refused[0], detail=refused[1])
     if not registry.cancel_queued_run(run_id):
         from resource_explorer.run_queue import UNCANCELLABLE_KINDS
 

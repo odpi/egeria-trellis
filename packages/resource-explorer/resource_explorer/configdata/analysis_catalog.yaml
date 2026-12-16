@@ -3644,7 +3644,7 @@ filesystem_analyses:
       package: trellis-step-fs-activity
       entry_point: fs_activity
       step: fs_activity
-      version: 0.2.1
+      version: 0.3.0
       kind: step
       source: ods
       credential_tier: none
@@ -3820,7 +3820,7 @@ filesystem_analyses:
       package: trellis-step-fs-duplicates
       entry_point: fs_duplicates
       step: fs_duplicates
-      version: 0.1.1
+      version: 0.2.0
       kind: step
       source: ods
       credential_tier: none
@@ -3859,6 +3859,7 @@ filesystem_analyses:
         - Redundant Files
         - Redundant Bytes
         - Files Not Hashed
+        - Coverage
         - Files Also Elsewhere
         - Matches By File System
         - asOf
@@ -3877,8 +3878,9 @@ filesystem_analyses:
     description: 'Whether the file system''s names follow the layout profiles its owner chose, from the
       names and sizes on Resource Explorer''s newest walk: per profile, how many checked items conform,
       which checks found something, and a few example paths. A profile that declares no conformance checks
-      is recognised only, never scored. Opens no file and publishes no name. With no profile chosen, or
-      no walk, it is shown as "not measured", never as conforming.'
+      is recognised only, never scored, and a layout that does not start at this folder is not checked here.
+      Opens no file and publishes no name. With no profile chosen, or no walk, it is shown as "not measured",
+      never as conforming.'
     resource_types:
     - filesystem
     intent: assessment
@@ -3902,7 +3904,7 @@ filesystem_analyses:
       package: trellis-step-fs-layout-conformance
       entry_point: fs_layout_conformance
       step: fs_layout_conformance
-      version: 0.2.0
+      version: 0.4.0
       kind: step
       source: ods
       credential_tier: none
@@ -3921,7 +3923,7 @@ filesystem_analyses:
           type: ResourceProfileAnnotation
       absence:
         not_measured: 'Not measured: no layout profile is chosen for this file system, or no walk has kept
-          per-file rows, so nothing could be checked.'
+          per-file rows, or no chosen layout starts at this folder, so nothing could be checked.'
         not_permitted: 'Not permitted: the walk could not list these folders, so their names are not held.'
         not_applicable: 'Not applicable: layout conformance is measured for file systems only.'
         nothing_found: 'Measured: the newest walk holds no files, so there is nothing to check.'
@@ -4121,7 +4123,7 @@ filesystem_analyses:
       package: trellis-step-fs-permissions
       entry_point: fs_permissions
       step: fs_permissions
-      version: 0.1.1
+      version: 0.2.0
       kind: step
       source: ods
       credential_tier: none

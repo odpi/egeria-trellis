@@ -120,7 +120,8 @@ def test_the_press_compares_keeps_the_result_and_writes_nothing_to_egeria(api, r
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["state"] == lc.COMPARED
-    assert body["counts"] == {"agree": 3, "known_gap": None, "disagreement": 0, "caught_elsewhere": None}, "no kept RE check: not a count"
+    assert body["counts"] == {"agree": 3, "known_gap": None, "disagreement": 0, "caught_elsewhere": None,
+                              "egeria_only": 0}, "no kept RE check: not a count"
     assert body["egeria_fingerprint"] == body["re_fingerprint"] == fp
     assert body["layout_qualified_name"] == layout_qn and body["report_guid"] == REPORT
     assert stored.read == [REPORT]

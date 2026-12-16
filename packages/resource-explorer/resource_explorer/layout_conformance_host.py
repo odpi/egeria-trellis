@@ -21,6 +21,7 @@ from resource_explorer.surveyors.filesystem.walk_extensions import looks_secret
 #: The one step this applies to.
 STEP = "fs_layout_conformance"
 WITHHELD = "(a file with a secret-looking name)"
+WITHHELD_FOLDER = "(a folder with a secret-looking name)"
 UNAFFECTED = "name and depth checks are unaffected by reach"
 
 
@@ -43,9 +44,11 @@ def reach_stamp(fs) -> dict[str, str]:
 
 
 def withhold_secret_names(blocks: list) -> list:
-    """`blocks` (the step's per-profile list) with every example path whose file name looks secret replaced by the
-    placeholder. The counts are untouched."""
+    """`blocks` (the step's per-profile list) with every example path whose file name looks secret, and every folder named
+    as a layout's start with such a name in its path, replaced by the placeholder. The counts are untouched."""
     for b in blocks:
+        if b.get("starts_at"):
+            b["starts_at"] = [WITHHELD_FOLDER if any(looks_secret(part) for part in str(p).split("/")) else p for p in b["starts_at"]]
         for rule in b.get("rules") or []:
             rule["examples"] = [WITHHELD if looks_secret(str(p).rpartition("/")[2]) else p for p in rule.get("examples") or []]
     return blocks

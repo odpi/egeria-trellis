@@ -35,10 +35,12 @@ Egeria's survey ran is not caught by this test (Step 0 condition 3).
 MISSING_REQUIRED only, the same as Egeria's own annotationSubject (FolderSurveyService :1046). A pair whose expected
 patterns differ still agrees, with a note.
 
-**Groups:** Agree (both engines; a misnamed hint rides on an unexpected entry, gap 2 being closed); Known gap
+**Groups:** Agree (both engines on the published layout, and Resource Explorer's full check of the profile on the same
+walk, `layout_full_check`; a misnamed hint rides on an unexpected entry, gap 2 being closed); Known gap
 (Resource Explorer's own findings that Egeria's layouts cannot make: gap 1 conditional requirements, gap 5 checks
 Egeria's layouts do not have, gap 13 grid checks); Disagreement (one engine only, with no gap to explain it; never
-hidden).
+hidden); Only Egeria (both engines on the published layout, but not the full check: the published layout leaves out
+something the profile allows, or the profile hides the entry).
 
 **Absence is never agreement** (`STATE_WORDS`): not published, Egeria cannot reach the folder, no Egeria survey yet,
 no layout check in Egeria's newest survey, no change fingerprint (or a report read back before Resource
@@ -517,6 +519,10 @@ RE_CHECKED = "checked"
 RE_NO_RUN = "no_run"
 RE_NOT_THIS_PROFILE = "not_this_profile"
 RE_NOT_KEPT = "not_kept"
+RE_NOT_HERE = "not_here"
+RE_NOT_HERE_WORDS = "Resource Explorer's own check didn't apply: this layout doesn't start at this folder"
+FULL_CHECK_NOT_RUN_WORDS = ("Resource Explorer's full check could not run ({reason}), so Agree says only that both engines "
+                            "agree on the published layout")
 RE_NOT_RUN_WORDS = "Resource Explorer's own check hasn't run for this profile"
 
 
@@ -531,6 +537,8 @@ def re_check_of(runs: list[dict], profile_id: str) -> tuple[list[dict], dict]:
     row = next((r for r in run.get("rows") or [] if r.get("profile_id") == profile_id), None)
     if row is None:
         return [], {"state": RE_NOT_THIS_PROFILE, "run_id": run_id, "words": RE_NOT_RUN_WORDS}
+    if row.get("state") == RE_NOT_HERE:
+        return [], {"state": RE_NOT_HERE, "run_id": run_id, "words": RE_NOT_HERE_WORDS}
     findings = (row.get("record") or {}).get("findings")
     if row.get("state") != "checked" or not isinstance(findings, list):
         why = row.get("reason") or row.get("state") or "no findings were kept"
@@ -557,7 +565,8 @@ def _absent(state: str, **fmt) -> dict:
 
 def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_survey: bool, root: str,
             layout_qualified_name: str = "", template_now: str = "", re_kept_findings: list[dict] | None = None,
-            not_carried: list[dict] | None = None, hints_for=None, walker=walk, re_check: dict | None = None) -> dict:
+            not_carried: list[dict] | None = None, hints_for=None, walker=walk, re_check: dict | None = None,
+            full_check=None) -> dict:
     """The comparison for one bound profile of one folder, or the state that says why there is none.
 
     `egeria` is `read_egeria` of the newest completed survey report (None when that report holds no layout check),
@@ -565,7 +574,11 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
     differs from what Egeria checked, the comparison still runs on Egeria's template and says so. `hints_for(findings)`
     gives misnamed hints by offending path (pyegeria.layout.egeria_check.misnamed_hints). `re_check` says which kept
     run of Resource Explorer's own check `re_kept_findings` came from ({state, run_id, words}): unless its state is
-    "checked", the Known gap count is not known (None) and its words say why, never "0"."""
+    "checked", the Known gap count is not known (None) and its words say why, never "0". `full_check(entries)` is
+    Resource Explorer's full check of the profile over this walk (a `layout_full_check.FullCheck`; raises NotRun): what
+    it does not have is in `egeria_only`, never in `agree`. When it could not run, that count is None and
+    `full_check.words` says what "agree" then means."""
+    from resource_explorer import layout_full_check
     from pyegeria.layout.egeria_check import check_layout
 
     if not published:
@@ -591,13 +604,23 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
     mine = check_layout(egeria.expression, here.entries)
     hints = hints_for(mine["findings"]) if hints_for else {}
     rows = pair(mine["findings"], egeria.findings, hints=hints)
+    full = {}
+    if full_check is not None:
+        try:
+            rows["agree"], rows["egeria_only"] = layout_full_check.split(rows["agree"], full_check(here.entries))
+            full = {"state": "ran", "words": ""}
+        except layout_full_check.NotRun as exc:
+            rows["egeria_only"] = []
+            full = {"state": "not_run", "words": FULL_CHECK_NOT_RUN_WORDS.format(reason=exc)}
     gaps, caught = caught_elsewhere(known_gaps(re_kept_findings or [], not_carried or []), egeria.nested_rules)
     gap_known = re_check is None or re_check.get("state") == RE_CHECKED
     out = {"state": COMPARED, "compared": True, "report_guid": egeria.report_guid, "surveyed_at": egeria.report_at,
            "enforcement_mode": egeria.enforcement_mode,
            "counts": {"agree": len(rows["agree"]), "known_gap": len(gaps) if gap_known else None,
                       "disagreement": len(rows["disagreement"]),
-                      "caught_elsewhere": len(caught) if gap_known else None},
+                      "caught_elsewhere": len(caught) if gap_known else None,
+                      **({"egeria_only": len(rows["egeria_only"]) if full["state"] == "ran" else None} if full else {})},
+           **({"full_check": full} if full else {}),
            **rows, "known_gap": gaps if gap_known else [], "caught_elsewhere": caught if gap_known else [], **({"re_check": re_check} if re_check is not None else {}),
            "scores": {
                "egeria": {"score": egeria.score, "checked": egeria.checked_count,
