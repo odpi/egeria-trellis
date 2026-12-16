@@ -210,7 +210,7 @@ def test_a_folder_published_under_an_earlier_version_says_so_and_publishing_agai
     assert lp.publish(old, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg).state == lp.PUBLISHED
     said = lp.profile_state(cae, folder_guid=FOLDER, gateway=eg, record=None)
     assert said["state"] == lp.PUBLISHED and said["current"] is False
-    assert said["words"].endswith("; from version 0.1.0 of the profile, which has changed")
+    assert said["words"].endswith("; from version 0.1.0 of the profile, which has changed; publish again to replace it")
     assert lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg).state == lp.PUBLISHED
     now = lp.profile_state(cae, folder_guid=FOLDER, gateway=eg, record=None)
     assert now["current"] is True and "changed" not in now["words"]

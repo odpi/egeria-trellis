@@ -69,6 +69,12 @@ class FullCheck:
         misnamed = self.misnamed.get(path, ())
         return bool(misnamed) if "{" in pattern else _nfc(pattern.rstrip("/")).lower() in misnamed
 
+    def has_own(self, path: str, status: str) -> bool:
+        """Whether this check has a finding of Resource Explorer's own with this path and status."""
+        path = _nfc(path.rstrip("/"))
+        folder, _, name = path.rpartition("/")
+        return name in self.missing.get(folder, ()) if status == "missing" else path in self.at
+
     def why_not(self, finding: dict) -> str:
         """'' when the full check has Egeria's finding too, else why not: HIDDEN (the profile hides the entry, or
         everything in the folder an item is missing from, so the full check never judges it) or INCOMPLETE (the profile

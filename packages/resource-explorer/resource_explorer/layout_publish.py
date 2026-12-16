@@ -665,7 +665,7 @@ def profile_state(prep: Prepared, *, folder_guid: str, gateway: LayoutGateway | 
         p = parse_rule_qualified_name(r.qualified_name) or {}
         current = (p.get("version"), p.get("cfg8")) == (prep.version, prep.cfg8)
         older = ("" if current else EARLIER_FORM_WORDS if p.get("version") == prep.version
-                 else f"from version {p.get('version')} of the profile, which has changed")
+                 else f"from version {p.get('version')} of the profile, which has changed; publish again to replace it")
         if r.content_status == DEPRECATED:
             return {**base, "state": PARTLY, "rule": r.qualified_name,
                     "words": "bound to a layout-standard rule that is marked DEPRECATED. Publish again to make it active"}
