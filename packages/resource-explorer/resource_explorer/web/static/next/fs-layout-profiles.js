@@ -349,6 +349,8 @@ export const COMPARE_WORDS = {
     + (gaps || caught ? `; ${[gaps ? `the ${num(gaps)} known gap${gaps === 1 ? '' : 's'}` : '',
       caught ? `the ${num(caught)} caught under another layout-standard rule` : ''].filter(Boolean).join(' and ')} `
       + `${gaps + caught === 1 ? 'is' : 'are'} not counted in either score above` : ''),
+  /** Beside the two scores when Resource Explorer's own check did not apply, so neither reads as a verdict on the data. */
+  scoresNotHere: "This layout doesn't start at this folder, so neither score says how well the data follows it.",
   caught: 'Caught by Egeria under another layout-standard rule',
   caughtBy: (c) => `${c.rule || 'a rule not named'} on ${c.folder || 'a folder not named'}`,
   only: { egeria: 'Egeria only', resource_explorer: 'Resource Explorer only' },
@@ -425,7 +427,9 @@ function compareRowHtml(p, { signedIn, busy }) {
   const ownCheck = check && typeof check.percent === 'number' && typeof check.findings_total === 'number'
     ? `<div class="text-ink-muted" data-fs-compare-score="own_check">${esc(W.ownCheck(p.profile_id, check, (r.counts || {}).known_gap || 0,
       (r.counts || {}).caught_elsewhere || 0))}</div>` : '';
-  const scoreLines = `<div class="ml-s3 text-provenance" data-fs-compare-scores>
+  const notHere = r.re_check && r.re_check.state === 'not_here'
+    ? `<div class="text-state-warn" data-fs-compare-scores-not-here>${esc(W.scoresNotHere)}</div>` : '';
+  const scoreLines = `<div class="ml-s3 text-provenance" data-fs-compare-scores>${notHere}
       <div data-fs-compare-score="egeria">${esc(W.egeriaScore(scores.egeria || {}))}${formula(scores.egeria)}</div>
       <div data-fs-compare-score="resource_explorer">${esc(W.reScore(scores.resource_explorer_parity || {}))}${formula(scores.resource_explorer_parity)}</div>${ownCheck}</div>`;
   const notes = ['layout_note', 'count_note', 'cross_check_note'].filter((k) => r[k])
