@@ -14,7 +14,7 @@ const FAKE_PW = 'test-password-not-real';
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 
-function makeBackend({ tests = [], registerError = null, registeredBy = 'dan' } = {}) {
+function makeBackend({ tests = [], registerError = null, registeredBy = 'dan', note = '' } = {}) {
   const calls = [];
   const queue = [...tests];
   globalThis.fetch = async (url, options = {}) => {
@@ -31,7 +31,7 @@ function makeBackend({ tests = [], registerError = null, registeredBy = 'dan' } 
     }
     if (method === 'POST' && u === '/api/databases/register') {
       if (registerError) return err(400, registerError);
-      return ok({ slug: body.slug, display_name: body.display_name });
+      return ok({ slug: body.slug, display_name: body.display_name, secrets_file_note: note });
     }
     const reg = u.match(/^\/api\/databases\/([^/]+)\/registration$/);
     if (method === 'GET' && reg) {
@@ -134,6 +134,16 @@ test('a passed test then Register writes through the existing route and the row 
   assert.equal(post.body.database_name, 'appdb');
   assert.ok(calls.some((c) => c.method === 'GET' && c.url === '/api/databases/appdb/registration'), 'the row is read back');
   assert.match(text(dlg.querySelector('[data-rdb-saved]')), /^saved · you · just now/);
+});
+
+test('a secrets file that could not be updated is said on the saved row', async () => {
+  const { dlg } = await setUp({ tests: [{ status: 'ok', sentence: 'Connected to x' }], note: 'The login is stored here, but not there' });
+  fillAll(dlg);
+  dlg.querySelector('[data-act="rdb-test"]').click();
+  await tick();
+  dlg.querySelector('[data-act="rdb-register"]').click();
+  await tick(60);
+  assert.match(text(dlg.querySelector('[data-rdb-saved]')), /^saved · you · just now · The login is stored here, but not there$/);
 });
 
 test('a refused register says not saved with the server sentence and offers no saved row', async () => {

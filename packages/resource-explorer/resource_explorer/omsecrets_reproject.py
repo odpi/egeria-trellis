@@ -113,7 +113,7 @@ def _plan(registry, slugs: list[str], existing: dict, only_missing: bool):
 
 
 def _write_all(path: str, to_write: dict) -> None:
-    data = omsecrets_store._load(path)
+    data = omsecrets_store.read(path)
     for collection, (user, password, _o) in to_write.items():
         data["secretsCollections"][collection] = {
             "displayName": collection,
@@ -162,18 +162,11 @@ def reproject(registry, slugs: list[str] | None = None, *, only_missing: bool = 
         return []
     if slugs is None:
         slugs = _registered_slugs(registry)
-    unreadable = ""
-    if os.path.exists(target):
-        try:
-            import yaml
-
-            with open(target) as f:
-                yaml.safe_load(f)
-        except (OSError, yaml.YAMLError) as exc:
-            # `_load` treats an unparseable file as empty; writing over it
-            # would destroy every other collection in it. Refuse instead.
-            unreadable = "existing secrets file is unreadable (" + type(exc).__name__ + "); not overwriting it"
-    existing = omsecrets_store._load(target)["secretsCollections"]
+    unreadable, existing = "", {}
+    try:
+        existing = omsecrets_store.read(target)["secretsCollections"]
+    except omsecrets_store.SecretsFileUnreadable as exc:
+        unreadable = f"{exc}; not overwriting it"
     outcomes, to_write = _plan(registry, slugs, existing, only_missing)
 
     if to_write and unreadable:
