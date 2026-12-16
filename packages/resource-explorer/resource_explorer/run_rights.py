@@ -33,6 +33,9 @@ NOT_YOURS_NO_RESOURCE = ("Only the person who asked for this run, or a member of
 NOT_YOURS_UNTIED = ("No run in progress here goes with this step, so only a member of ResourceExplorerCurators or "
                     "ResourceExplorerAdmins can cancel it.")
 
+NOT_READABLE = ("What one of the runs in progress works on could not be read, so it is not known whose step this is: only a "
+                "member of ResourceExplorerCurators or ResourceExplorerAdmins can cancel it.")
+
 #: What each kind of run works on, when its target does not say (`entity_type`, or `kind` for a check for changes).
 #: None: the run is on no resource. Every kind in `ProjectRegistry.RUN_KINDS` is here; a test holds the two equal.
 RESOURCE_OF_KIND = {
@@ -194,23 +197,27 @@ class Viewer:
 def flow_run_cancel_refusal(viewer: Viewer, entity_type: str, slug: str) -> tuple[int, str] | None:
     """`Viewer.cancel_refusal` for a Prefect flow run, which says what it works on and not which run started it. It goes
     with the runs in progress on that resource: whoever may cancel every one of them may cancel it. With none (a schedule's
-    own work, or a step left behind), only a curator or an admin may."""
+    own work, or a step left behind), or while what any run in progress works on cannot be read, only a curator or an admin
+    may. One that goes with a run hidden from the person is unknown (404) before any of that."""
     from resource_explorer.egeria_roles import with_your_role
 
     if not viewer.person:
         return 401, SIGN_IN
-    registry, tied = viewer.registry, []
+    registry, tied, unread = viewer.registry, [], False
     plain = registry._normalize_slug(slug)
     for run in [r for state in registry._RUN_ACTIVE_STATES for r in registry.list_runs(state=state, limit=10_000)]:
         try:
             if any(t == entity_type and registry._normalize_slug(s) == plain for t, s in resources_of(registry, run)):
                 tied.append(run)
-        except RunNotReadable:            # it may be this one: then nobody but a curator can be said to have the right
-            continue
-    if not tied:
-        return None if is_curator(viewer.identity) else (403, with_your_role(NOT_YOURS_UNTIED, viewer.identity))
+        except RunNotReadable:            # the step may be this one's
+            unread = True
     refusals = [r for r in map(viewer.cancel_refusal, tied) if r is not None]
-    return min(refusals, key=lambda r: r[0] != 404) if refusals else None
+    hidden = next((r for r in refusals if r[0] == 404), None)
+    if hidden:
+        return hidden
+    if (unread or not tied) and not is_curator(viewer.identity):
+        return 403, with_your_role(NOT_READABLE if unread else NOT_YOURS_UNTIED, viewer.identity)
+    return refusals[0] if refusals else None
 
 
 def rows_for_the_person_asking(registry):

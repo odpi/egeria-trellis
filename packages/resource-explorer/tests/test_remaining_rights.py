@@ -1,9 +1,10 @@
 """Actions that ask for a right, and the chat's answer cache (project owner, 2026-12-15).
 
 Cancelling a Prefect flow run follows the rule for cancelling a run (`run_rights`); removing a schedule needs what saving
-it needs, or an admin when what it is on is gone; clearing finished publish-queue rows is an admin's, as a retry is. Turning a schedule off asks what removing it does.
-A server's stored password goes with its stored host, port and user only. Replacing a database's login needs the right to
-change the database. Egeria repair steps and the repository repairs are an admin's."""
+it needs, or an admin when what it is on is gone; clearing finished publish-queue rows is an admin's, as a retry is.
+Turning a schedule off asks what removing it does.
+A server's stored password goes with its stored host, port and user only, and a database's with its stored user. Replacing a
+database's login needs the right to change the database. Egeria repair steps and the repository repairs are an admin's."""
 from __future__ import annotations
 
 import types
@@ -112,6 +113,24 @@ def test_one_that_goes_with_no_run_is_a_curators_or_an_admins(client, registry, 
     assert r.status_code == 403 and r.json()["detail"].startswith(rr.NOT_YOURS_UNTIED) and not prefect.cancelled
     for role in ("curator", "admin"):
         assert cancel(client, OTHER, role).status_code == 200
+
+
+@pytest.mark.parametrize("own", [True, False])
+def test_while_a_run_cannot_be_read_only_a_curator_or_an_admin_may(client, registry, rule, prefect, own):  # noqa: F811
+    if own:
+        running(registry)
+    unreadable = running(registry, "beta", by=OTHER)
+    with registry._conn() as conn:
+        conn.execute("UPDATE runs SET target = 'not json' WHERE id = ?", (unreadable,))
+    r = cancel(client, ME)
+    assert r.status_code == 403 and r.json()["detail"].startswith(rr.NOT_READABLE) and not prefect.cancelled
+    for role in ("curator", "admin"):
+        assert cancel(client, OTHER, role).status_code == 200
+    if own:
+        private(registry, "repo", "alpha")
+        for role in ("", "curator"):
+            assert cancel(client, OTHER, role).status_code == 404
+    assert len(prefect.cancelled) == 2
 
 
 def test_one_on_a_private_resource_reads_as_an_unknown_one(client, registry, rule, prefect):  # noqa: F811
@@ -267,6 +286,29 @@ def test_replacing_a_databases_login_needs_the_right_to_change_it(client, regist
     assert replace().status_code == 403 and not tested and registry.get_database("alpha").db_user == "before"
     rule.refused = set()
     assert replace().status_code == 200 and tested == ["after"] and registry.get_database("alpha").db_user == "after"
+
+
+@pytest.mark.parametrize("asked,used", [
+    ({}, ("keeper", "kept-fake-pw")), ({"db_user": "keeper"}, ("keeper", "kept-fake-pw")), ({"db_user": "someone"}, None),
+    ({"db_user": "someone", "db_pwd": "typed-fake-pw"}, ("someone", "typed-fake-pw"))])
+def test_publishing_as_a_different_database_user_comes_with_its_own_password(client, registry, rule, monkeypatch,  # noqa: F811
+                                                                             asked, used):
+    from resource_explorer.registry import DatabaseEntity
+    from resource_explorer.surveyors.database.egeria_database_surveyor import EgeriaDatabaseSurveyor
+    from resource_explorer.web.routes.databases import STORED_USER_ONLY
+
+    registry.register_database(DatabaseEntity(slug="alpha", display_name="A", db_type="postgresql", host=STORED[0], port=5999,
+                                              database_name="a", db_user="keeper", db_password="kept-fake-pw"))
+    monkeypatch.setattr(type(registry), "latest_measured_database_survey", lambda self, slug: {"survey_data": "{}"})
+    monkeypatch.setattr(EgeriaDatabaseSurveyor, "__init__", lambda self, **k: None)
+    published = []
+    monkeypatch.setattr(EgeriaDatabaseSurveyor, "publish_local_survey", lambda self, **k: published.append(
+        (k["db_user"], k["db_pwd"])) or {"server_guid": "s", "asset_guid": "a", "report_guid": "r", "annotation_count": 1})
+    r = client.post("/api/databases/alpha/publish", json=asked, headers=as_user(ME))
+    if used:
+        assert r.status_code == 200 and published == [used]
+    else:
+        assert r.status_code == 400 and r.json()["detail"] == STORED_USER_ONLY and not published
 
 
 # ── repairs ─────────────────────────────────────────────────────────────────────────────────────────────────────────
