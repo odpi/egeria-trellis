@@ -8,6 +8,8 @@ Mirrors projects.py's pattern of running blocking work (pgvector/GitHub
 calls) via asyncio.to_thread rather than in the event loop — the same
 reasoning as remove_project()'s comment there: a slow/unreachable pgvector
 or GitHub call must not block every other request.
+
+Changing anything here is an admin's, except dropping a membership, which follows the investigation's own rule.
 """
 from __future__ import annotations
 
@@ -44,8 +46,11 @@ class RepointRequest(BaseModel):
 
 
 @router.post("/repos/{slug}/rename")
-async def rename_repo(slug: str, req: RenameRequest) -> dict:
+async def rename_repo(slug: str, req: RenameRequest, request: Request) -> dict:
     from resource_explorer.repair import RepairError, rename_repo as do_rename
+    from resource_explorer.web.admin_auth import require_admin
+
+    require_admin(request)
     try:
         result = await asyncio.to_thread(do_rename, slug, req.new_slug)
     except RepairError as exc:
@@ -59,8 +64,11 @@ async def rename_repo(slug: str, req: RenameRequest) -> dict:
 
 
 @router.post("/repos/{slug}/github-url")
-async def set_github_url(slug: str, req: GithubUrlRequest) -> dict:
+async def set_github_url(slug: str, req: GithubUrlRequest, request: Request) -> dict:
     from resource_explorer.repair import RepairError, change_github_url
+    from resource_explorer.web.admin_auth import require_admin
+
+    require_admin(request)
     try:
         result = await asyncio.to_thread(change_github_url, slug, req.new_url, confirm=req.confirm)
     except RepairError as exc:
@@ -74,8 +82,11 @@ async def set_github_url(slug: str, req: GithubUrlRequest) -> dict:
 
 
 @router.post("/repos/{slug}/collections/enable")
-async def enable_collection(slug: str, req: EnableCollectionRequest) -> dict:
+async def enable_collection(slug: str, req: EnableCollectionRequest, request: Request) -> dict:
     from resource_explorer.repair import RepairError, enable_collection as do_enable
+    from resource_explorer.web.admin_auth import require_admin
+
+    require_admin(request)
     try:
         result = await asyncio.to_thread(do_enable, slug, req.collection_type)
     except RepairError as exc:
@@ -112,8 +123,11 @@ async def repo_memberships(slug: str) -> list[dict]:
 
 
 @router.post("/repos/{slug}/memberships/repoint")
-async def repoint_membership(slug: str, req: RepointRequest) -> dict:
+async def repoint_membership(slug: str, req: RepointRequest, request: Request) -> dict:
     from resource_explorer.repair import RepairError, repoint_investigation_member
+    from resource_explorer.web.admin_auth import require_admin
+
+    require_admin(request)
     try:
         return await asyncio.to_thread(
             repoint_investigation_member, slug, req.from_investigation, req.to_investigation,

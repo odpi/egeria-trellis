@@ -875,6 +875,12 @@ class TestCurateBlueprintVerdictsRouter:
 # ── /api/schedules — per-resource + global overview ─────────────────────────────
 
 
+def _signed_in(user: str = "ann") -> dict:
+    from tests.test_run_rights import as_user
+
+    return as_user(user)
+
+
 class TestSchedulesRouter:
     @pytest.fixture(autouse=True)
     def _zone_access_open(self, monkeypatch):
@@ -918,14 +924,15 @@ class TestSchedulesRouter:
         slugs = {r["entity_slug"] for r in resp.json()}
         assert slugs == {"proj-a", "db-a"}
 
-    def test_delete_schedule(self, client):
+    def test_delete_schedule(self, client, monkeypatch):
+        monkeypatch.setattr("resource_explorer.web.routes.schedules._is_gone", lambda *a: False)
         client.post("/api/schedules/repo/myproj", json={"analysis_id": "security_scan", "schedule": "daily"})
-        resp = client.delete("/api/schedules/repo/myproj/security_scan")
+        resp = client.delete("/api/schedules/repo/myproj/security_scan", headers=_signed_in())
         assert resp.status_code == 200
         assert client.get("/api/schedules/repo/myproj").json() == []
 
     def test_delete_nonexistent_schedule_404s(self, client):
-        resp = client.delete("/api/schedules/repo/myproj/nonexistent")
+        resp = client.delete("/api/schedules/repo/myproj/nonexistent", headers=_signed_in())
         assert resp.status_code == 404
 
     def test_global_list_route_not_shadowed_by_per_resource_route(self, client):

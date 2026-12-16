@@ -82,7 +82,9 @@ def client(registry, monkeypatch):
         lambda self, db_path=None: setattr(self, "__dict__", registry.__dict__) or None,
     )
     from resource_explorer.web.app import app
-    return TestClient(app)
+    from tests.test_run_rights import as_user
+
+    return TestClient(app, headers=as_user("cora", "curator"))
 
 
 def _body(**over):

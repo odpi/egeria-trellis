@@ -18,7 +18,7 @@ const SCHEDULES = [
     last_run: '2026-10-08T01:00:00', next_run: '' },
 ];
 
-async function setUp({ activity } = {}) {
+async function setUp({ activity, refuse } = {}) {
   const { document } = makeDomEnvironment();
   ensureLoaderRegistered();
   const calls = [];
@@ -35,6 +35,9 @@ async function setUp({ activity } = {}) {
         { name: 'DbSurvey', qualified_name: 'GovActionProcess::DbSurvey', resource_type: 'database' }]);
     }
     if (u === '/api/activity/act-9') return ok(activity || { summary: 'Secret scan failed', detail: JSON.stringify({ error: 'rate limited' }) });
+    if (u.startsWith('/api/schedules/repo/') && method === 'DELETE' && refuse) {
+      return { ok: false, status: 403, statusText: 'Forbidden', json: async () => ({ detail: refuse }), text: async () => JSON.stringify({ detail: refuse }) };
+    }
     if (u.startsWith('/api/schedules/repo/') && method === 'POST') return ok({ status: 'ok' });
     throw new Error(`_UNSTUBBED_FETCH ${method} ${u}`);
   };
@@ -153,4 +156,17 @@ test('dynamic strings are escaped in the schedule rows', async () => {
     assert.equal(host.querySelector('#pwn'), null);
     assert.match(host.textContent, /<img src=x onerror=alert\(1\)>/);
   } finally { SCHEDULES.pop(); }
+});
+
+test('a refused removal leaves the schedule listed and says why on its button', async () => {
+  const { document, host, calls } = await setUp({ refuse: 'zone draft does not grant it' });
+  const button = host.querySelector('[data-delete-sched]');
+  button.click();
+  await tick();
+  document.querySelector('[data-confirm-yes]').click();
+  await tick(); await tick();
+  assert.equal(calls.filter((c) => c.method === 'DELETE').length, 1);
+  assert.match(button.textContent, /^Not removed: .*zone draft does not grant it/);
+  assert.equal(button.disabled, false);
+  assert.equal(host.querySelectorAll('[data-delete-sched]').length, 3);
 });

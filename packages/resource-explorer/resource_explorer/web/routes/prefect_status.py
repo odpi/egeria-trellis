@@ -8,7 +8,7 @@ visibility into those than it did before this module existed, and nothing
 here should be read as covering them. See docs/re-ea-consolidation-audit.md
 and the Prefect entry in docs/Backlog.md.
 
-Follows schedules.py's precedent: thin APIRouter, no auth, and — since this
+A thin APIRouter: reading is open to anyone signed in, cancelling follows `run_rights`, and — since this
 depends on a Prefect server that may not be running — every endpoint degrades
 gracefully (empty list / status flag) rather than raising, so a missing
 server shows as "not reachable" in the UI, not a broken page.
@@ -117,12 +117,46 @@ async def _cancel(flow_run_id: str) -> str:
     return "cancelled" if outcome.cancelled else "cancelling"
 
 
+async def _works_on(flow_run_id: str) -> tuple[str, str] | None:
+    """(entity type, slug) a flow run was started for, '' for what its tags do not say; None for no such flow run."""
+    from uuid import UUID
+
+    from prefect.exceptions import ObjectNotFound
+
+    try:
+        async with re_prefect_client() as client:
+            tags = (await client.read_flow_run(UUID(flow_run_id))).tags
+    except (ObjectNotFound, ValueError):
+        return None
+    said = dict(t.split(":", 1) for t in tags or [] if ":" in t)
+    return said.get("entity_type", ""), said.get("slug", "")
+
+
+def _require_cancel(flow_run_id: str) -> None:
+    """Who may cancel a flow run: the rule for cancelling a run (`run_rights`), before Prefect is asked to."""
+    from resource_explorer.a2a_auth import caller
+    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.run_rights import SIGN_IN, Viewer, flow_run_cancel_refusal
+
+    viewer = Viewer(ProjectRegistry(), caller())
+    if not viewer.person:
+        raise HTTPException(status_code=401, detail=SIGN_IN)
+    try:
+        on = asyncio.run(_works_on(flow_run_id))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Could not cancel flow run: {exc}") from exc
+    refused = flow_run_cancel_refusal(viewer, *on) if on else (404, "")
+    if refused:
+        raise HTTPException(status_code=refused[0], detail=refused[1] or f"No flow run {flow_run_id}")
+
+
 @router.post("/flow-runs/{flow_run_id}/cancel")
 def cancel_flow_run(flow_run_id: str) -> dict:
     """Real cancellation, via Prefect — the local threading.Thread execution
     path (survey_definitions.py and friends) has no equivalent; this is the
     actual answer to "how do I stop a thrashing survey" for whichever steps
     are Prefect-routed."""
+    _require_cancel(flow_run_id)
     try:
         status = asyncio.run(_cancel(flow_run_id))
     except Exception as exc:
