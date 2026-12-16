@@ -150,11 +150,13 @@ def existing_links(metadata_expert, relationship_type: str, read_guid: str, read
 
 
 def related_entries(metadata_expert, relationship_type: str, read_guid: str, read_end: int,
-                    *, page_size: int = PAGE_SIZE) -> list[dict]:
+                    *, page_size: int = PAGE_SIZE, on_filtered: Callable[[], None] | None = None) -> list[dict]:
     """EVERY `relationship_type` entry of `read_guid` (sitting at end `read_end`), paged to the end of the list, as
     the raw entries `get_related_metadata_elements` gives. Raises `Unreadable` when the end was not reached (a
     failed read, an answer that is not a page, too many empty pages in a row, or `MAX_PAGES` pages): a count made
     from a partial list is never returned as if it were the whole.
+
+    `on_filtered` is called for each page Egeria emptied by filtering: there are links, and this caller is not shown them.
 
     The one reader a proof that counts a report's annotations uses, because a single `get_asset_by_guid(
     graphQueryDepth=1)` read returns ONE graph page (999 entries live, 2026-10-21), however many a report holds."""
@@ -172,6 +174,8 @@ def related_entries(metadata_expert, relationship_type: str, read_guid: str, rea
         if entries is _END:
             return found
         if entries is _FILTERED:
+            if on_filtered is not None:
+                on_filtered()
             filtered_run += 1
             if filtered_run > MAX_FILTERED_RUN:
                 raise Unreadable(f"more than {MAX_FILTERED_RUN} pages in a row came back empty after "

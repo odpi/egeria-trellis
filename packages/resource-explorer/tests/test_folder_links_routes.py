@@ -172,6 +172,19 @@ def test_different_machines_are_never_linked(api, egeria, monkeypatch):
     assert _press(client, headers, []).status_code == 409 and egeria.writes == []
 
 
+def test_the_nearest_folder_is_the_nearest_on_the_same_machine(api, registry, egeria):
+    client, _ = api
+    for slug, path, guid, host in (("there", "/s/runs", "t", "two"), ("here", "/s/runs/a/deep", "h", "one")):
+        registry.register_filesystem(FileSystemEntity(slug=slug, display_name=slug, local_mount_point="/x/" + slug,
+                                                      canonical_mount_point=path, egeria_asset_guid=guid, reach_host=host))
+    with registry._conn() as conn:
+        conn.execute("UPDATE file_systems SET reach_host = ? WHERE slug IN (?, ?)", ("one", "big_store", "case_a"))
+    egeria.entries.update(t="/s/runs", h="/s/runs/a/deep")
+    body = client.get(f"{INNER}/folder-links").json()
+    assert body["inside"]["slug"] == "big_store" and [r["slug"] for r in body["nested"]] == ["here"]
+    assert client.get("/api/filesystems/there/folder-links").json()["nested"] == []
+
+
 def test_a_zone_that_would_hide_the_new_entry_is_refused_first(api, egeria, monkeypatch):
     client, headers = api
     monkeypatch.setattr("resource_explorer.zone_access.EgeriaAccessReader.control", lambda self, z: None)
@@ -263,9 +276,27 @@ def test_the_gateway_calls_pyegeria_as_it_is(monkeypatch):
     with pytest.raises(fl.FolderGatewayError):
         gw.create_folder("/s/runs", name="runs", file_system="store", zones=[])
 
-    found.get_layout_conformance.side_effect = [[{"guid": str(n)} for n in range(100)], [{"guid": "x"}]]
-    assert len(gw.layout_results(report="rep")) == 101
-    assert found.get_layout_conformance.call_args.kwargs == {"start_from": 100, "page_size": 100, "survey_report_guid": "rep"}
+    found.get_layout_conformance.side_effect = [[{"guid": "a"}], [], [{"guid": "b"}], [], []]       # short and empty pages go on
+    assert gw.layout_results(report="rep") == {"a", "b"}
+    assert found.get_layout_conformance.call_args.kwargs == {"start_from": 400, "page_size": 100, "survey_report_guid": "rep"}
+
+
+def test_a_parent_egeria_filters_out_is_hidden_not_absent():
+    from unittest.mock import create_autospec
+
+    from pyegeria import MetadataExpert
+
+    expert = create_autospec(MetadataExpert, instance=True)
+    gw = fl.PyegeriaFolderGateway(Clients(MetadataExpert=expert))
+    expert.get_related_metadata_elements.side_effect = lambda guid, *a, start_from, **k: (
+        "No elements returned" if start_from == 0 else "No elements found")
+    with pytest.raises(fl.HiddenParent):
+        gw.parents("inner")
+    assert fl.chain_state("inner", "outer", ["/s", "/s/a"], gw, outer_name="Store").state == fl.HIDDEN
+    got = fl.plan("inner", "outer", ["/s", "/s/a"], gw)
+    assert got.steps == [] and "can't see" in got.refused
+    expert.get_related_metadata_elements.side_effect = lambda *a, **k: "No elements found"
+    assert gw.parents("inner") == [] and [s.kind for s in fl.plan("inner", "outer", ["/s", "/s/a"], gw).steps] == ["link"]
 
 
 def test_whether_a_folder_is_visible():

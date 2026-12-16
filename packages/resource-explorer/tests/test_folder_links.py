@@ -32,11 +32,16 @@ class Egeria:
 
     def parents(self, guid):
         self._turn("parents")
+        if set(self.up.get(guid, [])) & self.hidden:
+            raise fl.HiddenParent("a folder you can't see")        # what the real gateway says: see the gateway's own test
         return [fl.Folder(p, self.entries[p], p) for p in self.up.get(guid, []) if p not in self.hidden]
 
     def find_folder(self, path):
         self._turn("find_folder")
         return next((g for g, p in self.entries.items() if p == path and g not in self.hidden), "")
+
+    def qualified_name(self, guid):
+        return f"FileFolder::{guid}:{self.entries[guid]}"
 
     def create_folder(self, path, *, name, file_system, zones):
         self._turn("create_folder")
@@ -78,6 +83,13 @@ def test_the_nearest_folder_that_contains_it_comes_first():
 @pytest.mark.parametrize("outer", ["/data/a", "/data/ab", "/data/ab/c", "", "data", "/data/../data"])
 def test_a_similar_name_the_folder_itself_or_no_path_does_not_contain_it(outer):
     assert fl.containing(fs("inner", "/data/ab"), [fs("outer", outer, local="/x")]) == []
+
+
+def test_a_folder_on_another_machine_is_not_the_nearest():
+    inner = fs("i", "/data/x/y", reach_host="one")
+    a, b = fs("a", "/data", reach_host="one"), fs("b", "/data/x", reach_host="two")
+    assert [o.slug for o in fl.containing(inner, [b, a])] == ["a"]
+    assert [o.slug for o in fl.containing(inner, [fs("t", "/data", reach_host="two"), fs("n", "/data"), a])] == ["a", "n"]
 
 
 def test_other_kinds_of_store_are_not_compared():
@@ -137,13 +149,16 @@ def test_linked_at_every_level():
     assert got.state == fl.LINKED and got.between == ["/s/runs"]
 
 
-def test_a_missing_link_or_a_hidden_outer_folder_says_only_what_egeria_shows():
-    eg = Egeria({"outer": "/s", "inner": "/s/a"})
+def test_no_link_and_a_link_to_a_hidden_folder_are_told_apart():
+    eg = Egeria({"outer": "/s", "inner": "/s/a", "secret": "/x"})
     missing = state(eg, TWO)
-    eg.up["inner"] = ["outer"]
-    eg.hidden.add("outer")
-    assert missing.state == fl.NOT_LINKED and state(eg, TWO) == missing
+    assert missing.state == fl.NOT_LINKED
     assert "Egeria shows no link" in missing.words and "may not check" in missing.words
+    eg.up["inner"] = ["secret"]
+    eg.hidden.add("secret")
+    assert state(eg, TWO).state == fl.HIDDEN and "secret" not in state(eg, TWO).words
+    out = press(eg, TWO, agreed=[fl.Step("link", "/s/a", "/s")])
+    assert out.state == fl.STOPPED and eg.writes == [] and eg.up["inner"] == ["secret"]
 
 
 def test_a_link_past_a_folder_in_between_is_not_linked():
@@ -174,8 +189,25 @@ def test_the_list_before_a_press_is_what_the_press_adds_and_a_second_press_adds_
 
 def test_an_entry_that_is_there_is_used_whatever_its_zones():
     eg = Egeria({"outer": "/s", "mid": "/s/runs", "inner": "/s/runs/a"}, [("outer", "mid")])
+    shown = fl.plan("inner", "outer", THREE, eg).steps
+    assert shown == [fl.Step("found", "/s/runs", guid="mid", name="FileFolder::mid:/s/runs"), fl.Step("link", "/s/runs/a", "/s/runs")]
     out = press(eg, THREE, zones=["z"])
     assert out.state == fl.DONE and eg.writes == [("link", "mid", "inner")]
+
+
+def test_another_entry_than_the_one_shown_stops_the_press():
+    eg = Egeria({"outer": "/s", "mid": "/s/runs", "inner": "/s/runs/a"}, [("outer", "mid")])
+    shown = fl.plan("inner", "outer", THREE, eg).steps
+    del eg.entries["mid"]
+    eg.entries["other"], eg.up["other"] = "/s/runs", ["outer"]
+    out = press(eg, THREE, agreed=shown)
+    assert out.state == fl.STOPPED and "has changed" in out.words and eg.writes == []
+
+
+def test_an_entry_registered_on_another_machine_is_never_used():
+    eg = Egeria({"outer": "/s", "mid": "/s/runs", "inner": "/s/runs/a"})
+    got = fl.plan("inner", "outer", THREE, eg, elsewhere={"mid"})
+    assert "another machine" in got.refused and got.steps == []
 
 
 @pytest.mark.parametrize("links", [[("x", "inner")], [("outer", "mid"), ("x", "inner")], [("x", "mid")], [("x", "mid"), ("mid", "inner")]])

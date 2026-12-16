@@ -39,7 +39,7 @@ import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, follow
 import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, askMessage, lastRunWords, runStageSurvey, promoteFormHtml, promoteBody } from '/static/next/fs-stage-survey.js';
 import { getSubResourceOptions, makeSubResource } from '/static/re-api.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
-import { LAYOUT_STEP, LAYOUT_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, layoutAnswer, layoutRows, layoutBodyHtml, wireLayoutPicks, UNITS_SHOWN } from '/static/next/fs-layout-profiles.js';
+import { LAYOUT_STEP, LAYOUT_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, layoutAnswer, layoutRows, layoutBodyHtml, folderLinksHtml, wireLayoutPicks, UNITS_SHOWN } from '/static/next/fs-layout-profiles.js';
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
 import { fmtBytesDecimal as fmtBytes } from '/static/next/stages/native-report.js';
 import { whenMs, localTime, daysSince } from '/static/next/format.js';
@@ -708,8 +708,7 @@ export const SECTION_KEYS = ['files', 'measures', 'profiles', 'classes', 'layout
 /** The section a press fills, opened once for the paint after it (no preference written). */
 export const PRESS_FILLS = { survey: 'files', measure: 'measures', profile: 'profiles', 'read-egeria': 'profiles',
   'match-classes': 'classes', derive: 'derived', 'layout-save': 'layout', 'layout-check': 'layout', 'layout-suggest': 'layout',
-  'layout-choose': 'layout', 'layout-publish': 'layout', 'layout-withdraw': 'layout', 'layout-compare': 'layout',
-  'links-plan': 'layout', 'links-add': 'layout', 'links-cancel': 'layout' };
+  'layout-choose': 'layout', 'layout-publish': 'layout', 'layout-withdraw': 'layout', 'layout-compare': 'layout' };
 
 /** The whole card. `busy` is 'survey' | 'check' | 'publish' | 'measure' | 'publish-measures' | 'profile' | 'read-egeria' |
  *  'publish-profiles' | 'derive' | 'read-narratives' | 'match-classes' | ''. */
@@ -868,8 +867,7 @@ function layoutSectionHtml(view, fold, layout) {
     drift: view.layout_drift || null, driftError: view.layout_drift_error || '',
     publish: view.layout_publish || null, publishReadError: view.layout_publish_error || '',
     publishError: (layout && layout.publishError) || '', publishBusy: (layout && layout.publishBusy) || '',
-    links: view.folder_links || null, linksReadError: view.folder_links_error || '', linksPlan: (layout && layout.linksPlan) || null,
-    linksError: (layout && layout.linksError) || '', linksSaid: (layout && layout.linksSaid) || '', linksBusy: (layout && layout.linksBusy) || '',
+    ...((layout && layout.links) || {}),
     compare: view.layout_compare || null, compareReadError: view.layout_compare_error || '',
     compareError: (layout && layout.compareError) || '', compareBusy: (layout && layout.compareBusy) || '' };
   return sectionHtml('layout', fold.open, LAYOUT_WORDS.heading, layoutAnswer(data, step), 'data-fs-layout-section', layoutBodyHtml(ui));
@@ -943,7 +941,9 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   let layoutPublishError = '';                     // RE layout L4: the last publish or withdraw press's own sentence
   let layoutPublishBusy = '';                      // RE layout L4: '<act>:<profile id>' while that press runs
   let layoutCompareError = '';                     // RE layout L5: the last Compare press's own sentence
-  let folderLinks = {};                            // nested folders: the list shown, what the last press said, its error, busy
+  let links = {};                                  // nested folders: `folderLinksHtml`'s links…: what was read, the list shown, the last press
+  let linksAsked = 0;                              // which read of the links is the newest: a late older answer is dropped
+  let linksSlot = null;                            // where this mount drew them: gone from the page once the card is drawn over
   let layoutCompareBusy = '';                      // RE layout L5: 'layout-compare:<profile id>' while that press runs
   let keyForm = null;                              // the open "Type the key again" form: one element, kept across redraws
   let keyNote = '';                                // what storing the key came to, until the next press
@@ -969,8 +969,8 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote, queuedLine, stage, stageUi, keyNote,
       oneStepOpen: readSectionPref(storage(), me, slug, ONE_STEP_PREF) === 'open',
       layout: { foldList: !!STAGE_ACTS[stage], draft: layoutDraft, error: layoutError, busy: busy && busy.startsWith('layout-') ? busy : '',
-        publishError: layoutPublishError, publishBusy: layoutPublishBusy, compareError: layoutCompareError, compareBusy: layoutCompareBusy,
-        linksPlan: folderLinks.plan, linksError: folderLinks.error, linksSaid: folderLinks.said, linksBusy: folderLinks.busy } });
+        publishError: layoutPublishError, publishBusy: layoutPublishBusy, compareError: layoutCompareError, compareBusy: layoutCompareBusy, links } });
+    linksSlot = host.querySelector('[data-fs-links-slot]');
     // S8e: a poll tick repaints the card while a run is in flight (followPress / followChain onTick -> paint), which drew
     // every fold as the page would start it: one a person had just opened snapped shut. A fold the person toggled keeps
     // that state across every redraw (keyed by its data-* attributes); the section a press just filled still opens once.
@@ -1008,7 +1008,8 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       const app = await import('/static/next/app.js');
       await app.selectResourceFromChat('filesystem', b.dataset.fsKeyOwner);
     }));
-    host.querySelectorAll('[data-fs-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsAct, b)));
+    host.querySelectorAll('[data-fs-act]:not([data-fs-link])').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsAct, b)));
+    wireLinks();
     host.querySelectorAll('[data-fs-stage-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsStageAct)));
     host.querySelectorAll('[data-fs-stage-run]').forEach((b) => b.addEventListener('click', () => runStage(b.dataset.fsStageRun)));
     host.querySelectorAll('[data-fs-go-stage]').forEach((b) => b.addEventListener('click', () => onGoStage(b.dataset.fsGoStage)));
@@ -1038,9 +1039,48 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       });
     });
   };
+  // Nested folders: read and drawn on their own, so the card never waits for them. Only their own place is redrawn.
+  const wireLinks = () => linksSlot?.querySelectorAll('[data-fs-link]').forEach((b) => b.addEventListener('click', () => pressLinks(b.dataset.fsAct, b.dataset.fsLink)));
+  const paintLinks = () => {
+    if (!linksSlot || !linksSlot.isConnected) return;
+    linksSlot.innerHTML = folderLinksHtml({ ...links, signedIn: !!whoAmI() });
+    wireLinks();
+  };
+  const readLinks = async () => {
+    linksAsked += 1;
+    const asked = linksAsked;
+    let got;
+    try { got = { links: await getFilesystemFolderLinks(slug), linksReadError: '' }; } catch (e) { got = { links: null, linksReadError: e.message || String(e) }; }
+    if (asked !== linksAsked) return;
+    links = { ...links, ...got };
+    paintLinks();
+  };
+  // The list is shown first; only "Add these to Egeria" writes, and only what that list said.
+  const pressLinks = async (act, id) => {
+    if (links.linksBusy) return;
+    const { linksPlan: plan, ...rest } = links;
+    links = { links: rest.links, linksReadError: rest.linksReadError };
+    if (act === 'links-cancel') { paintLinks(); return; }
+    links.linksBusy = id;
+    if (act === 'links-plan') links.linksPlanning = id; else links.linksPlan = plan;
+    paintLinks();
+    const said = {};
+    try {
+      if (act === 'links-plan') said.linksPlan = await getFilesystemFolderLinksPlan(id);
+      else {
+        const out = await linkFilesystemFolders(id, plan.steps);
+        said[out.state === 'done' ? 'linksSaid' : 'linksError'] = out.words;
+      }
+    } catch (e) { said.linksError = e.message || String(e); }
+    if (act === 'links-add') await readLinks();
+    links = { links: links.links, linksReadError: links.linksReadError, ...said };
+    paintLinks();
+    if (act === 'links-add') onChange(act, { failed: !!said.linksError });
+  };
   // A successful re-read keeps the press's own error: it is cleared when the next press starts, never by the read
   // that follows a failed press (which used to wipe every press's failure before it was painted).
   const read = async () => {
+    readLinks();                                   // not waited for: it reads Egeria, and fills its own place when it answers
     try { view = await getFolderSurvey(slug); } catch (e) { error = `could not read the folder survey: ${e.message}`; }
     // F1 stage B: the layout profiles and the saved choice are RE's own rows. A failed read is said in the section, never an
     // empty list; it never takes the rest of the card with it.
@@ -1059,10 +1099,6 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       // RE layout L4: what is published to Egeria per chosen profile. Reads Egeria; a failed read is said, never "not published".
       try { view.layout_publish = await getFilesystemLayoutPublish(slug); view.layout_publish_error = ''; } catch (e) {
         view.layout_publish = null; view.layout_publish_error = e.message || String(e);
-      }
-      // Whether this folder and the registered ones around it are linked in Egeria. A failed read is said, never "not linked".
-      try { view.folder_links = await getFilesystemFolderLinks(slug); view.folder_links_error = ''; } catch (e) {
-        view.folder_links = null; view.folder_links_error = e.message || String(e);
       }
       // Whether the stored S3 key may be typed in again. A failed read is said beside the press, which is then off.
       if (view.uses_stored_key) {
@@ -1233,20 +1269,6 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
           } else if (out && out.state !== 'published' && out.state !== 'withdrawn') layoutPublishError = out.words || '';
         } catch (e) { layoutPublishError = e.message || String(e); }
         layoutPublishBusy = '';
-      }
-      else if (act === 'links-plan' || act === 'links-add' || act === 'links-cancel') {
-        // Nested folders: the list is shown first; only "Add these to Egeria" writes, and only what that list said.
-        const id = (el && el.dataset && el.dataset.fsLink) || '';
-        const plan = folderLinks.plan;
-        folderLinks = act === 'links-add' ? { plan, busy: id } : {};
-        paint(act);
-        try {
-          if (act === 'links-plan') folderLinks = { plan: await getFilesystemFolderLinksPlan(id) };
-          else if (act === 'links-add' && plan && plan.slug === id) {
-            const out = await linkFilesystemFolders(id, plan.steps);
-            folderLinks = out.state === 'done' ? { said: out.words } : { error: out.words };
-          }
-        } catch (e) { folderLinks = { error: e.message || String(e) }; }
       }
       else if (act === 'layout-compare') {
         // RE layout L5: writes nothing to Egeria. A queued run's row says how far it has got; its end, how it came out.

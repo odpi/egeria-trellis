@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import os
 import threading
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Protocol
 
 # How the inner folder stands in Egeria.
@@ -44,6 +44,10 @@ class FolderGatewayError(Exception):
     """An Egeria call failed or answered in a way that cannot be read. Never the same as "not there"."""
 
 
+class HiddenParent(FolderGatewayError):
+    """Egeria holds a link from this folder to one the person is not shown: neither "linked" nor "not linked"."""
+
+
 @dataclass(frozen=True)
 class Folder:
     """A folder entry in Egeria, as this person is shown it."""
@@ -59,6 +63,7 @@ class FolderGateway(Protocol):
     def layout_results(self, *, folder: str = "", report: str = "") -> set[str]: ...
     def parents(self, guid: str) -> list[Folder]: ...
     def find_folder(self, path: str) -> str: ...
+    def qualified_name(self, guid: str) -> str: ...
     def create_folder(self, path: str, *, name: str, file_system: str, zones: list[str]) -> str: ...
     def link(self, parent_guid: str, child_guid: str) -> None: ...
     def zones_of(self, guid: str) -> list[str]: ...
@@ -90,12 +95,22 @@ def inside(inner, outer) -> tuple[str, ...]:
     return i[len(o):] if o and len(i) > len(o) and i[:len(o)] == o else ()
 
 
+def _host(fs) -> str:
+    return str(getattr(fs, "reach_host", "") or "").strip().lower()
+
+
+def other_machine(a, b) -> bool:
+    """Both have a recorded host, and they differ. The same path on another machine is another folder."""
+    return bool(_host(a) and _host(b) and _host(a) != _host(b))
+
+
 def containing(fs, others) -> list:
-    """The local file systems whose path contains `fs`, the nearest first."""
+    """The local file systems whose path contains `fs`, the nearest first; of two with one path, the one recorded on the
+    same machine. One recorded on another machine is left out."""
     if not is_local(fs):
         return []
-    found = [o for o in others if getattr(o, "slug", None) != fs.slug and is_local(o) and inside(fs, o)]
-    return sorted(found, key=lambda o: len(canonical_parts(o)), reverse=True)
+    found = [o for o in others if getattr(o, "slug", None) != fs.slug and is_local(o) and inside(fs, o) and not other_machine(fs, o)]
+    return sorted(found, key=lambda o: (len(canonical_parts(o)), bool(_host(fs)) and _host(o) == _host(fs)), reverse=True)
 
 
 def same_store(outer, inner, *, mounts=None) -> tuple[bool, str]:
@@ -104,9 +119,8 @@ def same_store(outer, inner, *, mounts=None) -> tuple[bool, str]:
     Two recorded hosts decide it. With neither or one recorded, Resource Explorer looks for itself: `inner`'s local path
     and the same folder reached through `outer`'s local path must be one folder on disk, by identity and not by name.
     Only for local disks, from the mount table: looking at a folder on a network mount that is gone can hang."""
-    hosts = [str(getattr(fs, "reach_host", "") or "").strip().lower() for fs in (outer, inner)]
-    if all(hosts):
-        return (True, "") if hosts[0] == hosts[1] else (False, "they are recorded on different machines")
+    if _host(outer) and _host(inner):
+        return (False, "they are recorded on different machines") if other_machine(outer, inner) else (True, "")
     from resource_explorer import mount_source
 
     mounts = mount_source.read_mounts() if mounts is None else mounts
@@ -172,6 +186,8 @@ def chain_state(inner_guid: str, outer_guid: str, paths: list[str], gateway: Fol
         last = n == len(wanted) - 1
         try:
             above = gateway.parents(at)
+        except HiddenParent:
+            return State(HIDDEN, HIDDEN_LINK_WORDS)
         except FolderGatewayError as exc:
             return State(UNREADABLE, f"The links couldn't be read: {exc}", between)
         if not above:
@@ -193,11 +209,19 @@ def chain_state(inner_guid: str, outer_guid: str, paths: list[str], gateway: Fol
 
 # ── the plan, shown before anything is written ───────────────────────────────────────────────────────────────────
 
-@dataclass
+@dataclass(frozen=True)
 class Step:
-    kind: str                            # "entry" | "link"
+    """One line of the list: an entry or a link to add, or ("found") an entry for a folder in between that is already in
+    Egeria and will be used. Egeria keeps no host on an entry, so the person is shown which one it is."""
+
+    kind: str                            # "entry" | "link" | "found"
     path: str
     parent: str = ""                     # for a link
+    guid: str = ""                       # for a found entry, with its qualified name
+    name: str = ""
+
+
+FOUND = "found"
 
 
 @dataclass
@@ -205,8 +229,12 @@ class Plan:
     steps: list = field(default_factory=list)
     refused: str = ""
 
+    @property
+    def adds(self) -> list:
+        return [s for s in self.steps if s.kind != FOUND]
+
     def as_dict(self) -> dict:
-        return {"steps": [{"kind": s.kind, "path": s.path, "parent": s.parent} for s in self.steps], "refused": self.refused}
+        return {"steps": [asdict(s) for s in self.steps], "refused": self.refused}
 
 
 def hidden_words(path: str) -> str:
@@ -214,16 +242,25 @@ def hidden_words(path: str) -> str:
             "one. Ask someone who can see it to link the folders.")
 
 
-def plan(inner_guid: str, outer_guid: str, paths: list[str], gateway: FolderGateway, *, known=frozenset()) -> Plan:
+def plan(inner_guid: str, outer_guid: str, paths: list[str], gateway: FolderGateway, *, known=frozenset(),
+         elsewhere=frozenset()) -> Plan:
     """What `link` would add, from the outer folder inwards. Writes nothing.
 
     `known` holds the paths Resource Explorer knows have an entry (its own records, the registered file systems). One of
-    those that Egeria doesn't show this person is hidden from them, and is never made again."""
+    those that Egeria doesn't show this person is hidden from them, and is never made again. `elsewhere` holds the GUIDs of
+    folders registered on another machine: one of those with a path in between is never used."""
     out, parent = Plan(), outer_guid
     for n, path in enumerate(paths[1:], 1):
         try:
-            guid = inner_guid if n == len(paths) - 1 else gateway.find_folder(path)
+            between = n < len(paths) - 1
+            guid = gateway.find_folder(path) if between else inner_guid
+            if guid in elsewhere:
+                return Plan(refused=f"Egeria's entry for {path} is the folder of that name on another machine. Nothing is changed.")
             above = gateway.parents(guid) if guid else []
+            if guid and between:
+                out.steps.append(Step(FOUND, path, guid=guid, name=gateway.qualified_name(guid)))
+        except HiddenParent:
+            return Plan(refused=f"Egeria already has {path} inside a folder you can't see. Nothing is changed.")
         except FolderGatewayError as exc:
             return Plan(refused=f"Egeria couldn't be read for {path}: {exc}")
         if not guid:
@@ -264,7 +301,7 @@ def _zone_words(zones) -> str:
 
 
 def link(inner_guid: str, outer_guid: str, paths: list[str], gateway: FolderGateway, *, agreed: list, zones: list[str],
-         file_system: str, known=frozenset(), made=lambda step: None) -> Outcome:
+         file_system: str, known=frozenset(), elsewhere=frozenset(), made=lambda step: None) -> Outcome:
     """Add what `agreed` lists: the steps of the `Plan` the person was shown. Anything else needed by now stops the press
     before it writes. `zones` are the inner folder's, for each entry made. `made` is called with each thing as soon as
     it exists, so a record is kept of a press that stops part way. Raises Busy."""
@@ -274,20 +311,19 @@ def link(inner_guid: str, outer_guid: str, paths: list[str], gateway: FolderGate
         raise Busy("folders are already being linked under this folder")
     try:
         return _link(inner_guid, outer_guid, paths, gateway, agreed, sorted({z for z in zones or [] if z}), file_system,
-                     known, made)
+                     known, elsewhere, made)
     finally:
         lock.release()
 
 
-def _link(inner_guid, outer_guid, paths, gateway, agreed, zones, file_system, known, made) -> Outcome:
-    now = plan(inner_guid, outer_guid, paths, gateway, known=known)
+def _link(inner_guid, outer_guid, paths, gateway, agreed, zones, file_system, known, elsewhere, made) -> Outcome:
+    now = plan(inner_guid, outer_guid, paths, gateway, known=known, elsewhere=elsewhere)
     if now.refused:
         return Outcome(STOPPED, now.refused)
-    if not now.steps:
+    if not now.adds:
         return Outcome(DONE, "The folders are already linked. Nothing was added.")
-    shown = {(s.kind, s.path, s.parent) for s in agreed}
-    if any((s.kind, s.path, s.parent) not in shown for s in now.steps):
-        return Outcome(STOPPED, "More is needed now than the list you agreed to, so nothing was added. Look at the list again.")
+    if set(now.steps) - set(agreed):
+        return Outcome(STOPPED, "Egeria has changed since the list you agreed to, so nothing was added. Look at the list again.")
     added: list = []
 
     def stop(words: str) -> Outcome:
@@ -300,13 +336,11 @@ def _link(inner_guid, outer_guid, paths, gateway, agreed, zones, file_system, kn
         except Exception as exc:
             raise NotRecorded(f"Resource Explorer could not record what it added ({type(exc).__name__}).") from exc
 
-    guids = {paths[0]: outer_guid, paths[-1]: inner_guid}
+    guids = {paths[0]: outer_guid, paths[-1]: inner_guid, **{s.path: s.guid for s in now.steps if s.kind == FOUND}}
     try:
-        for path in paths[1:-1]:
-            guids[path] = gateway.find_folder(path)
-        for step in now.steps:
+        for step in now.adds:
             if step.kind == "entry":
-                if guids[step.path]:
+                if gateway.find_folder(step.path):
                     return stop(f"Egeria has an entry for {step.path} that wasn't there a moment ago. Look at the list again.")
                 guid = gateway.create_folder(step.path, name=step.path.rsplit("/", 1)[-1], file_system=file_system, zones=zones)
                 guids[step.path] = guid
@@ -337,6 +371,8 @@ def _added_words(added: list) -> str:
 # ── a file system's card ─────────────────────────────────────────────────────────────────────────────────────────
 
 HIDDEN_WORDS = "This folder is inside another registered one, but whether Egeria links them can't be confirmed for you."
+HIDDEN_LINK_WORDS = ("Egeria already has this folder, or one on the way to it, inside a folder you can't see, so whether these "
+                     "folders are linked can't be confirmed for you.")
 HIDDEN_INSIDE_WORDS = "Another registered folder is inside this one, but whether Egeria links them can't be confirmed for you."
 
 
@@ -381,6 +417,11 @@ def known_entries(registry) -> set[str]:
     return found | set(registry.locators_recorded(RECORD_KIND, "entry"))
 
 
+def registered_elsewhere(registry, fs) -> set[str]:
+    """The Egeria GUIDs of the folders registered on another machine than `fs`."""
+    return {_guid(o) for o in registry.list_filesystems() if other_machine(fs, o)} - {""}
+
+
 def nested_checks(registry, fs, gateway: FolderGateway, report_guid: str) -> dict:
     """The registered folders inside `fs` that have a layout, each with whether that survey of `fs` checked it: whether
     one of the folder's own layout results is in the report. A folder this person can't see is counted, not named."""
@@ -418,6 +459,7 @@ class PyegeriaFolderGateway:
     INNER_END = 2
     TYPE = "FileFolder"
     PAGE = 100
+    MAX_PAGES = 200
 
     def __init__(self, clients):
         from pyegeria import AssetMaker, AutomatedCuration, MetadataExpert
@@ -454,19 +496,21 @@ class PyegeriaFolderGateway:
         return self._call("read a folder's layout", self._schema.get_folder_layout, guid) is not None
 
     def layout_results(self, *, folder: str = "", report: str = "") -> set[str]:
+        """The GUIDs of a folder's own layout results, or of those in one survey report. A short page is not the end: Egeria
+        pages first and leaves out what this person can't see after. Two empty pages in a row are."""
         found: set[str] = set()
-        start = 0
-        while True:
+        empty = 0
+        for n in range(self.MAX_PAGES):
             kwargs = {"survey_report_guid": report} if report else {}
             page = self._call("read the layout results", self._discovery.get_layout_conformance, folder or None,
-                              start_from=start, page_size=self.PAGE, **kwargs)
+                              start_from=n * self.PAGE, page_size=self.PAGE, **kwargs)
             if not isinstance(page, list):
                 raise FolderGatewayError("read the layout results: an answer that is not a list")
-            new = {str(a.get("guid") or "") for a in page} - found - {""}
-            found |= new
-            if len(page) < self.PAGE or not new:
+            found |= {str(a.get("guid") or "") for a in page} - {""}
+            empty = 0 if page else empty + 1
+            if empty == 2:
                 return found
-            start += self.PAGE
+        raise FolderGatewayError("read the layout results: the end of the list was not reached")
 
     def parents(self, guid: str) -> list[Folder]:
         from resource_explorer.egeria_link_once import (
@@ -475,10 +519,13 @@ class PyegeriaFolderGateway:
             related_entries,
         )
 
+        hidden: list[bool] = []
         try:
-            entries = related_entries(self._expert, "FolderHierarchy", guid, self.INNER_END)
+            entries = related_entries(self._expert, "FolderHierarchy", guid, self.INNER_END, on_filtered=lambda: hidden.append(True))
         except Unreadable as exc:
             raise FolderGatewayError(f"read the folder links: {exc}") from exc
+        if hidden:
+            raise HiddenParent("the folder is linked to one you can't see")
         out: dict[str, Folder] = {}
         for e in entries:
             far = e.get("element") or e.get("relatedElement") or {}
@@ -493,6 +540,13 @@ class PyegeriaFolderGateway:
 
         return self._call(f"look up {path}", guid_by_exact_value, self._expert, path, property_name="pathName",
                           type_name=self.TYPE) or ""
+
+    def qualified_name(self, guid: str) -> str:
+        element = self._call("read a folder", self._expert.get_metadata_element_by_guid, guid)
+        name = _text(element, "qualifiedName") if isinstance(element, dict) else ""
+        if not name:
+            raise FolderGatewayError("read a folder: an answer without its qualified name")
+        return name
 
     def create_folder(self, path: str, *, name: str, file_system: str, zones: list[str]) -> str:
         from resource_explorer.egeria_identity import zone_membership_initial_classification

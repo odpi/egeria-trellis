@@ -1979,6 +1979,9 @@ class FolderLinkStep(BaseModel):
     kind: str
     path: str
     parent: str = ""
+    #: For an entry that is already in Egeria and will be used: which one.
+    guid: str = ""
+    name: str = ""
 
 
 class FolderLinksBody(BaseModel):
@@ -2063,7 +2066,8 @@ def _folder_links_checked(registry: ProjectRegistry, slug: str, author: str):
     if blocked:
         raise HTTPException(status_code=409, detail=blocked)
     paths = fl.levels(inner, outer)
-    plan = fl.plan(inner.egeria_asset_guid.strip(), outer.egeria_asset_guid.strip(), paths, gateway, known=fl.known_entries(registry))
+    plan = fl.plan(inner.egeria_asset_guid.strip(), outer.egeria_asset_guid.strip(), paths, gateway, known=fl.known_entries(registry),
+                   elsewhere=fl.registered_elsewhere(registry, inner))
     if plan.refused:
         raise HTTPException(status_code=409, detail=plan.refused)
     zones: list[str] = []
@@ -2107,7 +2111,7 @@ def link_filesystem_folders(slug: str, body: FolderLinksBody, request: Request) 
     author = _require_author(request, "link folders in Egeria")
     registry = ProjectRegistry()
     inner, outer, paths, gateway, plan, zones = _folder_links_checked(registry, slug, author)
-    agreed = {(s.kind, s.path, s.parent) for s in body.steps}
+    agreed = {fl.Step(**s.model_dump()) for s in body.steps}
 
     def made(step: dict) -> None:
         registry.append_resource_scope_events("filesystem", slug, author=author, events=[
@@ -2117,8 +2121,9 @@ def link_filesystem_folders(slug: str, body: FolderLinksBody, request: Request) 
     try:
         out = fl.link(inner.egeria_asset_guid.strip(), outer.egeria_asset_guid.strip(), paths, gateway,
                       # Only what was both agreed to and covered by the zone check just made.
-                      agreed=[s for s in plan.steps if (s.kind, s.path, s.parent) in agreed], zones=zones,
-                      file_system=outer.slug, known=fl.known_entries(registry), made=made)
+                      agreed=[s for s in plan.steps if s in agreed], zones=zones,
+                      file_system=outer.slug, known=fl.known_entries(registry),
+                      elsewhere=fl.registered_elsewhere(registry, inner), made=made)
     except fl.Busy as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"slug": slug, **out.as_dict()}

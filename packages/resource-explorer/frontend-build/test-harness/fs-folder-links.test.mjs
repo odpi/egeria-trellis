@@ -5,6 +5,7 @@
  *  - linked, not linked and "couldn't be read" each have their own words; the press is offered only when not linked;
  *  - "Link the folders" shows what would be added and writes nothing; only "Add these to Egeria" writes, that list only;
  *  - a press that stopped, or a refusal, is said and stays after the re-read;
+ *  - the card never waits for the links, and a late answer never lands on a card drawn over it;
  *  - the outer folder's card links the inner one, and lists what Egeria's newest survey checked.
  */
 import assert from 'node:assert/strict';
@@ -25,6 +26,7 @@ const PLAN = { slug: 'lab', inner: 'Case A', outer: 'Store', zones: ['z1'], note
 
 let CALLS;
 let STATE;
+const waitFor = (ms) => new Promise((r) => setTimeout(r, ms));
 async function setUp(state, { me = 'tester' } = {}) {
   STATE = { plan: PLAN, ...state };
   CALLS = [];
@@ -39,10 +41,15 @@ async function setUp(state, { me = 'tester' } = {}) {
     if (/\/layout-profiles$/.test(u)) return ok(DATA);
     if (/\/layout-publish$/.test(u)) return ok({ slug: 'lab', blocked: '', profiles: [] });
     if (/\/layout-compare$/.test(u)) return ok({ slug: 'lab', profiles: [] });
-    if (/\/folder-links\/plan$/.test(u)) return STATE.planRefused ? bad(409, STATE.planRefused) : ok(STATE.plan);
+    if (/\/folder-links\/plan$/.test(u)) {
+      await waitFor(STATE.planTakes || 0);
+      return STATE.planRefused ? bad(409, STATE.planRefused) : ok(STATE.plan);
+    }
     if (/\/folder-links$/.test(u)) {
       if (method === 'POST') { STATE.read = STATE.after || STATE.read; return ok(STATE.press); }
-      return STATE.readFails ? bad(502, 'Egeria is down') : ok(STATE.read);
+      const { read, readTakes } = STATE;
+      await waitFor(readTakes || 0);
+      return STATE.readFails ? bad(502, 'Egeria is down') : ok(read);
     }
     return ok({});
   };
@@ -122,4 +129,43 @@ test('signed out: the state is shown, the press is off', async () => {
   const host = await setUp({ read: links({ inside: NOT }) }, { me: '' });
   assert.equal(block(host).querySelector('[data-fs-act="links-plan"]').disabled, true);
   assert.match(text(block(host)), /sign in to link the folders/);
+});
+
+test('the card is drawn before the links answer, and they fill their own place', async () => {
+  const host = await setUp({ read: links({ inside: NOT }), readTakes: 200 });
+  assert.ok(host.querySelector('[data-fs-layout-section]'), 'the card does not wait');
+  assert.equal(block(host), null);
+  const section = host.querySelector('[data-fs-layout-section]');
+  await tick(250);
+  assert.match(text(block(host)), /Inside Store by its path/);
+  assert.equal(host.querySelector('[data-fs-layout-section]'), section, 'the rest of the card is not drawn again');
+});
+
+test('a late answer does not land on a card mounted after it', async () => {
+  const host = await setUp({ read: links({ inside: NOT }), readTakes: 200 });
+  STATE.read = links({});
+  STATE.readTakes = 0;
+  await (await import('/static/next/fs-survey.js')).mountFolderSurvey(host, 'other');
+  await tick(250);
+  assert.equal(block(host), null);
+});
+
+test('asking for the list says it is being read, and neither it nor cancel reads the card again', async () => {
+  const host = await setUp({ read: links({ inside: NOT }), planTakes: 120 });
+  const before = CALLS.length;
+  await act(host, 'links-plan');
+  assert.match(text(block(host)), /Reading what would be added/);
+  await tick(120);
+  assert.ok(block(host).querySelector('[data-fs-link-plan]'));
+  await act(host, 'links-cancel');
+  assert.equal(CALLS.length, before + 1, 'only the list was read');
+});
+
+test('an entry already in Egeria is named in the list and sent back with it', async () => {
+  const steps = [{ kind: 'found', path: '/s/runs', parent: '', guid: 'g1', name: 'FileFolder::store:/s/runs' }, STEPS[2]];
+  const host = await setUp({ read: links({ inside: NOT }), plan: { ...PLAN, steps }, press: { state: 'done', words: 'Linked.', added: [] } });
+  await act(host, 'links-plan');
+  assert.match(text(block(host)), /already in Egeria, and will be used: \/s\/runs \(FileFolder::store:\/s\/runs\)/);
+  await act(host, 'links-add');
+  assert.deepEqual(writes()[0].body, { steps });
 });
