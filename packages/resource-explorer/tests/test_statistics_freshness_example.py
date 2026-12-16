@@ -5,17 +5,17 @@ database whose 4 tables had never been analysed.
 """
 from __future__ import annotations
 
-import sys
 from pathlib import Path
+
+import pytest
 
 SRC = Path(__file__).resolve().parents[2] / "trellis-analytics" / "examples" / "steps" / "statistics_freshness" / "src"
 
 
-def _step():
-    if str(SRC) not in sys.path:
-        sys.path.insert(0, str(SRC))
-    from statistics_freshness import step
-    return step
+@pytest.fixture(autouse=True)
+def example_on_the_path(monkeypatch):
+    """The example package is not always installed, so each test here finds it in the source tree by itself."""
+    monkeypatch.syspath_prepend(str(SRC))
 
 
 def _table(name, **over):
@@ -24,7 +24,8 @@ def _table(name, **over):
 
 
 def test_four_never_analysed_tables_are_four_needing_attention_not_zero_stale():
-    step = _step()
+    from statistics_freshness import step
+
     snap = {"source": "ods", "surveyed_at": "2026-10-29T10:00:00", "tables": [_table(f"t{i}") for i in range(4)]}
     results = [step._table(t, snap["source"], snap["surveyed_at"]) for t in snap["tables"]]
     out = step._summary("db", results, snap["surveyed_at"])
