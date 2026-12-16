@@ -11,7 +11,7 @@ from resource_explorer import omsecrets_reproject, omsecrets_store
 from resource_explorer.registry import DatabaseEntity, ProjectRegistry
 
 TYPED = ["0123", "0o17", "0x1F", "1.10", "1_000", "12:30", "1:02:03.50", "2026-01-02", "2026-01-02 03:04:05", "2026-13-45", "yes",
-         "No", "on", "true", "False", "null", "~", "=", "<<", "+5", "-0", "1e3", "1.5e+3", ".inf", ".NaN", "007", "plain", "é"]
+         "No", "on", "true", "False", "=", "<<", "+5", "-0", "1e3", "1.5e+3", ".inf", ".NaN", "007", "plain", "é"]
 FILE = """\
 secretsCollections:
   by hand:
@@ -72,17 +72,33 @@ def test_what_was_typed_is_read_and_written_back(tmp_path, reg, write, quote):
     assert data["secretsCollections"]["another"] == {"note": "kept"} and data["other"] == 7
 
 
-def test_an_empty_value_stays_empty(tmp_path, reg):
-    path = _file(tmp_path, "userId:\nclearPassword: ''")
-    assert _secrets(path) == {"userId": "", "clearPassword": ""}
-    _by_store(path, reg)
-    assert _secrets(path) == {"userId": "", "clearPassword": ""}
+@pytest.mark.parametrize("write", [_by_store, _by_rebuild])
+@pytest.mark.parametrize("typed, want", [("null", None), ("Null", None), ("NULL", None), ("~", None), ("", None), ("''", ""),
+                                         ("'null'", "null"), ('"Null"', "Null"), ("'NULL'", "NULL"), ("'~'", "~"), ('"~"', "~")])
+def test_no_value_stays_no_value_and_the_quoted_word_stays_the_word(tmp_path, reg, write, typed, want):
+    path = _file(tmp_path, f"userId: {typed}\nclearPassword: 0123")
+    assert _secrets(path) == {"userId": want, "clearPassword": "0123"}
+    write(path, reg)
+    assert _secrets(path) == {"userId": want, "clearPassword": "0123"}
+    with open(path) as f:
+        assert yaml.safe_load(f)["secretsCollections"]["by hand"]["secrets"]["userId"] == want
+
+
+def test_a_login_with_no_value_is_not_used(tmp_path, monkeypatch):
+    from resource_explorer.open_data import service
+    from resource_explorer.reach_mechanisms import ReachError, s3
+
+    path = _file(tmp_path, "userId: a-key\nclearPassword: ~")
+    monkeypatch.setattr(omsecrets_store, "local_path", lambda: path)
+    with pytest.raises(ReachError, match="holds no S3 key"):
+        s3._read_key("by hand")
+    assert service.read_api_key("by hand") == ""
 
 
 def test_names_are_text_too(tmp_path, reg):
     path = tmp_path / "f"
-    path.write_text("secretsCollections:\n  0123:\n    secrets: {yes: a, 1.10: {deeper: 0123, list: [no, 1_0]}}\n")
-    want = {"0123": {"secrets": {"yes": "a", "1.10": {"deeper": "0123", "list": ["no", "1_0"]}}}}
+    path.write_text("secretsCollections:\n  0123:\n    secrets: {yes: a, null: b, 1.10: {deeper: 0123, list: [no, 1_0]}}\n")
+    want = {"0123": {"secrets": {"yes": "a", "null": "b", "1.10": {"deeper": "0123", "list": ["no", "1_0"]}}}}
     assert omsecrets_store.read(str(path))["secretsCollections"] == want
     _by_store(str(path), reg)
     after = omsecrets_store.read(str(path))["secretsCollections"]

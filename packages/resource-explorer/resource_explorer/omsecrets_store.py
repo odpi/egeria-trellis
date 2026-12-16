@@ -82,8 +82,17 @@ class SecretsFileUnreadable(ValueError):
 _TEXT = "tag:yaml.org,2002:str"
 _MERGE = "tag:yaml.org,2002:merge"
 _BINARY = "tag:yaml.org,2002:binary"
+#: YAML's "no value": an unquoted null or ~, or nothing after the colon. Under `secrets` it stays no value.
+_NULL = "tag:yaml.org,2002:null"
 #: Where text is kept as typed: the collections' names, and everything under each collection's `secrets`.
 _ROOT, _COLLECTIONS, _COLLECTION, _SECRETS = range(4)
+
+
+def _text(node, *leave: str):
+    """The scalar as the text in the file, unless its tag is one to leave or not one of YAML's own."""
+    if not isinstance(node, yaml.ScalarNode) or not node.tag.startswith("tag:yaml.org,2002:") or node.tag in leave:
+        return node
+    return yaml.ScalarNode(_TEXT, node.value, node.start_mark, node.end_mark, node.style)
 
 
 def _as_typed(node, place: int, done: dict):
@@ -93,10 +102,8 @@ def _as_typed(node, place: int, done: dict):
     if key in done:
         return done[key]
     if isinstance(node, yaml.ScalarNode):
-        if place == _SECRETS and node.tag.startswith("tag:yaml.org,2002:") and node.tag != _BINARY:
-            node = yaml.ScalarNode(_TEXT, node.value, node.start_mark, node.end_mark, node.style)
-        done[key] = node
-        return node
+        done[key] = _text(node, _NULL, _BINARY) if place == _SECRETS else node
+        return done[key]
     copy = done[key] = type(node)(node.tag, [], node.start_mark, node.end_mark, node.flow_style)
     if isinstance(node, yaml.SequenceNode):
         copy.value.extend(_as_typed(n, place, done) for n in node.value)
@@ -105,7 +112,7 @@ def _as_typed(node, place: int, done: dict):
         inner = place
         if name.tag != _MERGE:                        # "<<" brings in another mapping's entries at this same place
             if place in (_COLLECTIONS, _SECRETS):
-                name = _as_typed(name, _SECRETS, done)
+                name = _text(name, _BINARY)
             inner = {_ROOT: _COLLECTIONS if name.value == "secretsCollections" else None, _COLLECTIONS: _COLLECTION,
                      _COLLECTION: _SECRETS if name.value == "secrets" else None, _SECRETS: _SECRETS}[place]
         copy.value.append((name, value if inner is None else _as_typed(value, inner, done)))
@@ -124,8 +131,9 @@ def _parse(stream):
 
 def read(path: str) -> dict:
     """The file's content, with `secretsCollections` always a mapping. Everything under a collection's `secrets` is text,
-    exactly as it was typed, so a write puts back what it read. No file, or an empty one, is an empty store. Raises
-    SecretsFileUnreadable when the file can't be opened, isn't valid YAML or isn't the expected shape."""
+    exactly as it was typed, or None where it has no value, so a write puts back what it read. No file, or an empty one, is
+    an empty store. Raises SecretsFileUnreadable when the file can't be opened, isn't valid YAML or isn't the expected
+    shape."""
     try:
         with open(path) as f:
             data = _parse(f)
