@@ -377,6 +377,12 @@ export const getFilesystemLayoutPublish = (slug) => get(`/api/filesystems/${enco
  *  Queued: answers `{ status: 'started', activity_id }` (follow the row), or, where it cannot be queued, the outcome. */
 export const publishFilesystemLayout = (slug, profileId, mode) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/layout-publish`, { profile_id: profileId, mode, queued: true });
+/** How this folder stands in Egeria to the registered folder it is inside and to the ones inside it. Reads only. */
+export const getFilesystemFolderLinks = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/folder-links`);
+/** Exactly what linking this folder to the one it is inside would add to Egeria. Writes nothing. */
+export const getFilesystemFolderLinksPlan = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/folder-links/plan`);
+/** WRITES TO EGERIA: adds the entries and links in `steps`, the list the person was shown and agreed to. */
+export const linkFilesystemFolders = (slug, steps) => post(`/api/filesystems/${encodeURIComponent(slug)}/folder-links`, { steps });
 /** RE layout L5: the stored comparison of each chosen profile with Egeria's findings (as of when it ran). Reads only. */
 export const getFilesystemLayoutCompare = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/layout-compare`);
 /** RE layout L5: compare one chosen profile with Egeria's newest folder survey and keep the result. Writes nothing to

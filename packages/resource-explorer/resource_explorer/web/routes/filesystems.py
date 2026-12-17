@@ -1973,6 +1973,162 @@ def queued_layout_publish(slug: str, req: LayoutPublishBody) -> dict:
 queued_layout_publish.press_meta = ("Publish layout to Egeria", _layout_publish_words, True)
 
 
+# ── Link nested folders in Egeria, so a survey of the outer one also checks the inner one ─────────────────────────
+
+class FolderLinkStep(BaseModel):
+    kind: str
+    path: str
+    parent: str = ""
+    #: For an entry that is already in Egeria and will be used: which one.
+    guid: str = ""
+    name: str = ""
+
+
+class FolderLinksBody(BaseModel):
+    #: The list the person was shown (`GET /folder-links/plan`) and agreed to. Anything else needed by now adds nothing.
+    steps: list[FolderLinkStep]
+
+
+#: Said with the list, before the press: Egeria never shows a person what they may not see.
+FOLDER_LINKS_HIDDEN_NOTE = ("Egeria shows you only what you may see. An entry for one of these folders that someone else made and "
+                            "you can't see would not appear here, and neither would a link from one of them to a folder you can't see.")
+
+
+@router.get("/{slug}/folder-links")
+def get_filesystem_folder_links(slug: str) -> dict:
+    """How this file system's folder stands to the registered folder it is inside (`inside`), to the registered ones
+    inside it (`nested`), and which of those with a layout Egeria's newest survey of it checked (`survey`). Local
+    folders only. A folder this person cannot see in Egeria is not named. Reads Egeria; writes nothing."""
+    from resource_explorer import folder_links as fl
+    from resource_explorer.folder_survey_view import newest_egeria_report
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    fs = registry.get_filesystem(slug)
+    out = {"slug": slug, "checked_kind": fl.is_local(fs), "blocked": "", "inside": None, "nested": [], "survey": None}
+    if not out["checked_kind"]:
+        return out
+    outer, nested = fl.neighbours(registry, fs)
+    if outer is None and not nested:
+        return out
+    out["blocked"] = _layout_publish_blocked(registry, fs)
+    if out["blocked"]:
+        return out
+    try:
+        gateway = fl.egeria_gateway()
+    except Exception as exc:  # said, never "not linked"
+        raise HTTPException(status_code=502, detail=f"The links couldn't be read: Egeria could not be reached "
+                                                    f"({type(exc).__name__})") from exc
+
+    def row(inner, outer_, other) -> dict:
+        state = fl.pair_state(inner, outer_, gateway, seen_from=fs)
+        named = state.state not in (fl.HIDDEN, fl.UNREADABLE)
+        return {**state.as_dict(), **({"slug": other.slug, "name": other.display_name or other.slug} if named else {}),
+                "link_slug": inner.slug if state.state == fl.NOT_LINKED else ""}
+
+    out["inside"] = row(fs, outer, outer) if outer is not None else None
+    out["nested"] = [row(inner, fs, inner) for inner in nested]
+    if nested:
+        report = newest_egeria_report(registry, slug)
+        try:
+            out["survey"] = ({"at": report["at"], **fl.nested_checks(registry, fs, gateway, report["report_guid"])}
+                             if report else {"at": "", "folders": [], "hidden": 0})
+        except fl.FolderGatewayError as exc:
+            out["survey"] = {"at": report["at"], "folders": [], "hidden": 0, "error": f"Egeria's results couldn't be read: {exc}"}
+    return out
+
+
+def _folder_links_checked(registry: ProjectRegistry, slug: str, author: str):
+    """Every refusal of linking this file system's folder to the one it is inside, before anything is written:
+    (inner, outer, paths, gateway, plan, the inner folder's zones). The same right as publishing a layout, on both."""
+    from resource_explorer import folder_links as fl
+    from resource_explorer import layout_publish as lp
+    from resource_explorer.web.routes.curate import require_resource_write
+    from resource_explorer.zone_access import AccessUnreadable, EgeriaAccessReader
+
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "decision")
+    inner = registry.get_filesystem(slug)
+    blocked = _layout_publish_blocked(registry, inner)
+    if blocked:
+        raise HTTPException(status_code=409, detail=blocked)
+    outer, _ = fl.neighbours(registry, inner)
+    if outer is None:
+        raise HTTPException(status_code=409, detail="This folder is not inside another registered folder.")
+    gateway = fl.egeria_gateway()
+    state = fl.pair_state(inner, outer, gateway)
+    if state.state in (fl.HIDDEN, fl.UNREADABLE, fl.NOT_KNOWN, fl.NOT_IN_EGERIA):
+        raise HTTPException(status_code=409, detail=state.words)      # before the outer folder's own checks, which name it
+    require_resource_write(registry, "filesystem", outer.slug, "decision")
+    blocked = _layout_publish_blocked(registry, outer)
+    if blocked:
+        raise HTTPException(status_code=409, detail=blocked)
+    paths = fl.levels(inner, outer)
+    plan = fl.plan(inner.egeria_asset_guid.strip(), outer.egeria_asset_guid.strip(), paths, gateway, known=fl.known_entries(registry),
+                   elsewhere=fl.registered_elsewhere(registry, inner))
+    if plan.refused:
+        raise HTTPException(status_code=409, detail=plan.refused)
+    zones: list[str] = []
+    if any(s.kind == "entry" for s in plan.steps):
+        reader = EgeriaAccessReader()
+        try:
+            zones = _layout_folder_zones(inner.egeria_asset_guid.strip(), reader)
+        except AccessUnreadable as exc:
+            raise HTTPException(status_code=409, detail=f"the folder's zones could not be read ({exc}); nothing was written") from exc
+        refused = lp.zone_refusal(author, zones, what="an entry for a folder in between", control_for=reader.control,
+                                  account_for=lambda: reader.account(author))
+        if refused:
+            raise HTTPException(status_code=403, detail=refused)
+    return inner, outer, paths, gateway, plan, zones
+
+
+@router.get("/{slug}/folder-links/plan")
+def get_filesystem_folder_links_plan(slug: str, request: Request) -> dict:
+    """Exactly what linking this folder to the one it is inside would add to Egeria, for the person to agree to: each
+    entry for a folder in between, with its zones, and each link. The same refusals as the press. Writes nothing."""
+    from resource_explorer.web.routes.catalogue_scope import _require_author
+
+    inner, outer, _, _, plan, zones = _folder_links_checked(ProjectRegistry(), slug, _require_author(request, "link folders in Egeria"))
+    return {"slug": slug, "inner": inner.display_name or inner.slug, "outer": outer.display_name or outer.slug,
+            "zones": zones, "note": FOLDER_LINKS_HIDDEN_NOTE, **plan.as_dict()}
+
+
+@router.post("/{slug}/folder-links")
+@decision_log.route("publish", "publish", entity_type="filesystem", stage="layout")
+@_logged_press("Link folders in Egeria", publish=True,
+               outcome=lambda r: ("ok" if r.get("state") == "done" else "error", str(r.get("words") or "")[:200]))
+def link_filesystem_folders(slug: str, body: FolderLinksBody, request: Request) -> dict:
+    """WRITES TO EGERIA, on the person's press only: links this file system's folder to the registered folder it is
+    inside, one FolderHierarchy link per level, making an entry for a folder in between that has none. Only what the
+    person agreed to (`steps`); each thing is found before it is made and read back after. Signed out 401, unknown 404, no
+    write permission on either file system 403; 409 when the folders can't be linked (with why) or a press is running.
+    A press that stops part way answers "stopped" and says what exists; pressing again goes on from there."""
+    from resource_explorer import folder_links as fl
+    from resource_explorer.web.routes.catalogue_scope import _require_author
+
+    author = _require_author(request, "link folders in Egeria")
+    registry = ProjectRegistry()
+    inner, outer, paths, gateway, plan, zones = _folder_links_checked(registry, slug, author)
+    agreed = {fl.Step(**s.model_dump()) for s in body.steps}
+
+    def made(step: dict) -> None:
+        registry.append_resource_scope_events("filesystem", slug, author=author, events=[
+            {"locator": step["path"], "kind": fl.RECORD_KIND, "choice": step["kind"], "action": "set",
+             "reason": step["guid"] or f"inside {step['parent']}"}])
+
+    try:
+        out = fl.link(inner.egeria_asset_guid.strip(), outer.egeria_asset_guid.strip(), paths, gateway,
+                      # Only what was both agreed to and covered by the zone check just made.
+                      agreed=[s for s in plan.steps if s in agreed], zones=zones,
+                      file_system=outer.slug, known=fl.known_entries(registry),
+                      elsewhere=fl.registered_elsewhere(registry, inner), made=made)
+    except fl.Busy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"slug": slug, **out.as_dict()}
+
+
 # ── Compare Egeria's layout findings with Resource Explorer's (RE layout L5) ───────────────────────────────────────
 
 class LayoutCompareBody(BaseModel):

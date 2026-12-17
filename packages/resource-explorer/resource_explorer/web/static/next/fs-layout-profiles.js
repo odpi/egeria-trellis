@@ -257,7 +257,7 @@ export function layoutBodyHtml(ui) {
     ${error ? `<div data-fs-layout-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}
     ${layoutResultHtml(step)}
     ${unitsHtml(ui.units, ui.unitsError)}${driftHtml(ui.drift, ui.driftError)}
-    ${layoutPublishHtml(ui)}${layoutCompareHtml(ui)}</div>`;
+    ${layoutPublishHtml(ui)}<div data-fs-links-slot>${folderLinksHtml(ui)}</div>${layoutCompareHtml(ui)}</div>`;
 }
 
 // ── RE layout L4: publish a chosen profile to Egeria and bind the root folder (GET/POST /layout-publish) ───────────────
@@ -326,6 +326,76 @@ export function layoutPublishHtml(ui) {
   if (pub.blocked) return `<div data-fs-publish data-fs-publish-blocked>${head}<div class="mt-[2px] text-provenance text-state-warn">${esc(pub.blocked)}</div>${err}</div>`;
   const opts = { signedIn: ui.signedIn, busy: ui.publishBusy || '', modes: pub.modes || ['advisory', 'enforced'], defaultMode: pub.default_mode || 'advisory' };
   return `<div data-fs-publish>${head}${pub.profiles.map((p) => publishRowHtml(p, opts)).join('')}${err}</div>`;
+}
+
+// ── Nested folders: whether Egeria's survey of the outer folder also checks the inner one (GET/POST /folder-links) ─────
+
+export const LINK_WORDS = {
+  heading: 'Folders inside folders',
+  otherKind: 'not checked for this kind of store',
+  readFailed: (why) => `The links couldn't be read: ${why}`,
+  link: 'Link the folders', linking: 'Linking…', add: 'Add these to Egeria', cancel: 'Cancel',
+  linkHelp: 'Shows what would be added to Egeria first. Nothing is written until you agree.',
+  addHelp: 'Writes to Egeria: exactly the entries and links listed here',
+  signIn: 'sign in to link the folders',
+  planning: 'Reading what would be added…',
+  found: (path, name) => `Already in Egeria, and will be used: ${path} (${name})`,
+  will: (inner, outer) => `To link ${inner} to ${outer}, this will be added to Egeria:`,
+  nothing: 'The folders are already linked. Nothing needs to be added.',
+  entry: (path, zones) => `an entry for the folder ${path} (zones: ${zonesWords(zones)})`,
+  linkStep: (path, parent) => `a link from ${parent} to ${path}`,
+  surveyed: (when) => `Egeria's survey of this folder on ${when}:`,
+  notSurveyed: "Egeria's survey of this folder hasn't been read yet, so it isn't known which folders inside it were checked.",
+  hidden: (n) => `${num(n)} more inside it can't be shown to you`,
+};
+
+/** The list shown before anything is written, with its two presses. */
+function linkPlanHtml(plan, { signedIn, busy }) {
+  const W = LINK_WORDS;
+  const on = signedIn && !busy;
+  const steps = plan.steps || [];
+  const press = (act, label, help, enabled) => `<button type="button" data-fs-act="${act}" data-fs-link="${esc(plan.slug)}" ${enabled ? '' : 'disabled'} title="${esc(help)}"
+    class="shrink-0 cursor-pointer rounded-sm border ${enabled ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(label)}</button>`;
+  if (!steps.some((s) => s.kind !== 'found')) return `<div data-fs-link-plan class="ml-s3 text-provenance text-ink-muted">${esc(W.nothing)}</div>`;
+  const found = steps.filter((s) => s.kind === 'found');
+  return `<div data-fs-link-plan="${esc(plan.slug)}" class="ml-s3 mt-[2px] text-provenance text-ink">${esc(W.will(plan.inner, plan.outer))}
+    <ul class="ml-s3 list-disc">${steps.filter((s) => s.kind !== 'found').map((s) => `<li data-fs-link-step="${esc(s.kind)}">${esc(s.kind === 'entry' ? W.entry(s.path, plan.zones) : W.linkStep(s.path, s.parent))}</li>`).join('')}</ul>
+    ${found.map((s) => `<div data-fs-link-found>${esc(W.found(s.path, s.name))}</div>`).join('')}
+    <div class="text-ink-muted">${esc(plan.note || '')}</div>
+    <div class="mt-[2px] flex flex-wrap items-baseline gap-s2">${press('links-add', busy ? W.linking : W.add, W.addHelp, on)}${press('links-cancel', W.cancel, '', !busy)}</div></div>`;
+}
+
+/** Whether this folder and the registered ones it is inside, or that are inside it, are linked in Egeria. "" when there
+ *  are none. A read that failed is said as that, never as "not linked". */
+export function folderLinksHtml(ui) {
+  const W = LINK_WORDS;
+  const head = `<div class="mt-s3 text-caveat text-ink">${esc(W.heading)}</div>`;
+  const line = (words, warn, attr) => `<div ${attr} class="mt-[2px] text-provenance ${warn ? 'text-state-warn' : 'text-ink-muted'}">${esc(words)}</div>`;
+  const err = ui.linksError ? line(ui.linksError, true, 'data-fs-links-error') : '';
+  const said = ui.linksSaid ? line(ui.linksSaid, false, 'data-fs-links-said') : '';
+  const links = ui.links;
+  if (!links) return ui.linksReadError ? `<div data-fs-links>${head}${line(W.readFailed(ui.linksReadError), true, 'data-fs-links-read-failed')}${err}</div>` : '';
+  if (links.checked_kind === false) return `<div data-fs-links>${head}${line(W.otherKind, false, 'data-fs-links-other-kind')}</div>`;
+  if (links.blocked) return `<div data-fs-links>${head}${line(links.blocked, true, 'data-fs-links-blocked')}</div>`;
+  const rows = [links.inside, ...(links.nested || [])].filter(Boolean);
+  if (!rows.length) return '';
+  const opts = { signedIn: ui.signedIn, busy: ui.linksBusy || '' };
+  const rowHtml = (r, inner) => {
+    const on = opts.signedIn && !opts.busy;
+    const planned = r.link_slug && ui.linksPlan && ui.linksPlan.slug === r.link_slug;
+    const btn = r.link_slug && !planned ? ` <button type="button" data-fs-act="links-plan" data-fs-link="${esc(r.link_slug)}" ${on ? '' : 'disabled'} title="${esc(W.linkHelp)}"
+      class="cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(W.link)}</button>${opts.signedIn ? '' : ` ${esc(W.signIn)}`}` : '';
+    return `<div data-fs-link-state="${esc(r.state)}" class="mt-[2px] text-provenance ${r.state === 'linked' ? 'text-ink-muted' : 'text-state-warn'}">${inner && r.name ? `${esc(r.name)}: ` : ''}${esc(r.words)}${btn}</div>${planned ? linkPlanHtml(ui.linksPlan, opts) : ''}${r.link_slug && ui.linksPlanning === r.link_slug ? line(W.planning, false, 'data-fs-links-planning') : ''}`;
+  };
+  const sv = links.survey;
+  let survey = '';
+  if (sv && sv.error) survey = line(sv.error, true, 'data-fs-links-survey-error');
+  else if (sv && !sv.at) survey = line(W.notSurveyed, false, 'data-fs-links-not-surveyed');
+  else if (sv && ((sv.folders || []).length || sv.hidden)) {
+    survey = `<div data-fs-links-survey class="mt-[2px] text-provenance text-ink-muted">${esc(W.surveyed(String(sv.at).slice(0, 10)))}
+      <ul class="ml-s3 list-disc">${sv.folders.map((f) => `<li data-fs-links-checked="${f.checked ? 'yes' : 'no'}">${esc(f.name)}: ${esc(f.words)}</li>`).join('')}${sv.hidden ? `<li>${esc(W.hidden(sv.hidden))}</li>` : ''}</ul></div>`;
+  }
+  return `<div data-fs-links>${head}${links.inside ? rowHtml(links.inside, false) : ''}${(links.nested || []).map((r) => rowHtml(r, true)).join('')}${survey}${said}${err}</div>`;
 }
 
 // ── RE layout L5: Egeria's layout findings beside Resource Explorer's (GET/POST /layout-compare) ──────────────────────
