@@ -14,8 +14,8 @@ name `trellis_layout`).
   - `trellis-workspace` is pyegeria's `egeria-workspace` with `trellis-worktree-copies` in its chain, in the same order.
   Pass the folder as an extra folder: `available_profiles(extra_dirs=[TRELLIS_PROFILES_DIR])`,
   `load_profile(id, search_dirs=[TRELLIS_PROFILES_DIR])`.
-- **Still trellis code:** `recognizer/egeria_layout.py` and `recognizer/egeria_translate.py` (trellis's parity path and
-  translator, with `conformance-suite/`), `scoring/`, and the sample generators in `trellis_layout/samples/` (used by the
+- **Still trellis code:** `recognizer/egeria_layout.py` (trellis's parity path, with `conformance-suite/`),
+  `recognizer/egeria_translate.py` (finds a profile and what it extends for pyegeria's translator), `scoring/`, and the sample generators in `trellis_layout/samples/` (used by the
   workbook 7 notebooks until they move beside them).
 
 ## The names-only promise

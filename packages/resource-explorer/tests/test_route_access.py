@@ -155,6 +155,8 @@ GET /api/filesystems/{slug}/derived
 GET /api/filesystems/{slug}/egeria-surveys
 GET /api/filesystems/{slug}/egeria-surveys/{report_guid}/annotations
 GET /api/filesystems/{slug}/file-profiles
+GET /api/filesystems/{slug}/folder-links
+GET /api/filesystems/{slug}/folder-links/plan
 GET /api/filesystems/{slug}/folder-survey
 GET /api/filesystems/{slug}/hash-beyond-limits
 GET /api/filesystems/{slug}/layout-compare
@@ -168,6 +170,7 @@ GET /api/filesystems/{slug}/reach
 GET /api/filesystems/{slug}/reachability/history
 GET /api/filesystems/{slug}/review
 GET /api/filesystems/{slug}/root-folder
+GET /api/filesystems/{slug}/stored-key
 GET /api/filesystems/{slug}/sub-resources
 GET /api/filesystems/{slug}/sub-resources/options
 GET /api/filesystems/{slug}/survey-results
@@ -417,6 +420,7 @@ POST /api/filesystems/{slug}/file-profiles
 POST /api/filesystems/{slug}/file-profiles/publish
 POST /api/filesystems/{slug}/file-profiles/read-egeria
 POST /api/filesystems/{slug}/findings/request-action
+POST /api/filesystems/{slug}/folder-links
 POST /api/filesystems/{slug}/folder-survey
 POST /api/filesystems/{slug}/folder-survey/publish
 POST /api/filesystems/{slug}/hash-beyond-limits
@@ -431,6 +435,7 @@ POST /api/filesystems/{slug}/reach
 POST /api/filesystems/{slug}/review/publish-data-classes
 PUT /api/filesystems/{slug}/review/verdict
 POST /api/filesystems/{slug}/stage-survey
+PUT /api/filesystems/{slug}/stored-key
 POST /api/filesystems/{slug}/sub-resources
 POST /api/filesystems/{slug}/walk-extensions
 POST /api/filesystems/{slug}/walk-extensions/publish

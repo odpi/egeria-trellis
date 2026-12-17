@@ -16143,6 +16143,15 @@ class ProjectRegistry:
             conn.execute(f"UPDATE file_systems SET {', '.join(f'{c} = ?' for c in cols)} WHERE slug = ?",
                          (*[str(fields[c] or '') for c in cols], self._normalize_slug(slug)))
 
+    def set_filesystem_key_tail(self, credential_ref: str, tail: str) -> int:
+        """Set the key id's last four characters ("…XXXX", never the id) on every file system that uses this stored key: the
+        one it was registered with and the folders made from it. Returns how many rows that was."""
+        if len(tail) > 5 or (tail and not tail.startswith("…")):
+            raise ValueError("only the last four characters of a key id are stored")
+        with self._conn() as conn:
+            return conn.execute("UPDATE file_systems SET access_key_id = ? WHERE credential_kind = 'secret_ref' "
+                                "AND credential_ref = ?", (tail, credential_ref)).rowcount
+
     def register_filesystem(self, fs: FileSystemEntity) -> None:
         """Register a filesystem entity in the registry."""
         data = asdict(fs)
@@ -18314,7 +18323,9 @@ class ProjectRegistry:
         "fs_layout_profile": ("chosen",),
         # RE layout L4: a person's publish or withdraw of a chosen profile to Egeria (layout_publish.py). RE's record of
         # the press; what exists is always read from Egeria.
-        "fs_layout_publish": ("published", "withdrawn")}
+        "fs_layout_publish": ("published", "withdrawn"),
+        # Each folder entry and folder link a person's press made in Egeria (folder_links.py); the locator is the path.
+        "fs_folder_link": ("entry", "link")}
 
     def append_resource_scope_event(self, resource_type: str, slug: str, *, locator: str, kind: str,
                                     choice: str = "", action: str = "set", source: str = "person",
@@ -18359,6 +18370,13 @@ class ProjectRegistry:
                         proposal_rule, reason, author, changed_at)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", r)
         return len(rows)
+
+    def locators_recorded(self, kind: str, choice: str) -> list[str]:
+        """Every locator recorded with this kind and choice, on any resource."""
+        with self._conn() as conn:
+            rows = conn.execute("SELECT DISTINCT locator FROM resource_scope_events WHERE kind = ? AND choice = ?",
+                                (kind, choice)).fetchall()
+        return [r["locator"] for r in rows]
 
     def list_resource_scope_events(self, resource_type: str, slug: str) -> list[dict]:
         """Every scope event for one resource, oldest first."""

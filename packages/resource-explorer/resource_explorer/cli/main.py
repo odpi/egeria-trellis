@@ -1947,12 +1947,14 @@ def database_update_credentials(
     # operation as the registry write — design REPLY-DATABASE-CREDENTIAL-
     # CAPABILITY-VISIBILITY.md §7. A no-op when no local .omsecrets path is
     # configured (EGERIA_SECRETS_STORE_LOCAL_PATH unset).
-    from resource_explorer.omsecrets_store import secrets_collection_name, write_credential
+    from resource_explorer.omsecrets_store import project_database_login
 
-    write_credential(secrets_collection_name(slug), user, password)
+    note = project_database_login(slug, user, password)
 
     console.print(f"[green]✓ Credentials updated for database '{slug}'.[/green]")
     console.print(f"  User: {user}")
+    if note:
+        console.print(f"[yellow]{escape(note)}[/yellow]", soft_wrap=True)
 
 
 @database_app.command(name="reproject-secrets")

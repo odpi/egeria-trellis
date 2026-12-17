@@ -80,8 +80,12 @@ def store_key(slug: str, access_key_id: str, secret_access_key: str, session_tok
     if not (access_key_id or "").strip() or not (secret_access_key or "").strip():
         raise ReachError("a stored key needs both its access key id and its secret access key: give both")
     ref = secret_ref(slug)
-    if not omsecrets_store.write_credential(ref, access_key_id.strip(), secret_access_key.strip(),
-                                            extra_secrets={"sessionToken": (session_token or "").strip()}):
+    try:
+        held = omsecrets_store.write_credential(ref, access_key_id.strip(), secret_access_key.strip(),
+                                                extra_secrets={"sessionToken": (session_token or "").strip()})
+    except omsecrets_store.SecretsFileUnreadable as exc:
+        raise ReachError(f"The S3 key was not stored: {exc}. Repair that file on the server, then try again.") from None
+    if not held:
         raise ReachError("No secrets store is configured on this server, so an S3 key cannot be held. Choose a public "
                          "bucket or a host profile, or configure EGERIA_SECRETS_STORE_LOCAL_PATH.")
     return ref
@@ -100,11 +104,15 @@ def _read_key(ref: str) -> tuple[str, str, str]:
     path = omsecrets_store.local_path()
     if not path:
         raise ReachError(f"No secrets store is configured on this server, so the key held as {ref!r} cannot be read")
-    entry = omsecrets_store._load(path)["secretsCollections"].get(ref) or {}
+    try:
+        entry = omsecrets_store.read(path)["secretsCollections"].get(ref) or {}
+    except omsecrets_store.SecretsFileUnreadable as exc:
+        raise ReachError(f"the S3 key held as {ref!r} can't be used: {exc}") from None
     secrets = entry.get("secrets") or {}
     key_id, secret = str(secrets.get("userId") or ""), str(secrets.get("clearPassword") or "")
     if not key_id or not secret:
-        raise ReachError(f"the secrets store holds no S3 key named {ref!r}")
+        raise ReachError(f"the secrets store holds no S3 key named {ref!r}: use \"Type the key again\" on the file system it "
+                         "was registered with")
     return key_id, secret, str(secrets.get("sessionToken") or "")
 
 
@@ -232,6 +240,9 @@ class S3Mechanism(ReachMechanism):
         in this instance's memory only, never written. Without it a `secret_ref` source reads the secrets store."""
         super().__init__()
         self.settings = settings.validate()
+        # Part of a key goes into a request header, and the error for a bad header quotes it: refused before that.
+        if key and any(not "!" <= ch <= "~" for part in key for ch in part or ""):
+            raise ReachError("a key has no spaces, line breaks or accented letters in it: copy it again")
         self._secret = (key[1] if key else "") or ""
         self._key = key
         self._client = _ReadOnlyClient(client if client is not None else self._build_client())
@@ -283,6 +294,8 @@ class S3Mechanism(ReachMechanism):
         text = secret_redaction.scrub_text(text)
         if self._secret:
             text = secret_redaction.scrub(text, self._secret)
+        if self._key and self._key[2]:
+            text = secret_redaction.scrub(text, self._key[2])
         # The whole key id is not a secret, but it is never shown either: its last four are the reach line's.
         key_id = (self._key[0] if self._key else "") or self.settings.access_key_id
         if key_id and len(key_id) > 4:

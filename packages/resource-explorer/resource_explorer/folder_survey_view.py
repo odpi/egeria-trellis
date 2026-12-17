@@ -357,6 +357,10 @@ def folder_survey_view(registry, slug: str) -> dict:
     if fs is not None and (fidelity := reach_provenance.fidelity_table(fs)):
         # "as seen through <kind>" per signal, only when the recorded reach labels one (else the view is unchanged).
         base["fidelity"] = fidelity
+    from resource_explorer.stored_key import uses_stored_key
+
+    if fs is not None and uses_stored_key(fs):
+        base["uses_stored_key"] = True      # the card asks whether the key may be typed in again (only when set: else unchanged)
     if getattr(fs, "lab_no_egeria", False) is True:
         base["lab_no_egeria"] = True        # the card draws its Egeria presses off (only when set: else unchanged)
     _egeria_counts_only(base["file_profiles"], egeria)
