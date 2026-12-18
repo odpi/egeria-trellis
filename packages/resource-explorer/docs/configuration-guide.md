@@ -742,8 +742,9 @@ rules: []
 | `RE_LOG_LEVEL` | Log level. | `INFO` |
 | `OBSERVABILITY__MLFLOW__ENABLED`, `…__TRACKING_URI`, `…__EXPERIMENT_NAME` | MLflow tracking. | `true`, `http://localhost:5025`, `project-explorer` |
 | `OBSERVABILITY__PHOENIX__ENABLED`, `…__COLLECTOR_ENDPOINT`, `…__PROJECT_NAME` | Phoenix tracing. | `true`, `http://localhost:6006/v1/traces`, `resource-explorer` |
-| `RE_OPENLINEAGE_TRANSPORT` | Sends OpenLineage events: `off`, `file` or `http`. | `off` |
-| `RE_OPENLINEAGE_DIR`, `RE_OPENLINEAGE_URL`, `RE_OPENLINEAGE_TIMEOUT_S` | Where events go for `file` and `http`, and the HTTP timeout in seconds. | empty, empty, `2` |
+| `RE_OPENLINEAGE_TRANSPORT` | Sends OpenLineage events: `off`, `file`, `http` or `egeria`. Use `egeria` to send them to Egeria. | `off` |
+| `RE_OPENLINEAGE_DAEMON` | For `egeria`: the name of the integration daemon that receives the events, such as `qs-integration-daemon`. Events go through RE's own service account. | empty |
+| `RE_OPENLINEAGE_DIR`, `RE_OPENLINEAGE_URL`, `RE_OPENLINEAGE_TIMEOUT_S` | Where events go for `file` and `http`, and how long a step waits for each event, in seconds. | empty, empty, `2` |
 
 ### Set by RE; do not set
 

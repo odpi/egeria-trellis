@@ -69,30 +69,42 @@ steps get events alike. Code: `resource_explorer/observability/openlineage.py`.
 
 | Variable | Meaning |
 |---|---|
-| `RE_OPENLINEAGE_TRANSPORT` | `off` (default), `file`, or `http` |
+| `RE_OPENLINEAGE_TRANSPORT` | `off` (default), `file`, `http`, or `egeria` |
 | `RE_OPENLINEAGE_DIR` | `file`: events are appended to `<dir>/openlineage-events.jsonl` |
+| `RE_OPENLINEAGE_DAEMON` | `egeria`: the name of the integration daemon that receives the events |
 | `RE_OPENLINEAGE_URL` | `http`: the URL each event is POSTed to |
 | `RE_OPENLINEAGE_TOKEN` | `http`: optional bearer token |
-| `RE_OPENLINEAGE_TIMEOUT_S` | `http`: per-event timeout, default 2 |
+| `RE_OPENLINEAGE_TIMEOUT_S` | `http` and `egeria`: how long a step waits for each event, default 2 |
 
-**Turning it on for Egeria.** Egeria's Runtime Manager forwards an OpenLineage
-event posted to an Integration Daemon to the connectors that registered a
-listener for open lineage events (egeria-python `RuntimeManager.publish_open_lineage_event`).
-The URL to set, with the daemon's GUID from `get_integration_daemons` / the
-Runtime Manager:
+**Turning it on for Egeria: use `egeria`.**
 
 ```
-RE_OPENLINEAGE_TRANSPORT=http
-RE_OPENLINEAGE_URL=<platform_url>/servers/<view_server>/api/open-metadata/runtime-manager/integration-daemons/<daemon_guid>/open-lineage-events/publish-event
-RE_OPENLINEAGE_TOKEN=<view-server bearer token>
+RE_OPENLINEAGE_TRANSPORT=egeria
+RE_OPENLINEAGE_DAEMON=qs-integration-daemon
 ```
 
-The body is the bare event JSON (`publish-event`; there is also a
-`publish-event-string` form taking `{"class":"StringRequestBody","string":...}`).
-It only does something if the daemon has an OpenLineage-listening connector
-(for example the OpenLineage Event Receiver / Lineage Integrator) configured.
-This was read from the pyegeria source and has **not** been called; the first
-live run is the owner's to clear.
+Set both for RE's web process and its worker. Each event is sent with pyegeria's
+`RuntimeManager.publish_open_lineage_event` to that daemon, which hands it to the connectors
+that listen for OpenLineage events. In the quickstart these are the OpenLineage Cataloguer and
+the OpenLineage Postgres Publisher, which stores events in the `open_lineage_log_store` schema
+of the `egeria` database. The daemon's GUID is looked up by its name once and kept; a failed
+lookup is tried again with the next event.
+
+The events go through RE's own service account (`Daemon(DaemonReason.OPENLINEAGE)`) and RE's
+usual Egeria settings, so there is no extra credential to set. pyegeria deals with Egeria's
+certificate, and RE mints a new token before the old one expires (an Egeria token lasts two
+hours), and once more if Egeria refuses a token early, for example after a restart.
+
+Sending never slows a step for long or breaks it. The sends run on one background thread that
+owns the Egeria client. A step waits at most `RE_OPENLINEAGE_TIMEOUT_S` for each event; past
+that the event counts as failed (it may still arrive). At most 32 events wait at a time; past
+that an event counts as failed at once. A daemon that cannot be found also counts as a failure.
+
+**`http`** posts the bare event JSON with Python's standard library and the default certificate
+checks, with an optional fixed bearer token. It suits an OpenLineage endpoint with a certificate
+the machine trusts. It does not work against an Egeria with a self-signed certificate (every
+event fails with CERTIFICATE_VERIFY_FAILED), and a fixed Egeria token stops working after two
+hours, so use `egeria` for Egeria.
 
 **Shape.** `run.runId` is a fresh UUID per step run, also stored on the
 `step_runs` row at `metrics.openlineage.run_id` (with `transport`, `emitted`,

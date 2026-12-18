@@ -161,6 +161,7 @@ class DaemonReason(str, Enum):
     ACTOR_LOOKUP = "actor_lookup"      # read-only: a person's UserIdentity and profile, for Ownership (7h)
     ENGINE_HOST = "engine_host"        # Egeria engine actions RE accepts as an engine host (requester recorded)
     DR_EGERIA = "dr_egeria"            # an admin's ad-hoc Dr.Egeria document run (dr_egeria_runner), and its pyegeria steps
+    OPENLINEAGE = "openlineage"        # RE's own OpenLineage run events posted to an integration daemon (R21)
 
 
 # ---------------------------------------------------------------------------
