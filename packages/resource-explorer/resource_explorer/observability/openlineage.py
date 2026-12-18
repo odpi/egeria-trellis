@@ -276,7 +276,8 @@ class _EgeriaSender:
     The worker thread has no event loop, so pyegeria's sync calls are safe there even when the step itself runs
     inside one; and a pyegeria client stays on the thread that first drove it (its HTTP pool is bound to that
     thread's loop), so it is built in the worker and used only there. A step waits at most `_timeout()` for its
-    event; past that the event is counted as failed, though the worker may still deliver it.
+    event; past that the event is counted as failed and, if it has not started, dropped (one already being sent may
+    still arrive).
 
     Why not `resource_explorer.concurrency`'s shared pool: its threads take whatever task is next, so the one
     Egeria client would be driven from several threads. This is one long-lived thread that owns one client
@@ -309,6 +310,8 @@ class _EgeriaSender:
         try:
             future.result(timeout=_timeout())
         except _FutureTimeout:
+            # Not started yet: cancelled, so the worker skips it. Already being sent: it may still arrive.
+            future.cancel()
             raise RuntimeError(f"no answer from Egeria within {_timeout():g}s") from None
 
     def _done(self) -> None:
