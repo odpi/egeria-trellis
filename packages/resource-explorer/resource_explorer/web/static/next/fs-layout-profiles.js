@@ -430,6 +430,14 @@ export const COMPARE_WORDS = {
   only: { egeria: 'Egeria only', resource_explorer: 'Resource Explorer only' },
   fromCheck: (when) => `from Resource Explorer's check of ${when}`,
   runSurvey: "Run Egeria's folder survey above (with layout analysis and change detection on), then compare again",
+  /** Egeria's 0583 model: its findings on their own. "Conforms" is said only of a survey that checked a layout and found
+   *  nothing; "no layout" (nothing bound, or no layout check) has its own words and is never a score. */
+  specConforms: (s) => `Egeria: conforms · no violations in ${num(s.checked)} checks`
+    + (s.unchecked ? ` (${num(s.unchecked)} not checked)` : ''),
+  specViolations: (s, n) => `Egeria: ${num(n)} violation${n === 1 ? '' : 's'} in ${num(s.checked)} checks · score ${s.score == null ? '–' : num(s.score)}`
+    + (s.unchecked ? ` (${num(s.unchecked)} not checked)` : ''),
+  specByType: 'By kind', specFindings: 'Egeria found',
+  specLayout: (qn) => `checked against ${qn}`,
 };
 /** The states in which running Egeria's folder survey again is what helps. */
 /** Not two_layout_checks: since Egeria #9507 every survey checks each rule on the folder, so surveying again never clears it. */
@@ -501,6 +509,7 @@ function compareRowHtml(p, { signedIn, busy }) {
       <span class="text-provenance text-ink-muted" data-fs-compare-words> · ${esc(p.words || '')}</span>${controls}</div>`;
   }
   const asOf = `<div class="ml-s3 text-provenance text-ink-muted" data-fs-compare-as-of>${esc(W.asOf(whenOf(p.compared_at), whenOf(p.report_time)))}</div>`;
+  if (p.state === 'specification') return specificationRowHtml(p, r, head, asOf, controls);
   if (!r.compared) {
     const again = COMPARE_SURVEY_STATES.has(p.state) ? `<div class="ml-s3 text-provenance text-ink-muted" data-fs-compare-run-survey>${esc(W.runSurvey)}</div>` : '';
     return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}
@@ -522,6 +531,27 @@ function compareRowHtml(p, { signedIn, busy }) {
   const lists = `<div class="ml-s3 text-provenance" data-fs-compare-lists>
       ${compareListHtml('agree', W.agree, r.agree)}${egeriaOnlyHtml(r)}${knownGapHtml(r)}${caughtHtml(r)}${compareListHtml('disagreement', W.disagreement, r.disagreement)}</div>`;
   return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}${asOf}${lists}${scoreLines}${notes}${controls}</div>`;
+}
+
+/** A survey of Egeria's folder layout specification (0583): Egeria's findings alone, never paired with Resource Explorer's
+ *  own check (which is of the older layout model, as the words say). Every kind is listed with its count, 0 included,
+ *  since such a survey checks each one. */
+function specificationRowHtml(p, r, head, asOf, controls) {
+  const W = COMPARE_WORDS;
+  const s = (r.scores || {}).egeria || {};
+  const findings = r.findings || [];
+  const verdict = findings.length
+    ? `<div class="text-state-warn" data-fs-compare-spec-verdict="violations">${esc(W.specViolations(s, findings.length))}</div>`
+    : `<div class="text-ink" data-fs-compare-spec-verdict="conforms">${esc(W.specConforms(s))}</div>`;
+  const byType = Object.entries(r.by_violation_type || {})
+    .map(([k, n]) => `<li data-fs-compare-spec-type="${esc(k)}">${esc(k)} <span class="text-ink-muted">· ${num(n)}</span></li>`).join('');
+  const rows = findings.map((f) => ({ ...f, note: f.ruleId ? `rule ${f.ruleId}` : '' }));
+  return `<div data-fs-compare-row="${esc(p.profile_id || '')}" data-fs-compare-state="specification" class="mt-[2px]">${head}${asOf}
+    <div class="ml-s3 text-provenance" data-fs-compare-spec>${verdict}
+      ${r.layout_specification ? `<div class="text-ink-muted" data-fs-compare-spec-layout>${esc(W.specLayout(r.layout_specification))}</div>` : ''}
+      <details data-fs-compare-spec-types><summary class="cursor-pointer"><span class="text-ink">${esc(W.specByType)}</span></summary><ul class="ml-s3 list-none">${byType}</ul></details>
+      ${compareListHtml('egeria_findings', W.specFindings, rows)}
+      <div class="text-ink-muted" data-fs-compare-words>${esc(r.words || '')}</div></div>${controls}</div>`;
 }
 
 /** The "Compare with Egeria" part of the layout section: one row per chosen profile, from the STORED comparison (as of

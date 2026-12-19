@@ -83,6 +83,11 @@ WORK_DIR_ENV = "RE_LAYOUT_WORK_DIR"
 BASIS = ("the names and sizes on the walk's per-file rows, checked against the chosen layout profiles' own rules "
          "(trellis-layout); no file is opened and no content is read")
 NAME_AND_DEPTH_WORDS = "name and depth checks are unaffected by reach"
+#: Said with every scored result: this is Resource Explorer's own check, which stays of the older layout model. Egeria's
+#: survey of a folder layout specification (its 0583 model, eight violation types) is read in the layout comparison.
+MODEL_WORDS = ("Resource Explorer's own check of the profile's rules, on file names and sizes; it is of the older "
+               "layout model, not Egeria's folder layout specification survey, whose findings are in the layout "
+               "comparison")
 
 
 def _absent(scope: str, reason: str, words: str) -> dict:
@@ -425,7 +430,8 @@ def run(inputs) -> list[dict]:
     findings = sum(b.get("findings_total", 0) for b in checked)
     value = {"asOf": walk["run_id"], "Files Walked": len(rows), "Walk Capped": {1: "yes", 0: "no"}.get(capped, "not recorded"),
              "Profiles Chosen": len(chosen), "Profiles Checked": len(checked), "Findings": findings,
-             "Profiles": json.dumps(blocks, sort_keys=True), "Rules Note": NAME_AND_DEPTH_WORDS, "basis": BASIS}
+             "Profiles": json.dumps(blocks, sort_keys=True), "Rules Note": NAME_AND_DEPTH_WORDS, "Model Note": MODEL_WORDS,
+             "basis": BASIS}
     if kept:
         value[KEPT_VALUE_KEY] = json.dumps(kept, sort_keys=True)     # the host keeps it in RE and takes it out of the result
     caveat = "; the walk was capped, so this is the walked part only" if capped == 1 else ""

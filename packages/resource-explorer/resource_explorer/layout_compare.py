@@ -92,15 +92,16 @@ SPECIFICATION = "specification"
 FINGERPRINT_NOT_KEPT = "fingerprint_not_kept"
 
 STATE_WORDS = {
-    NOT_PUBLISHED: "Not published: this profile has no layout bound to the folder in Egeria, so there is nothing to "
-                   "compare",
+    NOT_PUBLISHED: "No layout: this profile has no layout bound to the folder in Egeria, so there is nothing to "
+                   "compare and nothing conforms or fails",
     NO_REACH: "Egeria can't reach this folder: it is not mounted in Egeria's platform, so only Resource Explorer "
               "checks it",
     MOUNTS_UNKNOWN: "Not compared: Egeria's mounts are unknown on this deployment, so whether Egeria can reach this "
                     "folder is not known",
     NO_SURVEY: "No Egeria survey yet: run Egeria's folder survey, then compare",
-    NO_LAYOUT_CHECK: "Not compared: Egeria's newest folder survey holds no layout check (it ran without layout "
-                     "analysis, or before the layout was bound): run Egeria's folder survey again",
+    NO_LAYOUT_CHECK: "No layout check: Egeria's newest folder survey did not check a layout (it ran without layout "
+                     "analysis, or before the layout was bound), so it says nothing about conformance: run Egeria's "
+                     "folder survey again",
     OTHER_LAYOUT: "Not compared: Egeria's newest folder survey checked a different layout ({checked}), not this "
                   "profile's ({ours}): publish this profile's layout to the folder again if the card says it has "
                   "changed, then run Egeria's folder survey again",
