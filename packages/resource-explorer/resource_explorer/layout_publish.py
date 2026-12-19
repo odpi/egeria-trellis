@@ -18,6 +18,14 @@ Withdraw detaches this folder's GovernedBy and sets the rule DEPRECATED only whe
 ever purged. Nothing here runs on page load or from a survey: only on the person's press. Only the layout's patterns go
 to Egeria, never a walked path.
 
+**On an Egeria with folder layout specifications (model 0583) the old layout above is never written.** `publish`
+asks first (`has_specification`); there the rule is the same kind of LayoutStandardRule (its name has "spec" where the
+configuration hash was), the profile and each base it extends with checks of its own are published with pyegeria's
+`publish_specification` (`DataFolderLayoutSpecification::<profile id>::<version>`, bound to the rule with
+DataFolderLayoutDefinition, found before anything is created), and the folder's GovernedBy is made as before. The
+profile's zones go to the specification, the folder's to the rule, always explicitly (pyegeria 6.3.16's `zones`). An
+Egeria that cannot say which model it has gets nothing.
+
 Everything that talks to Egeria goes through a `LayoutGateway`, so the logic is tested with no Egeria.
 """
 from __future__ import annotations
@@ -100,6 +108,15 @@ def rule_qualified_name(profile_id: str, version: str, cfg8: str, mode: str, zon
     return f"{PREFIX}::LayoutStandardRule::{profile_id}::{version}::{cfg8}::{mode}::z{zone_hash(zones)}"
 
 
+#: In a rule's name where the template model puts the layout's configuration hash: the rule of a folder layout
+#: specification (Egeria's 0583 model), whose own name carries the profile id and version.
+SPECIFICATION_FORM = "spec"
+
+
+def specification_rule_qualified_name(profile_id: str, version: str, mode: str, zones) -> str:
+    return rule_qualified_name(profile_id, version, SPECIFICATION_FORM, mode, zones)
+
+
 def parse_rule_qualified_name(qn: str) -> dict | None:
     """{profile_id, version, cfg8, mode, zone_hash} of one of RE's layout rules; None for any other name."""
     parts = str(qn or "").split("::")
@@ -133,6 +150,17 @@ class Prepared:
     description: str = ""
     segments: list = field(default_factory=list)          # template_to_segments(template)
     profile_zones: list = field(default_factory=list)
+    #: Egeria's 0583 model: the profile as a folder layout specification (pyegeria `profile_to_specification`), and
+    #: each profile it extends as its own specification, bases first. None when the profile does not translate.
+    specification: object = None
+    bases: list = field(default_factory=list)             # [(profile_id, Translation)], deepest first
+    specification_refusal: str = ""
+
+    @property
+    def specification_qn(self) -> str:
+        from pyegeria.layout.specification import specification_qualified_name
+
+        return specification_qualified_name(self.profile_id, self.version)
 
     @property
     def layout_qn(self) -> str:
@@ -140,6 +168,10 @@ class Prepared:
 
     def rule_qn(self, mode: str, folder_zones) -> str:
         return rule_qualified_name(self.profile_id, self.version, self.cfg8, mode, folder_zones)
+
+    @property
+    def specification_publishable(self) -> bool:
+        return bool(self.specification is not None and self.specification.publishable)
 
     def not_carried_words(self) -> list[str]:
         """What Egeria will not check, one plain sentence each. A folder it does not look inside is named by its path,
@@ -218,6 +250,7 @@ def prepare(profile_id: str, *, entries=None, profile_zones: list[str] | None = 
         profile_zones if profile_zones is not None else profile_zones_setting())
     base = Prepared(profile_id, PUBLISHABLE, version=str(entry.profile.version), cfg8=configuration[:8], source=source,
                     profile_zones=zones)
+    _prepare_specification(base, raw, extended)
     try:
         t = profile_to_template(raw, extended)
     except LayoutTemplateError as exc:
@@ -233,6 +266,34 @@ def prepare(profile_id: str, *, entries=None, profile_zones: list[str] | None = 
     base.description = t.description()
     base.segments = template_to_segments(t.template)
     return base
+
+
+def _prepare_specification(prep: Prepared, raw: dict, extended: dict) -> None:
+    """The same profile for Egeria's 0583 model: its specification and those of the profiles it extends (bases
+    first). A profile that translates for the template model but not here is publishable only the old way; the
+    reason is kept for an Egeria that has 0583."""
+    from pyegeria.layout.specification import LayoutTemplateError, profile_to_specification
+
+    try:
+        prep.specification = profile_to_specification(raw, extended)
+        order: list = []
+
+        def visit(pid: str) -> None:
+            # Only the bases with checks of their own are their own specifications (Translation.extends); each
+            # one's own bases are published before it.
+            if any(pid == done for done, _ in order):
+                return
+            base = profile_to_specification(extended[pid], extended)
+            for deeper in base.extends:
+                visit(deeper)
+            order.append((pid, base))
+
+        for pid in prep.specification.extends:
+            visit(pid)
+        prep.bases = order
+    except LayoutTemplateError as exc:
+        prep.specification, prep.bases = None, []
+        prep.specification_refusal = _plain_refusal(str(exc), prep.profile_id)
 
 
 def _read_yaml(path, yaml) -> dict:
@@ -271,6 +332,8 @@ class RuleRead:
 
 
 class LayoutGateway(Protocol):
+    def has_specification(self) -> bool | None: ...
+    def publish_specification(self, translation, *, rule_guid: str, bases: dict, zones: list[str]): ...
     def find(self, qualified_name: str, type_name: str) -> str: ...
     def create_layout(self, qualified_name: str, *, display_name: str, description: str, version: str,
                       additional_properties: dict, zones: list[str]) -> str: ...
@@ -335,7 +398,7 @@ def publish(prep: Prepared, *, mode: str, folder_guid: str, folder_zones: list[s
     """Publish `prep` and bind `folder_guid` to it, once only. Each part is found before it is created and read back
     after; the first part that fails stops the press, and the outcome says which parts exist (never "published").
     Raises Busy when another press of this profile is running, ValueError for a profile that cannot be published."""
-    if prep.state != PUBLISHABLE:
+    if prep.state != PUBLISHABLE and not prep.specification_publishable:
         raise ValueError(f"{prep.profile_id} is not publishable: {prep.reason}")
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}, not {mode!r}")
@@ -343,6 +406,19 @@ def publish(prep: Prepared, *, mode: str, folder_guid: str, folder_zones: list[s
     if not lock.acquire(blocking=False):
         raise Busy(f"a publish of {prep.profile_id} is already running")
     try:
+        model = gateway.has_specification()
+    except LayoutGatewayError:
+        model = None
+    try:
+        if model is None:
+            return Outcome(prep.profile_id, PARTLY, f"Not published: {UNKNOWN_MODEL_WORDS}. In Egeria now: nothing.",
+                           mode=mode, not_carried=prep.not_carried_words())
+        if model:
+            return _publish_specification(prep, mode, folder_guid, list(folder_zones or []), gateway,
+                                          progress or (lambda words: None))
+        if prep.state != PUBLISHABLE:
+            return Outcome(prep.profile_id, PARTLY, f"Not published: {prep.reason}. In Egeria now: nothing.",
+                           mode=mode, not_carried=prep.not_carried_words())
         return _publish(prep, mode, folder_guid, list(folder_zones or []), gateway, progress or (lambda words: None))
     finally:
         lock.release()
@@ -394,6 +470,89 @@ def _publish(prep: Prepared, mode: str, folder_guid: str, folder_zones: list[str
     out.words = (f"Published {prep.profile_id} {prep.version} ({mode}): " + _existing(parts)
                  + (f". Egeria will not check: {'; '.join(out.not_carried)}" if out.not_carried else "") + ".")
     return out
+
+
+#: Said when RE cannot tell which layout model the Egeria has: it never publishes the old way to an Egeria that may
+#: have the new one, where the survey would ignore it.
+UNKNOWN_MODEL_WORDS = ("Egeria could not be asked whether it has folder layout specifications, so RE cannot tell "
+                       "which way to publish; nothing was sent. Try again when Egeria answers")
+
+
+def _publish_specification(prep: Prepared, mode: str, folder_guid: str, folder_zones: list[str], gateway,
+                           progress) -> Outcome:
+    """Egeria's 0583 model: the layout-standard rule, the profiles it extends and the profile itself as folder layout
+    specifications (pyegeria `publish_specification`, which finds before it creates and binds the specification to the
+    rule with DataFolderLayoutDefinition), then the folder's GovernedBy. Never the old DirectorySchemaType."""
+    spec = prep.specification
+    rule_qn = specification_rule_qualified_name(prep.profile_id, prep.version, mode, folder_zones)
+    parts: dict = {}
+    out = Outcome(prep.profile_id, PARTLY, "", mode=mode, layout_qn=prep.specification_qn, rule_qn=rule_qn,
+                  parts=parts, not_carried=_specification_gap_words(prep))
+    try:
+        if spec is None:
+            raise _Stop(prep.specification_refusal or "this profile cannot be made into a folder layout specification")
+        if not spec.publishable:
+            raise _Stop(EMPTY_WORDS)
+        progress("the layout-standard rule")
+        rule_guid = _once(parts, "rule", gateway, rule_qn, "LayoutStandardRule", lambda: gateway.create_rule(
+            rule_qn, display_name=f"{prep.profile_id} {prep.version} layout ({mode})", mode=mode,
+            description=spec.description(), version=prep.version, additional_properties=spec.additional_properties(),
+            zones=folder_zones), zones=folder_zones)
+        if parts["rule"]["state"] == "found":
+            _active(parts, gateway, rule_guid)
+        bases: dict = {}
+        for base_id, base in prep.bases:
+            progress(f"the layout it extends, {base_id}")
+            done = _guard(parts, "bases", f"the layout {base_id} that this profile extends could not be published",
+                          lambda base=base: gateway.publish_specification(base, rule_guid="", bases=dict(bases),
+                                                                          zones=prep.profile_zones))
+            bases[base_id] = done.specification_guid
+            parts.setdefault("bases", {"state": "done", "published": []})["published"].append(
+                {"profile_id": base_id, "qualified_name": done.qualified_name, **_counts(done)})
+        progress("the layout specification")
+        done = _guard(parts, "specification", "the layout specification could not be published",
+                      lambda: gateway.publish_specification(spec, rule_guid=rule_guid, bases=bases,
+                                                            zones=prep.profile_zones))
+        parts["specification"] = {"state": _spec_state(done), "guid": done.specification_guid,
+                                  "qualified_name": done.qualified_name, **_counts(done),
+                                  "stale": list(done.stale or [])}
+        progress("the folder's binding")
+        _bind(parts, prep, gateway, folder_guid, rule_guid)
+    except _Stop as stop:
+        out.words = f"Not published: {stop.words}. In Egeria now: {_existing(parts)}."
+        return out
+    out.state = PUBLISHED
+    stale = parts["specification"]["stale"]
+    out.words = (f"Published {prep.profile_id} {prep.version} ({mode}) as a folder layout specification: "
+                 + _existing(parts)
+                 + (f". No longer in the profile, kept in Egeria: {len(stale)} path segment(s)" if stale else "")
+                 + (f". Egeria will not check: {'; '.join(out.not_carried)}" if out.not_carried else "") + ".")
+    return out
+
+
+def _counts(done) -> dict:
+    return {k: int(getattr(done, k, 0) or 0) for k in ("created", "updated", "unchanged", "linked", "relinked",
+                                                        "detached", "not_rezoned")}
+
+
+def _spec_state(done) -> str:
+    """"created", "updated" or "unchanged": a re-run that changes nothing says unchanged."""
+    if getattr(done, "created", 0):
+        return "created"
+    if getattr(done, "updated", 0) or getattr(done, "linked", 0) or getattr(done, "relinked", 0) \
+            or getattr(done, "detached", 0):
+        return "updated"
+    return "unchanged"
+
+
+def _specification_gap_words(prep: Prepared) -> list[str]:
+    """What Egeria will not check under the specification model, one plain sentence each."""
+    spec = prep.specification
+    if spec is None:
+        return prep.not_carried_words()
+    rest = [n for n in spec.not_carried if not (spec.not_judged and str(n.get("item")).endswith(" contents"))]
+    return ([f"{path}: {NOT_INSIDE_WORDS}" for path in spec.not_judged]
+            + [f"{n.get('item')}: {n.get('what')}" for n in rest])
 
 
 def _guard(parts: dict, part: str, what: str, call):
@@ -598,6 +757,7 @@ def _same_profile(rule: RuleRead, profile_id: str) -> bool:
 
 
 _PART_WORDS = {"layout": "the layout", "segments": "its segments", "rule": "the layout-standard rule",
+               "bases": "the layouts it extends", "specification": "the layout specification",
                "implemented_by": "the layout-standard rule's link to the layout", "governed_by": "the folder's binding"}
 
 
@@ -609,11 +769,21 @@ def _existing(parts: dict) -> str:
         if not p:
             continue
         state = p.get("state", "")
+        if key == "bases":
+            state = ", ".join(f"{b['profile_id']} {_spec_state_of(b)}" for b in p.get("published") or []) or state
+        if key == "specification" and state != "failed":
+            state = (f"{state}: {p.get('created', 0)} created, {p.get('updated', 0)} updated, "
+                     f"{p.get('unchanged', 0)} unchanged")
         if key == "segments":
             state = (f"{p.get('created', 0)} created, {p.get('found', 0)} found of {p.get('total', 0)}"
                      + (" (stopped)" if p.get("state") == "failed" else ""))
         said.append(f"{words} ({state})")
     return ", ".join(said) if said else "nothing"
+
+
+def _spec_state_of(counts: dict) -> str:
+    return "created" if counts.get("created") else "updated" if any(
+        counts.get(k) for k in ("updated", "linked", "relinked", "detached")) else "unchanged"
 
 
 # ── withdraw ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -663,7 +833,8 @@ def profile_state(prep: Prepared, *, folder_guid: str, gateway: LayoutGateway | 
     if rules:
         r = rules[0]
         p = parse_rule_qualified_name(r.qualified_name) or {}
-        current = (p.get("version"), p.get("cfg8")) == (prep.version, prep.cfg8)
+        current = (p.get("version") == prep.version if p.get("cfg8") == SPECIFICATION_FORM
+                   else (p.get("version"), p.get("cfg8")) == (prep.version, prep.cfg8))
         older = ("" if current else EARLIER_FORM_WORDS if p.get("version") == prep.version
                  else f"from version {p.get('version')} of the profile, which has changed; publish again to replace it")
         if r.content_status == DEPRECATED:
@@ -767,6 +938,26 @@ class PyegeriaLayoutGateway:
             raise
         except Exception as exc:
             raise LayoutGatewayError(f"{what}: {' '.join(str(exc).split())[:300] or type(exc).__name__}") from exc
+
+    def has_specification(self) -> bool | None:
+        """Whether this Egeria has folder layout specifications (0583): True | False | None (could not tell)."""
+        from pyegeria.core.async_runner import run_sync
+        from pyegeria.core.egeria_layout_gate import async_specification_types_status
+
+        return run_sync(async_specification_types_status(self._sm))
+
+    def publish_specification(self, translation, *, rule_guid: str, bases: dict, zones: list[str]):
+        """pyegeria's `publish_specification`, as the person pressing. The zones are always passed, the empty list
+        included (no zones): a pyegeria without the zones option is refused, never published without them."""
+        import inspect
+
+        from pyegeria.layout.publish import publish_specification
+
+        if "zones" not in inspect.signature(publish_specification).parameters:
+            raise LayoutGatewayError("this pyegeria cannot set the zones of a layout specification; "
+                                     "it needs pyegeria 6.3.16 or later")
+        return self._call("publish the layout specification", publish_specification, self._sm, translation,
+                          rule_guid=rule_guid or None, bases=dict(bases or {}), zones=list(zones or []))
 
     def find(self, qualified_name: str, type_name: str) -> str:
         from resource_explorer.egeria_lookup import (

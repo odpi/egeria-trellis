@@ -27,6 +27,8 @@ class FakeEgeria:
         self.fail: dict[str, Exception] = {}
         self.hidden: set[str] = set()
         self.default_zones: list[str] = []       # what Egeria's access connector adds to every create
+        self.specification: bool | None = False  # has Egeria's 0583 model (folder layout specifications)
+        self.definitions: set[tuple[str, str]] = set()          # (rule, specification): DataFolderLayoutDefinition
         self._n = 0
 
     def _new(self, kind: str, qn: str, **props) -> str:
@@ -41,6 +43,31 @@ class FakeEgeria:
             raise self.fail[call]
 
     # the protocol
+    def has_specification(self):
+        self._maybe_fail("has_specification")
+        return self.specification
+
+    def publish_specification(self, translation, *, rule_guid, bases, zones):
+        """pyegeria's publisher, as far as RE sees it: found by name, created once, re-run unchanged."""
+        from pyegeria.layout.publish import PublishResult
+
+        self._maybe_fail("publish_specification")
+        qn = translation.qualified_name
+        self.writes.append(("publish_specification", qn, rule_guid, tuple(sorted(bases)), tuple(zones)))
+        out = PublishResult(qualified_name=qn)
+        guid = self.by_qn.get(qn)
+        if guid is None:
+            guid = self._new("specification", qn, zones=sorted({*zones, *self.default_zones}),
+                             bases=dict(bases))
+            out.created = 1 + len(translation.segments)
+        else:
+            out.unchanged = 1 + len(translation.segments)
+        if rule_guid and (rule_guid, guid) not in self.definitions:
+            self.definitions.add((rule_guid, guid))
+            out.linked += 1
+        out.specification_guid = guid
+        return out
+
     def find(self, qualified_name, type_name):
         self._maybe_fail("find")
         if qualified_name in self.hidden:
@@ -152,8 +179,20 @@ def test_a_profile_that_does_not_translate_is_refused_in_plain_words_and_never_p
     assert bids.state == lp.REFUSED and not bids.template and not bids.segments
     assert bids.reason.startswith("Egeria's layout grammar cannot say this profile's layout: ")
     assert "VALIDATION_ERROR" not in bids.reason and "User Action" not in bids.reason
+    # The template model cannot say it, the specification model can (0583): on an Egeria without 0583 nothing is sent.
+    assert bids.specification_publishable
+    eg = FakeEgeria()
+    out = lp.publish(bids, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
+    assert out.state == lp.PARTLY and out.words.startswith("Not published: Egeria's layout grammar cannot say")
+    assert eg.writes == []
+
+
+def test_a_profile_neither_model_can_publish_is_refused_before_any_egeria_call():
+    p = lp.prepare("code-repo", profile_zones=[])
+    eg = FakeEgeria()
+    eg.fail["has_specification"] = AssertionError("asked Egeria")
     with pytest.raises(ValueError, match="not publishable"):
-        lp.publish(bids, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=FakeEgeria())
+        lp.publish(p, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
 
 
 def test_a_relevance_only_profile_is_empty_and_says_why():
@@ -559,3 +598,100 @@ def test_an_account_with_default_zones_is_refused_before_any_write(monkeypatch):
     assert lp.zone_refusal("person-a", ["open-zone"], what="x", control_for=controls.get, account_for=lambda: same) == ""
     assert "could not be read" in lp.zone_refusal("person-a", [], what="x", control_for=controls.get,
                                                    account_for=lambda: None)
+
+
+# ── Egeria's 0583 model: folder layout specifications ────────────────────────────────────────────────────────────
+
+def _spec_egeria() -> FakeEgeria:
+    eg = FakeEgeria()
+    eg.specification = True
+    return eg
+
+
+def test_on_0583_the_layout_is_published_as_a_specification_and_never_the_old_way(cae):
+    eg = _spec_egeria()
+    out = lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
+    assert out.state == lp.PUBLISHED, out.words
+    kinds = [w[0] for w in eg.writes]
+    assert "create_layout" not in kinds and "create_segment" not in kinds and "link_implemented_by" not in kinds
+    assert kinds == ["create_rule", "publish_specification", "link_governed_by"]
+    rule_qn = lp.specification_rule_qualified_name("cae-sweep", cae.version, lp.ADVISORY, [])
+    assert out.rule_qn == rule_qn and eg.by_qn[rule_qn]
+    spec_qn = f"DataFolderLayoutSpecification::cae-sweep::{cae.version}"
+    assert out.layout_qn == spec_qn
+    publish = [w for w in eg.writes if w[0] == "publish_specification"][0]
+    assert publish[1] == spec_qn and publish[2] == eg.by_qn[rule_qn]
+    assert (eg.by_qn[rule_qn], eg.by_qn[spec_qn]) in eg.definitions
+    assert (FOLDER, eg.by_qn[rule_qn]) in eg.governed
+    assert "folder layout specification" in out.words and "created" in out.words
+
+
+def test_on_0583_a_second_press_makes_no_copies(cae):
+    eg = _spec_egeria()
+    lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
+    elements = dict(eg.elements)
+    out = lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
+    assert out.state == lp.PUBLISHED and eg.elements == elements
+    assert out.parts["specification"]["state"] == "unchanged" and out.parts["rule"]["state"] == "found"
+    assert out.parts["governed_by"]["state"] == "found"
+    assert len(eg.definitions) == 1
+
+
+def test_on_0583_the_bases_with_checks_of_their_own_are_published_first_and_given_by_guid():
+    # No shipped profile extends a base with checks of its own today, so the base here is another shipped profile.
+    bids = lp.prepare("bids-dataset", profile_zones=[])
+    base = lp.prepare("fea-sweep", profile_zones=[]).specification
+    bids.bases = [("fea-sweep", base)]
+    eg = _spec_egeria()
+    out = lp.publish(bids, mode=lp.ENFORCED, folder_guid=FOLDER, folder_zones=[], gateway=eg)
+    assert out.state == lp.PUBLISHED, out.words
+    published = [w for w in eg.writes if w[0] == "publish_specification"]
+    assert [w[1].split("::")[1] for w in published] == ["fea-sweep", "bids-dataset"]
+    assert published[0][2] == ""                                # a base is not bound to the folder's rule
+    assert published[1][3] == ("fea-sweep",)                    # the profile is given its base's GUID
+    assert "the layouts it extends (fea-sweep created)" in out.words
+
+
+def test_on_0583_a_profile_only_the_old_model_can_say_is_refused_in_its_words():
+    p = lp.prepare("cae-sweep", profile_zones=[])
+    p.specification, p.specification_refusal = None, "the specification model cannot say this"
+    eg = _spec_egeria()
+    out = lp.publish(p, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
+    assert out.state == lp.PARTLY and "the specification model cannot say this" in out.words
+    assert eg.writes == []
+
+
+def test_when_egeria_cannot_say_which_model_it_has_nothing_is_published(cae):
+    eg = FakeEgeria()
+    eg.specification = None
+    out = lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
+    assert out.state == lp.PARTLY and out.words.startswith(f"Not published: {lp.UNKNOWN_MODEL_WORDS}")
+    assert eg.writes == []
+
+
+def test_on_0583_the_profile_zones_reach_the_specification_and_the_folder_zones_the_rule():
+    own = lp.prepare("cae-sweep", profile_zones=["zone-a"])
+    eg = _spec_egeria()
+    lp.publish(own, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=["zone-b"], gateway=eg)
+    publish = [w for w in eg.writes if w[0] == "publish_specification"][0]
+    rule = [w for w in eg.writes if w[0] == "create_rule"][0]
+    assert publish[4] == tuple(own.profile_zones) and rule[2] == ("zone-b",)
+
+
+def test_the_card_says_current_for_a_specification_rule_of_this_version(cae):
+    eg = _spec_egeria()
+    lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
+    row = lp.profile_state(cae, folder_guid=FOLDER, gateway=eg, record=None)
+    assert row["state"] == lp.PUBLISHED and row["current"] is True
+
+
+def test_the_real_gateway_refuses_a_pyegeria_that_cannot_set_zones(monkeypatch):
+    import pyegeria.layout.publish as pub
+
+    def old_publish(client, translation, *, rule_guid=None, bases=None):
+        raise AssertionError("must not be called")
+
+    monkeypatch.setattr(pub, "publish_specification", old_publish)
+    gw = lp.PyegeriaLayoutGateway(object(), object(), object())
+    with pytest.raises(lp.LayoutGatewayError, match="6.3.16"):
+        gw.publish_specification(object(), rule_guid="", bases={}, zones=[])
