@@ -192,6 +192,27 @@ def test_several_servers_with_the_name_pick_the_exact_qualified_name(egeria):
     assert {g for _e, g in egeria.rm.published} == {DAEMON_GUID}
 
 
+def test_several_servers_with_the_name_and_no_exact_match_are_refused(egeria):
+    egeria.rm.servers = [{"elementHeader": {"guid": g}, "properties": {"qualifiedName": f"x::{g}"}} for g in ("one", "two")]
+    obs, result = _step()
+    assert result == {"value": 42}
+    assert obs.openlineage["failed"] == 2 and egeria.rm.published == []
+    assert "2 servers named 'qs-integration-daemon'" in obs.openlineage["last_error"]
+
+
+def test_a_timed_out_event_not_yet_started_is_dropped(egeria, monkeypatch):
+    monkeypatch.setenv("RE_OPENLINEAGE_TIMEOUT_S", "0.1")
+    egeria.rm.block = threading.Event()
+    obs, _ = _step()              # START is in flight and blocked; COMPLETE waits behind it and times out
+    assert obs.openlineage["failed"] == 2
+    egeria.rm.block.set()
+    deadline = time.time() + 5
+    while egeria.sender._pending and time.time() < deadline:
+        time.sleep(0.02)
+    assert egeria.sender._pending == 0
+    assert [e["eventType"] for e, _g in egeria.rm.published] == ["START"]   # COMPLETE was cancelled, not sent late
+
+
 def test_no_daemon_setting_is_a_counted_failure(egeria, monkeypatch):
     monkeypatch.delenv("RE_OPENLINEAGE_DAEMON")
     obs, _ = _step()
