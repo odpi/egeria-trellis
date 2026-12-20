@@ -379,3 +379,26 @@ def test_derives_steps_are_the_installed_ones_once_the_walk_kept_rows(world, mon
     assert filesystem_chain.steps_of_derive(registry, "one") == []
     view["extensions"]["rows"]["kept"] = True
     assert [s["analysis_id"] for s in filesystem_chain.steps_of_derive(registry, "one")] == ["fs_duplicates", "fs_permissions"]
+
+
+# ── W2b part 3: each of a stage's steps has its own Run press ────────────────────────────────────────────────────────
+
+def test_one_step_of_a_stage_runs_on_its_own(world, monkeypatch):
+    """Duplicate files can run without the rest of the Assessment survey: the run's steps are that one step."""
+    registry, client, headers = world
+    ran = _patch_analyses(monkeypatch)
+    r = client.post("/api/filesystems/one/stage-survey", headers=headers, json={"stage": "assessment", "step": "duplicates"})
+    assert r.status_code == 200, r.text
+    target = json.loads(registry.list_runs(kind=FS_KIND)[0]["target"])
+    assert [s["id"] for s in target["steps"]] == ["duplicates"] and target["step"] == "duplicates"
+    assert _execute_one(registry) is not None
+    assert ran == ["fs_duplicates"], "only the one step ran"
+    assert registry.get_activity(r.json()["activity_id"])["status"] == "ok"
+
+
+def test_a_step_the_stage_does_not_show_is_refused_with_its_steps(world):
+    registry, client, headers = world
+    r = client.post("/api/filesystems/one/stage-survey", headers=headers, json={"stage": "discovery", "step": "duplicates"})
+    assert r.status_code == 422
+    assert "'duplicates' is not a step of the discovery survey here; its steps are: " in r.json()["detail"]
+    assert registry.list_runs(kind=FS_KIND) == []

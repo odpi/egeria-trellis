@@ -23,6 +23,9 @@ export const STAGE_SURVEY_WORDS = {
   help: (label) => `Runs the ${label} survey's steps in turn, as one run on the server: leaving the page does not stop it. Each step says what it reads before it starts. Any survey can run at any stage.`,
   before: (words) => `before it starts: ${words}`,
   steps: (n) => `${n} step${n === 1 ? '' : 's'}`,
+  // W2b part 3: each of the stage's own steps has its own press, beside the whole survey's.
+  stepRun: 'Run',
+  stepRunHelp: (label) => `Runs only "${label}", as one run on the server: leaving the page does not stop it.`,
   askTitle: (label) => `Run the ${label} survey?`,
   ask: (words, minutes) => `This survey's measured cost is ${words}, above the ${minutes}-minute mark set for file systems. It runs each step in turn.`,
   // S8g C1: a survey that reads file contents over a network mount, not measured there yet, asks too: its own reason.
@@ -155,8 +158,13 @@ export function stageSurveyHtml(plans, stage, ui = {}) {
   if (!p) return '';
   const busy = !!ui.busy;
   const steps = p.steps || [];
+  // W2b part 3: the stage's steps are its own presses, shown open: each says what it costs and has its own Run press;
+  // `ui.stepExtra[id]` is what belongs to that step (the offer to hash beyond the limits sits on the steps it caps).
+  const extra = ui.stepExtra || {};
   const stepRows = steps.map((s) => `<li data-fs-stage-step="${esc(s.id)}" class="text-provenance">
-      ${esc(s.label)} · <span class="text-ink-muted">${esc(s.cost_words)}</span> · <span data-fs-stage-estimate class="text-ink-muted">${esc((s.estimate && s.estimate.words) || '')}</span></li>`).join('');
+      <span class="flex flex-wrap items-baseline gap-s2"><span>${esc(s.label)} · <span class="text-ink-muted">${esc(s.cost_words)}</span> · <span data-fs-stage-estimate class="text-ink-muted">${esc((s.estimate && s.estimate.words) || '')}</span></span>
+      ${btn(`data-fs-step-run="${esc(s.id)}" data-fs-step-stage="${esc(stage)}"`, W.stepRun, !busy, W.stepRunHelp(s.label))}</span>${
+  extra[s.id] ? `<div data-fs-stage-step-extra class="ml-s2 border-l border-rule pl-s3">${extra[s.id]}</div>` : ''}</li>`).join('');
   const known = (p.known || []).length ? `<div data-fs-stage-known class="mt-[2px] text-provenance text-ink-muted">${esc(W.known)}: ${esc(p.known.join(' · '))}</div>` : '';
   // T71-8d: Discovery answers "what is in here?": kinds of content, heaviest folders, layouts per sub-folder.
   // T71-8d: the "not looked at yet" line carries its own press, only when the server says the step can run now.
@@ -176,7 +184,7 @@ export function stageSurveyHtml(plans, stage, ui = {}) {
     ${!ui.line && ui.last ? `<div data-fs-stage-last class="mt-[2px] text-provenance text-ink-muted">${esc(ui.last)}</div>` : ''}
     ${ui.error ? `<div data-fs-stage-error class="mt-[2px] text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}
     ${contents}${known}${sens}${subHintHtml(p.sub_resources_hint)}${subResourcesHtml(p.sub_resources)}
-    <details data-fs-stage-steps class="mt-[2px]"><summary class="cursor-pointer text-provenance text-ink-muted">${esc(W.steps(steps.length))} · ${esc(plans.rule || '')}</summary>
+    <details data-fs-stage-steps class="mt-[2px]" open><summary class="cursor-pointer text-provenance text-ink-muted">${esc(W.steps(steps.length))} · ${esc(plans.rule || '')}</summary>
       <div class="ml-s2 border-l border-rule pl-s3"><ol class="m-0 pl-s3 list-decimal">${stepRows}</ol></div></details>
     ${ui.inner ? `<div data-fs-stage-inner class="ml-s2 border-l border-rule pl-s3">${ui.inner}</div>` : ''}
   </div>`;

@@ -2351,6 +2351,8 @@ def run_filesystem_analysis(slug: str, analysis_id: str, pressed_on: str = "", c
 class StageSurveyBody(BaseModel):
     #: scouting | discovery | assessment | analysis
     stage: str
+    #: W2b part 3: one of the stage's own steps (its plan id, e.g. "duplicates") to run on its own; "" runs them all.
+    step: str = ""
 
 
 def _queue_chain(slug: str, press: str, steps: list[dict], extra: dict | None = None) -> dict:
@@ -2377,7 +2379,15 @@ def run_filesystem_stage_survey(slug: str, body: StageSurveyBody) -> dict:
     require_resource_write(registry, "filesystem", slug, "start_action")
     if body.stage not in STAGES:
         raise HTTPException(status_code=422, detail=f"stage must be one of: {', '.join(STAGES)}; not {body.stage!r}")
-    return _queue_chain(slug, "stage-survey", steps_of_stage(registry, slug, body.stage), {"stage": body.stage})
+    steps = steps_of_stage(registry, slug, body.stage)
+    if body.step:
+        # W2b part 3: a stage's step has its own Run press. Only a step the stage shows now (by who leads) can run.
+        one = [s for s in steps if s["id"] == body.step]
+        if not one:
+            ids = ", ".join(s["id"] for s in steps)
+            raise HTTPException(status_code=422, detail=f"{body.step!r} is not a step of the {body.stage} survey here; its steps are: {ids}")
+        return _queue_chain(slug, "stage-survey", one, {"stage": body.stage, "step": body.step})
+    return _queue_chain(slug, "stage-survey", steps, {"stage": body.stage})
 
 
 class WithPrerequisitesBody(BaseModel):

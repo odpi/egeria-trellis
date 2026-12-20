@@ -116,12 +116,13 @@ test('at 8 rows or fewer a section starts open; absence words are unchanged', as
   assert.equal(text(host.querySelector('[data-fs-measures]')), 'Walk measures · not measured yet');
 });
 
-test('the summary counts derived results by state and says when the steps last ran', async () => {
+// W2b G-5/F-7: counted by step, so the counts add up to the steps; a step is said by its most informative result.
+test('the summary counts derived steps by state and says when the steps last ran', async () => {
   const { host, fs } = await setUp();
   host.innerHTML = fs.folderSurveyCardHtml(VIEW({ steps: [RAN('fs_activity', [RES('fs_activity', 'measured'), RES('fs_access_activity', 'not_established')]),
     RAN('fs_duplicates', [RES('fs_duplicates', 'nothing_found')]), STEP('fs_layout', { installed: false, missing_reason: 'm' })] }));
   assert.equal(text(section(host, 'derived').querySelector('summary')),
-    'Derived from the walk · 3 steps · 1 measured · 1 nothing found · 1 not established · 1 not installed · derived · 2026-11-01');
+    'Derived from the walk · 3 steps · 1 measured · 1 nothing found · 1 not installed · derived · 2026-11-01');
 });
 
 test("the person's choice is remembered per resource; the page's own open writes nothing", async () => {

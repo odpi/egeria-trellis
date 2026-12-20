@@ -30,7 +30,7 @@ export const LAYOUT_WORDS = {
   check: 'Check layout',
   checking: 'Checking…',
   saved: (n, date) => `${n} chosen${date ? ` · saved ${date}` : ''}`,
-  noneChosen: 'none chosen',
+  noneChosen: 'no layout profile chosen',
   // S8e: a stage page's fold over the full list, and the line above it.
   chooseFold: 'Choose layouts…',
   chosenAre: (names) => `chosen: ${names.join(', ')}`,
@@ -234,7 +234,11 @@ export function layoutBodyHtml(ui) {
   }
   const dirty = layoutDirty(data, draft);
   const saved = (data.chosen || []).length;
-  const status = dirty ? W.unsaved(draft.size) : saved ? W.saved(saved, dayOf(data.changed_at)) : W.noneChosen;
+  // W2b part 3 (F-3): with nothing chosen, the section's answer says "no layout profile chosen" ONCE, and the body is the
+  // choice and its Save: the parts that answer for a chosen profile (the check, units, drift, publish, compare) are not
+  // drawn, each of which said the same absence its own way.
+  const none = !saved && !dirty;
+  const status = dirty ? W.unsaved(draft.size) : saved ? W.saved(saved, dayOf(data.changed_at)) : '';
   const saveOn = !busy && signedIn && dirty;
   const installed = !!(step && step.installed);
   const checkWhy = checkWhyOf({ step, saved, dirty, walkKept });
@@ -243,7 +247,7 @@ export function layoutBodyHtml(ui) {
     class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(label)}</button>`;
   return `<div data-fs-layout>${basis}
     ${suggestionsHtml(ui)}
-    ${ui.foldList ? `<div data-fs-layout-chosen class="mt-s2 text-caveat text-ink">${esc(chosenWords(data))}</div>
+    ${ui.foldList ? `${none ? '' : `<div data-fs-layout-chosen class="mt-s2 text-caveat text-ink">${esc(chosenWords(data))}</div>`}
     <details data-fs-layout-choose class="mt-[2px]"><summary class="cursor-pointer text-provenance text-ink-muted">${esc(W.chooseFold)}</summary>` : ''}
     <div class="mt-s2 text-caveat text-ink">${esc(W.choose(LAYOUT_PROFILE_CAP))}</div>
     ${profilesDirHtml(data.profiles_dir)}
@@ -251,13 +255,13 @@ export function layoutBodyHtml(ui) {
     <div class="mt-s2 flex flex-wrap items-baseline gap-s2">
       <span data-fs-layout-status class="text-caveat text-ink-muted">${esc(status)}</span>
       ${btn('layout-save', busy === 'layout-save' ? W.saving : W.save, saveOn, W.saveHelp)}
-      ${btn('layout-check', busy === 'layout-check' ? W.checking : W.check, checkOn, W.checkHelp)}
+      ${none ? '' : btn('layout-check', busy === 'layout-check' ? W.checking : W.check, checkOn, W.checkHelp)}
     </div>
-    <div data-fs-layout-why class="mt-[2px] text-provenance text-ink-muted">${esc(whyOf(signedIn, checkWhy))}</div>
+    <div data-fs-layout-why class="mt-[2px] text-provenance text-ink-muted">${esc(whyOf(signedIn, none ? '' : checkWhy))}</div>
     ${error ? `<div data-fs-layout-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}
-    ${layoutResultHtml(step)}
+    ${none ? '' : `${layoutResultHtml(step)}
     ${unitsHtml(ui.units, ui.unitsError)}${driftHtml(ui.drift, ui.driftError)}
-    ${layoutPublishHtml(ui)}<div data-fs-links-slot>${folderLinksHtml(ui)}</div>${layoutCompareHtml(ui)}</div>`;
+    ${layoutPublishHtml(ui)}`}<div data-fs-links-slot>${folderLinksHtml(ui)}</div>${none ? '' : layoutCompareHtml(ui)}</div>`;
 }
 
 // ── RE layout L4: publish a chosen profile to Egeria and bind the root folder (GET/POST /layout-publish) ───────────────
@@ -646,7 +650,7 @@ export function wireLayoutPicks(host, { data, draft, signedIn, step, walkKept })
     const dirty = layoutDirty(data, draft);
     const saved = (data.chosen || []).length;
     const status = host.querySelector('[data-fs-layout-status]');
-    if (status) status.textContent = dirty ? W.unsaved(draft.size) : saved ? W.saved(saved, dayOf(data.changed_at)) : W.noneChosen;
+    if (status) status.textContent = dirty ? W.unsaved(draft.size) : saved ? W.saved(saved, dayOf(data.changed_at)) : '';   // W2b F-3: the answer says it
     const save = host.querySelector('[data-fs-act="layout-save"]');
     if (save) save.disabled = !(signedIn && dirty);
     const check = host.querySelector('[data-fs-act="layout-check"]');

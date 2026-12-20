@@ -1,4 +1,5 @@
-/** Behavior: S8g C2, "Go beyond the limits…" under a capped hash pass on Walk measures.
+/** Behavior: S8g C2, "Go beyond the limits…" under a capped hash pass. W2b part 3 (G-3): it sits on the steps the cap
+ *  limits, Assessment's content hashes and Duplicate files; Scouting's walk measures keep a one-line pointer.
  *
  *  Real fs-survey.js, confirm-dialog.js and re-api.js against a jsdom DOM; only fetch is stubbed.
  *
@@ -35,7 +36,15 @@ const EXT = (coverage) => ({
 const VIEW = (coverage) => ({ state: 'measured', reach: RE, leads: RE.surveyor, surveyor: 'Resource Explorer',
   surveyed_at: '2026-12-14T10:00:00', report_guid: '', published: false, publish: null, report_sentence: '', detail_lines: [], limits: null,
   extensions: EXT(coverage), results: { measured: true, counts: { files: 2400 }, times: {}, file_types: [], extensions: [],
-    inaccessible: { count: 0, listed: [], requested: false } }, derived: { steps: [] } });
+    inaccessible: { count: 0, listed: [], requested: false } }, derived: { steps: [] }, stage_surveys: STAGE_SURVEYS });
+// Assessment's steps where Resource Explorer leads (filesystem_stage_surveys.STEPS), with their plan ids.
+const STEP = (id, label, kind = 'analysis') => ({ id, n: 0, label, kind, cost_words: 'reads every file', estimate: { words: 'not measured yet' } });
+const STAGE_SURVEYS = { rule: 'any survey can run at any stage', threshold_minutes: 10, stages: [
+  { stage: 'scouting', label: 'Scouting', default: true, ask: false, estimate: { words: 'not measured yet' },
+    steps: [STEP('check', 'Check', 'check'), STEP('walk', 'Walk the folders (names, sizes and times only)', 'press')] },
+  { stage: 'assessment', label: 'Assessment', default: false, ask: false, estimate: { words: 'not measured yet' },
+    steps: [STEP('hashes', 'Content hashes', 'press'), STEP('suggest', 'Layout suggestions (from names)'), STEP('layout', 'Layout conformance'),
+      STEP('permissions', 'Permissions'), STEP('duplicates', 'Duplicate files'), STEP('activity', 'File activity')] }] };
 const CONFIRM = 'One run only: hashes 2,280 files (38.0 GB) the last pass did not. Time: not measured here yet; could take hours. '
   + 'It reads from the source over SMB; writes nothing. Files already hashed are not read again; files with secret-looking names are '
   + 'still skipped. Ceiling: at most 100.0 GB or about 8 hours of hashing (the default). You can cancel it at any time and keep what is done.';
@@ -65,7 +74,7 @@ function backend({ view = VIEW(CAPPED), offer = OFFER(), offerFails = false } = 
   return calls;
 }
 
-async function setUp(opts = {}) {
+async function setUp(opts = {}, stage = 'assessment') {
   const { document, window } = makeDomEnvironment();
   const calls = backend(opts);
   ensureLoaderRegistered();
@@ -77,11 +86,11 @@ async function setUp(opts = {}) {
   const fs = await import('/static/next/fs-survey.js');
   const host = document.createElement('div');
   document.body.appendChild(host);
-  await fs.mountFolderSurvey(host, 'share', { stage: 'scouting' });   // Walk measures is Scouting's section
+  await fs.mountFolderSurvey(host, 'share', { stage });
   await tick(120);
   return { host, calls, document };
 }
-const line = (host) => host.querySelector('[data-fs-hash-override]');
+const line = (host) => host.querySelector('[data-fs-stage-step="hashes"] [data-fs-hash-override]');
 const posts = (calls, re) => calls.filter((c) => c.method === 'POST' && re.test(c.url));
 
 test('under a capped pass it says what it reads and how long, and offers its press', async () => {
@@ -116,7 +125,7 @@ test('a caller who may not sees the cap and the reason, never the press', async 
   assert.equal(line(host).dataset.fsHashOverride, 'refused');
   assert.match(text(line(host)), new RegExp(`Going beyond the limits: ${why.replace(/[.?]/g, '\\$&')}`));
   assert.equal(host.querySelector('[data-fs-hash-override-act]'), null);
-  assert.match(text(host.querySelector('[data-fs-measures-hash-coverage]')), /capped: covers 5% of bytes/);
+  assert.match(text(host.querySelector('[data-fs-stage-step="hashes"] [data-fs-step-coverage]')), /capped: covers 5% of bytes/, 'the cap is said on the step');
 });
 
 test('a pass running now shows its line and a Cancel that posts the cancel', async () => {
@@ -139,4 +148,15 @@ test('a full pass offers nothing, and the offer is not even asked for', async ()
   const { host, calls } = await setUp({ view: VIEW(FULL) });
   assert.equal(line(host), null);
   assert.equal(calls.filter((c) => /\/hash-beyond-limits/.test(c.url)).length, 0);
+});
+
+test('W2b G-3: the offer sits on the content-hash step and on Duplicate files; Scouting keeps a pointer', async () => {
+  const { host } = await setUp();
+  for (const id of ['hashes', 'duplicates']) {
+    assert.equal(host.querySelector(`[data-fs-stage-step="${id}"] [data-fs-hash-override]`).dataset.fsHashOverride, 'offered', id);
+  }
+  for (const id of ['suggest', 'layout', 'permissions', 'activity']) assert.equal(host.querySelector(`[data-fs-stage-step="${id}"] [data-fs-hash-override]`), null, id);
+  const scouting = (await setUp({}, 'scouting')).host;
+  assert.equal(scouting.querySelector('[data-fs-hash-override="offered"]'), null, 'no press on Scouting');
+  assert.match(text(scouting.querySelector('[data-fs-hash-override="elsewhere"]')), /offered on Assessment, on its content-hash step/);
 });
