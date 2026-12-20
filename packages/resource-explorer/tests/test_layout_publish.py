@@ -695,3 +695,34 @@ def test_the_real_gateway_refuses_a_pyegeria_that_cannot_set_zones(monkeypatch):
     gw = lp.PyegeriaLayoutGateway(object(), object(), object())
     with pytest.raises(lp.LayoutGatewayError, match="6.3.16"):
         gw.publish_specification(object(), rule_guid="", bases={}, zones=[])
+
+
+def test_the_card_offers_a_specification_only_profile_on_0583_and_not_on_an_older_egeria():
+    # bids-dataset: the old template cannot say it, a folder layout specification can (live check, 2026-12-20).
+    bids = lp.prepare("bids-dataset", profile_zones=[])
+    assert bids.state == lp.REFUSED and bids.can_publish
+    row = lp.profile_state(bids, folder_guid=FOLDER, gateway=_spec_egeria(), record=None)
+    assert row["state"] == lp.NOT_PUBLISHED
+    old = FakeEgeria()
+    row = lp.profile_state(bids, folder_guid=FOLDER, gateway=old, record=None)
+    assert row["state"] == lp.NOT_PUBLISHABLE and row["words"] == bids.reason and old.writes == []
+    unsure = FakeEgeria()
+    unsure.fail["has_specification"] = lp.LayoutGatewayError("no answer")
+    assert lp.profile_state(bids, folder_guid=FOLDER, gateway=unsure, record=None)["state"] == lp.NOT_PUBLISHED
+
+
+def test_on_0583_a_specification_only_profile_publishes_and_the_card_then_says_published():
+    bids = lp.prepare("bids-dataset", profile_zones=[])
+    eg = _spec_egeria()
+    out = lp.publish(bids, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=eg)
+    assert out.state == lp.PUBLISHED, out.words
+    row = lp.profile_state(bids, folder_guid=FOLDER, gateway=eg, record=None)
+    assert row["state"] == lp.PUBLISHED and row["current"] is True
+
+
+def test_a_profile_neither_model_can_say_is_not_publishable_on_the_card_without_asking_egeria():
+    p = lp.prepare("code-repo", profile_zones=[])
+    eg = _spec_egeria()
+    eg.fail["has_specification"] = AssertionError("asked Egeria")
+    assert not p.can_publish
+    assert lp.profile_state(p, folder_guid=FOLDER, gateway=eg, record=None)["state"] == lp.NOT_PUBLISHABLE

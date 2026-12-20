@@ -298,7 +298,7 @@ function publishRowHtml(p, { signedIn, busy, modes, defaultMode }) {
     const on = signedIn && !busy;
     const mine = p.mode || defaultMode;
     const select = `<label class="text-caveat text-ink-muted">${esc(W.modeLabel)}
-      <select data-fs-layout-mode="${esc(id)}" ${on ? '' : 'disabled'}>${modes.map((m) => `<option value="${esc(m)}"${m === mine ? ' selected' : ''}>${esc(W.modes[m] || m)}</option>`).join('')}</select></label>`;
+      <select data-fs-layout-mode="${esc(id)}" ${on ? '' : 'disabled'} class="rounded-sm border border-rule bg-transparent px-2 py-[2px] text-caveat text-ink">${modes.map((m) => `<option value="${esc(m)}"${m === mine ? ' selected' : ''}>${esc(W.modes[m] || m)}</option>`).join('')}</select></label>`;
     const btn = (act, label, help, enabled) => `<button type="button" data-fs-act="${act}" data-fs-layout-publish="${esc(id)}" ${enabled ? '' : 'disabled'} title="${esc(help)}"
       class="shrink-0 cursor-pointer rounded-sm border ${enabled ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(label)}</button>`;
     controls = `<div class="ml-s3 mt-[2px] flex flex-wrap items-baseline gap-s2">${select}

@@ -196,3 +196,36 @@ def test_the_queued_run_publishes_as_the_presser_and_says_its_progress(registry,
     assert out["state"] == lp.PUBLISHED and f"segments {(n := lp.prepare('cae-sweep', profile_zones=[]).segment_count())} of {n}" in said
     assert lp.last_records(registry, SLUG)["cae-sweep"]["author"] == "l4-tester"
     assert filesystems.queued_layout_publish.press_meta[2] is True
+
+
+@pytest.mark.usefixtures("signed_in_caller")
+def test_on_0583_a_specification_only_profile_is_offered_and_published_by_its_specification_names(api, registry, egeria):
+    client, headers = api
+    egeria.specification = True
+    _choose(registry, "bids-dataset")
+    (row,) = client.get(f"{BASE}/layout-publish").json()["profiles"]
+    assert row["state"] == lp.NOT_PUBLISHED and egeria.writes == []
+    will = row["will_write"]
+    assert will["layout"] == "DataFolderLayoutSpecification::bids-dataset::0.1.1" and will["segments"] > 0
+    assert set(will["rules"]) == set(lp.MODES)
+    assert will["rules"]["advisory"] == lp.specification_rule_qualified_name("bids-dataset", "0.1.1", "advisory", [])
+    r = client.post(f"{BASE}/layout-publish", headers=headers, json={"profile_id": "bids-dataset", "mode": "advisory"})
+    assert r.status_code == 200 and r.json()["state"] == lp.PUBLISHED, r.text
+    first = len(egeria.writes)
+    r = client.post(f"{BASE}/layout-publish", headers=headers, json={"profile_id": "bids-dataset", "mode": "advisory"})
+    assert r.status_code == 200 and len(egeria.writes) == first + 1, "a second press only re-reads the specification"
+    assert [w[0] for w in egeria.writes[first:]] == ["publish_specification"]
+    (row,) = client.get(f"{BASE}/layout-publish").json()["profiles"]
+    assert row["state"] == lp.PUBLISHED and "will_write" in row
+
+
+@pytest.mark.usefixtures("signed_in_caller")
+def test_on_0583_will_write_names_the_specification_for_a_profile_both_models_can_say(api, registry, egeria):
+    client, _ = api
+    egeria.specification = True
+    _choose(registry, "cae-sweep")
+    (row,) = client.get(f"{BASE}/layout-publish").json()["profiles"]
+    version = lp.prepare("cae-sweep", profile_zones=[]).version
+    assert row["will_write"]["layout"] == f"DataFolderLayoutSpecification::cae-sweep::{version}"
+    assert row["will_write"]["rules"]["advisory"] == lp.specification_rule_qualified_name("cae-sweep", version, "advisory", [])
+    assert egeria.writes == []

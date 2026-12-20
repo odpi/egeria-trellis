@@ -173,6 +173,12 @@ class Prepared:
     def specification_publishable(self) -> bool:
         return bool(self.specification is not None and self.specification.publishable)
 
+    @property
+    def can_publish(self) -> bool:
+        """Publishable by at least one model: the old template, or a folder layout specification (0583). Which one
+        is used is the Egeria's: `publish` asks it, and refuses in the profile's own words where it cannot be said."""
+        return self.state == PUBLISHABLE or self.specification_publishable
+
     def not_carried_words(self) -> list[str]:
         """What Egeria will not check, one plain sentence each. A folder it does not look inside is named by its path,
         not by its path pattern's id."""
@@ -819,10 +825,19 @@ def profile_state(prep: Prepared, *, folder_guid: str, gateway: LayoutGateway | 
     or None. Reads Egeria only to say what is there; writes nothing."""
     base = {"profile_id": prep.profile_id, "version": prep.version, "not_carried": prep.not_carried_words(),
             "segments": prep.segment_count(), "profile_zones": prep.profile_zones, "source": prep.source}
-    if prep.state != PUBLISHABLE:
+    if not prep.can_publish:
         return {**base, "state": NOT_PUBLISHABLE, "kind": prep.state, "words": prep.reason}
     if gateway is None or not folder_guid:
         return {**base, "state": NOT_PUBLISHED, "words": "not published to Egeria"}
+    if prep.state != PUBLISHABLE:
+        # Only a folder layout specification can say this profile: on an Egeria without 0583 it stays not publishable,
+        # in the profile's own words. An Egeria that cannot say which model it has is left to the press, which says so.
+        try:
+            model = gateway.has_specification()
+        except LayoutGatewayError:
+            model = None
+        if model is False:
+            return {**base, "state": NOT_PUBLISHABLE, "kind": prep.state, "words": prep.reason}
     try:
         rules = [r for r in gateway.folder_rules(folder_guid) if _same_profile(r, prep.profile_id)]
     except LayoutGatewayError as exc:

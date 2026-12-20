@@ -1846,26 +1846,40 @@ def get_filesystem_layout_publish(slug: str) -> dict:
     folder_guid = "" if blocked else (fs.egeria_asset_guid or "").strip()
     preps = [lp.prepare(pid) for pid in lpc.chosen(registry, slug)]
     gateway, folder_zones, read_error = None, None, ""
-    if folder_guid and any(p.state == lp.PUBLISHABLE for p in preps):
+    if folder_guid and any(p.can_publish for p in preps):
         try:
             gateway = lp.egeria_gateway()
             folder_zones = _layout_folder_zones(folder_guid)
         except Exception as exc:  # noqa: BLE001 - said on every row, never "not published"
             read_error = f"Egeria could not be read ({type(exc).__name__}: {' '.join(str(exc).split())[:200]})"
+    spec_model = None              # whether this Egeria has folder layout specifications (0583): the names "will write" shows
+    if gateway is not None:
+        try:
+            spec_model = gateway.has_specification()
+        except lp.LayoutGatewayError:
+            spec_model = None
     records = lp.last_records(registry, slug)
     elsewhere = layout_drift.not_here(registry, slug)
     rows = []
     for p in preps:
-        if read_error and p.state == lp.PUBLISHABLE:
+        if read_error and p.can_publish:
             row = {"profile_id": p.profile_id, "version": p.version, "state": lp.UNREADABLE, "words": read_error,
                    "not_carried": p.not_carried_words(), "segments": p.segment_count()}
         else:
             row = lp.profile_state(p, folder_guid=folder_guid, gateway=gateway, record=records.get(p.profile_id))
-        if p.state == lp.PUBLISHABLE:
-            row["will_write"] = {
-                "layout": p.layout_qn, "segments": p.segment_count(), "layout_zones": p.profile_zones,
-                "rules": {m: p.rule_qn(m, folder_zones or []) for m in lp.MODES} if folder_zones is not None else {},
-                "rule_zones": folder_zones}
+        if p.can_publish and row.get("state") != lp.NOT_PUBLISHABLE:
+            if p.state == lp.PUBLISHABLE and not (spec_model and p.specification_publishable):
+                row["will_write"] = {
+                    "layout": p.layout_qn, "segments": p.segment_count(), "layout_zones": p.profile_zones,
+                    "rules": {m: p.rule_qn(m, folder_zones or []) for m in lp.MODES} if folder_zones is not None else {},
+                    "rule_zones": folder_zones}
+            else:   # a folder layout specification is what is written (0583): its names, not the old template's
+                row["will_write"] = {
+                    "layout": p.specification_qn, "segments": len(p.specification.segments),
+                    "layout_zones": p.profile_zones,
+                    "rules": ({m: lp.specification_rule_qualified_name(p.profile_id, p.version, m, folder_zones or [])
+                               for m in lp.MODES} if folder_zones is not None else {}),
+                    "rule_zones": folder_zones}
             if p.profile_id in elsewhere:
                 row["warning"] = LAYOUT_NOT_HERE_WARNING
         rows.append(row)
@@ -1897,9 +1911,19 @@ def _layout_publish_checked(registry: ProjectRegistry, slug: str, body: LayoutPu
     if body.mode not in lp.MODES:
         raise HTTPException(status_code=400, detail=f"mode must be one of {', '.join(lp.MODES)}")
     prep = lp.prepare(body.profile_id)
-    if prep.state != lp.PUBLISHABLE:
-        raise HTTPException(status_code=422, detail={"state": lp.NOT_PUBLISHABLE, "kind": prep.state,
+    refused = HTTPException(status_code=422, detail={"state": lp.NOT_PUBLISHABLE, "kind": prep.state,
                                                      "words": prep.reason, "not_carried": prep.not_carried_words()})
+    if not prep.can_publish:
+        raise refused
+    if prep.state != lp.PUBLISHABLE:
+        # Only a folder layout specification can say it: refused here on an Egeria without 0583, as before. An Egeria
+        # that cannot say which model it has goes on to the press, which sends nothing and says so.
+        try:
+            model = lp.egeria_gateway().has_specification()
+        except lp.LayoutGatewayError:
+            model = None
+        if model is False:
+            raise refused
     folder_guid = fs.egeria_asset_guid.strip()
     reader = EgeriaAccessReader()
     try:
