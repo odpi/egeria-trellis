@@ -277,7 +277,7 @@ export const PUBLISH_WORDS = {
   notCarried: 'Egeria will not check',
   willWrite: (w) => `will write: the layout ${w.layout} (${num(w.segments)} segments; zones: ${zonesWords(w.layout_zones)}) `
     + `and a layout-standard rule for the chosen mode (zones: ${zonesWords(w.rule_zones)})`,
-  runSurvey: "Run Egeria's folder survey above to have Egeria check the folder against it",
+  runSurvey: "Egeria checks the folder against it in its next folder survey: Compare with Egeria below offers to run that survey first",
 };
 const zonesWords = (z) => (Array.isArray(z) ? (z.length ? z.join(', ') : 'none, so every Egeria user can read it') : 'not read');
 const TWO = 'two layout-standard rules';
@@ -429,7 +429,13 @@ export const COMPARE_WORDS = {
   caughtBy: (c) => `${c.rule || 'a rule not named'} on ${c.folder || 'a folder not named'}`,
   only: { egeria: 'Egeria only', resource_explorer: 'Resource Explorer only' },
   fromCheck: (when) => `from Resource Explorer's check of ${when}`,
-  runSurvey: "Run Egeria's folder survey above (with layout analysis and change detection on), then compare again",
+  runSurvey: "Run Egeria's folder survey (Walk the folders, on Scouting) with layout analysis and change detection on, then compare again",
+  /** The press's input is missing (step_prerequisites): said beside it; the press then asks before running it first. */
+  prereqLine: (why) => `${why} · Compare offers to run Egeria's folder survey first`,
+  prereqTitle: (words) => `${String(words).replace(/ · \d+ steps$/, '')}?`,
+  prereqAsk: (why) => `${why}. Egeria's folder survey runs first, then Resource Explorer waits for its report (usually a few `
+    + 'minutes) and compares. Egeria writes a new survey report; Compare writes nothing to Egeria.',
+  prereqYes: 'Survey, then compare',
   /** Egeria's 0583 model: its findings on their own. "Conforms" is said only of a survey that checked a layout and found
    *  nothing; "no layout" (nothing bound, or no layout check) has its own words and is never a score. */
   specConforms: (s) => `Egeria: conforms · no violations in ${num(s.checked)} checks`
@@ -500,9 +506,12 @@ function compareRowHtml(p, { signedIn, busy }) {
   const id = p.profile_id || '';
   const r = p.result || {};
   const on = signedIn && !busy;
-  const btn = `<button type="button" data-fs-act="layout-compare" data-fs-layout-compare="${esc(id)}" ${on ? '' : 'disabled'} title="${esc(W.compareHelp)}"
+  const pre = p.prerequisite || null;
+  const preAttrs = pre ? ` data-fs-compare-prereq="${esc(pre.words || '')}" data-fs-compare-why="${esc(pre.why || '')}"` : '';
+  const btn = `<button type="button" data-fs-act="layout-compare" data-fs-layout-compare="${esc(id)}"${preAttrs} ${on ? '' : 'disabled'} title="${esc(W.compareHelp)}"
       class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(busy === `layout-compare:${id}` ? W.comparing : W.compare)}</button>`;
-  const controls = `<div class="ml-s3 mt-[2px] flex flex-wrap items-baseline gap-s2">${btn}${signedIn ? '' : `<span class="text-provenance text-ink-muted">${esc(W.signIn)}</span>`}</div>`;
+  const preLine = pre ? `<div class="ml-s3 text-provenance text-state-warn" data-fs-compare-prereq-line>${esc(W.prereqLine(pre.why || ''))}</div>` : '';
+  const controls = `${preLine}<div class="ml-s3 mt-[2px] flex flex-wrap items-baseline gap-s2">${btn}${signedIn ? '' : `<span class="text-provenance text-ink-muted">${esc(W.signIn)}</span>`}</div>`;
   const head = `<span class="text-caveat text-ink">${esc(id)}${p.profile_version ? ` ${esc(p.profile_version)}` : ''}</span>`;
   if (!p.stored) {
     return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}

@@ -131,7 +131,7 @@ test('an absence state is said in its own words, with no counts, and points at t
   assert.match(text(b.querySelector('[data-fs-compare-words]')), new RegExp(NO_FP_WORDS.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.equal(b.querySelector('[data-fs-compare-count]'), null, 'no counts for a comparison that did not run');
   assert.doesNotMatch(text(b), /0 disagreements?|Disagreement 0/);
-  assert.match(text(b.querySelector('[data-fs-compare-run-survey]')), /^Run Egeria's folder survey above/);
+  assert.match(text(b.querySelector('[data-fs-compare-run-survey]')), /^Run Egeria's folder survey \(Walk the folders, on Scouting\)/);
   assert.match(text(b.querySelector('[data-fs-compare-as-of]')), /^as of 2026-12-11 02:11 UTC/);
 });
 
@@ -336,4 +336,41 @@ test('a specification survey that found nothing says conforms; a folder with no 
   assert.match(text(b.querySelector('[data-fs-compare-words]')), /^· No layout: /);
   assert.doesNotMatch(text(b), /conforms ·|score/);
   assert.equal(b.querySelector('[data-fs-compare-spec-verdict]'), null);
+});
+
+// Live check, 2026-12-20: Compare's input is an Egeria survey newer than the publish (step_prerequisites). The card says
+// it is missing, and the press asks before running the survey, the wait and Compare as ONE run; declined, nothing runs.
+const NEEDS_SURVEY = { ...NOT_YET, profile_id: 'alpha-sweep', prerequisite: {
+  why: "Egeria's newest folder survey of this folder ran before this layout was last published, so it did not check it",
+  words: "Run Egeria's folder survey, then Wait for Egeria's survey report, then Compare layout with Egeria · 3 steps" } };
+
+test('a missing survey is said beside Compare, and the press asks first; declined, nothing is written', async () => {
+  const { host } = await setUp(CMP([NEEDS_SURVEY]));
+  const a = row(host, 'alpha-sweep');
+  assert.match(text(a.querySelector('[data-fs-compare-prereq-line]')),
+    /^Egeria's newest folder survey of this folder ran before this layout was last published, so it did not check it · Compare offers to run Egeria's folder survey first$/);
+  const btn = a.querySelector('[data-fs-act="layout-compare"]');
+  assert.equal(btn.dataset.fsComparePrereq, NEEDS_SURVEY.prerequisite.words);
+  btn.click();
+  await tick();
+  const dlg = host.ownerDocument.querySelector('[data-confirm-dialog]');
+  assert.ok(dlg, 'the press asks before it runs anything');
+  assert.match(text(dlg), /^Run Egeria's folder survey, then Wait for Egeria's survey report, then Compare layout with Egeria\?/);
+  assert.match(text(dlg), /Egeria writes a new survey report; Compare writes nothing to Egeria/);
+  dlg.querySelector('[data-confirm-no]').click();
+  await tick();
+  assert.deepEqual(writes(), [], 'declined: nothing runs');
+});
+
+test('accepted, the survey, the wait and Compare are ONE run of the prerequisite press, for this profile', async () => {
+  const { host } = await setUp(CMP([NEEDS_SURVEY]));
+  row(host, 'alpha-sweep').querySelector('[data-fs-act="layout-compare"]').click();
+  await tick();
+  host.ownerDocument.querySelector('[data-confirm-dialog] [data-confirm-yes]').click();
+  await tick(80);
+  const posts = writes();
+  assert.equal(posts.length >= 1, true);
+  assert.match(posts[0].u, /\/api\/filesystems\/lab\/with-prerequisites$/);
+  assert.deepEqual(posts[0].body, { press: 'layout-compare', profile_id: 'alpha-sweep' });
+  assert.equal(posts.filter((c) => /\/layout-compare$/.test(c.u)).length, 0, 'never Compare on its own');
 });

@@ -2204,12 +2204,22 @@ def get_filesystem_layout_compare(slug: str) -> dict:
     registry = ProjectRegistry()
     if not registry.filesystem_exists(slug):
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    from resource_explorer import step_prerequisites as sp
+
     stored = {r["profile_id"]: r for r in registry.layout_comparisons(slug)}
     rows = []
     for pid in lpc.chosen(registry, slug):
         r = stored.get(pid)
-        rows.append({**r, "stored": True} if r else
-                    {"profile_id": pid, "stored": False, "state": "not_compared_yet", "words": NOT_COMPARED_YET_WORDS})
+        row = ({**r, "stored": True} if r else
+               {"profile_id": pid, "stored": False, "state": "not_compared_yet", "words": NOT_COMPARED_YET_WORDS})
+        try:
+            if sp.missing(registry, slug, "layout-compare", profile_id=pid):
+                steps = sp.chain_steps(registry, slug, "layout-compare", profile_id=pid)
+                # The rule for a press whose input is missing: say which, and offer the steps that make it, as ONE run.
+                row["prerequisite"] = {"why": sp.SURVEY_BEFORE_PUBLISH_WORDS, "words": sp.words(steps)}
+        except Exception:   # noqa: BLE001 - never fails the read: Compare is then offered on its own, as before
+            log.warning("%s: could not read Compare's prerequisites for %s", slug, pid, exc_info=True)
+        rows.append(row)
     return {"slug": slug, "profiles": rows}
 
 
@@ -2405,9 +2415,11 @@ def run_filesystem_stage_survey(slug: str, body: StageSurveyBody) -> dict:
 
 
 class WithPrerequisitesBody(BaseModel):
-    #: The press to run after its missing prerequisites (step_prerequisites.PREREQUISITES): "match-classes" or
-    #: "profile".
+    #: The press to run after its missing prerequisites (step_prerequisites.PREREQUISITES): "match-classes",
+    #: "profile" or "layout-compare".
     press: str
+    #: The chosen layout profile, for "layout-compare".
+    profile_id: str = ""
 
 
 @router.post("/{slug}/with-prerequisites")
@@ -2424,8 +2436,10 @@ def run_filesystem_with_prerequisites(slug: str, body: WithPrerequisitesBody) ->
     require_resource_write(registry, "filesystem", slug, "start_action")
     if body.press not in sp.PREREQUISITES:
         raise HTTPException(status_code=422, detail=f"press must be one of: {', '.join(sp.PREREQUISITES)}; not {body.press!r}")
+    if body.press == "layout-compare":
+        _layout_compare_checked(registry, slug, LayoutCompareBody(profile_id=body.profile_id))
     try:
-        steps = sp.chain_steps(registry, slug, body.press)
+        steps = sp.chain_steps(registry, slug, body.press, profile_id=body.profile_id)
     except sp.CannotWalkHere as exc:
         # S8g B1: the chain's first step would be a walk nobody can take here: refused before anything is queued.
         raise HTTPException(status_code=409, detail=f"{body.press}: needs a walk of the folders first, and none can be "
