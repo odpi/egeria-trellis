@@ -138,9 +138,10 @@ test('the card state chooses its one button', async () => {
   assert.equal(JSON.parse(b.dataset.startLink).section, 'data-classes');
   b = draw({ state: 'publish', words: 'Publish', enabled: true, link: link('db', 'aw', 'publish') });
   assert.equal(JSON.parse(b.dataset.startLink).section, 'publish');
-  b = draw({ state: 'up_to_date', words: 'Up to date', enabled: false });
-  assert.equal(text(b), 'Up to date');
-  assert.equal(b.disabled, true);
+  // W2b H-3: up to date is a state, not a button: a tick and the words.
+  host.innerHTML = buttonHtml({ state: 'up_to_date', words: 'Up to date', enabled: false });
+  assert.equal(host.querySelector('button'), null, 'no button reads "Up to date"');
+  assert.equal(text(host.querySelector('[data-start-up-to-date]')), '✓ Up to date');
 });
 
 test('none found, not surveyed and not counted yet read differently, and none is a bare 0', async () => {
@@ -215,7 +216,7 @@ test('the quick overview queues the existing run; the card shows it in flight, t
   await ctl.refreshFlights();
   card = cardOf(host, 'repo/demo');
   assert.equal(card.querySelector('[data-start-inflight]'), null, 'no manual refresh: the card updated itself');
-  assert.equal(text(card.querySelector('[data-start-button]')), 'Up to date');
+  assert.equal(text(card.querySelector('[data-start-up-to-date]')), '✓ Up to date');
   assert.equal(text(card.querySelector('[data-start-number]')), '120 files');
 });
 
@@ -333,7 +334,8 @@ test('a surveyed database never matched offers the match: the workbench\'s own a
 test('a card says when its last run failed, after the run has ended', async () => {
   const failed = { ...REPO_NEW, last_run_failed: 'GitHub said 404: no such repository' };
   const { host } = await mount({ list: { cards: [head('repo', 'demo')], unread: [], unread_words: [], scope_words: 'x' }, cards: { 'repo/demo': failed } });
-  assert.equal(text(cardOf(host, 'repo/demo').querySelector('[data-start-last-failed]')), 'The last run failed: GitHub said 404: no such repository');
+  // W2b H-2: the failure is the card's one reason; the other one (never surveyed) is counted after it, in the fold.
+  assert.equal(text(cardOf(host, 'repo/demo').querySelector('[data-start-last-failed]')), 'The last run failed: GitHub said 404: no such repository +1 more');
 });
 
 test('a never-surveyed kind with no quick overview says how to survey it, once', async () => {
@@ -396,15 +398,16 @@ test('every filter and order goes into the URL and comes back out the same', asy
 });
 
 test('readUrl takes Start\'s filters from the URL, and a change on the page writes them back', async () => {
-  const { window, document } = await env('?view=start&kind=db&state=all&order=name&layout=list');
+  // W2b: List is the default, so the URL names Cards (a person's own choice) and keeps it.
+  const { window, document } = await env('?view=start&kind=db&state=all&order=name&layout=cards');
   backend({ list: { cards: [], unread: [], unread_words: [], scope_words: 'x' } });
   const app = await import('/static/next/app.js');
   app.readUrl();
   assert.equal(app.state.view, 'start');
-  assert.deepEqual(app.state.startFilters, { kind: 'db', state: 'all', disp: null, q: '', order: 'name', layout: 'list' });
+  assert.deepEqual(app.state.startFilters, { kind: 'db', state: 'all', disp: null, q: '', order: 'name', layout: 'cards' });
   await shell(document);
   await app.showStart();
-  assert.equal(window.location.search, '?view=start&kind=db&state=all&order=name&layout=list', 'showStart keeps the filters in the URL');
+  assert.equal(window.location.search, '?view=start&kind=db&state=all&order=name&layout=cards', 'showStart keeps the filters in the URL');
 });
 
 test('Start opens on "Needs you"; abandoned and ignored resources are hidden until their chip is pressed', async () => {
@@ -512,7 +515,7 @@ test('while Start shows, its bar replaces the sidebar\'s filter box and disposit
   await app.showStart();
   const box = () => document.querySelector('#sidebar [data-sidebar-filters]');
   assert.equal(box().hidden, true);
-  assert.ok(document.querySelector('#sidebar [data-sidebar-start-note]'));
+  assert.equal(document.querySelector('#sidebar [data-sidebar-start-note]'), null, 'W2b H-9: no footnote about the bar');
   await app.openFromStart({ type: 'db', resource: 'aw' });
   assert.equal(app.state.view, '');
   assert.equal(box().hidden, false, 'back in the workbench, the sidebar filters return');
@@ -608,7 +611,9 @@ test('the Not published and Stale chips sit beside Needs you, and a stale card o
   const chips = [...host.querySelectorAll('[data-start-state]')].map((b) => b.dataset.startState);
   assert.deepEqual(chips.slice(0, 4), ['all', 'needs', 'not_published', 'stale']);
   assert.equal(text(host.querySelector('[data-start-state="stale"]')), 'Stale 2', 'one card, one count');
-  assert.match(text(cardOf(host, 'repo/demo').querySelector('[data-start-stale]')), /^Stale: surveyed 45 days ago/);
+  // W2b H-1/H-4: stale is the one reason line, and its age is said there once (the head does not say it again).
+  assert.match(text(cardOf(host, 'repo/demo').querySelector('[data-start-reason="stale"]')), /^stale: surveyed 45 days ago/);
+  assert.equal(cardOf(host, 'repo/demo').querySelector('[data-start-dates]').hidden, true);
   const off = cardOf(host, 'open_data/rain').querySelector('[data-start-button]');
   assert.equal(off.disabled, false, 'not a silent disabled button');
   assert.equal(text(off), 'Open it in the workbench');
@@ -694,7 +699,7 @@ test('Back from a card returns to Start with its filters and scroll; Forward ret
   await tick(120);
   assert.equal(app.state.view, 'start', 'Back lands on Start');
   assert.equal(window.location.search, startUrl, 'with the same filters and order');
-  assert.deepEqual(app.state.startFilters, { kind: 'all', state: 'all', disp: null, q: '', order: 'name', layout: 'cards' });
+  assert.deepEqual(app.state.startFilters, { kind: 'all', state: 'all', disp: null, q: '', order: 'name', layout: 'list' });
   assert.equal(document.getElementById('content').scrollTop, 120, 'and scrolled where it was');
   assert.ok(document.querySelector('[data-start-card="repo/demo"]'));
 
@@ -843,7 +848,7 @@ test('every Start hover line is short and also the accessible description', asyn
   const host = document.createElement('div');
   for (const state of ['overview', 'review', 'publish', 'up_to_date', 'survey_again', 'match', 'reimport']) {
     host.innerHTML = sv.buttonHtml({ state, words: 'x', enabled: state !== 'up_to_date', run: 'r' });
-    const b = host.querySelector('button');
+    const b = host.querySelector(state === 'up_to_date' ? '[data-start-up-to-date]' : 'button');   // W2b H-3: a state, not a button
     assert.equal(b.title, sv.BUTTON_HELP[state], state);
     assert.equal(b.getAttribute('aria-description'), b.title, state);
   }

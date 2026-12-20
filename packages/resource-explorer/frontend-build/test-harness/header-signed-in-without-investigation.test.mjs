@@ -45,13 +45,16 @@ const investigationName = (d) => text(d.getElementById('investigation-name'));
 
 test('signed in, no investigation chosen: the header names the user, never "not signed in"', async () => {
   const { document } = await setUp({ me: SIGNED_IN, investigation: '' });
-  assert.equal(investigationName(document), 'No investigation');
+  // W2b H-10: said once, by the sidebar's selector ("— none —"); the header does not say "No investigation" again.
+  assert.equal(investigationName(document), '');
+  assert.equal(document.getElementById('investigation-name').hidden, true);
   assert.equal(whoami(document), 'peterprofile');
 });
 
 test('signed in, an investigation chosen: the header names the user and the investigation', async () => {
   const { document } = await setUp({ me: SIGNED_IN, investigation: 'docling-family' });
   assert.equal(investigationName(document), 'Docling Family');
+  assert.equal(document.getElementById('investigation-name').hidden, false);
   assert.equal(whoami(document), 'peterprofile');
 });
 
@@ -59,7 +62,8 @@ test('clearing the investigation mid-session leaves the user named', async () =>
   const { document, app, s } = await setUp({ me: SIGNED_IN, investigation: 'docling-family' });
   s.investigation = '';
   app.renderTopBar();
-  assert.equal(investigationName(document), 'No investigation');
+  assert.equal(investigationName(document), '');
+  assert.equal(document.getElementById('investigation-name').hidden, true);
   assert.equal(whoami(document), 'peterprofile');
 });
 

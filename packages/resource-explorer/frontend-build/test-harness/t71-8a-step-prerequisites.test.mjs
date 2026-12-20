@@ -96,7 +96,9 @@ test('a Profile that did not finish: the line names it, the card names the next 
   const c = cardEl(host);
   assert.equal(text(c.querySelector('[data-start-line]')), '1 step run · Profile data files did not finish');
   assert.match(text(c.querySelector('[data-start-error]')), /^Profile data files: refused · the mount cannot be reached · Match data classes: not run/);
-  assert.equal(text(c.querySelector('[data-start-next]')), 'Next: Profile data files, then Match data classes · 2 steps');
+  // W2b K-5: the next action is the card's one press; it is not said again as a "Next:" line.
+  assert.equal(c.querySelector('[data-start-next]'), null);
+  assert.equal(text(c.querySelector('[data-start-press] [data-start-button]')), 'Profile data files, then Match data classes · 2 steps');
   assert.doesNotMatch(text(c), /Nothing needs you/);
 });
 
@@ -104,8 +106,11 @@ test('a card whose last run failed names the next action and never says "Nothing
   const { host } = await mount({ cardNow: () => card({ last_run_failed: 'refused · No data-file profiles to match yet',
     needs_attention: true, needs_you: [] }), chainEnd: {} });
   const c = cardEl(host);
-  assert.match(text(c.querySelector('[data-start-last-failed]')), /No data-file profiles/);
-  assert.equal(text(c.querySelector('[data-start-next]')), 'Next: Profile data files, then Match data classes · 2 steps');
+  // W2b K-5: one line (the reason) and one press (the next action); the raw words are in the fold.
+  assert.match(text(c.querySelector('[data-start-reason="failed"]')), /^The last run failed: refused · No data-file profiles/);
+  assert.equal(c.querySelector('[data-start-more] [data-start-last-failed]'), null, 'said once');
+  assert.equal(c.querySelector('[data-start-next]'), null);
+  assert.equal(text(c.querySelector('[data-start-press] [data-start-button]')), 'Profile data files, then Match data classes · 2 steps');
   assert.doesNotMatch(text(c), /Nothing needs you/);
 });
 
