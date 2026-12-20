@@ -74,7 +74,9 @@ for (const layout of ['cards', 'list']) {
     const posts = t.calls.filter((c) => c.method === 'POST');
     assert.equal(posts.length, 1, 'one press asks once and starts no survey');
     assert.deepEqual(posts[0].body, { kind: 'filesystem', slug: 'share', options: {} });
-    assert.match(text(t.el().querySelector('[data-start-stale]')), /Stale: checked 2026-12-15, changed: 1 file\(s\) added: new\.txt/);
+    // W2b H-1/H-4: stale is the card's one reason line, said once (no second "Stale:" line in the fold).
+    assert.match(text(t.el().querySelector('[data-start-reason="stale"]')), /^stale: checked 2026-12-15, changed: 1 file\(s\) added: new\.txt/);
+    assert.equal(t.el().querySelector('[data-start-stale]'), null);
     assert.equal(text(t.el().querySelector('[data-start-button]')), 'Survey again');
     assert.equal(t.el().querySelector('[data-start-check]'), null, 'the change is not said twice');
   });

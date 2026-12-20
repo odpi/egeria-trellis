@@ -96,7 +96,58 @@ export const START_WORDS = {
   openSurveyStep: 'Open the Survey card in the workbench',
   notSurveyedYet: 'Not surveyed yet.',
   notSurveyed: (labels, canOverview) => `Not surveyed yet. ${canOverview ? 'Get a quick overview' : 'Survey it in the workbench'} to count ${labels}.`,
+  // W2b part 1 (H-1, H-2): each resource says in one line why it needs you, with one press; the rest is behind "more".
+  moreFold: 'more',
+  moreReasons: (n) => `+${n} more`,
+  upToDate: 'Up to date',
+  // H-7: said once for the page, never on every card.
+  noOwnerAll: 'No resource has an owner recorded.',
+  noOwnerSome: (n) => `${n.toLocaleString('en-US')} resource${n === 1 ? ' has' : 's have'} no owner recorded.`,
+  // H-8: the kind tabs and the disposition chips are folded under one line; the state chips are the one row.
+  moreFilters: 'Kind and disposition',
+  hiddenByFilters: (k) => `${k.toLocaleString('en-US')} hidden`,
+  hiddenHelp: (k) => `${k.toLocaleString('en-US')} more ${k === 1 ? 'is' : 'are'} hidden by the kind, disposition or search filters.`,
 };
+
+/** The words a card head shows when no owner is recorded (start_summary._head); H-7 says that once for the page. */
+export const NO_OWNER_WORDS = 'no owner recorded';
+/** Whether a card's head names an owner. */
+export const hasOwner = (head) => !!(head && (head.owner || (head.owner_words && head.owner_words !== NO_OWNER_WORDS)));
+
+/** H-1/H-2: why a card needs you, as plain lines, most important first (the brief's fixed order: failed > stale > not
+ *  matched > not published > no description; lines that could not be read, a review and a publish waiting for you sit
+ *  after the failure, as they did). Each {kind, words}. A card in flight has none: its running line says what is
+ *  happening. A card never surveyed says so. Empty: nothing needs you (up to date). */
+export function cardReasons(card) {
+  if (!card || card.error || card.in_flight) return [];
+  const out = [];
+  const needs = card.needs_you || [];
+  if (card.last_run_failed) {
+    out.push({ kind: 'failed', words: (card.last_run_problem && card.last_run_problem.line) || START_WORDS.lastFailed(card.last_run_failed) });
+  }
+  for (const n of needs) if (n.could_not_read) out.push({ kind: 'unread', words: n.words });
+  const b = card.button || {};
+  if (b.state === 'overview') out.push({ kind: 'not_surveyed', words: 'not surveyed yet' });
+  const st = card.stale || {};
+  if (st.stale) out.push({ kind: 'stale', words: `stale: ${st.why}` });
+  const plain = needs.filter((n) => !n.could_not_read && !n.not_published && n.words !== 'no description yet');
+  for (const n of plain) out.push({ kind: n.waits_for_you ? 'wait' : 'need', words: n.words });
+  const unmatched = b.state === 'match' || (card.numbers || []).some((n) => n.state === 'not_matched');
+  if (unmatched) out.push({ kind: 'not_matched', words: 'data classes not matched yet' });
+  for (const n of needs) if (n.not_published) out.push({ kind: 'not_published', words: n.words });
+  for (const n of needs) if (n.words === 'no description yet') out.push({ kind: 'no_description', words: n.words });
+  return out;
+}
+
+/** The one reason line: the first reason, then "+N more" (the rest are in the fold). */
+export function reasonHtml(reasons) {
+  if (!reasons.length) return '';
+  const [r] = reasons;
+  const warn = r.kind === 'failed' || r.kind === 'unread' || r.kind === 'stale';
+  const failedAttrs = r.kind === 'failed' ? ` data-start-last-failed ${helpAttr(LINE_HELP.lastFailed)}` : '';
+  return `<div data-start-reason="${esc(r.kind)}"${failedAttrs} class="mt-s1 text-answer ${warn ? 'text-state-warn' : 'text-ink'}">${esc(r.words)}${
+    reasons.length > 1 ? ` <span data-start-reason-more class="text-provenance text-ink-muted">${esc(START_WORDS.moreReasons(reasons.length - 1))}</span>` : ''}</div>`;
+}
 
 /** "a, b and c". */
 const listWords = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
@@ -226,20 +277,24 @@ export function needHtml(need) {
  *  it in the workbench"), and the card says why (`data-start-why`). Up to date is a state, not an action. */
 export function buttonHtml(b) {
   if (!b) return '';
+  if (b.state === 'up_to_date' && !b.busy && !b.in_flight) {
+    // H-3: a state, not an action: a tick and the words, never a button.
+    return `<span data-start-up-to-date ${helpAttr(BUTTON_HELP.up_to_date)} class="text-caveat text-state-ok">✓ ${esc(START_WORDS.upToDate)}</span>`;
+  }
   if (b.busy || b.in_flight) {
     return `<button type="button" data-start-button="${esc(b.state)}" disabled aria-busy="true" ${helpAttr(START_WORDS.busyHelp)}
-    class="shrink-0 cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink disabled:cursor-default">${esc(START_WORDS.busy)}</button>`;
+    class="max-w-full cursor-pointer whitespace-normal break-words text-left rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink disabled:cursor-default">${esc(START_WORDS.busy)}</button>`;
   }
   if (b.refused) {
     // This person may not start a survey of it: the button stays, disabled, and the card says why (`data-start-why`). The
     // workbench is not offered instead: it would be the same refusal.
     return `<button type="button" data-start-button="${esc(b.state)}" data-start-refused disabled ${helpAttr(b.why)}
-    class="shrink-0 rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink-muted disabled:cursor-default">${esc(b.words)}</button>`;
+    class="max-w-full whitespace-normal break-words text-left rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink-muted disabled:cursor-default">${esc(b.words)}</button>`;
   }
   if (!b.enabled && b.why) {
     // The reason is said as text on the card (`data-start-why`); the hover says what this button does.
     return `<button type="button" data-start-button="${esc(b.state)}" data-start-open data-start-instead ${helpAttr(LINE_HELP.open)}
-    class="shrink-0 cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[2px] text-caveat text-accent-ink">${esc(START_WORDS.instead(b.state))}</button>`;
+    class="max-w-full cursor-pointer whitespace-normal break-words text-left rounded-sm border border-accent bg-transparent px-2 py-[2px] text-caveat text-accent-ink">${esc(START_WORDS.instead(b.state))}</button>`;
   }
   const on = !!b.enabled;
   const attrs = b.run ? `data-start-run="${esc(b.run)}"`
@@ -248,7 +303,7 @@ export function buttonHtml(b) {
     : b.prerequisites ? BUTTON_HELP.match_prerequisites : b.run === READ_CODE_AGAIN ? BUTTON_HELP.read_code_again : BUTTON_HELP[b.state];
   const why = ` ${helpAttr(help || b.why || '')}${b.attach_first ? ' data-start-attach-first' : ''}`;
   return `<button type="button" data-start-button="${esc(b.state)}" ${attrs} ${on ? '' : 'disabled'}${why}
-    class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(b.words)}</button>`;
+    class="max-w-full cursor-pointer whitespace-normal break-words text-left rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(b.words)}</button>`;
 }
 
 /* ── organise it (slice d) ─────────────────────────────────────────────────────────────────────────────────────
@@ -302,7 +357,16 @@ export const SECTION_LIMIT = 24;
 /** The filters a URL with no Start params gives: the project owner's default is "Needs you" (2026-12-08). `disp` null
  *  is the default, no chip chosen: every card but the abandoned and ignored, so a card with no disposition, or one
  *  whose disposition could not be read, shows. A chosen set shows only the cards under a chosen chip. */
-export const DEFAULT_FILTERS = Object.freeze({ kind: 'all', state: 'needs', disp: null, q: '', order: 'needs', layout: 'cards' });
+export const DEFAULT_FILTERS = Object.freeze({ kind: 'all', state: 'needs', disp: null, q: '', order: 'needs', layout: 'list' });
+
+/** W2b part 1: List is the default view; a person who chose Cards keeps it (this browser remembers the choice). */
+export const LAYOUT_KEY = 're.start.layout';
+export function storedLayout() {
+  try { const v = globalThis.localStorage?.getItem(LAYOUT_KEY); return v === 'cards' || v === 'list' ? v : ''; } catch { return ''; }
+}
+export function storeLayout(layout) {
+  try { if (layout === 'cards' || layout === 'list') globalThis.localStorage?.setItem(LAYOUT_KEY, layout); } catch { /* private mode: the URL keeps it */ }
+}
 
 export const defaultDispositions = () => DISPOSITION_KEYS.filter((d) => !HIDDEN_DISPOSITIONS.includes(d));
 const dispSet = (f) => new Set(f.disp ?? defaultDispositions());
@@ -318,7 +382,7 @@ export function filtersFromSearch(search) {
     disp: null,
     q: (p.get('q') || '').slice(0, 200),
     order: pick('order', Object.keys(ORDERS), DEFAULT_FILTERS.order),
-    layout: pick('layout', ['cards', 'list'], DEFAULT_FILTERS.layout),
+    layout: pick('layout', ['cards', 'list'], storedLayout() || DEFAULT_FILTERS.layout),
   };
   if (p.has('disp')) {
     const want = (p.get('disp') || '').split(',').filter((d) => DISPOSITION_KEYS.includes(d));
@@ -517,7 +581,7 @@ export function cardHeadHtml(head, { order = '' } = {}) {
   return `<div class="flex flex-wrap items-baseline gap-s2">
       <span data-start-name class="min-w-0 break-words font-heading text-card-title font-bold text-accent-ink">${esc(head.name)}</span>
       ${kindBadgeHtml(head.kind)}${dispositionHtml(head)}</div>
-    <div data-start-what class="mt-[2px] text-provenance text-ink-muted">${esc(START_WORDS.owner(head.owner_words || 'no owner recorded'))} · <span data-start-looked>${esc(START_WORDS.lookedAt(head.last_looked_at))}</span></div>
+    <div data-start-what class="mt-[2px] text-provenance text-ink-muted">${hasOwner(head) ? `${esc(START_WORDS.owner(head.owner_words || head.owner))} · ` : ''}<span data-start-looked>${esc(START_WORDS.lookedAt(head.last_looked_at))}</span></div>
     <div data-start-dates class="text-provenance text-ink-muted">${datesWords(head).map((w) => `<span data-start-date>${esc(w)}</span>`).join(' · ')}</div>`;
 }
 
@@ -559,45 +623,54 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
     : nums.map(numberHtml).join('');
   const line = statusLine(card);
   const needs = (card.needs_you || []).slice(0, 3);
+  const reasons = cardReasons(card);
   const flight = card.in_flight ? `<div data-start-inflight ${helpAttr(LINE_HELP.inFlight)} class="mt-s1 text-provenance text-ink">${esc(START_WORDS.inFlight(card.in_flight_words || '', card.in_flight_since || ''))}</div>` : '';
   const why = card.button && card.button.why && !card.button.enabled && (!never || card.button.refused)
     ? `<div data-start-why class="mt-[2px] text-provenance text-ink-muted">${esc(card.button.why)}</div>` : '';
-  const lastFailed = card.last_run_failed && !card.in_flight
-    ? (card.last_run_problem ? problemHtml(card.last_run_problem)
-      : `<div data-start-last-failed ${helpAttr(LINE_HELP.lastFailed)} class="mt-s1 text-provenance text-state-warn">${esc(START_WORDS.lastFailed(card.last_run_failed))}</div>`) : '';
+  const failed = !!(card.last_run_failed && !card.in_flight);
+  const problem = failed ? card.last_run_problem || null : null;
+  // K-5: a failure is its reason line and one press; "Why?" and "Open where it ran" are in the fold. A refusal whose next
+  // action is to take it out of the investigation, or to accept a new source, makes that action the one press.
+  const act = problem && problem.action ? problem.action : null;
+  const actPrimary = act && (act.kind === 'take_out' || act.kind === 'accept_source');
+  const problemFold = !problem ? ''
+    : `${act && !actPrimary && act.link ? `<div data-start-problem-action class="mt-[2px]"><button type="button" data-start-link="${linkAttr(act.link)}" data-start-problem-open ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(act.words)}</button></div>` : ''}
+    ${problem.why ? `<details data-start-why-more class="mt-[2px] text-provenance text-ink-muted"><summary class="cursor-pointer">${esc(START_WORDS.why)}</summary><div data-start-why-text class="mt-[2px]">${esc(problem.why)}</div></details>` : ''}`;
   const status = line && !never ? `<div data-start-status ${helpAttr(LINE_HELP.status)} class="mt-s1 text-provenance text-ink-muted">${esc(line)}</div>` : '';
   const st = card.stale || {};
-  const stale = (st.stale ? `<div data-start-stale ${helpAttr(LINE_HELP.stale)} class="mt-[2px] text-provenance text-state-warn">${esc(`Stale: ${st.why}`)}</div>` : '')
+  // H-4: the survey's age is said once: when the reason line says it is stale, the fold does not say it again.
+  const stale = (st.stale && !(reasons[0] && reasons[0].kind === 'stale') ? `<div data-start-stale ${helpAttr(LINE_HELP.stale)} class="mt-[2px] text-provenance text-state-warn">${esc(`Stale: ${st.why}`)}</div>` : '')
     + (st.source_words ? `<div data-start-source class="mt-[2px] text-provenance text-ink-muted">${esc(st.source_words)}</div>` : '');
-  // T71-8a: a card showing a failure never also says "Nothing needs you"; it names the next action instead.
-  const failedHere = !!(ui.error || (card.last_run_failed && !card.in_flight));
-  const b = card.button || {};
-  const next = failedHere && b.enabled && b.run && b.words && !ui.busy
-    ? `<div data-start-next class="mt-[2px] text-provenance text-ink">${esc(START_WORDS.next(b.words))}</div>` : '';
-  const needsList = `<ul data-start-needs class="mt-s2">${needs.length ? needs.map(needHtml).join('')
-    : failedHere || card.in_flight ? '' : `<li class="text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</li>`}</ul>`;
-  // S8e: while in flight the flight line is the one running line; the press's own progress words are not said again.
-  const lines = `${flight}${lastFailed}${waitsHtml(card.publish_waits)}${checkHtml(card.change_check)}
-    ${ui.line && !card.in_flight ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
-    ${ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}${next}${ui.link
-    ? `<div class="mt-[2px]"><button type="button" data-start-link="${linkAttr(ui.link)}" data-start-step-link ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.openSurveyStep)}</button></div>` : ''}`;
-  const actions = `<div class="mt-s2 flex flex-wrap items-baseline gap-s2">${buttonHtml(card.button)}
-      <button type="button" data-start-open ${helpAttr(LINE_HELP.open)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button>
-      ${card.can_check && !card.in_flight ? `<button type="button" data-start-check-changes ${helpAttr(CHECK_WORDS.oneHelp)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(CHECK_WORDS.one)}</button>` : ''}</div>`;
+  const needsList = needs.length ? `<ul data-start-needs class="mt-s2">${needs.map(needHtml).join('')}</ul>` : '';
+  const said = (ui.line && !card.in_flight ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : '')
+    + (ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : '')
+    + (ui.link ? `<div class="mt-[2px]"><button type="button" data-start-link="${linkAttr(ui.link)}" data-start-step-link ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.openSurveyStep)}</button></div>` : '');
+  const nothing = !reasons.length && !card.in_flight && !ui.error && !(card.button && card.button.state === 'up_to_date')
+    ? `<div data-start-no-needs class="mt-s1 text-caveat text-ink-muted">${esc(START_WORDS.noNeeds)}</div>` : '';
+  const primary = actPrimary
+    ? (act.kind === 'take_out'
+      ? `<button type="button" data-start-take-out ${helpAttr(LINE_HELP.takeOut)} class="max-w-full cursor-pointer whitespace-normal break-words text-left rounded-sm border border-accent bg-transparent px-2 py-[2px] text-caveat text-accent-ink">${esc(act.words)}</button>`
+      : `<button type="button" data-start-accept-source ${helpAttr(LINE_HELP.acceptSource)} class="max-w-full cursor-pointer whitespace-normal break-words text-left rounded-sm border border-accent bg-transparent px-2 py-[2px] text-caveat text-accent-ink">${esc(act.words)}</button>`)
+    : buttonHtml(card.button);
+  const press = `<div data-start-press class="mt-s2 min-w-0">${primary}</div>`;
+  // Everything else, behind "more": the numbers, the survey line, every reason as a link, the checks, the waits, and the
+  // other presses (the workbench, Check for changes, and the card's button when a refusal's action took its place).
+  const fold = `<details data-start-more class="mt-s1 min-w-0 text-provenance">
+      <summary class="cursor-pointer text-caveat text-ink-muted">${esc(START_WORDS.moreFold)}</summary>
+      <div data-start-numbers class="mt-s1">${numbers}</div>
+      ${status}${stale}${needsList}${problemFold}${waitsHtml(card.publish_waits)}${checkHtml(card.change_check)}${why}
+      <div data-start-more-actions class="mt-s2 flex flex-wrap items-baseline gap-s2">${actPrimary ? buttonHtml(card.button) : ''}
+        <button type="button" data-start-open ${helpAttr(LINE_HELP.open)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button>
+        ${card.can_check && !card.in_flight ? `<button type="button" data-start-check-changes ${helpAttr(CHECK_WORDS.oneHelp)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(CHECK_WORDS.one)}</button>` : ''}</div>
+    </details>`;
+  const top = `${reasonHtml(reasons)}${nothing}${flight}${said}`;
   if (layout === 'list') {
-    // One row: the numbers, then the survey line and what needs you, then the button. The row's grid (cardShellHtml)
-    // lays these out; at a narrow width they wrap under the name.
-    return `<div data-start-numbers class="min-w-0">${numbers}</div>
-      <div class="min-w-0">${status}${stale}${needsList}${lines}${why}</div>
-      <div class="min-w-0">${actions}</div>`;
+    // One row: what needs you, then the one press; the fold spans the row under them. At a narrow width they wrap.
+    return `<div class="min-w-0">${top}</div>
+      <div class="min-w-0">${press}</div>
+      <div class="min-w-0" style="grid-column: 1 / -1;">${fold}</div>`;
   }
-  return `<div data-start-numbers class="mt-s2">${numbers}</div>
-    ${status}
-    ${stale}
-    ${needsList}
-    ${lines}
-    ${actions}
-    ${why}`;
+  return `${top}${press}${fold}`;
 }
 
 /** The grid a list row uses: name, numbers, status, actions; columns wrap at a narrow width. */
@@ -661,21 +734,48 @@ export function kindTabsHtml(f, counts, of = { kind: {} }) {
       colour || (on ? ' style="border-color: currentColor;"' : '')}>${esc(label)} ${countHtml(counts.kind[id], of.kind[id])}</button>`;
   };
   return `<div data-start-kind-tabs role="group" aria-label="Kind of resource" class="flex flex-wrap items-center gap-s1">
-    ${tab('all', 'All')}${KIND_ORDER.map((k) => tab(k, kindTitle(k))).join('')}</div>`;
+    ${tab('all', 'All kinds')}${KIND_ORDER.map((k) => tab(k, kindTitle(k))).join('')}</div>`;
 }
 
-/** The state chips (one at a time) and the disposition chips (any number; abandoned and ignored off by default). */
-export function chipsHtml(f, counts, of = { state: {}, disp: {} }) {
+/** A state chip's count (H-8): how many it would show, then how many more the other filters hide, in words, never a
+ *  bare "43 of 44" that leaves the 44th unexplained. */
+export function stateCountHtml(n, of) {
+  const x = Number(n || 0); const k = Math.max(0, Number(of ?? x) - x);
+  return `<span class="tnum">${x.toLocaleString('en-US')}</span>${k ? ` <span data-start-hidden-count class="text-ink-muted">· ${esc(START_WORDS.hiddenByFilters(k))}</span>` : ''}`;
+}
+
+/** The state chips: one at a time; the one row of the bar (H-8). */
+export function statesHtml(f, counts, of = { state: {} }) {
+  const states = ['all', ...STATES].map((s) => {
+    const k = Math.max(0, Number(of.state[s] ?? counts.state[s] ?? 0) - Number(counts.state[s] || 0));
+    return `<button type="button" data-start-state="${s}" ${pressed(f.state === s)}
+      ${helpAttr(k ? `${STATE_HELP[s]} ${START_WORDS.hiddenHelp(k)}` : STATE_HELP[s])} class="${f.state === s ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">${esc(STATE_LABELS[s])} ${stateCountHtml(counts.state[s], of.state[s])}</button>`;
+  }).join('');
+  return `<div data-start-states role="group" aria-label="State" class="flex flex-wrap items-center gap-s1">${states}</div>`;
+}
+
+/** The disposition chips (any number; abandoned and ignored off by default), folded with the kind tabs (H-8). */
+export function dispsHtml(f, counts, of = { disp: {} }) {
   const set = dispSet(f);
-  const states = ['all', ...STATES].map((s) => `<button type="button" data-start-state="${s}" ${pressed(f.state === s)}
-      ${helpAttr(STATE_HELP[s])} class="${f.state === s ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">${esc(STATE_LABELS[s])} ${countHtml(counts.state[s], of.state[s])}</button>`).join('');
   // "could not read" is offered only when some disposition could not be read; "no disposition" always.
   const keys = DISPOSITION_KEYS.filter((d) => d !== 'could_not_read' || (of.disp[d] || counts.disp[d]));
   const disps = keys.map((d) => `<button type="button" data-start-disp="${esc(d)}" ${pressed(set.has(d))}
       ${helpAttr(set.has(d) ? `Showing ${dispLabel(d)}: press to hide` : `Hidden: press to show ${dispLabel(d)}`)} class="${set.has(d) ? 'cursor-pointer rounded-pill border border-accent bg-accent-tint px-2 py-[2px] text-caps text-accent-ink' : 'cursor-pointer rounded-pill border border-rule-strong bg-transparent px-2 py-[2px] text-caps text-ink-muted'}">${esc(dispLabel(d))} ${countHtml(counts.disp[d], of.disp[d])}</button>`).join('');
-  return `<div data-start-states role="group" aria-label="State" class="flex flex-wrap items-center gap-s1">${states}</div>
-    <div data-start-disps role="group" aria-label="Disposition" ${helpAttr(DISPOSITION_HELP)} class="flex flex-wrap items-center gap-s1">
+  return `<div data-start-disps role="group" aria-label="Disposition" ${helpAttr(DISPOSITION_HELP)} class="flex flex-wrap items-center gap-s1">
       <span class="text-caps uppercase tracking-caps text-ink-muted">Disposition</span>${disps}</div>`;
+}
+
+/** The state chips and the disposition chips together (kept for callers that draw both). */
+export function chipsHtml(f, counts, of = { state: {}, disp: {} }) {
+  return statesHtml(f, counts, of) + dispsHtml(f, counts, of);
+}
+
+/** What the folded kind and disposition filters are set to, for the fold's own line: "" when both are the default. */
+export function moreFiltersWords(f) {
+  const parts = [];
+  if (f.kind !== 'all') parts.push(kindNoun(f.kind, 2));
+  if (f.disp != null) parts.push(f.disp.length ? `disposition ${DISPOSITION_KEYS.filter((d) => f.disp.includes(d)).map(dispLabel).join(', ')}` : 'no disposition chosen');
+  return parts.join(' · ');
 }
 
 /** The controls drawn once (typing in the search box must not lose its place): search, order, layout. */
@@ -731,11 +831,15 @@ export function startPageHtml(list, f = DEFAULT_FILTERS) {
       ${addMenuHtml()}
     </div>
     <div data-start-showing class="mt-s1 text-caveat text-ink" aria-live="polite"></div>
+    <div data-start-owner-note class="text-provenance text-ink-muted"></div>
     ${unread.map((w) => `<div data-start-unread class="mt-s1 text-provenance text-state-warn">${esc(w)}</div>`).join('')}
     <div data-start-bar class="mt-s2 flex flex-col gap-s2">
       ${controlsHtml(f)}
-      <div data-start-tabs-host></div>
       <div data-start-chips-host class="flex flex-col gap-s1"></div>
+      <details data-start-more-filters class="text-caveat"${f.kind !== 'all' || f.disp != null ? ' open' : ''}>
+        <summary class="cursor-pointer text-ink-muted">${esc(START_WORDS.moreFilters)} <span data-start-more-filters-said class="text-ink"></span></summary>
+        <div class="mt-s1 flex flex-col gap-s1"><div data-start-tabs-host></div><div data-start-disps-host></div></div>
+      </details>
     </div>
     <div data-start-sections></div></section>`;
 }
@@ -887,6 +991,9 @@ export function mountStart(host, deps = {}) {
       const dates = el.querySelector('[data-start-dates]');
       if (dates) dates.innerHTML = datesWords({ ...head, surveyed_at: card.surveyed_at }).map((w) => `<span data-start-date>${esc(w)}</span>`).join(' · ');
     }
+    // H-4: a stale reason says the survey's or import's age; the head does not say it again.
+    const dates = el.querySelector('[data-start-dates]');
+    if (dates) dates.hidden = !!((cardReasons(card)[0] || {}).kind === 'stale' && /\b(surveyed|imported) \d+ days ago/.test(card.stale.why || ''));
     const u = ui.get(key) || {};
     // S8e: a fold on the card (every one is drawn closed) that a person opened stays open when the card is read again.
     const body = el.querySelector('[data-start-body]');
@@ -905,7 +1012,12 @@ export function mountStart(host, deps = {}) {
     const a = withJustAdded(arrange(all, f), all, spot);
     page.querySelector('[data-start-showing]').textContent = headerWords(a, f);
     page.querySelector('[data-start-tabs-host]').innerHTML = kindTabsHtml(f, a.counts, a.of);
-    page.querySelector('[data-start-chips-host]').innerHTML = chipsHtml(f, a.counts, a.of);
+    page.querySelector('[data-start-chips-host]').innerHTML = statesHtml(f, a.counts, a.of);
+    page.querySelector('[data-start-disps-host]').innerHTML = dispsHtml(f, a.counts, a.of);
+    page.querySelector('[data-start-more-filters-said]').textContent = moreFiltersWords(f);
+    const noOwner = all.filter((it) => !hasOwner(it.head)).length;
+    page.querySelector('[data-start-owner-note]').textContent = !noOwner ? ''
+      : noOwner === all.length ? START_WORDS.noOwnerAll : START_WORDS.noOwnerSome(noOwner);
     bindBar();
     const shownKeys = (xs, id) => (expanded.has(id) ? xs : xs.slice(0, SECTION_LIMIT)).map((it) => it.key);
     const sig = JSON.stringify([spot, f.layout, f.order, f.state, shownKeys(a.needs, 'needs'), shownKeys(a.rest, 'rest'),
@@ -936,6 +1048,7 @@ export function mountStart(host, deps = {}) {
 
   const setFilters = (next) => {
     spot = '';                  // shown once: a filter change puts it in its usual place
+    if (next.layout) storeLayout(next.layout);
     f = { ...f, ...next };
     onFilters({ ...f });
     render();

@@ -118,6 +118,32 @@ def test_card_state_decides_the_button(kw, state):
     assert b["enabled"] is (state != ss.UP_TO_DATE)
 
 
+STALE = {"stale": True, "fix": "survey", "why": "surveyed 45 days ago, more than 30 days"}
+
+
+@pytest.mark.parametrize("kind, kw", [
+    ("filesystem", {"to_send": 0, "published": False}),              # the resource itself not published, taken on
+    ("filesystem", {"to_send": 2, "published": True}),               # confirmed classes not sent
+    ("db", {"to_send": 0, "published": False, "matched": False}),    # and never matched
+    ("repo", {"to_send": 0, "published": False}),
+])
+def test_a_stale_resource_is_brought_up_to_date_before_it_is_published(kind, kw):
+    """W2b H-5: a stale resource's press is its re-survey, never Publish of the stale results (nor Match from them)."""
+    b = ss.button(kind, surveyed=True, to_review=0, in_flight=False, stale=STALE, **kw)
+    assert b["state"] == ss.SURVEY_AGAIN and b["words"] == "Survey again"
+
+
+def test_stale_open_data_re_imports_before_it_is_published():
+    b = ss.button("open_data", surveyed=True, to_review=0, to_send=0, published=False, in_flight=False,
+                  stale={**STALE, "fix": "import"})
+    assert b["state"] == ss.REIMPORT
+
+
+def test_a_review_waiting_still_comes_before_a_stale_re_survey():
+    b = ss.button("filesystem", surveyed=True, to_review=3, to_send=0, published=False, in_flight=False, stale=STALE)
+    assert b["state"] == ss.REVIEW
+
+
 def test_the_overview_button_uses_the_scouting_press_words_and_run():
     fs = ss.button("filesystem", surveyed=False, to_review=0, to_send=0, published=None, in_flight=False)
     assert fs["words"] == "Get a quick overview" and fs["run"] == "filesystem_scouting_survey"
@@ -679,7 +705,7 @@ def test_a_repository_read_for_search_is_surveyed_on_its_line_too(reg):
     c = ss.card(reg, "repo", "arepo")
     assert c["button"]["state"] != ss.OVERVIEW
     words = [p["words"] for p in c["status"]]
-    assert "not surveyed yet" not in words and "read for search" in words
+    assert "not surveyed yet" not in words and "made searchable" in words
 
 
 def test_kinds_of_data_found_counts_proposed_classes_as_a_database_does(reg):

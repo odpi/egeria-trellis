@@ -949,10 +949,11 @@ def _repo(registry, slug: str) -> dict:
         numbers.append(n)
     when = _attr(p, "last_surveyed_at")
     # One meaning of "surveyed" for the button and the line: a repository read for search has its file counts, so it
-    # is surveyed, and its line says what was done ("read for search"), never "not surveyed yet" beside the counts.
+    # is surveyed, and its line says what was done in plain words ("made searchable", W2b H-11), never "not surveyed
+    # yet" beside the counts.
     status = [_part("surveyed", when)] if when else ([] if surveyed else [_part("not surveyed yet")])
     if _attr(p, "last_indexed_at"):
-        status.append(_part("read for search", p.last_indexed_at))
+        status.append(_part("made searchable", p.last_indexed_at))
     return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": [], "to_review": 0, "to_send": 0,
             "guid": _attr(p, "egeria_asset_guid"), "description": _attr(p, "description"), "surveyed_at": when}
 
@@ -1002,8 +1003,9 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
            matched: bool | None = None, unread: bool = False, attach_first: bool = False, lab: bool = False,
            match_prerequisite: dict | None = None, read_again: str = "") -> dict:
     """The card's one primary button, from its state, in the design's order: never surveyed → Get a quick overview,
-    proposals waiting → Review, confirmed but not sent → Publish, the resource itself not published and taken on
-    (`taken_on`: investigating, using or tracking) → Publish, stale → Survey again or Re-import, else Up to date. A
+    proposals waiting → Review, stale → Survey again or Re-import (before any Publish: stale results are never what
+    is published first, W2b H-5), confirmed but not sent → Publish, the resource itself not published and taken on
+    (`taken_on`: investigating, using or tracking) → Publish, else Up to date. A
     run in flight keeps the state and says so (`in_flight`); the button is not offered twice. A button that cannot
     run here carries its reason (`why`): the screen says it as text and offers the workbench instead, never a silent
     disabled button. A database's overview carries its `steps` (DATABASE_SCOUTING_STEPS).
@@ -1023,12 +1025,13 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
         state = OVERVIEW
     elif to_review:
         state = REVIEW
+    elif stale.get("stale"):
+        # W2b H-5: stale results are brought up to date before anything is published or matched from them.
+        state = REIMPORT if stale.get("fix") == IMPORT else SURVEY_AGAIN
     elif to_send or (published is False and taken_on):
         state = PUBLISH
     elif matched is False and kind in MATCH_RUNS:
         state = MATCH
-    elif stale.get("stale"):
-        state = REIMPORT if stale.get("fix") == IMPORT else SURVEY_AGAIN
     elif unread:
         state = UNREAD
     else:
