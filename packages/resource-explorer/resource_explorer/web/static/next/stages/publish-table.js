@@ -100,7 +100,9 @@ function valueHtml(r) {
   }
   // A size in bytes reads as every other size in RE does (native-report's fmtBytes), not as a raw count.
   const words = r.unit === 'bytes' && typeof r.value === 'number' ? fmtBytes(r.value) : r.value_words;
-  return `<span class="tnum text-ink">${esc(words)}</span>`;
+  // W2b G-4: a value from a partial comparison says how much it covered, so a capped zero never reads as a plain zero.
+  return `<span class="tnum text-ink">${esc(words)}</span>${r.coverage
+    ? `<span class="block max-w-[40ch] text-provenance text-state-warn" data-publish-coverage>${esc(r.coverage)}</span>` : ''}`;
 }
 
 function writesAsHtml(r) {

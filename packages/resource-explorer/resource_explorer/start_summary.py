@@ -39,9 +39,18 @@ COUNTED, NONE_FOUND, NOT_SURVEYED, NOT_COUNTED_YET, NOT_MATCHED, COULD_NOT_READ,
 # Each absence says which step has not happened, so it reads as an answer and points at what would fill it:
 # not surveyed (no survey at all), not counted yet (surveyed, this number not taken), not matched yet (surveyed,
 # data classes not matched), none found (looked, and there were none).
+# W2b H-6: a match older than the newest survey answers for an earlier survey, so it is not "none found" (nor a count
+# of the survey shown): it is not matched since.
+MATCH_OLDER = "match_older"
 STATE_WORDS = {NONE_FOUND: "none found", NOT_SURVEYED: "not surveyed yet", NOT_COUNTED_YET: "not counted yet",
                NOT_MATCHED: "data classes not matched yet", COULD_NOT_READ: "could not be read",
-               NOT_REPORTED: "not reported by the publisher"}
+               NOT_REPORTED: "not reported by the publisher", MATCH_OLDER: "not matched since the last survey"}
+
+
+def match_predates_survey(matched_at, surveyed_at) -> bool:
+    """W2b H-6: whether the newest data-class match ran before the newest survey (both ISO times; to the second)."""
+    m, sv = str(matched_at or "")[:19], str(surveyed_at or "")[:19]
+    return bool(m and sv) and m < sv
 
 # Button states. The overview press uses the same words as the Scouting press (fs-stage-survey.js), by the project
 # owner's decision of 2026-12-07.
@@ -784,6 +793,7 @@ def _filesystem(registry, slug: str) -> dict:
     if match == COULD_NOT_READ:
         unread.append("the data-class matches")
     ran_at = "" if match == COULD_NOT_READ else match[0]
+    match_older = surveyed and match_predates_survey(ran_at, surveyed_at)
 
     def kinds_found():
         # The same thing a database's card counts: the data classes proposed by the newest match, confirmed or not.
@@ -791,6 +801,8 @@ def _filesystem(registry, slug: str) -> dict:
             return number("kinds of data found", state=COULD_NOT_READ)
         if not ran_at:
             return number("kinds of data found", state=NOT_MATCHED if surveyed else NOT_SURVEYED)
+        if match_older:
+            return number("kinds of data found", state=MATCH_OLDER)
         return len({p.get("data_class_guid") or p.get("data_class") for p in match[1]} - {None, ""})
 
     numbers = [_num("files", lambda: row_number("file_count"), "filesystem", slug),
@@ -845,8 +857,22 @@ def _filesystem(registry, slug: str) -> dict:
     # Curate's data-class review, which already counts them (curate-bands.js patternedLineHtml); no new place.
     patterned = int((match[2] or {}).get("patterned") or 0) if match != COULD_NOT_READ and len(match) > 2 else 0
     if patterned:
-        needs.append(_need(patterned, "column may need a new data class", "columns may need a new data class",
-                           _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
+        # W2b K-7: the count and the columns no data class has are one statement, never "none found" beside "4 columns
+        # may need a new data class".
+        kinds = numbers[2]
+        if kinds.get("state") in (COUNTED, NONE_FOUND):
+            found = int(kinds.get("value") or 0)
+            cols = f"{patterned:,} {'column looks' if patterned == 1 else 'columns look'}"
+            said = (f"no known data class matched; {cols} like {'it needs' if patterned == 1 else 'they need'} a new one"
+                    if not found else
+                    f"{found:,} {'kind' if found == 1 else 'kinds'} of data found; {patterned:,} more "
+                    f"{'column looks' if patterned == 1 else 'columns look'} like {'it needs' if patterned == 1 else 'they need'} a new one")
+            if not found:
+                kinds["words"] = "no known data class matched"
+            needs.append({"count": patterned, "words": said, "link": _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")})
+        else:
+            needs.append(_need(patterned, "column may need a new data class", "columns may need a new data class",
+                               _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
     attach = _read("the reach check", lambda: needs_root_attach(registry, fs), "filesystem", slug)
     # T71-8a: Match's own input (data-file profiles) may be missing: then the button runs the missing step first.
     prereq = None
@@ -859,7 +885,7 @@ def _filesystem(registry, slug: str) -> dict:
             "to_send": to_send, "guid": _attr(fs, "egeria_asset_guid"), "description": _attr(fs, "description"),
             "surveyed_at": surveyed_at, "surveyed_by": "egeria" if by_egeria else ("re" if surveyed else ""),
             "unread": unread,
-            "matched": None if match == COULD_NOT_READ else bool(ran_at)}
+            "matched": None if match == COULD_NOT_READ else bool(ran_at) and not match_older}
 
 
 def _database(registry, slug: str) -> dict:
@@ -880,6 +906,7 @@ def _database(registry, slug: str) -> dict:
 
     proposals = _read("the data-class matches", lambda: db_review.class_proposals(registry, slug), "db", slug)
     unread: list[str] = ["the data-class matches"] if proposals == COULD_NOT_READ else []
+    db_match_older = surveyed and proposals != COULD_NOT_READ and match_predates_survey(proposals[0], db.last_surveyed_at)
 
     def kinds_found():
         if proposals == COULD_NOT_READ:
@@ -887,6 +914,8 @@ def _database(registry, slug: str) -> dict:
         batch, items = proposals
         if not batch:
             return number("", state=NOT_MATCHED if surveyed else NOT_SURVEYED)
+        if db_match_older:
+            return number("", state=MATCH_OLDER)
         return len({p["data_class_qn"] for p in items})
 
     numbers = []
@@ -925,7 +954,7 @@ def _database(registry, slug: str) -> dict:
     return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
             "to_send": to_send, "guid": _attr(db, "egeria_asset_guid"), "description": _attr(db, "description"),
             "surveyed_at": _attr(db, "last_surveyed_at"), "unread": unread,
-            "matched": None if proposals == COULD_NOT_READ else bool(proposals[0])}
+            "matched": None if proposals == COULD_NOT_READ else bool(proposals[0]) and not db_match_older}
 
 
 def _repo(registry, slug: str) -> dict:

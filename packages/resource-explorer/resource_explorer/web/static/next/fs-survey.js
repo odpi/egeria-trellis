@@ -814,8 +814,12 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
   const coverage = capped ? `<div data-fs-step-coverage class="text-provenance text-state-warn">${esc(view.extensions.hashing.coverage.words || '')}</div>` : '';
   const offer = capped ? `${coverage}${view.hash_override || view.hash_override_error || view.hash_override_line
     ? overrideHtml({ offer: view.hash_override, error: view.hash_override_error, line: view.hash_override_line }) : ''}` : '';
-  const stageUiAll = { ...(stageUi || {}), busy: !!busy,
-    stepExtra: stage === 'assessment' && offer ? { hashes: offer, 'hashes-beside': offer, duplicates: offer } : {} };
+  const hashCoverage = (((view && view.extensions) || {}).hashing || {}).off ? null : ((((view && view.extensions) || {}).hashing || {}).coverage || null);
+  const stageUiAll = { ...(stageUi || {}), busy: !!busy, coverage: hashCoverage,
+    stepExtra: stage === 'assessment' && offer ? { hashes: offer, 'hashes-beside': offer, duplicates: offer }
+      : stage === 'assessment' && hashCoverage && hashCoverage.words
+        ? Object.fromEntries(['hashes', 'hashes-beside'].map((k) => [k, `<div data-fs-step-coverage class="text-provenance text-ink-muted">${esc(hashCoverage.words)}</div>`]))
+        : {} };
   // W2b G-1: does this stage have a survey block to hold the rest? (stageSurveyHtml draws nothing without a plan)
   const hasStageBlock = !!stage && !!stageSurveyHtml(view && view.stage_surveys, stage, stageUiAll);
   // Every press the card can offer now, in its usual order; a stage page shows its own and folds the rest (T71-8c).

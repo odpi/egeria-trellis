@@ -789,3 +789,32 @@ def test_a_part_finished_overview_is_not_joined_to_an_older_ones_steps():
             return newest_first
 
     assert ss._activity(Reg(), "db", "aw")["last_run_failed"] == ""
+
+
+# ── W2b H-6: a match older than the newest survey is not "none found", and not "Up to date" ───────────────────────────
+
+def test_a_match_older_than_the_newest_survey_is_not_matched_since(reg):
+    _match_run(reg)                                   # matched 2026-12-06, after the walk of 2026-12-05: none found
+    assert ss.card(reg, "filesystem", "walked")["numbers"][2]["state"] == ss.NONE_FOUND
+    _walked(reg, "walked", files=40, data_files=0)
+    with reg._conn() as conn:                         # surveyed again after the match
+        conn.execute("UPDATE file_systems SET last_surveyed_at = ? WHERE slug = ?", ("2026-12-07T10:00:00", "walked"))
+    card = ss.card(reg, "filesystem", "walked")
+    kinds = card["numbers"][2]
+    assert kinds["state"] == ss.MATCH_OLDER and kinds["words"] == "not matched since the last survey" and kinds["value"] is None
+    assert card["button"]["state"] != ss.UP_TO_DATE
+
+
+def test_an_older_match_offers_match_rather_than_up_to_date():
+    b = ss.button("filesystem", surveyed=True, to_review=0, to_send=0, published=True, in_flight=False, matched=False)
+    assert b["state"] == ss.MATCH
+
+
+@pytest.mark.parametrize("matched_at, surveyed_at, older", [
+    ("2026-12-06T09:00:00", "2026-12-07T10:00:00", True),
+    ("2026-12-08T09:00:00", "2026-12-07T10:00:00", False),
+    ("2026-12-07T10:00:00", "2026-12-07T10:00:00.123456", False),   # the same second is not older
+    ("", "2026-12-07T10:00:00", False), ("2026-12-06T09:00:00", "", False),
+])
+def test_match_predates_survey(matched_at, surveyed_at, older):
+    assert ss.match_predates_survey(matched_at, surveyed_at) is older

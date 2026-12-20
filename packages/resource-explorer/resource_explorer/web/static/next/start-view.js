@@ -132,8 +132,10 @@ export function cardReasons(card) {
   if (st.stale) out.push({ kind: 'stale', words: `stale: ${st.why}` });
   const plain = needs.filter((n) => !n.could_not_read && !n.not_published && n.words !== 'no description yet');
   for (const n of plain) out.push({ kind: n.waits_for_you ? 'wait' : 'need', words: n.words });
-  const unmatched = b.state === 'match' || (card.numbers || []).some((n) => n.state === 'not_matched');
-  if (unmatched) out.push({ kind: 'not_matched', words: 'data classes not matched yet' });
+  // W2b H-6: a match older than the newest survey is said as that, never as "none found" or "up to date".
+  const older = (card.numbers || []).some((n) => n.state === 'match_older');
+  const unmatched = older || b.state === 'match' || (card.numbers || []).some((n) => n.state === 'not_matched');
+  if (unmatched) out.push({ kind: 'not_matched', words: older ? 'not matched since the last survey' : 'data classes not matched yet' });
   for (const n of needs) if (n.not_published) out.push({ kind: 'not_published', words: n.words });
   for (const n of needs) if (n.words === 'no description yet') out.push({ kind: 'no_description', words: n.words });
   return out;
@@ -249,6 +251,7 @@ export const NUMBER_HELP = {
   not_surveyed: 'No survey has run yet, so nothing is counted.',
   not_counted_yet: 'A survey ran but did not count this.',
   not_matched: 'No data-class match has run yet.',
+  match_older: 'The newest data-class match ran before the newest survey.',
   could_not_read: 'This number could not be read.',
   not_reported: 'The publisher does not say.',
 };
