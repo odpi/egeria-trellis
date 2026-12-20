@@ -177,7 +177,8 @@ export function stageSurveyHtml(plans, stage, ui = {}) {
     ${ui.error ? `<div data-fs-stage-error class="mt-[2px] text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}
     ${contents}${known}${sens}${subHintHtml(p.sub_resources_hint)}${subResourcesHtml(p.sub_resources)}
     <details data-fs-stage-steps class="mt-[2px]"><summary class="cursor-pointer text-provenance text-ink-muted">${esc(W.steps(steps.length))} · ${esc(plans.rule || '')}</summary>
-      <ol class="ml-s3 list-decimal">${stepRows}</ol></details>
+      <div class="ml-s2 border-l border-rule pl-s3"><ol class="m-0 pl-s3 list-decimal">${stepRows}</ol></div></details>
+    ${ui.inner ? `<div data-fs-stage-inner class="ml-s2 border-l border-rule pl-s3">${ui.inner}</div>` : ''}
   </div>`;
 }
 
