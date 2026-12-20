@@ -27,20 +27,23 @@ def reg(tmp_path):
     return r
 
 
-def _match_run(reg, patterned: int):
+def _match_run(reg, patterned: int, matches=()):
     reg.record_step_run("walked", MATCH, "2026-12-06T09:00:00", entity_type="filesystem",
-                        metrics={"ran_at": "2026-12-06T09:00:00", "matches": [],
+                        metrics={"ran_at": "2026-12-06T09:00:00", "matches": list(matches),
                                  "verdicts": {"unmatched_patterned": patterned, "no_match": 2}})
 
 
 def _patterned_needs(card):
-    return [n for n in card["needs_you"] if "new data class" in n["words"]]
+    return [n for n in card["needs_you"] if "a new one" in n["words"] or "new data class" in n["words"]]
 
 
 def test_patterned_columns_are_a_need_linked_to_the_data_class_review(reg):
     _match_run(reg, 4)
-    need, = _patterned_needs(ss.card(reg, "filesystem", "walked"))
-    assert need["words"] == "4 columns may need a new data class" and need["count"] == 4
+    card = ss.card(reg, "filesystem", "walked")
+    need, = _patterned_needs(card)
+    # W2b K-7: the count and the patterned columns are one statement, never "none found" beside "4 columns may need…".
+    assert need["words"] == "no known data class matched; 4 columns look like they need a new one" and need["count"] == 4
+    assert card["numbers"][2]["words"] == "no known data class matched"
     assert need["link"] == {"type": "filesystem", "resource": "walked", "stage": "curate", "tab": "curate_structure",
                             "section": "data-classes"}
 
@@ -48,7 +51,17 @@ def test_patterned_columns_are_a_need_linked_to_the_data_class_review(reg):
 def test_one_patterned_column_is_said_in_the_singular(reg):
     _match_run(reg, 1)
     need, = _patterned_needs(ss.card(reg, "filesystem", "walked"))
-    assert need["words"] == "1 column may need a new data class"
+    assert need["words"] == "no known data class matched; 1 column looks like it needs a new one"
+
+
+def test_patterned_columns_beside_found_kinds_say_how_they_relate(reg):
+    """W2b K-7: "1 kind of data found" beside "4 columns may need…" reads as one statement."""
+    _match_run(reg, 4, [{"file_path": "a.csv", "column": "id", "matched_qualified_name": "Identifier", "matched_display_name": "Identifier",
+                         "matched_guid": "g-id", "verdict": "matched", "established": True}])
+    card = ss.card(reg, "filesystem", "walked")
+    need, = _patterned_needs(card)
+    assert card["numbers"][2]["words"] == "1"
+    assert need["words"] == "1 kind of data found; 4 more columns look like they need a new one"
 
 
 def test_no_patterned_columns_no_line(reg):

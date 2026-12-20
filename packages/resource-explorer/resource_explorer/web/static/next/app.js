@@ -8448,6 +8448,9 @@ export function boardStateKey(entry) {
   const notEstablished = (board.analyses || []).some(
     (a) => a.results && a.results.state === 'not_established');
   if (notEstablished) return 'not_established';
+  // W2b F-9: a reading whose answer is "there are none" (the walk found no narrative files) is ∅, never a plain ✓.
+  const analyses = board.analyses || [];
+  if (analyses.length && analyses.every((a) => a.results && a.results.state === 'nothing_found')) return 'nothing';
   return RESULT_STATE_GLYPH[boardResultState(board)] || 'not_established';
 }
 
@@ -8724,7 +8727,7 @@ export function boardCountsHtml(board, disagreeing) {
           <td class="py-[5px] pr-s3 text-ink">${esc(c.key.replace(/_/g, ' '))}${
             disagree ? ' <span class="text-state-warn" title="reported with different values elsewhere -- see Shared names above">≠</span>' : ''}</td>
           <td class="tnum py-[5px] pr-s3 text-right text-ink">${esc(measureDisplay(c, c.key))}</td>
-          <td class="py-[5px] text-right font-mono text-provenance text-ink-muted">${esc(c.analysisId)}${
+          <td class="py-[5px] text-right text-provenance text-ink-muted" title="${esc(c.analysisId)}">${esc(c.analysisId.replace(/_/g, ' '))}${
             c.when ? ` · ${esc(ago(c.when))}` : ''}</td>
         </tr>`;
       }).join('')}

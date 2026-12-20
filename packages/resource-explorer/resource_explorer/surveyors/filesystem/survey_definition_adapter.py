@@ -767,8 +767,11 @@ def _narrative_heads_results(registry, slug: str) -> dict:
     if found is None:
         return {}
     run, entries = found
-    return {"run_at": run, "files_read": len(narrative_docs._files(entries)),
-            "folders_with_narrative": len({str(e.get("folder") or "") for e in entries if e.get("file")})}
+    files = len(narrative_docs._files(entries))
+    out = {"run_at": run, "files_read": files,
+           "folders_with_narrative": len({str(e.get("folder") or "") for e in entries if e.get("file")})}
+    # W2b F-9: a walk that read heads and found no narrative file is an answer, "nothing found", never a green "0 read".
+    return {**out, "state": "nothing_found"} if not files else out
 
 
 def _narrative_heads_headline(registry, slug: str) -> dict | None:
@@ -776,6 +779,8 @@ def _narrative_heads_headline(registry, slug: str) -> dict | None:
     if not value:
         return None
     n, folders = value["files_read"], value["folders_with_narrative"]
+    if not n:
+        return {"label": f"the walk of {str(value['run_at'])[:10]} found no narrative files", "status": "nothing_found"}
     return {"label": (f"{n:,} narrative file head{'' if n == 1 else 's'} read in {folders:,} "
                       f"folder{'' if folders == 1 else 's'} · the walk of {str(value['run_at'])[:10]}"),
             "status": "measured"}

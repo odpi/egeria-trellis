@@ -25,6 +25,7 @@ export const STAGE_SURVEY_WORDS = {
   steps: (n) => `${n} step${n === 1 ? '' : 's'}`,
   // W2b part 3: each of the stage's own steps has its own press, beside the whole survey's.
   stepRun: 'Run',
+  lastHashes: (words) => ` · last hash pass: ${words}`,
   stepRunHelp: (label) => `Runs only "${label}", as one run on the server: leaving the page does not stop it.`,
   askTitle: (label) => `Run the ${label} survey?`,
   ask: (words, minutes) => `This survey's measured cost is ${words}, above the ${minutes}-minute mark set for file systems. It runs each step in turn.`,
@@ -177,7 +178,10 @@ export function stageSurveyHtml(plans, stage, ui = {}) {
     <div class="text-caps uppercase tracking-caps text-ink-muted">${esc(W.heading(p.label))}</div>
     ${steps.length ? `<div data-fs-stage-runs class="text-provenance text-ink">${esc(W.runs(steps.map((s) => shortLabel(s.label))))}</div>` : ''}
     <div class="mt-[2px] flex flex-wrap items-baseline gap-s2">
-      <span data-fs-stage-cost class="text-answer text-ink">${esc(W.before((p.estimate && p.estimate.words) || ''))}</span>
+      <span data-fs-stage-cost class="text-answer text-ink">${esc(W.before((p.estimate && p.estimate.words) || ''))}</span>${
+  // W2b G-4: a survey that hashes says how much the last hash pass covered as well as how long it took.
+  ui.coverage && steps.some((s) => s.content === 'hashes')
+    ? `<span data-fs-stage-coverage="${esc(ui.coverage.state || '')}" class="text-provenance ${ui.coverage.state === 'capped' ? 'text-state-warn' : 'text-ink-muted'}">${esc(W.lastHashes(ui.coverage.words))}</span>` : ''}
       ${btn(`data-fs-stage-run="${esc(stage)}"`, busy ? W.running : W.press(stage, p.label), !busy, W.help(p.label))}
     </div>
     ${ui.line ? `<div data-fs-stage-line class="mt-[2px] text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
