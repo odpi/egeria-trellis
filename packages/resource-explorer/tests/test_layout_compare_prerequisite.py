@@ -161,3 +161,17 @@ def test_no_missing_survey_no_prerequisite_on_the_read(api, egeria_leads):
     egeria_leads["report"] = {"at": "2026-12-20T03:31:44+00:00", "report_guid": "r-new", "published": True}
     (row,) = client.get(f"/api/filesystems/{SLUG}/layout-compare").json()["profiles"]
     assert "prerequisite" not in row
+
+
+@pytest.mark.usefixtures("signed_in_caller")
+def test_a_prerequisite_that_cannot_be_read_is_said_on_the_row_never_taken_for_none(api, egeria_leads, monkeypatch):
+    """CI's silent-success ratchet: the read's broad except must leave something a caller can see."""
+    from resource_explorer.web.routes import filesystems as fsr
+
+    def boom(*a, **k):
+        raise RuntimeError("registry gone")
+
+    monkeypatch.setattr(sp, "missing", boom)
+    _, client, _ = api
+    (row,) = client.get(f"/api/filesystems/{SLUG}/layout-compare").json()["profiles"]
+    assert "prerequisite" not in row and row["prerequisite_unread"] == fsr.PREREQUISITE_UNREAD_WORDS

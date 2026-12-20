@@ -2219,8 +2219,14 @@ def get_filesystem_layout_compare(slug: str) -> dict:
                 row["prerequisite"] = {"why": sp.SURVEY_BEFORE_PUBLISH_WORDS, "words": sp.words(steps)}
         except Exception:   # noqa: BLE001 - never fails the read: Compare is then offered on its own, as before
             log.warning("%s: could not read Compare's prerequisites for %s", slug, pid, exc_info=True)
+            # Said on the row, so "not read" is never taken for "nothing missing" (test_no_silent_success).
+            row["prerequisite_unread"] = PREREQUISITE_UNREAD_WORDS
         rows.append(row)
     return {"slug": slug, "profiles": rows}
+
+
+PREREQUISITE_UNREAD_WORDS = ("Could not tell whether Egeria's newest folder survey ran after this layout was "
+                             "published: Compare reads it as it is")
 
 
 @router.post("/{slug}/layout-compare")
