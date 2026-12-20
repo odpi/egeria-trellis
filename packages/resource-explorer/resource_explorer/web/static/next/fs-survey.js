@@ -230,7 +230,7 @@ function sectionHtml(key, open, heading, answer, attrs, body, space = 'loose') {
   return `<details data-fs-section="${esc(key)}" ${attrs} class="${space === 'tight' ? 'mt-s2' : space === 'none' ? '' : 'mt-s3'}"${open ? ' open' : ''}>
     <summary class="cursor-pointer" data-fs-section-summary><span class="text-caps uppercase tracking-caps text-ink-muted">${esc(heading)}</span>${
   answer ? `<span class="text-caveat text-ink-muted" data-fs-section-answer> · ${esc(answer)}</span>` : ''}</summary>
-    ${body}
+    <div data-fs-section-body class="ml-s2 border-l border-rule pl-s3">${body}</div>
   </details>`;
 }
 const words = (...parts) => parts.filter(Boolean).join(' · ');
@@ -592,11 +592,12 @@ export function derivedHtml(derived, fold = null) {
     }
     const results = (s.results || []).map((r) => {
       const absent = r.state === 'not_established' || r.state === 'not_applicable';
-      return `<div data-fs-result="${esc(r.measure)}" data-fs-result-state="${esc(r.state || 'no_envelope')}" class="ml-s3">
+      return `<div data-fs-result="${esc(r.measure)}" data-fs-result-state="${esc(r.state || 'no_envelope')}">
         <span class="font-glyph" aria-hidden="true">${STEP_GLYPH[r.state] || '?'}</span> ${esc(r.state_words || '')} · ${esc(r.summary)}${r.published ? ` <span data-fs-result-published class="text-ink-muted">· ${esc(W.derivedPublished(r.published.report_guid))}</span>` : ''}
         ${absent && r.reason ? `<div class="ml-s3 text-ink-muted">${esc(r.reason)}</div>` : ''}</div>`;
     }).join('');
-    return `<li data-fs-step="${esc(s.step)}" data-fs-step-state="run" class="text-provenance">${head} · <span class="text-ink-muted">${esc(W.derivedAt(day(s.run)))}</span>${results}</li>`;
+    return `<li data-fs-step="${esc(s.step)}" data-fs-step-state="run" class="text-provenance">${head} · <span class="text-ink-muted">${esc(W.derivedAt(day(s.run)))}</span>${
+      results ? `<div data-fs-step-body class="ml-s2 border-l border-rule pl-s3">${results}</div>` : ''}</li>`;
   }).join('');
   return sectionHtml('derived', !fold || fold.open, W.derivedHeading, derivedAnswer(steps), 'data-fs-derived', `
     <div class="text-provenance text-ink-muted">${esc(W.derivedKept)}</div>
@@ -786,7 +787,9 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
   // A press that sends to Egeria is drawn off on a lab file system (the card says why on one line, below the presses).
   const sendOn = (act) => !(lab && sends.has(act));
   // The stage's own survey first (summary, cost, one press); the card's single presses below stay pressable on their own.
-  const stageBlock = stage ? stageSurveyHtml(view && view.stage_surveys, stage, { ...(stageUi || {}), busy: !!busy }) : '';
+  const stageUiAll = { ...(stageUi || {}), busy: !!busy };
+  // W2b G-1: does this stage have a survey block to hold the rest? (stageSurveyHtml draws nothing without a plan)
+  const hasStageBlock = !!stage && !!stageSurveyHtml(view && view.stage_surveys, stage, stageUiAll);
   // Every press the card can offer now, in its usual order; a stage page shows its own and folds the rest (T71-8c).
   const presses = [
     ['check', btn('check', busy === 'check' ? W.checking : W.check, !busy, W.checkHelp)],
@@ -808,9 +811,8 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
   const mine = own ? presses.filter((p) => own.includes(p.act)) : presses;
   const rest = own ? presses.filter((p) => !own.includes(p.act)) : [];
   const restOpen = !!oneStepOpen || rest.some((p) => p.act === busy);
-  return `<div id="fs-folder-survey" class="mt-s3 mb-s3" data-fs-card>
-    ${stageBlock}
-    <div class="${stageBlock ? 'mt-s3 ' : ''}text-caps uppercase tracking-caps text-ink-muted">${esc(own ? W.stageHeading(stagePlanOf(view && view.stage_surveys, stage)?.label || stage[0].toUpperCase() + stage.slice(1)) : W.heading)}</div>
+  const inner = `
+    <div class="${hasStageBlock ? 'mt-s3 ' : ''}text-caps uppercase tracking-caps text-ink-muted">${esc(own ? W.stageHeading(stagePlanOf(view && view.stage_surveys, stage)?.label || stage[0].toUpperCase() + stage.slice(1)) : W.heading)}</div>
     <div class="mt-[2px] flex flex-wrap items-baseline gap-s2" data-fs-stage-steps-row="${esc(stage)}">
       ${reachLineHtml(reach, keptNote)}
       ${mine.map((p) => p.html).join('')}
@@ -823,7 +825,10 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
     ${priceLineHtml(view && view.price)}
     ${besideEgeria && view && view.measure_price ? `<div data-fs-measure-price class="mt-[2px] text-caveat text-ink-muted">${esc(view.measure_price.words || W.notPriced)}</div>` : ''}
     ${error ? `<div data-fs-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}
-    ${resultSectionsHtml(view, { stage: own ? stage : '', fold, publishNote, read, layout })}
+    ${resultSectionsHtml(view, { stage: own ? stage : '', fold, publishNote, read, layout })}`;
+  // W2b G-1: on a stage page the survey block CONTAINS the stage's steps, presses and results (they were its peers).
+  return `<div id="fs-folder-survey" class="mt-s3 mb-s3" data-fs-card>
+    ${hasStageBlock ? stageSurveyHtml(view && view.stage_surveys, stage, { ...stageUiAll, inner }) : inner}
   </div>`;
 }
 

@@ -382,7 +382,7 @@ export function collapsibleSectionHtml(id, headingHtml, extraHtml, bodyHtml, { a
   return `<details data-collapsible="${esc(id)}" ${attrs} ${open ? 'open' : ''}>
     <summary class="flex cursor-pointer items-baseline gap-s2" title="Fold this section away or open it again">${headingHtml}${extraHtml || ''}
       <span class="ml-auto shrink-0 text-caveat text-ink-muted" data-collapse-cue>${cueWords(open)}</span></summary>
-    ${bodyHtml}</details>`;
+    <div data-collapsible-body class="ml-s2 border-l border-rule pl-s3">${bodyHtml}</div></details>`;
 }
 
 /** Wire every collapsible under `root`: the cue follows the state, and the state is remembered. */
