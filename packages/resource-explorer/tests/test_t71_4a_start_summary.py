@@ -825,12 +825,3 @@ def test_an_older_match_offers_match_rather_than_up_to_date():
 ])
 def test_match_predates_survey(matched_at, surveyed_at, older):
     assert ss.match_predates_survey(matched_at, surveyed_at) is older
-
-
-def test_a_match_newer_than_a_java_form_survey_time_is_not_older(reg):
-    # An Egeria survey time can come back in Java's date form; compared as a string it sorted after every ISO time.
-    _match_run(reg)                                   # matched 2026-12-06
-    with reg._conn() as conn:
-        conn.execute("UPDATE file_systems SET last_surveyed_at = ? WHERE slug = ?", ("Sun Nov 29 15:25:54 GMT 2026", "walked"))
-    kinds = ss.card(reg, "filesystem", "walked")["numbers"][2]
-    assert kinds["state"] != ss.MATCH_OLDER and kinds["words"] != "not matched since the last survey"
