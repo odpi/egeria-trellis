@@ -446,6 +446,12 @@ export const COMPARE_WORDS = {
     + (s.unchecked ? ` (${num(s.unchecked)} not checked)` : ''),
   specViolations: (s, n) => `Egeria: ${num(n)} violation${n === 1 ? '' : 's'} in ${num(s.checked)} checks · score ${s.score == null ? '–' : num(s.score)}`
     + (s.unchecked ? ` (${num(s.unchecked)} not checked)` : ''),
+  /** Egeria counts every violation but lists only the first ones (its survey's maxPathViolations, 100 by default). */
+  listedOf: (n, m) => (n ? `Egeria lists the first ${num(n)} of its ${num(m)} violations; the rest are not shown here`
+    : `Egeria's result lists none of its ${num(m)} violations (the survey was set to list none)`),
+  specNoCount: "Egeria's result records no count of violations, so it does not say whether the folder conforms",
+  specByTypeOf: (n) => `By kind, of the first ${num(n)} listed`,
+  notListed: "Not in Egeria's list, which is cut short: Egeria may have found these too",
   specByType: 'By kind', specFindings: 'Egeria found',
   specLayout: (qn) => `checked against ${qn}`,
 };
@@ -505,6 +511,17 @@ function egeriaOnlyHtml(r) {
   }).join('');
 }
 
+/** Egeria's list was cut short: how much of it there is, and what Resource Explorer found that is not in it (drawn apart
+ *  from Disagreement, since Egeria may have found those too). */
+function notListedHtml(r) {
+  const W = COMPARE_WORDS;
+  const c = r.counts || {};
+  if (c.egeria_listed == null) return '';
+  const rows = (r.not_listed || []).map(({ only, ...x }) => x);
+  return `<div class="text-state-warn" data-fs-compare-listed-of>${esc(W.listedOf(c.egeria_listed, ((r.scores || {}).egeria || {}).violations))}</div>
+    ${rows.length ? compareListHtml('not_listed', W.notListed, rows) : ''}`;
+}
+
 function compareRowHtml(p, { signedIn, busy }) {
   const W = COMPARE_WORDS;
   const id = p.profile_id || '';
@@ -542,7 +559,7 @@ function compareRowHtml(p, { signedIn, busy }) {
   const notes = ['layout_note', 'count_note', 'cross_check_note'].filter((k) => r[k])
     .map((k) => `<div class="ml-s3 text-provenance text-state-warn" data-fs-compare-note="${k}">${esc(r[k])}</div>`).join('');
   const lists = `<div class="ml-s3 text-provenance" data-fs-compare-lists>
-      ${compareListHtml('agree', W.agree, r.agree)}${egeriaOnlyHtml(r)}${knownGapHtml(r)}${caughtHtml(r)}${compareListHtml('disagreement', W.disagreement, r.disagreement)}</div>`;
+      ${compareListHtml('agree', W.agree, r.agree)}${egeriaOnlyHtml(r)}${knownGapHtml(r)}${caughtHtml(r)}${compareListHtml('disagreement', W.disagreement, r.disagreement)}${notListedHtml(r)}</div>`;
   return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}${asOf}${lists}${scoreLines}${notes}${controls}</div>`;
 }
 
@@ -553,17 +570,21 @@ function specificationRowHtml(p, r, head, asOf, controls) {
   const W = COMPARE_WORDS;
   const s = (r.scores || {}).egeria || {};
   const findings = r.findings || [];
-  const verdict = findings.length
-    ? `<div class="text-state-warn" data-fs-compare-spec-verdict="violations">${esc(W.specViolations(s, findings.length))}</div>`
+  // Egeria's own count, never the length of its list: the list can be cut short, or be empty under a count of 40.
+  const total = s.violations != null ? s.violations : (findings.length || null);
+  const capped = total != null && findings.length < total;
+  const verdict = total == null ? `<div class="text-state-warn" data-fs-compare-spec-verdict="not_recorded">${esc(W.specNoCount)}</div>`
+    : total ? `<div class="text-state-warn" data-fs-compare-spec-verdict="violations">${esc(W.specViolations(s, total))}</div>`
     : `<div class="text-ink" data-fs-compare-spec-verdict="conforms">${esc(W.specConforms(s))}</div>`;
-  const byType = Object.entries(r.by_violation_type || {})
+  const byType = Object.entries(r.by_violation_type || {}).filter(([, n]) => n || !capped)
     .map(([k, n]) => `<li data-fs-compare-spec-type="${esc(k)}">${esc(k)} <span class="text-ink-muted">· ${num(n)}</span></li>`).join('');
   const rows = findings.map((f) => ({ ...f, note: f.ruleId ? `rule ${f.ruleId}` : '' }));
   return `<div data-fs-compare-row="${esc(p.profile_id || '')}" data-fs-compare-state="specification" class="mt-[2px]">${head}${asOf}
     <div class="ml-s3 text-provenance" data-fs-compare-spec>${verdict}
       ${r.layout_specification ? `<div class="text-ink-muted" data-fs-compare-spec-layout>${esc(W.specLayout(r.layout_specification))}</div>` : ''}
-      <details data-fs-compare-spec-types><summary class="cursor-pointer"><span class="text-ink">${esc(W.specByType)}</span></summary><ul class="ml-s3 list-none">${byType}</ul></details>
-      ${compareListHtml('egeria_findings', W.specFindings, rows)}
+      ${capped ? `<div class="text-state-warn" data-fs-compare-listed-of>${esc(W.listedOf(findings.length, total))}</div>` : ''}
+      ${byType && total != null ? `<details data-fs-compare-spec-types><summary class="cursor-pointer"><span class="text-ink">${esc(capped ? W.specByTypeOf(findings.length) : W.specByType)}</span></summary><ul class="ml-s3 list-none">${byType}</ul></details>` : ''}
+      ${findings.length || total === 0 ? compareListHtml('egeria_findings', W.specFindings, rows) : ''}
       <div class="text-ink-muted" data-fs-compare-words>${esc(r.words || '')}</div></div>${controls}</div>`;
 }
 
