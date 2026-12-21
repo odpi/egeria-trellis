@@ -451,7 +451,7 @@ def test_stale_when_imported_before_the_source_changed():
 
 def test_stale_past_the_limit_per_fact_and_not_before_it():
     old = ss.staleness("repo", surveyed_at="2026-10-01T00:00:00", now=NOW, limits=Limits(survey=30))
-    assert old["stale"] and old["fix"] == ss.SURVEY and "more than 30 days" in old["why"]
+    assert old["stale"] and old["fix"] == ss.SURVEY and old["why"] == "surveyed 68 days ago" and old["limit_days"] == 30
     assert not ss.staleness("repo", surveyed_at="2026-10-01T00:00:00", now=NOW, limits=Limits(survey=90))["stale"]
     imp = ss.staleness("open_data", imported_at="2026-10-01T00:00:00", source_modified_at="2026-09-01", now=NOW,
                        limits=Limits(imported=30))
@@ -825,3 +825,42 @@ def test_an_older_match_offers_match_rather_than_up_to_date():
 ])
 def test_match_predates_survey(matched_at, surveyed_at, older):
     assert ss.match_predates_survey(matched_at, surveyed_at) is older
+
+
+# ── W2c H2 (project owner, 2026-12-21): out-of-date results need you only for a resource taken on ─────────────────
+def _stale_card(reg, disposition):
+    reg.set_disposition_for_entity("filesystem", "walked", disposition)
+    return ss.card(reg, "filesystem", "walked", now=ss.parse_time("2028-01-01T00:00:00Z"), limits=Limits(survey=30))
+
+
+def test_stale_needs_you_when_taken_on_and_its_press_is_survey_again(reg):
+    for d in ss.TAKEN_ON_DISPOSITIONS:
+        c = _stale_card(reg, d)
+        assert c["stale"]["counts"] is True and c["needs_attention"] is True
+
+
+def test_stale_on_an_undecided_resource_is_not_why_it_is_listed(reg, monkeypatch):
+    c = _stale_card(reg, "undecided")
+    assert c["stale"]["stale"] is True and c["stale"]["counts"] is False
+    waiting = [n for n in c["needs_you"] if n["counts"]]
+    if c["button"]["state"] != ss.REVIEW:
+        assert c["needs_attention"] is bool(waiting)
+        assert c["button"]["state"] == (ss.ATTEND if waiting else ss.SURVEY_AGAIN)
+        if waiting:
+            assert c["button"]["link"] == waiting[0]["link"] and "run" not in c["button"]
+
+
+def test_a_stale_resource_with_nothing_else_waiting_is_out_of_needs_you_until_taken_on(reg, monkeypatch):
+    real = ss.READERS["filesystem"]
+    monkeypatch.setitem(ss.READERS, "filesystem", lambda r, s: {**real(r, s), "needs": [], "to_review": 0, "to_send": 0,
+                                                                "description": "Said."})
+    c = _stale_card(reg, "undecided")
+    assert c["needs_attention"] is False and c["button"]["state"] == ss.SURVEY_AGAIN
+    monkeypatch.setitem(ss.READERS, "filesystem", lambda r, s: {**real(r, s), "needs": [], "to_review": 0, "to_send": 0,
+                                                                "description": ""})
+    c = _stale_card(reg, "undecided")
+    assert c["button"]["words"] == "Add a description" and c["button"]["state"] == ss.ATTEND
+    # Classes waiting to be sent: old results are never what is published, so the press stays Survey again.
+    monkeypatch.setitem(ss.READERS, "filesystem", lambda r, s: {**real(r, s), "needs": [], "to_review": 0, "to_send": 2,
+                                                                "description": ""})
+    assert _stale_card(reg, "undecided")["button"]["state"] == ss.SURVEY_AGAIN

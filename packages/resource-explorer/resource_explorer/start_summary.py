@@ -196,7 +196,8 @@ def staleness(kind: str, *, surveyed_at=None, imported_at=None, source_modified_
         limit = limits.stale_days(fact, kind) if at is not None else None
         if limit and (now - at).days > limit:
             verb = "imported" if fact == IMPORT else "surveyed"
-            return stale(fact, f"{verb} {(now - at).days} days ago, more than {limit} days")
+            # The limit goes with it for the hover: "46 days ago, more than 30 days" said the same thing twice.
+            return {**stale(fact, f"{verb} {(now - at).days} days ago"), "limit_days": limit}
     return out
 
 
@@ -1250,12 +1251,19 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
             b.update(enabled=False, refused=True,
                      why="Whether you may start a survey could not be checked." if refused == COULD_NOT_READ else refused)
     parts = got["status"]
-    attention = failed_counts or any(n["counts"] for n in needs) or b["state"] in (REVIEW, PUBLISH)
+    # Decision (project owner, 2026-12-21): out-of-date results need you only for a resource taken on.
+    stale["counts"] = bool(stale["stale"] and counts_unpublished)
+    attention = failed_counts or stale["counts"] or any(n["counts"] for n in needs) or b["state"] in (REVIEW, PUBLISH)
     problem = _read("the last run", lambda: last_run_problem(registry, kind, slug, act, viewer_id=viewer_id), kind, slug)
     if problem == COULD_NOT_READ:       # the raw reason still shows, as before (last_run_failed)
         problem = None
     if attention and b["state"] == UP_TO_DATE:
         b = _attend(b, needs, problem)
+    elif (b["state"] in (SURVEY_AGAIN, REIMPORT) and not stale["counts"] and not failed_counts and not got["to_send"]
+          and any(n["counts"] for n in needs)):
+        # Listed for something other than its age: the press is that thing's, not Survey again (W2c H2). One with
+        # confirmed classes to send keeps Survey again: old results are never what is published.
+        b = _attend({k: v for k, v in b.items() if k not in ("run", "steps", "reads", "why", "refused", "lab")}, needs, problem)
     return {"kind": kind, "slug": slug, "numbers": got["numbers"][:3], "status": parts,
             "status_words": " · ".join(f"{x['words']} {_date(x['at'])}" if x["at"] else x["words"] for x in parts), "needs_you": needs[:3], "button": b,
             "in_flight": act["in_flight"], "in_flight_words": act["in_flight_words"],

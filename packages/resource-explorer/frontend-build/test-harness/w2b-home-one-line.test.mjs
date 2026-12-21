@@ -31,10 +31,10 @@ const CARDS = {
     last_run_failed: 'refused · the mount cannot be reached', needs_attention: true,
     last_run_problem: { line: 'Profile data files did not finish', why: 'the mount cannot be reached',
       action: { kind: 'open', words: 'Open where it ran', link: { type: 'filesystem', resource: 'failed', stage: 'analysis' } } },
-    stale: { stale: true, why: 'surveyed 45 days ago, more than 30 days' },
+    stale: { stale: true, why: 'surveyed 45 days ago', limit_days: 30 },
     button: { state: 'match', words: LONG, enabled: true, in_flight: false, run: 'filesystem_match', prerequisites: true, steps: [] } }),
   'db/stale': card('db', 'stale', {
-    stale: { stale: true, fix: 'survey', why: 'surveyed 45 days ago, more than 30 days' }, needs_attention: true,
+    stale: { stale: true, fix: 'survey', why: 'surveyed 45 days ago', limit_days: 30 }, needs_attention: true,
     needs_you: [{ count: null, words: 'not published yet', not_published: true, counts: true, link: link('db', 'stale', 'publish') },
       { count: null, words: 'no description yet', counts: true, link: link('db', 'stale', 'description') }],
     button: { state: 'survey_again', words: 'Survey again', enabled: true, in_flight: false, run: 'database_scouting', steps: [] } }),
@@ -108,9 +108,10 @@ test('one reason line, in the fixed order, with "+N more"; the rest is behind "m
   const fold = cardOf(host, 'filesystem/failed').querySelector('details[data-start-more]');
   assert.ok(fold && !fold.open, '"more" is closed until asked');
   assert.ok(fold.querySelector('[data-start-why-more]') && fold.querySelector('[data-start-problem-open]'), '"Why?" and "Open where it ran" are in the fold');
-  assert.ok(fold.querySelector('[data-start-open]'), 'Open in the workbench is in the fold');
+  // W2c H6: the workbench is a small link under the press, not in the fold.
+  assert.ok(!fold.querySelector('[data-start-open]') && cardOf(host, 'filesystem/failed').querySelector('[data-start-press-links] [data-start-open]'));
   // stale > not published > no description.
-  assert.equal(text(reason('db/stale')), 'stale: surveyed 45 days ago, more than 30 days +2 more');
+  assert.equal(text(reason('db/stale')), 'stale: surveyed 45 days ago +2 more');
   // not matched > not published.
   assert.equal(text(reason('filesystem/unmatched')), 'data classes not matched yet +1 more');
   const sv = await import('/static/next/start-view.js');

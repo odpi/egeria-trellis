@@ -164,13 +164,14 @@ test('each needs-you line, and the button, opens the workbench where that work i
     cards: { 'filesystem/lab': FS_CARD } });
   const card = cardOf(host, 'filesystem/lab');
   const needs = [...card.querySelectorAll('[data-start-need]')];
-  assert.deepEqual(needs.map(text), ['12 data classes to review', 'description missing']);
+  // W2c H5: the first need is the row's reason, and the button is its link; the fold holds only the other one.
+  assert.match(text(card.querySelector('[data-start-reason]')), /^12 data classes to review/);
+  assert.deepEqual(needs.map(text), ['description missing']);
   needs[0].click();
-  needs[1].click();
   card.querySelector('[data-start-button="review"]').click();
   card.querySelector('[data-start-open]').click();
   assert.deepEqual(opened, [
-    link('filesystem', 'lab', 'data-classes'), link('filesystem', 'lab', 'description'), link('filesystem', 'lab', 'data-classes'),
+    link('filesystem', 'lab', 'description'), link('filesystem', 'lab', 'data-classes'),
     { type: 'filesystem', resource: 'lab' }]);
 });
 
@@ -599,7 +600,7 @@ test('Needs you counts "not published yet" only for a resource taken on; "Not pu
 
 test('the Not published and Stale chips sit beside Needs you, and a stale card offers its fix', async () => {
   const stale = card('survey_again', { needs_attention: false, not_published: false, published: true,
-    stale: { stale: true, fix: 'survey', why: 'surveyed 45 days ago, more than 30 days', source_words: '' },
+    stale: { stale: true, fix: 'survey', why: 'surveyed 45 days ago', limit_days: 30, source_words: '' },
     button: { state: 'survey_again', words: 'Survey again', enabled: true, in_flight: false, run: 'repo_scouting_scan' } });
   const reimport = card('reimport', { needs_attention: false, not_published: false, published: true,
     stale: { stale: true, fix: 'import', why: 'the source changed 2026-12-01, after the last import 2026-11-01', source_words: '' },

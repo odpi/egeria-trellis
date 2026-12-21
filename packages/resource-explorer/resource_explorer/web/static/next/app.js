@@ -1357,7 +1357,7 @@ function renderWorkListNav() {
  * perspective that matched nothing is indistinguishable from one that
  * matched and passed. A chip that can only ever empty the list must say so.
  */
-function renderPerspectiveRow() {
+export function renderPerspectiveRow() {
   const row = $('perspective-row');
   const held = state.activePerspectives;
   const total = state.perspectives.length;
@@ -1398,6 +1398,18 @@ function renderPerspectiveRow() {
        <span class="tnum">${total_q}</span> questions shown ·
        <span class="tnum">${Math.max(0, total_q - shown)}</span> hidden</span>`;
 
+  // W2c H7: with none chosen the chips are one line, until someone opens them.
+  if (!held.size && total && !state.perspectivesOpen) {
+    row.innerHTML = `<button type="button" data-persp-open aria-expanded="false" title="Choose a perspective to narrow the questions to the ones that role asks"
+      class="cursor-pointer bg-transparent p-0 text-chrome-muted hover:text-chrome-ink"><span class="font-heading uppercase tracking-caps text-caps">Perspective ·</span>
+      none chosen · <span class="underline">choose from <span class="tnum">${total}</span></span></button>`;
+    row.querySelector('[data-persp-open]').addEventListener('click', () => {
+      state.perspectivesOpen = true;
+      renderPerspectiveRow();
+      row.querySelector('[data-persp]')?.focus();
+    });
+    return;
+  }
   row.innerHTML = `
     <span class="mr-1 font-heading uppercase tracking-caps text-caps">Perspective ·
       <span class="tnum">${held.size}</span> of <span class="tnum">${total}</span></span>

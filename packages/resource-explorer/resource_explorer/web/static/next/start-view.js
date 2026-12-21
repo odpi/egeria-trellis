@@ -101,6 +101,7 @@ export const START_WORDS = {
   moreFold: 'more',
   moreReasons: (n) => `+${n} more`,
   upToDate: 'Up to date',
+  staleAfter: (days) => `Out of date after ${days} days.`,
   // H-7: said once for the page, never on every card.
   noOwnerAll: 'No resource has an owner recorded.',
   noOwnerSome: (n) => `${n.toLocaleString('en-US')} resource${n === 1 ? ' has' : 's have'} no owner recorded.`,
@@ -126,40 +127,52 @@ export function cardReasons(card) {
   if (card.last_run_failed) {
     out.push({ kind: 'failed', words: (card.last_run_problem && card.last_run_problem.line) || START_WORDS.lastFailed(card.last_run_failed) });
   }
-  for (const n of needs) if (n.could_not_read) out.push({ kind: 'unread', words: n.words });
+  const ofNeed = (n) => ({ words: n.words, link: n.link || null, counts: n.counts !== false });
+  for (const n of needs) if (n.could_not_read) out.push({ kind: 'unread', ...ofNeed(n) });
   const b = card.button || {};
   if (b.state === 'overview') out.push({ kind: 'not_surveyed', words: 'not surveyed yet' });
   const st = card.stale || {};
-  if (st.stale) out.push({ kind: 'stale', words: `stale: ${st.why}` });
+  if (st.stale) out.push({ kind: 'stale', words: `stale: ${st.why}`, limit: st.limit_days || 0, counts: st.counts !== false });
   const plain = needs.filter((n) => !n.could_not_read && !n.not_published && n.words !== 'no description yet');
-  for (const n of plain) out.push({ kind: n.waits_for_you ? 'wait' : 'need', words: n.words });
+  for (const n of plain) out.push({ kind: n.waits_for_you ? 'wait' : 'need', ...ofNeed(n) });
   // W2b H-6: a match older than the newest survey is said as that, never as "none found" or "up to date".
   const older = (card.numbers || []).some((n) => n.state === 'match_older');
   const unmatched = older || b.state === 'match' || (card.numbers || []).some((n) => n.state === 'not_matched');
-  if (unmatched) out.push({ kind: 'not_matched', words: older ? 'not matched since the last survey' : 'data classes not matched yet' });
-  for (const n of needs) if (n.not_published) out.push({ kind: 'not_published', words: n.words });
-  for (const n of needs) if (n.words === 'no description yet') out.push({ kind: 'no_description', words: n.words });
-  return out;
+  if (unmatched) out.push({ kind: 'not_matched', words: older ? 'not matched since the last survey' : 'data classes not matched yet',
+    counts: b.state === 'match' || !('counts' in st) });
+  for (const n of needs) if (n.not_published) out.push({ kind: 'not_published', ...ofNeed(n) });
+  for (const n of needs) if (n.words === 'no description yet') out.push({ kind: 'no_description', ...ofNeed(n) });
+  // W2c H2: what the card is listed for comes first. Out of date (or not published) on a resource nobody has taken on is
+  // said after it, not as the reason.
+  return [...out.filter((r) => r.counts !== false), ...out.filter((r) => r.counts === false)];
 }
 
 /** The one reason line: the first reason, then "+N more" (the rest are in the fold). */
-export function reasonHtml(reasons) {
+export function reasonHtml(reasons, button = null) {
   if (!reasons.length) return '';
   const [r] = reasons;
   const warn = r.kind === 'failed' || r.kind === 'unread' || r.kind === 'stale';
   const failedAttrs = r.kind === 'failed' ? ` data-start-last-failed ${helpAttr(LINE_HELP.lastFailed)}` : '';
-  return `<div data-start-reason="${esc(r.kind)}"${failedAttrs} class="mt-s1 text-answer ${warn ? 'text-state-warn' : 'text-ink'}">${esc(r.words)}${
-    reasons.length > 1 ? ` <span data-start-reason-more class="text-provenance text-ink-muted">${esc(START_WORDS.moreReasons(reasons.length - 1))}</span>` : ''}</div>`;
+  const limit = r.limit ? ` ${helpAttr(START_WORDS.staleAfter(r.limit))}` : '';
+  // The reason opens where it is done, unless the card's press already goes there.
+  const own = r.link && JSON.stringify(r.link) !== JSON.stringify((button && button.link) || null);
+  const words = own ? `<button type="button" data-start-need${r.kind === 'unread' ? ' data-start-need-unread' : ''} data-start-link="${linkAttr(r.link)}" ${helpAttr(r.kind === 'unread' ? LINE_HELP.unread : LINE_HELP.need)}
+    class="cursor-pointer bg-transparent p-0 text-left underline">${esc(r.words)}</button>` : esc(r.words);
+  return `<div data-start-reason="${esc(r.kind)}"${failedAttrs}${limit} class="text-answer ${warn ? 'text-state-warn' : 'text-ink'}">${words}${
+    reasons.length > 1 ? ` <span data-start-reason-more class="whitespace-nowrap text-provenance text-ink-muted">${esc(START_WORDS.moreReasons(reasons.length - 1))}</span>` : ''}</div>`;
 }
 
 /** "a, b and c". */
 const listWords = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
-/** The survey line from the server's parts: each with its time as "2d ago", read when the card is drawn. */
+/** The survey line from the server's parts: each with its time as "2d ago", read when the card is drawn. W2c H5: the
+ *  dates the row already shows (surveyed, imported) are left out. */
 export function statusLine(card) {
   const parts = Array.isArray(card.status) && card.status.length && typeof card.status[0] === 'object' ? card.status : null;
   if (!parts) return card.status_words || '';
-  return parts.map((x) => (x.at ? `${x.words} ${ago(x.at) || String(x.at).slice(0, 16).replace('T', ' ')}` : x.words)).join(' · ');
+  const shown = (x) => (x.words === 'surveyed' && x.at && x.at === card.surveyed_at) || (x.words === 'imported' && x.at && x.at === card.imported_at)
+    || x.words === 'not surveyed' || x.words === 'not surveyed yet';
+  return parts.filter((x) => !shown(x)).map((x) => (x.at ? `${x.words} ${ago(x.at) || String(x.at).slice(0, 16).replace('T', ' ')}` : x.words)).join(' · ');
 }
 
 /** The URL params that name a place in the workbench. Start is the default only when the URL names none of them. */
@@ -579,15 +592,20 @@ export const importedWords = (head) => (head.import_unread ? 'import time could 
 export const datesWords = (head) => (head.kind === 'open_data' || head.imported_at
   ? [importedWords(head), surveyedWords(head)] : [surveyedWords(head)]);
 
+/** When anything last ran on it; '' when that is what the survey date already says (W2c H3). */
+export const lookedWords = (head) => (head.last_looked_at && head.surveyed_at && when(head.last_looked_at) === when(head.surveyed_at)
+  ? '' : START_WORDS.lookedAt(head.last_looked_at));
+
 /** What a card is, from the list: drawn before its detail arrives. `order` "survey" also shows when it was surveyed.
  *  The name is the clearest thing on the card: a step above a question title, in the theme's accent ink (AA on the
  *  card's paper in every look: 8.1, 6.6 and 6.0 to 1), never a status colour, and it wraps rather than overflowing. */
 export function cardHeadHtml(head, { order = '' } = {}) {
   return `<div class="flex flex-wrap items-baseline gap-s2">
       <span data-start-name class="min-w-0 break-words font-heading text-card-title font-bold text-accent-ink">${esc(head.name)}</span>
-      ${kindBadgeHtml(head.kind)}${dispositionHtml(head)}</div>
-    <div data-start-what class="mt-[2px] text-provenance text-ink-muted">${hasOwner(head) ? `${esc(START_WORDS.owner(head.owner_words || head.owner))} · ` : ''}<span data-start-looked>${esc(START_WORDS.lookedAt(head.last_looked_at))}</span></div>
-    <div data-start-dates class="text-provenance text-ink-muted">${datesWords(head).map((w) => `<span data-start-date>${esc(w)}</span>`).join(' · ')}</div>`;
+    </div>
+    <div data-start-what class="mt-[2px] flex flex-wrap items-baseline gap-x-s2 text-provenance text-ink-muted">${kindBadgeHtml(head.kind)}${dispositionHtml(head)}
+      <span data-start-dates>${datesWords(head).map((w) => `<span data-start-date>${esc(w)}</span>`).join(' · ')}</span>
+      <span data-start-looked>${esc(lookedWords(head))}</span>${hasOwner(head) ? `<span data-start-owner>${esc(START_WORDS.owner(head.owner_words || head.owner))}</span>` : ''}</div>`;
 }
 
 /** The detail part of a card. `ui` = { line, error } from a press this page started. */
@@ -627,8 +645,9 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
     ? `<div data-start-not-surveyed class="text-answer text-ink-muted">${esc(card.button && card.button.refused ? START_WORDS.notSurveyedYet : START_WORDS.notSurveyed(listWords(nums.map((n) => n.label)), !!(card.button && card.button.run)))}</div>`
     : nums.map(numberHtml).join('');
   const line = statusLine(card);
-  const needs = (card.needs_you || []).slice(0, 3);
   const reasons = cardReasons(card);
+  // W2c H5: the reason on the row is not said again in the fold.
+  const needs = (card.needs_you || []).slice(0, 3).filter((n) => card.in_flight || !(reasons[0] && reasons[0].words === n.words));
   const flight = card.in_flight ? `<div data-start-inflight ${helpAttr(LINE_HELP.inFlight)} class="mt-s1 text-provenance text-ink">${esc(START_WORDS.inFlight(card.in_flight_words || '', card.in_flight_since || ''))}</div>` : '';
   const why = card.button && card.button.why && !card.button.enabled && (!never || card.button.refused)
     ? `<div data-start-why class="mt-[2px] text-provenance text-ink-muted">${esc(card.button.why)}</div>` : '';
@@ -662,29 +681,34 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const b0 = card.button || {};
   const cost = !actPrimary && b0.prerequisites && b0.reads && b0.enabled && !b0.busy && !b0.in_flight
     ? `<div data-start-press-cost class="mt-[2px] text-provenance text-ink-muted">${esc(b0.reads)}</div>` : '';
-  const press = `<div data-start-press class="mt-s2 min-w-0">${primary}${cost}</div>`;
-  // Everything else, behind "more": the numbers, the survey line, every reason as a link, the checks, the waits, and the
-  // other presses (the workbench, Check for changes, and the card's button when a refusal's action took its place).
-  const fold = `<details data-start-more class="mt-s1 min-w-0 text-provenance">
+  // W2c H6: the two other presses sit under it as small links, not in the fold.
+  const small = (attr, help, words) => `<button type="button" ${attr} ${helpAttr(help)} class="cursor-pointer bg-transparent p-0 text-left text-provenance text-accent-ink underline">${esc(words)}</button>`;
+  const links = (/data-start-instead/.test(primary) ? '' : small('data-start-open', LINE_HELP.open, START_WORDS.open))
+    + (card.can_check && !card.in_flight ? small('data-start-check-changes', CHECK_WORDS.oneHelp, CHECK_WORDS.one) : '');
+  const press = `<div data-start-press class="${layout === 'list' ? '' : 'mt-s2 '}min-w-0">${primary}${cost}</div>
+    ${links ? `<div data-start-press-links class="mt-[2px] flex flex-wrap items-baseline gap-x-s2">${links}</div>` : ''}`;
+  // Everything else, behind "more": the numbers, the survey line, every other reason as a link, the checks, the waits, and
+  // the card's own button when a refusal's action took its place.
+  const fold = `<details data-start-more class="${layout === 'list' ? '' : 'mt-s1 '}min-w-0 text-provenance">
       <summary class="cursor-pointer text-caveat text-ink-muted">${esc(START_WORDS.moreFold)}</summary>
       <div data-start-numbers class="mt-s1">${numbers}</div>
       ${status}${stale}${needsList}${problemFold}${waitsHtml(card.publish_waits)}${checkHtml(card.change_check)}${why}
-      <div data-start-more-actions class="mt-s2 flex flex-wrap items-baseline gap-s2">${actPrimary ? buttonHtml(card.button) : ''}
-        <button type="button" data-start-open ${helpAttr(LINE_HELP.open)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button>
-        ${card.can_check && !card.in_flight ? `<button type="button" data-start-check-changes ${helpAttr(CHECK_WORDS.oneHelp)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(CHECK_WORDS.one)}</button>` : ''}</div>
+      ${actPrimary ? `<div data-start-more-actions class="mt-s2">${buttonHtml(card.button)}</div>` : ''}
     </details>`;
-  const top = `${reasonHtml(reasons)}${nothing}${flight}${said}`;
+  const top = `${reasonHtml(reasons, card.button)}${nothing}${flight}${said}`;
   if (layout === 'list') {
     // One row: what needs you, then the one press; the fold spans the row under them. At a narrow width they wrap.
-    return `<div class="min-w-0">${top}</div>
-      <div class="min-w-0">${press}</div>
-      <div class="min-w-0" style="grid-column: 1 / -1;">${fold}</div>`;
+    return `<div class="min-w-0" style="${ROW_PART.why}">${top}</div>
+      <div class="min-w-0" style="${ROW_PART.press}">${press}</div>
+      <div class="min-w-0" style="${ROW_PART.fold}">${fold}</div>`;
   }
   return `${top}${press}${fold}`;
 }
 
-/** The grid a list row uses: name, numbers, status, actions; columns wrap at a narrow width. */
-const ROW_GRID = 'display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.5rem 1rem; align-items: start;';
+/** The layout of a list row: what it is, why it is listed, its press; they share the whole width and wrap when it is narrow.
+ *  "more" is under them. */
+const ROW_LAYOUT = 'display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; align-items: flex-start;';
+const ROW_PART = { head: 'flex: 2.4 1 17rem;', why: 'flex: 2 1 12rem;', press: 'flex: 2.8 1 13rem;', fold: 'flex: 1 0 100%;' };
 
 /** A card before (or without) its detail: the head, "Reading…" or the read's failure, and the way to the workbench. */
 export function cardShellHtml(head, { error = '', layout = 'cards', order = '' } = {}) {
@@ -695,8 +719,8 @@ export function cardShellHtml(head, { error = '', layout = 'cards', order = '' }
     : `<div class="mt-s2 text-provenance text-ink-muted">${esc(START_WORDS.reading)}</div>`;
   return `<article data-start-card="${esc(head.kind)}/${esc(head.slug)}" data-start-kind-id="${esc(head.kind)}" data-start-slug="${esc(head.slug)}"
       data-start-layout="${list ? 'list' : 'cards'}"
-      class="min-w-0 rounded-sm border border-rule-strong bg-paper ${list ? 'p-s2' : 'p-s3'}"${list ? ` style="${ROW_GRID}"` : ''}>
-    ${list ? `<div class="min-w-0">${cardHeadHtml(head, { order })}${familyHtml(head)}</div>` : cardHeadHtml(head, { order }) + familyHtml(head)}
+      class="min-w-0 rounded-sm border border-rule-strong bg-paper ${list ? 'p-s2' : 'p-s3'}"${list ? ` style="${ROW_LAYOUT}"` : ''}>
+    ${list ? `<div class="min-w-0" style="${ROW_PART.head}">${cardHeadHtml(head, { order })}${familyHtml(head)}</div>` : cardHeadHtml(head, { order }) + familyHtml(head)}
     <div data-start-body${list ? ' style="display: contents;"' : ''}>${body}</div>
   </article>`;
 }
@@ -994,7 +1018,7 @@ export function mountStart(host, deps = {}) {
     // The card's own read of the activity log is newer than the list's, when it has one.
     if (card.last_activity_at) {
       const looked = el.querySelector('[data-start-looked]');
-      if (looked) looked.textContent = START_WORDS.lookedAt(card.last_activity_at);
+      if (looked) looked.textContent = lookedWords({ surveyed_at: 'surveyed_at' in card ? card.surveyed_at : head.surveyed_at, last_looked_at: card.last_activity_at });
     }
     // S8e: the head's dates come from the same read as the body, so "not surveyed" never sits over a surveyed body.
     if ('surveyed_at' in card) {

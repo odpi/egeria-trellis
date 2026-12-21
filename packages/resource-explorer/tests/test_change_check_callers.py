@@ -298,6 +298,7 @@ def test_the_repositorys_button_is_disabled_with_the_reason_before_any_press(rep
     from resource_explorer.web.app import app
 
     headers = {"Authorization": "Bearer " + create_access_token(user_id="alice", egeria_token="t")}
+    repo.set_disposition_for_entity("repo", "r", "investigating")   # out of date counts once it is taken on
     asked = _access(monkeypatch, False)
     b = TestClient(app).get("/api/start/repo/r", headers=headers).json()["button"]
     assert (b["state"], b["enabled"], b["refused"]) == (ss.SURVEY_AGAIN, False, True)
@@ -308,6 +309,7 @@ def test_the_repositorys_button_is_disabled_with_the_reason_before_any_press(rep
 
 
 def test_who_may_start_is_asked_only_where_the_button_starts_a_repository_survey(repo, share):
+    repo.set_disposition_for_entity("repo", "r", "investigating")   # out of date counts once it is taken on
     asked = []
 
     def ask(entity_type, slug):
