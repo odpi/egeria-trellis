@@ -46,8 +46,11 @@ def _has_walk(registry, slug: str, **_) -> bool:
 
 
 def _has_hashes(registry, slug: str, **_) -> bool:
-    """A kept walk that hashed at least one file, whether or not a lighter walk came after it."""
-    return any(int(r.get("hashed") or 0) for r in registry.list_filesystem_walk_runs(slug))
+    """A hash that still stands: a kept walk hashed the file, and no later walk saw it changed or gone. Hashes that are all
+    out of date are not met: a run could only say so again."""
+    from trellis_analytics_re.ods import OdsReader, filesystem_hashes_standing
+
+    return filesystem_hashes_standing(OdsReader(registry.database_url), slug) > 0
 
 
 def _when(text: str):

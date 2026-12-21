@@ -491,35 +491,67 @@ class OdsReader:
                 "reasons": {str(k): int(v) for k, v in reasons.items() if isinstance(v, int)},
                 "per_table_kept": logs.get("per_table_kept", True) is not False}
 
+    #: The files a walk hashed (`o`) whose hash still stands on the newest walk (`c`): listed there with the same size and
+    #: modified time. One the newest walk does not list is gone, unless that walk may have stopped at a limit
+    #: (`_STANDS_UNLISTED` is added then): not listing it says nothing. fs_duplicates applies the same rule to its own rows.
+    _STANDS = ("FROM filesystem_walk_files o LEFT JOIN filesystem_walk_files c "
+               "ON c.filesystem_slug = o.filesystem_slug AND c.run_id = ? AND c.file_path = o.file_path "
+               "WHERE o.filesystem_slug = ? AND o.run_id = ? AND o.hash_state = 'hashed' "
+               "AND ((c.file_path IS NOT NULL AND COALESCE(c.size_bytes, -1) = COALESCE(o.size_bytes, -1) "
+               "AND COALESCE(c.modified_at, '') = COALESCE(o.modified_at, ''))")
+    _STANDS_UNLISTED = " OR c.file_path IS NULL"
+
+    def _hashed_walk(self, slug: str) -> tuple[str, str, str]:
+        """(the newest walk that hashed, '' when none did; the newest walk; the `_STANDS` clause between the two)."""
+        r = self.query("SELECT MAX(CASE WHEN hash_state = 'hashed' THEN run_id END) AS hashed_run, MAX(run_id) AS newest "
+                       "FROM filesystem_walk_files WHERE filesystem_slug = ?", (slug,))[0]
+        hashed, newest = str(r["hashed_run"] or ""), str(r["newest"] or "")
+        capped = self.query("SELECT MAX(CASE WHEN survey_data LIKE ? THEN 1 ELSE 0 END) AS capped FROM filesystem_surveys "
+                            "WHERE filesystem_slug = ? AND surveyed_at = ?", (self.CAPPED_TOKEN, slug, newest))[0]["capped"]
+        return hashed, newest, self._STANDS + ("" if capped == 0 else self._STANDS_UNLISTED) + ")"
+
     def filesystem_hash_matches(self, slug: str, run_id: str) -> dict:
         """What the OTHER registered file systems hold of this run's content, by (hash, size), from each one's newest
-        walk run that hashed (its newest walk run when none did): `{"peers": [{filesystem_slug, run_id, hashed}], "matches": [{filesystem_slug, content_hash,
+        walk run that hashed (its newest walk run when none did), less the files its newest walk saw changed or no longer
+        lists: `{"peers": [{filesystem_slug, run_id, hashed, hashed_then}], "matches": [{filesystem_slug, content_hash,
         size_bytes, files}]}`. `peers` is every other file system with walk rows, so "no other file system has hashes"
-        (nothing to compare) is told apart from "compared and found nothing". Empty files are never matched. Two
-        parameterised statements."""
+        (nothing to compare) is told apart from "compared and found nothing"; `hashed` counts the files whose hash still
+        stands, `hashed_then` all that walk hashed. Empty files are never matched. Parameterised statements only, a few for
+        each other file system."""
         s = normalize_slug(slug)
-        newest = ("SELECT filesystem_slug, COALESCE(MAX(CASE WHEN hash_state = 'hashed' THEN run_id END), MAX(run_id)) "
-                  "AS run_id FROM filesystem_walk_files "
-                  "WHERE filesystem_slug <> ? GROUP BY filesystem_slug")
-        peers = self.query(
-            "SELECT o.filesystem_slug AS filesystem_slug, o.run_id AS run_id, "
-            "SUM(CASE WHEN o.hash_state = 'hashed' THEN 1 ELSE 0 END) AS hashed "
-            f"FROM filesystem_walk_files o JOIN ({newest}) n "
-            "ON o.filesystem_slug = n.filesystem_slug AND o.run_id = n.run_id "
-            "GROUP BY o.filesystem_slug, o.run_id ORDER BY o.filesystem_slug", (s,))
-        matches = self.query(
-            "SELECT o.filesystem_slug AS filesystem_slug, o.content_hash AS content_hash, o.size_bytes AS size_bytes, "
-            "COUNT(*) AS files "
-            f"FROM filesystem_walk_files o JOIN ({newest}) n "
-            "ON o.filesystem_slug = n.filesystem_slug AND o.run_id = n.run_id "
-            "WHERE o.hash_state = 'hashed' AND o.size_bytes > 0 AND EXISTS (SELECT 1 FROM filesystem_walk_files m "
-            "  WHERE m.filesystem_slug = ? AND m.run_id = ? AND m.hash_state = 'hashed' "
-            "  AND m.content_hash = o.content_hash AND m.size_bytes = o.size_bytes) "
-            "GROUP BY o.filesystem_slug, o.content_hash, o.size_bytes "
-            "ORDER BY o.filesystem_slug, o.content_hash", (s, s, str(run_id)))
+        peers: list[dict] = []
+        matches: list[dict] = []
+        for other in self.query("SELECT DISTINCT filesystem_slug FROM filesystem_walk_files WHERE filesystem_slug <> ? "
+                                "ORDER BY filesystem_slug", (s,)):
+            o = other["filesystem_slug"]
+            hashed, newest, stands = self._hashed_walk(o)
+            if not hashed:
+                peers.append({"filesystem_slug": o, "run_id": newest, "hashed": 0, "hashed_then": 0})
+                continue
+            then = self.query("SELECT COUNT(*) AS n FROM filesystem_walk_files WHERE filesystem_slug = ? AND run_id = ? "
+                              "AND hash_state = 'hashed'", (o, hashed))[0]["n"]
+            now = self.query(f"SELECT COUNT(*) AS n {stands}", (newest, o, hashed))[0]["n"]
+            peers.append({"filesystem_slug": o, "run_id": hashed, "hashed": int(now), "hashed_then": int(then)})
+            matches += self.query(
+                "SELECT o.filesystem_slug AS filesystem_slug, o.content_hash AS content_hash, o.size_bytes AS size_bytes, "
+                f"COUNT(*) AS files {stands} "
+                "AND o.size_bytes > 0 AND EXISTS (SELECT 1 FROM filesystem_walk_files m "
+                "  WHERE m.filesystem_slug = ? AND m.run_id = ? AND m.hash_state = 'hashed' "
+                "  AND m.content_hash = o.content_hash AND m.size_bytes = o.size_bytes) "
+                "GROUP BY o.filesystem_slug, o.content_hash, o.size_bytes ORDER BY o.content_hash, o.size_bytes",
+                (newest, o, hashed, s, str(run_id)))
         return {"peers": peers, "matches": matches}
 
     def registry_view(self):
         """A read-only stand-in for ProjectRegistry (needs the optional `re` extra; see registry_view.py)."""
         from trellis_analytics_re.registry_view import RegistryReadView
         return RegistryReadView(self.url)
+
+
+def filesystem_hashes_standing(reader: OdsReader, slug: str) -> int:
+    """How many files' hashes still stand: hashed on the newest walk that hashed, and seen unchanged by the newest walk. 0
+    when no walk hashed, and when every file that was hashed has changed or gone since. For Resource Explorer itself, to
+    know whether a comparison has anything to use: not a read a step may ask for."""
+    s = normalize_slug(slug)
+    hashed, newest, stands = reader._hashed_walk(s)
+    return int(reader.query(f"SELECT COUNT(*) AS n {stands}", (newest, s, hashed))[0]["n"]) if hashed else 0
