@@ -245,6 +245,34 @@ def _reader_fit(registry, store, d: dict) -> dict | None:
     return licence_usable.view(registry, store, d)
 
 
+#: A check that reads what another run stored, and that run: the scope check reads the profile, so before any profile it
+#: could only say "not measured". The page offers that run first instead.
+_FIRST = {"od_scope": ("external_data_profile", "the profile",
+                       ("reads the profile, which has not run on this dataset: the profile downloads each data file, "
+                        "each read only up to its cap, so its price is at most this"))}
+
+
+def _profile_ran(registry, slug: str) -> bool:
+    if registry is None:
+        return False
+    try:
+        from resource_explorer.open_data import scope
+
+        return scope._profile(registry, slug) is not None
+    except Exception:  # noqa: BLE001 - a registry that cannot be read offers the profile first, as if none had run
+        return False
+
+
+def _run_offer(lead: str, d: dict, registry, stored: dict | None) -> dict:
+    """What the row's Run press does: the check, and the run it needs first when that has not happened. The price is read
+    from the price route before the press; nothing here runs anything."""
+    offer = {"analysis_id": lead, "label": "Run again" if stored is not None else "Run", "first": None}
+    if lead in _FIRST and not _profile_ran(registry, d["slug"]):
+        first_id, name, why = _FIRST[lead]
+        offer["first"] = {"analysis_id": first_id, "name": name, "words": f"{_CHECK.get(lead, 'the check')} {why}"}
+    return offer
+
+
 def _open_data_row(e: dict, d: dict, registry, declared: dict, store=None) -> dict:
     lead = (e["answering"]["analysis_ids"] or [""])[0]
     entry = declared.get(lead)
@@ -264,6 +292,7 @@ def _open_data_row(e: dict, d: dict, registry, declared: dict, store=None) -> di
                         + f"{check} is built and not counted as this question's answer.")
         return row
     stored = _stored(registry, d["slug"], lead)          # (3) wired: the stored result decides
+    row["run"] = _run_offer(lead, d, registry, stored)
     if stored is None:
         # Not run: ○ when the record says nothing; ◐ when the record states a field that answers part of it (as before the check was
         # wired: the page does not lose what it showed), with "not run yet" said in the words either way.
