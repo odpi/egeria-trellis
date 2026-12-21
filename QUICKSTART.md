@@ -78,7 +78,7 @@ Its `egeria_advisor` role's password is `PGVECTOR_PASSWORD` in
 reads it from there, then skip to creating the schema. Use the path of your own checkout:
 
 ```bash
-export PGVECTOR_PASSWORD="$(sed -n 's/^PGVECTOR_PASSWORD=//p' ../egeria-workspaces/compose-configs/shared-infra/.env)"
+export PGVECTOR_PASSWORD="$(sed -n 's/^PGVECTOR_PASSWORD=//p' ../egeria-workspaces/compose-configs/shared-infra/.env | tr -d "'\"")"
 [ -n "$PGVECTOR_PASSWORD" ] && echo "password found" || echo "not found: check the path"
 ```
  On an older install whose role still has the old `advisor` password,
