@@ -274,6 +274,11 @@ export const importDirectoryPortals = (slug, body) => post(od(`/directories/${en
 export const listOpenData = () => get(od('/datasets'));
 export const getOpenDataQuestions = (slug) => get(od(`/datasets/${encodeURIComponent(slug)}/questions`));
 export const getOpenData = (slug) => get(od(`/datasets/${encodeURIComponent(slug)}`));
+/** One open data analysis on one dataset: its price, read BEFORE the press, and the press itself (queued, never run in the request). */
+export const openDataAnalysisPrice = (slug, analysisId) =>
+  get(od(`/datasets/${encodeURIComponent(slug)}/analyses/${encodeURIComponent(analysisId)}/price`));
+export const runOpenDataAnalysis = (slug, analysisId, pressedOn = 'Questions') =>
+  post(od(`/datasets/${encodeURIComponent(slug)}/analyses/${encodeURIComponent(analysisId)}/run?pressed_on=${encodeURIComponent(pressedOn)}`), {});
 
 /** Register a file system (Files step 1). The body is the route's own model: slug, display_name,
  *  local_mount_point, canonical_mount_point, group_slug. The Egeria server and platform come from the platform
