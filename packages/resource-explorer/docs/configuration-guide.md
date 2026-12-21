@@ -33,7 +33,6 @@ This guide was called the Admin Guide; `admin-guide.md` now points here.
 git clone https://github.com/odpi/egeria-trellis.git
 cd egeria-trellis
 uv sync   # from the workspace root: every package, into one shared .venv
-uv sync --all-packages --extra dev --extra phoenix   # adds Arize Phoenix tracing; RE runs without it
 
 cp packages/resource-explorer/.env.example packages/resource-explorer/.env
 # Edit .env — see Configuration section below
@@ -816,8 +815,21 @@ mlflow server --port 5025
 ### Arize Phoenix (optional)
 
 ```bash
-python -m phoenix.server.main    # starts on :6006
+uvx --from arize-phoenix==23.2.0 phoenix serve    # starts on :6006
 ```
+
+Phoenix is a separate program, not part of Resource Explorer's or Egeria Advisor's install. Both send it traces when it is
+running and tracing is on, and work without it. The command needs only `uv`, which Trellis's own install already uses. The
+first run downloads Phoenix, so it needs the network and takes a minute or so. This version, 23.2.0, is the one
+tested with Trellis.
+
+- **Traces you already have are kept.** Phoenix stores them in `~/.phoenix` by default, wherever it is installed. The first
+  start of a newer Phoenix upgrades that store, and an older Phoenix may not open it afterwards. Copy the folder first if
+  you might want to go back.
+- **Phoenix listens on this machine only.** To let other machines or containers reach it, set `PHOENIX_HOST=0.0.0.0`.
+  Phoenix then asks for sign-in and refuses traces that have no API key. Resource Explorer and Egeria Advisor do not send a
+  key, so set `PHOENIX_ENABLE_AUTH=false` as well, and only on a network you trust.
+- **If you installed it with `--extra phoenix`**, that extra no longer exists. Use the command above.
 
 ---
 

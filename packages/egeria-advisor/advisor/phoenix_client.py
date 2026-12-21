@@ -46,6 +46,19 @@ def _is_collector_reachable(endpoint: str, timeout: float = 1.0) -> bool:
     return _reachability_cache[endpoint]
 
 
+def _enabled_and_endpoint(cfg) -> tuple[bool, str]:
+    """Whether to trace, and where to. PHOENIX_ENABLE and PHOENIX_COLLECTOR_ENDPOINT win over advisor.yaml when they are
+    set. The exporter uses its address as given, and Phoenix takes traces at /v1/traces, so an address with no path gets it."""
+    from advisor.config import settings
+
+    given = settings.model_fields_set
+    enabled = settings.phoenix_enable if "phoenix_enable" in given else cfg.enabled
+    endpoint = settings.phoenix_collector_endpoint if "phoenix_collector_endpoint" in given else cfg.collector_endpoint
+    if urlparse(endpoint).path in ("", "/"):
+        endpoint = endpoint.rstrip("/") + "/v1/traces"
+    return enabled, endpoint
+
+
 def init_phoenix() -> None:
     """Initialize BeeAI -> Phoenix tracing. Call once at startup; safe to
     call more than once (no-ops after the first successful init)."""
@@ -55,11 +68,12 @@ def init_phoenix() -> None:
     from advisor.config import get_full_config
 
     cfg = get_full_config()["observability"].phoenix
-    if not cfg.enabled:
+    enabled, endpoint = _enabled_and_endpoint(cfg)
+    if not enabled:
         return
-    if not _is_collector_reachable(cfg.collector_endpoint):
+    if not _is_collector_reachable(endpoint):
         logger.debug(
-            f"Phoenix collector not reachable at {cfg.collector_endpoint} — tracing disabled."
+            f"Phoenix collector not reachable at {endpoint} — tracing disabled."
         )
         return
     try:
@@ -78,12 +92,12 @@ def init_phoenix() -> None:
         # design rule 4 ("observability runs in background threads — never
         # block the response").
         provider.add_span_processor(
-            BatchSpanProcessor(OTLPSpanExporter(endpoint=cfg.collector_endpoint))
+            BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint))
         )
         trace.set_tracer_provider(provider)
         BeeAIInstrumentor().instrument()
         _initialized = True
-        logger.info(f"Phoenix tracing initialized -> {cfg.collector_endpoint}")
+        logger.info(f"Phoenix tracing initialized -> {endpoint}")
     except ImportError:
         logger.debug("Phoenix tracing deps not installed — tracing disabled.")
     except Exception as exc:

@@ -16,6 +16,17 @@ Egeria release they ship with. Pull requests are `#N` in this repository.
   extra, which brings Go's grammar, `go_code` reports `unavailable` once instead of skipping every file
   (odpi/egeria-trellis#144).
 
+### Changed
+
+- **Arize Phoenix is no longer installed with Trellis.** The `phoenix` extra of Resource Explorer and Egeria Advisor is
+  gone. If you used it, run Phoenix as its own program: `uvx --from arize-phoenix==23.2.0 phoenix serve`. It keeps the
+  traces you have, in `~/.phoenix`, and upgrades them when it first starts. Copy that folder first if you might want to go
+  back to the older version. Both apps send traces as before, and still work when Phoenix is not running.
+
+### Fixed
+
+- Egeria Advisor now reads `PHOENIX_ENABLE` and `PHOENIX_COLLECTOR_ENDPOINT`. They were documented but had no effect.
+
 ## [6.3 Tech Preview] - 2026-11-19
 
 First recorded release, a Tech Preview released with Egeria 6.3. It covers everything merged since the October 2026 Egeria newsletter, which introduced
