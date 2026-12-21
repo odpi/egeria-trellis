@@ -4278,6 +4278,33 @@ open_data_questions:
     reads no reader yet, not a runnable analysis. 2026-11-23: od_profile built (TR-54 B4): GAP → PARTIAL;
     it answers the question once wired (B5).'
   retired: false
+- id: Q-0156
+  question: What does this dataset really cover?
+  stage: Discovery
+  perspectives:
+  - Consumer
+  - Data Expert
+  purposes:
+  - Explore
+  - Select
+  levels:
+  - resource
+  answering:
+    kind: partial
+    analysis_ids:
+    - od_scope
+    checks: []
+    note: 'PARTIAL: od_scope reads the stored profile of a dataset (no portal call) and sets the period,
+      grain, gaps and place its values show beside the period and place its publisher states, one dataset
+      at a time on the run queue; placeholder dates are left out and counted, a part read is "at least"
+      and names what was not read, no date column in a whole read is a real absence, and nothing read
+      is could not tell, never zero.'
+  answering_mechanism: Value Profiling
+  rationale: The period, its grain and gaps, and the place the dataset's own values show, beside what
+    its publisher states. It names the date column it used, leaves placeholder dates out and counts them,
+    and says "at least" when part of the data was not read.
+  catalog_history: '2026-12-21: added for open data, answered by od_scope (open data scope, Part 1).'
+  retired: false
 catalog_questions:
 - id: Q-0116
   question: What share of critical assets is governed (owned, classified, certified)?

@@ -17,6 +17,7 @@ _WILL = {
     "od_licence_usable": "the licence check will judge the publisher's licence against the purpose and say what it requires",
     "od_cadence_kept": "the cadence check will compare the stated cadence with the modified dates",
     "od_profile": "the dataset profile will summarise the columns, size and formats it has read, and name what it has not",
+    "od_scope": "the scope check will set the period and place the data shows beside what its publisher states",
 }
 STAGE_ORDER = ("Scouting", "Discovery", "Assessment", "Analysis", "Enrichment")
 
@@ -193,7 +194,8 @@ def _strip_stage(stage: str) -> str:
     return (stage or "").split("/")[0].strip()
 
 
-_CHECK = {"od_licence_usable": "the licence check", "od_cadence_kept": "the cadence check", "od_profile": "the dataset profile"}
+_CHECK = {"od_licence_usable": "the licence check", "od_cadence_kept": "the cadence check", "od_profile": "the dataset profile",
+          "od_scope": "the scope check"}
 #: A stored result is "not counted as the answer" when it says so itself: measures.judged False (a licence RE's table does not know, a
 #: licence stated in words, a cadence that is not an interval). Absent means the check has no such notion (the profile), so it counts.
 _NOT_AN_ANSWER = "judged"

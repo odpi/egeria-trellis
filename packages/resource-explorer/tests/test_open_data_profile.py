@@ -250,3 +250,20 @@ def test_the_catalog_declares_the_profile_and_it_is_open_data_only():
     cat = yaml.safe_load((Path(profile.__file__).parent.parent / "configdata" / "analysis_catalog.yaml").read_text())
     entry = next(e for e in cat["open_data_analyses"] if e["id"] == "external_data_profile")
     assert entry["resource_types"] == ["open_data"] and entry["answers_questions"] is False
+
+
+def test_each_profiled_distribution_keeps_its_scope_facts_and_no_rows(store, listed, monkeypatch):
+    """Open data scope, the column facts: read while the downloaded file is still here, kept with the profile row."""
+    monkeypatch.setitem(BODIES, "visits_2.csv", b"week_start,country,visits\n2024-01-01,KE,1\n2024-01-08,UG,2\n"
+                                                b"2024-01-29,KE,4\n9999-12-31,KE,0\n")
+    out, _ = _run(store, listed)
+    done = {d["name"]: d for ds in out["datasets"] for d in ds["distributions"] if d["state"] == profile.PROFILED}
+    assert all(d["scope_facts"]["state"] == "measured" for d in done.values())
+    facts = {c["column_name"]: c for c in done["visits_2.csv"]["scope_facts"]["columns"]}
+    assert set(facts) == {"week_start", "country"}
+    w = facts["week_start"]
+    assert (w["earliest"], w["latest"], w["grain"], w["periods_missing"]) == ("2024-01-01", "2024-01-29", "week", 2)
+    assert w["placeholders"] == {"9999-12-31": 1}
+    assert facts["country"]["codes"] == ["KE", "UG"]
+    assert done["visits.csv"]["scope_facts"]["columns"] == []
+    assert "ada@example.org" not in repr(done["visits.csv"]["scope_facts"])

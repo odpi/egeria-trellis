@@ -393,6 +393,9 @@ def get_dataset(slug: str) -> dict:
     from resource_explorer.open_data import licence_usable
 
     d["licence_check"] = licence_usable.view(store.registry, store, d)   # the shared facts + THIS reader's fit; None until it has run
+    from resource_explorer.open_data import scope
+
+    d["scope"] = scope.view(store.registry, d)          # stated beside found (od_scope); None until it has run
     return d
 
 
