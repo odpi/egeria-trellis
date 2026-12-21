@@ -223,13 +223,15 @@ def test_a_lab_file_system_is_unaffected_nothing_here_publishes(registry, monkey
 def test_the_step_read_allow_list_is_exactly_what_it_was():
     """Stage A added no read to what a step may ask for (the library declares that list; RE serves exactly it). RE layout L1
     adds exactly one: `layout_profile_dirs`, answered from config.py, not the registry. D2/D7 adds `filesystem_mount`: what
-    kind of mount a walk read, names only (library 0.8.0)."""
+    kind of mount a walk read, names only (library 0.8.0). Open data Part 3 adds `open_data_facts`: one dataset's stored
+    record, newest profile (scope facts, never rows) and open data results, with no portal call (library 0.9.0)."""
     from resource_explorer.surveyors.survey_step_host import STEP_ODS_METHODS
 
     assert STEP_ODS_METHODS == ("row_count_snapshots", "commit_proofs", "catalogue_scope_events", "resource_scope_events",
                                 "outbox_status_counts", "table_activity_snapshots", "table_keys", "filesystem_walk_runs", "filesystem_walk_files",
                                 "filesystem_hash_matches", "filesystem_own_reads", "filesystem_walk_not_walked",
-                                "filesystem_delta_logs", "schema_inventory", "layout_profile_dirs", "filesystem_mount")
+                                "filesystem_delta_logs", "schema_inventory", "layout_profile_dirs", "filesystem_mount",
+                                "open_data_facts")
 
 
 # ── stage B: listed on its page, kept out of every publishing surface ─────────────────────────────────────────

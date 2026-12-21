@@ -302,7 +302,10 @@ STEP_ODS_METHODS = ("row_count_snapshots", "commit_proofs", "catalogue_scope_eve
                     "layout_profile_dirs",
                     # what kind of mount a walk read, names only (D2/D7: fs_activity's access times and fs_permissions'
                     # modes are the mount's on SMB or NFS, not the files')
-                    "filesystem_mount")
+                    "filesystem_mount",
+                    # one open dataset's stored record, newest profile (scope facts, never rows) and open data results,
+                    # with no portal call (open data scope, Part 3)
+                    "open_data_facts")
 
 #: Names a step's reader carries that are NOT reads: the host's own answers, never sent to the reader's thread and not
 #: among the library's declared reads (`ODS_READS`). `keeps_layout_findings`: RE layout L3, see `StepOds`.
@@ -431,6 +434,12 @@ def _serve(database_url: str, requests, ready) -> None:
             from resource_explorer import layout_profile_choice
 
             return layout_profile_choice.profile_dirs()
+
+        def _open_data_stated(self, record: dict) -> dict:
+            from resource_explorer.open_data.fit import coverage_of
+
+            stated = coverage_of(record)
+            return {k: stated[k] for k in ("period", "places", "cadence")}
 
     reader = _ThreadReader()
     ready.put("")

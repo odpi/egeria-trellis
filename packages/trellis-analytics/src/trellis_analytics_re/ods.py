@@ -425,6 +425,76 @@ class OdsReader:
                         "source": "registration", "seen_at": ""}
         return dict(self.NOT_RECORDED_MOUNT)
 
+    #: What open data a step may read. `OPEN_DATA_PROFILE_STEP` is Resource Explorer's
+    #: `resource_explorer.open_data.profile.STEP_KEY` and `OPEN_DATA_ENTITY` its `ENTITY_TYPE` (a test in RE pins them equal).
+    OPEN_DATA_ENTITY = "open_data"
+    OPEN_DATA_PROFILE_STEP = "external_data_profile"
+    #: `resource_explorer.open_data.absence.NOT_REPORTED`: the publisher states nothing for it.
+    NOT_REPORTED = "not_reported"
+    #: The keys of one profiled distribution a step is given: what was read and the scope facts, never its columns' values
+    #: or rows. A key not named here is left out.
+    OPEN_DATA_DISTRIBUTION_KEYS = ("name", "format", "state", "words", "rows", "sample_ratio", "scope_facts")
+
+    @staticmethod
+    def _record_extra(record: dict, *keys: str) -> str | None:
+        wanted = {k.lower() for k in keys}
+        for item in record.get("extras") or []:
+            if isinstance(item, dict) and str(item.get("key", "")).lower() in wanted and str(item.get("value") or "").strip():
+                return str(item["value"]).strip()
+        return None
+
+    def _open_data_stated(self, record: dict) -> dict:
+        """The period, places and cadence a publisher's record states, as `resource_explorer.open_data.fit.coverage_of`
+        reads them (a test in RE pins the two equal; Resource Explorer's step host answers with that function itself):
+        `{"period", "places", "cadence"}`, each `NOT_REPORTED` when the record states nothing."""
+        record = record if isinstance(record, dict) else {}
+        x = self._record_extra
+        start = x(record, "temporal_start", "temporal_coverage_start", "temporal_coverage_from", "time_period_start")
+        end = x(record, "temporal_end", "temporal_coverage_end", "temporal_coverage_to", "time_period_end")
+        span = x(record, "temporal_coverage", "time_period", "temporal")
+        period = f"{start} to {end}" if start and end else (span or start or end or self.NOT_REPORTED)
+        place = x(record, "spatial_coverage", "geographic_coverage", "spatial_text", "spatial", "geographic_location")
+        cadence = x(record, "update_frequency", "frequency", "accrual_periodicity")
+        return {"period": period, "places": place or self.NOT_REPORTED, "cadence": cadence or self.NOT_REPORTED}
+
+    def open_data_facts(self, slug: str) -> dict:
+        """What the host holds about one open dataset: `{"found", "record", "profile", "results"}`, as the seam
+        (`trellis_analytics.readers.OdsRead.open_data_facts`) says. From the stored record, the newest stored profile
+        run and the stored open data results only: no portal call. Of a profiled distribution only
+        `OPEN_DATA_DISTRIBUTION_KEYS` are kept, so never a column's values or a row. Three parameterised statements."""
+        s = str(slug)
+        rows = self.query(
+            "SELECT title, publisher, licence_id, attribution, share_alike, commercial, modified, record_json, retrieved_at "
+            "FROM open_data WHERE slug = ?", (s,))
+        if not rows:
+            return {"found": False}
+        r = rows[0]
+        flag = lambda v: {"true": True, "false": False}.get(str(v), self.NOT_REPORTED)  # as the store decodes it
+        nr = self.NOT_REPORTED
+        record = {"title": r.get("title") or nr, "publisher": r.get("publisher") or nr, "licence_id": r.get("licence_id") or nr,
+                  "licence": {"attribution": flag(r.get("attribution")), "share_alike": flag(r.get("share_alike")),
+                              "commercial": flag(r.get("commercial"))},
+                  "modified": r.get("modified") or nr, "stated": self._open_data_stated(_json_dict(r.get("record_json"))),
+                  "retrieved_at": r.get("retrieved_at") or nr}
+        profile = None
+        for p in self.query(
+                "SELECT surveyed_at, metrics FROM step_runs WHERE slug = ? AND step_key = ? AND entity_type = ? "
+                "ORDER BY surveyed_at DESC, id DESC LIMIT 1", (s, self.OPEN_DATA_PROFILE_STEP, self.OPEN_DATA_ENTITY)):
+            m = _json_dict(p.get("metrics"))
+            dists = [d for d in m.get("distributions") or [] if isinstance(d, dict)]
+            profile = {"ran_at": m.get("ran_at") or p.get("surveyed_at"),
+                       "distributions": [{k: d[k] for k in self.OPEN_DATA_DISTRIBUTION_KEYS if k in d} for d in dists]}
+        results: dict[str, dict] = {}
+        for a in self.query(
+                "SELECT step_key, result_state, summary, measured_at, detail_json FROM step_annotations "
+                "WHERE entity_type = ? AND slug = ? ORDER BY measured_at DESC, id DESC", (self.OPEN_DATA_ENTITY, s)):
+            if a["step_key"] in results:        # the newest of each, as the dataset page reads it
+                continue
+            measures = _json_dict(_json_dict(_json_dict(a.get("detail_json")).get("additionalProperties")).get("measures"))
+            results[a["step_key"]] = {"state": a.get("result_state") or "", "summary": a.get("summary") or "",
+                                      "measured_at": str(a.get("measured_at") or ""), "measures": measures}
+        return {"found": True, "record": record, "profile": profile, "results": results}
+
     def filesystem_walk_not_walked(self, slug: str, run_id: str) -> dict | None:
         """The directories one walk run did not enter, by noise name (`{".git": 3, "node_modules": 12}`), from the stored
         walk row whose time is the run's. `{}` when the walk recorded the count and skipped nothing; None when no stored
