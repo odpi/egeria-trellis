@@ -22,13 +22,14 @@
 import { getStartCards, getStartCard, queueRepoScoutingScan, queueRepoReadCodeAgain, getFolderSurvey,
   queueFilesystemPress, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData,
   attachFilesystemRoot, runFilesystemStageSurvey, runDatabaseChain, runFilesystemWithPrerequisites,
-  removeInvestigationMember, withdrawPublishWait, acceptMountSource, startChangeCheck, listActivity } from '/static/re-api.js';
+  removeInvestigationMember, withdrawPublishWait, acceptMountSource, startChangeCheck, listActivity, getStartPress } from '/static/re-api.js';
 import { watchRuns } from '/static/next/run-watch.js';
 import { CHECK_WORDS } from '/static/next/change-checks.js';
 import { kindNoun, kindTitle } from '/static/next/kind-names.js';
 import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, askMessage, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { QUEUE_WORDS, pressLineOf, followPress } from '/static/next/fs-press-queue.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
+import { GROUP_LIMIT, GROUP_PRESSES, chooseResources, groupHtml, groupItems, runGroup, runHtml, storeClosed, storedClosed } from '/static/next/start-groups.js';
 import { ago } from '/static/next/format.js';
 import { detailsKey } from '/static/next/sections.js';
 
@@ -666,7 +667,7 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const stale = (st.stale && !(reasons[0] && reasons[0].kind === 'stale') ? `<div data-start-stale ${helpAttr(LINE_HELP.stale)} class="mt-[2px] text-provenance text-state-warn">${esc(`Stale: ${st.why}`)}</div>` : '')
     + (st.source_words ? `<div data-start-source class="mt-[2px] text-provenance text-ink-muted">${esc(st.source_words)}</div>` : '');
   const needsList = needs.length ? `<ul data-start-needs class="mt-s2">${needs.map(needHtml).join('')}</ul>` : '';
-  const said = (ui.line && !card.in_flight ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : '')
+  const said = (ui.line && ui.line !== ui.error && !card.in_flight ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : '')
     + (ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : '')
     + (ui.link ? `<div class="mt-[2px]"><button type="button" data-start-link="${linkAttr(ui.link)}" data-start-step-link ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.openSurveyStep)}</button></div>` : '');
   const nothing = !reasons.length && !card.in_flight && !ui.error && !(card.button && card.button.state === 'up_to_date')
@@ -828,24 +829,35 @@ export function controlsHtml(f) {
     </div></div>`;
 }
 
+/** The cards of a section or group, in the chosen layout. */
+function cardsHtml(items, f) {
+  const grid = f.layout === 'list' ? 'display: flex; flex-direction: column; gap: 0.5rem;' : 'grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));';
+  return `<div data-start-cards class="mt-s2 grid gap-s3" style="${grid}">
+      ${items.map((it) => cardShellHtml(it.head, { layout: f.layout, order: f.order })).join('')}</div>`;
+}
+
+/** The rows a "Needs you" group draws: its first few, or all of them once asked for. */
+const shownIn = (g, expanded) => (expanded.has(`needs:${g.id}`) ? g.items : g.items.slice(0, GROUP_LIMIT));
+
 /** One section: its heading, its cards (the first SECTION_LIMIT unless shown in full), and "Show all N". */
 export function sectionHtml(id, title, items, f, { expanded = false } = {}) {
   if (!items.length) return '';
   const shown = expanded ? items : items.slice(0, SECTION_LIMIT);
-  const grid = f.layout === 'list' ? 'display: flex; flex-direction: column; gap: 0.5rem;' : 'grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));';
   return `<section data-start-section="${id}" class="mt-s3">
     <h2 class="text-caps uppercase tracking-caps text-ink-muted">${esc(title)} ${countHtml(items.length)}</h2>
-    <div data-start-cards class="mt-s2 grid gap-s3" style="${grid}">
-      ${shown.map((it) => cardShellHtml(it.head, { layout: f.layout, order: f.order })).join('')}</div>
+    ${cardsHtml(shown, f)}
     ${items.length > shown.length ? `<button type="button" data-start-show-all="${id}" class="mt-s2 cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">Show all ${countHtml(items.length)}</button>` : ''}
   </section>`;
 }
 
 /** The sections for an arrangement: "Needs you" first, then the rest in the chosen order. */
-export function sectionsHtml(a, f, expanded = new Set()) {
+export function sectionsHtml(a, f, expanded = new Set(), { groups = null, closed = new Set(), running = false } = {}) {
   const restTitle = f.state === 'all' || f.state === 'needs' ? 'Everything else' : STATE_LABELS[f.state];
   const body = sectionHtml('added', START_WORDS.justAdded, a.added || [], f)
-    + sectionHtml('needs', STATE_LABELS.needs, a.needs, f, { expanded: expanded.has('needs') })
+    + (groups && a.needs.length ? `<section data-start-section="needs" class="mt-s3">
+        <h2 class="text-caps uppercase tracking-caps text-ink-muted">${esc(STATE_LABELS.needs)} ${countHtml(a.needs.length)}</h2>
+        ${groups.map((g) => { const shown = shownIn(g, expanded); return groupHtml(g, cardsHtml(shown, f), { open: !closed.has(g.id), shown: shown.length, running }); }).join('')}
+      </section>` : sectionHtml('needs', STATE_LABELS.needs, a.needs, f, { expanded: expanded.has('needs') }))
     + sectionHtml('rest', restTitle, a.rest, f, { expanded: expanded.has('rest') });
   if (body) return body;
   // Nothing matches, but there are resources: offer the way back to all of them, never a dead end (W3 re-walk).
@@ -875,6 +887,7 @@ export function startPageHtml(list, f = DEFAULT_FILTERS) {
         <div class="mt-s1 flex flex-col gap-s1"><div data-start-tabs-host></div><div data-start-disps-host></div></div>
       </details>
     </div>
+    <div data-start-group-host></div>
     <div data-start-sections></div></section>`;
 }
 
@@ -891,13 +904,13 @@ const databaseIo = (slug, name, onLine) => ({ start: () => runDatabaseChain(slug
  *  MATCH_STEPS). A database's is ONE queued server run. A file system's is its one queued press (it needs the person's
  *  Egeria session: queued where this server can hold it, else it runs in the request), followed to its end. */
 const MATCH_RUN_KINDS = { filesystem_match: 'filesystem', database_match: 'db' };
-async function matchClasses(kind, slug, steps, onLine, { prerequisites = false, reads = '', words = '' } = {}) {
+async function matchClasses(kind, slug, steps, onLine, { prerequisites = false, reads = '', words = '', confirmed = false } = {}) {
   const p = { stage: 'analysis', label: 'Data class match', steps: steps || [] };
   if (!p.steps.length) throw new Error('there is no data-class match to run');
   if (kind === 'db') return runStageSurvey(p, databaseIo(slug, 'match', onLine));
   if (prerequisites) {
     // T71-8a: Match's input is missing: the missing step runs first, in the same queued run, said before it starts.
-    const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.prereqTitle(words || 'both steps'),
+    const ok = confirmed || await inPageConfirm({ title: STAGE_SURVEY_WORDS.prereqTitle(words || 'both steps'),
       message: STAGE_SURVEY_WORDS.prereqAsk(reads, words), confirmLabel: STAGE_SURVEY_WORDS.prereqYes });
     if (!ok) return { cancelled: true, failed: [] };
     return runStageSurvey(p, { start: () => runFilesystemWithPrerequisites(slug, 'match-classes'), onLine });
@@ -925,7 +938,7 @@ export async function attachThenMayOverview(slug, onLine) {
   return '';
 }
 
-async function fileSystemOverview(slug, onLine, { attachFirst = false } = {}) {
+async function fileSystemOverview(slug, onLine, { attachFirst = false, confirmed = false } = {}) {
   if (attachFirst) {
     const stop = await attachThenMayOverview(slug, onLine);
     if (stop) return { failed: [stop], stopped: true, link: { type: 'filesystem', resource: slug, stage: 'scouting' } };
@@ -933,7 +946,7 @@ async function fileSystemOverview(slug, onLine, { attachFirst = false } = {}) {
   const view = await getFolderSurvey(slug);
   const p = stagePlanOf(view && view.stage_surveys, 'scouting');
   if (!p) throw new Error('this file system has no Scouting survey to run');
-  if (asksFirst(p)) {
+  if (asksFirst(p) && !confirmed) {
     const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.askTitle(p.label),
       message: askMessage(p, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
     if (!ok) return { cancelled: true, failed: [] };
@@ -951,10 +964,11 @@ function databaseOverview(slug, steps, onLine) {
 
 /** Run a card's button: the quick overview, "Survey again" (the same press) or "Re-import". Repositories queue their
  *  Scouting Scan and open data its re-read, and return at once (the card follows the activity row on its own timer);
- *  file systems and databases queue ONE server run of their Scouting steps and follow it to its end. */
-export async function runOverview(kind, slug, onLine = () => {}, run = '', steps = [], { attachFirst = false, button = {} } = {}) {
+ *  file systems and databases queue ONE server run of their Scouting steps and follow it to its end. `confirmed`: the
+ *  group window already said what it takes, so it is not asked again. */
+export async function runOverview(kind, slug, onLine = () => {}, run = '', steps = [], { attachFirst = false, button = {}, confirmed = false } = {}) {
   if (MATCH_RUN_KINDS[run] === kind) {
-    return matchClasses(kind, slug, steps, onLine, { prerequisites: !!button.prerequisites, reads: button.reads || '', words: button.words || '' });
+    return matchClasses(kind, slug, steps, onLine, { prerequisites: !!button.prerequisites, reads: button.reads || '', words: button.words || '', confirmed });
   }
   if (kind === 'open_data' || run === 'open_data_reimport') {
     // Re-import: the existing one-dataset re-read from its portal, queued; the card follows its activity row.
@@ -964,7 +978,7 @@ export async function runOverview(kind, slug, onLine = () => {}, run = '', steps
   }
   if (kind === 'repo' && run === READ_CODE_AGAIN) {
     // The quick overview reads no code, so it could not clear the change. What this reads and its cost are said first.
-    const ok = await inPageConfirm({ title: START_WORDS.readCodeTitle, message: button.reads || '', confirmLabel: START_WORDS.readCodeYes });
+    const ok = confirmed || await inPageConfirm({ title: START_WORDS.readCodeTitle, message: button.reads || '', confirmLabel: START_WORDS.readCodeYes });
     if (!ok) return { cancelled: true, failed: [] };
     const out = await queueRepoReadCodeAgain(slug);
     onLine(START_WORDS.started);
@@ -975,7 +989,7 @@ export async function runOverview(kind, slug, onLine = () => {}, run = '', steps
     onLine(START_WORDS.started);
     return { failed: [], activity_id: out && out.activity_id };
   }
-  if (kind === 'filesystem') return fileSystemOverview(slug, onLine, { attachFirst: attachFirst && run === 'filesystem_scouting_survey' });
+  if (kind === 'filesystem') return fileSystemOverview(slug, onLine, { attachFirst: attachFirst && run === 'filesystem_scouting_survey', confirmed });
   if (kind === 'db') return databaseOverview(slug, steps, onLine);
   throw new Error(`no quick overview for a ${kindNoun(kind)} yet`);
 }
@@ -992,7 +1006,9 @@ export function mountStart(host, deps = {}) {
   const heads = new Map();      // key -> list row
   const details = new Map();    // key -> card detail
   const ui = new Map();         // key -> { line, error, busy }
-  const expanded = new Set();   // sections shown in full
+  const expanded = new Set();   // sections and groups shown in full
+  const closed = storedClosed();   // the Needs you groups the person folded
+  let group = null;             // the group being run (start-groups.js runHtml), or what the last one did
   const timers = [];
   let page = null;
   let drawnSig = '';
@@ -1053,13 +1069,20 @@ export function mountStart(host, deps = {}) {
     page.querySelector('[data-start-owner-note]').textContent = !noOwner ? ''
       : noOwner === all.length ? START_WORDS.noOwnerAll : START_WORDS.noOwnerSome(noOwner);
     bindBar();
+    const groups = groupItems(a.needs, (key) => details.get(key));
     const shownKeys = (xs, id) => (expanded.has(id) ? xs : xs.slice(0, SECTION_LIMIT)).map((it) => it.key);
-    const sig = JSON.stringify([spot, f.layout, f.order, f.state, shownKeys(a.needs, 'needs'), shownKeys(a.rest, 'rest'),
+    const sig = JSON.stringify([spot, f.layout, f.order, f.state, groups.map((g) => [g.id, g.words, g.items.length, shownIn(g, expanded).map((it) => it.key)]), !!group && !group.over, shownKeys(a.rest, 'rest'),
       a.needs.length, a.rest.length, a.total ? a.reading > 0 : null]);
     if (!force && sig === drawnSig) return;
     drawnSig = sig;
     const sections = page.querySelector('[data-start-sections]');
-    sections.innerHTML = sectionsHtml(a, f, expanded);
+    sections.innerHTML = sectionsHtml(a, f, expanded, { groups, closed, running: !!group && !group.over });
+    sections.querySelectorAll('[data-start-group]').forEach((d) => d.addEventListener('toggle', () => {
+      if (!d.isConnected) return;
+      if (d.open) closed.delete(d.dataset.startGroup); else closed.add(d.dataset.startGroup);
+      storeClosed(closed);
+    }));
+    sections.querySelectorAll('[data-start-group-press]').forEach((b) => b.addEventListener('click', () => pressGroup(b.dataset.startGroupPress)));
     sections.querySelector('[data-start-empty-all]')?.addEventListener('click', () => setFilters({ state: 'all', kind: 'all', q: '' }));
     sections.querySelectorAll('[data-start-show-all]').forEach((b) => b.addEventListener('click', () => {
       expanded.add(b.dataset.startShowAll);
@@ -1100,22 +1123,57 @@ export function mountStart(host, deps = {}) {
     if (alive()) { paint(key); scheduleRender(); }
   };
 
-  const press = async (key, run = '') => {
+  /** Start a card's own press and follow it. Resolves how it ended, for a group: { failed: words or '', refused, waiting }
+   *  (`waiting`: no worker has picked it up). */
+  const press = async (key, run = '', { confirmed = false } = {}) => {
     const head = heads.get(key);
+    let refused = false;
     const u = { line: STAGE_SURVEY_WORDS.running, error: '', busy: true };
     ui.set(key, u);
     paint(key);
     try {
       const b = (details.get(key) || {}).button || {};
       const out = await runOverview(head.kind, head.slug, (words) => { u.line = words; if (alive()) paint(key); }, run, b.steps || [],
-        { attachFirst: !!b.attach_first, button: b });
+        { attachFirst: !!b.attach_first, button: b, confirmed });
+      if (confirmed && out && out.activity_id) {
+        // One at a time: a queued run is followed to its end here, not left to the card's timer.
+        const { entry, unclaimed } = await followPress(out.activity_id, { onTick: (e) => { u.line = pressLineOf(e); if (alive()) paint(key); } });
+        const f = unclaimed ? QUEUE_WORDS.unclaimed : (activityFailure(entry) ? failureText(activityFailure(entry)) : '');
+        if (f) u.error = f;
+        u.line = '';
+      }
       if (out && out.failed && out.failed.length) u.error = out.failed.join(' · ');
       if (out && out.stopped) { u.link = out.link || null; u.line = ''; }
     } catch (e) {
+      refused = !!e && (e.status === 403 || e.status === 409);
       u.error = START_WORDS.runFailed((e && e.message) || String(e));
     }
     u.busy = false;
     await readCard(key);
+    return { failed: u.error, refused, waiting: u.error.includes(QUEUE_WORDS.unclaimed) };
+  };
+
+  const drawGroup = () => {
+    if (!alive()) return;
+    const at = page.querySelector('[data-start-group-host]');
+    at.innerHTML = runHtml(group);
+    at.querySelector('[data-start-group-stop]')?.addEventListener('click', () => { group.stop = true; drawGroup(); });
+    at.querySelector('[data-start-group-close]')?.addEventListener('click', () => { group = null; drawGroup(); });
+    scheduleRender();
+  };
+
+  // W2c H4: one press for a whole group. Listed with what each takes, started only once confirmed, one at a time.
+  const pressGroup = async (id) => {
+    if ((group && !group.over) || !GROUP_PRESSES[id]) return;
+    const g = groupItems(arrange(items(), f).needs, (key) => details.get(key)).find((x) => x.id === id);
+    if (!g) return;
+    const name = (key) => (heads.get(key) || {}).name || key;
+    const chosen = await chooseResources({ words: g.words, items: g.items.map((it) => ({ key: it.key, name: it.head.name })),
+      read: (key) => { const h = heads.get(key); return getStartPress(h.kind, h.slug); } });
+    if (!chosen || !alive() || (group && !group.over)) return;
+    group = { words: g.words, total: chosen.length, results: [], name: '', stop: false, over: false };
+    await runGroup(group, chosen, id, { alive, name, draw: drawGroup,
+      card: async (key) => { await readCard(key); return details.get(key); }, press: (key, run) => press(key, run, { confirmed: true }) });
   };
 
   // Check for changes: asks the source, surveys nothing. The card is read again after, so its line, its stale state and
@@ -1255,6 +1313,7 @@ export function mountStart(host, deps = {}) {
     page = host.querySelector('[data-start-page]');
     drawnSig = '';
     bindPage();
+    drawGroup();
     render({ force: true });
   };
 

@@ -437,6 +437,9 @@ export const getStartCards = (investigation = '') =>
   get(`/api/start${investigation ? `?investigation=${encodeURIComponent(investigation)}` : ''}`);
 /** One card: numbers, status line, needs-you lines, the button, and whether a run is in flight. */
 export const getStartCard = (kind, slug) => get(`/api/start/${encodeURIComponent(kind)}/${encodeURIComponent(slug)}`);
+/** What one card's Survey again or Match would run, what it takes and whether this person may start it (start_press).
+ *  Starts nothing. `{ state, run, prerequisites, may, why, words, seconds, ask }`. */
+export const getStartPress = (kind, slug) => get(`/api/start/${encodeURIComponent(kind)}/${encodeURIComponent(slug)}/press`);
 /** Withdraw a publish that waits for a private investigation's owner (routes/start.py). Writes a close row; nothing is
  *  deleted. `{ withdrawn, activity_id }`. */
 export const withdrawPublishWait = (kind, slug, waitId) =>
