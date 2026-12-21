@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import functools
 import os
-import re
 from pathlib import Path
 
 import yaml
@@ -109,22 +108,15 @@ PROFILES_DIR_UNNAMED = "this install's profiles folder"
 
 def for_viewer(state: dict, available: list[dict], *, admin: bool) -> tuple[dict, list[dict]]:
     """The folder's state and the profile list as a viewer may read them. An admin reads them as they are. Anyone else
-    never reads the host path of the profiles folder (W2b part 5, G-6): `path` is blank, and the folder is named in
-    words wherever the state's words or a profile's own (`reason`, `note`, `shadowed_by`) held it."""
+    never reads the host path of a profile folder (W2b part 5, G-6): `path` is blank, and each known folder (the install's,
+    trellis's, pyegeria's shipped one: `known_folders`) is named in words wherever the state's words or a profile's own
+    (`reason`, `note`, `shadowed_by`) held it."""
     if admin:
         return state, available
-    paths = {str(state.get("path") or "")}
-    if state.get("path"):
-        try:
-            paths.add(str(Path(state["path"]).resolve()))
-        except OSError:
-            pass
-    paths = sorted((x for x in paths if x), key=len, reverse=True)
+    folders = known_folders(state)
 
     def unnamed(text: str) -> str:
-        for x in paths:
-            text = text.replace(x, PROFILES_DIR_UNNAMED)
-        return text
+        return _replace_folders(text, folders, keep_words=True)
 
     shown_state = {**state, "path": "", "words": unnamed(str(state.get("words") or ""))}
     shown = [{**p, "path": "", "reason": unnamed(str(p.get("reason") or "")), "note": unnamed(str(p.get("note") or "")),
@@ -225,13 +217,40 @@ def check(profile_ids) -> list[str]:
     return ids
 
 
-_FOLDER_OF_A_FILE = re.compile(r"(?:[A-Za-z]:)?(?:[/\\][^\s:'\"/\\]+)+[/\\]([^\s:'\"/\\]+)")
+def known_folders(state: dict | None = None) -> dict[str, str]:
+    """The folders a profile's file can be in, each with the words that name it: pyegeria's shipped profiles, trellis's
+    own, and the install's own folder when one is set. Each as given and as resolved, without a trailing separator."""
+    from pyegeria.layout import SHIPPED_DIR
+
+    state = profiles_dir_state() if state is None else state
+    out: dict[str, str] = {}
+    for folder, words in ((SHIPPED_DIR, "pyegeria's shipped profiles"), (trellis_profiles_dir(), "trellis's profiles"),
+                          (state.get("path") or "", PROFILES_DIR_UNNAMED)):
+        if not folder:
+            continue
+        found = {str(folder)}
+        try:
+            found.add(str(Path(folder).resolve()))
+        except OSError:
+            pass
+        out.update({x.rstrip("/\\"): words for x in found if x.rstrip("/\\")})
+    return out
+
+
+def _replace_folders(text: str, folders: dict[str, str], *, keep_words: bool) -> str:
+    """Each known folder taken out of `text`, longest first (a folder inside another is matched before it): a path into
+    it keeps only what is below the folder, and the folder alone becomes its words."""
+    for folder in sorted(folders, key=len, reverse=True):
+        for sep in ("/", "\\"):
+            text = text.replace(folder + sep, f"{folders[folder]}/" if keep_words else "")
+        text = text.replace(folder, folders[folder])
+    return text
 
 
 def without_folders(text: str) -> str:
-    """`text` with each file path cut to the file's own name: a refusal names the profile file, never the folder it is
-    in on this host."""
-    return _FOLDER_OF_A_FILE.sub(r"\1", text or "")
+    """`text` with every path into a known profile folder cut to the file's own name: a refusal names the profile file,
+    never the folder it is in on this host."""
+    return _replace_folders(text or "", known_folders(), keep_words=False)
 
 
 def save(registry, slug: str, profile_ids, *, author: str) -> dict:

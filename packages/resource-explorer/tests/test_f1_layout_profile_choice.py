@@ -508,10 +508,33 @@ def test_a_broken_profile_is_listed_with_its_reason_and_cannot_be_chosen(api, re
     assert str(own_dir) not in r.text and str(own_dir.resolve()) not in r.text and "half.yaml" in detail["reasons"]["half"]
 
 
-def test_a_path_in_a_refusal_keeps_only_the_files_own_name():
-    assert lpc.without_folders("/srv/re/profiles/half.yaml: missing key") == "half.yaml: missing key"
-    assert lpc.without_folders("'a': C:\\re\\p\\a.yaml and /x/y/b.yaml") == "'a': a.yaml and b.yaml"
+def test_a_path_in_a_refusal_keeps_only_the_files_own_name(monkeypatch):
+    folders = {"/Users/me/Library/Application Support/re/profiles": lpc.PROFILES_DIR_UNNAMED,
+               "/Users/me/My Profiles": "trellis's profiles", "/opt/py/layout/profiles": "pyegeria's shipped profiles"}
+    monkeypatch.setattr(lpc, "known_folders", lambda state=None: folders)
+    assert lpc.without_folders("/Users/me/Library/Application Support/re/profiles/half.yaml: missing key") == \
+        "half.yaml: missing key"
+    assert lpc.without_folders("'a': /Users/me/My Profiles/a.yaml and /opt/py/layout/profiles/b.yaml") == \
+        "'a': a.yaml and b.yaml"
     assert lpc.without_folders("no path here") == "no path here"
+
+
+def test_a_viewer_never_reads_a_shipped_or_trellis_folder_either(monkeypatch):
+    folders = {"/opt/py/layout/profiles": "pyegeria's shipped profiles", "/w/trellis layout/profiles": "trellis's profiles"}
+    monkeypatch.setattr(lpc, "known_folders", lambda state=None: folders)
+    rows = [{"id": "x", "path": "/opt/py/layout/profiles/x.yaml", "reason": "/w/trellis layout/profiles/x.yaml: bad",
+             "note": "", "shadowed_by": []}]
+    _, shown = lpc.for_viewer({"path": "", "words": ""}, rows, admin=False)
+    assert shown[0]["path"] == "" and shown[0]["reason"] == "trellis's profiles/x.yaml: bad"
+
+
+def test_the_known_folders_are_the_shipped_trellis_and_install_ones(tmp_path):
+    from pyegeria.layout import SHIPPED_DIR
+
+    got = lpc.known_folders({"path": str(tmp_path / "mine")})
+    assert got[str(SHIPPED_DIR).rstrip("/")] == "pyegeria's shipped profiles"
+    assert got[str(lpc.trellis_profiles_dir()).rstrip("/")] == "trellis's profiles"
+    assert got[str(tmp_path / "mine")] == lpc.PROFILES_DIR_UNNAMED
 
 
 def test_a_shipped_profile_that_fails_is_listed_with_its_reason_not_hidden(monkeypatch):
