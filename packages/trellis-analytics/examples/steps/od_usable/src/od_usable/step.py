@@ -9,31 +9,45 @@ OLD_HOST = ("this Resource Explorer cannot give an add-on a dataset's facts: it 
             "or later (the open_data_facts read)")
 
 
+def _said(value):
+    return "" if value in (None, "", "not_reported") else str(value)
+
+
 def _years(text):
     found = [int(y) for y in re.findall(r"(?<!\d)(\d{4})(?!\d)", str(text or ""))]
     return (min(found), max(found)) if found else None
 
 
 def _scope(facts):
-    """(period years, basis, {place: its own years or None}) from the profile's scope facts, else the record's."""
-    cols = [c for d in (facts.get("profile") or {}).get("distributions") or []
-            for c in (d.get("scope_facts") or {}).get("columns") or []]
+    """(period years, basis, places, whole, why places are unknown) from the profile's scope facts, else the record's.
+    places: {code: its own years, "no date" or None}; whole: every file was read whole, so a code not found is absent."""
+    dists = (facts.get("profile") or {}).get("distributions") or []
+    cols = [c for d in dists for c in (d.get("scope_facts") or {}).get("columns") or []]
+    whole = bool(dists) and all((d.get("scope_facts") or {}).get("read") == "whole" for d in dists)
     dates = [c for c in cols if c.get("kind") == "date" and c.get("earliest")]
-    places = {}
-    for c in (c for c in cols if c.get("kind") == "place_code"):
+    codes = [c for c in cols if c.get("kind") == "place_code"]
+    places, why = {}, ""
+    for c in codes:
         by_code = (c.get("periods") or {}).get("by_code") or {}
-        places.update({code: _years(f"{p['earliest']} {p['latest']}") if p.get("earliest") else None
+        places.update({code: _years(f"{p['earliest']} {p['latest']}") if p.get("earliest") else "no date"
                        for code, p in by_code.items()} or dict.fromkeys(c.get("codes") or []))
+    if not dists:
+        why = "the data was not profiled"
+    elif codes and not places:
+        why = "the data has more place codes than are kept (over 50)"
+    elif not codes:
+        why = "no place code column in what was read" + ("" if whole else "; what was not read may hold one")
     if dates:
         best = max(dates, key=lambda c: c.get("dated") or 0)
-        return _years(f"{best['earliest']} {best['latest']}"), "found", places
-    stated = str(facts["record"]["stated"]["period"] or "")
+        return _years(f"{best['earliest']} {best['latest']}"), "found", places, whole, why
+    stated = _said(facts["record"]["stated"]["period"])
     # One stated date ("2000") may be a start or an end: the record's words do not say which, so it is not a span.
-    return (_years(stated) if " to " in stated else None), "stated", places
+    span = _years(stated)
+    return (span if span and span[0] != span[1] or " to " in stated else None), "stated", places, whole, why
 
 
 def _judge(facts, need):
-    period, basis, places = _scope(facts)
+    period, basis, places, whole, why = _scope(facts)
     marked = "" if basis == "found" else " (stated, not measured)"
     no, unsure, part = [], [], []
     if need["commercial"]:
@@ -46,20 +60,24 @@ def _judge(facts, need):
         (n0, n1), d = need["period"], period
         lo, hi = (max(n0, d[0]), min(n1, d[1])) if d else (None, None)
         if not d:
-            said = facts["record"]["stated"]["period"]
+            said = _said(facts["record"]["stated"]["period"])
             unsure.append(f"the publisher states only '{said}', not a start and an end, and the data was not profiled"
                           if said and basis == "stated" else "no period was found in the data or stated")
         elif lo > hi:
             no.append(f"covers {d[0]} to {d[1]}{marked}, none of {n0} to {n1}")
         elif (lo, hi) != (n0, n1):
             part.append(f"covers {lo} to {hi} of {n0} to {n1}{marked}")
+    stated_places = _said(facts["record"]["stated"]["places"]) or "nothing"
     for p in need["places"]:
-        if not places:
-            unsure.append(f"{p}: no place codes in the data (the publisher states: {facts['record']['stated']['places']})")
+        own = places.get(p)
+        if why:
+            unsure.append(f"{p}: {why} (the publisher states: {stated_places})")
         elif p not in places:
-            no.append(f"no rows for {p}")
-        elif need["period"] and places[p] and (places[p][0] > need["period"][0] or places[p][1] < need["period"][1]):
-            part.append(f"{p} only {places[p][0]} to {places[p][1]}")
+            (no if whole else unsure).append(f"no rows for {p}" + ("" if whole else " in what was read; what was not read may hold some"))
+        elif need["period"] and own == "no date":
+            unsure.append(f"{p}: no date read in its rows")
+        elif need["period"] and own and (own[0] > need["period"][0] or own[1] < need["period"][1]):
+            part.append(f"{p} only {own[0]} to {own[1]}")
     verdict = "not usable" if no else "could not tell" if unsure else "usable in part" if part else "usable"
     return verdict, no, unsure, part, period, basis
 
