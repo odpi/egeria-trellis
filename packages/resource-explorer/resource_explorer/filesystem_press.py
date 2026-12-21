@@ -52,9 +52,11 @@ CONTENT_WORDS = {"heads": "narrative heads", "hashes": "content hashes"}
 def label(target: dict) -> str:
     """The press's words on its activity entry: "Detail every file", "Detail every file with content hashes (Assessment survey, step 1 of 6)".
     No " · " inside: the entry's summary is split on it."""
-    from resource_explorer.filesystem_stage_surveys import chain_label, chain_of
+    from resource_explorer.filesystem_stage_surveys import EGERIA_SURVEY_PRESS, chain_label, chain_of
 
     what = WHAT.get(target.get("press"), "Press")
+    if target.get("press") == "survey" and target.get("egeria_survey"):
+        what = EGERIA_SURVEY_PRESS
     if target.get("press") == "stage-survey":
         from resource_explorer.filesystem_stage_surveys import STAGE_LABEL
 

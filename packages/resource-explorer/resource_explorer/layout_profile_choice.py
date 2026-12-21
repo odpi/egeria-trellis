@@ -105,7 +105,7 @@ PROFILES_DIR_UNNAMED = "this install's profiles folder"
 def for_viewer(state: dict, available: list[dict], *, admin: bool) -> tuple[dict, list[dict]]:
     """The folder's state and the profile list as a viewer may read them. An admin reads them as they are. Anyone else
     never reads the host path of the profiles folder (W2b part 5, G-6): `path` is blank, and the folder is named in
-    words wherever the state's words or a profile's reason held it."""
+    words wherever the state's words or a profile's own (`reason`, `note`, `shadowed_by`) held it."""
     if admin:
         return state, available
     paths = {str(state.get("path") or "")}
@@ -122,7 +122,8 @@ def for_viewer(state: dict, available: list[dict], *, admin: bool) -> tuple[dict
         return text
 
     shown_state = {**state, "path": "", "words": unnamed(str(state.get("words") or ""))}
-    shown = [{**p, "path": "", "reason": unnamed(str(p.get("reason") or ""))} for p in available]
+    shown = [{**p, "path": "", "reason": unnamed(str(p.get("reason") or "")), "note": unnamed(str(p.get("note") or "")),
+              "shadowed_by": [unnamed(str(x)) for x in p.get("shadowed_by") or []]} for p in available]
     return shown_state, shown
 
 
