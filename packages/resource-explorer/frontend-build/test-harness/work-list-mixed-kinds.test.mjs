@@ -31,7 +31,7 @@ const QUESTIONS = {
 const MEMBERS = [{ entity_slug: 'r1', entity_type: 'repo' }, { entity_slug: 'r2', entity_type: 'repo' },
   { entity_slug: 'd1', entity_type: 'database' }];
 
-let CALLS; let GETS; let PER_KIND = null;
+let CALLS; let GETS; let PER_KIND = null; let STATES = null; let FACTS = null; let SET = null;
 
 function stubBackend() {
   globalThis.fetch = async (url, options = {}) => {
@@ -46,6 +46,7 @@ function stubBackend() {
         not_run: [{ entity_type: 'database', count: 1, words: 'no analysis chosen for the 1 database member(s)' }] });
     }
     if (u.includes('/api/work-lists/runs/sets/')) {
+      if (SET) return ok(SET);
       return ok({ counts: { succeeded: 2 }, finished: 2, total: 2, complete: true, unrecognised_states: [], runs: [] });
     }
     if (u.startsWith('/api/work-lists/') && !u.startsWith('/api/work-lists/runs')) {
@@ -65,6 +66,8 @@ function stubBackend() {
       const qs = new URLSearchParams(u.split('?')[1]);
       const slugs = qs.get('slugs').split(',');
       const ids = (qs.get('analysis_ids') || '').split(',');
+      if (qs.get('states_only') && STATES) return ok({ states: STATES });
+      if (!qs.get('states_only') && FACTS) return FACTS(slugs, ok);
       if (qs.get('states_only')) {
         return ok({ states: Object.fromEntries(slugs.map((s) => [s, Object.fromEntries(ids.map((a) => [a,
           { has_results: true, measured_at: '2026-10-20T00:00:00Z' }]))])) });
@@ -216,4 +219,74 @@ test('a list of one kind has no chips and reads exactly as before', async () => 
   assert.equal(document.querySelectorAll('[data-kind-chip]').length, 0);
   assert.deepEqual(columns(document), ['Which resources overlap with this one?', 'How many tables?']);
   assert.ok(document.querySelector('#wl-actions #wl-analysis'));
+});
+
+/* ── W2b addendum, part 4: what an absence is ─────────────────────────── */
+
+const DAY = (n) => new Date(Date.now() - n * 86400000).toISOString();
+async function withData({ states, facts, set }, run) {
+  STATES = states || null; FACTS = facts || null; SET = set || null;
+  try { return await run(await setUp()); } finally { STATES = null; FACTS = null; SET = null; }
+}
+const noFacts = (slugs, ok) => ok({ subjects: {} });
+const emptyFacts = (slugs, ok) => ok({ subjects: Object.fromEntries(slugs.map((s) => [s, []])) });
+
+test('the digest says each reason for no answer in its own words, not one key for three', async () => {
+  await withData({ facts: noFacts, states: { r1: { repo_overlap: { has_results: false, certain_never_run: true } },
+    r2: { repo_overlap: { has_results: false } }, d1: { db_overlap: { has_results: true, measured_at: DAY(1) } } } }, ({ document }) => {
+    const rest = text(document.querySelector('[data-digest-rest]'));
+    assert.equal(rest, '1 not run · 1 could not be read');
+    assert.doesNotMatch(text(document.querySelector('#wl-digest')), /not run · RE can't answer yet · unread/);
+  });
+});
+
+test('"Bring up to date" does not say there is nothing to refresh while some states are unknown', async () => {
+  const cur = { has_results: true, measured_at: DAY(1) };
+  await withData({ states: { r1: { repo_overlap: cur }, r2: { repo_overlap: { has_results: false } },
+    d1: { db_overlap: { has_results: true, measured_at: '' } } } }, async ({ document }) => {
+    document.querySelector('[data-kind-chip="repo"]').click();
+    await tick(250);
+    document.querySelector('[data-act="refresh"]').click();
+    const body = text(document.querySelector('#wl-detail-body'));
+    assert.doesNotMatch(body, /nothing to refresh/);
+    assert.ok(document.querySelector('[data-plan-unknown]'), body);
+  });
+  await withData({ states: { r1: { repo_overlap: cur, repository_health: cur }, r2: { repo_overlap: cur, repository_health: cur } } }, async ({ document }) => {
+    document.querySelector('[data-kind-chip="repo"]').click();
+    await tick(250);
+    document.querySelector('[data-act="refresh"]').click();
+    assert.match(text(document.querySelector('#wl-detail-body')), /are current, so there is nothing to refresh/);
+  });
+});
+
+test('an opened cell with nothing to read says per analysis whether it ran', async () => {
+  await withData({ facts: emptyFacts, states: { r1: { repo_overlap: { has_results: false, certain_never_run: true } },
+    r2: { repo_overlap: { has_results: true, measured_at: DAY(1) } }, d1: { db_overlap: { has_results: true, measured_at: DAY(1) } } } },
+  async ({ document }) => {
+    document.querySelector('#wl-grid button[data-cell="r1"]').click();
+    await tick(60);
+    assert.equal(text(document.querySelector('[data-nothing-stored]')), 'repo_overlap: not run on this resource yet');
+    document.querySelector('#wl-grid button[data-cell="r2"]').click();
+    await tick(60);
+    assert.equal(text([...document.querySelectorAll('[data-nothing-stored]')].at(-1)), 'repo_overlap: has stored results, but reading them returned nothing');
+  });
+});
+
+test('a row with no answers says why instead of a dash', async () => {
+  await withData({ facts: noFacts }, ({ document }) => {
+    const last = text([...document.querySelector('#wl-grid button[data-res="r1"]').closest('tr').querySelectorAll('td.tnum')].at(-1));
+    assert.match(last, /^could not be read/);
+  });
+});
+
+test('a finished batch names every state it ended in, so the counts add up', async () => {
+  await withData({ set: { counts: { succeeded: 11, failed: 1, cancelled: 2 }, finished: 14, total: 14, complete: true,
+    unrecognised_states: [], runs: [] } }, async ({ document }) => {
+    document.querySelector('[data-act="run-per-kind"]').click();
+    await tick(60);
+    document.querySelector('[data-per-kind="repo"]').value = 'repository_health';
+    document.querySelector('#wl-detail-body [data-act="go"]').click();
+    await tick(300);
+    assert.match(document.body.textContent.replace(/\s+/g, ' '), /finished — 11 succeeded, 1 failed, 2 cancelled/);
+  });
 });

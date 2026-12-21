@@ -1192,6 +1192,7 @@ async function loadGrid(ctx) {
     const states = {};
     for (const g of groups) Object.assign(states, (await getBulkStates(g.slugs, g.needed, g.kind)).states || {});
     grid.states = states;
+    grid.statesError = null;
     renderGrid();
   } catch (err) {
     grid.statesError = err.message;
@@ -1353,6 +1354,13 @@ function renderNarrow(host, wl, qs) {
     const ss = (q.analysis_ids || []).map((a) => per[a]?.measured_at || '').filter(Boolean);
     return ss.length ? ss.sort()[0] : '';
   };
+  // A row's date, or why there is none.
+  const whenWords = (q) => {
+    const iso = stampOf(q);
+    if (iso) return ago(iso);
+    if (stateOf(q) === 'unknown') return unreadWords(slug);
+    return (q.analysis_ids || []).some((a) => per[a]?.has_results) ? 'no date recorded' : '—';
+  };
   const isUnresolved = (q) => ['unrun', 'human', 'unknown', 'no-surveyor'].includes(stateOf(q));
   const isStale = (q) => {
     const d = daysSince(stampOf(q));
@@ -1394,18 +1402,18 @@ function renderNarrow(host, wl, qs) {
     ${list.length ? `<ul class="m-0 list-none p-0">
       ${list.map(({ q, i }) => {
         const c = CELL[stateOf(q)] || CELL.unclassified;
-        const iso = stampOf(q);
         return `<li class="border-b border-rule">
           <button type="button" data-cell="${esc(slug)}" data-q="${i}"
             class="flex w-full items-baseline gap-s2 border-0 bg-transparent px-0 py-s2 text-left">
             <span class="w-[16px] shrink-0 ${c.tone} font-glyph">${c.glyph}</span>
             <span class="min-w-0 flex-1">
               <span class="text-answer text-ink">${esc(q.question)}</span>
-              <span class="block text-provenance text-ink-muted">${esc(c.label)}</span>
+              <span class="block text-provenance text-ink-muted">${
+                esc(stateOf(q) === 'unknown' ? unreadWords(slug) : c.label)}</span>
             </span>
             <span class="tnum shrink-0 text-provenance ${
               isStale(q) ? 'text-state-warn' : 'text-ink-muted'}">${
-              iso ? esc(ago(iso)) : '—'}</span>
+              esc(whenWords(q))}</span>
           </button>
         </li>`;
       }).join('')}
@@ -1518,9 +1526,16 @@ const DIGEST_TONE = {
 // `rule` is a full colour value, not channels (translucent in Dark and Light).
 const DIGEST_REST = 'var(--wl-none, var(--c-rule, rgb(201 198 191)))';
 
+/** Why a resource has no state to show: the read failed, it is still going, or it has not been made. */
+function unreadWords(slug) {
+  if (grid.rows.get(slug)?.error || grid.bgErrors.get(slug) || grid.statesError) return 'could not be read';
+  return !Object.keys(grid.states || {}).length || grid.bgRemaining ? 'still reading' : 'not read';
+}
+
 /** State counts for one question across the given members. */
 function columnDigest(members, q0) {
   const counts = {};
+  const unread = {};           // the unknown ones, by why
   let unresolved = 0;
   for (const m of members) {
     const q = qFor(q0, m);
@@ -1537,11 +1552,12 @@ function columnDigest(members, q0) {
     else if (ids.every((a) => per[a]?.certain_never_run)) st = 'unrun';
     else st = 'unknown';
     counts[st] = (counts[st] || 0) + 1;
+    if (st === 'unknown') { const w = unreadWords(slug); unread[w] = (unread[w] || 0) + 1; }
     // "Unresolved" means nobody has an answer yet — NOT that the answer is
     // uncomfortable. `nothing` is a result; `stored` is one we have not read.
     if (['unrun', 'human', 'unknown', 'no-surveyor'].includes(st)) unresolved += 1;
   }
-  return { counts, unresolved };
+  return { counts, unread, unresolved };
 }
 
 function digestHtml(members, qs) {
@@ -1549,6 +1565,10 @@ function digestHtml(members, qs) {
   const rows = qs.map((q, i) => ({ q, i, ...columnDigest(members, q) }))
     .sort((a, b) => b.unresolved - a.unresolved);
   const total = members.length;
+  // The states the bar draws as one grey length, each said in its own words under the question.
+  const restWords = (counts, unread) => [['unrun', 'not run'], ['no-surveyor', "RE can't answer yet"],
+    ['unclassified', 'unclassified'], ...Object.keys(unread).map((w) => [w, w])]
+    .map(([k, w]) => [k, w, counts[k] || unread[k]]).filter(([, , n]) => n).map(([, w, n]) => `<span class="tnum">${n}</span> ${esc(w)}`).join(' · ');
   const bar = (counts) => {
     const order = ['answered', 'nothing', 'partial', 'stored', 'human'];
     const seg = order.filter((k) => counts[k]).map((k) =>
@@ -1572,7 +1592,8 @@ function digestHtml(members, qs) {
         ${rows.map((r) => `<button type="button" data-digest="${r.i}"
           class="flex w-full items-center gap-s2 border-0 bg-transparent px-0 py-[4px] text-left text-caveat text-ink hover:bg-ink/5">
           <span class="tnum min-w-[1.5rem] shrink-0 text-right font-mono text-ink-muted">${r.i + 1}</span>
-          <span class="min-w-0 flex-1 truncate">${esc(r.q.question)}</span>
+          <span class="min-w-0 flex-1"><span class="block truncate">${esc(r.q.question)}</span>${
+            restWords(r.counts, r.unread) ? `<span data-digest-rest class="block text-provenance text-ink-muted">${restWords(r.counts, r.unread)}</span>` : ''}</span>
           <span class="wl-bar flex h-[9px] w-[160px] shrink-0 overflow-hidden rounded-[2px]">${bar(r.counts)}</span>
           <span class="tnum min-w-[2.2rem] shrink-0 text-right ${
             r.unresolved ? 'text-accent-ink' : 'text-ink-muted'}">${r.unresolved}</span>
@@ -1584,7 +1605,7 @@ function digestHtml(members, qs) {
           .map(([k, label]) => `<span><i style="display:inline-block;width:9px;height:9px;
             border-radius:2px;margin-right:5px;background:${DIGEST_TONE[k]}"></i>${esc(label)}</span>`).join('')}
         <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;
-          margin-right:5px;background:${DIGEST_REST}"></i>not run · RE can't answer yet · unread</span>
+          margin-right:5px;background:${DIGEST_REST}"></i>no answer to show: the reason is under each question</span>
       </div>
     </details>`;
 }
@@ -1946,7 +1967,7 @@ click for the latest results">${c.glyph}</button></td>`;
     </td>
     ${cells}
     <td class="p-[6px] tnum text-ink-muted">${
-      answered === null ? '—' : `${answered} of ${qs.length}`}${
+      answered === null ? esc(unreadWords(slug)) : `${answered} of ${qs.length}`}${
       // A row's age signal is a COUNT, not a date and not a span. A span is
       // two dates to interpret in a narrow column, where the first reads as
       // "the" date; a count is a plain fact about the row — how many of its
@@ -2093,6 +2114,7 @@ function refreshPlan(slugs) {
   // the same failure the cells were fixed for: the fast path must not report
   // certainty it does not have, and "never run" is a claim, not a default.
   let unknown = 0;
+  let undated = 0;             // has results, but no date to judge their age by
   for (const slug of slugs) {
     const per = grid.states?.[slug] || {};
     for (const aid of ids) {
@@ -2103,15 +2125,16 @@ function refreshPlan(slugs) {
       if (!v) { unknown += 1; continue; }
       if (!v.has_results) {
         if (v.certain_never_run) never.set(aid, [...(never.get(aid) || []), slug]);
+        else unknown += 1;
         continue;
       }
       const d = daysSince(v.measured_at);
-      if (d === null) continue;    // has results but no usable date: not evidence of age
+      if (d === null) { undated += 1; continue; }    // has results but no usable date: not evidence of age
       if (d >= STALE_DAYS) stale.set(aid, [...(stale.get(aid) || []), slug]);
       else current += 1;
     }
   }
-  return { stale, never, current, unknown };
+  return { stale, never, current, unknown, undated };
 }
 
 /* ── When the digest is the primary view ──────────────────────────────────
@@ -2222,12 +2245,20 @@ function openRefreshPlan(ctx) {
 
   const staleCount = planSize(plan.stale);
   const neverCount = planSize(plan.never);
+  const unknownHtml = `${plan.unknown ? `<p class="mt-s2" data-plan-unknown><span class="tnum">${plan.unknown}</span>
+      pair(s) have no state read yet, so whether they have ever run is
+      <em>unknown</em>, not no. They are left out — this plan will not claim a
+      first run for something it has not looked at.</p>` : ''}${
+    plan.undated ? `<p class="mt-s2" data-plan-undated><span class="tnum">${plan.undated}</span>
+      measurement(s) have no date recorded, so their age is unknown. They are left out.</p>` : ''}`;
   if (!staleCount && !neverCount) {
-    body.innerHTML = `<p>Nothing here was measured more than
+    const all = !plan.unknown && !plan.undated;
+    body.innerHTML = `<p>${all ? 'Nothing here' : 'Nothing with a known date here'} was measured more than
       <span class="tnum">${STALE_DAYS}</span> days ago.
       <span class="tnum">${plan.current}</span> measurement(s) across
-      <span class="tnum">${slugs.length}</span> resource(s) are current, so
-      there is nothing to refresh.</p>`;
+      <span class="tnum">${slugs.length}</span> resource(s) are current${
+        all ? `, so
+      there is nothing to refresh` : ''}.</p>${unknownHtml}`;
     return;
   }
 
@@ -2243,10 +2274,7 @@ function openRefreshPlan(ctx) {
       : `<p>Nothing is stale.</p>`}
     ${plan.current ? `<p class="mt-s2"><span class="tnum">${plan.current}</span>
       measurement(s) are already current and will be skipped.</p>` : ''}
-    ${plan.unknown ? `<p class="mt-s2"><span class="tnum">${plan.unknown}</span>
-      pair(s) have no state read yet, so whether they have ever run is
-      <em>unknown</em>, not no. They are left out — this plan will not claim a
-      first run for something it has not looked at.</p>` : ''}
+    ${unknownHtml}
     ${neverCount ? `
       <p class="mt-s2">
         <label><input type="checkbox" id="wl-incl-never"> also run the
@@ -2435,8 +2463,12 @@ async function openCellDetail(slug, qi, ctx) {
     renderGrid();
   }
   if (!facts.length) {
-    body.innerHTML = why + `<p>Nothing stored for ${esc(ids.join(', '))} on this
-      resource.</p>`;
+    // Said per analysis: "never ran" and "ran, and the read returned nothing" are different answers.
+    const per = grid.states?.[slug] || {};
+    body.innerHTML = why + `<ul class="m-0 list-none p-0" data-nothing-stored>${ids.map((a) => `<li><span class="font-mono">${esc(a)}</span>: ${
+      per[a]?.has_results ? 'has stored results, but reading them returned nothing'
+        : per[a]?.certain_never_run ? 'not run on this resource yet'
+          : 'nothing stored, and whether it has ever run is not known'}</li>`).join('')}</ul>`;
     return;
   }
   // A question is usually answered by MORE THAN ONE analysis, and they were
@@ -2731,8 +2763,7 @@ function watchBatch(ctx, setId) {
       // Re-read the facts: the whole reason for running was to change them.
       await loadGrid(ctx);
       renderProgress(`<span class="text-caps uppercase tracking-caps text-ink-muted">Batch</span>
-        finished — <span class="tnum">${p.counts.succeeded || 0}</span> succeeded${
-          p.counts.failed ? `, <span class="text-state-warn"><span class="tnum">${p.counts.failed}</span> failed</span>` : ''}`);
+        finished — ${parts.join(', ') || 'no runs reported'}`);
     }
   };
   tick();

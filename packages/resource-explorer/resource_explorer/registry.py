@@ -16987,8 +16987,10 @@ class ProjectRegistry:
             filters.append("operation = ?")
             params.append(operation)
         if status:
-            filters.append("status = ?")
-            params.append(status)
+            # One status, or several separated by commas ("error,failed"): a button that stands for more than one word.
+            words = [w for w in (part.strip() for part in status.split(",")) if w]
+            filters.append(f"status IN ({','.join('?' * len(words))})" if words else "1 = 0")
+            params.extend(words)
         if since:
             filters.append("ts >= ?")
             params.append(since)

@@ -63,6 +63,15 @@ const STATUS_TONE = {
 };
 const STATUS_GLYPH = { ok: '✓', success: '✓', error: '✗', failed: '✗', running: '◔', queued: '◔', pending: '⏳' };
 
+/** The status buttons. Each stands for every stored word that means it, so no row is under "all" and no button. */
+export const STATUS_GROUPS = {
+  ok: { label: 'ok', words: ['ok', 'success'] },
+  error: { label: 'error', words: ['error', 'failed'] },
+  running: { label: 'running or queued', words: ['running', 'queued'] },
+  waiting: { label: 'waiting', words: ['pending', 'triggered'] },
+  cancelled: { label: 'cancelled', words: ['cancelled'] },
+};
+
 // A GUID, optionally led by one Egeria type name ("FileFolder-<uuid>"), the same shape the server accepts
 // (resource_explorer/egeria_ids.py). The type name may not continue a word joined by a hyphen or an
 // underscore ("run-extract-<uuid>" keeps only the uuid), so a bare GUID is found exactly as before.
@@ -105,7 +114,7 @@ export function sinceValue(choice, now = Date.now()) {
 export function serverFilters() {
   return {
     entityType: panel.adv.entityType, intent: panel.adv.intent, operation: panel.adv.operation,
-    status: panel.statusFilter === 'all' ? '' : panel.statusFilter, since: sinceValue(panel.adv.since),
+    status: panel.statusFilter === 'all' ? '' : STATUS_GROUPS[panel.statusFilter].words.join(','), since: sinceValue(panel.adv.since),
   };
 }
 
@@ -270,8 +279,8 @@ export async function openActivityPanel({ focusId = '' } = {}) {
       <div class="flex items-start justify-between gap-s3">
         <div>
           <div class="font-heading text-name text-ink">Activity</div>
-          <div class="mt-[2px] text-caveat text-ink-muted">Every scouting, survey,
-            publish and RFA operation this instance has recorded.</div>
+          <div class="mt-[2px] text-caveat text-ink-muted">The latest operations recorded
+            here, at most <span class="tnum">${FETCH_LIMIT}</span> at a time: surveys, analysis runs, publishes, requests and the rest.</div>
         </div>
         <button type="button" data-act="close" class="text-ink-muted hover:text-ink" aria-label="Close">×</button>
       </div>
@@ -340,7 +349,7 @@ function advSelect(key, label, options) {
 function renderControls() {
   const host = document.getElementById('activity-panel-controls');
   if (!host) return;
-  const statuses = ['all', 'ok', 'error', 'running'];
+  const statuses = ['all', ...Object.keys(STATUS_GROUPS)];
   const truncated = panel.entries && panel.entries.length >= FETCH_LIMIT;
   host.innerHTML = `
     <button type="button" id="activity-order-btn" data-activity-order="${panel.order}"
@@ -354,7 +363,7 @@ function renderControls() {
       aria-pressed="${panel.statusFilter === s ? 'true' : 'false'}"
       class="cursor-pointer rounded-sm border border-rule bg-transparent px-2 py-[2px] text-caveat
         ${panel.statusFilter === s ? 'border-accent text-accent-ink' : 'text-ink-muted hover:text-ink'}"
-      >${s}</button>`).join('')}</span>
+      >${s === 'all' ? 'all' : STATUS_GROUPS[s].label}</button>`).join('')}</span>
     <details id="activity-advanced" class="w-full" ${advActive() ? 'open' : ''}>
       <summary class="cursor-pointer text-caveat ${advActive() ? 'text-accent-ink' : 'text-ink-muted'}">filters${
         advActive() ? ` · ${advCount()} set` : ''}</summary>
@@ -402,7 +411,7 @@ function filteredEntries() {
   if (!panel.entries) return [];
   const q = panel.textFilter.trim().toLowerCase();
   return panel.entries.filter((e) => {
-    if (panel.statusFilter !== 'all' && (e.status || '').toLowerCase() !== panel.statusFilter) return false;
+    if (panel.statusFilter !== 'all' && !STATUS_GROUPS[panel.statusFilter].words.includes((e.status || '').toLowerCase())) return false;
     if (!q) return true;
     return (e.entity_slug || '').toLowerCase().includes(q)
       || (e.entity_name || '').toLowerCase().includes(q)
@@ -475,7 +484,7 @@ function entryRowHtml(op) {
   const annotations = op.annotations || [];
   const annHtml = annotations.length
     ? `<div class="mt-[3px] text-provenance text-ink-muted">${
-        annotations.slice(0, 6).map((a) => `${esc(a.analysis_name || a.annotation_type || '')}: ${tnum(String(a.count ?? ''))}`).join(' · ')
+        annotations.slice(0, 6).map((a) => `${esc(a.analysis_name || a.annotation_type || '')}: ${a.count == null ? 'count not recorded' : tnum(String(a.count))}`).join(' · ')
       }${annotations.length > 6 ? ` · +${annotations.length - 6} more` : ''}</div>`
     : '';
 
@@ -548,7 +557,8 @@ function renderList() {
   }
   const shownOfLoaded = rows.length < panel.entries.length
     ? `<div class="mb-s2 text-provenance text-ink-muted"><span class="tnum">${rows.length}</span> of
-       <span class="tnum">${panel.entries.length}</span> loaded entries match this filter.</div>`
+       <span class="tnum">${panel.entries.length}</span> loaded entries match this filter${
+       panel.entries.length >= FETCH_LIMIT ? '; older entries are not loaded' : ''}.</div>`
     : (panel.entries.length >= FETCH_LIMIT
       ? `<div class="mb-s2 text-provenance text-ink-muted">Showing the most recent
          <span class="tnum">${FETCH_LIMIT}</span> entries.</div>`
