@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import functools
 import os
+import re
 from pathlib import Path
 
 import yaml
@@ -62,12 +63,16 @@ def declares_conformance(profile) -> bool:
 
 
 def words_for(profile) -> str:
-    """The one line for a profile: the words file's, else derived from the profile ("applies to <x>"). Whether it checks
+    """The one line for a profile: the words file's, else the profile's own `description`, else derived from the profile
+    ("applies to <x>"). Whether it checks
     conformance or recognises only is not in the line: the chooser says that once, from `declares_conformance`
     (fs-layout-profiles.js `data-fs-layout-mark`); W2b part 5 (G-6) found it said twice."""
     line = _words_table().get(profile.profile_id)
     if line:
         return line
+    own = (getattr(profile, "description", "") or "").strip()
+    if own:
+        return own
     return f"applies to {profile.applies_to}"
 
 
@@ -218,6 +223,15 @@ def check(profile_ids) -> list[str]:
     if len(ids) > PROFILE_CAP:
         raise ChoiceRefused(f"at most {PROFILE_CAP} layout profiles can be chosen at once; {len(ids)} were sent")
     return ids
+
+
+_FOLDER_OF_A_FILE = re.compile(r"(?:[A-Za-z]:)?(?:[/\\][^\s:'\"/\\]+)+[/\\]([^\s:'\"/\\]+)")
+
+
+def without_folders(text: str) -> str:
+    """`text` with each file path cut to the file's own name: a refusal names the profile file, never the folder it is
+    in on this host."""
+    return _FOLDER_OF_A_FILE.sub(r"\1", text or "")
 
 
 def save(registry, slug: str, profile_ids, *, author: str) -> dict:
