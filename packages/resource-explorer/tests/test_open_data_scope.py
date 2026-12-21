@@ -51,9 +51,9 @@ def test_stated_and_found_agree_side_by_side_with_the_column_named():
 
 
 def test_stated_and_found_that_disagree_are_shown_as_differing():
-    r, m = _judge(_record("2015", "2022"), _profile(_dist("a.csv", MONTHS)))
+    _, m = _judge(_record("2015", "2022"), _profile(_dist("a.csv", MONTHS)))
     assert m["period"]["verdict"] == scope.DIFFER and "less than the stated period" in m["period"]["words"]
-    r, m = _judge(_record("2020-03-01", "2020-06-30"), _profile(_dist("a.csv", MONTHS)))
+    _, m = _judge(_record("2020-03-01", "2020-06-30"), _profile(_dist("a.csv", MONTHS)))
     assert m["period"]["verdict"] == scope.DIFFER and "starts before" in m["period"]["words"]
 
 
@@ -121,3 +121,30 @@ def test_a_stated_period_is_read_to_its_own_precision(text, bounds):
 def test_the_runner_is_built_in_and_makes_no_portal_call():
     r = analyses.runner_for("od_scope")
     assert r is not None and r.calls({}) == 0
+
+
+def test_a_date_column_not_read_as_dates_is_could_not_tell_naming_it():
+    df = pd.DataFrame({"period": ["03/04/2020", "05/06/2020"], "x": [1, 2]})
+    _, m = _judge(_record("2020", "2021"), _profile(_dist("a.csv", df)))
+    p = m["period"]
+    assert p["verdict"] == scope.COULD_NOT_TELL and "period" in p["words"] and "cannot be told apart" in p["words"]
+    assert m["unread_date_columns"][0]["column"] == "period"
+
+
+def test_an_unread_date_column_beside_a_read_one_is_named_in_the_explanation():
+    df = pd.DataFrame({"month": ["2020-01-01", "2020-02-01"], "issued": ["03/04/2020", "05/06/2020"]})
+    r, m = _judge(_record(), _profile(_dist("a.csv", df)))
+    assert m["period"]["found"]["column"] == "month" and "Not read as dates: issued" in r.explanation
+
+
+def test_the_summary_sets_the_stated_period_beside_the_found_one():
+    r, _ = _judge(_record("2015", "2022"), _profile(_dist("a.csv", MONTHS)))
+    assert "2020-01-01 to 2020-12-01" in r.summary and "stated: 2015 to 2022" in r.summary
+    r, _ = _judge(_record(), _profile(_dist("a.csv", MONTHS)))
+    assert "stated: nothing stated" in r.summary
+
+
+def test_latitude_without_longitude_says_only_what_was_found():
+    r, m = _judge(_record(), _profile(_dist("a.csv", pd.DataFrame({"lat": [1.5, 2.5]}))))
+    assert m["place"]["found"]["bounds"] == {"min_latitude": 1.5, "max_latitude": 2.5}
+    assert m["place"]["verdict"] == scope.NOTHING_STATED and "lat 1.5 to 2.5" in r.summary and "long" not in r.summary

@@ -105,3 +105,34 @@ def test_a_csv_on_disk_is_read_as_its_profile_reads_it(tmp_path):
 @pytest.mark.parametrize("name", ["admin1", "ADM2_PCODE", "iso3", "state_fips"])
 def test_open_data_place_code_names_are_read_as_places(name):
     assert _one(pd.DataFrame({name: ["A", "B"]}), name)["kind"] == "place_code"
+
+
+@pytest.mark.parametrize("vals, earliest, latest, form", [
+    (["20200315", "20200401"], "2020-03-15", "2020-04-01", "YYYYMMDD"),
+    (["Jan 2020", "March 2020", "Feb. 2020"], "2020-01-01", "2020-03-01", "a month named"),
+    (["15/03/2020", "01/04/2020"], "2020-03-15", "2020-04-01", "day first"),
+    (["03/15/2020", "04/01/2020"], "2020-03-15", "2020-04-01", "month first"),
+])
+def test_unambiguous_date_forms_are_read_and_the_form_is_said(vals, earliest, latest, form):
+    f = _one(pd.DataFrame({"period": vals}), "period")
+    assert (f["kind"], f["earliest"], f["latest"]) == ("date", earliest, latest) and form in f["basis"]
+
+
+def test_a_whole_number_date_is_read():
+    f = _one(pd.DataFrame({"report_date": [20200315, 20200401]}), "report_date")
+    assert (f["earliest"], f["latest"]) == ("2020-03-15", "2020-04-01")
+
+
+@pytest.mark.parametrize("vals, why", [
+    (["03/04/2020", "05/06/2020"], "cannot be told apart"),
+    (["13/04/2020", "05/14/2020"], "day first in some values and the month first in others"),
+    (["Q1 2020", "Q2 2020"], "no date form read here"),
+])
+def test_a_dated_column_that_cannot_be_read_without_a_guess_is_said_not_dropped(vals, why):
+    f = _one(pd.DataFrame({"period": vals}), "period")
+    assert f["kind"] == "date_unread" and why in f["why"] and "earliest" not in f
+
+
+def test_a_single_date_gets_no_grain_and_no_gaps():
+    f = _one(pd.DataFrame({"as_of": ["2024-06-30", "2024-06-30"]}), "as_of")
+    assert (f["earliest"], f["latest"], f["grain"], f["periods_missing"]) == ("2024-06-30", "2024-06-30", "", None)

@@ -1,9 +1,15 @@
 """od_scope through the real path: the profile run stores the scope facts, od_scope runs as the queue runs it (no portal
 call), and the dataset route reads the stored result back."""
-from tests.test_open_data import reg, store  # noqa: F401 - fixtures
-from tests.test_open_data_profile import B, BODIES, ProfileFake, _no_egeria_catalog, _run, listed  # noqa: F401
-
 from resource_explorer.workflows.analysis import run_open_data_analysis
+from tests.test_open_data import reg, store  # noqa: F401 - fixtures
+from tests.test_open_data_profile import (  # noqa: F401
+    BODIES,
+    B,
+    ProfileFake,
+    _no_egeria_catalog,
+    _run,
+    listed,
+)
 
 
 class NoCalls(ProfileFake):
@@ -11,7 +17,7 @@ class NoCalls(ProfileFake):
         raise AssertionError("od_scope made a portal call")
 
 
-def test_scope_runs_from_the_stored_profile_and_the_dataset_route_shows_it(store, listed, monkeypatch):
+def test_scope_runs_from_the_stored_profile_and_the_dataset_route_shows_it(store, listed, monkeypatch):  # noqa: F811
     from resource_explorer.open_data import scope
     from resource_explorer.web.routes import open_data as route
 
@@ -27,7 +33,7 @@ def test_scope_runs_from_the_stored_profile_and_the_dataset_route_shows_it(store
     assert route.get_dataset(slug)["scope"]["summary"] == seen["summary"]
 
 
-def test_scope_before_any_profile_is_not_measured(store, listed):
+def test_scope_before_any_profile_is_not_measured(store, listed):  # noqa: F811
     from resource_explorer.open_data import scope
 
     slug = store.datasets_in_work_list(listed)[0]["slug"]

@@ -20,6 +20,7 @@ part read makes every period "at least" this, never "this". Nothing here raises:
 """
 from __future__ import annotations
 
+from itertools import pairwise
 from pathlib import Path
 
 #: Dates that stand for "no date" in published data, left out of a period and counted. 1900-01-01 and 9999-12-31 are the
@@ -104,7 +105,7 @@ def of_frame(df, *, sample_ratio: float = 1.0) -> dict:
         if fact:
             columns.append(fact)
     part = sample_ratio < 1.0
-    return {"state": MEASURED, "rows_read": int(len(df)), "read": "part" if part else "whole",
+    return {"state": MEASURED, "rows_read": len(df), "read": "part" if part else "whole",
             "sample_ratio": sample_ratio, "columns": columns,
             "words": (f"{len(df):,} rows read" + (f", part of the file (ratio {sample_ratio:g})" if part else ", the whole file")
                       + f" · {sum(1 for c in columns if c['kind'] == 'date')} date column(s)")}
@@ -126,6 +127,12 @@ def _column_fact(name: str, series) -> dict | None:
             whole = values[(values == values.round()) & (values >= 1000) & (values <= 2999)]
             if len(whole) >= DATE_SHARE * len(values):
                 return _years(name, whole.astype(int), len(values))
+        if _name_suggests_date(name):
+            # A date held as a whole number: 20200315. Read only when the values have that form; otherwise said, not dropped.
+            parsed = pd.to_datetime(values.astype("int64").astype(str), errors="coerce", utc=True, format="%Y%m%d")
+            if (values == values.round()).all() and parsed.notna().sum() >= DATE_SHARE * len(values):
+                return _dates(name, parsed, len(values), basis="whole numbers in the form YYYYMMDD")
+            return _unread(name, len(values), "whole numbers that are not dates in the form YYYYMMDD")
         return None
     if pd.api.types.is_datetime64_any_dtype(series):
         return _dates(name, pd.to_datetime(values, utc=True, errors="coerce"), len(values), basis="type")
@@ -133,45 +140,79 @@ def _column_fact(name: str, series) -> dict | None:
     text = text[text != ""]
     if text.empty:
         return None
-    if text.str.match(r"^\d{4}-\d{2}(-\d{2})?([ T]\d{2}:\d{2}(:\d{2})?.*)?$|^\d{1,2}/\d{1,2}/\d{4}$").mean() >= DATE_SHARE \
-            or _name_suggests_date(name):
+    looks_dated = any(text.str.match(rx).mean() >= DATE_SHARE for _, rx in _FORMS)
+    if looks_dated or _name_suggests_date(name):
         # A placeholder is taken out as text first: 9999-12-31 is past the last date pandas can hold, so parsed it would
         # be lost, not counted.
         placeholder = text.str[:10].isin(PLACEHOLDER_DATES)
         held = {p: int(n) for p, n in text[placeholder].str[:10].value_counts().sort_index().items()}
-        parsed = _parse_dates(text[~placeholder])
-        if parsed.notna().sum() + int(placeholder.sum()) >= DATE_SHARE * len(text):
+        parsed, form, why = _parse_dates(text[~placeholder])
+        if parsed is not None and parsed.notna().sum() + int(placeholder.sum()) >= DATE_SHARE * len(text):
             return _dates(name, parsed, len(text), placeholders=held,
-                          basis="values" if not _name_suggests_date(name) else "values and name")
+                          basis=form + ("" if not _name_suggests_date(name) else ", and the column is named as a date"))
+        # Dated by its name or its look and not read: said, never dropped, so it is "could not tell", not "no date".
+        return _unread(name, len(text), why or "no date form read here fits its values")
     if tokens & _place_tokens():
         distinct = sorted(set(text))
-        return {"column_name": name, "kind": "place_code", "values_read": int(len(text)), "distinct": len(distinct),
+        return {"column_name": name, "kind": "place_code", "values_read": len(text), "distinct": len(distinct),
                 "codes": distinct if len(distinct) <= MAX_CODES_KEPT else [],
                 "codes_kept": len(distinct) <= MAX_CODES_KEPT}
     return None
 
 
-def _parse_dates(text):
+#: The text forms read as dates, each by its shape: ISO (with or without a day or a time), YYYYMMDD, a month named and a
+#: year ("Jan 2020", "January 2020"), and day and month with a slash, only when the values settle which comes first.
+_FORMS = (("ISO dates", r"^\d{4}-\d{2}(-\d{2})?([ T]\d{2}:\d{2}(:\d{2})?.*)?$"),
+          ("dates in the form YYYYMMDD", r"^\d{8}$"),
+          ("a month named and a year", r"^[A-Za-z]{3,9}\.? \d{4}$"),
+          ("dates with slashes", r"^\d{1,2}/\d{1,2}/\d{4}$"))
+
+
+def _parse_dates(text) -> tuple:
+    """(parsed, the form in words, None) for the form most of the values have; (None, None, why) when that form cannot be
+    read without a guess. Day and month with a slash are read only when some value has a day over 12 on one side and
+    none on the other: otherwise 03/04/2020 could be either, and that is said."""
     import pandas as pd
 
-    iso = pd.to_datetime(text, errors="coerce", utc=True, format="ISO8601")
-    if iso.notna().mean() >= DATE_SHARE:
-        return iso
-    return pd.to_datetime(text, errors="coerce", utc=True, format="%m/%d/%Y")
+    if text.empty:                                   # every value was a placeholder: nothing left to parse
+        return pd.Series([], dtype="datetime64[ns, UTC]"), "values", None
+    form = next((f for f, rx in _FORMS if text.str.match(rx).mean() >= DATE_SHARE), None)
+    if form == "ISO dates":
+        return pd.to_datetime(text, errors="coerce", utc=True, format="ISO8601"), form, None
+    if form == "dates in the form YYYYMMDD":
+        return pd.to_datetime(text, errors="coerce", utc=True, format="%Y%m%d"), form, None
+    if form == "a month named and a year":
+        short = pd.to_datetime(text.str.replace(".", "", regex=False), errors="coerce", utc=True, format="%b %Y")
+        return short.fillna(pd.to_datetime(text, errors="coerce", utc=True, format="%B %Y")), form, None
+    if form == "dates with slashes":
+        parts = text.str.extract(r"^(\d{1,2})/(\d{1,2})/").astype(float)
+        first_over, second_over = (parts[0] > 12).any(), (parts[1] > 12).any()
+        if first_over and not second_over:
+            return pd.to_datetime(text, errors="coerce", utc=True, format="%d/%m/%Y"), "dates with slashes, day first", None
+        if second_over and not first_over:
+            return pd.to_datetime(text, errors="coerce", utc=True, format="%m/%d/%Y"), "dates with slashes, month first", None
+        if first_over and second_over:
+            return None, None, "dates with slashes that put the day first in some values and the month first in others"
+        return None, None, "dates with slashes whose day and month cannot be told apart (both are 12 or less in every value)"
+    return None, None, None
+
+
+def _unread(name: str, values_read: int, why: str) -> dict:
+    return {"column_name": name, "kind": "date_unread", "values_read": int(values_read), "why": why}
 
 
 def _coordinate(name: str, kind: str, values, limit: float) -> dict:
     inside = values[(values >= -limit) & (values <= limit)]
-    return {"column_name": name, "kind": kind, "values_read": int(len(values)),
+    return {"column_name": name, "kind": kind, "values_read": len(values),
             "min": float(inside.min()) if len(inside) else None, "max": float(inside.max()) if len(inside) else None,
             "out_of_range": int(len(values) - len(inside))}
 
 
 def _years(name: str, years, values_read: int) -> dict:
-    present = sorted(set(int(y) for y in years))
+    present = sorted({int(y) for y in years})
     gaps = _gaps_between([(y,) for y in present], "year")
     return {"column_name": name, "kind": "date", "basis": "whole numbers named as a year", "values_read": values_read,
-            "dated": int(len(years)), "not_dates": int(values_read - len(years)), "placeholders": {},
+            "dated": len(years), "not_dates": int(values_read - len(years)), "placeholders": {},
             "earliest": str(present[0]), "latest": str(present[-1]), "grain": "year", **gaps}
 
 
@@ -185,14 +226,18 @@ def _dates(name: str, parsed, values_read: int, *, basis: str, placeholders: dic
         if (day == p).any():
             placeholders[p] = placeholders.get(p, 0) + int((day == p).sum())
     real = stamps[~day.isin(PLACEHOLDER_DATES)]
-    dated = int(len(stamps)) + held_as_text
+    dated = len(stamps) + held_as_text
     fact = {"column_name": name, "kind": "date", "basis": basis, "values_read": values_read, "dated": dated,
             "not_dates": int(values_read - dated), "placeholders": dict(sorted(placeholders.items()))}
     if real.empty:
         return {**fact, "earliest": None, "latest": None, "grain": "", "periods_present": 0,
                 "words": "every date is a placeholder"}
+    if real.nunique() == 1:                                    # one date: no step between dates, so no grain and no gaps
+        day = real.min().strftime("%Y-%m-%d")
+        return {**fact, "earliest": day, "latest": day, "grain": "", "periods_present": 1, "periods_missing": None,
+                "largest_gaps": [], "gaps_words": "one date only: no grain and no gaps"}
     grain = grain_of(real)
-    keys = sorted(set(_period_key(t, grain) for t in real))
+    keys = sorted({_period_key(t, grain) for t in real})
     return {**fact, "earliest": real.min().strftime("%Y-%m-%d"), "latest": real.max().strftime("%Y-%m-%d"),
             "grain": grain, **_gaps_between(keys, grain)}
 
@@ -253,12 +298,12 @@ def _gaps_between(keys: list[tuple], grain: str) -> dict:
     if grain == "sub-day":
         return {"periods_present": None, "periods_missing": None, "largest_gaps": [],
                 "gaps_words": "gaps are not counted below a day"}
-    idx = sorted(set(_index(k, grain) for k in keys))
+    idx = sorted({_index(k, grain) for k in keys})
     span = idx[-1] - idx[0] + 1
     if span > MAX_PERIODS_COUNTED:
         return {"periods_present": len(idx), "periods_missing": None, "largest_gaps": [],
                 "gaps_words": f"gaps not counted: the period spans {span:,} {grain}s"}
-    runs = [(a, b) for a, b in zip(idx, idx[1:]) if b - a > 1]
+    runs = [(a, b) for a, b in pairwise(idx) if b - a > 1]
     runs.sort(key=lambda r: (-(r[1] - r[0]), r[0]))
     return {"periods_present": len(idx), "periods_missing": span - len(idx),
             "largest_gaps": [{"from": _label(a + 1, grain), "to": _label(b - 1, grain), "periods": b - a - 1}

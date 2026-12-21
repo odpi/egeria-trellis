@@ -77,10 +77,13 @@ def _choose(columns: list[dict]) -> dict | None:
 
 
 def _period_verdict(stated: tuple[str, str] | None, found: dict | None, *, at_least: bool, grain: str,
-                    read_any: bool, why_not: str) -> dict:
+                    read_any: bool, why_not: str, unread: list[dict] = ()) -> dict:
     if found is None:
         if not read_any:
             return {"verdict": COULD_NOT_TELL, "words": why_not}
+        if unread:
+            return {"verdict": COULD_NOT_TELL, "words": "date column(s) not read as dates: "
+                    + "; ".join(f"{u['column_name']} ({u['why']})" for u in unread)}
         if at_least:
             return {"verdict": COULD_NOT_TELL,
                     "words": "no date column in what was read; what was not read may hold one"}
@@ -139,6 +142,7 @@ def judge(dataset: dict, prof: dict | None) -> analyses.OpenDataResult:
     at_least = bool(not_read or part or unfacted)
     columns = [{**c, "distribution": d["name"]} for d in read for c in (d.get("scope_facts") or {}).get("columns") or []]
     dates = [c for c in columns if c.get("kind") == "date"]
+    unread = [c for c in columns if c.get("kind") == "date_unread"]
     chosen = _choose(dates)
     found_period = None
     if chosen:
@@ -156,7 +160,7 @@ def judge(dataset: dict, prof: dict | None) -> analyses.OpenDataResult:
     period = {"stated": stated_period, "found": found_period, "at_least": at_least and found_period is not None,
               **_period_verdict(_stated_bounds(stated_period) if stated_period else None, found_period,
                                 at_least=at_least, grain=(found_period or {}).get("grain", ""), read_any=bool(read),
-                                why_not=why_not)}
+                                why_not=why_not, unread=unread)}
     other_dates = [{"column": c["column_name"], "distribution": c["distribution"], "earliest": c.get("earliest"),
                     "latest": c.get("latest"), "grain": c.get("grain")} for c in dates if c is not chosen]
 
@@ -164,9 +168,9 @@ def judge(dataset: dict, prof: dict | None) -> analyses.OpenDataResult:
     lon = [c for c in columns if c.get("kind") == "longitude" and c.get("min") is not None]
     codes = [{"column": c["column_name"], "distribution": c["distribution"], "distinct": c["distinct"],
               "codes": c.get("codes") or []} for c in columns if c.get("kind") == "place_code"]
-    box = ({"min_latitude": min(c["min"] for c in lat), "max_latitude": max(c["max"] for c in lat),
-            "min_longitude": min(c["min"] for c in lon), "max_longitude": max(c["max"] for c in lon)}
-           if lat and lon else None)
+    box = {**({"min_latitude": min(c["min"] for c in lat), "max_latitude": max(c["max"] for c in lat)} if lat else {}),
+           **({"min_longitude": min(c["min"] for c in lon), "max_longitude": max(c["max"] for c in lon)} if lon else {})}
+    box = box or None
     found_place = {"bounds": box, "codes": codes,
                    "out_of_range": sum(c.get("out_of_range", 0) for c in columns if c.get("kind") in ("latitude", "longitude"))}
     if box or codes:
@@ -182,6 +186,8 @@ def judge(dataset: dict, prof: dict | None) -> analyses.OpenDataResult:
     place = {"stated": stated_place, "found": found_place if (box or codes) else None, **place_verdict}
 
     measures = {"period": period, "other_date_columns": other_dates, "place": place, "placeholders": placeholders,
+                "unread_date_columns": [{"column": u["column_name"], "distribution": u["distribution"], "why": u["why"]}
+                                        for u in unread],
                 "read": {"profiled": [d["name"] for d in read], "read_in_part": part, "not_read": not_read,
                          "scope_not_read": unfacted, "profile_ran_at": prof.get("ran_at")}}
     if not read:
@@ -189,7 +195,7 @@ def judge(dataset: dict, prof: dict | None) -> analyses.OpenDataResult:
                                        explanation="Nothing of the data was read, so its scope cannot be told.",
                                        measures=measures)
     return analyses.OpenDataResult(state="measured", summary=_summary(period, place, placeholders),
-                                   explanation=_explanation(at_least, part, not_read, unfacted), measures=measures)
+                                   explanation=_explanation(at_least, part, not_read, unfacted, unread), measures=measures)
 
 
 def _summary(period: dict, place: dict, placeholders: dict) -> str:
@@ -199,10 +205,13 @@ def _summary(period: dict, place: dict, placeholders: dict) -> str:
                  + (f" by {found['grain']}" if found["grain"] else "") + f" (column {found['column']})")
     else:
         words = "no period found"
+    words += f" · stated: {period['stated'] or 'nothing stated'}"
     words += f" · period: {period['verdict'].replace('_', ' ')}"
     if place.get("found") and place["found"].get("bounds"):
         b = place["found"]["bounds"]
-        words += f" · lat {b['min_latitude']:g} to {b['max_latitude']:g}, long {b['min_longitude']:g} to {b['max_longitude']:g}"
+        box = [f"{side} {b['min_' + key]:g} to {b['max_' + key]:g}" for side, key in (("lat", "latitude"), ("long", "longitude"))
+               if "min_" + key in b]
+        words += " · " + ", ".join(box)
     elif place.get("found") and place["found"].get("codes"):
         words += " · " + ", ".join(f"{c['distinct']} {c['column']}" for c in place["found"]["codes"][:3])
     if placeholders:
@@ -210,9 +219,11 @@ def _summary(period: dict, place: dict, placeholders: dict) -> str:
     return words
 
 
-def _explanation(at_least: bool, part: list, not_read: list, unfacted: list) -> str:
+def _explanation(at_least: bool, part: list, not_read: list, unfacted: list, unread: list = ()) -> str:
+    also = (" Not read as dates: " + "; ".join(f"{u['column_name']} ({u['why']})" for u in unread) + "."
+            if unread else "")
     if not at_least:
-        return "Read from the whole of every data distribution the profile read."
+        return "Read from the whole of every data distribution the profile read." + also
     bits = []
     if part:
         bits.append("read in part: " + ", ".join(part))
@@ -220,7 +231,7 @@ def _explanation(at_least: bool, part: list, not_read: list, unfacted: list) -> 
         bits.append("not read: " + "; ".join(f"{n['name']} ({n['words']})" for n in not_read))
     if unfacted:
         bits.append("profiled but its scope not read: " + ", ".join(unfacted))
-    return "What was read, so the period and places are at least these. " + " · ".join(bits)
+    return "What was read, so the period and places are at least these. " + " · ".join(bits) + also
 
 
 def view(registry, dataset: dict) -> dict | None:
