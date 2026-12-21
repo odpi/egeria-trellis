@@ -84,7 +84,9 @@ const OF = {
     const h = (v.extensions || {}).hashing;
     if (!h || h.off) return NOT_RUN;
     const cov = h.coverage || {};
-    return { state: cov.state === 'capped' ? 'part' : h.hashed_files === 0 ? 'none' : 'found', at: h.from_walk || (v.extensions || {}).surveyed_at || '',
+    // Files were there and none was hashed (unreadable, too large, a secret-looking name): that is not "found nothing".
+    const passed = cov.files || ['unreadable', 'over_limit', 'secret_named', 'symlink', 'multipart_etag'].some((k) => h[`${k}_files`]);
+    return { state: cov.state === 'capped' ? 'part' : h.hashed_files === 0 ? (passed ? 'cannot' : 'none') : 'found', at: h.from_walk || (v.extensions || {}).surveyed_at || '',
       words: cov.words || `${some(h.hashed_files || 0, 'file', 'files')} hashed` };
   },
   // A run that measured nothing is not a result: it found nothing to look at, or it could not look.
