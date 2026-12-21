@@ -113,6 +113,8 @@ def _run_press(registry, target: dict, step: dict, chain: dict | None, by: str) 
     step_target: dict = {"slug": target["slug"], "press": step["press"]}
     if step.get("content"):
         step_target["content"] = step["content"]
+    if step.get("profile_id"):
+        step_target["profile_id"] = step["profile_id"]
     if chain:
         step_target["chain"] = chain
     if target.get("presser"):
@@ -125,6 +127,54 @@ def _run_press(registry, target: dict, step: dict, chain: dict | None, by: str) 
         return words
     outcome = fp.run(step_target, row)
     return "" if outcome.state == "succeeded" else (_failure_of_row(registry, row) or outcome.error or "did not finish")
+
+
+#: How long the wait for Egeria's Folder Survey report lasts, and how often it reads back meanwhile.
+AWAIT_EGERIA_SECONDS = 30 * 60
+AWAIT_EGERIA_POLL_SECONDS = 15
+
+
+def _await_egeria(registry, slug: str, step: dict, *, clock=None, sleep=None, refresh=None) -> str:
+    """Wait for the Egeria Folder Survey the step before submitted: read back what is in flight (as the card's refresh
+    does) until a report newer than the profile's latest publish is stored. "" when it is; otherwise the words why not:
+    the survey ended with no such report, or it had not finished in AWAIT_EGERIA_SECONDS (it goes on in Egeria, and
+    Compare can be pressed when it has). `clock`, `sleep` and `refresh` are for tests."""
+    import time
+
+    from resource_explorer import native_survey_run as nsr
+    from resource_explorer import step_prerequisites as sp
+
+    clock = clock or time.monotonic
+    sleep = sleep or time.sleep
+    profile_id = step.get("profile_id") or ""
+
+    def _refresh() -> bool:
+        """Read back what is in flight; whether anything still is."""
+        from resource_explorer.web.routes.native_surveys import _port, _technology_type
+
+        rows = nsr.native_survey_rows(registry, "filesystem", slug, _technology_type("filesystem"))
+        if not any(r.get("in_flight") for r in rows):
+            return False
+        with nsr.port_session(_port()) as port:
+            nsr.refresh_resource(registry, port, "filesystem", slug)
+        return any(r.get("in_flight") for r in nsr.native_survey_rows(registry, "filesystem", slug,
+                                                                       _technology_type("filesystem")))
+
+    refresh = refresh or _refresh
+    deadline = clock() + AWAIT_EGERIA_SECONDS
+    while True:
+        if sp.egeria_surveyed_since_publish(registry, slug, profile_id=profile_id):
+            return ""
+        in_flight = refresh()
+        if sp.egeria_surveyed_since_publish(registry, slug, profile_id=profile_id):
+            return ""
+        if not in_flight:
+            return ("Egeria's folder survey ended without a report newer than the layout's publish: see Egeria's own "
+                    "surveys on this card")
+        if clock() >= deadline:
+            return (f"Egeria's folder survey had not finished after {AWAIT_EGERIA_SECONDS // 60} minutes: it goes on in "
+                    "Egeria · press Compare when it has")
+        sleep(AWAIT_EGERIA_POLL_SECONDS)
 
 
 def _run_analysis(registry, slug: str, step: dict, chain: dict | None) -> str:
@@ -270,6 +320,8 @@ def run_chain(target: dict, result_ref: str):
                 why = _run_check(slug, chain)
             elif step.get("kind") == "analysis":
                 why = _run_analysis(registry, slug, step, chain)
+            elif step.get("kind") == "await-egeria":
+                why = _await_egeria(registry, slug, step)
             elif step.get("kind") == "press" and step.get("press") in fp.WHAT and step["press"] not in fp.CHAIN_PRESSES:
                 why = _run_press(registry, target, step, chain, by)
             else:

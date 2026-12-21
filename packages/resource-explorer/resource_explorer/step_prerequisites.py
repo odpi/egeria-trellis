@@ -27,23 +27,75 @@ from __future__ import annotations
 PREREQUISITES: dict[str, tuple[str, ...]] = {
     "match-classes": ("profile",),
     "profile": ("walk",),
+    "layout-compare": ("egeria-survey",),
 }
 
 #: The prerequisites that read file contents: said, with their cost, before the chain starts.
 READS_CONTENT = frozenset({"profile"})
 
 
-def _has_profiles(registry, slug: str) -> bool:
+def _has_profiles(registry, slug: str, **_) -> bool:
     return bool(registry.list_filesystem_file_column_runs(slug))
 
 
-def _has_walk(registry, slug: str) -> bool:
+def _has_walk(registry, slug: str, **_) -> bool:
     """A walk with per-file rows, the one thing Profile reads (file_profiles.walk_data_files)."""
     return bool(registry.list_filesystem_walk_runs(slug))
 
 
+def _when(text: str):
+    from datetime import UTC, datetime
+
+    try:
+        at = datetime.fromisoformat(str(text).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=UTC)
+
+
+def egeria_surveyed_since_publish(registry, slug: str, profile_id: str = "", **_) -> bool:
+    """Compare's input (live check, 2026-12-20): an Egeria Folder Survey report, read back, that is newer than this
+    profile's latest publish here. Egeria checks a layout only in a survey that ran after the folder was bound to it, so an
+    older report says nothing about it. Met (nothing to run first) where Egeria does not lead this file system, where the
+    profile has no publish recorded here (Compare says "not published"), and where either time cannot be read (Compare
+    then says what the report holds, as before)."""
+    from resource_explorer import file_reach
+    from resource_explorer import layout_publish as lp
+    from resource_explorer.folder_survey_view import newest_egeria_report
+
+    fs = registry.get_filesystem(slug)
+    if fs is None or file_reach.fork_for(registry, fs).state not in (file_reach.EGERIA, file_reach.EXPECTED):
+        return True
+    record = lp.last_records(registry, slug).get(profile_id) or {}
+    if record.get("choice") != lp.RECORD_PUBLISHED:
+        return True
+    published_at = _when(record.get("changed_at") or "")
+    if published_at is None:
+        return True
+    newest = newest_egeria_report(registry, slug)
+    if not newest:
+        return False
+    surveyed_at = _when(newest.get("at") or "")
+    return surveyed_at is None or surveyed_at > published_at
+
+
 #: press -> whether its output is there now. A press with no entry here is never a missing prerequisite.
-MET = {"profile": _has_profiles, "walk": _has_walk}
+MET = {"profile": _has_profiles, "walk": _has_walk, "egeria-survey": egeria_surveyed_since_publish}
+
+#: Egeria's Folder Survey run again, then the wait for its report: the two steps "egeria-survey" stands for. Survey
+#: only submits Egeria's survey (it takes minutes); the wait reads it back (filesystem_chain._await_egeria).
+EGERIA_SURVEY_STEPS = (
+    {"id": "egeria-survey", "label": "Run Egeria's folder survey", "kind": "press", "press": "survey", "content": "",
+     "analysis_id": ""},
+    {"id": "await-egeria", "label": "Wait for Egeria's survey report", "kind": "await-egeria", "press": "",
+     "content": "", "analysis_id": ""},
+)
+COMPARE_STEP = {"id": "layout-compare", "label": "Compare layout with Egeria", "kind": "press",
+                "press": "layout-compare", "content": "", "analysis_id": ""}
+
+#: Said on the card beside Compare when its input is missing.
+SURVEY_BEFORE_PUBLISH_WORDS = ("Egeria's newest folder survey of this folder ran before this layout was last "
+                               "published, so it did not check it")
 
 
 #: Egeria leads, and this server cannot open the path "Measure beside Egeria's survey" would walk.
@@ -76,8 +128,9 @@ def walk_step_id(registry, slug: str) -> str:
     raise CannotWalkHere(why)
 
 
-def missing(registry, slug: str, press: str) -> list[str]:
-    """The prerequisites of `press` whose output is not there, deepest first, each once."""
+def missing(registry, slug: str, press: str, *, profile_id: str = "") -> list[str]:
+    """The prerequisites of `press` whose output is not there, deepest first, each once. `profile_id`: the layout
+    profile a layout press is for."""
     out: list[str] = []
 
     def visit(p: str) -> None:
@@ -85,7 +138,7 @@ def missing(registry, slug: str, press: str) -> list[str]:
             if pre in out:
                 continue
             met = MET.get(pre)
-            if met is None or met(registry, slug):
+            if met is None or met(registry, slug, profile_id=profile_id):
                 continue    # its output is there: what it would have needed is not needed now
             visit(pre)
             out.append(pre)
@@ -121,12 +174,20 @@ def _step_dict(s) -> dict:
             "analysis_id": s.analysis_id}
 
 
-def chain_steps(registry, slug: str, press: str) -> list[dict]:
+def chain_steps(registry, slug: str, press: str, *, profile_id: str = "") -> list[dict]:
     """The steps the press runs now: its missing prerequisites first, then itself (filesystem_chain step dicts). A
-    missing walk is the step that walks here (walk_step_id); raises CannotWalkHere when none can."""
+    missing walk is the step that walks here (walk_step_id); raises CannotWalkHere when none can. A layout press's
+    steps carry its `profile_id`."""
     out = []
-    for p in [*missing(registry, slug, press), press]:
-        out.append(_step_dict(step_by_id(walk_step_id(registry, slug)) if p == "walk" else step_of(p)))
+    for p in [*missing(registry, slug, press, profile_id=profile_id), press]:
+        if p == "walk":
+            out.append(_step_dict(step_by_id(walk_step_id(registry, slug))))
+        elif p == "egeria-survey":
+            out.extend({**s, "profile_id": profile_id} for s in EGERIA_SURVEY_STEPS)
+        elif p == "layout-compare":
+            out.append({**COMPARE_STEP, "profile_id": profile_id})
+        else:
+            out.append(_step_dict(step_of(p)))
     return out
 
 

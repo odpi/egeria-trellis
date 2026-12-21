@@ -39,7 +39,7 @@ import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, follow
 import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, askMessage, lastRunWords, runStageSurvey, promoteFormHtml, promoteBody } from '/static/next/fs-stage-survey.js';
 import { getSubResourceOptions, makeSubResource } from '/static/re-api.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
-import { LAYOUT_STEP, LAYOUT_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, layoutAnswer, layoutRows, layoutBodyHtml, folderLinksHtml, wireLayoutPicks, UNITS_SHOWN } from '/static/next/fs-layout-profiles.js';
+import { LAYOUT_STEP, LAYOUT_WORDS, COMPARE_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, layoutAnswer, layoutRows, layoutBodyHtml, folderLinksHtml, wireLayoutPicks, UNITS_SHOWN } from '/static/next/fs-layout-profiles.js';
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
 import { fmtBytesDecimal as fmtBytes } from '/static/next/stages/native-report.js';
 import { whenMs, localTime, daysSince } from '/static/next/format.js';
@@ -1307,9 +1307,22 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       else if (act === 'layout-compare') {
         // RE layout L5: writes nothing to Egeria. A queued run's row says how far it has got; its end, how it came out.
         const id = (el && el.dataset && el.dataset.fsLayoutCompare) || '';
+        // Its input is missing (Egeria's newest survey ran before the layout was published): ask, then ONE run that
+        // surveys, waits for the report and compares (step_prerequisites). Declined: nothing runs.
+        const prereq = (el && el.dataset && el.dataset.fsComparePrereq) || '';
+        const CW = COMPARE_WORDS;
+        const go = !prereq || await inPageConfirm({ title: CW.prereqTitle(prereq),
+          message: CW.prereqAsk((el.dataset && el.dataset.fsCompareWhy) || ''), confirmLabel: CW.prereqYes });
+        if (go) {
         layoutCompareBusy = `${act}:${id}`;
         paint(act);
         try {
+          if (prereq) {
+            const ran = await runStageSurvey({ steps: [1, 2, 3] }, {
+              start: () => runFilesystemWithPrerequisites(slug, 'layout-compare', id),
+              onLine: (w) => { queuedLine = w; paint(act); } });
+            if (ran.failed.length) layoutCompareError = ran.failed.join(' · ');
+          } else {
           const out = await compareFilesystemLayout(slug, id);
           if (out && out.status === 'started' && out.activity_id) {
             const { entry, unclaimed } = await followPress(out.activity_id, { onTick: (e) => { queuedLine = pressLineOf(e); paint(act); } });
@@ -1318,8 +1331,10 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
             if (unclaimed) layoutCompareError = QUEUE_WORDS.unclaimed;
             else if (f) layoutCompareError = failureText(f);
           }
+          }
         } catch (e) { layoutCompareError = e.message || String(e); }
         layoutCompareBusy = '';
+        }
       }
       else if (act === 'layout-check') {
         try {

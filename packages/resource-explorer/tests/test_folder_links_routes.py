@@ -314,3 +314,41 @@ def test_whether_a_folder_is_visible():
     expert.get_metadata_element_by_guid.side_effect = ConnectionError("down")
     with pytest.raises(fl.FolderGatewayError):
         gw.visible("g")
+
+
+def test_a_folder_bound_to_a_specification_has_a_layout_on_0583(monkeypatch):
+    """pyegeria's get_folder_layout reads only the DirectorySchemaType model; a folder whose rule is bound to a folder
+    layout specification (DataFolderLayoutDefinition) has a layout too."""
+    from pyegeria.core import directory_layout as dl
+    from pyegeria.core import egeria_layout_gate as gate
+
+    class Schema:
+        def get_folder_layout(self, guid):
+            return None
+
+    def element(guid, type_name, qn):
+        return {"elementHeader": {"guid": guid, "type": {"typeName": type_name}}, "properties": {"qualifiedName": qn}}
+
+    related = {("folder-1", "GovernedBy", 0): [element("rule-1", "LayoutStandardRule", "R1"),
+                                               element("x", "GovernanceRule", "other")],
+               ("rule-1", "DataFolderLayoutDefinition", 1): [
+                   element("spec-1", "DataFolderLayoutSpecification", "DataFolderLayoutSpecification::cae-sweep::0.3.0")]}
+
+    async def fake_related(client, guid, relationship, start_at_end=1):
+        return related.get((guid, relationship, start_at_end), [])
+
+    has = {"answer": True}
+
+    async def fake_status(client):
+        return has["answer"]
+
+    monkeypatch.setattr(dl, "async_related", fake_related)
+    monkeypatch.setattr(gate, "async_specification_types_status", fake_status)
+    from pyegeria.omvs.schema_maker import SchemaMaker
+
+    gw = fl.PyegeriaFolderGateway(Clients(SchemaMaker=Schema()))
+    assert gw.specifications_of("folder-1") == [
+        {"rule": "R1", "specification": "DataFolderLayoutSpecification::cae-sweep::0.3.0"}]
+    assert gw.has_layout("folder-1") is True and gw.has_layout("folder-2") is False
+    has["answer"] = False                    # an Egeria without 0583: only the old model is read
+    assert gw.has_layout("folder-1") is False

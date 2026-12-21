@@ -281,7 +281,7 @@ export const PUBLISH_WORDS = {
   notCarried: 'Egeria will not check',
   willWrite: (w) => `will write: the layout ${w.layout} (${num(w.segments)} segments; zones: ${zonesWords(w.layout_zones)}) `
     + `and a layout-standard rule for the chosen mode (zones: ${zonesWords(w.rule_zones)})`,
-  runSurvey: "Run Egeria's folder survey above to have Egeria check the folder against it",
+  runSurvey: "Egeria checks the folder against it in its next folder survey: Compare with Egeria below offers to run that survey first",
 };
 const zonesWords = (z) => (Array.isArray(z) ? (z.length ? z.join(', ') : 'none, so every Egeria user can read it') : 'not read');
 const TWO = 'two layout-standard rules';
@@ -302,7 +302,7 @@ function publishRowHtml(p, { signedIn, busy, modes, defaultMode }) {
     const on = signedIn && !busy;
     const mine = p.mode || defaultMode;
     const select = `<label class="text-caveat text-ink-muted">${esc(W.modeLabel)}
-      <select data-fs-layout-mode="${esc(id)}" ${on ? '' : 'disabled'}>${modes.map((m) => `<option value="${esc(m)}"${m === mine ? ' selected' : ''}>${esc(W.modes[m] || m)}</option>`).join('')}</select></label>`;
+      <select data-fs-layout-mode="${esc(id)}" ${on ? '' : 'disabled'} class="rounded-sm border border-rule bg-transparent px-2 py-[2px] text-caveat text-ink">${modes.map((m) => `<option value="${esc(m)}"${m === mine ? ' selected' : ''}>${esc(W.modes[m] || m)}</option>`).join('')}</select></label>`;
     const btn = (act, label, help, enabled) => `<button type="button" data-fs-act="${act}" data-fs-layout-publish="${esc(id)}" ${enabled ? '' : 'disabled'} title="${esc(help)}"
       class="shrink-0 cursor-pointer rounded-sm border ${enabled ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(label)}</button>`;
     controls = `<div class="ml-s3 mt-[2px] flex flex-wrap items-baseline gap-s2">${select}
@@ -433,7 +433,21 @@ export const COMPARE_WORDS = {
   caughtBy: (c) => `${c.rule || 'a rule not named'} on ${c.folder || 'a folder not named'}`,
   only: { egeria: 'Egeria only', resource_explorer: 'Resource Explorer only' },
   fromCheck: (when) => `from Resource Explorer's check of ${when}`,
-  runSurvey: "Run Egeria's folder survey above (with layout analysis and change detection on), then compare again",
+  runSurvey: "Run Egeria's folder survey (Walk the folders, on Scouting) with layout analysis and change detection on, then compare again",
+  /** The press's input is missing (step_prerequisites): said beside it; the press then asks before running it first. */
+  prereqLine: (why) => `${why} · Compare offers to run Egeria's folder survey first`,
+  prereqTitle: (words) => `${String(words).replace(/ · \d+ steps$/, '')}?`,
+  prereqAsk: (why) => `${why}. Egeria's folder survey runs first, then Resource Explorer waits for its report (usually a few `
+    + 'minutes) and compares. Egeria writes a new survey report; Compare writes nothing to Egeria.',
+  prereqYes: 'Survey, then compare',
+  /** Egeria's 0583 model: its findings on their own. "Conforms" is said only of a survey that checked a layout and found
+   *  nothing; "no layout" (nothing bound, or no layout check) has its own words and is never a score. */
+  specConforms: (s) => `Egeria: conforms · no violations in ${num(s.checked)} checks`
+    + (s.unchecked ? ` (${num(s.unchecked)} not checked)` : ''),
+  specViolations: (s, n) => `Egeria: ${num(n)} violation${n === 1 ? '' : 's'} in ${num(s.checked)} checks · score ${s.score == null ? '–' : num(s.score)}`
+    + (s.unchecked ? ` (${num(s.unchecked)} not checked)` : ''),
+  specByType: 'By kind', specFindings: 'Egeria found',
+  specLayout: (qn) => `checked against ${qn}`,
 };
 /** The states in which running Egeria's folder survey again is what helps. */
 /** Not two_layout_checks: since Egeria #9507 every survey checks each rule on the folder, so surveying again never clears it. */
@@ -496,15 +510,19 @@ function compareRowHtml(p, { signedIn, busy }) {
   const id = p.profile_id || '';
   const r = p.result || {};
   const on = signedIn && !busy;
-  const btn = `<button type="button" data-fs-act="layout-compare" data-fs-layout-compare="${esc(id)}" ${on ? '' : 'disabled'} title="${esc(W.compareHelp)}"
+  const pre = p.prerequisite || null;
+  const preAttrs = pre ? ` data-fs-compare-prereq="${esc(pre.words || '')}" data-fs-compare-why="${esc(pre.why || '')}"` : '';
+  const btn = `<button type="button" data-fs-act="layout-compare" data-fs-layout-compare="${esc(id)}"${preAttrs} ${on ? '' : 'disabled'} title="${esc(W.compareHelp)}"
       class="shrink-0 cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(busy === `layout-compare:${id}` ? W.comparing : W.compare)}</button>`;
-  const controls = `<div class="ml-s3 mt-[2px] flex flex-wrap items-baseline gap-s2">${btn}${signedIn ? '' : `<span class="text-provenance text-ink-muted">${esc(W.signIn)}</span>`}</div>`;
+  const preLine = pre ? `<div class="ml-s3 text-provenance text-state-warn" data-fs-compare-prereq-line>${esc(W.prereqLine(pre.why || ''))}</div>` : '';
+  const controls = `${preLine}<div class="ml-s3 mt-[2px] flex flex-wrap items-baseline gap-s2">${btn}${signedIn ? '' : `<span class="text-provenance text-ink-muted">${esc(W.signIn)}</span>`}</div>`;
   const head = `<span class="text-caveat text-ink">${esc(id)}${p.profile_version ? ` ${esc(p.profile_version)}` : ''}</span>`;
   if (!p.stored) {
     return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}
       <span class="text-provenance text-ink-muted" data-fs-compare-words> · ${esc(p.words || '')}</span>${controls}</div>`;
   }
   const asOf = `<div class="ml-s3 text-provenance text-ink-muted" data-fs-compare-as-of>${esc(W.asOf(whenOf(p.compared_at), whenOf(p.report_time)))}</div>`;
+  if (p.state === 'specification') return specificationRowHtml(p, r, head, asOf, controls);
   if (!r.compared) {
     const again = COMPARE_SURVEY_STATES.has(p.state) ? `<div class="ml-s3 text-provenance text-ink-muted" data-fs-compare-run-survey>${esc(W.runSurvey)}</div>` : '';
     return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}
@@ -526,6 +544,27 @@ function compareRowHtml(p, { signedIn, busy }) {
   const lists = `<div class="ml-s3 text-provenance" data-fs-compare-lists>
       ${compareListHtml('agree', W.agree, r.agree)}${egeriaOnlyHtml(r)}${knownGapHtml(r)}${caughtHtml(r)}${compareListHtml('disagreement', W.disagreement, r.disagreement)}</div>`;
   return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}${asOf}${lists}${scoreLines}${notes}${controls}</div>`;
+}
+
+/** A survey of Egeria's folder layout specification (0583): Egeria's findings alone, never paired with Resource Explorer's
+ *  own check (which is of the older layout model, as the words say). Every kind is listed with its count, 0 included,
+ *  since such a survey checks each one. */
+function specificationRowHtml(p, r, head, asOf, controls) {
+  const W = COMPARE_WORDS;
+  const s = (r.scores || {}).egeria || {};
+  const findings = r.findings || [];
+  const verdict = findings.length
+    ? `<div class="text-state-warn" data-fs-compare-spec-verdict="violations">${esc(W.specViolations(s, findings.length))}</div>`
+    : `<div class="text-ink" data-fs-compare-spec-verdict="conforms">${esc(W.specConforms(s))}</div>`;
+  const byType = Object.entries(r.by_violation_type || {})
+    .map(([k, n]) => `<li data-fs-compare-spec-type="${esc(k)}">${esc(k)} <span class="text-ink-muted">· ${num(n)}</span></li>`).join('');
+  const rows = findings.map((f) => ({ ...f, note: f.ruleId ? `rule ${f.ruleId}` : '' }));
+  return `<div data-fs-compare-row="${esc(p.profile_id || '')}" data-fs-compare-state="specification" class="mt-[2px]">${head}${asOf}
+    <div class="ml-s3 text-provenance" data-fs-compare-spec>${verdict}
+      ${r.layout_specification ? `<div class="text-ink-muted" data-fs-compare-spec-layout>${esc(W.specLayout(r.layout_specification))}</div>` : ''}
+      <details data-fs-compare-spec-types><summary class="cursor-pointer"><span class="text-ink">${esc(W.specByType)}</span></summary><ul class="ml-s3 list-none">${byType}</ul></details>
+      ${compareListHtml('egeria_findings', W.specFindings, rows)}
+      <div class="text-ink-muted" data-fs-compare-words>${esc(r.words || '')}</div></div>${controls}</div>`;
 }
 
 /** The "Compare with Egeria" part of the layout section: one row per chosen profile, from the STORED comparison (as of

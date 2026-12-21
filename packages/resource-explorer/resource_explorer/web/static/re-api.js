@@ -413,8 +413,8 @@ export const runFilesystemStageSurvey = (slug, stage, step = '') =>
 export const runFilesystemDerive = (slug) => post(`/api/filesystems/${encodeURIComponent(slug)}/derive`);
 /** T71-8a: a press with its missing prerequisites first, as ONE queued run that stops at the first step that does not
  *  finish ("Profile data files, then Match data classes"). Answers as the stage survey does, plus `words`. */
-export const runFilesystemWithPrerequisites = (slug, press) =>
-  post(`/api/filesystems/${encodeURIComponent(slug)}/with-prerequisites`, { press });
+export const runFilesystemWithPrerequisites = (slug, press, profileId = '') =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/with-prerequisites`, profileId ? { press, profile_id: profileId } : { press });
 /** S8g C2: "Go beyond the limits…": what one hash pass past the caps would read, cost and be allowed (`offer`), starting
  *  it (one queued run), and cancelling it (hashing stops; what is done is kept). */
 export const getHashBeyondLimits = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/hash-beyond-limits`);
