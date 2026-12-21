@@ -112,6 +112,8 @@ def test_open_data_place_code_names_are_read_as_places(name):
     (["Jan 2020", "March 2020", "Feb. 2020"], "2020-01-01", "2020-03-01", "a month named"),
     (["15/03/2020", "01/04/2020"], "2020-03-15", "2020-04-01", "day first"),
     (["03/15/2020", "04/01/2020"], "2020-03-15", "2020-04-01", "month first"),
+    (["15-03-2020", "01-04-2020"], "2020-03-15", "2020-04-01", "dates with dashes, day first"),
+    (["15.03.2020", "01.04.2020"], "2020-03-15", "2020-04-01", "dates with dots, day first"),
 ])
 def test_unambiguous_date_forms_are_read_and_the_form_is_said(vals, earliest, latest, form):
     f = _one(pd.DataFrame({"period": vals}), "period")
@@ -136,3 +138,15 @@ def test_a_dated_column_that_cannot_be_read_without_a_guess_is_said_not_dropped(
 def test_a_single_date_gets_no_grain_and_no_gaps():
     f = _one(pd.DataFrame({"as_of": ["2024-06-30", "2024-06-30"]}), "as_of")
     assert (f["earliest"], f["latest"], f["grain"], f["periods_missing"]) == ("2024-06-30", "2024-06-30", "", None)
+
+
+@pytest.mark.parametrize("name", ["period", "value_a"])
+def test_day_and_month_with_dashes_or_dots_are_read_whatever_the_column_is_named(name):
+    for vals in (["15-03-2020", "01-04-2020"], ["15.03.2020", "01.04.2020"]):
+        f = _one(pd.DataFrame({name: vals}), name)
+        assert (f["kind"], f["earliest"], f["latest"]) == ("date", "2020-03-15", "2020-04-01"), vals
+
+
+def test_dashes_or_dots_that_cannot_be_told_apart_are_said():
+    f = _one(pd.DataFrame({"x": ["03.04.2020", "05.06.2020"]}), "x")
+    assert f["kind"] == "date_unread" and "dates with dots whose day and month cannot be told apart" in f["why"]

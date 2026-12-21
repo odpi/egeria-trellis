@@ -4422,8 +4422,9 @@ open_data_analyses:
       Says what a dataset really covers: the period, its grain and gaps, and the place its own values show, beside the period and
       place its publisher states. Read from the stored profile (run Open Data Profile first): no portal call. The period comes from
       one named date column; placeholder dates such as 1900-01-01 and 9999-12-31 are left out and counted; a file read in part or
-      not read makes the period "at least" this, naming what was not read. No date column in a whole read is a real absence;
-      nothing read is "could not tell", never zero.
+      not read makes the period "at least" this, naming what was not read. A column dated by its name or look that cannot be
+      read without a guess is "could not tell", naming it; no column read as dates in a whole read is a real absence; nothing
+      read is "could not tell", never zero.
     resource_types: ["open_data"]
     intent: discovery
     perspectives: ["all", "Steward"]

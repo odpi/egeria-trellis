@@ -91,7 +91,7 @@ def test_a_real_zero_is_nothing_found_but_nothing_read_is_could_not_tell():
 
 def test_a_stated_period_the_data_has_no_date_for_differs():
     _, m = _judge(_record("2020", "2021"), _profile(_dist("a.csv", pd.DataFrame({"x": [1]}))))
-    assert m["period"]["verdict"] == scope.DIFFER and "no date column" in m["period"]["words"]
+    assert m["period"]["verdict"] == scope.DIFFER and "no column could be read as dates" in m["period"]["words"]
 
 
 def test_the_column_with_the_most_real_dates_is_chosen_and_the_others_listed():

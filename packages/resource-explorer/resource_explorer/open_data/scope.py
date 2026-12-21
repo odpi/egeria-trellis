@@ -86,10 +86,10 @@ def _period_verdict(stated: tuple[str, str] | None, found: dict | None, *, at_le
                     + "; ".join(f"{u['column_name']} ({u['why']})" for u in unread)}
         if at_least:
             return {"verdict": COULD_NOT_TELL,
-                    "words": "no date column in what was read; what was not read may hold one"}
+                    "words": "no column in what was read could be read as dates; what was not read may hold one"}
         return {"verdict": NOTHING_FOUND if stated is None else DIFFER,
-                "words": ("no date column in the data" if stated is None
-                          else "the record states a period, but the data has no date column")}
+                "words": ("no column could be read as dates" if stated is None
+                          else "the record states a period, but no column could be read as dates")}
     if stated is None:
         return {"verdict": NOTHING_STATED, "words": "the record states no period"}
     s_start, s_end = _start_of(stated[0]), _end_of(stated[1])

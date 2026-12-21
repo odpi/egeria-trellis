@@ -161,17 +161,19 @@ def _column_fact(name: str, series) -> dict | None:
 
 
 #: The text forms read as dates, each by its shape: ISO (with or without a day or a time), YYYYMMDD, a month named and a
-#: year ("Jan 2020", "January 2020"), and day and month with a slash, only when the values settle which comes first.
+#: year ("Jan 2020", "January 2020"), and day and month with one separator (03/04/2020, 03-04-2020, 03.04.2020), only when
+#: the values settle which comes first.
 _FORMS = (("ISO dates", r"^\d{4}-\d{2}(-\d{2})?([ T]\d{2}:\d{2}(:\d{2})?.*)?$"),
           ("dates in the form YYYYMMDD", r"^\d{8}$"),
           ("a month named and a year", r"^[A-Za-z]{3,9}\.? \d{4}$"),
-          ("dates with slashes", r"^\d{1,2}/\d{1,2}/\d{4}$"))
+          ("day and month", r"^\d{1,2}([/.-])\d{1,2}\1\d{4}$"))
+_SEPARATOR_WORDS = {"/": "slashes", "-": "dashes", ".": "dots"}
 
 
 def _parse_dates(text) -> tuple:
     """(parsed, the form in words, None) for the form most of the values have; (None, None, why) when that form cannot be
-    read without a guess. Day and month with a slash are read only when some value has a day over 12 on one side and
-    none on the other: otherwise 03/04/2020 could be either, and that is said."""
+    read without a guess. Day and month (with a slash, a dash or a dot) are read only when some value has a day over 12
+    on one side and none on the other: otherwise 03/04/2020 could be either, and that is said."""
     import pandas as pd
 
     if text.empty:                                   # every value was a placeholder: nothing left to parse
@@ -184,16 +186,19 @@ def _parse_dates(text) -> tuple:
     if form == "a month named and a year":
         short = pd.to_datetime(text.str.replace(".", "", regex=False), errors="coerce", utc=True, format="%b %Y")
         return short.fillna(pd.to_datetime(text, errors="coerce", utc=True, format="%B %Y")), form, None
-    if form == "dates with slashes":
-        parts = text.str.extract(r"^(\d{1,2})/(\d{1,2})/").astype(float)
-        first_over, second_over = (parts[0] > 12).any(), (parts[1] > 12).any()
+    if form == "day and month":
+        parts = text.str.extract(r"^(\d{1,2})([/.-])(\d{1,2})")
+        sep = parts[1].mode().iloc[0]                    # the values' own separator; a value with another one is not read
+        named = f"dates with {_SEPARATOR_WORDS[sep]}"
+        first, second = parts[0].astype(float), parts[2].astype(float)
+        first_over, second_over = (first > 12).any(), (second > 12).any()
         if first_over and not second_over:
-            return pd.to_datetime(text, errors="coerce", utc=True, format="%d/%m/%Y"), "dates with slashes, day first", None
+            return pd.to_datetime(text, errors="coerce", utc=True, format=f"%d{sep}%m{sep}%Y"), f"{named}, day first", None
         if second_over and not first_over:
-            return pd.to_datetime(text, errors="coerce", utc=True, format="%m/%d/%Y"), "dates with slashes, month first", None
+            return pd.to_datetime(text, errors="coerce", utc=True, format=f"%m{sep}%d{sep}%Y"), f"{named}, month first", None
         if first_over and second_over:
-            return None, None, "dates with slashes that put the day first in some values and the month first in others"
-        return None, None, "dates with slashes whose day and month cannot be told apart (both are 12 or less in every value)"
+            return None, None, f"{named} that put the day first in some values and the month first in others"
+        return None, None, f"{named} whose day and month cannot be told apart (both are 12 or less in every value)"
     return None, None, None
 
 
