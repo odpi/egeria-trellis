@@ -107,6 +107,13 @@ def _version(text) -> tuple[int, ...]:
         return ()
 
 
+def read_the_mount(rows: list[dict], measure: str) -> bool:
+    """Whether a step's stored rows are from a version that read the mount: an older one's say "run again", so its press
+    stays."""
+    _step, since = CHECKED_FROM[measure]
+    return bool(rows) and all(_version(r.get("producer_version")) >= since for r in rows)
+
+
 def faked(registry, slug: str) -> str:
     """The share's family ("SMB", "NFS") when what this file system's newest mount record says owners and modes are not the
     files' own; '' when they can be measured or the mount is not known."""
