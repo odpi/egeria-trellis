@@ -8,20 +8,21 @@
 
 ## Quick Start
 
-New to Trellis? The [workspace quickstart](../../QUICKSTART.md) gets this app running from a
-fresh clone, including Postgres and Ollama, without needing an Egeria server. The commands below
-assume that is already done.
+New to Trellis? Follow the [workspace quickstart](../../QUICKSTART.md). It gets this app running from a fresh clone,
+including Postgres and Ollama. You need a running Egeria platform first: you sign in with an Egeria account.
+
+If you know your way round, these are the same steps in short. Run them from the top of the repository:
 
 ```bash
-# Install (from the workspace root)
 uv sync
-cp .env.example .env          # set GITHUB_TOKEN, EGERIA_*, LLM_BACKEND, …
+cp packages/resource-explorer/.env.example packages/resource-explorer/.env
+# In that file, set PGVECTOR_PASSWORD, GITHUB_TOKEN, EGERIA_PLATFORM_URL, EGERIA_VIEW_SERVER,
+# RE_DAEMON_USER_ID and RE_DAEMON_USER_PASSWORD. The quickstart says where each one comes from.
 
-# Start the web UI
-uv run resource-explorer web  # → http://localhost:8810
+make up-re                    # checks the settings, then starts http://localhost:8810
 ```
 
-Start the external services required for RAG and Egeria integration:
+The services it needs:
 ```bash
 # pgvector — shared with Egeria Advisor's egeria_advisor Postgres database (port 5442).
 #
@@ -30,15 +31,15 @@ Start the external services required for RAG and Egeria integration:
 # compose-configs/shared-infra/shared-infra.yaml) is normally already running, and its
 # init script already creates the egeria_advisor role/database + vector extension.
 # You still need to create Resource Explorer's own named schema once:
-docker exec egeria-shared-postgres psql -U egeria_advisor -d egeria_advisor -p 5442 \
+docker exec egeria-shared-postgres psql -U egeria_advisor -d egeria_advisor \
   -c 'CREATE SCHEMA IF NOT EXISTS resource_explorer AUTHORIZATION egeria_advisor;'
 
 # Without egeria-workspaces (standalone/from-scratch): create your own container, then
 # the same schema against it:
 # There is no default password: choose one and put the same value in RE's .env as PGVECTOR_PASSWORD.
 export PGVECTOR_PASSWORD="$(openssl rand -hex 24)"
-POSTGRES_PASSWORD="$PGVECTOR_PASSWORD" docker run -p 5442:5432 -e POSTGRES_DB=egeria_advisor -e POSTGRES_USER=egeria_advisor -e POSTGRES_PASSWORD pgvector/pgvector:pg17
-docker exec <container_name_or_id> psql -U egeria_advisor -d egeria_advisor \
+POSTGRES_PASSWORD="$PGVECTOR_PASSWORD" docker run -d --name trellis-postgres -p 5442:5432 -e POSTGRES_DB=egeria_advisor -e POSTGRES_USER=egeria_advisor -e POSTGRES_PASSWORD pgvector/pgvector:pg17
+docker exec trellis-postgres psql -U egeria_advisor -d egeria_advisor \
   -c 'CREATE SCHEMA IF NOT EXISTS resource_explorer AUTHORIZATION egeria_advisor;'
 
 # Ollama (default LLM backend) — install from https://ollama.com if not already present
@@ -101,11 +102,13 @@ The post-reset clean-up script is run from this directory as
 A bare `python scripts/…` call fails with ModuleNotFoundError on the `catalogue_commit` import.
 
 ```bash
-uv run resource-explorer --help
+uv run --package resource-explorer resource-explorer --help
+
+# The rest leave out "uv run --package resource-explorer" to be shorter.
 
 # Add resources
-resource-explorer add-project https://github.com/org/repo
-resource-explorer add-database --host localhost --port 5432 --name mydb
+resource-explorer add https://github.com/org/repo      # a repository
+resource-explorer database register mydb --host localhost --port 5432 --database mydb
 
 # Survey
 resource-explorer survey <slug>          # full local survey

@@ -156,11 +156,8 @@ step 4.
      - It refuses while an RE writer is active.
      - A Postgres URL with no `search_path` is refused.
 
-4. **Re-attach by qualifiedName.** **Coming: not on main yet.** It is branch `re/reattach-egeria-by-name`; the
-   PR is pending. Until it merges, skip this step. The contexts stay `unbound` and their publishes are gated
-   until someone rebinds them.
-
-   Once it merges, the command will be as follows. The dry run is **read-only** (a plan file, plus Egeria
+4. **Re-attach by qualifiedName.** Without this step the contexts stay `unbound`, and nothing in them can be published
+   until someone links them again. The dry run is **read-only** (a plan file, plus Egeria
    reads); the apply **writes (owner's word)**; then a second dry run must show `to re-attach: 0`.
 
    ```bash

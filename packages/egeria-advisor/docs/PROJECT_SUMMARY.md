@@ -558,7 +558,6 @@ flowchart LR
 |---|---|---|
 | RAG Q&A, routing, embeddings context | `llama3.1:8b` | Speed — high-volume path |
 | Planning: narrative, refinement, change application | `qwen2.5-coder:32b` | Quality — better instruction following at 32B |
-| Code examples, code analysis | `codellama:13b` | Code-focused |
 | Embeddings | `sentence-transformers/all-MiniLM-L6-v2` | Fixed, not via Ollama |
 
 Configuration: `config/advisor.yaml` → `llm.models.{query|planning|code}`.  

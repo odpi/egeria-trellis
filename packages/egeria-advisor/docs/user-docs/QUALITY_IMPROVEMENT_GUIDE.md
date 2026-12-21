@@ -179,7 +179,7 @@ self.mlflow_tracker = get_mlflow_tracker(
 open http://localhost:5025
 
 # 2. Run a query
-egeria-advisor query "How many classes?"
+egeria-advisor "How many classes?"
 
 # 3. Check latest run in MLflow
 # Look for these metrics:
@@ -362,7 +362,7 @@ def _process_query(self, user_query: str, include_context: bool) -> Dict[str, An
 
 ```bash
 # Run a query
-egeria-advisor query "How many classes are there?"
+egeria-advisor "How many classes are there?"
 
 # Check MLflow UI
 open http://localhost:5025

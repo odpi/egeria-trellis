@@ -29,14 +29,14 @@ Egeria Advisor routes different tasks to different models (see `config/advisor.y
 |---|---|
 | `llama3.1:8b` | RAG Q&A, routing, conversation — the high-volume path, tuned for speed |
 | `qwen2.5-coder:32b` | LGCI planning — narrative generation, refinement, complex extraction |
-| `codellama:13b` | Code generation and maintenance tasks |
 
-Pull all three before starting the web UI:
+The `code` and `maintenance` models in that file are not used yet, so you don't need to fetch `codellama:13b`.
+
+Pull these before starting the web UI:
 
 ```bash
 ollama pull llama3.1:8b
 ollama pull qwen2.5-coder:32b
-ollama pull codellama:13b
 ```
 
 `qwen2.5-coder:32b` is a large model (~20GB). If disk space or hardware is tight, the system
