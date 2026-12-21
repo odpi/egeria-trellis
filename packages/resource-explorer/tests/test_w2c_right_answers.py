@@ -108,6 +108,13 @@ def test_with_hashes_from_an_earlier_walk_it_needs_nothing(registry, monkeypatch
     assert "needs_first" not in _step(registry, "disk", fork, "duplicates")
 
 
+def test_when_every_hashed_file_changed_it_asks_for_content_hashes_again(registry, monkeypatch):
+    fork = _re_leads(monkeypatch)
+    _walk(registry, "disk", RUN, [_row("a", state="hashed", digest="h1"), _row("b", state="hashed", digest="h1")])
+    _walk(registry, "disk", LATER, [_row("a", size=11), _row("b", size=11)])
+    assert _step(registry, "disk", fork, "duplicates")["needs_first"]["label"] == "Content hashes"
+
+
 # ── owners and modes on a network share ──
 
 def _stored(reg, slug, version, summary, reason, state="not_established"):
@@ -134,13 +141,21 @@ def test_a_measured_result_is_not_reworded(registry):
     assert row["summary"] == "2 owners, 1 group"
 
 
-def test_the_press_goes_only_once_the_step_has_run_on_a_share(registry, monkeypatch):
-    from resource_explorer import filesystem_stage_surveys as stage
+def _keep_permissions(reg, slug, version, run, state):
+    reg.record_step_annotations("filesystem", slug, "fs_permissions", run=run, measured_at=run, producer_version=version,
+                                annotations=[{"annotationType": "ResourceMeasureAnnotation", "scope": slug, "summary": "x",
+                                              "explanation": "x", "additionalProperties": {"resultState": state}}])
 
+
+def test_the_press_goes_only_once_a_step_that_reads_the_mount_has_run_on_a_share(registry, monkeypatch):
     fork = _re_leads(monkeypatch)
     for slug in ("disk", "share"):
         _walk(registry, slug, RUN, [_row("a")])
     assert "no_run" not in _step(registry, "share", fork, "permissions")
-    monkeypatch.setattr(stage, "_ran", lambda reg, slug, key: True)
+    _keep_permissions(registry, "share", "0.1.1", RUN, "measured")                      # its row says "run again to check the mount"
+    assert registry.query_step_annotations("filesystem", "share", "fs_permissions")[1][0]["summary"] == "run again to check the mount"
+    assert "no_run" not in _step(registry, "share", fork, "permissions")
+    for slug in ("disk", "share"):
+        _keep_permissions(registry, slug, "0.2.0", LATER, "not_established")
     assert _step(registry, "share", fork, "permissions")["no_run"] == "running it again will not change this"
     assert "no_run" not in _step(registry, "disk", fork, "permissions")
