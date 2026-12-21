@@ -16960,6 +16960,7 @@ class ProjectRegistry:
         intent: str | None = None,
         operation: str | None = None,
         status: str | None = None,
+        status_not: str | None = None,
         since: str | None = None,
         limit: int = 200,
         exclude_operations: "tuple[str, ...] | list[str] | None" = None,
@@ -16991,6 +16992,12 @@ class ProjectRegistry:
             words = [w for w in (part.strip() for part in status.split(",")) if w]
             filters.append(f"status IN ({','.join('?' * len(words))})" if words else "1 = 0")
             params.extend(words)
+        if status_not:
+            # Every status but these: the button for any word the page has no button for.
+            words = [w for w in (part.strip() for part in status_not.split(",")) if w]
+            if words:
+                filters.append(f"COALESCE(status, '') NOT IN ({','.join('?' * len(words))})")
+                params.extend(words)
         if since:
             filters.append("ts >= ?")
             params.append(since)

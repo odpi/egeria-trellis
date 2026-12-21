@@ -163,6 +163,7 @@ const CELL_TONE = {
   answered: 'text-state-ok', nothing: 'text-state-ok', partial: 'text-state-warn',
   unrun: 'text-state-warn', human: 'text-accent-ink', 'no-surveyor': 'text-state-gap',
   unclassified: 'text-ink-muted', running: 'text-accent-ink', unknown: 'text-ink-muted',
+  nothing_stored: 'text-ink-muted',
   // Stored output exists; which of measured/partial it is has NOT been
   // established, because establishing it costs 47s for one analysis. Its own
   // glyph rather than a tick: a tick would claim `answered`, which is
@@ -181,6 +182,14 @@ const CELL_TONE = {
 export const CELL = Object.fromEntries(Object.keys(CELL_TONE).map((k) => [
   k, { glyph: GLYPH_STATES[k].glyph, tone: CELL_TONE[k], label: GLYPH_STATES[k].word },
 ]));
+
+/** What the cheap read alone establishes for a question's analyses: 'stored' (there is output), 'unrun' (none has ever
+ *  run), 'nothing_stored' (at least one ran, and none left rows), or 'unknown' (one of them is not established). */
+function projectedState(ids, per) {
+  if (ids.some((a) => per[a]?.has_results)) return 'stored';
+  if (ids.every((a) => per[a]?.certain_never_run)) return 'unrun';
+  return ids.every((a) => per[a]?.certain_never_run || per[a]?.last_run_at) ? 'nothing_stored' : 'unknown';
+}
 
 /** The open work list's kind as the server reads it: its members' one kind, or
  *  'mixed' for a list of more than one (DESIGN-WORK-LISTS-WINNOWING-AND-MIXED-
@@ -1346,9 +1355,7 @@ function renderNarrow(host, wl, qs) {
     }
     if (row?.error) return 'unknown';
     if (row && ids.some((a) => row.factsById.has(a))) return cellState(q, row.factsById);
-    if (ids.some((a) => per[a]?.has_results)) return 'stored';
-    if (ids.every((a) => per[a]?.certain_never_run)) return 'unrun';
-    return 'unknown';
+    return projectedState(ids, per);
   };
   const stampOf = (q) => {
     const ss = (q.analysis_ids || []).map((a) => per[a]?.measured_at || '').filter(Boolean);
@@ -1361,7 +1368,7 @@ function renderNarrow(host, wl, qs) {
     if (stateOf(q) === 'unknown') return unreadWords(slug);
     return (q.analysis_ids || []).some((a) => per[a]?.has_results) ? 'no date recorded' : '—';
   };
-  const isUnresolved = (q) => ['unrun', 'human', 'unknown', 'no-surveyor'].includes(stateOf(q));
+  const isUnresolved = (q) => UNRESOLVED.includes(stateOf(q));
   const isStale = (q) => {
     const d = daysSince(stampOf(q));
     return d !== null && d >= STALE_DAYS;
@@ -1532,6 +1539,9 @@ function unreadWords(slug) {
   return !Object.keys(grid.states || {}).length || grid.bgRemaining ? 'still reading' : 'not read';
 }
 
+/** The states in which nobody has an answer yet. */
+const UNRESOLVED = ['unrun', 'human', 'unknown', 'nothing_stored', 'no-surveyor'];
+
 /** State counts for one question across the given members. */
 function columnDigest(members, q0) {
   const counts = {};
@@ -1548,14 +1558,12 @@ function columnDigest(members, q0) {
     if (ctxSt) st = ctxSt;
     else if (!ids.length) st = q.kind === 'gap' ? 'no-surveyor' : q.kind === 'human' ? 'human' : 'unclassified';
     else if (row && !row.error && ids.some((a) => row.factsById.has(a))) st = cellState(q, row.factsById);
-    else if (ids.some((a) => per[a]?.has_results)) st = 'stored';
-    else if (ids.every((a) => per[a]?.certain_never_run)) st = 'unrun';
-    else st = 'unknown';
+    else st = projectedState(ids, per);
     counts[st] = (counts[st] || 0) + 1;
     if (st === 'unknown') { const w = unreadWords(slug); unread[w] = (unread[w] || 0) + 1; }
     // "Unresolved" means nobody has an answer yet — NOT that the answer is
     // uncomfortable. `nothing` is a result; `stored` is one we have not read.
-    if (['unrun', 'human', 'unknown', 'no-surveyor'].includes(st)) unresolved += 1;
+    if (UNRESOLVED.includes(st)) unresolved += 1;
   }
   return { counts, unread, unresolved };
 }
@@ -1566,7 +1574,7 @@ function digestHtml(members, qs) {
     .sort((a, b) => b.unresolved - a.unresolved);
   const total = members.length;
   // The states the bar draws as one grey length, each said in its own words under the question.
-  const restWords = (counts, unread) => [['unrun', 'not run'], ['no-surveyor', "RE can't answer yet"],
+  const restWords = (counts, unread) => [['unrun', 'not run'], ['nothing_stored', CELL.nothing_stored.label], ['no-surveyor', "RE can't answer yet"],
     ['unclassified', 'unclassified'], ...Object.keys(unread).map((w) => [w, w])]
     .map(([k, w]) => [k, w, counts[k] || unread[k]]).filter(([, , n]) => n).map(([, w, n]) => `<span class="tnum">${n}</span> ${esc(w)}`).join(' · ');
   const bar = (counts) => {
@@ -1930,8 +1938,9 @@ click for the latest results">${c.glyph}</button></td>`;
         return `<td class="wl-cell p-[6px] ${c.tone} font-glyph"><button type="button" class="wl-cellbtn ${ageClass}" data-cell="${esc(slug)}" data-q="${qi}" title="${esc(q.question)} — ${esc(c.label)}${esc(stampNote(q))}
 click for the latest results">${c.glyph}</button></td>`;
       }
-      if (proj.every((v) => v.certain_never_run)) {
-        const c = CELL.unrun;
+      const known = projectedState(q.analysis_ids || [], per);
+      if (known === 'unrun' || known === 'nothing_stored') {
+        const c = CELL[known];
         return `<td class="wl-cell p-[6px] ${c.tone} font-glyph"><button type="button" class="wl-cellbtn ${ageClass}" data-cell="${esc(slug)}" data-q="${qi}" title="${esc(q.question)} — ${esc(c.label)}
 click for the latest results">${c.glyph}</button></td>`;
       }
@@ -2124,11 +2133,11 @@ function refreshPlan(slugs) {
       // reason to run something.
       if (!v) { unknown += 1; continue; }
       if (!v.has_results) {
-        if (v.certain_never_run) never.set(aid, [...(never.get(aid) || []), slug]);
-        else unknown += 1;
-        continue;
+        if (v.certain_never_run) { never.set(aid, [...(never.get(aid) || []), slug]); continue; }
+        if (!v.last_run_at) { unknown += 1; continue; }
       }
-      const d = daysSince(v.measured_at);
+      // It ran: the rows' own date, or the run's where it stored none.
+      const d = daysSince(v.has_results ? v.measured_at : v.last_run_at);
       if (d === null) { undated += 1; continue; }    // has results but no usable date: not evidence of age
       if (d >= STALE_DAYS) stale.set(aid, [...(stale.get(aid) || []), slug]);
       else current += 1;
@@ -2468,6 +2477,7 @@ async function openCellDetail(slug, qi, ctx) {
     body.innerHTML = why + `<ul class="m-0 list-none p-0" data-nothing-stored>${ids.map((a) => `<li><span class="font-mono">${esc(a)}</span>: ${
       per[a]?.has_results ? 'has stored results, but reading them returned nothing'
         : per[a]?.certain_never_run ? 'not run on this resource yet'
+          : per[a]?.last_run_at ? `ran ${esc(ago(per[a].last_run_at))}, and stored nothing`
           : 'nothing stored, and whether it has ever run is not known'}</li>`).join('')}</ul>`;
     return;
   }

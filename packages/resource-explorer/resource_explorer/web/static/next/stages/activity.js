@@ -69,8 +69,19 @@ export const STATUS_GROUPS = {
   error: { label: 'error', words: ['error', 'failed'] },
   running: { label: 'running or queued', words: ['running', 'queued'] },
   waiting: { label: 'waiting', words: ['pending', 'triggered'] },
-  cancelled: { label: 'cancelled', words: ['cancelled'] },
+  partial: { label: 'partial or unconfirmed', words: ['partial', 'unconfirmed', 'warning'] },
+  refused: { label: 'refused', words: ['refused'] },
+  cancelled: { label: 'cancelled or interrupted', words: ['cancelled', 'interrupted'] },
+  // Any word not listed above, so a status added later is still findable.
+  other: { label: 'other', words: [] },
 };
+const LISTED_WORDS = Object.values(STATUS_GROUPS).flatMap((g) => g.words);
+
+/** Whether a stored status belongs under this button. */
+function inGroup(key, status) {
+  const word = String(status || '').toLowerCase();
+  return key === 'other' ? !LISTED_WORDS.includes(word) : STATUS_GROUPS[key].words.includes(word);
+}
 
 // A GUID, optionally led by one Egeria type name ("FileFolder-<uuid>"), the same shape the server accepts
 // (resource_explorer/egeria_ids.py). The type name may not continue a word joined by a hyphen or an
@@ -114,7 +125,8 @@ export function sinceValue(choice, now = Date.now()) {
 export function serverFilters() {
   return {
     entityType: panel.adv.entityType, intent: panel.adv.intent, operation: panel.adv.operation,
-    status: panel.statusFilter === 'all' ? '' : STATUS_GROUPS[panel.statusFilter].words.join(','), since: sinceValue(panel.adv.since),
+    status: panel.statusFilter === 'all' ? '' : STATUS_GROUPS[panel.statusFilter].words.join(','),
+    statusNot: panel.statusFilter === 'other' ? LISTED_WORDS.join(',') : '', since: sinceValue(panel.adv.since),
   };
 }
 
@@ -411,7 +423,7 @@ function filteredEntries() {
   if (!panel.entries) return [];
   const q = panel.textFilter.trim().toLowerCase();
   return panel.entries.filter((e) => {
-    if (panel.statusFilter !== 'all' && !STATUS_GROUPS[panel.statusFilter].words.includes((e.status || '').toLowerCase())) return false;
+    if (panel.statusFilter !== 'all' && !inGroup(panel.statusFilter, e.status)) return false;
     if (!q) return true;
     return (e.entity_slug || '').toLowerCase().includes(q)
       || (e.entity_name || '').toLowerCase().includes(q)

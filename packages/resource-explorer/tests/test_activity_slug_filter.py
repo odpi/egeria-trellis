@@ -54,3 +54,13 @@ def test_status_takes_one_word_or_several(client):
     assert _ids(client.get("/api/activity/?entity_slug=s&status=error")) == ["s-err"]
     assert _ids(client.get("/api/activity/?entity_slug=s&status=error,failed")) == ["s-err", "s-fail"]
     assert _ids(client.get("/api/activity/?entity_slug=s&status=,")) == []
+
+
+def test_status_not_finds_the_words_the_page_has_no_button_for(client):
+    import resource_explorer.web.routes.activity as routes
+    for eid, status in (("n-ok", "ok"), ("n-err", "error"), ("n-new", "a-word-added-later")):
+        routes._registry().write_activity(ActivityEntry(
+            id=eid, ts="2026-10-13T00:00:00", operation="survey", intent="assessment", entity_type="repo",
+            entity_slug="n", status=status))
+    assert _ids(client.get("/api/activity/?entity_slug=n&status_not=ok,error")) == ["n-new"]
+    assert _ids(client.get("/api/activity/?entity_slug=n&status_not=,")) == ["n-err", "n-new", "n-ok"]

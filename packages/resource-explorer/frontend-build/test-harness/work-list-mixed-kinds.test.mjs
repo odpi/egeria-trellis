@@ -259,6 +259,38 @@ test('"Bring up to date" does not say there is nothing to refresh while some sta
   });
 });
 
+// The states route's own shape for an analysis that ran and left no rows: no date of its own, so the run's is sent as both.
+const RAN = (n) => ({ has_results: false, rows: 0, measured_at: DAY(n), last_run_at: DAY(n), certain_never_run: false });
+
+test('an analysis that ran and stored nothing is not called unknown or never run', async () => {
+  const cur = { has_results: true, measured_at: DAY(1) };
+  await withData({ facts: emptyFacts, states: { r1: { repo_overlap: RAN(2) }, r2: { repo_overlap: cur }, d1: { db_overlap: cur } } }, async ({ document }) => {
+    document.querySelector('#wl-grid button[data-cell="r1"]').click();
+    await tick(60);
+    assert.match(text(document.querySelector('[data-nothing-stored]')), /^repo_overlap: ran .*, and stored nothing$/);
+  });
+  await withData({ facts: emptyFacts, states: { r1: { repo_overlap: RAN(2) }, r2: { repo_overlap: { has_results: false, certain_never_run: true } },
+    d1: { db_overlap: cur } } }, async ({ document }) => {
+    assert.equal(text(document.querySelector('[data-digest-rest]')), '1 not run · 1 ran, nothing stored');
+    assert.match(document.querySelector('#wl-grid button[data-cell="r1"]').title, /ran, nothing stored/);
+  });
+});
+
+test('"Bring up to date" judges a run that stored nothing by the date it ran', async () => {
+  const plan = async (r2) => {
+    const cur = { has_results: true, measured_at: DAY(1) };
+    return withData({ states: { r1: { repo_overlap: cur, repository_health: cur }, r2: { repo_overlap: r2, repository_health: cur } } }, async ({ document }) => {
+      document.querySelector('[data-kind-chip="repo"]').click();
+      await tick(250);
+      document.querySelector('[data-act="refresh"]').click();
+      assert.equal(document.querySelector('[data-plan-unknown]'), null);
+      return text(document.querySelector('#wl-detail-body'));
+    });
+  };
+  assert.match(await plan(RAN(1)), /are current, so there is nothing to refresh/);
+  assert.match(await plan(RAN(400)), /Stale.*repo_overlap — 1 resource/);
+});
+
 test('an opened cell with nothing to read says per analysis whether it ran', async () => {
   await withData({ facts: emptyFacts, states: { r1: { repo_overlap: { has_results: false, certain_never_run: true } },
     r2: { repo_overlap: { has_results: true, measured_at: DAY(1) } }, d1: { db_overlap: { has_results: true, measured_at: DAY(1) } } } },

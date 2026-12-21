@@ -110,9 +110,11 @@ test('sinceValue is empty for any time', async () => {
 });
 
 test('every status a row can carry has a button that shows it', async () => {
-  const words = ['ok', 'success', 'error', 'failed', 'running', 'queued', 'pending', 'triggered', 'cancelled'];
+  const words = ['ok', 'success', 'error', 'failed', 'running', 'queued', 'pending', 'triggered', 'cancelled',
+    'interrupted', 'partial', 'unconfirmed', 'refused', 'warning', 'a-word-added-later'];
   const rows = words.map((w) => ({ ...ALL[0], id: `s-${w}`, status: w, summary: w }));
-  const t = await open({ responder: (q) => rows.filter((r) => !q.status || q.status.split(',').includes(r.status)) });
+  const t = await open({ responder: (q) => rows.filter((r) => (!q.status || q.status.split(',').includes(r.status))
+    && !(q.status_not || '').split(',').includes(r.status)) });
   const seen = [];
   for (const b of [...t.document.querySelectorAll('[data-activity-status]')].map((x) => x.dataset.activityStatus).filter((x) => x !== 'all')) {
     t.q(`[data-activity-status="${b}"]`).click();
