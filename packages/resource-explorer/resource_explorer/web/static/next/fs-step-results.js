@@ -49,7 +49,13 @@ const OF = {
     return { state: r.surveyor ? 'found' : 'cannot', words: String(r.sentence || '').replace(/ · checked [\d-]+$/, ''), at: r.checked_date || '' };
   },
   walk: (v) => {
-    if (v.state !== 'measured') return NOT_RUN;
+    const x = v.extensions;                      // the file detail alone answers when the survey that led is not on record
+    if (v.state !== 'measured') {
+      if (!x) return NOT_RUN;
+      const kept = (x.rows || {}).files;
+      return { state: x.capped_words ? 'part' : kept === 0 ? 'none' : 'found', at: x.surveyed_at || '',
+        words: join(kept == null ? '' : some(kept, 'file', 'files'), x.capped_words ? 'stopped at a limit' : '') || RESULT_WORDS.noWords };
+    }
     const c = (v.results || {}).counts || {};
     const capped = (v.limits || {}).capped || (v.extensions || {}).capped_words;
     return { state: capped ? 'part' : c.files === 0 ? 'none' : 'found', at: v.surveyed_at || '',

@@ -136,6 +136,7 @@ export const FOLDER_SURVEY_WORDS = {
     over ? `${num(over)} over the size limit` : '', secret ? `${num(secret)} with a secret-looking name` : '',
     linked ? `${num(linked)} linked` : '', unreadable ? `${num(unreadable)} unreadable` : ''].filter(Boolean).join(' · '),
   noNarratives: 'no README-type file found',
+  headsNotRead: 'README-type files not read by this walk',
   narrativeLine: (file, when) => `described by ${file}${when ? ` · modified ${when}` : ''}`,
   proposal: 'a proposal · confirm it on Curate',
   // Data-file profiles (Files build step 5).
@@ -461,7 +462,7 @@ function narrativesHtml(narr, notShown = 0, ns = {}) {
         <span class="break-words text-ink">${esc(n.folder || '(root)')}</span>
         <span class="text-ink-muted" title="${esc(n.file || '')}"> · ${esc(W.narrativeLine(n.stated_by, day(n.modified_at)))}${n.licence ? ` · license ${esc(n.licence)}` : ''}</span>
         <div class="break-words text-provenance text-ink-muted">${esc(n.title || '')}${n.description ? ` · ${esc(n.description)}` : ''} · ${esc(W.proposal)}</div></div>`).join('')
-      : `<div class="text-provenance text-ink-muted">${esc(W.noNarratives)}</div>`}
+      : `<div class="text-provenance text-ink-muted">${esc(ns.heads_read === false ? W.headsNotRead : W.noNarratives)}</div>`}
       ${notShown ? `<div class="text-provenance text-ink-muted">and ${num(notShown)} more</div>` : ''}
       ${ns.stopped_at_read_cap ? `<div class="text-provenance text-state-warn">stopped after ${num(ns.read_cap)} files read · not every folder was looked at</div>` : ''}
     </div>`;

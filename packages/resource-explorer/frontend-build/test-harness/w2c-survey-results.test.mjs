@@ -48,6 +48,17 @@ test('a derived step the stage does not name still shows, with its press', async
   assert.equal(host.querySelectorAll('[data-fs-step="fs_layout_conformance"]').length, 1);
 });
 
+test('a walk that read no README says so, and its file detail counts as its result', async () => {
+  const { host, fs } = await dom();
+  const view = { ...BASE, state: 'none', results: null, stage_surveys: PLAN('scouting', [STEP('walk', 'Detail every file', 'press', { press: 'survey' })]),
+    extensions: { surveyed_at: '2026-12-14T15:23:00', rows: { kept: true, files: 32 }, narratives: [], narratives_summary: { heads_read: false } } };
+  host.innerHTML = fs.folderSurveyCardHtml(view, { stage: 'scouting' });
+  assert.equal(row(host, 'walk').dataset.fsStepResultState, 'found');
+  assert.match(text(row(host, 'walk')), /32 files 2026-12-14 15:23 UTC/);
+  assert.match(text(row(host, 'walk')), /README-type files not read by this walk/);
+  assert.doesNotMatch(text(row(host, 'walk')), /no README-type file found/);
+});
+
 test('README heads read by an earlier walk stay the result after a walk that read none', async () => {
   const { host, fs } = await dom();
   const plan = PLAN('discovery', [STEP('heads', 'README heads', 'press', { press: 'survey' })]);
