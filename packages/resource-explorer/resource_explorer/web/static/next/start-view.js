@@ -32,6 +32,7 @@ import { inPageConfirm } from '/static/next/confirm-dialog.js';
 import { GROUP_LIMIT, GROUP_PRESSES, chooseResources, groupHtml, groupItems, runGroup, runHtml, storeClosed, storedClosed } from '/static/next/start-groups.js';
 import { ago } from '/static/next/format.js';
 import { detailsKey } from '/static/next/sections.js';
+import { movedLineHtml } from '/static/next/project-moved.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -696,7 +697,7 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
       ${status}${stale}${needsList}${problemFold}${waitsHtml(card.publish_waits)}${checkHtml(card.change_check)}${why}
       ${actPrimary ? `<div data-start-more-actions class="mt-s2">${buttonHtml(card.button)}</div>` : ''}
     </details>`;
-  const top = `${reasonHtml(reasons, card.button)}${nothing}${flight}${said}`;
+  const top = `${movedLineHtml(card.moved)}${reasonHtml(reasons, card.button)}${nothing}${flight}${said}`;
   if (layout === 'list') {
     // One row: what needs you, then the one press; the fold spans the row under them. At a narrow width they wrap.
     return `<div class="min-w-0" style="${ROW_PART.why}">${top}</div>
@@ -1260,6 +1261,8 @@ export function mountStart(host, deps = {}) {
       const t = ev.target && ev.target.closest ? ev.target.closest('button') : null;
       if (!t || !el.contains(t)) return;
       if (t.hasAttribute('data-start-open')) { onOpen({ type: head.kind, resource: head.slug }); return; }
+      if (t.hasAttribute('data-moved-open')) { onOpen({ type: 'repo', resource: t.dataset.movedOpen }); return; }
+      if (t.hasAttribute('data-moved-add')) { onAdd('repo', { address: t.dataset.movedAdd }); return; }
       if (t.hasAttribute('data-start-open-related')) { onOpen({ type: head.kind, resource: t.dataset.startOpenRelated }); return; }
       if (t.hasAttribute('data-start-run')) { if (!t.disabled) press(key, t.dataset.startRun); return; }
       if (t.hasAttribute('data-start-check-changes')) { checkChanges(key); return; }

@@ -23,7 +23,7 @@ import json
 import logging
 from datetime import UTC, datetime
 
-from resource_explorer import repo_read_again
+from resource_explorer import project_moved, repo_read_again
 
 log = logging.getLogger(__name__)
 
@@ -989,8 +989,11 @@ def _repo(registry, slug: str) -> dict:
     status = [_part("surveyed", when)] if when else ([] if surveyed else [_part("not surveyed yet")])
     if _attr(p, "last_indexed_at"):
         status.append(_part("made searchable", p.last_indexed_at))
+    moved = _read("whether the project has moved", lambda: project_moved.notice(registry, p), "repo", slug)
     return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": [], "to_review": 0, "to_send": 0,
-            "guid": _attr(p, "egeria_asset_guid"), "description": _attr(p, "description"), "surveyed_at": when}
+            "guid": _attr(p, "egeria_asset_guid"), "description": _attr(p, "description"), "surveyed_at": when,
+            "moved": None if moved == COULD_NOT_READ else moved,
+            "unread": ["whether the project has moved"] if moved == COULD_NOT_READ else []}
 
 
 def _open_data(registry, slug: str, store=None) -> dict:
@@ -1273,7 +1276,7 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
             "publish_waits": [w for w in waits if not w["yours"]],
             "published": published,
             "disposition": disposition, "taken_on": taken_on,
-            "needs_attention": attention,
+            "needs_attention": attention, **({"moved": got["moved"]} if got.get("moved") else {}),
             "not_published": published is False, "stale": stale, "change_check": checks["latest"],
             # Offered once there is something to compare with: a survey or an import.
             "can_check": since is not None, "could_not_read": unread_parts,
