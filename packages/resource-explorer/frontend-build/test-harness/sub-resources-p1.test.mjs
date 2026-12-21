@@ -1,5 +1,5 @@
 /** Behavior: P1, "Make it a resource" (SYNTHETIC data only). The real fs-stage-survey.js, fs-survey.js, start-view.js and
- *  app.js against a jsdom DOM. Pinned: the press is on a single-folder line only; the confirm offers name and
+ *  app.js against a jsdom DOM. Pinned: the press is on a suggested folder, never on a group; the confirm offers name and
  *  investigation (the parent's first, others, new) and says a refusal instead; a private parent offers private
  *  investigations only; the press sends what the fields say, and a refusal from the server is said in the form;
  *  made children are listed, one gone from the walk says so; Start's parent card says "Resources inside it: N" and opens
@@ -27,15 +27,12 @@ async function load(answer = () => ({})) {
 }
 
 const SECTION = {
-  heading: 'Folders that may be resources of their own', state: 'listed', words: '4 folders that may be resources of their own',
-  count: 4, note: '', more: [],
-  lines: [
-    { words: '3 sub-folders look like code repositories (pyproject.toml)', count: 3, pattern: '', examples: ['tools/a', 'tools/b', 'vendor/c'], signal: 'marker', locator: '' },
-    { words: 'pipe looks like a kedro project (pyproject.toml)', count: 1, pattern: 'pipe', examples: ['pipe'], signal: 'marker', locator: 'pipe' },
-  ],
+  heading: 'Suggested as resources of their own', state: 'listed', words: '1 folder · 1 group of look-alikes', count: 1, note: '', more: [],
+  lines: [{ locator: 'pipe', words: 'pipe: holds 40% of the bytes (12.0 GB) · looks like a kedro project (pyproject.toml)', signals: ['marker', 'size'], bytes: 12e9 }],
+  groups: [{ words: '3 sub-folders look like code repositories (pyproject.toml): not offered one by one', count: 3, pattern: '', examples: ['tools/a', 'tools/b', 'vendor/c'], signal: 'marker' }],
   children: [
     { slug: 'cae_docs', name: 'docs', locator: 'docs', found: true, words: 'docs: docs' },
-    { slug: 'cae_old', name: 'old', locator: 'old', found: false, words: "old: old · folder not found in CAE's newest walk" },
+    { slug: 'cae_old', name: 'old', locator: 'old', found: false, words: "old: old · folder not found in CAE's newest file detail" },
   ],
 };
 const OPTIONS = (over = {}) => ({
@@ -49,7 +46,7 @@ const OPTIONS = (over = {}) => ({
   ...over,
 });
 
-test('the press is on a single-folder line only, and the made ones are listed, a gone one in warning words', async () => {
+test('the press is on a suggested folder, never on a group, and the made ones are listed, a gone one in warning words', async () => {
   const { document, st } = await load();
   const host = document.createElement('div');
   host.innerHTML = st.subResourcesHtml(SECTION);
@@ -58,7 +55,7 @@ test('the press is on a single-folder line only, and the made ones are listed, a
   assert.equal(text(presses[0]), 'Make it a resource');
   const made = [...host.querySelectorAll('[data-fs-sub-child]')];
   assert.deepEqual(made.map((k) => k.dataset.fsSubFound), ['yes', 'no']);
-  assert.match(text(made[1]), /folder not found in CAE's newest walk/);
+  assert.match(text(made[1]), /folder not found in CAE's newest file detail/);
   assert.ok(made[1].className.includes('text-state-warn'));
 });
 

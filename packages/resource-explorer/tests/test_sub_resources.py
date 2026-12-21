@@ -163,7 +163,7 @@ def test_a_folder_already_made_a_resource_is_refused_and_not_listed_again(reg, o
         _promote(reg, owned)
     assert e.value.status == 409
     s = sc.section(reg, "cae")
-    assert "tools/b" not in [m for ln in s["lines"] + s["more"] for m in ln["examples"]]
+    assert "tools/b" not in [m for g in s["groups"] for m in g["examples"]] + [ln["locator"] for ln in s["lines"] + s["more"]]
     assert [c["slug"] for c in s["children"]] == [slug] and s["children"][0]["found"] is True
 
 
@@ -174,12 +174,12 @@ def test_a_child_whose_folder_left_the_newest_walk_says_so(reg, owned):
     assert kid["found"] is False and kid["words"].endswith("folder not found in CAE's newest file detail")
 
 
-def test_a_single_folder_line_carries_its_locator_and_a_cluster_line_does_not(reg):
-    # The three repositories are ONE cluster line (no press: groups are P4); the kedro project is a line of its own.
+def test_every_suggested_folder_carries_its_locator_and_a_group_is_not_pressable(reg):
+    # The three repositories are ONE group (no press: groups are P4); the kedro project is a line of its own.
     s = sc.section(reg, "cae")
     lines = s["lines"] + s["more"]
-    assert [ln["locator"] for ln in lines if ln["locator"]] == ["pipe"]
-    assert all(not ln["locator"] for ln in lines if ln["count"] > 1)
+    assert "pipe" in [ln["locator"] for ln in lines] and all(ln["locator"] for ln in lines)
+    assert s["groups"] and all("locator" not in g for g in s["groups"])
 
 
 # ── who may press ───────────────────────────────────────────────────────────────────────────────────────────────────
