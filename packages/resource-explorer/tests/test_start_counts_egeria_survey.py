@@ -13,6 +13,7 @@ the registry, the fork, the read-back and the card run for real. Names are SYNTH
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 import pytest
 
@@ -209,3 +210,35 @@ def test_the_list_reads_only_the_surveys_time_never_its_annotations(registry, mo
     monkeypatch.setattr(fs_adapter, "_egeria_led_inventory", loaded)
     row = next(c for c in ss.cards(registry)["cards"] if c["slug"] == SLUG)
     assert row["surveyed_at"] == REPORT_AT
+
+
+#: The day after the match, so the survey is not stale and the button is decided by the match.
+NEXT_DAY = datetime(2026, 10, 22, tzinfo=UTC)
+
+
+def _matched(registry, at):
+    registry.record_step_run(SLUG, "file_data_class_match", at, entity_type="filesystem",
+                             metrics={"ran_at": at, "matches": []})
+
+
+def test_a_match_after_a_java_form_egeria_report_is_not_older_and_offers_no_match(registry):
+    # W2b H-6: Egeria's report time can come back in Java's date form; compared as text, "2026-..." sorted before
+    # "Tue ...", so the card said "not matched since the last survey" and kept offering Match after a newer match.
+    port = _Port(at=JAVA_AT)                          # the report: 2026-10-20 11:00 GMT
+    _submit(registry, port)
+    _complete(registry, port)
+    _matched(registry, "2026-10-21T09:00:00")         # matched after it
+    card = ss.card(registry, "filesystem", SLUG, now=NEXT_DAY)
+    assert card["surveyed_by"] == "egeria"
+    assert _numbers(card)["kinds of data found"]["state"] != ss.MATCH_OLDER
+    assert card["button"]["state"] != ss.MATCH
+
+
+def test_a_match_before_a_java_form_egeria_report_is_older(registry):
+    port = _Port(at=JAVA_AT)
+    _submit(registry, port)
+    _complete(registry, port)
+    _matched(registry, "2026-10-19T09:00:00")         # matched before the report
+    card = ss.card(registry, "filesystem", SLUG, now=NEXT_DAY)
+    assert _numbers(card)["kinds of data found"]["state"] == ss.MATCH_OLDER
+    assert card["button"]["state"] == ss.MATCH

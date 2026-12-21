@@ -48,9 +48,13 @@ STATE_WORDS = {NONE_FOUND: "none found", NOT_SURVEYED: "not surveyed yet", NOT_C
 
 
 def match_predates_survey(matched_at, surveyed_at) -> bool:
-    """W2b H-6: whether the newest data-class match ran before the newest survey (both ISO times; to the second)."""
-    m, sv = str(matched_at or "")[:19], str(surveyed_at or "")[:19]
-    return bool(m and sv) and m < sv
+    """W2b H-6: whether the newest data-class match ran before the newest survey, to the second. Both are read by
+    parse_time, as _newer reads them: an Egeria survey time can be in Java's date form or carry a zone offset, and
+    neither orders as a string. A time that does not parse is not older, so it never hides a match."""
+    m, sv = parse_time(matched_at), parse_time(surveyed_at)
+    if m is None or sv is None:
+        return False
+    return m.replace(microsecond=0) < sv.replace(microsecond=0)
 
 # Button states. The overview press uses the same words as the Scouting press (fs-stage-survey.js), by the project
 # owner's decision of 2026-12-07.

@@ -815,6 +815,13 @@ def test_an_older_match_offers_match_rather_than_up_to_date():
     ("2026-12-08T09:00:00", "2026-12-07T10:00:00", False),
     ("2026-12-07T10:00:00", "2026-12-07T10:00:00.123456", False),   # the same second is not older
     ("", "2026-12-07T10:00:00", False), ("2026-12-06T09:00:00", "", False),
+    # An Egeria survey time in Java's date form: the match of 12-06 is newer than the survey of 11-29, so not older.
+    ("2026-12-06T09:00:00", "Sun Nov 29 15:25:54 GMT 2026", False),
+    ("2026-11-28T09:00:00", "Sun Nov 29 15:25:54 GMT 2026", True),
+    # A zone offset: 10:00+01:00 is 09:00Z, so a match at 09:30Z is newer than the survey, not older.
+    ("2026-12-07T09:30:00+00:00", "2026-12-07T10:00:00+01:00", False),
+    ("2026-12-07T08:30:00+00:00", "2026-12-07T10:00:00+01:00", True),
+    ("2026-12-06T09:00:00", "not_reported", False),                  # a time that does not parse is not older
 ])
 def test_match_predates_survey(matched_at, surveyed_at, older):
     assert ss.match_predates_survey(matched_at, surveyed_at) is older
