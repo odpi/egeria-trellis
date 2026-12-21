@@ -56,10 +56,11 @@ export const STAGE_SURVEY_WORDS = {
   contentsPress: 'Kinds of content and layouts',
   contentsHelp: "Reads the names and sizes kept in the newest file detail; opens no file.",
   matchHelp: 'Matches the profiled columns against the data classes Egeria holds (an Analysis step); it can run from here.',
-  // P0: folders that may be resources of their own, from the walk's names. A listing only: nothing is pressed here.
+  // Folders suggested as resources of their own (Discovery), from names and sizes; each has its own press and confirm.
   subMore: (n) => `${n} more`,
-  subHintGo: 'on Analysis',
-  subHelp: "Listed from the names in the newest file detail, when it finished; no file is opened. Nothing is chosen.",
+  subMoreGroups: (n) => `${n} more group${n === 1 ? '' : 's'}`,
+  subHintGo: 'on Discovery',
+  subHelp: "Suggested from the names and sizes in the newest file detail; no file is opened. Nothing is made until you press and confirm.",
   subExamples: (xs) => `e.g. ${xs.join(', ')}`,
   // P1: one folder becomes a resource of its own.
   promote: 'Make it a resource',
@@ -78,22 +79,28 @@ export const STAGE_SURVEY_WORDS = {
   cancel: 'Cancel',
 };
 
-/** P0 (D-SUB-2, a proposal): Discovery's one line, "N folders that may be resources of their own", and the way to Analysis,
- *  where they are listed. Nothing when there are none or none are listed yet. */
+/** W2b part 6: Analysis's one line to Discovery, where folders are suggested as resources of their own. Nothing when
+ *  there are none or none are listed yet. */
 export function subHintHtml(h) {
   if (!h || !h.words) return '';
-  return `<div data-fs-sub-hint class="mt-[2px] text-provenance text-ink">${esc(h.words)} · <button type="button" data-fs-go-stage="${esc(h.stage || 'analysis')}" class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(STAGE_SURVEY_WORDS.subHintGo)}</button></div>`;
+  return `<div data-fs-sub-hint class="mt-[2px] text-provenance text-ink">${esc(h.words)} · <button type="button" data-fs-go-stage="${esc(h.stage || 'discovery')}" class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(STAGE_SURVEY_WORDS.subHintGo)}</button></div>`;
 }
 
-/** Analysis's "Folders that may be resources of their own": one line per cluster, at most five, the rest under "more"; or what is missing. */
+/** Discovery's "Suggested as resources of their own": one line per folder with why and its press, at most five, the rest
+ *  under "more"; then one line per group of look-alikes, with no press; or what is missing. */
 export function subResourcesHtml(s) {
   if (!s) return '';
   const W = STAGE_SURVEY_WORDS;
-  const press = (l) => (l.locator ? ` <button type="button" data-fs-sub-promote="${esc(l.locator)}" title="${esc(W.promoteHelp)}"
+  const line = (l) => `<li data-fs-sub-line="${esc(l.locator)}" data-fs-sub-signals="${esc((l.signals || []).join(' '))}">${esc(l.words)}
+      <button type="button" data-fs-sub-promote="${esc(l.locator)}" title="${esc(W.promoteHelp)}"
       class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[1px] text-caveat text-accent-ink">${esc(W.promote)}</button>
-      <div data-fs-sub-promote-form="${esc(l.locator)}"></div>` : '');
-  const line = (l) => `<li data-fs-sub-line data-fs-sub-signal="${esc(l.signal || '')}">${esc(l.words)}${(l.examples || []).length > 1
-    ? ` <span class="text-ink-muted">· ${esc(W.subExamples(l.examples))}</span>` : ''}${press(l)}</li>`;
+      <div data-fs-sub-promote-form="${esc(l.locator)}"></div></li>`;
+  const group = (g) => `<li data-fs-sub-group="${esc(g.signal || '')}">${esc(g.words)}${(g.examples || []).length > 1
+    ? ` <span class="text-ink-muted">· ${esc(W.subExamples(g.examples))}</span>` : ''}</li>`;
+  const gs = s.groups || [];
+  const groups = gs.length ? `<ul data-fs-sub-groups class="mt-[2px] text-ink-muted">${gs.slice(0, 3).map(group).join('')}</ul>${gs.length > 3
+    ? `<details data-fs-sub-groups-more class="mt-[2px]"><summary class="cursor-pointer text-ink-muted">${esc(W.subMoreGroups(gs.length - 3))}</summary>
+      <ul class="text-ink-muted">${gs.slice(3).map(group).join('')}</ul></details>` : ''}` : '';
   const kids = (s.children || []).length ? `<div data-fs-sub-made class="mt-[2px]"><span class="text-ink-muted">${esc(W.made)}:</span>
       <ul>${s.children.map((k) => `<li data-fs-sub-child="${esc(k.slug)}" data-fs-sub-found="${k.found === false ? 'no' : 'yes'}"
         class="${k.found === false ? 'text-state-warn' : 'text-ink'}">${esc(k.words || k.locator)}</li>`).join('')}</ul></div>` : '';
@@ -101,9 +108,9 @@ export function subResourcesHtml(s) {
   const more = (s.more || []).length ? `<details data-fs-sub-more class="mt-[2px]"><summary class="cursor-pointer text-ink-muted">${esc(W.subMore(s.more.length))}</summary>
       <ul>${s.more.map(line).join('')}</ul></details>` : '';
   return `<div id="fs-inner-resources" data-fs-inner-resources data-fs-sub-state="${esc(s.state || '')}" title="${esc(W.subHelp)}" class="mt-s2 text-provenance">
-    <div class="text-caps uppercase tracking-caps text-ink-muted">${esc(s.heading || 'Folders that may be resources of their own')}</div>
+    <div class="text-caps uppercase tracking-caps text-ink-muted">${esc(s.heading || 'Suggested as resources of their own')}</div>
     <div data-fs-sub-words class="mt-[2px] ${s.state === 'listed' ? 'text-ink' : 'text-ink-muted'}">${esc(s.words || '')}</div>
-    ${lines ? `<ul data-fs-sub-lines class="mt-[2px] text-ink">${lines}</ul>` : ''}${more}
+    ${lines ? `<ul data-fs-sub-lines class="mt-[2px] text-ink">${lines}</ul>` : ''}${more}${groups}
     ${s.note ? `<div data-fs-sub-note class="mt-[2px] text-ink-muted">${esc(s.note)}</div>` : ''}${kids}
   </div>`;
 }

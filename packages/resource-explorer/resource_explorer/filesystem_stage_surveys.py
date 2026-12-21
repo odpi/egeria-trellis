@@ -433,13 +433,13 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
             row["contents_press"] = discovery_contents.line_press(registry, slug)
             from resource_explorer import sub_resource_candidates
 
-            # P0 (D-SUB-2, a proposal): one line saying how many folders may be resources of their own, to Analysis.
-            row["sub_resources_hint"] = sub_resource_candidates.hint(registry, slug)
+            # W2b part 6 (F-1): folders suggested as resources of their own live here, each with why and its press.
+            row["sub_resources"] = sub_resource_candidates.section(registry, slug)
         if stage == "analysis":
             from resource_explorer import sub_resource_candidates
 
-            # P0: folders that may be resources of their own, as clusters (a listing; nothing is pressed here).
-            row["sub_resources"] = sub_resource_candidates.section(registry, slug)
+            # One line to Discovery, the one place they are listed.
+            row["sub_resources_hint"] = sub_resource_candidates.pointer(registry, slug)
         if stage == "assessment":
             row["sensitive"] = sensitive_line(class_match, match_prerequisite(registry, slug, files))
         out.append(row)

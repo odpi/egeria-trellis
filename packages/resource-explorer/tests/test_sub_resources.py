@@ -163,7 +163,7 @@ def test_a_folder_already_made_a_resource_is_refused_and_not_listed_again(reg, o
         _promote(reg, owned)
     assert e.value.status == 409
     s = sc.section(reg, "cae")
-    assert "tools/b" not in [m for ln in s["lines"] + s["more"] for m in ln["examples"]]
+    assert "tools/b" not in [m for g in s["groups"] for m in g["examples"]] + [ln["locator"] for ln in s["lines"] + s["more"]]
     assert [c["slug"] for c in s["children"]] == [slug] and s["children"][0]["found"] is True
 
 
@@ -174,12 +174,90 @@ def test_a_child_whose_folder_left_the_newest_walk_says_so(reg, owned):
     assert kid["found"] is False and kid["words"].endswith("folder not found in CAE's newest file detail")
 
 
-def test_a_single_folder_line_carries_its_locator_and_a_cluster_line_does_not(reg):
-    # The three repositories are ONE cluster line (no press: groups are P4); the kedro project is a line of its own.
+def test_every_suggested_folder_carries_its_locator_and_a_group_is_not_pressable(reg):
+    # The three repositories are ONE group (no press: groups are P4); the kedro project is a line of its own.
     s = sc.section(reg, "cae")
     lines = s["lines"] + s["more"]
-    assert [ln["locator"] for ln in lines if ln["locator"]] == ["pipe"]
-    assert all(not ln["locator"] for ln in lines if ln["count"] > 1)
+    assert "pipe" in [ln["locator"] for ln in lines] and all(ln["locator"] for ln in lines)
+    assert s["groups"] and all("locator" not in g for g in s["groups"])
+
+
+def _register(reg, slug, **kw):
+    parent = reg.get_filesystem("cae")
+    base = {"slug": slug, "display_name": slug.title(), "protocol": "local", "reach_host": "nas-one",
+            "local_mount_point": parent.local_mount_point + "/tools/b"}
+    reg.register_filesystem(FileSystemEntity(**{**base, **kw}))
+
+
+def _offered(reg, slug="cae"):
+    s = sc.section(reg, slug)
+    return [ln["locator"] for ln in s["lines"] + s["more"]] + [m for g in s["groups"] for m in g["examples"]]
+
+
+def test_a_folder_registered_under_its_own_path_says_so_and_is_not_registered_twice(reg, owned):
+    assert "tools/b" in _offered(reg)
+    _register(reg, "beta", local_mount_point=reg.get_filesystem("cae").local_mount_point + "/tools//b/")
+    assert "tools/b" not in _offered(reg)
+    [kid] = sc.section(reg, "cae")["children"]
+    assert (kid["slug"], kid["words"]) == ("beta", "tools/b: Beta · registered under its own path")
+    before = [f.slug for f in reg.list_filesystems()]
+    with as_user(OWNER) as me:
+        assert "already registered as a resource: Beta" in sr.options(reg, "cae", "tools/b", me)["refusal"]
+    with pytest.raises(sr.Refused) as e:
+        _promote(reg, owned, investigation={"mode": "new", "name": "Not to be made"})
+    assert e.value.status == 409 and "Beta" in e.value.words
+    assert [f.slug for f in reg.list_filesystems()] == before
+    with as_user(OWNER):
+        assert "Not to be made" not in [i["display_name"] for i in reg.list_investigations(user_id=OWNER)]
+
+
+def test_nothing_inside_a_separately_registered_folder_is_suggested_and_its_neighbour_still_is(reg):
+    _register(reg, "tools", local_mount_point=reg.get_filesystem("cae").local_mount_point + "/tools")
+    assert not [f for f in _offered(reg) if f.startswith("tools/")] and "pipe" in _offered(reg)
+
+
+@pytest.mark.parametrize("fields, same", [
+    ({}, True),
+    ({"reach_host": ""}, True),                                                   # not recorded: the same path here
+    ({"reach_host": "other-host"}, False),                                        # the same path on another machine
+    ({"local_mount_point": "/elsewhere/b", "canonical_mount_point": "/mnt/share/tools/b"}, True),
+    ({"local_mount_point": "/elsewhere/b", "canonical_mount_point": "/mnt/share/tools/b", "reach_host": ""}, False),
+    ({"local_mount_point": "/mnt/shared-too/tools/b"}, False),
+])
+def test_which_registered_file_system_is_the_same_folder(reg, fields, same):
+    _register(reg, "beta", **fields)
+    assert ("tools/b" not in _offered(reg)) is same
+
+
+def test_a_folder_registered_through_a_link_is_not_registered_twice(reg, owned, tmp_path):
+    root = tmp_path / "share" / "tools" / "b"
+    root.mkdir(parents=True)
+    (tmp_path / "by-link").symlink_to(root)
+    _register(reg, "beta", local_mount_point=str(tmp_path / "by-link"))
+    with pytest.raises(sr.Refused) as e:
+        _promote(reg, owned)
+    assert e.value.status == 409 and "Beta" in e.value.words
+
+
+def test_a_folder_made_from_another_file_system_names_it(reg, owned):
+    _register(reg, "tools", local_mount_point=reg.get_filesystem("cae").local_mount_point + "/tools")
+    _register(reg, "beta")
+    reg.set_resource_parent("filesystem", "beta", parent_kind="filesystem", parent_slug="tools", parent_locator="b")
+    assert [k["words"] for k in sc.section(reg, "cae")["children"]] == [
+        "tools: Tools · registered under its own path", "tools/b: Beta · made from Tools"]
+
+
+def test_an_object_store_folder_is_matched_by_store_bucket_and_prefix():
+    def s3(slug, **kw):
+        return FileSystemEntity(**{"slug": slug, "display_name": slug, "local_mount_point": "", "protocol": "s3",
+                                   "endpoint_url": "https://store.example", "bucket": "one", **kw})
+
+    top = s3("top", root_prefix="lake")
+    assert sr._locator_in(top, s3("a", root_prefix="lake/raw/", endpoint_url="https://Store.example/")) == "raw"
+    assert sr._locator_in(top, s3("b", root_prefix="lakeside/raw")) == ""
+    assert sr._locator_in(top, s3("c", root_prefix="lake/raw", bucket="two")) == ""
+    assert sr._locator_in(top, s3("d", root_prefix="lake")) == "", "its own root is not a folder inside it"
+    assert sr._locator_in(top, FileSystemEntity(slug="e", display_name="e", local_mount_point="/lake/raw")) == ""
 
 
 # ── who may press ───────────────────────────────────────────────────────────────────────────────────────────────────
