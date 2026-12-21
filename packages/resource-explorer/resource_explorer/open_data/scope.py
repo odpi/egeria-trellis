@@ -76,8 +76,32 @@ def _choose(columns: list[dict]) -> dict | None:
                                       _name_suggests_date(c["column_name"]), c["column_name"]))
 
 
+def _one_side(record: dict) -> str:
+    """"start" or "end" when the record states only that side of its period (CKAN's temporal_start with no end: "since
+    2000"), so its one date is not read as a whole year; "" otherwise. `coverage_of` gives the one date alone."""
+    from resource_explorer.open_data.fit import _extra
+
+    record = record if isinstance(record, dict) else {}
+    if _extra(record, "temporal_coverage", "time_period", "temporal"):
+        return ""
+    start = _extra(record, "temporal_start", "temporal_coverage_start", "temporal_coverage_from", "time_period_start")
+    end = _extra(record, "temporal_end", "temporal_coverage_end", "temporal_coverage_to", "time_period_end")
+    return "start" if start and not end else "end" if end and not start else ""
+
+
+def _one_side_verdict(side: str, stated: tuple[str, str], found: dict) -> dict:
+    said = stated[0]
+    f_start, f_end = _start_of(str(found["earliest"])), _end_of(str(found["latest"]))
+    if side == "start" and f_start < _start_of(said):
+        return {"verdict": DIFFER, "words": f"the data starts before the stated start ({said})"}
+    if side == "end" and f_end > _end_of(said):
+        return {"verdict": DIFFER, "words": f"the data ends after the stated end ({said})"}
+    other = "end" if side == "start" else "start"
+    return {"verdict": AGREE, "words": f"the record states only a {side} ({said}), which the data keeps; no {other} is stated"}
+
+
 def _period_verdict(stated: tuple[str, str] | None, found: dict | None, *, at_least: bool, grain: str,
-                    read_any: bool, why_not: str, unread: list[dict] = ()) -> dict:
+                    read_any: bool, why_not: str, unread: list[dict] = (), one_side: str = "") -> dict:
     if found is None:
         if not read_any:
             return {"verdict": COULD_NOT_TELL, "words": why_not}
@@ -92,8 +116,11 @@ def _period_verdict(stated: tuple[str, str] | None, found: dict | None, *, at_le
                           else "the record states a period, but no column could be read as dates")}
     if stated is None:
         return {"verdict": NOTHING_STATED, "words": "the record states no period"}
+    if one_side:
+        return _one_side_verdict(one_side, stated, found)
     s_start, s_end = _start_of(stated[0]), _end_of(stated[1])
-    f_start, f_end = found["earliest"], found["latest"]
+    # A found year or month (a year grain's "2011") covers the whole of it, as a stated one does: compared as dates.
+    f_start, f_end = _start_of(str(found["earliest"])), _end_of(str(found["latest"]))
     outside = [w for w, bad in (("starts before the stated period", f_start < s_start),
                                 ("ends after the stated period", f_end > s_end)) if bad]
     if outside:
@@ -128,6 +155,9 @@ def judge(dataset: dict, prof: dict | None) -> analyses.OpenDataResult:
 
     stated = coverage_of(dataset.get("record") or {})
     stated_period = stated["period"] if stated["period"] != NOT_REPORTED else None
+    side = _one_side(dataset.get("record"))
+    if stated_period and side:
+        stated_period = f"from {stated_period}" if side == "start" else f"to {stated_period}"
     stated_place = stated["places"] if stated["places"] != NOT_REPORTED else None
     if prof is None:
         return analyses.OpenDataResult(
@@ -160,14 +190,16 @@ def judge(dataset: dict, prof: dict | None) -> analyses.OpenDataResult:
     period = {"stated": stated_period, "found": found_period, "at_least": at_least and found_period is not None,
               **_period_verdict(_stated_bounds(stated_period) if stated_period else None, found_period,
                                 at_least=at_least, grain=(found_period or {}).get("grain", ""), read_any=bool(read),
-                                why_not=why_not, unread=unread)}
+                                why_not=why_not, unread=unread, one_side=_one_side(dataset.get("record")))}
     other_dates = [{"column": c["column_name"], "distribution": c["distribution"], "earliest": c.get("earliest"),
                     "latest": c.get("latest"), "grain": c.get("grain")} for c in dates if c is not chosen]
 
     lat = [c for c in columns if c.get("kind") == "latitude" and c.get("min") is not None]
     lon = [c for c in columns if c.get("kind") == "longitude" and c.get("min") is not None]
     codes = [{"column": c["column_name"], "distribution": c["distribution"], "distinct": c["distinct"],
-              "codes": c.get("codes") or []} for c in columns if c.get("kind") == "place_code"]
+              "codes": c.get("codes") or [], **({"periods": c["periods"]} if c.get("periods") else {}),
+              **({"shorter": _shorter(c, found_period)} if c.get("periods") and found_period else {})}
+             for c in columns if c.get("kind") == "place_code"]
     box = {**({"min_latitude": min(c["min"] for c in lat), "max_latitude": max(c["max"] for c in lat)} if lat else {}),
            **({"min_longitude": min(c["min"] for c in lon), "max_longitude": max(c["max"] for c in lon)} if lon else {})}
     box = box or None
@@ -198,6 +230,22 @@ def judge(dataset: dict, prof: dict | None) -> analyses.OpenDataResult:
                                    explanation=_explanation(at_least, part, not_read, unfacted, unread), measures=measures)
 
 
+def _shorter(place_column: dict, found_period: dict) -> list[dict]:
+    """The places whose own period, in the same file's same date column, starts after or ends before the period found:
+    [{"code", "earliest", "latest"}], or a place with no date read in its rows. The same column of the same file only:
+    another file's dates are not this place's."""
+    periods = place_column["periods"]
+    if periods["column"] != found_period.get("column") or place_column.get("distribution") != found_period.get("distribution"):
+        return []
+    out = []
+    for code, p in periods["by_code"].items():
+        if p.get("earliest") is None:
+            out.append({"code": code, "earliest": None, "latest": None, "words": p.get("words", "")})
+        elif p["earliest"] > str(found_period["earliest"]) or p["latest"] < str(found_period["latest"]):
+            out.append({"code": code, "earliest": p["earliest"], "latest": p["latest"]})
+    return out
+
+
 def _summary(period: dict, place: dict, placeholders: dict) -> str:
     found = period.get("found")
     if found:
@@ -214,6 +262,11 @@ def _summary(period: dict, place: dict, placeholders: dict) -> str:
         words += " · " + ", ".join(box)
     elif place.get("found") and place["found"].get("codes"):
         words += " · " + ", ".join(f"{c['distinct']} {c['column']}" for c in place["found"]["codes"][:3])
+    shorter = [s for c in (place.get("found") or {}).get("codes") or [] for s in c.get("shorter") or []]
+    if shorter:
+        named = [f"{s['code']} ({s['earliest']} to {s['latest']})" if s["earliest"] else f"{s['code']} (no date)"
+                 for s in shorter[:5]]
+        words += " · places with a shorter period: " + ", ".join(named) + (f" and {len(shorter) - 5} more" if len(shorter) > 5 else "")
     if placeholders:
         words += f" · {sum(placeholders.values())} placeholder date(s) left out"
     return words

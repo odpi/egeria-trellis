@@ -148,3 +148,28 @@ def test_latitude_without_longitude_says_only_what_was_found():
     r, m = _judge(_record(), _profile(_dist("a.csv", pd.DataFrame({"lat": [1.5, 2.5]}))))
     assert m["place"]["found"]["bounds"] == {"min_latitude": 1.5, "max_latitude": 2.5}
     assert m["place"]["verdict"] == scope.NOTHING_STATED and "lat 1.5 to 2.5" in r.summary and "long" not in r.summary
+
+
+def test_a_place_whose_own_period_is_shorter_is_named_against_the_stated_period():
+    rows = [(g, y) for g in ("NL", "RO") for y in range(2011, 2024)] + [("UK", y) for y in range(2011, 2019)]
+    df = pd.DataFrame(rows, columns=["geo", "TIME_PERIOD"])
+    r, m = _judge(_record("2011", "2023"), _profile(_dist("leukaemia.csv", df)))
+    assert m["period"]["verdict"] == scope.AGREE
+    codes = m["place"]["found"]["codes"][0]
+    assert codes["shorter"] == [{"code": "UK", "earliest": "2011", "latest": "2018"}]
+    assert "places with a shorter period: UK (2011 to 2018)" in r.summary
+
+
+def test_a_record_that_states_only_a_start_is_compared_on_its_start_only():
+    df = pd.DataFrame({"year": list(range(2000, 2024))})
+    r, m = _judge(_record(start="2000"), _profile(_dist("incidence.csv", df)))
+    assert m["period"]["stated"] == "from 2000" and m["period"]["verdict"] == scope.AGREE
+    assert "states only a start (2000)" in m["period"]["words"] and "stated: from 2000" in r.summary
+    _, early = _judge(_record(start="2005"), _profile(_dist("incidence.csv", df)))
+    assert early["period"]["verdict"] == scope.DIFFER and "before the stated start (2005)" in early["period"]["words"]
+
+
+def test_a_record_that_states_only_an_end_is_compared_on_its_end_only():
+    df = pd.DataFrame({"year": list(range(2011, 2019))})
+    _, m = _judge(_record(end="2018"), _profile(_dist("deaths.csv", df)))
+    assert m["period"]["stated"] == "to 2018" and m["period"]["verdict"] == scope.AGREE

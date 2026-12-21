@@ -64,6 +64,12 @@ _OPEN_DATA_PLACE_TOKENS = frozenset({"admin", "adm", "admin0", "admin1", "admin2
                                      "adm3", "pcode", "iso", "iso2", "iso3", "fips", "geoid"})
 
 
+def _looks_like_codes(text) -> bool:
+    """A column named only "geo" is a place code in open data (SDMX's geo: NL, RO, UKC1) when its values look like codes:
+    short and without spaces. A database's geo column is a geometry, whose text never does."""
+    return bool(len(text)) and bool(text.str.fullmatch(r"[A-Za-z0-9_.\-]{1,12}").all())
+
+
 def _place_tokens() -> frozenset:
     from resource_explorer.surveyors.database.db_derived import _PLACE_NAME_TOKENS
 
@@ -95,7 +101,9 @@ def of_file(path: Path, ext: str, *, sample_ratio: float = 1.0) -> dict:
 
 
 def of_frame(df, *, sample_ratio: float = 1.0) -> dict:
-    """The scope facts of a data frame: one entry per date, latitude, longitude or place code column."""
+    """The scope facts of a data frame: one entry per date, latitude, longitude or place code column. A place code column
+    whose codes are kept also says, for each code, the earliest and latest date of the frame's main date column in that
+    place's own rows (`periods`), so a place the data stops early for is seen as such."""
     columns = []
     for name in df.columns:
         try:
@@ -104,11 +112,36 @@ def of_frame(df, *, sample_ratio: float = 1.0) -> dict:
             fact = {"column_name": str(name), "kind": "unread", "words": f"not read: {type(exc).__name__}"}
         if fact:
             columns.append(fact)
+    _periods_by_place(df, columns)
     part = sample_ratio < 1.0
     return {"state": MEASURED, "rows_read": len(df), "read": "part" if part else "whole",
             "sample_ratio": sample_ratio, "columns": columns,
             "words": (f"{len(df):,} rows read" + (f", part of the file (ratio {sample_ratio:g})" if part else ", the whole file")
                       + f" · {sum(1 for c in columns if c['kind'] == 'date')} date column(s)")}
+
+
+def _periods_by_place(df, columns: list[dict]) -> None:
+    """For each place code column whose codes are kept, each code's earliest and latest date in the main date column (the
+    one with the most dates), read by the same rules as the whole column, on that code's rows only. Added in place as
+    `periods`: {"column", "by_code": {code: {"earliest", "latest", "rows"} or {"earliest": None, "words"}}}."""
+    dated = [c for c in columns if c.get("kind") == "date" and c.get("earliest")]
+    if not dated:
+        return
+    main = max(dated, key=lambda c: c.get("dated") or 0)["column_name"]
+    for c in columns:
+        if c.get("kind") != "place_code" or not c.get("codes_kept"):
+            continue
+        codes = df[c["column_name"]].astype(str).str.strip()
+        by_code = {}
+        for code in c["codes"]:
+            rows = df[main][codes == code]
+            fact = _column_fact(main, rows) if len(rows) else None
+            if fact and fact.get("kind") == "date" and fact.get("earliest"):
+                by_code[code] = {"earliest": fact["earliest"], "latest": fact["latest"], "rows": len(rows)}
+            else:
+                by_code[code] = {"earliest": None, "latest": None, "rows": len(rows),
+                                 "words": "no date read in this place's rows"}
+        c["periods"] = {"column": main, "by_code": by_code}
 
 
 def _column_fact(name: str, series) -> dict | None:
@@ -123,10 +156,13 @@ def _column_fact(name: str, series) -> dict | None:
             return _coordinate(name, "latitude", values, 90)
         if tokens & _LON_TOKENS:
             return _coordinate(name, "longitude", values, 180)
-        if tokens & _YEAR_TOKENS or name.lower() in _YEAR_TOKENS:
+        if tokens & _YEAR_TOKENS or name.lower() in _YEAR_TOKENS or _name_suggests_date(name):
+            # Whole numbers from 1000 to 2999 in a column named as a year or a date (SDMX's TIME_PERIOD) are years.
             whole = values[(values == values.round()) & (values >= 1000) & (values <= 2999)]
             if len(whole) >= DATE_SHARE * len(values):
-                return _years(name, whole.astype(int), len(values))
+                return _years(name, whole.astype(int), len(values),
+                              basis="whole numbers named as a year" if tokens & _YEAR_TOKENS or name.lower() in _YEAR_TOKENS
+                              else "whole numbers from 1000 to 2999 in a column named as a date")
         if _name_suggests_date(name):
             # A date held as a whole number: 20200315. Read only when the values have that form; otherwise said, not dropped.
             parsed = pd.to_datetime(values.astype("int64").astype(str), errors="coerce", utc=True, format="%Y%m%d")
@@ -152,7 +188,7 @@ def _column_fact(name: str, series) -> dict | None:
                           basis=form + ("" if not _name_suggests_date(name) else ", and the column is named as a date"))
         # Dated by its name or its look and not read: said, never dropped, so it is "could not tell", not "no date".
         return _unread(name, len(text), why or "no date form read here fits its values")
-    if tokens & _place_tokens():
+    if tokens & _place_tokens() or ("geo" in tokens and _looks_like_codes(text)):
         distinct = sorted(set(text))
         return {"column_name": name, "kind": "place_code", "values_read": len(text), "distinct": len(distinct),
                 "codes": distinct if len(distinct) <= MAX_CODES_KEPT else [],
@@ -213,10 +249,10 @@ def _coordinate(name: str, kind: str, values, limit: float) -> dict:
             "out_of_range": int(len(values) - len(inside))}
 
 
-def _years(name: str, years, values_read: int) -> dict:
+def _years(name: str, years, values_read: int, *, basis: str = "whole numbers named as a year") -> dict:
     present = sorted({int(y) for y in years})
     gaps = _gaps_between([(y,) for y in present], "year")
-    return {"column_name": name, "kind": "date", "basis": "whole numbers named as a year", "values_read": values_read,
+    return {"column_name": name, "kind": "date", "basis": basis, "values_read": values_read,
             "dated": len(years), "not_dates": int(values_read - len(years)), "placeholders": {},
             "earliest": str(present[0]), "latest": str(present[-1]), "grain": "year", **gaps}
 
