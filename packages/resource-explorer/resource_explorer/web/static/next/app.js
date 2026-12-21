@@ -753,10 +753,10 @@ export function rowState(entry, env) {
   if (env && env.answerable) {
     if (env.level_mismatch) return 'partial';
     if (needsLensDeclaration(env)) return 'needs-lens';
-    // A direct-field answer that is a known "nothing there" (every known
-    // fact `nothing_found`, e.g. an empty description) is ∅, not ✓.
+    // An answer that is a known "nothing there" (every known fact `nothing_found`: an empty description, a walk that
+    // found no recognisable layout) is ∅, not ✓ (W2c A4), as By analysis says it.
     const known = (env.facts || []).filter((f) => f.is_known);
-    if (kind === 'direct' && known.length && known.every((f) => f.state === 'nothing_found')) return 'nothing';
+    if (known.length && known.every((f) => f.state === 'nothing_found')) return 'nothing';
     return ['direct', 'registry', 'chart'].includes(kind) ? 'automatic' : 'answered';
   }
   // Something ran and could not settle an answer (a CVE scan that could query none of its dependencies): the state
@@ -8458,12 +8458,12 @@ export function boardStateKey(entry) {
   // localhost_docker_coco_pharma) has a not-established analysis today, so
   // this is covered by a harness fixture test instead of a live screenshot
   // -- see frontend-build/test-harness's by-analysis-not-established test.
-  const notEstablished = (board.analyses || []).some(
-    (a) => a.results && a.results.state === 'not_established');
+  const said = (a) => (a.results && ((a.results._status && a.results._status.state) || a.results.state)) || '';
+  const notEstablished = (board.analyses || []).some((a) => said(a) === 'not_established');
   if (notEstablished) return 'not_established';
   // W2b F-9: a reading whose answer is "there are none" (the walk found no narrative files) is ∅, never a plain ✓.
   const analyses = board.analyses || [];
-  if (analyses.length && analyses.every((a) => a.results && a.results.state === 'nothing_found')) return 'nothing';
+  if (analyses.length && analyses.every((a) => said(a) === 'nothing_found')) return 'nothing';
   return RESULT_STATE_GLYPH[boardResultState(board)] || 'not_established';
 }
 

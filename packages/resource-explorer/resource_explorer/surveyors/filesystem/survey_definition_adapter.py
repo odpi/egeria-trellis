@@ -425,6 +425,9 @@ _ADAPTER = ResourceTypeAdapter(
     # The installed library steps' kinds (`survey_step_host.attach` fills it), so the measurements route answers for
     # them instead of "Unknown analysis" (F3, 2026-10-29). `state_sources` and `analysis_source_steps` stay undeclared.
     analysis_kinds=lambda: FILESYSTEM_ANALYSIS_KINDS,
+    # W2c D3: what Resource Explorer's own records say (in Egeria, surveyed, chosen), so Questions agrees with the header.
+    state_sources=lambda: __import__(
+        "resource_explorer.facts", fromlist=["FILESYSTEM_RESOURCE_STATE_SOURCES"]).FILESYSTEM_RESOURCE_STATE_SOURCES,
 )
 
 register_adapter(_ADAPTER)
@@ -614,19 +617,23 @@ def _fmt_size(n: int) -> str:
 
 def _filesystem_inventory_headline(registry, slug: str) -> dict | None:
     """One sentence that names who surveyed: "134 files in 17 folders · 57.3 MB · surveyed by Egeria's Folder Survey".
-    Only for the Egeria-led read-back; RE's own walk keeps its board as before. A count not measured is not said."""
-    value = _egeria_led_inventory(registry, slug)
-    if not value:
+    RE's own walk says it the same way ("... · the walk of 2026-12-14 15:23"), so its card is never "measured" with no
+    result beside it (W2c A4). A count not measured is not said."""
+    value = _filesystem_inventory_results(registry, slug)
+    if not value or value.get("file_count") is None:
         return None
+    least = "at least " if value.get("capped") else ""
     bits = []
     if value["file_count"] is not None:
         n = value["file_count"]
         folders = value["directory_count"]
-        bits.append(f"{n:,} file{'' if n == 1 else 's'}"
+        bits.append(f"{least}{n:,} file{'' if n == 1 else 's'}"
                     + (f" in {folders:,} folder{'' if folders == 1 else 's'}" if folders is not None else ""))
     if value["total_size_bytes"] is not None:
         bits.append(_fmt_size(value["total_size_bytes"]))
-    bits.append(value["report_sentence"])
+    at = str(value.get("surveyed_at") or "")[:16].replace("T", " ")
+    if value.get("report_sentence") or at:
+        bits.append(value.get("report_sentence") or f"the walk of {at}")
     return {"label": " · ".join(bits), "status": "measured"}
 
 
@@ -771,7 +778,7 @@ def _narrative_heads_results(registry, slug: str) -> dict:
     out = {"run_at": run, "files_read": files,
            "folders_with_narrative": len({str(e.get("folder") or "") for e in entries if e.get("file")})}
     # W2b F-9: a walk that read heads and found no narrative file is an answer, "nothing found", never a green "0 read".
-    return {**out, "state": "nothing_found"} if not files else out
+    return {**out, "state": "nothing_found", "_status": {"state": "nothing_found"}} if not files else out
 
 
 def _narrative_heads_headline(registry, slug: str) -> dict | None:

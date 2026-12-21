@@ -98,3 +98,31 @@ test('an earlier capped hash pass still shows, with its walk, after a walk that 
   assert.match(text(li), /from the hash pass of 2026-11-30 .*the walk after it did not hash/);
   assert.ok(li.querySelector('[data-fs-hash-override-act]'), 'Go beyond the limits is offered');
 });
+
+test('Home: a card with something waiting offers that thing, never an Up to date tick', async () => {
+  const { document } = makeDomEnvironment();
+  ensureLoaderRegistered();
+  const sv = await import('/static/next/start-view.js');
+  const link = { type: 'db', resource: 'x', stage: 'curate', tab: 'curate_describe', section: 'description' };
+  const host = document.createElement('div');
+  const button = { state: 'attend', words: 'Add a description', link, enabled: true, in_flight: false };
+  host.innerHTML = sv.buttonHtml(button);
+  const b = host.querySelector('button[data-start-button="attend"]');
+  assert.equal(text(b), 'Add a description');
+  assert.ok(b.dataset.startLink.includes('description') && b.title);
+  assert.equal(host.querySelector('[data-start-up-to-date]'), null);
+  assert.equal(sv.cardState({ needs_attention: true, needs_you: [], button }), 'needs');
+});
+
+test('By analysis and Questions: a run that found nothing, or could not tell, is not ticked', async () => {
+  makeDomEnvironment();
+  ensureLoaderRegistered();
+  const app = await import('/static/next/app.js');
+  const board = (state) => ({ status: 'ok', board: { id: 'x', has_results: true, analyses: [{ analysis_id: 'x', results: { measurement_rows: [{}], ...(state ? { _status: { state } } : {}) } }] } });
+  assert.equal(app.boardStateKey(board('nothing_found')), 'nothing');
+  assert.equal(app.boardStateKey(board('not_established')), 'not_established');
+  assert.equal(app.boardStateKey(board('')), 'measured');
+  const env = (...states) => ({ answerable: true, facts: states.map((state) => ({ state, is_known: true })) });
+  assert.equal(app.rowState({ kind: 'analysis' }, env('nothing_found')), 'nothing');
+  assert.equal(app.rowState({ kind: 'analysis' }, env('nothing_found', 'measured')), 'answered');
+});

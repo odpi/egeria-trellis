@@ -715,7 +715,7 @@ def test_a_resource_scoped_library_step_reads_each_measure_from_where_the_host_s
         assert access["value"] == held["values"]["Cold Files"]
     else:
         assert access["value"] is None and access["absence"] != "nothing_found"
-        assert access["absence_words"].endswith(f" · {held['reason']}")
+        assert access["absence_words"] == f"Not measured: {held['reason'].rstrip('.')}."
     if access["value"] is None:
         # find-absence-as-answer: not established is "not measured this run", never a zero, and offers no Publish
         assert not access["publishable"] and access["why_not"].startswith(pt.NOT_MEASURED_WORDS)

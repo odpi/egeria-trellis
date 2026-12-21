@@ -53,7 +53,7 @@ def test_an_unmeasured_row_has_one_line_and_says_its_reason_once(walked):
         assert r["absence_words"] not in r["why_not_short"], f"{name}: the reason is said once, in the value cell"
         assert r["writes_as"]["shown"] == pt.KEPT_IN_RE_SHOWN
     perms = walked["fs_permissions"]
-    assert perms["absence_short"] == "not measured" and len(perms["absence_words"]) > pt.SHORT_ABSENCE_CHARS
+    assert perms["absence_short"] == perms["absence_words"] == "Not run: File Permissions has not run on this file system yet."
     assert perms["why_not_short"] == "nothing to publish"
 
 

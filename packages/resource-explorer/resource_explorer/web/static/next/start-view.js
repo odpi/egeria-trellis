@@ -226,7 +226,8 @@ export const BUTTON_HELP = {
   reimport: 'Reads this dataset again from its portal.',
   // "Published" on Start is the resource itself in Egeria (start_summary._published), not its survey results, which the
   // workbench says are "kept here" (W3 re-walk, 2026-12-10): the words say which.
-  up_to_date: 'Surveyed, reviewed, and the resource is in Egeria: nothing is waiting.',
+  up_to_date: 'Nothing here is waiting for you.',
+  attend: 'Opens the place where the first thing waiting is done.',
   could_not_read: 'Part of this card could not be read.',
 };
 /** What each kind of line on a card means, and where its links go. */
@@ -637,7 +638,7 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const act = problem && problem.action ? problem.action : null;
   const actPrimary = act && (act.kind === 'take_out' || act.kind === 'accept_source');
   const problemFold = !problem ? ''
-    : `${act && !actPrimary && act.link ? `<div data-start-problem-action class="mt-[2px]"><button type="button" data-start-link="${linkAttr(act.link)}" data-start-problem-open ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(act.words)}</button></div>` : ''}
+    : `${act && !actPrimary && act.link && !(card.button && card.button.from_problem) ? `<div data-start-problem-action class="mt-[2px]"><button type="button" data-start-link="${linkAttr(act.link)}" data-start-problem-open ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(act.words)}</button></div>` : ''}
     ${problem.why ? `<details data-start-why-more class="mt-[2px] text-provenance text-ink-muted"><summary class="cursor-pointer">${esc(START_WORDS.why)}</summary><div data-start-why-text class="mt-[2px]">${esc(problem.why)}</div></details>` : ''}`;
   const status = line && !never ? `<div data-start-status ${helpAttr(LINE_HELP.status)} class="mt-s1 text-provenance text-ink-muted">${esc(line)}</div>` : '';
   const st = card.stale || {};

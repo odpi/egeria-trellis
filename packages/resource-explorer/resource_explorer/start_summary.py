@@ -873,10 +873,11 @@ def _filesystem(registry, slug: str) -> dict:
                     f"{'column looks' if patterned == 1 else 'columns look'} like {'it needs' if patterned == 1 else 'they need'} a new one")
             if not found:
                 kinds["words"] = "no known data class matched"
-            needs.append({"count": patterned, "words": said, "link": _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")})
+            needs.append({"count": patterned, "words": said, "press": "Look at the columns", "link": _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")})
         else:
-            needs.append(_need(patterned, "column may need a new data class", "columns may need a new data class",
-                               _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
+            needs.append({**_need(patterned, "column may need a new data class", "columns may need a new data class",
+                                  _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")),
+                          "press": "Look at the columns"})
     attach = _read("the reach check", lambda: needs_root_attach(registry, fs), "filesystem", slug)
     # T71-8a: Match's own input (data-file profiles) may be missing: then the button runs the missing step first.
     prereq = None
@@ -1114,6 +1115,26 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
     return out
 
 
+#: W2c H1: a card with something waiting is never "Up to date". What its button says when the only thing left is a need no
+#: other button answers: each need's own press, else OPEN_NEED_WORDS; the last run's failure has its own words.
+ATTEND = "attend"
+OPEN_NEED_WORDS = "Open it"
+READ_AGAIN_WORDS = "Open where it can be read again"
+
+
+def _attend(b: dict, needs: list[dict], problem: dict | None) -> dict:
+    """The up-to-date button of a card that is in Needs you, turned into the first waiting thing's own link."""
+    action = (problem or {}).get("action") or {}
+    if action.get("link"):
+        return {**b, "state": ATTEND, "words": action["words"], "link": action["link"], "enabled": not b["in_flight"],
+                "from_problem": True}
+    first = next((n for n in needs if n["counts"] and n.get("link")), None)
+    if first is None:
+        return b
+    words = first.get("press") or (READ_AGAIN_WORDS if first.get("could_not_read") else OPEN_NEED_WORDS)
+    return {**b, "state": ATTEND, "words": words, "link": dict(first["link"]), "enabled": not b["in_flight"]}
+
+
 def _disposition(registry, kind: str, slug: str) -> str | None:
     """The resource's current disposition (undecided when nobody has decided), None when it could not be read."""
     got = _read("the disposition", lambda: registry.get_disposition_for_entity(ENTITY_TYPE[kind], slug), kind, slug)
@@ -1183,11 +1204,11 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
                       "could_not_read": True, "link": _link(kind, slug)})
         waits = []
     needs += [{"count": None, "words": w["words"], "counts": True, "waits_for_you": True,
-               "link": _link(kind, slug, section="publish")} for w in waits if w["yours"]]
+               "press": "Open Publish", "link": _link(kind, slug, section="publish")} for w in waits if w["yours"]]
     needs += [{**n, "counts": True} for n in got["needs"]]
     if kind != "open_data":
         if got.get("description") is not None and not (got.get("description") or "").strip():
-            needs.append({"count": None, "words": "no description yet", "counts": True,
+            needs.append({"count": None, "words": "no description yet", "counts": True, "press": "Add a description",
                           "link": _link(kind, slug, section="description")})
     if published is False and got["surveyed"]:
         needs.append({"count": None, "counts": counts_unpublished, "not_published": True,
@@ -1233,6 +1254,8 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
     problem = _read("the last run", lambda: last_run_problem(registry, kind, slug, act, viewer_id=viewer_id), kind, slug)
     if problem == COULD_NOT_READ:       # the raw reason still shows, as before (last_run_failed)
         problem = None
+    if attention and b["state"] == UP_TO_DATE:
+        b = _attend(b, needs, problem)
     return {"kind": kind, "slug": slug, "numbers": got["numbers"][:3], "status": parts,
             "status_words": " · ".join(f"{x['words']} {_date(x['at'])}" if x["at"] else x["words"] for x in parts), "needs_you": needs[:3], "button": b,
             "in_flight": act["in_flight"], "in_flight_words": act["in_flight_words"],

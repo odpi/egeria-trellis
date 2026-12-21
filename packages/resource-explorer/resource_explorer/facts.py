@@ -1260,6 +1260,72 @@ DATABASE_RESOURCE_STATE_SOURCES = {
         (_db_r_changed_since_survey, "db_change_since_last_survey"),
 }
 
+
+# ── the FILE SYSTEM table (W2c D3) ────────────────────────────────────────────────────────────────────────────────────
+# The header said a file system was published and surveyed while Questions said neither could be answered: the type had
+# no table. Each reader is the database's, over the file system's own rows.
+def _fs_r_catalogued(reg, fs) -> tuple:
+    from resource_explorer.catalogue_commit import publish_fields
+    from resource_explorer.egeria_linkage import describe_publish_status
+
+    guid = getattr(fs, "egeria_asset_guid", "") or ""
+    status = describe_publish_status(reg, "filesystem", fs.slug, guid)
+    recent = reg.list_activity(entity_type="filesystem", entity_slug=fs.slug, operation="publish", limit=1) if guid else []
+    when = (recent[0].get("ts") or "") if recent else ""
+    return ({"catalogued": bool(status.get("is_published")), "egeria_asset_guid": guid, "last_published_at": when,
+             "note": status.get("note", ""), **publish_fields(reg, fs.slug, when)},
+            MEASURED if status.get("is_published") else NOTHING_FOUND)
+
+
+def _fs_r_existing_use(reg, fs) -> tuple:
+    group = getattr(fs, "group_slug", "") or ""
+    siblings = [x.slug for x in (reg.list_filesystems_in_group(group) or []) if x.slug != fs.slug] if group else []
+    investigations = reg.find_entity_investigations("filesystem", fs.slug) or []
+    return ({"registered": True, "group": group, "siblings_in_group": len(siblings), "sibling_slugs": siblings[:20],
+             "investigation_count": len(investigations),
+             "investigation_names": [i.get("display_name", "") for i in investigations[:10]]}, MEASURED)
+
+
+def _fs_r_feedback(reg, fs) -> tuple:
+    rows = reg.list_resource_feedback("filesystem", fs.slug) or []
+    return ({"feedback_count": len(rows)}, MEASURED if rows else NOTHING_FOUND)
+
+
+def _fs_r_disposition(reg, fs) -> tuple:
+    d = reg.get_disposition_for_entity("filesystem", fs.slug) or {}
+    verdict = d.get("disposition") or ""
+    return ({"disposition": verdict, "reason": d.get("reason", ""), "decided_at": d.get("decided_at", "")},
+            MEASURED if verdict and verdict != "undecided" else NOTHING_FOUND)
+
+
+def _h_fs_description(value: dict, state: str) -> str:
+    return value.get("description") or "No description recorded for this file system yet."
+
+
+def _h_fs_catalogued(value: dict, state: str) -> str:
+    when = str(value.get("last_published_at") or "")
+    return _h_db_catalogued({**value, "last_published_at": when[:16].replace("T", " ")}, state)
+
+
+def _h_fs_surveyed(value: dict, state: str) -> str:
+    when = str(value.get("last_surveyed_at") or "")
+    return f"Last surveyed {when[:16].replace('T', ' ')}." if when else "Not surveyed yet."
+
+
+_RESOURCE_STATE_HEADLINES.update({
+    "fs_description": _h_fs_description, "fs_catalogued": _h_fs_catalogued, "fs_existing_use": _h_db_existing_use,
+    "fs_feedback": _h_db_feedback, "fs_surveyed": _h_fs_surveyed, "fs_disposition": _h_db_disposition})
+
+FILESYSTEM_RESOURCE_STATE_SOURCES = {
+    "What is this resource, and what is it for?": (_db_r_description, "fs_description"),
+    "Has this resource already been cataloged in Egeria, and when?": (_fs_r_catalogued, "fs_catalogued"),
+    "Is there any existing use within our organization?": (_fs_r_existing_use, "fs_existing_use"),
+    "Any known feedback?": (_fs_r_feedback, "fs_feedback"),
+    "Has this resource already been surveyed at any tier, and what did earlier signals reveal?":
+        (_db_r_surveyed, "fs_surveyed"),
+    "Given what is known, is this worth a full survey?": (_fs_r_disposition, "fs_disposition"),
+}
+
 #: Kinds that ARE answerable, but not from analysis results — and not yet
 #: readable here. `direct` questions come from a field on the resource
 #: (Project.description and the like) and `chart` from a trend series. The

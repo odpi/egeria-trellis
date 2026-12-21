@@ -16,7 +16,7 @@ LOADING_BAY_BYTES = 60_209_097
 
 
 def test_the_headline_and_the_card_price_line_say_the_same_size(monkeypatch):
-    monkeypatch.setattr(fs_adapter, "_egeria_led_inventory", lambda registry, slug: {
+    monkeypatch.setattr(fs_adapter, "_filesystem_inventory_results", lambda registry, slug: {
         "file_count": 151, "directory_count": 24, "total_size_bytes": LOADING_BAY_BYTES, "report_sentence": "surveyed"})
     headline = fs_adapter._filesystem_inventory_headline(None, "loading_bay")["label"]
     assert headline.startswith("151 files in 24 folders · 60.2 MB · ")
