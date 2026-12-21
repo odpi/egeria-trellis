@@ -89,7 +89,11 @@ async function priceRuns(host, slug, res) {
   }));
 }
 
-/** Queue one run and watch it end. Resolves with the finished Activity entry; null when this page stopped watching. */
+/** A run that was queued and then could not be followed: it started, so it is never said as "not started". */
+class NotFollowed extends Error {}
+
+/** Queue one run and watch it end. Resolves with the finished Activity entry; null when this page stopped watching.
+ *  A refused press throws as it is (not started); losing the run once queued throws NotFollowed. */
 async function runAndWatch(slug, analysisId, say) {
   const started = await runOpenDataAnalysis(slug, analysisId);
   say(started.status === 'already queued' ? 'already queued: watching the run in flight' : 'queued');
@@ -97,7 +101,7 @@ async function runAndWatch(slug, analysisId, say) {
     return await pollActivity(started.activity_id, { onTick: (e) => { if (e && e.status) say(String(e.status).toLowerCase()); } });
   } catch (e) {
     if (e && e.name === 'PollTimeout') return null;
-    throw e;
+    throw new NotFollowed((e && (e.detail || e.message)) || String(e));
   }
 }
 
@@ -116,8 +120,14 @@ async function press(host, slug, q, box) {
     }
     const done = await runAndWatch(slug, q.run.analysis_id, say);
     if (done === null) return say('still running when this page stopped watching; reopen the dataset to see its result');
+    // A failed run stores no result: reread, the row would say "not run" and the failure would be lost. Said, kept.
+    if (ended(done)) {
+      button.disabled = false;
+      return say(`ended ${done.status}: ${done.summary || done.detail || 'no words given'}; nothing was stored`);
+    }
     await mountQuestions(host, slug);
   } catch (e) {
+    if (e instanceof NotFollowed) return say(`queued, and then this page could not follow the run: ${e.message}; reopen the dataset to see its result`);
     say(`not started: ${(e && (e.detail || e.message)) || e}`);
     button.disabled = false;
   }

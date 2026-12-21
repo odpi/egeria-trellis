@@ -24,7 +24,7 @@ const PRICES = { od_scope: '1 dataset · no portal call', od_cadence_kept: '1 da
   external_data_profile: '1 dataset × 2 calls = 2 calls' };
 
 /** A fake server: records every call; `runs` says how each queued run ends. */
-function fakeServer({ priceFails = false, ends = {} } = {}) {
+function fakeServer({ priceFails = false, ends = {}, lost = false } = {}) {
   const calls = [];
   let reads = 0;
   globalThis.fetch = async (url, opts = {}) => {
@@ -38,6 +38,7 @@ function fakeServer({ priceFails = false, ends = {} } = {}) {
       return ok({ analysis_id: m[1], priced: true, calls: 0, line: PRICES[m[1]] });
     }
     if ((m = u.match(/\/analyses\/([^/]+)\/run/))) return ok({ status: 'started', analysis_id: m[1], activity_id: `act-${m[1]}`, run_id: 1 });
+    if (lost && u.includes('/api/activity/')) return { ok: false, status: 404, json: async () => ({ detail: 'no such entry' }), text: async () => '' };
     if ((m = u.match(/\/api\/activity\/act-(.+)$/))) return ok({ id: `act-${m[1]}`, status: ends[m[1]] || 'ok', summary: `${m[1]} ended`, detail: '' });
     if (u.endsWith('/questions')) { reads += 1; return ok(QUESTIONS); }
     return ok({});
@@ -117,4 +118,27 @@ test('a check with nothing to run first queues only itself', async () => {
   await settle();
   const runs = server.calls.filter((c) => c.startsWith('POST ') && c.includes('/run'));
   assert.deepEqual(runs.map((c) => c.match(/analyses\/([^/]+)\/run/)[1]), ['od_cadence_kept']);
+});
+
+test('a check that ends in error keeps its own words; the row is not redrawn as not run', async () => {
+  const server = fakeServer({ ends: { od_cadence_kept: 'error' } });
+  const { host } = await mount(server);
+  const before = server.reads();
+  const box = host.querySelector('[data-od-question="Q-0154"] [data-od-run]');
+  box.querySelector('[data-od-run-press]').click();
+  await settle();
+  assert.equal(server.reads(), before, 'no reread: a failed run stores nothing');
+  assert.match(box.querySelector('[data-od-run-state]').textContent, /ended error: od_cadence_kept ended; nothing was stored/);
+  assert.equal(box.querySelector('[data-od-run-press]').disabled, false, 'it can be pressed again');
+});
+
+test('a run that was queued and then could not be followed is not said as not started', async () => {
+  const server = fakeServer({ lost: true });
+  const { host } = await mount(server);
+  const box = host.querySelector('[data-od-question="Q-0154"] [data-od-run]');
+  box.querySelector('[data-od-run-press]').click();
+  await settle();
+  const said = box.querySelector('[data-od-run-state]').textContent;
+  assert.match(said, /queued, and then this page could not follow the run/);
+  assert.doesNotMatch(said, /not started/);
 });
