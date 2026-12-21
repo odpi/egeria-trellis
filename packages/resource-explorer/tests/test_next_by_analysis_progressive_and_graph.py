@@ -121,7 +121,7 @@ class TestContentsBoardStructure:
 
     def test_summary_line_counts_ran_never_run_and_total(self):
         body = _fn("function renderByAnalysisContents(")
-        assert "analyses ·" in body
+        assert "shown here ·" in body
         assert "ran${" in body or "> ran" in body
         assert "byAnalysisCounts(" in body   # every board is in exactly one part (walk3)
 

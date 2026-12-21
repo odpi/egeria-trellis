@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from resource_explorer.resource_types import DEFAULT_RESOURCE_TYPE
+from resource_explorer.question_reasons import reason_for
 from resource_explorer.surveyors.result_status import (
     MEASURED,
     MEASURED_WITHIN_CREDENTIAL_SCOPE,
@@ -319,11 +320,9 @@ def clear_target_shape_cache() -> None:
 #: real answer -- "nothing can answer this yet" is useful and true -- but never
 #: an answer about the resource.
 UNANSWERABLE_KINDS = {
-    "gap": "No mechanism exists for this yet — no analysis produces it.",
-    "human": "This comes from human-supplied context (the Enrichment form), "
-             "not from any survey.",
-    "unknown": "This question has not been classified, so how to answer it "
-               "is not recorded.",
+    "gap": "Resource Explorer has no way to answer this yet.",
+    "human": "This is for a person to record, in Enrichment. No survey reads it.",
+    "unknown": "The question list does not say how this would be answered.",
 }
 
 #: Questions answerable from the resource's own recorded state rather than from
@@ -1337,9 +1336,8 @@ FILESYSTEM_RESOURCE_STATE_SOURCES = {
 #: can answer this" would be false, and would hide the largest and cheapest fix
 #: in the catalog — 11 of 41 questions, needing a field name each.
 UNDECLARED_KINDS = {
-    "direct": "Answerable from a field on the resource, but the catalog records "
-              "which field only in prose, so it cannot be read automatically yet.",
-    "chart": "Answerable from a trend series, which this layer does not read yet.",
+    "direct": "Resource Explorer may already hold this, but does not show it here yet.",
+    "chart": "This is a trend over time, which is not shown here yet.",
 }
 
 
@@ -1828,31 +1826,22 @@ class FactLayer:
 
         for table in (UNANSWERABLE_KINDS, UNDECLARED_KINDS):
             if kind in table:
-                env.blocked_reason = table[kind]
-                note = (answering.get("note") or "").strip()
-                if note:
-                    env.blocked_reason += f" ({note[:200]})"
+                env.blocked_reason = reason_for(env.question_id, self.resource_type, table[kind])
                 return env
 
         ids = answering.get("analysis_ids") or []
         if not ids and kind in ("mixed", "partial"):
             # Not "declares no analysis": these kinds say part of the answer
             # exists somewhere other than an analysis result (a person's
-            # Enrichment input, a fact shown elsewhere). The note, written for
-            # this resource type, says where -- so it is shown, as it is for
-            # `gap`/`human`, rather than a generic "nothing to read".
-            env.blocked_reason = (
-                "No single analysis answers this: part of it is not an "
-                "analysis result."
-            )
-            note = (answering.get("note") or "").strip()
-            if note:
-                env.blocked_reason += f" ({note[:400]})"
+            # Enrichment input, a fact shown elsewhere). `question_reasons` says
+            # where, for the questions that have more to say than this.
+            env.blocked_reason = reason_for(
+                env.question_id, self.resource_type,
+                "No single analysis answers this: part of the answer is not an analysis result.")
             return env
         if not ids:
             env.blocked_reason = (
-                "This question declares no analysis that answers it, so there is "
-                "nothing to read."
+                "No analysis answers this yet."
             )
             return env
         env.facts = [self._for_question(f, question.get("id", "")) for f in self.facts(slug, ids, self._primary_level(question))]

@@ -138,7 +138,7 @@ function humanQuestionRowHtml(entry) {
   const editorHtml = editing ? `<div class="mt-s1 flex items-start gap-s2">
       <textarea data-context-answer-input rows="2"
         class="w-full max-w-[60ch] rounded-sm border border-rule-strong bg-transparent px-[6px] py-[2px] text-answer text-ink"
-        placeholder="${esc(entry.note || '')}">${esc(held?.answer || '')}</textarea>
+        placeholder="Type your answer">${esc(held?.answer || '')}</textarea>
       <div class="flex shrink-0 flex-col gap-[2px]">
         <button type="button" data-context-answer-save="${esc(entry.question)}"
           class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[1px] text-provenance text-accent-ink">Save</button>

@@ -183,13 +183,14 @@ test('PI-056: "why is this here" says stage, perspective, purpose and the analys
   assert.match(body, /Perspective: no filter is on; it carries Maintenance/);
   assert.match(body, /Serves purpose: Assess/);
   assert.match(body, /Answered by: activity_metrics/);
-  assert.match(body, /Checks: recent commits/);
+  assert.doesNotMatch(body, /Checks:|recent commits/, "a builder's check names are not shown");
 });
 
 test('PI-056: a question with no analysis says so as a catalog fact, and a missing field reads "not reported"', async () => {
   const { document } = await setUp({ questions: [{ ...Q_NONE, purposes: undefined }] });
   const body = text(row(document).querySelector('[data-why-body]'));
-  assert.match(body, /No analysis answers this yet — Human-Supplied/);
+  assert.match(body, /No analysis answers this yet/);
+  assert.doesNotMatch(body, /Human-Supplied/, "the catalog's own mechanism word is not shown");
   assert.match(body, /Serves purpose: not reported/);
   assert.match(body, /Perspective: no filter is on; it carries none/);
 });

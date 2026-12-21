@@ -42,7 +42,7 @@ import { inPageConfirm } from '/static/next/confirm-dialog.js';
 import { LAYOUT_STEP, LAYOUT_WORDS, COMPARE_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, layoutAnswer, layoutRows, layoutBodyHtml, folderLinksHtml, wireLayoutPicks, UNITS_SHOWN } from '/static/next/fs-layout-profiles.js';
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
 import { fmtBytesDecimal as fmtBytes } from '/static/next/stages/native-report.js';
-import { whenMs, localTime, daysSince } from '/static/next/format.js';
+import { whenMs, localTime, daysSince, plainWords } from '/static/next/format.js';
 import { readSectionPref, writeSectionPref, sectionStartsOpen, detailsKey } from '/static/next/sections.js';
 import { typeKeyForm, typeKeyPressHtml } from '/static/next/fs-type-key.js';
 export { detailsKey };
@@ -169,9 +169,9 @@ export const FOLDER_SURVEY_WORDS = {
     c.header_suspect ? `${num(c.header_suspect)} with a header that looks like data · those names not published` : ''].filter(Boolean).join(' · '),
   // Files build step 6: the derived steps, and F12's price line.
   derivedHeading: 'Derived from the file detail',
-  derivePress: 'Derive',
-  deriveHelp: "Runs the installed derived steps over the newest file detail. Opens no file, calls nothing outside; results go under Derived from the file detail. Publishes nothing.",
-  deriving: 'Deriving…',
+  derivePress: 'Run the follow-on steps',
+  deriveHelp: "Works out activity, duplicates, permissions and more from the newest file detail. Opens no file, calls nothing outside. Publishes nothing.",
+  deriving: 'Running the follow-on steps…',
   notRun: 'not yet run',
   derivedAt: (date) => `derived${date ? ` · ${date}` : ''}`,
   notPriced: 'not priced',
@@ -613,8 +613,8 @@ export function derivedHtml(derived, fold = null) {
     }).map((r) => {
       const absent = r.state === 'not_established' || r.state === 'not_applicable';
       return `<div data-fs-result="${esc(r.measure)}" data-fs-result-state="${esc(r.state || 'no_envelope')}">
-        <span class="font-glyph" aria-hidden="true">${STEP_GLYPH[r.state] || '?'}</span> ${esc(r.state_words || '')} · ${esc(r.summary)}${r.published ? ` <span data-fs-result-published class="text-ink-muted">· ${esc(W.derivedPublished(r.published.report_guid))}</span>` : ''}
-        ${absent && r.reason && !String(r.summary || '').includes(r.reason) ? `<div class="ml-s3 text-ink-muted">${esc(r.reason)}</div>` : ''}</div>`;
+        <span class="font-glyph" aria-hidden="true">${STEP_GLYPH[r.state] || '?'}</span> ${esc(r.state_words || '')} · ${esc(plainWords(r.summary))}${r.published ? ` <span data-fs-result-published class="text-ink-muted">· ${esc(W.derivedPublished(r.published.report_guid))}</span>` : ''}
+        ${absent && r.reason && !String(r.summary || '').includes(r.reason) ? `<div class="ml-s3 text-ink-muted">${esc(plainWords(r.reason))}</div>` : ''}</div>`;
     }).join('');
     return `<li data-fs-step="${esc(s.step)}" data-fs-step-state="run" class="text-provenance">${head} · <span class="text-ink-muted">${esc(W.derivedAt(day(s.run)))}</span>${
       results ? `<div data-fs-step-body class="ml-s2 border-l border-rule pl-s3">${results}</div>` : ''}</li>`;
@@ -1370,7 +1370,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
         // ONE queued server run (T71-1): its steps run in turn in the worker; a failed one is said with its own reason, the
         // others still run. The page follows the run's row; leaving the page stops nothing.
         const out = await runFilesystemDerive(slug);
-        if (!(out && out.activity_id)) throw new Error('Derive could not be started');
+        if (!(out && out.activity_id)) throw new Error('The follow-on steps could not be started');
         const { failed } = await followChain(out.activity_id, { onLine: (w) => { queuedLine = w; paint(act); } });
         if (failed.length) error = failed.join(' · ');
       }

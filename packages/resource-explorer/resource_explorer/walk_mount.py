@@ -144,21 +144,20 @@ def checked(entity_type: str, step_key: str, rows: list[dict]) -> list[dict]:
     not measure then stands in its own words. The stored rows are not changed."""
     if entity_type != "filesystem" or step_key not in CHECKED_FROM:
         return rows
-    step, first = CHECKED_FROM[step_key]
+    first = CHECKED_FROM[step_key][1]
     return [_plain(r) if _version(r.get("producer_version")) >= first or _state(r) not in ("measured", "nothing_found")
-            else _unchecked(r, step) for r in rows]
+            else _unchecked(r) for r in rows]
 
 
 def _state(row: dict) -> str:
     return str(((row.get("detail") or {}).get("additionalProperties") or {}).get("resultState") or row.get("result_state") or "")
 
 
-def _unchecked(row: dict, step: str) -> dict:
+def _unchecked(row: dict) -> dict:
     detail = row.get("detail") or {}
     as_of = (detail.get("resourceProperties") or {}).get("asOf")
-    by = f"{step} {row.get('producer_version')}" if row.get("producer_version") else f"an earlier {step}"
-    why = (f"stored by {by}, which did not check what kind of mount the walk read, so on a network mount its figures may "
-           f"not be the files' own: {RUN_STEP_AGAIN}")
+    why = ("saved by an earlier version of this step, which did not check what kind of mount the walk read, so on a "
+           f"network mount its figures may not be the files' own: {RUN_STEP_AGAIN}")
     return {**row, "result_state": "not_established", "summary": RUN_AGAIN, "explanation": why,
             "detail": {**detail, "resourceProperties": {"asOf": as_of} if as_of else {},
                        "additionalProperties": {**(detail.get("additionalProperties") or {}),

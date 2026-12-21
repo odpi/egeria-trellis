@@ -15,7 +15,7 @@
  * problem — it lives in format.js, which nothing here or in app.js needs to
  * import back — so it is imported normally.
  */
-import { whenMs, houseTime } from '/static/trellis-ui/format.js';
+import { whenMs, houseTime, fmtBytesDecimal, plainWords, measureLabel } from '/static/trellis-ui/format.js';
 
 /** Fact states, from surveyors/result_status.py. */
 export const MEASURED = 'measured';
@@ -102,10 +102,16 @@ export function scalarMeasures(value, max = 6) {
       if (pairs.length >= max) break;
       continue;
     }
+    // A size reads as a size, and a long count with its thousands marked: "total size 40.7 GB", "files 31,071".
+    if (typeof v === 'number' && (/_bytes$/.test(k) || (Number.isInteger(v) && Math.abs(v) >= 1000 && !/(^|_)(year|port|id)$/.test(k)))) {
+      pairs.push(`${measureLabel(k)} ${/_bytes$/.test(k) ? fmtBytesDecimal(v) : v.toLocaleString('en-US')}`);
+      if (pairs.length >= max) break;
+      continue;
+    }
     // A stored time reads in the house format, never raw ISO with microseconds (quality-screens read, item 8).
     const shown = typeof v === 'boolean' ? (v ? 'yes' : 'no') : (houseTime(v) || String(v));
     if (shown.length > 60) continue;
-    pairs.push(`${k.replace(/_/g, ' ')} ${shown}`);
+    pairs.push(`${measureLabel(k)} ${shown}`);
     if (pairs.length >= max) break;
   }
   return pairs.join(' · ');
@@ -271,7 +277,7 @@ export function readEnvelope(entry, env, esc, tnum) {
     } else if (f.headline) {
       // A library step's headline is already one line, "<state> · <what it measured>": cutting it at the first " · "
       // left the bare state word as the answer (F22). It shows whole, as its step line does.
-      sentence = answerHtml(f.library ? f.headline : firstSentence(f.headline), esc, tnum);
+      sentence = answerHtml(plainWords(f.library ? f.headline : firstSentence(f.headline)), esc, tnum);
     } else {
       const p = prose(f);
       if (p) {
@@ -281,7 +287,7 @@ export function readEnvelope(entry, env, esc, tnum) {
         // from a `verdict` field rather than from the first word of a
         // sentence.
         const verdict = f.value && f.value.verdict;
-        const pOne = firstSentence(p);
+        const pOne = plainWords(firstSentence(p));
         sentence = verdict
           ? `<strong class="font-semibold">${esc(cap(String(verdict)))}</strong> — ${tnum(esc(pOne))}`
           : tnum(esc(pOne));
@@ -391,7 +397,7 @@ export function readEnvelope(entry, env, esc, tnum) {
   lines.stepLines = facts.filter((f) => f.library && f.analysis_id !== primaryId).map((f) => ({
     id: f.analysis_id,
     sentence: f.is_known
-      ? (f.headline || (f.state || '').replace(/_/g, ' '))
+      ? (plainWords(f.headline) || (f.state || '').replace(/_/g, ' '))
       // A fact's note is already in the row's caveat, attributed to it, so the step line gives the state in words
       // and does not say the note a second time (Q-0073: "surveyed by runs that predate per-step recording", twice).
       : (f.state === NEVER_RUN ? 'not yet run' : ((f.state || '').replace(/_/g, ' ') || 'state not recorded')),
@@ -407,7 +413,7 @@ export function readEnvelope(entry, env, esc, tnum) {
   // (DESIGN-VALUE-PROFILE-SCREEN-2026-10-30 §5). Library steps already have theirs in stepLines.
   const buttonId = ((entry && entry.analysis_ids) || [])[0];
   lines.numbersLines = facts.filter((f) => f.is_known && !f.library && f.numbers_at_level && f.analysis_id !== buttonId)
-    .map((f) => ({ id: f.analysis_id, sentence: f.headline || '' }));
+    .map((f) => ({ id: f.analysis_id, sentence: plainWords(f.headline) }));
   // The Re-run on the row runs the question's first analysis: its own gate, the one the Survey & analyses list uses.
   const first = facts.find((f) => entry && entry.analysis_ids && f.analysis_id === entry.analysis_ids[0]);
   lines.rerun = first ? { runnable: first.runnable, reason: first.runnable_reason || '' } : { runnable: undefined, reason: '' };

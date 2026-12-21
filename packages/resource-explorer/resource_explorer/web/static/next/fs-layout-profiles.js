@@ -261,7 +261,7 @@ export function layoutBodyHtml(ui) {
     ${profileListHtml(data, draft, signedIn)}${ui.foldList ? '</details>' : ''}
     <div class="mt-s2 flex flex-wrap items-baseline gap-s2">
       <span data-fs-layout-status class="text-caveat text-ink-muted">${esc(status)}</span>
-      ${btn('layout-save', busy === 'layout-save' ? W.saving : W.save, saveOn, W.saveHelp)}
+      <span data-fs-layout-save ${dirty || busy === 'layout-save' ? '' : 'hidden'}>${btn('layout-save', busy === 'layout-save' ? W.saving : W.save, saveOn, W.saveHelp)}</span>
       ${none ? '' : btn('layout-check', busy === 'layout-check' ? W.checking : W.check, checkOn, W.checkHelp)}
     </div>
     <div data-fs-layout-why class="mt-[2px] text-provenance text-ink-muted">${esc(whyOf(signedIn, none ? '' : checkWhy))}</div>
@@ -719,7 +719,7 @@ export function wireLayoutPicks(host, { data, draft, signedIn, step, walkKept })
     const status = host.querySelector('[data-fs-layout-status]');
     if (status) status.textContent = dirty ? W.unsaved(draft.size) : saved ? W.saved(saved, dayOf(data.changed_at)) : '';   // W2b F-3: the answer says it
     const save = host.querySelector('[data-fs-act="layout-save"]');
-    if (save) save.disabled = !(signedIn && dirty);
+    if (save) { save.disabled = !(signedIn && dirty); save.parentElement.hidden = !dirty; }
     const check = host.querySelector('[data-fs-act="layout-check"]');
     const why = checkWhyOf({ step, saved, dirty, walkKept });
     if (check) check.disabled = !(step && step.installed && !why);

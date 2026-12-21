@@ -27,6 +27,34 @@ export function houseTime(v) {
   return typeof v === 'string' && ISO_TIME.test(v) ? v.slice(0, 16).replace('T', ' ') : null;
 }
 
+/** The one size format in the UI (D12, TR-81): decimal (1 KB = 1,000 bytes), as macOS Finder and the server's price line
+ *  say it, labelled B/KB/MB/GB/TB with one decimal above bytes. Python twin: `resource_explorer/byte_format.py`. Every
+ *  size labelled KB/MB/GB goes through here; binary units belong only where the words say KiB/MiB/GiB. */
+export function fmtBytesDecimal(n) {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return String(n);
+  if (n < 1000) return `${Math.round(n)} B`;
+  let v = n;
+  for (const unit of ['KB', 'MB', 'GB', 'TB']) {
+    v /= 1000;
+    if (Math.round(v * 10) / 10 < 1000 || unit === 'TB') return `${v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ${unit}`;
+  }
+  return `${n} B`;
+}
+
+/** A stored sentence as a reader should see it: a raw stored time in the house format and a long byte count as a size.
+ *  Results saved by an older version keep the words they were saved with, so this is done when they are read. */
+export function plainWords(text) {
+  return String(text ?? '')
+    .replace(/\b(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?/g, '$1 $2')
+    .replace(/(?<![\d,.])(\d{1,3}(?:,\d{3})+|\d{4,}) bytes\b/g, (_, n) => fmtBytesDecimal(Number(n.replace(/,/g, ''))));
+}
+
+/** A measure's stored name as a label: "total_size_bytes" is "total size" (its value is written as a size). */
+const MEASURE_LABELS = { entry_count: 'files and folders' };
+export function measureLabel(name) {
+  return MEASURE_LABELS[name] || String(name || '').replace(/_bytes$/, '').replace(/_/g, ' ');
+}
+
 /** The page's one read-back time form, "MM-DD HH:MM" (W24; curation_coverage._stamp and catalogue_commit._stamp say
  *  the same), for a stored time: ISO ("2026-10-09T17:51:36Z") or compact ("20261006T2100Z"). As stored, no zone
  *  shift, like the routine's words. A date alone is "MM-DD"; anything unreadable comes back as it was. */
