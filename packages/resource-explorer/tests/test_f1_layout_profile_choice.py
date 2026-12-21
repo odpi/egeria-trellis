@@ -95,8 +95,13 @@ def test_a_profile_with_no_line_gets_a_derived_line_never_blank(monkeypatch):
     monkeypatch.setattr(lpc, "_words_table", lambda: {})
     by = {p["id"]: p for p in lpc.available_profiles()}
     # W2b part 5 (G-6): the line does not repeat the mark the chooser draws from declares_conformance.
-    assert by["bids-dataset"]["words"] == "applies to any" and by["bids-dataset"]["declares_conformance"] is True
-    assert by["code-repo"]["words"] == "applies to code-repo" and by["code-repo"]["declares_conformance"] is False
+    # With no line in the words file, a profile's own description is its line, else one derived from what it applies to.
+    from pyegeria.layout import load_profile
+
+    for pid, applies in (("bids-dataset", "any"), ("code-repo", "code-repo")):
+        own = load_profile(pid).description
+        assert by[pid]["words"] == (own or f"applies to {applies}")
+    assert by["bids-dataset"]["declares_conformance"] is True and by["code-repo"]["declares_conformance"] is False
 
 
 def test_every_known_profile_has_its_own_line_in_the_words_file():
@@ -500,6 +505,36 @@ def test_a_broken_profile_is_listed_with_its_reason_and_cannot_be_chosen(api, re
     assert detail["error"] == "unavailable_profile_ids" and detail["unknown"] == ["half"] and "missing" in detail["reasons"]["half"]
     assert "half" not in detail["available"] and any(u["id"] == "half" for u in detail["unavailable"])
     assert _events(registry) == [], "nothing is stored"
+    assert str(own_dir) not in r.text and str(own_dir.resolve()) not in r.text and "half.yaml" in detail["reasons"]["half"]
+
+
+def test_a_path_in_a_refusal_keeps_only_the_files_own_name(monkeypatch):
+    folders = {"/Users/me/Library/Application Support/re/profiles": lpc.PROFILES_DIR_UNNAMED,
+               "/Users/me/My Profiles": "trellis's profiles", "/opt/py/layout/profiles": "pyegeria's shipped profiles"}
+    monkeypatch.setattr(lpc, "known_folders", lambda state=None: folders)
+    assert lpc.without_folders("/Users/me/Library/Application Support/re/profiles/half.yaml: missing key") == \
+        "half.yaml: missing key"
+    assert lpc.without_folders("'a': /Users/me/My Profiles/a.yaml and /opt/py/layout/profiles/b.yaml") == \
+        "'a': a.yaml and b.yaml"
+    assert lpc.without_folders("no path here") == "no path here"
+
+
+def test_a_viewer_never_reads_a_shipped_or_trellis_folder_either(monkeypatch):
+    folders = {"/opt/py/layout/profiles": "pyegeria's shipped profiles", "/w/trellis layout/profiles": "trellis's profiles"}
+    monkeypatch.setattr(lpc, "known_folders", lambda state=None: folders)
+    rows = [{"id": "x", "path": "/opt/py/layout/profiles/x.yaml", "reason": "/w/trellis layout/profiles/x.yaml: bad",
+             "note": "", "shadowed_by": []}]
+    _, shown = lpc.for_viewer({"path": "", "words": ""}, rows, admin=False)
+    assert shown[0]["path"] == "" and shown[0]["reason"] == "trellis's profiles/x.yaml: bad"
+
+
+def test_the_known_folders_are_the_shipped_trellis_and_install_ones(tmp_path):
+    from pyegeria.layout import SHIPPED_DIR
+
+    got = lpc.known_folders({"path": str(tmp_path / "mine")})
+    assert got[str(SHIPPED_DIR).rstrip("/")] == "pyegeria's shipped profiles"
+    assert got[str(lpc.trellis_profiles_dir()).rstrip("/")] == "trellis's profiles"
+    assert got[str(tmp_path / "mine")] == lpc.PROFILES_DIR_UNNAMED
 
 
 def test_a_shipped_profile_that_fails_is_listed_with_its_reason_not_hidden(monkeypatch):
@@ -633,3 +668,11 @@ def test_a_chosen_shipped_profile_runs_through_the_host_when_a_profile_of_ones_o
     assert block["profile_id"] == "worktree-copies" and block["state"] != "unreadable", block
     assert block["default_configuration"] is True and block["overlays"] == [], "the shipped file, not the owner's"
     assert block["chain"] and all(link["shipped"] is True for link in block["chain"]), block["chain"]
+
+
+def test_a_profile_of_your_own_is_described_by_its_own_description_line():
+    from types import SimpleNamespace as P
+
+    mine = P(profile_id="delivery-folder", applies_to="any", description="Supplier deliveries: one folder per month.")
+    assert lpc.words_for(mine) == "Supplier deliveries: one folder per month."
+    assert lpc.words_for(P(profile_id="delivery-folder", applies_to="any", description="")) == "applies to any"

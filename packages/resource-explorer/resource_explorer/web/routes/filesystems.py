@@ -1782,10 +1782,12 @@ def put_filesystem_layout_profiles(slug: str, body: LayoutProfilesBody, request:
     except lpc.ChoiceRefused as exc:
         if exc.kind in ("unknown_profile_ids", "unavailable_profile_ids"):
             listed = lpc.available_profiles()
+            bare = lpc.without_folders
             raise HTTPException(status_code=400, detail={
-                "error": exc.kind, "message": str(exc), "unknown": exc.unknown, "reasons": exc.reasons,
+                "error": exc.kind, "message": bare(str(exc)), "unknown": exc.unknown,
+                "reasons": {k: bare(v) for k, v in exc.reasons.items()},
                 "available": sorted({p["id"] for p in listed if p["ok"]}),
-                "unavailable": [{"id": p["id"], "source": p["source"], "reason": p["reason"]} for p in listed if not p["ok"]]}) from exc
+                "unavailable": [{"id": p["id"], "source": p["source"], "reason": bare(p["reason"])} for p in listed if not p["ok"]]}) from exc
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"slug": slug, **saved}
 
