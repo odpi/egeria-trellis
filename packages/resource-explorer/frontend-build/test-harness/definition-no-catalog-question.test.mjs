@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { makeDomEnvironment, ensureLoaderRegistered } from './dom-harness.mjs';
 
 const text = (h) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-const WORDS = 'no catalog question yet · run from Survey & analyses';
+const WORDS = 'no catalog question yet · run from the survey tab';
 
 async function load() {
   makeDomEnvironment();
@@ -21,7 +21,7 @@ test('an unscoped definition shows the absence as a fact and keeps its Run butto
   const app = await load();
   const html = app.surveyRowHtml(row({ no_catalog_question: WORDS }));
   assert.match(html, /data-def-no-question/);
-  assert.ok(text(html).includes('no catalog question yet · run from Survey &amp; analyses'), text(html));
+  assert.ok(text(html).includes('no catalog question yet · run from the survey tab'), text(html));
   assert.match(html, /data-run-survey="GovActionProcess::DatabaseQualitySurvey"/);
   assert.doesNotMatch(html, /data-run-survey="[^"]*"\s+disabled/);
 });

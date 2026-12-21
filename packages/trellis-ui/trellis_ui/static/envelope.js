@@ -389,7 +389,7 @@ export function readEnvelope(entry, env, esc, tnum) {
   if (hiddenUnwritten.length) {
     lines.caveat = `${lines.caveat} ${hiddenUnwritten.join(', ')} ${
       hiddenUnwritten.length === 1 ? 'has' : 'have'} no written summary and ${
-      hiddenUnwritten.length === 1 ? 'is' : 'are'} not shown here — see Survey & analyses.`.trim();
+      hiddenUnwritten.length === 1 ? 'is' : 'are'} not shown here — see the survey tab.`.trim();
   }
 
   // One line per Analytic Library step the question names, beside RE's own (leg 3): the lead's line is the answer above,

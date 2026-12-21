@@ -74,7 +74,7 @@ def test_collapsed_sections_are_details_remembered_per_resource():
     for key in ("files", "measures", "profiles", "classes", "derived"):
         assert f"fold('{key}')" in FS
     assert "derive: 'derived'" in FS                                              # Derive opens what it filled
-    assert "writeSectionPref(storage(), me, slug, d.dataset.fsSection, d.open)" in FS
+    assert "writeSectionPref(storage(), me, slug, d.dataset.fsSection || `step:${d.dataset.fsStepRow}`, d.open)" in FS
     assert "if (d.open === was) return;" in FS                                    # the page's own open writes nothing
 
 

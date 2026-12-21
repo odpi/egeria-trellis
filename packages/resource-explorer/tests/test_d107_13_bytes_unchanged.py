@@ -42,7 +42,8 @@ _HOST_RX = {k: re.compile(r'"' + re.escape(k) + r'":"([^"\\]*)"') for k in HOST_
 OTHER_HOST = "ci-runner-not-this-mac"
 
 
-CARD_KEYS_ADDED = ("stage_surveys", "start_lines", "discovery_contents")      # T71-8d: whether its press can run
+CARD_KEYS_ADDED = ("stage_surveys", "start_lines", "discovery_contents",       # T71-8d: whether its press can run
+                   "narrative_heads")                                       # W2c D5: the README step's own last result
 #: D2/D7: the walk records the mount it read (walk_limits.mount), shown under the card's limits and its extensions'
 #: copy. Its VALUES are the host's (apfs here, ext4 or overlay on a runner), so its keys are asserted and it is removed
 #: before the bytes are compared; nothing else in the limits changed.

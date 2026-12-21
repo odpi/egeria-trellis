@@ -64,10 +64,9 @@ async function mount() {
   return { host, calls };
 }
 
-test('Assessment\'s six steps are shown open, each with its own Run press', async () => {
+test('Assessment\'s six steps are listed, each with its own Run press', async () => {
   const { host } = await mount();
-  const list = host.querySelector('details[data-fs-stage-steps]');
-  assert.ok(list.open, 'shown open');
+  const list = host.querySelector('[data-fs-stage-steps]');
   const rows = [...list.querySelectorAll('[data-fs-stage-step]')];
   assert.deepEqual(rows.map((li) => li.dataset.fsStageStep), ASSESSMENT.map((s) => s.id));
   for (const li of rows) {

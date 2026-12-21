@@ -125,7 +125,7 @@ test('a caller who may not sees the cap and the reason, never the press', async 
   assert.equal(line(host).dataset.fsHashOverride, 'refused');
   assert.match(text(line(host)), new RegExp(`Going beyond the limits: ${why.replace(/[.?]/g, '\\$&')}`));
   assert.equal(host.querySelector('[data-fs-hash-override-act]'), null);
-  assert.match(text(host.querySelector('[data-fs-stage-step="hashes"] [data-fs-step-coverage]')), /capped: covers 5% of bytes/, 'the cap is said on the step');
+  assert.match(text(host.querySelector('[data-fs-stage-step="hashes"] [data-fs-step-result]')), /capped: covers 5% of bytes/, 'the cap is said on the step');
 });
 
 test('a pass running now shows its line and a Cancel that posts the cancel', async () => {

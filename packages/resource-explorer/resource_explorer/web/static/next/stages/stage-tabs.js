@@ -60,6 +60,16 @@ export function stageTabDefault(stage, kind) {
   return stageTabsOn(stage, kind) ? STAGE_TAB_IDS[stage][0] : null;
 }
 
+/** "Survey & Results" (W2c D5): the stages and kinds whose survey tab also holds each step's results, so there is no By
+ *  analysis tab beside it. File systems first; a database and a repository keep both tabs. **Decision (project owner,
+ *  2026-12-21).** Curate, Enrichment and Understanding have no stage survey of their own and keep what they have. */
+export const JOINED_STAGES = ['scouting', 'discovery', 'assessment', 'analysis'];
+export const JOINED_LABEL = 'Survey & Results';
+export const surveyHoldsResults = (stage, kind) => kind === 'filesystem' && JOINED_STAGES.includes(stage);
+
+/** The tab an id opens there: an old link to By analysis (or its older id) opens the tab that holds the results now. */
+export const tabThatHolds = (id, stage, kind) => (surveyHoldsResults(stage, kind) && (id === 'by_analysis' || id === 'dashboard') ? 'survey' : id);
+
 /** Which tab each Curate section lives on once the split lands. jumpToCurateSection switches to this tab
  *  before it opens, loads and scrolls to the section. */
 export const TAB_OF_SECTION = {

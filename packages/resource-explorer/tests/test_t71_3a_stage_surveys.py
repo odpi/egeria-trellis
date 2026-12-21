@@ -104,6 +104,24 @@ def test_a_walk_that_read_no_head_stores_no_folder_narratives_and_says_it_did_no
     assert isinstance(sd2["folder_narratives"], list) and sd2["folder_narratives"]
 
 
+def test_the_readme_steps_result_outlives_a_walk_that_read_none(registry, tmp_path):
+    """W2c D5: the step's row reads the newest walk that LOOKED; a lighter walk after it does not blank the answer."""
+    import time
+
+    from resource_explorer.folder_survey_view import folder_survey_view
+
+    root = _tree(tmp_path)
+    _walk_counting(registry, root)
+    assert folder_survey_view(registry, "walkme")["narrative_heads"] is None
+    time.sleep(1.1)
+    _, looked, _ = _walk_counting(registry, root, we.ContentWork(heads=True))
+    time.sleep(1.1)
+    _walk_counting(registry, root)
+    heads = folder_survey_view(registry, "walkme")["narrative_heads"]
+    assert heads["at"] == looked["walk_extensions"]["run_id"]
+    assert heads["files_read"] == 3 and heads["folders"] == 2
+
+
 def test_the_full_read_finds_its_files_by_name_when_no_walk_read_heads(registry, tmp_path):
     fs, sd, opened = _walk_counting(registry, _tree(tmp_path))
     assert opened == []

@@ -347,7 +347,33 @@ def _stage_surveys(registry, slug: str, fork, base: dict) -> dict:
 def _discovery_contents(registry, slug: str) -> dict:
     from resource_explorer import discovery_contents
 
-    return {"ready": discovery_contents.ready(registry, slug)}
+    ready = discovery_contents.ready(registry, slug)        # guarded where it is read
+    try:
+        kept = discovery_contents.view(registry, slug) or {}
+    except Exception as exc:  # noqa: BLE001 -- the folder survey card still renders
+        log.warning("%s: the kinds of content could not be read", slug, exc_info=True)
+        return {"ready": ready, "at": "", "error": f"could not read the kinds of content: {type(exc).__name__}: {exc}"}
+    return {"ready": ready, "at": kept.get("at") or "", **({"files": kept["files"]} if "files" in kept else {})}
+
+
+def _narrative_heads(registry, slug: str) -> dict | None:
+    """The newest walk that read narrative heads and what it found, None when none has: a later walk that read none does not
+    stand for it. A failed read is said on its own line; the card still renders."""
+    from resource_explorer.surveyors.filesystem import narrative_docs
+
+    try:
+        found = narrative_docs.newest_narratives(registry, slug)
+        if found is None:
+            return None
+        run, entries = found
+        row = (registry.newest_narratives_survey(slug) or {}).get("survey_data") or {}
+        stopped = bool(((row.get("walk_extensions") or {}).get("narratives") or {}).get("stopped_at_read_cap"))
+        return {"at": run, "stopped": stopped, "files_read": len(narrative_docs._files(entries)),
+                "folders": len({str(e.get("folder") or "") for e in entries if e.get("file")}),
+                "entries": entries[:NARRATIVES_SHOWN], "not_shown": max(0, len(entries) - NARRATIVES_SHOWN)}
+    except Exception as exc:  # noqa: BLE001
+        log.warning("%s: the narrative heads could not be read", slug, exc_info=True)
+        return {"error": f"could not read the narrative heads: {type(exc).__name__}: {exc}"}
 
 
 def folder_survey_view(registry, slug: str) -> dict:
@@ -364,7 +390,7 @@ def folder_survey_view(registry, slug: str) -> dict:
             "file_profiles": _file_profiles(registry, slug), "narrative_docs": _narrative_docs(registry, slug),
             "class_match": _class_match(registry, slug),
             # T71-8d: whether "Kinds of content and layouts" can run: the server's own read, so the card's press matches it.
-            "discovery_contents": _discovery_contents(registry, slug)}
+            "discovery_contents": _discovery_contents(registry, slug), "narrative_heads": _narrative_heads(registry, slug)}
     base["price"], base["derived"] = _walk_derived(registry, slug, fork)
     base["measure_price"] = _measure_price(registry, slug, fork)
     base["stage_surveys"] = _stage_surveys(registry, slug, fork, base)

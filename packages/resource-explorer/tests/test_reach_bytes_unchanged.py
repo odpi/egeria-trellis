@@ -38,8 +38,8 @@ REACH_KEYS_ADDED = ("provenance",)
 #: A never-surveyed row's counts: null now, 0 on main (review of #1204). Asserted null, then compared as main's 0.
 SUMMARY_NULL_UNTIL_SURVEYED = ("file_count", "data_file_count")
 #: The folder-survey card's read gained the stage surveys and Start's lines that need Analysis, and (T71-8d) whether
-#: Discovery's "Kinds of content and layouts" can run; the rest is byte for byte.
-CARD_KEYS_ADDED = ("stage_surveys", "start_lines", "discovery_contents")
+#: Discovery's "Kinds of content and layouts" can run, and (W2c D5) the README step's own last result; the rest is byte for byte.
+CARD_KEYS_ADDED = ("stage_surveys", "start_lines", "discovery_contents", "narrative_heads")
 #: S8g D6: the walk's listing time, said apart from hashing's, in the walk's limits (the card's and its extensions').
 LIMIT_KEYS_ADDED = ("listing_seconds",)
 FIXED = 1764496800                       # every file and folder in the tree

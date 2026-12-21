@@ -97,7 +97,7 @@ configureLook({ recordUrl: '/api/activity/look-change', feedback: true });
 import { coverageHtml } from '/static/next/stages/curate-coverage.js';
 // Stage-specific leading tabs (Brief S0, dormant): the gate and ids are a leaf module, the label counts and the
 // running-commit line need `state`.
-import { STAGE_TAB_ENTRIES, STAGE_TAB_IDS, isStageTabId, stageTabsOn, stageTabIds } from '/static/next/stages/stage-tabs.js';
+import { STAGE_TAB_ENTRIES, STAGE_TAB_IDS, isStageTabId, stageTabsOn, stageTabIds, surveyHoldsResults, tabThatHolds, JOINED_LABEL } from '/static/next/stages/stage-tabs.js';
 import { tabCountsHtml, commitLineHtml, bindCommitLine, paintTabSummaries } from '/static/next/stages/curate-tabs.js';
 import { inventoryHeaderText, nodeSourceLine, credentialLineText } from '/static/next/stages/scope-sources.js';
 import { surveySourceWord, threeNumberLine, fkTarget } from '/static/next/stages/db-report.js';
@@ -3664,7 +3664,8 @@ export async function openFromStart(link) {
   state.selectedSlug = link.resource;
   if (link.stage) state.stage = link.stage;
   const tabs = visibleSubTabs().map((t) => t.id);
-  if (link.tab && tabs.includes(link.tab)) state.subTab = link.tab;
+  const linkTab = tabThatHolds(link.tab, state.stage, state.resourceType);
+  if (linkTab && tabs.includes(linkTab)) state.subTab = linkTab;
   else if (link.stage || !tabs.includes(state.subTab)) state.subTab = stageDefaultSubTab();
   writeUrl();
   renderSidebar();
@@ -3835,7 +3836,9 @@ export function readUrl() {
     // A `tab=` is kept only when the strip for THIS stage and kind offers it (visibleSubTabs()); a hand-edited
     // or stale id falls to the stage's landing tab, same as no `tab=`. 'dashboard' is the retired id loadPane()
     // aliases to By analysis. The URL is rewritten below so the bad id does not stick.
-    const wantTab = p.get('tab');
+    const askedTab = p.get('tab');
+    const wantTab = tabThatHolds(askedTab, state.stage, state.resourceType);
+    if (wantTab !== askedTab) rewriteUrl = true;
     const tabOk = Boolean(wantTab) && (wantTab === 'dashboard' || visibleSubTabs().some((t) => t.id === wantTab));
     if (tabOk) state.subTab = wantTab;
     else if (wantTab) { state.subTab = stageDefaultSubTab(); rewriteUrl = true; }
@@ -4667,7 +4670,10 @@ export function visibleSubTabs() {
     // A leading tab is also gated on the resource kind (stage-tabs.js STAGE_TABS_KINDS; empty = dormant), and a tab
     // that names its `kinds` shows for those only (a file system has no Contents tab).
     .filter((t) => !t.stageTab || stageTabsOn(state.stage, state.resourceType))
-    .filter((t) => !t.kinds || t.kinds.includes(state.resourceType));
+    .filter((t) => !t.kinds || t.kinds.includes(state.resourceType))
+    .filter((t) => tabThatHolds(t.id, state.stage, state.resourceType) === t.id)
+    .map((t) => (t.id === 'survey' && surveyHoldsResults(state.stage, state.resourceType)
+      ? { ...t, label: JOINED_LABEL, does: "This stage's survey, and what each of its steps last found" } : t));
 }
 
 /** The per-resource tabs a work list's strip names in `stage`. The leading tabs (stage-tabs.js) are not columns of
@@ -4708,6 +4714,8 @@ function stageTabCountCtx() {
  *  are left for loadPane()'s own alias and not-built handling. Returns true
  *  when it changed state.subTab. */
 export function reconcileSubTabForStage() {
+  const held = tabThatHolds(state.subTab, state.stage, state.resourceType);
+  if (held !== state.subTab) { state.subTab = held; return true; }
   const known = SUB_TABS.some((t) => t.id === state.subTab);
   if (!known || visibleSubTabs().some((t) => t.id === state.subTab)) return false;
   state.subTab = stageDefaultSubTab();
@@ -6487,14 +6495,18 @@ export async function loadSurveyPane() {
     <details class="mt-s4 border-t border-rule pt-s2" data-survey-more ${foldOpen ? 'open' : ''}>
       <summary class="cursor-pointer text-caps uppercase tracking-caps text-ink-muted">${esc(surveyMoreWords(all.length))}</summary>` : '';
   const foldEnd = fsFold ? '</details>' : '';
-  el.innerHTML = subTabsHtml() + `
-    <div id="survey-tiles" class="mb-s4" data-survey-tiles></div>
-    <div class="mb-s3 flex flex-wrap items-baseline gap-s3">
+  const definitionsHead = `<div class="mb-s3 flex flex-wrap items-baseline gap-s3">
       <span class="text-caps uppercase tracking-caps text-ink-muted">Survey definitions ·
         ${esc(data.technology_type || 'unknown technology type')}</span>
       ${scopeBoxHtml(data, all, stage)}
-    </div>
+    </div>`;
+  // W2c D5: where the tab holds the results too, the step list is the one count of what ran (no tiles that say another), and
+  // the definitions' own heading sits with them in the fold.
+  const joined = surveyHoldsResults(state.stage, state.resourceType);
+  el.innerHTML = subTabsHtml() + `
+    ${joined ? '' : `<div id="survey-tiles" class="mb-s4" data-survey-tiles></div>${definitionsHead}`}
     ${foldStart}
+    ${joined ? `<div class="mt-s2">${definitionsHead}</div>` : ''}
 
     ${nativeProcessesHtml}
     ${coordinateOffNoteHtml(all)}

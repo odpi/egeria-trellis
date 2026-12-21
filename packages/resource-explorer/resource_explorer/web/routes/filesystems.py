@@ -1065,7 +1065,7 @@ class FileSystemDetailsEdit(BaseModel):
 
 
 #: R2: setting the lab flag never cancels anything already sent; the answer says where to cancel it.
-LAB_SET_WHILE_RUNNING = "an Egeria action is still running ({what}); cancel it from Survey & analyses"
+LAB_SET_WHILE_RUNNING = "an Egeria action is still running ({what}); cancel it from the survey tab"
 
 
 def _egeria_actions_running(registry, slug: str) -> list[str]:

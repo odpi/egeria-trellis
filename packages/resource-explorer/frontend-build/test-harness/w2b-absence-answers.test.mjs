@@ -57,17 +57,17 @@ const VIEW = { state: 'measured', reach: { state: 're_only', sentence: 'only Res
       steps: [STEP('hashes', 'Content hashes', 'press', 'hashes'), STEP('duplicates', 'Duplicate files')] },
     { stage: 'analysis', label: 'Analysis', ask: false, estimate: { words: 'about 2 minutes' }, steps: [STEP('profile', 'Profile data files', 'press')] }] } };
 
-test('G-4: a capped hash pass says its coverage on the survey line and on the content-hash step', async () => {
+test('G-4: a capped hash pass says its coverage as the result of the content-hash step, and on Duplicate files', async () => {
   const host = await dom();
   const fs = await import('/static/next/fs-survey.js');
   host.innerHTML = fs.folderSurveyCardHtml(VIEW, { stage: 'assessment' });
   const line = host.querySelector('[data-fs-stage-cost]').parentElement;
-  assert.match(text(line), /before it starts: about 11–12 minutes, as its last run here · last hash pass: capped: covers 5% of bytes/);
-  assert.equal(host.querySelector('[data-fs-stage-coverage]').dataset.fsStageCoverage, 'capped');
-  assert.match(text(host.querySelector('[data-fs-stage-step="hashes"] [data-fs-step-coverage]')), /covers 5% of bytes/);
+  assert.match(text(line), /before it starts: about 11–12 minutes, as its last run here/);
+  assert.equal(host.querySelector('[data-fs-stage-step="hashes"]').dataset.fsStepResultState, 'part');
+  assert.match(text(host.querySelector('[data-fs-stage-step="hashes"] [data-fs-step-result]')), /covers 5% of bytes/);
   // A survey that does not hash says nothing about hashes.
   host.innerHTML = fs.folderSurveyCardHtml(VIEW, { stage: 'analysis' });
-  assert.equal(host.querySelector('[data-fs-stage-coverage]'), null);
+  assert.doesNotMatch(text(host.querySelector('[data-fs-stage-survey]')), /covers 5% of bytes/);
 });
 
 test('G-4: the Publish table carries the same words, so a capped zero is never a plain zero', async () => {

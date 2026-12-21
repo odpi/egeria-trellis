@@ -587,7 +587,7 @@ class TestUnscopedDefinitions:
         by_name = {c["qualified_name"]: c for c in data["candidates"]}
         assert data["scoping"] == "questions" and data["scoping_reason"] == ""      # the honesty fields unchanged
         card = by_name[self.QUALITY]
-        assert card["no_catalog_question"] == "no catalog question yet · run from Survey & analyses"
+        assert card["no_catalog_question"] == "no catalog question yet · run from the survey tab"
         assert card["error"] is None and card["steps"]                              # runnable: its document's steps
         assert card["guid"] == f"g-{self.QUALITY}" and card["matched_questions"] == []
         assert "no_catalog_question" not in by_name[self.SCOUT]
