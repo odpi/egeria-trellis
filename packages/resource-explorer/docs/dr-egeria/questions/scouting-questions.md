@@ -7950,3 +7950,67 @@ Asked At
 
 ___
 
+## Create Glossary Term
+
+### Glossary Name
+User Questions
+
+### Display Name
+What does this dataset really cover?
+
+### Description
+The period, its grain and gaps, and the place the dataset's own values show, beside what its publisher states. It names the date column it used, leaves placeholder dates out and counts them, and says "at least" when part of the data was not read.
+
+### Summary
+A publisher's stated period and place are often wrong or missing; the data's own dates and places decide whether it covers what you need.
+
+### Usage
+Typically asked and answerable during Discovery.
+
+### Additional Properties
+| Parameter Name | Parameter Value |
+|---|---|
+| question_id | Q-0156 |
+
+___
+
+## Classify Term as Question
+
+### Term Name
+What does this dataset really cover?
+
+___
+
+## Link Perspective to Question
+
+### Perspective Name
+Perspective::Consumer
+
+### Question Name
+What does this dataset really cover?
+
+___
+
+## Link Perspective to Question
+
+### Perspective Name
+Perspective::Data Expert
+
+### Question Name
+What does this dataset really cover?
+
+___
+
+## Link Element To Scope
+
+### Target Element
+What does this dataset really cover?
+
+### Scope Reference
+Discovery
+
+### Scope Category
+Asked At
+
+___
+

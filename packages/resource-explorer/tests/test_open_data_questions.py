@@ -15,9 +15,9 @@ from resource_explorer.surveyors.question_catalog_reader import all_question_ids
 
 ROOT = Path(__file__).resolve().parents[1]
 NEXT = ROOT / "resource_explorer/web/static/next"
-IDS = ("Q-0113", "Q-0114", "Q-0115")
-LEADS = {"Q-0113": "od_licence_usable", "Q-0114": "od_cadence_kept", "Q-0115": "od_profile"}
-BUILT = {"od_licence_usable", "od_cadence_kept", "od_profile"}      # built in TR-54 B2, B3 and B4: their rows are PARTIAL (not yet wired, B5)
+IDS = ("Q-0113", "Q-0114", "Q-0115", "Q-0156")
+LEADS = {"Q-0113": "od_licence_usable", "Q-0114": "od_cadence_kept", "Q-0115": "od_profile", "Q-0156": "od_scope"}
+BUILT = {"od_licence_usable", "od_cadence_kept", "od_profile", "od_scope"}      # built in TR-54 B2, B3 and B4: their rows are PARTIAL (not yet wired, B5)
 
 
 def test_the_catalogue_has_the_three_rows_with_unique_ids_and_declared_analyses():
@@ -32,9 +32,11 @@ def test_the_catalogue_has_the_three_rows_with_unique_ids_and_declared_analyses(
         assert q["answering"]["analysis_ids"] == [lead] and q["answering"]["kind"] == ("partial" if lead in BUILT else "gap")
         # declared, no implementation (od_licence_usable was built in TR-54 B2: its question still reads "no reader yet" until B5)
         assert declared[lead]["declaration"]["built"] is (lead in BUILT)
-        assert q["levels"] == ["resource"] and q["catalog_history"].startswith("2026-11-02: added for open data")
+        assert q["levels"] == ["resource"] and q["catalog_history"].startswith(
+            "2026-12-21: added for open data" if q["id"] == "Q-0156" else "2026-11-02: added for open data")
     by = {q["id"]: q for q in qs}
     assert (by["Q-0113"]["stage"], by["Q-0114"]["stage"], by["Q-0115"]["stage"]) == ("Assessment", "Scouting", "Discovery")
+    assert by["Q-0156"]["question"] == "What does this dataset really cover?" and by["Q-0156"]["stage"] == "Discovery"
     assert by["Q-0113"]["purposes"] == ["Select", "Use"] and "Governance" in by["Q-0113"]["perspectives"]
 
 
@@ -70,15 +72,15 @@ def _not_built():
     from types import SimpleNamespace as NS
 
     return {a: NS(id=a, answers_questions=None, declaration=NS(built=False, absence=NS(sentence=lambda k: k)))
-            for a in ("od_licence_usable", "od_cadence_kept", "od_profile")}
+            for a in ("od_licence_usable", "od_cadence_kept", "od_profile", "od_scope")}
 
 
 def test_a_dataset_with_nothing_stated_is_three_no_reader_rows_and_says_why():
     res = dataset_questions.build(_dataset(), declared=_not_built())
     od = [q for q in res["questions"] if q["kind"] == "open_data"]       # the page also asks the generic questions (TR-54 A2)
-    assert [q["state"] for q in od] == ["no_reader"] * 3
+    assert [q["state"] for q in od] == ["no_reader"] * 4
     assert all(q["answer"] == "" and q["words"].startswith("No mechanism exists for this yet — ") for q in od)
-    assert res["answered"] == 0 and len(od) == 3
+    assert res["answered"] == 0 and len(od) == 4
     assert [s["stage"] for s in res["stages"]][:3] == ["Scouting", "Discovery", "Assessment"]
 
 
@@ -135,9 +137,9 @@ def test_the_route_returns_the_three_with_and_without_the_record_fields(client):
     bare = client.get("/api/open-data/datasets/bare/questions").json()
     od = lambda res: [q for q in res["questions"] if q["kind"] == "open_data"]       # noqa: E731  (the generic ones are A2's)
     # the real catalogue: the three checks are built and WIRED (TR-54 B5), and nothing has run: ○ not run on a bare record
-    assert [q["state"] for q in od(bare)] == ["unrun"] * 3 and bare["answered"] == 0
+    assert [q["state"] for q in od(bare)] == ["unrun"] * 4 and bare["answered"] == 0
     stated = client.get("/api/open-data/datasets/stated/questions").json()
-    assert {q["id"]: q["state"] for q in od(stated)} == {"Q-0113": "partial", "Q-0114": "partial", "Q-0115": "unrun"}
+    assert {q["id"]: q["state"] for q in od(stated)} == {"Q-0113": "partial", "Q-0114": "partial", "Q-0115": "unrun", "Q-0156": "unrun"}
     assert sum(1 for q in od(stated) if q["state"] == "partial") == 2
     assert client.get("/api/open-data/datasets/nope/questions").status_code == 404
 

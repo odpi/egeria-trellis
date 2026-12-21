@@ -67,6 +67,7 @@ def register(analysis_id: str, run: Callable[[RunContext], OpenDataResult],
 #: runs one never imports it. A runner registered with `register` (a test's stand-in) wins.
 BUILT_IN = {"od_licence_usable": "resource_explorer.open_data.licence_usable",
             "od_cadence_kept": "resource_explorer.open_data.cadence_kept",
+            "od_scope": "resource_explorer.open_data.scope",
             # TR-54 B4: a work-list press (scout, profile, refresh) is one queued run per dataset of these; od_profile is the profile run
             # reached from one dataset (the same runner under its own id)
             "external_data_scout": "resource_explorer.open_data.queued:SCOUT",

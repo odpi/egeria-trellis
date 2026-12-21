@@ -99,4 +99,9 @@ def test_a_csv_on_disk_is_read_as_its_profile_reads_it(tmp_path):
     p.write_text("date,admin1\n2024-01-01,North\n2024-02-01,South\n")
     out = sf.of_file(p, "csv")
     assert out["state"] == sf.MEASURED and out["rows_read"] == 2 and out["read"] == "whole"
-    assert {c["kind"] for c in out["columns"]} == {"date"}
+    assert {c["column_name"]: c["kind"] for c in out["columns"]} == {"date": "date", "admin1": "place_code"}
+
+
+@pytest.mark.parametrize("name", ["admin1", "ADM2_PCODE", "iso3", "state_fips"])
+def test_open_data_place_code_names_are_read_as_places(name):
+    assert _one(pd.DataFrame({name: ["A", "B"]}), name)["kind"] == "place_code"

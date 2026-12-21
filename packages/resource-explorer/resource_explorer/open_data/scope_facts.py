@@ -57,11 +57,17 @@ def _name_suggests_date(name: str) -> bool:
     return by_name(name or "")
 
 
+#: Place-code names open data uses that a database rarely does: administrative levels (HDX's admin1, adm2, pcode),
+#: ISO country codes and US FIPS codes.
+_OPEN_DATA_PLACE_TOKENS = frozenset({"admin", "adm", "admin0", "admin1", "admin2", "admin3", "adm0", "adm1", "adm2",
+                                     "adm3", "pcode", "iso", "iso2", "iso3", "fips", "geoid"})
+
+
 def _place_tokens() -> frozenset:
     from resource_explorer.surveyors.database.db_derived import _PLACE_NAME_TOKENS
 
-    return _PLACE_NAME_TOKENS - _LAT_TOKENS - _LON_TOKENS - {"lng", "geom", "geography", "geo", "timezone", "tz",
-                                                            "address", "location", "locale", "locality", "site", "market"}
+    return (_PLACE_NAME_TOKENS | _OPEN_DATA_PLACE_TOKENS) - _LAT_TOKENS - _LON_TOKENS - {
+        "lng", "geom", "geography", "geo", "timezone", "tz", "address", "location", "locale", "locality", "site", "market"}
 
 
 def read_frame(path: Path, ext: str):

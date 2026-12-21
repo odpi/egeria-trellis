@@ -4416,6 +4416,53 @@ open_data_analyses:
         form: measured
       scope: resource
 
+  - id: od_scope
+    name: "Open Data Scope"
+    description: >
+      Says what a dataset really covers: the period, its grain and gaps, and the place its own values show, beside the period and
+      place its publisher states. Read from the stored profile (run Open Data Profile first): no portal call. The period comes from
+      one named date column; placeholder dates such as 1900-01-01 and 9999-12-31 are left out and counted; a file read in part or
+      not read makes the period "at least" this, naming what was not read. No date column in a whole read is a real absence;
+      nothing read is "could not tell", never zero.
+    resource_types: ["open_data"]
+    intent: discovery
+    perspectives: ["all", "Steward"]
+    annotation_types: []
+    source: local
+    run_time: fast
+    availability: queued
+    answers_questions: true      # Q-0156, What does this dataset really cover?
+    action: survey
+    target_shape: whole_resource_only
+    recommended: false
+    egeria_registration:
+      candidate: false
+      native_process_ref: null
+    declaration:
+      built: true
+      result_kind: measure
+      measures:
+      - name: scope_found
+        unit: datasets
+        as_of: retrieved_at
+        value_field: scope_found
+      absence:
+        not_measured: 'Not measured: Open Data Profile has not run on this dataset, or none of its data was read.'
+        not_permitted: 'Not permitted: the source refused the read.'
+        not_applicable: 'Not applicable: the dataset is not on a portal RE can read yet.'
+        nothing_found: 'Measured: the data holds no date or place column.'
+      extents:
+      - name: summary
+        fields: [scope_found]
+        rows: 1
+        order: the dataset as a whole
+        truncation: '{shown} of {total} summaries shown'
+        token_cost: 64
+        citation: '{analysis} · {scope} · as of {as_of}'
+      confidence:
+        form: measured
+      scope: resource
+
   - id: od_profile
     name: "Open Data Profile"
     description: >
