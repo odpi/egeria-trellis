@@ -90,8 +90,9 @@ test('no stats at all: every numeric tile reads "not read", none reads 0', async
     assert.match(tileText(t.host, k), /not read/, k);
   }
   assert.match(tileText(t.host, 'website'), /not looked for yet/, 'the Homepage step has never run');
-  for (const [state, words] of [['none_found', /none found/], ['unknown', /could not be read/]]) {
-    t.app.state.overview = { ...t.app.state.overview, docs_state: state };
+  for (const [state, words, source = ''] of [['none_found', /none found/], ['unknown', /could not be read/],
+    ['not_checked', /not looked for yet/], ['not_checked', /none found/, 'README']]) {
+    t.app.state.overview = { ...t.app.state.overview, docs_state: state, docs_source: source };
     t.render();
     assert.match(tileText(t.host, 'website'), words);
   }

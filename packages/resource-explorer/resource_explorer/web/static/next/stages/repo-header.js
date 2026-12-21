@@ -160,7 +160,10 @@ export function scoutingTilesHtml(ov) {
   const num = (key, v) => (unread.has(key) ? cue() : esc(String(v)));
   const sec = securityCounts(ov.security_and_analysis);
   const dep = ov.deployments_count || 0;
-  const noSite = !ov.docs_state ? 'not looked for yet' : ov.docs_state === 'unknown' ? 'could not be read' : 'none found';
+  // 'not_checked' with no source is a docs address kept without a Homepage run; with one, the step ran and only its link
+  // was not tried.
+  const neverRan = !ov.docs_state || (ov.docs_state === 'not_checked' && !ov.docs_source);
+  const noSite = neverRan ? 'not looked for yet' : ov.docs_state === 'unknown' ? 'could not be read' : 'none found';
   const tiles = [
     // Website is derived by the Homepage survey step, not a GitHub stat. `docs_state` is that step's own record: '' when it
     // has never run, 'unknown' when it could not read the repository. Only a run that read it makes this "none found".

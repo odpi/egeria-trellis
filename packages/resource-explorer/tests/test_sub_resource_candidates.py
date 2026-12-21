@@ -284,6 +284,9 @@ def test_a_folder_already_made_a_resource_is_not_suggested_again():
     assert [x["locator"] for x in suggested(drive_tree(), {"Archive"})[0]] == ["lake", "Scans"]
     wrapped = [_row("data/one/x.bin", 60), _row("data/two/y.bin", 39), _row("z.bin", 1)]
     assert suggested(wrapped, {"data"}) == ([], []), "what is inside a made one is that resource's own Discovery"
+    inside = [_row("data/repo/pyproject.toml"), _row("data/x.bin", 10), _row("other/package.json"), _row("rest.bin", 10**6)]
+    lines, groups = suggested(inside, {"data"})
+    assert [x["locator"] for x in lines] == ["other"] and groups == [], "a marker inside a made folder is not offered either"
     two = [_row("a/pyproject.toml"), _row("b/package.json"), _row("rest.bin", 10**6)]
     lines, groups = suggested(two, {"a"})
     assert [x["words"] for x in lines] == ["b: looks like a code repository"] and groups == []
@@ -296,7 +299,17 @@ def test_a_listing_kept_before_sizes_says_so_and_a_part_walk_says_its_shares_are
     assert sc.section(reg, "cae")["note"] == ""
     monkeypatch.setattr(sc, "_stopped_short", lambda *a: True)
     assert sc.section(reg, "cae")["note"] == sc.PART_ONLY
+    whole = sc.view(reg, "cae")
+    with monkeypatch.context() as m:
+        m.setattr(sc, "view", lambda *a: {**whole, "heavy": [], "clusters": []})
+        s = sc.section(reg, "cae")
+        assert s["state"] == "nothing_found" and s["note"] == sc.PART_LOOKED_AT, "nothing found in a part is not nothing found"
     kept = sc.view(reg, "cae")
     monkeypatch.setattr(sc, "view", lambda *a: {k: v for k, v in kept.items() if k not in ("heavy", "bytes")})
     s = sc.section(reg, "cae")
-    assert s["note"] == sc.NO_SIZES and [x["locator"] for x in s["lines"]] == ["lake"]
+    assert s["note"] == f"{sc.PART_LOOKED_AT}; {sc.NO_SIZES}" and [x["locator"] for x in s["lines"]] == ["lake"]
+
+
+def test_a_share_is_not_shown_a_point_low():
+    lines, _ = suggested([_row("a/x", 29), _row("rest.bin", 71)])
+    assert lines[0]["words"].startswith("a: holds 29% of the bytes (")

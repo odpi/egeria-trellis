@@ -446,8 +446,9 @@ def run(inputs) -> list[dict]:
         del value["Findings"]
         return [{"scope": slug, "state": "not_established", "value": value, "reason": NOT_HERE_WORDS,
                  "summary": "not measured · " + _summary(blocks) + caveat}]
-    if checked and not recognised and all(b["score"] is None for b in checked):
-        # Every checked profile had no rule for anything here: no score, and no number of findings.
+    if checked and all(b["score"] is None for b in checked):
+        # Every checked profile had no rule for anything here, recognise-only ones beside it or not: no score, and no
+        # number of findings.
         del value["Findings"]
         return [{"scope": slug, "state": "not_established", "value": value, "reason": NOTHING_CHECKED_WORDS,
                  "summary": "not measured · " + _summary(blocks) + caveat}]

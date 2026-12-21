@@ -102,6 +102,12 @@ def test_the_viewer_filter_blanks_every_path_and_names_the_folder_in_words(tmp_p
     assert lpc.PROFILES_DIR_UNNAMED in shown_state["words"]
     assert shown[0]["path"] == "" and str(d) not in shown[0]["reason"]
     assert lpc.for_viewer(state, listed, admin=True) == (state, listed)
+    # Every other field too: a profile that reuses a shipped id is named on the shipped row.
+    rows = lpc._mark_shadowed_shipped([{"id": "x", "source": "shipped", "path": "", "reason": ""},
+                                       {"id": "x", "source": "user", "path": str(d / "x.yaml"), "reason": ""}])
+    assert str(d) in rows[0]["note"]
+    _, seen = lpc.for_viewer(state, rows, admin=False)
+    assert str(d) not in repr(seen) and lpc.PROFILES_DIR_UNNAMED in seen[0]["note"]
 
 
 def test_a_chain_names_the_walk_as_the_workbench_does():
@@ -138,3 +144,22 @@ def test_item_9_where_egeria_leads_scouting_names_egerias_own_survey():
     assert label("scouting", "", "walk").startswith(DETAIL_PRESS)
     assert label("scouting", "egeria", "walk") == "Run Egeria's folder survey"
     assert label("discovery", "egeria", "measure").startswith(DETAIL_PRESS)
+
+
+@pytest.mark.parametrize("leads", ["re", "egeria"])
+def test_a_chain_step_is_logged_by_what_it_does_whoever_leads(monkeypatch, leads):
+    """Scouting's first step submits Egeria's folder survey where Egeria leads: its activity entry is not "Detail every file"."""
+    from types import SimpleNamespace
+
+    from resource_explorer import filesystem_chain, filesystem_press
+    from resource_explorer import filesystem_stage_surveys as ss
+
+    step = next(s for s in ss._steps()["scouting"] if s.id == "walk")
+    label = step.egeria_label if leads == "egeria" else step.label
+    seen = []
+    monkeypatch.setattr(filesystem_press, "_open_activity",
+                        lambda registry, slug, press, by, target: seen.append(filesystem_press.label(target)) or "row")
+    monkeypatch.setattr(filesystem_press, "run",
+                        lambda target, row: seen.append(filesystem_press.label(target)) or SimpleNamespace(state="succeeded"))
+    assert filesystem_chain._run_press(None, {"slug": "s"}, {"press": "survey", "label": label}, None, "me") == ""
+    assert seen == [ss.EGERIA_SURVEY_PRESS if leads == "egeria" else ss.DETAIL_PRESS] * 2
