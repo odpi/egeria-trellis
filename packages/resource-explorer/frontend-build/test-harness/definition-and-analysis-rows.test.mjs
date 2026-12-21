@@ -143,3 +143,22 @@ test('section 9: the definition row says "3 steps · runs 5 analyses", the list 
   box.innerHTML = app.surveyRowHtml({ display_name: SCAN, qualified_name: 'GovActionProcess::X', steps: [] });
   assert.equal(box.querySelector('[data-runs-analyses]'), null);
 });
+
+test('a definition whose steps are not known never says "0 steps", nor that it produces nothing', async () => {
+  const { document } = makeDomEnvironment();
+  const app = await loadAppModule();
+  const box = document.createElement('div');
+  document.body.appendChild(box);
+  const words = (over) => {
+    box.innerHTML = app.surveyRowHtml({ display_name: SCAN, qualified_name: 'GovActionProcess::X', steps: [], ...over });
+    return box.textContent.replace(/\s+/g, ' ');
+  };
+  const failed = words({ error: 'unsupported' });
+  assert.match(failed, /its steps could not be read/);
+  assert.doesNotMatch(failed, /0 steps|nothing declared/);
+  assert.match(words({}), /step count not known.*produces · not stated/);
+  assert.match(words({ step_count: 0 }), /0 steps/, 'a real zero stays');
+  assert.match(words({ steps: [{ annotation_types: [] }] }), /1 step.*produces · its steps declare no result types/);
+  assert.match(words({ steps: [{ annotation_types: [] }], unregistered_steps: ['x'] }), /produces · not stated/);
+  assert.match(words({ steps: [{ executes_at: 'egeria' }] }), /produces · not stated/);
+});

@@ -136,6 +136,7 @@ def list_activity(
     intent: str | None = Query(None),
     operation: str | None = Query(None),
     status: str | None = Query(None),
+    status_not: str | None = Query(None),
     since: str | None = Query(None),
     limit: int = Query(200, ge=0, le=1000),
 ) -> list[dict]:
@@ -148,6 +149,7 @@ def list_activity(
         intent=intent,
         operation=operation,
         status=status,
+        status_not=status_not,
         since=since,
         limit=limit,
         keep=_viewer(registry).may_see_row,

@@ -2070,7 +2070,8 @@ export const getActivityEntry = (entryId) =>
  *  {entityType, intent, operation, status, since}. Empty values are left off the query. */
 export const listActivity = (limit = 50, filters = {}) => {
   const qs = new URLSearchParams({ limit: String(limit) });
-  const map = { entityType: 'entity_type', entitySlug: 'entity_slug', intent: 'intent', operation: 'operation', status: 'status', since: 'since' };
+  const map = { entityType: 'entity_type', entitySlug: 'entity_slug', intent: 'intent', operation: 'operation', status: 'status',
+    statusNot: 'status_not', since: 'since' };
   for (const [k, q] of Object.entries(map)) if (filters[k]) qs.set(q, filters[k]);
   return get(`/api/activity/?${qs}`);
 };
