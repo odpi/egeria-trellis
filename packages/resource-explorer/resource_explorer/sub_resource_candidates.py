@@ -60,8 +60,8 @@ MAX_ROWS = 1_000_000
 # On screen these are "folders that may be resources of their own": "sub-resource" stays an internal word
 # (wording-component-files-blueprint.test.mjs).
 HEADING = "Folders that may be resources of their own"
-NO_WALK = "not listed yet: walk the folders first"
-NOT_YET = "not listed for the newest walk yet: they are listed when a walk finishes, so walk the folders again"
+NO_WALK = "not listed yet: detail every file first"
+NOT_YET = "not listed for the newest file detail yet: they are listed when it finishes, so detail every file again"
 NOTHING = "no sub-folder looks like a resource of its own"
 NOT_HERE = "layout recognition cannot run here: the layout ranking is not installed"
 COULD_NOT_READ = "could not be read"
@@ -422,7 +422,7 @@ def section(registry, slug: str) -> dict:
               "locator": (c.get("members") or c.get("examples") or [""])[0] if c.get("count") == 1 else ""}
              for c in cs]
     lay = v.get("layouts") or {}
-    notes = [w for w in (lay.get("words"), f"from the first {MAX_ROWS:,} files of the walk only"
+    notes = [w for w in (lay.get("words"), f"from the first {MAX_ROWS:,} files only"
                          if v.get("rows_capped") else "") if w]
     count = sum(int(c.get("count") or 0) for c in cs)
     words = (f"{count:,} folder{'s' if count != 1 else ''} that may be resources of their own" if cs else NOTHING) \
@@ -461,7 +461,7 @@ def _children(registry, slug: str) -> list[dict]:
     name = (fs.display_name if fs else "") or slug
     for k in kids:
         k["words"] = (f"{k['locator']}: {k['name']}" if k["found"] is not False
-                      else f"{k['locator']}: {k['name']} · folder not found in {name}'s newest walk")
+                      else f"{k['locator']}: {k['name']} · folder not found in {name}'s newest file detail")
     return kids
 
 

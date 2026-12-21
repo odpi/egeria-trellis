@@ -132,8 +132,8 @@ def test_a_stage_survey_runs_every_step_with_no_page_attached(world):
     assert d["stage"] == "finished" and d["steps_run"] == 2 and d["failed"] == [] and d["_runner"]["pid"]
     summaries = [row["summary"] for row in _rows(registry, "one")]
     assert any(s.startswith("Check again (Scouting survey, step 1 of 2)") for s in summaries), summaries
-    assert any(s.startswith("Survey (Scouting survey, step 2 of 2) · by chain-tester") for s in summaries), summaries
-    walk = next(row for row in _rows(registry, "one") if row["summary"].startswith("Survey (Scouting"))
+    assert any(s.startswith("Detail every file (Scouting survey, step 2 of 2) · by chain-tester") for s in summaries), summaries
+    walk = next(row for row in _rows(registry, "one") if row["summary"].startswith("Detail every file (Scouting"))
     assert walk["status"] == "ok" and _detail(walk)["chain"] == {"stage": "scouting", "n": 2, "m": 2}
 
 

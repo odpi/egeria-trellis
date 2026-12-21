@@ -39,7 +39,7 @@ log = logging.getLogger(__name__)
 STEP_KEY = "narrative_docs"
 #: The stale warning, in the words the survey card shows beside the run (fs-survey.js `narrativeStale`); the question's
 #: answer says it too when the stored run read an older walk than the newest one.
-STALE_WORDS = "a newer walk found these files · read them again to bring the index up to date"
+STALE_WORDS = "newer file detail found these files · read them again to bring the index up to date"
 #: The collection type: one collection per file system, `fs_<slug>_narratives`.
 COLLECTION_TYPE = "narratives"
 CLAIM_STALE_SECONDS = 900
@@ -184,19 +184,19 @@ def price(registry, slug: str) -> dict:
     found = files_to_read(registry, slug)
     if found is None:
         return {"priced": False, "files": None, "bytes": None, "walk": "",
-                "words": "not priced · no walk has looked for narrative files yet"}
+                "words": "not priced · narrative files have not been looked for yet: detail every file first"}
     run, entries = found
     files = _files(entries)
     if not files:
         return {"priced": True, "files": 0, "bytes": 0, "walk": run,
-                "words": f"nothing to read · the walk of {run[:10]} found no narrative file"}
+                "words": f"nothing to read · the file detail of {run[:10]} found no narrative file"}
     sizes = _sizes(registry, slug, run)
     known = [sizes[f["file"]] for f in files if f["file"] in sizes]
     total = sum(known) if len(known) == len(files) else None
     size_words = _bytes(total) if total is not None else "size not known for every file"
     return {"priced": True, "files": len(files), "bytes": total, "walk": run,
             "words": (f"reads {len(files):,} narrative file{'s' if len(files) != 1 else ''} in full ({size_words}), "
-                      f"each under {_bytes(_max_bytes())} · found by the walk of {run[:10]} · opens no other file")}
+                      f"each under {_bytes(_max_bytes())} · found in the file detail of {run[:10]} · opens no other file")}
 
 
 def _max_bytes() -> int:
@@ -285,11 +285,11 @@ def run_narrative_docs(fs_entity, registry, *, store_factory: Callable[[], objec
     slug = fs_entity.slug
     found = files_to_read(registry, slug)
     if found is None:
-        raise NothingToRead("No walk has looked for narrative files yet. Run the survey first.")
+        raise NothingToRead("Narrative files have not been looked for yet. Detail every file first.")
     run, entries = found
     files = _files(entries)
     if not files:
-        raise NothingToRead(f"The walk of {run[:10]} found no narrative file, so there is nothing to read.")
+        raise NothingToRead(f"The file detail of {run[:10]} found no narrative file, so there is nothing to read.")
     root = Path(fs_entity.local_mount_point)
     if not root.is_dir():
         raise NotReachable(f"The mount point {fs_entity.local_mount_point} cannot be reached from here · nothing read.")
@@ -393,7 +393,7 @@ def run_words(m: dict) -> str:
     o = m.get("outcomes") or {}
     parts = [f"{_plural(o.get(READ, 0), 'file')} read in full · {_plural(m.get('sections', 0), 'section')} · "
              f"{_plural(m.get('stored', 0), 'passage')} in Resource Explorer's search index"]
-    for key, words in ((TOO_LARGE, "grown past the size limit since the walk · not read"),
+    for key, words in ((TOO_LARGE, "grown past the size limit since the file was listed · not read"),
                        (NOT_A_PLAIN_FILE, "no longer a plain file · not read"),
                        (SECRET_NAME, "with a secret-looking name · not opened"), (EMPTY, "with no text"),
                        (BINARY, "binary content (NUL bytes) · not read")):

@@ -1,7 +1,7 @@
 """T71 S8f: a stage survey never repeats a fresh walk, nor a fresh reach check (SYNTHETIC data only).
 
 A Discovery survey run soon after Scouting walked the whole tree again just to open the narrative files. Pinned:
-  * after a fresh walk no walk runs: the plan says "uses the walk of ...", its estimate counts no walk time, and the step's
+  * after a fresh walk the files are not listed again: the plan says "uses the file detail of ...", its estimate counts no walk time, and the step's
     row says which walk it used;
   * a walk older than `RE_WALK_FRESH_HOURS` (or the setting 0) walks as before;
   * a stored walk that lists no narrative file says "nothing to read" at once and opens no file;
@@ -129,15 +129,15 @@ def test_discovery_after_a_fresh_walk_runs_no_walk_and_says_which_walk(world, wa
     run = _walk(client, headers, "docs")
     assert walks == ["docs"]
     _, step = _plan_step(client, headers, "docs", "discovery", "heads")
-    assert step["estimate"]["words"].startswith(f"uses the walk of {wr.time_words(run)}")
+    assert step["estimate"]["words"].startswith(f"uses the file detail of {wr.time_words(run)}")
     assert step["estimate"]["seconds"] == 0.0, "the estimate counts no walk time"
 
     chain = _stage(registry, client, headers, "docs", "discovery")
     assert walks == ["docs"], "no second walk"
-    row = _row(registry, "docs", "Survey with narrative heads (Discovery survey, step 1 of")
+    row = _row(registry, "docs", "Detail every file with narrative heads (Discovery survey, step 1 of")
     assert row["status"] == "ok"
-    assert f"uses the walk of {wr.time_words(run)}" in row["summary"]
-    assert "from the walk of" in row["summary"]
+    assert f"uses the file detail of {wr.time_words(run)}" in row["summary"]
+    assert "from the file detail of" in row["summary"]
     assert json.loads(registry.get_activity(chain)["detail"])["failed"] == []
 
 
@@ -167,8 +167,8 @@ def test_a_walk_that_lists_no_narrative_file_says_nothing_to_read_and_opens_none
     opened.clear()
     _stage(registry, client, headers, "bare", "discovery")
     assert walks == ["bare"] and opened == []
-    row = _row(registry, "bare", "Survey with narrative heads (Discovery survey")
-    assert f"nothing to read · the walk of {wr.time_words(run)} found no narrative file" in row["summary"]
+    row = _row(registry, "bare", "Detail every file with narrative heads (Discovery survey")
+    assert f"nothing to read · the file detail of {wr.time_words(run)} found no narrative file" in row["summary"]
 
 
 def test_a_fresh_walk_a_later_check_found_changed_is_not_used_again(world, walks):
@@ -183,9 +183,9 @@ def test_a_fresh_walk_a_later_check_found_changed_is_not_used_again(world, walks
     (trees["docs"] / "data" / "new.csv").write_text("z\n1\n")
     assert cc.run_check(registry, "filesystem", "docs")["result"] == cc.CHANGED
     got = wr.fresh_walk(registry, "docs")
-    assert got["use"] is False and "found changes since the walk of" in got["why"]
+    assert got["use"] is False and "found changes since the file detail of" in got["why"]
     _, step = _plan_step(client, headers, "docs", "discovery", "heads")
-    assert not step["estimate"]["words"].startswith("uses the walk of")
+    assert not step["estimate"]["words"].startswith("uses the file detail of")
 
     _stage(registry, client, headers, "docs", "scouting")
     assert walks == ["docs", "docs"], "walked again"
@@ -198,9 +198,9 @@ def test_scouting_after_a_fresh_walk_uses_it_too_and_the_single_press_still_walk
     _walk(client, headers, "docs")
     _stage(registry, client, headers, "docs", "scouting")
     assert walks == ["docs"]
-    assert "no walk run" in _row(registry, "docs", "Survey (Scouting survey")["summary"]
+    assert "the files are not listed again" in _row(registry, "docs", "Detail every file (Scouting survey")["summary"]
     _walk(client, headers, "docs")
-    assert walks == ["docs", "docs"], "Walk the folders on its own is a fresh walk on purpose"
+    assert walks == ["docs", "docs"], "Detail every file on its own is a fresh walk on purpose"
 
 
 # ── A stale walk, and the setting ────────────────────────────────────────────────────────────────────────────────────

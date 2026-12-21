@@ -57,15 +57,20 @@ def _load_survey_pane_source() -> str:
 
 class TestFullScanBadgeHiddenWithZeroCandidates:
     def test_the_warn_badge_condition_also_checks_all_length(self):
-        src = _load_survey_pane_source()
-        # Both the class-selection ternary and the label ternary must gate
-        # on `all.length`, not `data.scoping` alone.
-        assert "data.scoping === 'full-scan' && all.length" in src
+        # The badge is drawn by scopeBoxHtml (W2b part 5), which the pane
+        # calls. Its label and its warning colour (scopeIsWarning) must both
+        # gate on `all.length`, not `data.scoping` alone.
+        app = APP_JS.read_text()
+        box = _fn_decl(app, "export function scopeBoxHtml(")
+        assert "scopeBoxHtml(data, all, stage)" in _load_survey_pane_source()
+        assert "data.scoping === 'full-scan' && all.length" in box
+        assert "scopeIsWarning(data, all)" in box
+        assert "scopeIsWarning = (data, all) => data.scoping === 'full-scan' && all.length > 0" in app
 
     def test_a_bare_full_scan_check_with_no_length_guard_is_gone(self):
         """Regression pin: the OLD unconditional check must not still be
         present anywhere in this function (e.g. a second, un-fixed copy)."""
-        src = _load_survey_pane_source()
+        src = _load_survey_pane_source() + _fn_decl(APP_JS.read_text(), "export function scopeBoxHtml(")
         assert "data.scoping === 'full-scan' ?" not in src
         assert "data.scoping === 'full-scan'\n" not in src
 

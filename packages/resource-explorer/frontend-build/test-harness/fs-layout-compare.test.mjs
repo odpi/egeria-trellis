@@ -37,7 +37,7 @@ const RESULT = {
   known_gap: [{ gap: 5, owner: 'the project owner, then Egeria', path: 'campaign=x/notes.bin', kind: 'content-type', status: 'mismatch' }],
   disagreement: [{ finding_id: 'f3', violationType: 'UNEXPECTED_FILE', offendingPath: 'campaign=x/stray.txt', only: 'egeria' }],
   scores: { egeria: { score: 92, checked: 42, violations: 3, formula: EGERIA_FORMULA },
-    resource_explorer_parity: { score: 95, checked: 42, violations: 2, formula: 'the same formula, over Resource Explorer\'s walk' } },
+    resource_explorer_parity: { score: 95, checked: 42, violations: 2, formula: 'the same formula, over Resource Explorer\'s own reading of the folder' } },
   count_note: '',
   re_check: { state: 'checked', run_id: '2026-12-11T00:30:00+00:00', words: '' },
 };
@@ -119,7 +119,7 @@ test('a stored comparison: as of when it ran, counts with the lists on demand, b
   const eg = text(a.querySelector('[data-fs-compare-score="egeria"]'));
   const re = text(a.querySelector('[data-fs-compare-score="resource_explorer"]'));
   assert.equal(eg, `Egeria's score 92 (42 checked, 3 violations) · ${EGERIA_FORMULA}`);
-  assert.equal(re, "Resource Explorer's parity score 95 (42 checked, 2 violations) · the same formula, over Resource Explorer's walk");
+  assert.equal(re, "Resource Explorer's parity score 95 (42 checked, 2 violations) · the same formula, over Resource Explorer's own reading of the folder");
   assert.ok(a.querySelector('[data-fs-act="layout-compare"]'), 'the press is offered again');
   assert.deepEqual(writes(), [], 'loading the card writes nothing');
 });
@@ -131,7 +131,7 @@ test('an absence state is said in its own words, with no counts, and points at t
   assert.match(text(b.querySelector('[data-fs-compare-words]')), new RegExp(NO_FP_WORDS.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.equal(b.querySelector('[data-fs-compare-count]'), null, 'no counts for a comparison that did not run');
   assert.doesNotMatch(text(b), /0 disagreements?|Disagreement 0/);
-  assert.match(text(b.querySelector('[data-fs-compare-run-survey]')), /^Run Egeria's folder survey \(Walk the folders, on Scouting\)/);
+  assert.match(text(b.querySelector('[data-fs-compare-run-survey]')), /^Run Egeria's folder survey \(on Scouting\)/);
   assert.match(text(b.querySelector('[data-fs-compare-as-of]')), /^as of 2026-12-11 02:11 UTC/);
 });
 

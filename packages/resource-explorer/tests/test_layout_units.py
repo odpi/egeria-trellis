@@ -136,7 +136,7 @@ def test_each_absence_has_its_own_words(registry):
 
     look("no_profile", "no layout profile is chosen")
     _choose(registry, "cae-sweep")
-    look("no_walk", "walk first")
+    look("no_walk", "detail every file first")
     _walk(registry, CLEAN, WALK)
     look("not_run", "has not been run yet")
     _keep(registry, "r1", _run(CLEAN, chosen=("cae-sweep",), files=S.MAX_ROWS + 1))

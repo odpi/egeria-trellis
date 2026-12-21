@@ -56,53 +56,61 @@ export const FOLDER_SURVEY_WORDS = {
   // T71-8d: Discovery's "what is in here?", from the walk's names only.
   contentsPress: 'Kinds of content and layouts',
   contentsReading: 'Looking…',
-  contentsHelp: "Reads the last walk's names and sizes: kinds of content, heaviest folders, and layouts per sub-folder. Opens no file.",
-  // T71-8c: every press is a step; the walk is named for what it does. "Survey" is a stage's one press only.
-  press: 'Walk the folders',
-  pressing: 'Walking…',
+  contentsHelp: "Reads the names and sizes kept when every file was last detailed: kinds of content, heaviest folders, and layouts per sub-folder. Opens no file.",
+  // W2b part 5 item 9 (K-2): Resource Explorer's own pass over the files has ONE name wherever it is pressed, "Detail
+  // every file". Where Egeria leads, Scouting's press submits Egeria's survey, a different action, so it says that.
+  press: 'Detail every file',
+  pressing: 'Detailing every file…',
+  pressEgeria: "Run Egeria's folder survey",
+  pressingEgeriaStart: "Starting Egeria's folder survey…",
+  pressEgeriaHelp: "Asks Egeria to run its Folder Survey of this folder; it takes minutes, and the result shows here when Egeria's report arrives.",
+  // The one line under the press, by who leads, before its cost.
+  leadRe: "this is the folder survey: Resource Explorer leads here and lists every file's name, size and time",
+  leadEgeria: "adds to Egeria's survey: a row for each file, owners and README heads · content hashes are their own step, on Assessment",
   stageHeading: (label) => `${label} steps`,
-  // W2b part 3: an override offer drawn on Assessment's capped steps leaves this pointer on the walk's measures.
+  // W2b part 3: an override offer drawn on Assessment's capped steps leaves this pointer on the file detail.
   overrideElsewhere: 'a pass beyond the limits is offered on Assessment, on its content-hash step',
   check: 'Check again',
   checkHelp: 'Reads whether the surveyor can still reach the folder path. Opens no file; writes a reachability row here.',
   checking: 'Checking…',
-  pressHelp: "Walks every file's name, size and time (Egeria's Folder Survey leads when Egeria can read the path); stores the walk here. Publishing is a separate step.",
+  pressHelp: "Lists every file's name, size and time and keeps them in Resource Explorer. Opens no file. Publishing is a separate step.",
   pressOffHelp: 'Off: no one can be named to lead the survey yet. Check again reads whether the path can be reached.',
   // D11: the reason a primary press is off, on one line beside the action that resolves it (the tooltip keeps the long form).
-  pressNoAssetWhy: 'Walk the folders is off: Egeria has no asset for this folder yet · attach the root folder first',
-  pressNoLeadWhy: 'Walk the folders is off: no one can be named to lead yet · Check again',
+  pressNoAssetWhy: "Run Egeria's folder survey is off: Egeria has no asset for this folder yet · attach the root folder first",
+  pressNoLeadWhy: 'Detail every file is off: no one can be named to lead yet · Check again',
   // TR-70: a run in flight, from the newest native row (Egeria leads), and the run's submit time.
-  pressingEgeria: (since) => `${FOLDER_SURVEY_WORDS.pressing} (Egeria${since ? `, since ${since}` : ''})`,
+  pressingEgeria: (since) => `Egeria's folder survey is running${since ? ` (since ${since})` : ''}`,
   // D10: "Check again" changed nothing because a settled survey already proved the path; the date is that survey's.
   keptLine: (date) => `still verified by the ${date || 'earlier'} survey · a path check doesn't replace it`,
   attach: 'Attach root folder to Egeria',
   attaching: 'Attaching…',
   attachHelp: "Creates the root folder's asset in Egeria as you; Egeria's Folder Survey acts on that asset.",
-  pressNoAssetHelp: 'Off: Egeria has no asset for this folder yet, so its Folder Survey has nothing to act on. Attach the root folder to Egeria first, then Survey.',
-  publish: 'Publish this walk to Egeria',
-  publishHelp: 'Sends the stored walk to Egeria as a survey report. Reads nothing new; the line under Files says what landed.',
+  pressNoAssetHelp: 'Off: Egeria has no asset for this folder yet, so its Folder Survey has nothing to act on. Attach the root folder to Egeria first, then run it.',
+  publish: 'Publish this survey to Egeria',
+  publishHelp: 'Sends the stored survey to Egeria as a survey report. Reads nothing new; the line under Files says what landed.',
   publishing: 'Publishing…',
   led: (who) => `led by ${who}`,
   noLead: 'no one can be named to lead yet',
   noSurvey: 'no folder survey yet',
   surveyedBy: (who, date) => `surveyed by ${who}${date ? ` · ${date}` : ''}`,
   capped: (why) => `capped${why ? ` (${why})` : ''} · not the whole tree`,
-  complete: 'walked to the end of every folder it entered',
+  complete: 'reached the end of every folder it entered',
   published: (guid, landed) => `published${landed ? ` · ${landed}` : ''}${guid ? ` · report ${shortGuid(guid)}` : ''}`,
   notPublished: 'kept here · not published to Egeria',
+  detailKept: 'the per-file detail stays in Resource Explorer · measures can be chosen for Egeria on Curate',
   notPublishedWhy: (why) => `not published · ${why}`,
   pathChecked: (p) => `path checked: ${p}`,
-  brokenLinks: (n) => `${n} broken link${n === 1 ? '' : 's'} (target gone) · counted, not walked`,
+  brokenLinks: (n) => `${n} broken link${n === 1 ? '' : 's'} (target gone) · counted, not followed`,
   egeriaList: "the names are in Egeria's own file · not read here",
   // Walk measures (Files build step 1): what Egeria's Folder Survey does not keep.
-  measureBeside: "Measure beside Egeria's survey",
-  measureBesideHelp: "Walks the folder again for what Egeria's survey does not keep (per-file rows, owners, narrative file heads; no content hash). Stores them here; publishes nothing.",
-  measuringBeside: 'Measuring…',
+  measureBeside: 'Detail every file',
+  measureBesideHelp: "Reads what Egeria's survey does not keep: a row for each file, owners and README heads; no content hash. Stores them here; publishes nothing.",
+  measuringBeside: 'Detailing every file…',
   publishMeasures: 'Publish these measures to Egeria',
   // C3: chosen on Curate, not on the report yet: said on the published line, never as a list (the table has the rows).
   measuresPending: (n) => `${n} chosen measure${n === 1 ? '' : 's'} not on the report yet`,
-  publishMeasuresHelp: 'Sends the stored walk measures to Egeria as a survey report. Reads nothing new.',
-  measuresHeading: 'Walk measures',
+  publishMeasuresHelp: 'Sends the stored measures to Egeria as a survey report. Reads nothing new.',
+  measuresHeading: 'File detail',
   measuresBy: (date, led) => `measured by Resource Explorer${date ? ` · ${date}` : ''}${led === 'egeria' ? " · beside Egeria's Folder Survey" : ''}`,
   noMeasures: 'not measured yet',
   rowsKept: (n, runs) => `per-file rows kept · ${num(n)} files${runs > 1 ? ` · ${num(runs)} runs held` : ''}`,
@@ -127,7 +135,7 @@ export const FOLDER_SURVEY_WORDS = {
   // Data-file profiles (Files build step 5).
   profilesHeading: 'Data-file profiles',
   profilePress: 'Profile data files',
-  profilePressHelp: "Profiles the data files the walk found; CSV files go to Egeria's CSV Survey Service. Reads each data file; stores the profiles here; publishes nothing.",
+  profilePressHelp: "Profiles the data files that were found; CSV files go to Egeria's CSV Survey Service. Reads each data file; stores the profiles here; publishes nothing.",
   profiling: 'Profiling…',
   readEgeria: "Read Egeria's reports",
   readEgeriaHelp: "Reads back the profiles Egeria's CSV Survey Service has written. Writes nothing to Egeria; the profiles below update.",
@@ -158,23 +166,23 @@ export const FOLDER_SURVEY_WORDS = {
     c.not_reachable ? `${num(c.not_reachable)} not reachable from here · the mount point could not be reached` : '',
     c.header_suspect ? `${num(c.header_suspect)} with a header that looks like data · those names not published` : ''].filter(Boolean).join(' · '),
   // Files build step 6: the derived steps, and F12's price line.
-  derivedHeading: 'Derived from the walk',
+  derivedHeading: 'Derived from the file detail',
   derivePress: 'Derive',
-  deriveHelp: "Runs the installed derived steps over the last walk's kept rows. Opens no file, calls nothing outside; results go under Derived from the walk. Publishes nothing.",
+  deriveHelp: "Runs the installed derived steps over the newest file detail. Opens no file, calls nothing outside; results go under Derived from the file detail. Publishes nothing.",
   deriving: 'Deriving…',
   notRun: 'not yet run',
   derivedAt: (date) => `derived${date ? ` · ${date}` : ''}`,
   notPriced: 'not priced',
-  derivedKept: "kept here · sent to Egeria in the walk's own survey report when that walk is published",
+  derivedKept: "kept here · sent to Egeria in Resource Explorer's own survey report when that is published",
   derivedPublished: (guid) => `in Egeria · report ${shortGuid(guid || '')}`,
   // Files build step 7: the narrative files read in full (F11's long form).
   narrativeHeading: 'Narrative files, read in full',
   narrativePress: 'Read narrative files',
-  narrativePressHelp: "Reads the walk's README and markdown files in full into Resource Explorer's search index. Opens those files; publishes nothing.",
+  narrativePressHelp: "Reads the README and markdown files that were found in full into Resource Explorer's search index. Opens those files; publishes nothing.",
   narrativeReading: 'Reading…',
   narrativeNotRead: 'not read yet',
   narrativeReadAt: (date) => `read${date ? ` · ${date}` : ''}`,
-  narrativeStale: 'a newer walk found these files · read them again to bring the index up to date',
+  narrativeStale: 'newer file detail found these files · read them again to bring the index up to date',
   // Files build step 8: data_class_match over the file profiles (F7).
   classHeading: 'Personal or sensitive data',
   classPress: 'Match data classes',
@@ -252,7 +260,7 @@ export function notWalkedWords(limits) {
   const linked = limits.symlinked_directories_not_followed
     ? `, ${num(limits.symlinked_directories_not_followed)} linked folders not followed` : '';
   if (!n) return `no directories skipped${linked}`;
-  return `${num(n)} director${n === 1 ? 'y' : 'ies'} not walked${names ? `: ${names}` : ''}${linked}`;
+  return `${num(n)} director${n === 1 ? 'y' : 'ies'} not entered${names ? `: ${names}` : ''}${linked}`;
 }
 
 function limitsHtml(limits) {
@@ -307,7 +315,7 @@ const pendingWords = (line, n) => (Number(n) > 0 ? `${line} · ${FOLDER_SURVEY_W
 function publishWordsRe(v) {
   const W = FOLDER_SURVEY_WORDS;
   const p = v.publish;
-  if (!p) return W.notPublished;
+  if (!p) return W.detailKept;
   return p.published ? W.published(v.report_guid, p.landed_words) : W.notPublishedWhy(p.not_published_why || 'unknown');
 }
 
@@ -330,12 +338,12 @@ export function typesKnownOtherwise(v, c) {
   const n = Number(c && c.deployed_types);
   if (!(v && v.surveyor === 'Resource Explorer' && c && c.file_types === 0 && n > 0)) return null;
   const known = `${num(n)} deployed type${n === 1 ? '' : 's'} known`;
-  return { header: `types: ${known} · Egeria file-type reference data not applied (RE-led walk)`,
+  return { header: `types: ${known} · Egeria file-type reference data not applied (Resource Explorer leads)`,
     tile: `${known} · file-type reference data not applied`,
     // T71-6 wording (c): not "unclassified", which read as if nothing were known: the deployed types ARE known; what is
     // missing is Egeria's own file type, because its reference data was not applied on this walk.
     unclassifiedLabel: 'No Egeria file type',
-    unclassified: `${num(c.unclassified)} files · Egeria's file-type reference data was not applied on this walk; their deployed types are known` };
+    unclassified: `${num(c.unclassified)} files · Egeria's file-type reference data was not applied here; their deployed types are known` };
 }
 
 /** The results, one shape for both leads. With `fold` ({open}) the measured results are the Files section, collapsed or
@@ -442,7 +450,7 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null, o
     ? preResetHtml(ext.publish.pre_reset)
     : esc(pendingWords(note || (ext.publish
       ? (ext.publish.published ? W.published(ext.report_guid, ext.publish.landed_words) : W.notPublishedWhy(ext.publish.not_published_why || 'unknown'))
-      : W.notPublished), ext.published ? ext.measures_pending : 0));
+      : W.detailKept), ext.published ? ext.measures_pending : 0));
   const notWalked = Object.entries(ext.not_walked_by_name || {}).map(([n, c]) => `${n} ×${num(c)}`).join(', ');
   const modes = Object.entries(ext.modes || {}).slice(0, 8).map(([m, c]) => `${m} ×${num(c)}`).join(', ');
   const notHashed = W.notHashed(h.over_limit_files, h.secret_named_files, h.symlink_files, h.unreadable_files);
@@ -471,7 +479,7 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null, o
       ${statRow('World-readable', num(o.world_readable_files))}
       ${statRow('Modes', modes || dash)}
       ${own && own.words ? `<div data-fs-measures-ownership="caveat" class="text-caveat text-ink-muted">${esc(`owners and modes: ${own.words}`)}</div>` : ''}`}
-      ${statRow('Not walked', notWalked || 'none')}
+      ${statRow('Not entered', notWalked || 'none')}
     </div>
     ${h.budget_words ? `<div data-fs-measures-hash-budget class="text-caveat text-state-warn"><span class="font-glyph" aria-hidden="true">⚠</span> ${esc(h.budget_words)}</div>` : ''}
     <div class="text-provenance text-ink-muted" data-fs-measures-hash>${esc(h.off ? W.hashesOff : W.hashed(h.hashed_files, h.limit_bytes))}${notHashed ? ` · ${esc(notHashed)}` : ''}</div>
@@ -568,9 +576,9 @@ function profilesRows(fp) {
 }
 
 /** F12: the price line, shown before the Survey press. The server's words, from the stored walk; never a guessed number. */
-export function priceLineHtml(price) {
+export function priceLineHtml(price, lead = '') {
   if (!price) return '';
-  return `<div data-fs-price data-fs-priced="${price.priced ? 'yes' : 'no'}" class="mt-[2px] text-caveat text-ink-muted">${esc(price.words || FOLDER_SURVEY_WORDS.notPriced)}</div>`;
+  return `<div data-fs-price data-fs-priced="${price.priced ? 'yes' : 'no'}" class="mt-[2px] text-caveat text-ink-muted">${esc(words(lead, price.words || FOLDER_SURVEY_WORDS.notPriced))}</div>`;
 }
 
 const STEP_GLYPH = { measured: '●', nothing_found: '○', not_established: '◌', not_applicable: '–' };
@@ -778,19 +786,21 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
   const canSurvey = !!reach.surveyor;     // a state that names who leads (Egeria expected or verified; RE-led)
   // Egeria leads and holds no folder asset: its Folder Survey would be refused, so Survey is drawn off, with the reason.
   const needsAsset = reach.surveyor === "Egeria's Folder Survey" && !!view && view.egeria_asset === false;
-  const surveyHelp = needsAsset ? W.pressNoAssetHelp : canSurvey ? W.pressHelp : W.pressOffHelp;
+  const egeriaLeads = reach.surveyor === "Egeria's Folder Survey";
+  const surveyHelp = needsAsset ? W.pressNoAssetHelp : egeriaLeads ? W.pressEgeriaHelp : canSurvey ? W.pressHelp : W.pressOffHelp;
   // An Egeria-led run is in flight (the view's `egeria_run_state`): the press says so and is off until it settles.
   const inFlight = !!view && IN_FLIGHT_STATES.includes(view.egeria_run_state);
   const surveyOn = !busy && canSurvey && !needsAsset && !inFlight;
   // D11: why the primary press is off, on one line (only while it is off for a reason a person can act on).
   const surveyWhy = busy || inFlight || surveyOn ? '' : needsAsset ? W.pressNoAssetWhy : W.pressNoLeadWhy;
-  const surveyLabel = busy === 'survey' ? W.pressing : inFlight ? W.pressingEgeria(clock(view.egeria_run_since)) : W.press;
+  const surveyLabel = busy === 'survey' ? (egeriaLeads ? W.pressingEgeriaStart : W.pressing)
+    : inFlight ? W.pressingEgeria(clock(view.egeria_run_since)) : egeriaLeads ? W.pressEgeria : W.press;
   // C3: the Publish also comes back while a chosen measure is not on the walk's report yet.
   const pendingRe = !!(view && view.published && Number(view.measures_pending) > 0);
   const needsPublish = view && view.state === 'measured' && view.surveyor && (!view.published || pendingRe)
     && view.surveyor !== "Egeria's Folder Survey" && reach.surveyor === 'Resource Explorer';
   // Egeria's Folder Survey leads: Resource Explorer's own walk measures what that survey does not keep, beside it.
-  const besideEgeria = reach.surveyor === "Egeria's Folder Survey";
+  const besideEgeria = egeriaLeads;
   const ext = view && view.extensions;
   const needsPublishMeasures = !!(ext && ext.led_by === 'egeria' && (!ext.published || Number(ext.measures_pending) > 0)
     && ext.rows && ext.rows.kept);
@@ -841,6 +851,7 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
   ].filter(Boolean).map(([act, html]) => ({ act, html }));
   const own = stage && STAGE_ACTS[stage] ? STAGE_ACTS[stage] : null;
   const mine = own ? presses.filter((p) => own.includes(p.act)) : presses;
+  const drawn = (act) => mine.some((p) => p.act === act);     // the line under a press goes where the press is
   const rest = own ? presses.filter((p) => !own.includes(p.act)) : [];
   // W2b part 3 (F-2): another stage's presses are not drawn here: each is one line under "From other stages…", with a
   // link to the stage that owns it (its first home in STAGE_ACTS).
@@ -855,8 +866,8 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
     ${view && view.stored_key ? '<div data-fs-key-slot></div>' : ''}${keyNote ? `<div data-fs-key-note class="mt-[2px] text-provenance text-ink">${esc(keyNote)}</div>` : ''}
     ${pressLineHtml(queuedLine, esc)}
     ${surveyWhy ? `<div data-fs-survey-why class="mt-[2px] text-provenance text-ink-muted">${esc(surveyWhy)}</div>` : ''}${lab ? `<div data-fs-lab class="mt-[2px] text-provenance text-accent-ink">${esc(LAB_PRESS_HELP)} · publishing is off</div>` : ''}
-    ${priceLineHtml(view && view.price)}
-    ${besideEgeria && view && view.measure_price ? `<div data-fs-measure-price class="mt-[2px] text-caveat text-ink-muted">${esc(view.measure_price.words || W.notPriced)}</div>` : ''}
+    ${priceLineHtml(view && view.price, reach.surveyor === 'Resource Explorer' && drawn('survey') ? W.leadRe : '')}
+    ${besideEgeria && view && drawn('measure') ? `<div data-fs-measure-price class="mt-[2px] text-caveat text-ink-muted">${esc(words(W.leadEgeria, (view.measure_price || {}).words || W.notPriced))}</div>` : ''}
     ${error ? `<div data-fs-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}
     ${resultSectionsHtml(view, { stage: own ? stage : '', fold, publishNote, read, layout, otherPresses })}`;
   // W2b G-1: on a stage page the survey block CONTAINS the stage's steps, presses and results (they were its peers).

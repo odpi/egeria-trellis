@@ -71,7 +71,7 @@ def test_filesystem_unchanged_at_level_names_the_level(registry, tmp_path):
     assert a["result"] == cc.UNCHANGED, a
     assert "top two folder levels" in a["level"] and "deeper down are not seen" in a["level"]
     assert a["method"] == "top-levels" and a["options"]["depth"] == 2 and "20,000" in a["compared"]
-    assert a["basis"].startswith("the walk of")
+    assert a["basis"].startswith("the file detail of")
 
 
 def test_filesystem_change_below_the_level_is_not_seen_and_the_level_says_so(registry, tmp_path):
@@ -101,14 +101,14 @@ def test_filesystem_depth_one_reads_only_the_top_folder(registry, tmp_path):
 def test_filesystem_without_a_walk_could_not_tell(registry, tmp_path):
     _fs(registry, tmp_path, walk=False)
     a = cc.run_check(registry, "filesystem", "share")
-    assert a["result"] == cc.COULD_NOT_TELL and a["details"] == ["RE keeps no walk of this file system to compare with"]
+    assert a["result"] == cc.COULD_NOT_TELL and a["details"] == ["RE keeps no file detail of this file system to compare with"]
 
 
 def test_filesystem_egeria_led_without_a_walk_says_egeria_leads(registry, tmp_path, monkeypatch):
     _fs(registry, tmp_path, walk=False)
     monkeypatch.setattr(cc, "_egeria_leads", lambda reg, fs: True)
     a = cc.run_check(registry, "filesystem", "share")
-    assert a["details"] == ["Egeria leads this survey and RE keeps no walk"]
+    assert a["details"] == ["Egeria leads this survey and RE keeps no file detail"]
 
 
 def test_filesystem_unreachable_path_could_not_tell(registry, tmp_path):

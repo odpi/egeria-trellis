@@ -62,12 +62,13 @@ def declares_conformance(profile) -> bool:
 
 
 def words_for(profile) -> str:
-    """The one line for a profile: the words file's, else derived from the profile ("applies to <x> · checks conformance"
-    or "· recognises only")."""
+    """The one line for a profile: the words file's, else derived from the profile ("applies to <x>"). Whether it checks
+    conformance or recognises only is not in the line: the chooser says that once, from `declares_conformance`
+    (fs-layout-profiles.js `data-fs-layout-mark`); W2b part 5 (G-6) found it said twice."""
     line = _words_table().get(profile.profile_id)
     if line:
         return line
-    return f"applies to {profile.applies_to} · " + ("checks conformance" if declares_conformance(profile) else "recognises only")
+    return f"applies to {profile.applies_to}"
 
 
 def profiles_dir_setting() -> str:
@@ -95,6 +96,34 @@ def profiles_dir_state(profiles_dir: str | None = None) -> dict:
         return {"state": "unreadable", "path": d,
                 "words": f"the user profiles directory {d} cannot be read: {exc.strerror or exc}"}
     return {"state": "ok", "path": d, "words": f"your own profiles are read from {d}"}
+
+
+#: What a person who is not an admin reads in place of the host path of the install's profiles folder (W2b part 5, G-6).
+PROFILES_DIR_UNNAMED = "this install's profiles folder"
+
+
+def for_viewer(state: dict, available: list[dict], *, admin: bool) -> tuple[dict, list[dict]]:
+    """The folder's state and the profile list as a viewer may read them. An admin reads them as they are. Anyone else
+    never reads the host path of the profiles folder (W2b part 5, G-6): `path` is blank, and the folder is named in
+    words wherever the state's words or a profile's reason held it."""
+    if admin:
+        return state, available
+    paths = {str(state.get("path") or "")}
+    if state.get("path"):
+        try:
+            paths.add(str(Path(state["path"]).resolve()))
+        except OSError:
+            pass
+    paths = sorted((x for x in paths if x), key=len, reverse=True)
+
+    def unnamed(text: str) -> str:
+        for x in paths:
+            text = text.replace(x, PROFILES_DIR_UNNAMED)
+        return text
+
+    shown_state = {**state, "path": "", "words": unnamed(str(state.get("words") or ""))}
+    shown = [{**p, "path": "", "reason": unnamed(str(p.get("reason") or ""))} for p in available]
+    return shown_state, shown
 
 
 def trellis_profiles_dir() -> Path:

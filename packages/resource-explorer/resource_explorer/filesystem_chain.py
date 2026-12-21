@@ -251,7 +251,7 @@ def _reuse(registry, target: dict, step: dict, chain: dict | None, by: str, not_
         store_price(registry, slug)
         _reused_row(registry, slug, what, f"{fw['words']} · {got['words']}", by, chain)
         return True, ""
-    _reused_row(registry, slug, what, f"{fw['words']} · no walk run", by, chain)
+    _reused_row(registry, slug, what, f"{fw['words']} · the files are not listed again", by, chain)
     return True, ""
 
 
@@ -287,7 +287,7 @@ def run_chain(target: dict, result_ref: str):
     failed: list[str] = []
     failed_stage = ""   # S8g B2: the stage of the first step that did not finish, where the card's link opens
     not_run = ""
-    not_re_led = "Egeria's Folder Survey leads: it walks for itself"
+    not_re_led = "Egeria's Folder Survey leads: it reads the folder for itself"
     if target["press"] == "stage-survey":
         from resource_explorer import file_reach
 

@@ -228,7 +228,7 @@ def test_price_before_any_walk_is_not_priced_never_zero(registry, tmp_path):
 
     _register(registry, tmp_path)
     p = price(registry, "tree")
-    assert p == {"priced": False, "words": "not priced · no walk has measured this file system yet"}
+    assert p == {"priced": False, "words": "not priced · not run here yet"}
 
 
 def test_price_from_the_last_walk_on_this_machine_with_the_bulk(registry, tmp_path):
@@ -239,7 +239,7 @@ def test_price_from_the_last_walk_on_this_machine_with_the_bulk(registry, tmp_pa
     _walk(registry, _register(registry, root))
     p = price(registry, "tree")
     assert p["priced"] and p["machine_matches"] and not p["capped"] and p["files"] == 4
-    assert "to walk again on this machine" in p["words"]
+    assert "to run again on this machine" in p["words"]
     assert p["heaviest_folders"][0]["path"] == "a" and "the bulk sits in a 99%" in p["words"]
 
 
@@ -255,7 +255,7 @@ def test_price_says_capped_other_machine_and_untimed_walks_and_egeria_lead(regis
     assert not p["priced"] and p["capped"]
     for words in ("capped at 100,000 entries: the full tree is larger and its size is not known",
                   "took 42 s on another machine (elsewhere); not priced for this one",
-                  "12 directories not walked (.git, node_modules)"):
+                  "12 directories not entered (.git, node_modules)"):
         assert words in p["words"]
     registry.add_filesystem_survey("tree", "2026-10-02T00:00:00", {**base, "walk_limits": {"capped": False}})
     assert "time not measured" in price(registry, "tree")["words"]

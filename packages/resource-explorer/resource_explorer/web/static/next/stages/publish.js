@@ -193,6 +193,12 @@ function defaultAsk(text) {
   return true;
 }
 
+/** W2b part 5 (F-10): the reports list when Egeria holds none. A file system says its folder is cataloged and no
+ *  survey report is published yet, so the page never reads "published" above and "no reports" below as a contradiction. */
+export const FS_NO_REPORTS_WORDS = 'The folder is cataloged in Egeria; no survey report is published on it yet.';
+export const noReportsWords = (entityType) => (entityType === 'filesystem'
+  ? FS_NO_REPORTS_WORDS : 'Egeria holds no survey reports on this asset.');
+
 /** Mount the Egeria reports component into `el`.
  *  `entityType`  'repo' | 'database' | 'filesystem' (the API kind, never defaulted)
  *  `inEgeria`    whether the resource has an Egeria asset: with no asset the reader answers [] and that
@@ -280,7 +286,9 @@ export function mountEgeriaReports(el, { entityType, slug, inEgeria, onAsk = def
       if (stale(el, slug)) return null;
       draw();
       if (!reports.length) {
-        body().innerHTML = `<div class="text-caveat text-ink-muted">Egeria holds no survey reports on this asset.</div>`;
+        // W2b part 5 (F-10): what is in Egeria, said beside what is not: a file system's folder is cataloged there
+        // (it has an asset to list from), and no survey report has been published on it yet.
+        body().innerHTML = `<div class="text-caveat text-ink-muted" data-no-reports>${esc(noReportsWords(entityType))}</div>`;
       }
       status.textContent = `read ${new Date().toTimeString().slice(0, 5)} · ${reports.length} report${reports.length === 1 ? '' : 's'}`;
       return true;

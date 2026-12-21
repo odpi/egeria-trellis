@@ -21,12 +21,12 @@ test('a definition run newer than the walk: the tile shows the definition', asyn
   const t = await tile([def({ last_run_at: NEW })], { at: OLD, kind: 're_walk', capped: false });
   assert.match(words(t), /Folder Survey/);
   assert.equal(t.dataset.tileOpens, 'def:GovActionProcess::Folder');
-  assert.doesNotMatch(words(t), /Resource Explorer walk/);
+  assert.doesNotMatch(words(t), /detailed by Resource Explorer/);
 });
 
 test('a walk newer than the definition run: the tile shows the walk and opens the folder-survey card', async () => {
   const t = await tile([def({ last_run_at: OLD })], { at: NEW, kind: 're_walk', capped: false });
-  assert.match(words(t), /Resource Explorer walk/);
+  assert.match(words(t), /detailed by Resource Explorer/);
   assert.equal(t.dataset.tileOpens, 'fs_survey');
   assert.equal(t.dataset.tileState, 'measured');
   assert.doesNotMatch(words(t), /stopped at its limit/);
@@ -34,7 +34,7 @@ test('a walk newer than the definition run: the tile shows the walk and opens th
 
 test('a capped walk says it stopped at its limit', async () => {
   const t = await tile([def()], { at: NEW, kind: 're_walk', capped: true });
-  assert.match(words(t), /Resource Explorer walk · stopped at its limit/);
+  assert.match(words(t), /detailed by Resource Explorer · stopped at its limit/);
 });
 
 test('no definitions and a walk: the tile appears, measured', async () => {

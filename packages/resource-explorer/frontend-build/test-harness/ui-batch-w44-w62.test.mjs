@@ -108,11 +108,11 @@ test('W56 a card run by its own Run → says so, with the survey id; a real surv
 test('W51 Egeria counts only: the profiles price says so and points at Measure beside, with no Profile press', async () => {
   await load();
   const fs = await import('/static/next/fs-survey.js');
-  const words = "Egeria's survey reports counts, not files · Measure beside Egeria's survey to list them, then profile";
+  const words = "Egeria's survey reports counts, not files · detail every file to list them, then profile";
   const html = fs.fileProfilesHtml({ price: { walk: false, needs: 'measure_beside', words }, run: null });
   assert.match(text(html).replace(/&apos;/g, "'"), /Egeria's survey reports counts, not files/);
   assert.match(html, /data-fs-act="measure"[^>]*data-fp-measure-pointer/);
-  const plain = fs.fileProfilesHtml({ price: { walk: false, words: 'no walk yet · run the folder survey first' }, run: null });
+  const plain = fs.fileProfilesHtml({ price: { walk: false, words: 'not listed yet · detail every file first' }, run: null });
   assert.doesNotMatch(plain, /data-fp-measure-pointer/);
 });
 
@@ -125,11 +125,11 @@ test('W47 RE-led FILES header and tiles say the deployed types known, not "0 typ
       times: {}, file_types: [], extensions: [],
       deployed_types: [{ name: 'Parquet Data File', count: 9 }, { name: 'JSON File', count: 2 }, { name: 'Markdown Document', count: 1 }] } };
   const said = text(fs.folderResultsHtml(view, { open: true }));
-  assert.match(said, /types: 3 deployed types known · Egeria file-type reference data not applied \(RE-led walk\)/);
+  assert.match(said, /types: 3 deployed types known · Egeria file-type reference data not applied \(Resource Explorer leads\)/);
   assert.doesNotMatch(said, /\b0 types\b/);
   assert.match(said, /File types 3 deployed types known · file-type reference data not applied/);
   // T71-6 wording (c): the row says what is missing (Egeria's file type), not that nothing is classified.
-  assert.match(said, /No Egeria file type\s?12 files · Egeria(?:'|&apos;|&#39;)s file-type reference data was not applied on this walk; their deployed types are known/);
+  assert.match(said, /No Egeria file type\s?12 files · Egeria(?:'|&apos;|&#39;)s file-type reference data was not applied here; their deployed types are known/);
   assert.doesNotMatch(said, /Unclassified/);
   assert.match(said, /Parquet Data File 9/);
   // Egeria's own survey, or a walk that applied file types, keeps its count.

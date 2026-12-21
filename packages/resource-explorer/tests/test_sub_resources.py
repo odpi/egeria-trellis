@@ -110,7 +110,7 @@ def test_start_counts_the_child_at_once_from_the_parents_walk_and_the_parent_say
     card = start_summary.card(reg, "filesystem", slug)
     files = card["numbers"][0]
     assert files["label"] == "files" and files["value"] == 14
-    assert any(p["words"] == "from CAE's walk" for p in card["status"]), card["status"]
+    assert any(p["words"] == "from CAE's file detail" for p in card["status"]), card["status"]
     heads = start_summary.cards(reg)["cards"]
     parent = next(h for h in heads if h["slug"] == "cae")
     assert [c["slug"] for c in parent["children"]] == [slug]
@@ -171,7 +171,7 @@ def test_a_child_whose_folder_left_the_newest_walk_says_so(reg, owned):
     _promote(reg, owned)
     _walk(reg, "cae", [r for r in cae_tree(runs=6) if not r["file_path"].startswith("tools/b/")], at="2026-12-15T10:00:00")
     [kid] = sc.section(reg, "cae")["children"]
-    assert kid["found"] is False and kid["words"].endswith("folder not found in CAE's newest walk")
+    assert kid["found"] is False and kid["words"].endswith("folder not found in CAE's newest file detail")
 
 
 def test_a_single_folder_line_carries_its_locator_and_a_cluster_line_does_not(reg):

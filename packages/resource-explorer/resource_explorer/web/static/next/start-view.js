@@ -80,7 +80,7 @@ export const START_WORDS = {
   withdrawAsk: 'It will not be published unless someone publishes it again. The wait stays in the activity log.',
   withdrawn: 'Withdrawn: not published.',
   withdrawFailed: (why) => `It could not be withdrawn: ${why}`,
-  sourceAccepted: (words) => `Source accepted: ${words}. Walk it again when you are ready.`,
+  sourceAccepted: (words) => `Source accepted: ${words}. Detail every file again when you are ready.`,
   acceptFailed: (why) => `The source was not accepted: ${why}`,
   countedOn: (iso) => `(counted ${String(iso || '').slice(0, 10)})`,
   started: 'started; this card updates when it finishes',
@@ -655,7 +655,12 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
       ? `<button type="button" data-start-take-out ${helpAttr(LINE_HELP.takeOut)} class="max-w-full cursor-pointer whitespace-normal break-words text-left rounded-sm border border-accent bg-transparent px-2 py-[2px] text-caveat text-accent-ink">${esc(act.words)}</button>`
       : `<button type="button" data-start-accept-source ${helpAttr(LINE_HELP.acceptSource)} class="max-w-full cursor-pointer whitespace-normal break-words text-left rounded-sm border border-accent bg-transparent px-2 py-[2px] text-caveat text-accent-ink">${esc(act.words)}</button>`)
     : buttonHtml(card.button);
-  const press = `<div data-start-press class="mt-s2 min-w-0">${primary}</div>`;
+  // K-3: a press that runs other steps first says what they cost beside it (the server's `reads`: "Detail every file reads
+  // names, sizes and times: about 12 minutes, as its last run here"), not only in the confirm it opens.
+  const b0 = card.button || {};
+  const cost = !actPrimary && b0.prerequisites && b0.reads && b0.enabled && !b0.busy && !b0.in_flight
+    ? `<div data-start-press-cost class="mt-[2px] text-provenance text-ink-muted">${esc(b0.reads)}</div>` : '';
+  const press = `<div data-start-press class="mt-s2 min-w-0">${primary}${cost}</div>`;
   // Everything else, behind "more": the numbers, the survey line, every reason as a link, the checks, the waits, and the
   // other presses (the workbench, Check for changes, and the card's button when a refusal's action took its place).
   const fold = `<details data-start-more class="mt-s1 min-w-0 text-provenance">

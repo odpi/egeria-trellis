@@ -286,7 +286,7 @@ def _folder_survey_words(r: dict) -> tuple[str, str]:
     if r.get("led_by") == "egeria":
         return "triggered", "submitted to Egeria's Folder Survey · its report is read back when it finishes"
     files = r.get("total_files")
-    return "ok", (f"walked by Resource Explorer · {files if files is not None else 'an unknown number of'} files"
+    return "ok", (f"detailed by Resource Explorer · {files if files is not None else 'an unknown number of'} files"
                   + (" · capped" if r.get("capped") else "") + (" · published" if r.get("published") else ""))
 
 
@@ -1313,7 +1313,7 @@ def run_filesystem_folder_survey(slug: str, req: FolderSurveyRequest = FolderSur
     fork = file_reach.ensure_checked(slug, registry)
     if req.content and fork.state in (file_reach.EGERIA, file_reach.EXPECTED):
         raise HTTPException(status_code=409, detail=(
-            "Egeria's Folder Survey leads this file system: Measure beside Egeria's survey reads the "
+            "Egeria's Folder Survey leads this file system: Detail every file reads the "
             f"{'narrative heads' if req.content == 'heads' else 'content hashes'} here."))
     if fork.state in (file_reach.EGERIA, file_reach.EXPECTED):
         from resource_explorer.web.routes.native_surveys import _port, _technology_type
@@ -1469,7 +1469,7 @@ class WalkExtensionsRequest(BaseModel):
 
 
 @router.post("/{slug}/walk-extensions")
-@_logged_press("Measure beside Egeria's survey", outcome=lambda r: f"measured {r.get('files')} files · {r.get('run_id', '')[:10]}",
+@_logged_press("Detail every file", outcome=lambda r: f"measured {r.get('files')} files · {r.get('run_id', '')[:10]}",
                cost_press="measure")
 def run_filesystem_walk_extensions(slug: str, req: WalkExtensionsRequest = WalkExtensionsRequest()) -> dict:
     """Resource Explorer's measures BESIDE an Egeria-led folder survey (Files build step 1): per-folder bytes and depth,
@@ -1492,7 +1492,7 @@ def run_filesystem_walk_extensions(slug: str, req: WalkExtensionsRequest = WalkE
     fork = file_reach.ensure_checked(slug, registry)
     if fork.state not in (file_reach.EGERIA, file_reach.EXPECTED):
         if fork.surveyor == file_reach.SURVEYOR_RE:
-            why = "Resource Explorer leads this file system's folder survey: its walk already measures these. Press Survey."
+            why = "Resource Explorer leads this file system's folder survey, and it already measures these. Press Detail every file on Scouting."
         else:
             why = file_reach.refusal_words(fork, for_egeria_lead=True)
         raise HTTPException(status_code=409, detail=why)
@@ -1552,7 +1552,7 @@ def publish_filesystem_walk_extensions(slug: str) -> dict:
 
 @router.post("/{slug}/folder-survey/publish")
 @decision_log.route("publish", "publish", entity_type="filesystem", stage="discovery")
-@_logged_press("Publish walk", publish=True, outcome=_published_words)
+@_logged_press("Publish survey", publish=True, outcome=_published_words)
 def publish_filesystem_folder_survey(slug: str) -> dict:
     """Publish the newest stored Resource Explorer walk (nothing is walked again). 409 when there is none."""
     registry = ProjectRegistry()
@@ -1562,7 +1562,7 @@ def publish_filesystem_folder_survey(slug: str) -> dict:
     _refuse_lab(fs, "walk")
     walks = [r for r in registry.list_filesystem_surveys(slug) if (r.get("survey_data") or {}).get("surveyed_by")]
     if not walks:
-        raise HTTPException(status_code=409, detail="No Resource Explorer walk to publish. Run the survey first.")
+        raise HTTPException(status_code=409, detail="Nothing to publish yet. Detail every file first.")
     newest = max(walks, key=lambda r: (r["survey_data"].get("surveyed_at") or r.get("surveyed_at") or ""))
     return _publish_walk(registry, fs, newest["survey_data"], slug)
 
@@ -1666,7 +1666,7 @@ def publish_filesystem_fingerprints(slug: str, req: QueuedPress = QueuedPress())
     require_resource_write(registry, "filesystem", slug, "publish")
     _refuse_lab(fs, "fingerprints")
     if not registry.list_filesystem_walk_runs(slug):
-        raise HTTPException(status_code=409, detail="No walk has kept per-file hashes yet. Measure the file system first.")
+        raise HTTPException(status_code=409, detail="No per-file hashes are kept yet. Run Content hashes on Assessment first.")
     if not fs.egeria_asset_guid:
         raise HTTPException(status_code=409, detail="publish the file system to Egeria first")
     if req.queued:
@@ -1717,17 +1717,22 @@ class LayoutProfilesBody(BaseModel):
 
 
 @router.get("/{slug}/layout-profiles")
-def get_filesystem_layout_profiles(slug: str) -> dict:
+def get_filesystem_layout_profiles(slug: str, request: Request) -> dict:
     """The profiles available (trellis-layout's shipped ones and the install's own, each with `source`, `ok` and its
     `reason` when it does not load), the state of the install's own profiles folder in words (`profiles_dir`), and the ones
-    chosen for this file system. RE's own rows and settings: no Egeria call."""
+    chosen for this file system. RE's own rows and settings: no Egeria call. Only an admin reads the folder's host path
+    (W2b part 5, G-6: `layout_profile_choice.for_viewer`)."""
     from resource_explorer import layout_profile_choice as lpc
+    from resource_explorer.config import get_config
+    from resource_explorer.web.admin_auth import is_admin_request
 
     registry = ProjectRegistry()
     if not registry.filesystem_exists(slug):
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
     state = lpc.profiles_dir_state()
-    return {"slug": slug, "chosen": lpc.chosen(registry, slug), "available": lpc.available_profiles(state["path"]),
+    state, available = lpc.for_viewer(state, lpc.available_profiles(state["path"]),
+                                      admin=is_admin_request(request, get_config().feedback))
+    return {"slug": slug, "chosen": lpc.chosen(registry, slug), "available": available,
             "profiles_dir": state, "changed_at": lpc.last_change(registry, slug)}
 
 
@@ -2458,8 +2463,8 @@ def run_filesystem_with_prerequisites(slug: str, body: WithPrerequisitesBody) ->
         steps = sp.chain_steps(registry, slug, body.press, profile_id=body.profile_id)
     except sp.CannotWalkHere as exc:
         # S8g B1: the chain's first step would be a walk nobody can take here: refused before anything is queued.
-        raise HTTPException(status_code=409, detail=f"{body.press}: needs a walk of the folders first, and none can be "
-                                                    f"taken here · {exc}")
+        raise HTTPException(status_code=409, detail=f"{body.press}: needs every file detailed first, and that cannot be "
+                                                    f"done here · {exc}")
     out = _queue_chain(slug, "with-prerequisites", steps, {"for": body.press, "stop_on_fail": True})
     return {**out, "words": sp.words(steps)} if isinstance(out, dict) else out
 

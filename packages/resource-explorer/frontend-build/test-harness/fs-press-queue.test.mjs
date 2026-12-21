@@ -77,7 +77,7 @@ test('the five slow presses post queued:true; the others do not', async () => {
     assert.equal(posts[0].body.queued, true, act);
     sent.push(act);
   }
-  const eg = await setUp({ view: VIEW(EGERIA), script: [entry('finished', { summary: 'Measure beside Egeria\'s survey · by dan · measured 7 files · 2026-12-02', what: 'Measure', press: 'measure' })] });
+  const eg = await setUp({ view: VIEW(EGERIA), script: [entry('finished', { summary: 'Detail every file · by dan · measured 7 files · 2026-12-02', what: 'Measure', press: 'measure' })] });
   press(eg.host, 'measure').click();
   await tick(1300);
   assert.equal(eg.calls.find((c) => c.method === 'POST' && /walk-extensions$/.test(c.url)).body.queued, true);

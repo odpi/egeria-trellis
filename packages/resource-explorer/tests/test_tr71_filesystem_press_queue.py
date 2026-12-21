@@ -112,7 +112,7 @@ def test_survey_both_ways_where_resource_explorer_leads(world, monkeypatch):
     run = registry.list_runs(kind=RUN_KIND)[0]
     assert run["state"] == "succeeded", run
     closed = registry.get_activity(q.json()["activity_id"])
-    assert closed["status"] == "ok" and closed["summary"].startswith("Survey · by press-tester · ")
+    assert closed["status"] == "ok" and closed["summary"].startswith("Detail every file · by press-tester · ")
     assert len(_press_rows(registry, "two")) == 1
     assert registry.get_latest_filesystem_survey("two") is not None if hasattr(registry, "get_latest_filesystem_survey") else True
 

@@ -1203,7 +1203,7 @@ def run_file_profiles(fs_entity, registry, *, port: CsvSurveyPort | None = None,
     slug = fs_entity.slug
     walk, files = walk_data_files(registry, slug)
     if walk is None:
-        raise NothingToProfile("no walk of this file system yet · run the folder survey first")
+        raise NothingToProfile("not listed yet · detail every file first")
     run_id = _now()
     claim_key = f"{STEP_KEY}:{registry._normalize_slug(slug)}"
     holder = f"{machine()}:{os.getpid()}:{run_id}"
@@ -1413,9 +1413,9 @@ def _mb(n: int) -> str:
 
 
 #: The price before any walk has listed the files.
-NO_WALK_WORDS = "no walk yet · run the folder survey first"
+NO_WALK_WORDS = "not listed yet · detail every file first"
 #: After an Egeria-led Folder Survey and no walk of RE's own: the survey ran, but it keeps counts, not a file list (W51).
-EGERIA_COUNTS_ONLY_WORDS = ("Egeria's survey reports counts, not files · Measure beside Egeria's survey to list them, "
+EGERIA_COUNTS_ONLY_WORDS = ("Egeria's survey reports counts, not files · detail every file to list them, "
                             "then profile")
 
 

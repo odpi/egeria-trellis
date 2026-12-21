@@ -24,7 +24,7 @@ const RAN = (step, results) => STEP(step, { run: '2026-10-28T09:00:00', results 
 const RES = (measure, state, summary, reason = '') => ({ measure, scope: 'tree', state, summary, reason,
   state_words: { measured: 'measured', nothing_found: 'nothing found', not_established: 'not established' }[state], values: {} });
 const EXT = { rows: { kept: true, files: 4 }, led_by: 're' };
-const VIEW = ({ steps = [STEP('fs_duplicates')], price = { priced: false, words: 'not priced · no walk has measured this file system yet' }, extensions = EXT } = {}) =>
+const VIEW = ({ steps = [STEP('fs_duplicates')], price = { priced: false, words: 'not priced · not run here yet' }, extensions = EXT } = {}) =>
   ({ state: 'none', reach: REACH, leads: REACH.surveyor, surveyor: '', extensions, file_profiles: null, price, derived: { steps } });
 
 function backend(views, { fail = '' } = {}) {
@@ -74,8 +74,8 @@ test('the price line is the stored words: "not priced" before a walk, the walk\'
   host.innerHTML = fs.folderSurveyCardHtml(VIEW());
   const line = host.querySelector('[data-fs-price]');
   assert.equal(line.dataset.fsPriced, 'no');
-  assert.equal(text(line), 'not priced · no walk has measured this file system yet');
-  host.innerHTML = fs.folderSurveyCardHtml(VIEW({ price: { priced: true, words: 'last walk (2026-10-28): 4,210 files, 1.2 GB · about 3 s to walk again on this machine' } }));
+  assert.match(text(line), /^this is the folder survey: .* · not priced · not run here yet$/);
+  host.innerHTML = fs.folderSurveyCardHtml(VIEW({ price: { priced: true, words: 'last run (2026-10-28): 4,210 files, 1.2 GB · about 3 s to run again on this machine' } }));
   assert.equal(host.querySelector('[data-fs-price]').dataset.fsPriced, 'yes');
   assert.match(text(host.querySelector('[data-fs-price]')), /4,210 files, 1\.2 GB · about 3 s/);
 });
@@ -91,7 +91,7 @@ test('never run says "not run yet"; not installed names the package; neither sho
   assert.equal(act.dataset.fsStepState, 'not_installed');
   assert.match(text(act), /trellis-step-fs-activity/);
   assert.doesNotMatch(text(host.querySelector('[data-fs-derived]')), /\b0 (files|sets|copies|owners)\b/);
-  assert.match(text(host.querySelector('[data-fs-derived]')), /kept here · sent to Egeria in the walk's own survey report when that walk is published/);
+  assert.match(text(host.querySelector('[data-fs-derived]')), /kept here · sent to Egeria in Resource Explorer's own survey report when that is published/);
 });
 
 test('a run step shows each measure in its own words, with the reason when it could not measure', async () => {

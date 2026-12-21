@@ -871,7 +871,7 @@ FS_NEEDS_ROOT_ASSET = (
 #: left as it is.
 FS_NEEDS_ROOT_ASSET_BEFORE = (
     "Egeria has no asset for this folder yet, so its Folder Survey has nothing to act on. "
-    "Attach the root folder to Egeria first (the press above), then Survey.")
+    "Attach the root folder to Egeria first (the press above), then run Egeria's folder survey.")
 
 
 def current_refusal_words(text: str) -> str:
@@ -881,9 +881,9 @@ def current_refusal_words(text: str) -> str:
 
 
 #: Egeria's Folder Survey row where Resource Explorer leads (W44): the card above runs RE's walk, and needs no asset.
-FS_RE_LED_WORDS = "RE-led walk: no Egeria asset needed · {why} · Survey on the card above runs Resource Explorer's walk"
+FS_RE_LED_WORDS = "Resource Explorer leads: no Egeria asset needed · {why} · Detail every file on the card above is the survey"
 #: The same for an S3 bucket: Egeria's engine host has no reach to object storage at all.
-FS_S3_RE_LED_WORDS = "Egeria cannot reach this bucket; the walk is RE-led · Survey on the card above runs it"
+FS_S3_RE_LED_WORDS = "Egeria cannot reach this bucket, so Resource Explorer leads · Detail every file on the card above is the survey"
 
 
 def folder_survey_re_led_words(fork) -> str:

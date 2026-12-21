@@ -49,8 +49,8 @@ MEDIA = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".svg", ".web
          ".flac", ".aac", ".ogg", ".m4a", ".mp4", ".mov", ".avi", ".mkv", ".webm"}
 KIND_ORDER = ("data files", "code", "documents", "media", "other")
 
-NO_WALK = "not looked at yet: walk the folders first"
-NO_FILES = "the newest walk found no files"
+NO_WALK = "not looked at yet: detail every file first"
+NO_FILES = "the newest file detail found no files"
 NOT_HERE = "layout recognition cannot run here: the layout ranking is not installed"
 
 
@@ -301,5 +301,5 @@ def lines(registry, slug: str) -> list[str]:
                                                     for h in v["heaviest"]))
     out.append(f"layouts: {(v.get('layouts') or {}).get('words') or NO_FILES}")
     if v.get("capped"):
-        out.append(f"from the first {MAX_ROWS:,} files of the walk only")
+        out.append(f"from the first {MAX_ROWS:,} files only")
     return out

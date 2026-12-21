@@ -84,7 +84,7 @@ test('every press carries a title that says more than its label; the Survey pres
     assert.ok(title.length <= 170, `${b.dataset.fsAct}'s title shows whole (${title.length})`);
     assert.doesNotMatch(title, /\d{4}-\d{2}-\d{2}T/, 'no ISO time in a title');
   }
-  assert.match(host.querySelector('[data-fs-act="derive"]').title, /kept rows.*Publishes nothing/);
+  assert.match(host.querySelector('[data-fs-act="derive"]').title, /newest file detail.*Publishes nothing/);
   host.innerHTML = fs.folderSurveyCardHtml({ ...v, reach: { state: 'nobody', sentence: 'nobody can read this path' } });
   const off = host.querySelector('[data-fs-act="survey"]');
   assert.ok(off.disabled);
@@ -100,10 +100,10 @@ test('above 8 rows or with a table a section starts collapsed, and its summary a
   assert.equal(text(files.querySelector('summary')), 'Files · 134 files · 60.0 MB · 10 types · surveyed by Resource Explorer · 2026-10-28');
   const measures = section(host, 'measures');
   assert.equal(measures.open, false, 'a table: collapsed');
-  assert.match(text(measures.querySelector('summary')), /^Walk measures · 7 folders holding files · deepest level 3 · measured · 2026-10-28$/);
+  assert.match(text(measures.querySelector('summary')), /^File detail · 7 folders holding files · deepest level 3 · measured · 2026-10-28$/);
   const derived = section(host, 'derived');
   assert.equal(derived.open, true, '2 steps not run: 2 rows, open');
-  assert.equal(text(derived.querySelector('summary')), 'Derived from the walk · 2 steps · 2 not yet run');
+  assert.equal(text(derived.querySelector('summary')), 'Derived from the file detail · 2 steps · 2 not yet run');
 });
 
 test('at 8 rows or fewer a section starts open; absence words are unchanged', async () => {
@@ -113,7 +113,7 @@ test('at 8 rows or fewer a section starts open; absence words are unchanged', as
   host.innerHTML = fs.folderSurveyCardHtml(VIEW({ results: { state: 'none' }, extensions: null }));
   assert.equal(section(host, 'files'), null);
   assert.equal(text(host.querySelector('[data-fs-results]')), 'no folder survey yet');
-  assert.equal(text(host.querySelector('[data-fs-measures]')), 'Walk measures · not measured yet');
+  assert.equal(text(host.querySelector('[data-fs-measures]')), 'File detail · not measured yet');
 });
 
 // W2b G-5/F-7: counted by step, so the counts add up to the steps; a step is said by its most informative result.
@@ -122,7 +122,7 @@ test('the summary counts derived steps by state and says when the steps last ran
   host.innerHTML = fs.folderSurveyCardHtml(VIEW({ steps: [RAN('fs_activity', [RES('fs_activity', 'measured'), RES('fs_access_activity', 'not_established')]),
     RAN('fs_duplicates', [RES('fs_duplicates', 'nothing_found')]), STEP('fs_layout', { installed: false, missing_reason: 'm' })] }));
   assert.equal(text(section(host, 'derived').querySelector('summary')),
-    'Derived from the walk · 3 steps · 1 measured · 1 nothing found · 1 not installed · derived · 2026-11-01');
+    'Derived from the file detail · 3 steps · 1 measured · 1 nothing found · 1 not installed · derived · 2026-11-01');
 });
 
 test("the person's choice is remembered per resource; the page's own open writes nothing", async () => {

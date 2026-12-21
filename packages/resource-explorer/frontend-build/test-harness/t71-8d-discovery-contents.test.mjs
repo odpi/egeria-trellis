@@ -16,7 +16,7 @@ const VIEW = { state: 'none', reach: RE, leads: RE.surveyor, surveyor: '', resul
     stages: [{ stage: 'discovery', label: 'Discovery', default: false, ask: false, estimate: { seconds: null, words: 'not measured yet' },
       known: ['the file system is not cataloged in Egeria yet'], contents: LINES,
       steps: [{ id: 'contents', n: 2, label: 'Kinds of content and layouts, per sub-folder', kind: 'press', press: 'discovery-contents',
-        cost_words: 'stored', estimate: { words: "reads the last walk's stored names and sizes; opens no file · not measured yet" } }] }] } };
+        cost_words: 'stored', estimate: { words: "reads the names and sizes in the newest file detail; opens no file · not measured yet" } }] }] } };
 
 async function mount(over = {}) {
   const { document, window } = makeDomEnvironment();
@@ -90,7 +90,7 @@ test('the "not looked at yet" line carries its own press, and it queues ONE requ
 });
 
 test('no press on the line while nothing can be read', async () => {
-  const stages = VIEW.stage_surveys.stages.map((s) => ({ ...s, contents: ['kinds of content and layouts: not looked at yet: walk the folders first'],
+  const stages = VIEW.stage_surveys.stages.map((s) => ({ ...s, contents: ['kinds of content and layouts: not looked at yet: detail every file first'],
     contents_press: '' }));
   const { host } = await mount({ view: { ...VIEW, discovery_contents: { ready: false }, stage_surveys: { ...VIEW.stage_surveys, stages } } });
   assert.equal(host.querySelector('[data-fs-stage-act="discovery-contents"]'), null);

@@ -3926,7 +3926,11 @@ export function resourceHeaderHtml(slug) {
       ? ` · <span data-survey-source>${esc(sourceWord)}</span>` : ''}`
     : 'never surveyed';
   const ov = state.overview?.slug === slug ? state.overview : null;
-  let published = p?.is_published ? 'published to Egeria' : 'not published to Egeria';
+  // W2b part 5 (F-10): a file system's "published" is its folder's asset in Egeria, not a survey report (the reports list
+  // says whether one is published); the header says which.
+  const fsHeader = state.resourceType === 'filesystem';
+  let published = p?.is_published ? (fsHeader ? 'folder cataloged in Egeria' : 'published to Egeria')
+    : (fsHeader ? 'folder not cataloged in Egeria' : 'not published to Egeria');
   if (ov?.last_published_at && p?.is_published) {
     published += ` <span class="tnum">${esc(ago(ov.last_published_at))}</span>`;
     // The row's existence is not proof: a publish that predates an Egeria reset says so, short word on the
@@ -6098,7 +6102,7 @@ export function enrichmentAnalysisCardStateKey(row) {
  *  system what it reads and that it publishes nothing. A disabled press keeps the title that says why it is off. */
 export function analysisRunTitle(kind = state.resourceType, name = runTitleName()) {
   return `Queues this one analysis on ${name}. Watch it in Activity; the card redraws when it ends.${
-    kind === 'filesystem' ? " Runs over the last walk's kept rows; publishes nothing." : ''}`;
+    kind === 'filesystem' ? " Runs over the newest file detail; publishes nothing." : ''}`;
 }
 function runTitleName() {
   const p = selectedProject();
@@ -6320,18 +6324,28 @@ async function loadEnrichmentByAnalysisSummaryPane() {
  *  `no_questions`: the question catalog has none for this kind of resource at this stage (nothing to retry).
  *  `none_resolved`: questions exist, no published survey is scoped to them (a retry can change that).
  *  No reason (an older server): the old words, which claimed more than the response shows.
- *  S8e: the two known reasons are said in plain words, as a fact and not a warning (scopeIsWarning). */
+ *  S8e: the two known reasons are a fact and not a warning (scopeIsWarning); W2b part 5 (F-5) draws no box for them. */
 export function scopeFallbackHtml(data, stage) {
   const retry = `<button type="button" data-act="rescope" class="cursor-pointer bg-transparent underline">retry</button>`;
-  const kind = esc(apiEntityType(state.resourceType) || 'this kind');
-  const label = esc(String(stage || '').replace(/^./, (c) => c.toUpperCase()));
-  if (data.scoping_reason === 'no_questions') {
-    return `<span data-scope-reason="no_questions">every survey is listed: none is marked for ${label} for a ${kind} yet</span>`;
-  }
-  if (data.scoping_reason === 'none_resolved') {
-    return `<span data-scope-reason="none_resolved">every survey is listed: none is marked for ${label} yet · ${retry}</span>`;
-  }
+  // W2b part 5 (F-5): no survey marked for this stage is how the catalog is set up, not a failed lookup: the page lists
+  // every survey and says nothing about it (no box, no retry). Only a lookup that failed offers retry.
+  if (SCOPE_SETUP_REASONS.includes(data.scoping_reason)) return '';
   return `all tiers — stage filter unavailable · ${retry}`;
+}
+
+/** The scoping reasons that are the catalog's setup, said by drawing no Scope box (W2b part 5, F-5). */
+export const SCOPE_SETUP_REASONS = ['no_questions', 'none_resolved'];
+
+/** The Scope box over the survey list: the stage when the list is narrowed to it; nothing when every survey is listed
+ *  because none is marked for the stage; the failed lookup, with retry, otherwise. */
+export function scopeBoxHtml(data, all, stage) {
+  const fallback = data.scoping === 'full-scan' && all.length;
+  const inner = fallback ? scopeFallbackHtml(data, stage) : esc(stage);
+  if (!inner) return '';
+  return `<span class="ml-auto rounded-sm border ${
+    scopeIsWarning(data, all) ? 'border-state-warn text-state-warn' : 'border-rule-strong text-ink-muted'}
+        px-2 py-[1px] text-provenance" data-scope-box>
+        Scope: ${inner}</span>`;
 }
 
 /** S8e: the scope badge is drawn as a warning only when the server gave no reason (an older server); a known reason is a
@@ -6452,10 +6466,7 @@ export async function loadSurveyPane() {
     <div class="mb-s3 flex flex-wrap items-baseline gap-s3">
       <span class="text-caps uppercase tracking-caps text-ink-muted">Survey definitions ·
         ${esc(data.technology_type || 'unknown technology type')}</span>
-      <span class="ml-auto rounded-sm border ${
-        scopeIsWarning(data, all) ? 'border-state-warn text-state-warn' : 'border-rule-strong text-ink-muted'}
-        px-2 py-[1px] text-provenance">
-        Scope: ${data.scoping === 'full-scan' && all.length ? scopeFallbackHtml(data, stage) : esc(stage)}</span>
+      ${scopeBoxHtml(data, all, stage)}
     </div>
     ${foldStart}
 
@@ -6747,7 +6758,7 @@ export function newerSurvey(reWalk, egeria) {
 /** What the "last survey" tile says under its figure for a folder survey. */
 const folderSurveySub = (walk) => (walk.kind === 'egeria_folder_survey'
   ? "Egeria's Folder Survey"
-  : 'Resource Explorer walk' + (walk.capped ? ' · stopped at its limit' : ''));
+  : 'detailed by Resource Explorer' + (walk.capped ? ' · stopped at its limit' : ''));
 
 /** An analysis row whose last run failed, or whose run just now failed to start: the rows that "need you". */
 export function analysisNeedsYou(slug, row) {
@@ -6779,6 +6790,8 @@ export function surveyTilesHtml(slug, defs, analyses, walk) {
       const need = rows.filter((r) => analysisNeedsYou(slug, r)).length;
       tiles.push(tileHtml({
         key: 'need_you', label: 'need you', opens: 'need_you', state: need === 0 ? 'zero' : 'count', figure: String(need),
+        // W2b part 5 (F-8): a zero here is said in words, not as "∅ 0".
+        zeroWords: 'nothing needs you',
         title: 'Analyses whose last run failed.',
       }));
     }

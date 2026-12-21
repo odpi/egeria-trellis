@@ -38,8 +38,8 @@ test('Analysis shows the clusters: five lines, the rest under "more", and no pre
 
 test('what is missing is said, never a silent zero', async () => {
   const { document, st } = await load();
-  for (const [state, words] of [['no_walk', 'not listed yet: walk the folders first'], ['nothing_found', 'no sub-folder looks like a resource of its own'],
-    ['not_yet', 'not listed for the newest walk yet: they are listed when a walk finishes, so walk the folders again']]) {
+  for (const [state, words] of [['no_walk', 'not listed yet: detail every file first'], ['nothing_found', 'no sub-folder looks like a resource of its own'],
+    ['not_yet', 'not listed for the newest file detail yet: they are listed when it finishes, so detail every file again']]) {
     const host = document.createElement('div');
     host.innerHTML = st.stageSurveyHtml(plan({ heading: 'Folders that may be resources of their own', state, words, lines: [], more: [], note: '' }), 'analysis');
     const sec = host.querySelector('[data-fs-inner-resources]');

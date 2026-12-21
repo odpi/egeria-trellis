@@ -34,7 +34,7 @@ const VIEW = () => ({
     STEP('fs_activity', 'File Activity', [{ measure: 'recent_files', state: 'measured', state_words: 'measured', summary: '12 files changed in 30 days' }]),
     { ...STEP('fs_layout_conformance', 'Layout Conformance', []), run: null },
   ] },
-  stage_surveys: { rule: 'any survey can run at any stage', stages: [PLAN('scouting', ['Check', 'Walk the folders (names, sizes and times only)']),
+  stage_surveys: { rule: 'any survey can run at any stage', stages: [PLAN('scouting', ['Check', 'Detail every file (names, sizes and times only)']),
     PLAN('assessment', ASSESSMENT)] },
 });
 
