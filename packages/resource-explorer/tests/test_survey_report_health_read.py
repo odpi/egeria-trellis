@@ -60,3 +60,34 @@ def test_contributors_reads_the_real_column(client, registry):
         conn.execute("INSERT INTO project_stats (project_slug, fetched_at, stars, contributors_count) VALUES (?, ?, 1, 7)",
                      ("myproj", "2026-08-01T00:00:00"))
     assert client.get("/api/egeria/myproj/survey-report").json()["health"]["contributors"] == 7
+
+# ── why a section is empty: the step's own record, never the file-type survey ────────────────────────────────────────
+def _absent(client):
+    d = client.get("/api/egeria/myproj/survey-report").json()
+    return d["dependencies_absent"], d["data_files_absent"], d["data_files_found"]
+
+
+def test_a_step_with_no_run_on_record_is_not_run_even_beside_a_file_type_survey(client, registry):
+    registry.upsert_file_type_counts("myproj", {"Python": 3})
+    assert client.get("/api/egeria/myproj/survey-report").json()["local_surveyed_at"]
+    assert _absent(client) == ("not_run", "not_run", 0)
+
+
+@pytest.mark.parametrize("outcome, state", [("no_signal", "none"), ("unverified", "unverified")])
+def test_a_run_that_found_nothing_says_whether_it_could_tell(client, registry, outcome, state):
+    registry.record_step_run("myproj", "repo_dependency", "2026-12-01T00:00:00", metrics={"outcomes": [outcome]})
+    registry.upsert_metric("myproj", "data_profile", {"total_files": 0, "total_size_bytes": 0},
+                           detail={"outcome": outcome}, surveyed_at="2026-12-01T00:00:00")
+    assert _absent(client) == (state, state, 0)
+
+
+def test_the_newest_dependency_run_is_the_one_read(client, registry):
+    registry.record_step_run("myproj", "repo_dependency", "2026-12-01T00:00:00", metrics={"outcomes": ["no_signal"]})
+    registry.record_step_run("myproj", "repo_dependency", "2026-12-02T00:00:00", metrics={"outcomes": []})
+    assert _absent(client)[0] == "unverified"
+
+
+def test_data_files_found_and_none_profiled_are_not_none(client, registry):
+    registry.upsert_metric("myproj", "data_profile", {"total_files": 4, "total_size_bytes": 9}, detail={"outcome": "ok"},
+                           surveyed_at="2026-12-01T00:00:00")
+    assert _absent(client)[1:] == ("not_profiled", 4)

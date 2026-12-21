@@ -53,6 +53,7 @@ export const LAYOUT_WORDS = {
   startsUnknown: (n) => `. ${n === 1 ? '1 thing' : `${n} things`} it describes ${n === 1 ? 'was' : 'were'} recognised below, but no folder where the layout starts.`,
   startsOrName: "Or, if this is the right folder, check that folder's name.",
   startsNotTried: (n) => `${n} more place${n === 1 ? ' was' : 's were'} not tried.`,
+  nothingChecked: 'nothing was checked: this layout covers nothing in this folder',
   contentNote: 'not checked: no file content is read',
   cappedNote: 'the file detail stopped at a limit, so this is the part it reached',
   more: (n) => `and ${n} more`,
@@ -170,6 +171,12 @@ function blockHtml(b) {
   const head = `<span class="font-medium text-ink">${esc(b.profile_id)}${b.version ? ` ${esc(b.version)}` : ''}</span>`;
   if (b.state === 'checked') {
     const rules = (b.rules || []).map(ruleHtml).join('');
+    // Zero findings of zero checked entries is no verdict (a result kept before the step said so still reads "100%").
+    if (b.checked === 0 && !b.findings_total) {
+      return `<div data-fs-layout-block="${esc(b.profile_id)}" data-fs-layout-state="nothing_checked" class="mt-s2">
+      ${head} · <span data-fs-layout-headline>${esc(W.nothingChecked)}</span>${b.not_checked_files ? `
+      <div class="ml-s3 text-provenance text-ink-muted">${num(b.not_checked_files)} files this profile does not check</div>` : ''}</div>`;
+    }
     const stats = `checked ${num(b.checked)} · conformant ${num(b.conformant)} · findings ${num(b.findings_total)}`;
     return `<div data-fs-layout-block="${esc(b.profile_id)}" data-fs-layout-state="checked" class="mt-s2">
       ${head} · <span data-fs-layout-headline>${esc(b.headline || '')}</span>

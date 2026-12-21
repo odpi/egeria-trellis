@@ -73,7 +73,8 @@ test('a repo with no stats row and no kept survey reads "not read", not 0', asyn
   }
   assert.ok(document.querySelector('[data-report-never]'));
   assert.ok(document.querySelector('[data-report-file-types="unread"]'));
-  assert.match(text(document.querySelector('[data-report-dependencies="none"]')), /no dependencies recorded/);
+  assert.match(text(document.querySelector('[data-report-dependencies="not_run"]')), /not looked for yet/);
+  assert.match(text(document.querySelector('[data-report-data-files="not_run"]')), /not looked for yet/);
 });
 
 test('surveyed with nothing found is a different statement from never surveyed', async () => {
@@ -93,4 +94,19 @@ test('a NULL figure on a row that exists reads "not read", while a read zero sta
   assert.match(text(document.querySelector('[data-report-card="contributors"]')), /not read/);
   assert.equal(document.querySelector('[data-report-card="forks"] .tnum').textContent, '0');
   assert.equal(document.querySelector('[data-report-card="forks"] [data-unread]'), null);
+});
+
+test('an empty section says whether its own step looked, could not tell, or never ran', async () => {
+  const { repoReportHtml } = await import('/static/next/stages/repo-report.js');
+  const draw = (over) => {
+    const d = globalThis.document.createElement('div');
+    d.innerHTML = repoReportHtml({ ...REPORT, dependencies: [], data_profiles: [], ...over });
+    return [text(d.querySelector('[data-report-dependencies]')), text(d.querySelector('[data-report-data-files]'))];
+  };
+  assert.deepEqual(draw({ dependencies_absent: 'none', data_files_absent: 'none' }),
+    ['none found: no dependency manifest among the files surveyed', 'none found among the files surveyed']);
+  const [dep, files] = draw({ dependencies_absent: 'unverified', data_files_absent: 'unverified' });
+  assert.match(dep, /could not tell/); assert.match(files, /could not tell/);
+  assert.match(draw({ dependencies_absent: 'not_run', data_files_absent: 'not_profiled', data_files_found: 3 })[1], /^3 data files found, none profiled$/);
+  assert.match(draw({})[0], /not looked for yet/, 'a kept file-type survey does not prove the dependency step ran');
 });

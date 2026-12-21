@@ -209,7 +209,7 @@ STEP_VERSIONS_BUMPED = {"trellis-step-fs-activity 0.3.0": "trellis-step-fs-activ
                         "trellis-step-fs-duplicates 0.2.0": "trellis-step-fs-duplicates 0.1.1",
                         "trellis-step-fs-permissions 0.2.0": "trellis-step-fs-permissions 0.1.1",
                         # A layout that does not start at the folder is not scored: the step's version, and its description.
-                        "trellis-step-fs-layout-conformance 0.4.0": "trellis-step-fs-layout-conformance 0.3.0",
+                        "trellis-step-fs-layout-conformance 0.4.1": "trellis-step-fs-layout-conformance 0.3.0",
                         "never scored, and a layout that does not start at this folder is not checked here.": "never scored."}
 
 

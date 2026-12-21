@@ -37,6 +37,19 @@ function sizeText(bytes) {
 
 
 /** The report body for one `survey-report` response. */
+/** Why a section is empty, from the server's own reading of the step's runs: a kept survey does not prove this step ran. */
+const DEPENDENCIES_ABSENT = {
+  none: 'none found: no dependency manifest among the files surveyed',
+  unverified: 'the last run could not tell whether this repository declares dependencies',
+  not_run: 'not looked for yet: the dependency step has no run on record',
+};
+const DATA_FILES_ABSENT = {
+  none: 'none found among the files surveyed',
+  unverified: 'the last run could not tell: it had no list of files to look in',
+  not_profiled: (n) => `${n} data file${n === 1 ? '' : 's'} found, none profiled`,
+  not_run: 'not looked for yet: the data-file step has no run on record',
+};
+
 export function repoReportHtml(d) {
   if (!d) return '';
   const h = d.health || {};
@@ -75,7 +88,9 @@ export function repoReportHtml(d) {
   const profiles = d.data_profiles || [];
   let dataFiles;
   if (!profiles.length) {
-    dataFiles = '<p data-report-data-files="none" class="mt-s2 text-caveat text-ink-muted">no data files recorded</p>';
+    const why = d.data_files_absent || 'not_run';
+    const words = DATA_FILES_ABSENT[why] || DATA_FILES_ABSENT.unverified;
+    dataFiles = `<p data-report-data-files="${esc(why)}" class="mt-s2 text-caveat text-ink-muted">${esc(typeof words === 'function' ? words(d.data_files_found) : words)}</p>`;
   } else {
     dataFiles = `<table data-report-data-files="rows" class="mt-s2 w-full"><thead><tr><th class="px-s2 py-[2px] text-left text-provenance font-normal uppercase text-ink-muted">File</th><th class="px-s2 py-[2px] text-left text-provenance font-normal uppercase text-ink-muted">Format</th><th class="px-s2 py-[2px] text-left text-provenance font-normal uppercase text-ink-muted">Rows</th><th class="px-s2 py-[2px] text-left text-provenance font-normal uppercase text-ink-muted">Columns</th><th class="px-s2 py-[2px] text-left text-provenance font-normal uppercase text-ink-muted">Size</th></tr></thead><tbody>${
       profiles.map((p) => `<tr data-data-file="${esc(p.file_path)}"><td class="px-s2 py-[2px] text-caveat text-ink break-all">${esc(p.file_path)}</td><td class="px-s2 py-[2px] text-caveat text-ink">${esc(p.format)}</td>`
@@ -88,7 +103,7 @@ export function repoReportHtml(d) {
   const dependencies = deps.length
     ? `<table data-report-dependencies="rows" class="mt-s2 w-full"><thead><tr><th class="px-s2 py-[2px] text-left text-provenance font-normal uppercase text-ink-muted">Ecosystem</th><th class="px-s2 py-[2px] text-left text-provenance font-normal uppercase text-ink-muted">Dependencies</th><th class="px-s2 py-[2px] text-left text-provenance font-normal uppercase text-ink-muted">Direct</th></tr></thead><tbody>${
       deps.map((e) => `<tr data-ecosystem="${esc(e.ecosystem)}"><td class="px-s2 py-[2px] text-caveat text-ink">${esc(e.ecosystem)}</td><td class="px-s2 py-[2px] text-caveat text-ink tnum">${esc(e.count)}</td><td class="px-s2 py-[2px] text-caveat text-ink tnum">${e.direct == null ? unread('Which dependencies are direct was not determined for this ecosystem.').replace('not read', 'not determined') : esc(e.direct)}</td></tr>`).join('')}</tbody></table>`
-    : '<p data-report-dependencies="none" class="mt-s2 text-caveat text-ink-muted">no dependencies recorded</p>';
+    : `<p data-report-dependencies="${esc(d.dependencies_absent || 'not_run')}" class="mt-s2 text-caveat text-ink-muted">${esc(DEPENDENCIES_ABSENT[d.dependencies_absent || 'not_run'] || DEPENDENCIES_ABSENT.unverified)}</p>`;
 
   const h4 = (t) => `<h4 class="mb-0 mt-s3 font-heading text-caps uppercase tracking-caps text-ink-muted">${esc(t)}</h4>`;
   return `<div data-survey-report>
