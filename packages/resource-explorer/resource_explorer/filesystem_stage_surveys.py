@@ -412,7 +412,7 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
             first = step_first(registry, slug, s.id, files) if s.kind == "analysis" else None
             if first:
                 steps[-1]["needs_first"] = first
-            if s.id == "permissions" and _ran(registry, slug, "fs_permissions") and mounted.faked(registry, slug):
+            if s.id == "permissions" and _checked_the_mount(registry, slug) and mounted.faked(registry, slug):
                 steps[-1]["no_run"] = mounted.SAME_AGAIN
         measured_any = any(st["estimate"]["measured"] for st in steps)
         words = (_minutes_words(total) + ("" if all_measured else " for the measured steps; the rest not measured yet")
@@ -457,8 +457,11 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
 CANNOT_WALK_WORDS = "needs every file detailed first, and that cannot be done here"
 
 
-def _ran(registry, slug: str, step_key: str) -> bool:
-    return bool(registry.query_step_annotations("filesystem", slug, step_key)[0])
+def _checked_the_mount(registry, slug: str) -> bool:
+    """Whether Permissions has run here with a version that read the mount."""
+    from resource_explorer import walk_mount
+
+    return walk_mount.read_the_mount(registry.query_step_annotations("filesystem", slug, "fs_permissions")[1], "fs_permissions")
 
 
 def step_first(registry, slug: str, step: str, files: int | None = None) -> dict | None:
