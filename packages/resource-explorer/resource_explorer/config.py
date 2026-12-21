@@ -462,7 +462,7 @@ class EgeriaConfig(BaseSettings):
     #: was once a person's persona ("erinoverview"), so a missing id silently made RE act as that person. Unset
     #: means every path that needs the service account refuses (egeria_clients.NoServiceAccount).
     #: Named `RE_DAEMON_USER_ID` / `RE_DAEMON_USER_PASSWORD`, which is what the trellis compose already passes.
-    #: The old names `EGERIA_USER_ID` / `EGERIA_USER_PASSWORD` are read for one release (removed after 6.3, see
+    #: The old names `EGERIA_USER_ID` / `EGERIA_USER_PASSWORD` are still read in 6.4, with a warning (see
     #: `LEGACY_DAEMON_ENV`): the new name wins when both are set, and `warn_daemon_env_once()` says so, by name only.
     #: Why not the old names: pyegeria's own fallback identity (settings.User_Profile) reads EGERIA_USER and
     #: EGERIA_USER_PASSWORD, so a service password kept under that name was one half of a silent fallback login.
@@ -1255,7 +1255,7 @@ def check_database_settings_at_startup(cfg: "ExplorerConfig | None" = None) -> N
 
 
 # ── The service account's variable names (TR-37, owner decision 2026-11-17) ─────────────────────────
-#: new name -> the old name read for one release. Remove the old names after 6.3 (Architect ruling TR-37 §2).
+#: new name -> the old name still read in 6.4. Remove the old names in a later release, once no compose file passes them.
 LEGACY_DAEMON_ENV = {
     "RE_DAEMON_USER_ID": "EGERIA_USER_ID",
     "RE_DAEMON_USER_PASSWORD": "EGERIA_USER_PASSWORD",
@@ -1301,8 +1301,8 @@ def daemon_env_findings(environ: dict[str, str] | None = None, env_files: tuple 
         elif old_v and new_v and old_v != new_v:
             out.append(f"{new} and {old} are both set and differ: {new} is used; remove {old}")
     if old_only:
-        out.insert(0, "the service account is set under deprecated names, read for one more release (removed after "
-                      "6.3); rename: " + "; ".join(old_only))
+        out.insert(0, "the service account is set under old names, which will stop working in "
+                      "a later release; rename: " + "; ".join(old_only))
     present = [n for n in PYEGERIA_CLI_ENV if environ.get(n, "") != ""]
     if present:
         out.append(f"{' and '.join(present)} {'is' if len(present) == 1 else 'are'} set in this server process's "

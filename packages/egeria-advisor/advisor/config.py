@@ -414,7 +414,7 @@ class LoggingConfig(BaseModel):
     retention: str = "1 week"
 
 
-#: EA's service-account settings (TR-34) and the deprecated names they replace (removed after 6.3).
+#: EA's service-account settings (TR-34) and the deprecated names they replace (still read in 6.4).
 DAEMON_USER_ID = "EA_DAEMON_USER_ID"
 DAEMON_USER_PASSWORD = "EA_DAEMON_USER_PASSWORD"
 OLD_DAEMON_USER_ID = "EGERIA_USER"
@@ -457,10 +457,10 @@ def warn_old_daemon_names(sources: Optional[dict] = None) -> list:
     for new, old in ((DAEMON_USER_ID, OLD_DAEMON_USER_ID), (DAEMON_USER_PASSWORD, OLD_DAEMON_USER_PASSWORD)):
         has_new, has_old = bool(src.get(new)), bool(src.get(old))
         if has_old and not has_new:
-            msg = (f"{old} is deprecated for EA's service account and is removed after 6.3: set {new} instead "
+            msg = (f"{old} is an old name for EA's service account and will stop working in a later release: set {new} instead "
                    f"(using {old} for now)")
         elif has_old and has_new and src.get(old) != src.get(new):
-            msg = f"{new} and {old} are both set and differ: using {new}; remove {old} (deprecated, removed after 6.3)"
+            msg = f"{new} and {old} are both set and differ: using {new}; remove {old} (an old name, which will stop working in a later release)"
         else:
             continue
         said.append(msg)
@@ -520,8 +520,8 @@ class AdvisorSettings(BaseSettings):
     # EA's own service account: the app's own account, never a person. Used by
     # advisor.auth.resolve_egeria_credentials() only when a request has no signed-in user (the background spec
     # sync, anonymous reads). TR-34 (ruling RULING-RE-SERVICE-ACCOUNT-ENV-NAMES-2026-11-17 §4):
-    # EA_DAEMON_USER_ID / EA_DAEMON_USER_PASSWORD. The old EGERIA_USER / EGERIA_PASSWORD are read for one release
-    # with a warning (removed after 6.3); the new name wins when both are set. NO default: the built-in
+    # EA_DAEMON_USER_ID / EA_DAEMON_USER_PASSWORD. The old EGERIA_USER / EGERIA_PASSWORD are still read in 6.4
+    # with a warning; the new name wins when both are set. NO default: the built-in
     # "garygeeke"/"secret" pair is gone (the PO-45/PY-33 shape), so an unset account fails closed, in words.
     daemon_user_id: str = Field(default="", validation_alias=AliasChoices(DAEMON_USER_ID, OLD_DAEMON_USER_ID))
     daemon_user_password: str = Field(default="", validation_alias=AliasChoices(DAEMON_USER_PASSWORD,

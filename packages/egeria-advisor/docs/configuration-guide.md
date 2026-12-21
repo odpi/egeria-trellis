@@ -73,7 +73,7 @@ Advisor reads settings in this order: the environment, then `.env`, then `adviso
 |---|---|---|
 | `ADVISOR_MODEL_TIER` | `dev`, `demo-gpu` or `demo-cpu`. Sets the models, context size and maximum answer length together. | `dev` |
 | `OLLAMA_BASE_URL` | Where Ollama is. | `http://localhost:11434` |
-| `OLLAMA_MODEL`, `OLLAMA_CODE_MODEL` | Override the tier's question model and code model. | `llama3.1:8b`, `codellama:13b` |
+| `OLLAMA_MODEL` | Overrides the tier's question model, which answers questions about code too. | `llama3.1:8b` |
 | `OLLAMA_TEMPERATURE` | Sampling temperature. | `0.3` (from `advisor.yaml`) |
 | `EMBEDDING_MODEL` | The sentence-embedding model. | `all-MiniLM-L6-v2` |
 

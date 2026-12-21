@@ -222,7 +222,7 @@ account in Egeria's platform user directory, in its `governanceEngine` and `omag
 (ITProfile `ITProfile::ResourceExplorer`). Egeria's administrator creates and maintains the
 account; RE holds only the credential it presents.
 
-- **Today: `.env`.** `RE_DAEMON_USER_ID` / `RE_DAEMON_USER_PASSWORD` (the old `EGERIA_USER_ID` / `EGERIA_USER_PASSWORD` are read for one release, removed after 6.3). **Development bootstrap; not for a
+- **Today: `.env`.** `RE_DAEMON_USER_ID` / `RE_DAEMON_USER_PASSWORD` (the old `EGERIA_USER_ID` / `EGERIA_USER_PASSWORD` are still read in 6.4, with a warning at startup; use the new names). **Development bootstrap; not for a
   shipped product.** RE logs one INFO line at startup naming the source, e.g. `daemon identity:
   'resourceexplorernpa' from .env (RE_DAEMON_USER_ID) — development bootstrap; not for a shipped
   product` (never a password).
@@ -880,11 +880,11 @@ same Postgres unless `FEEDBACK_DATABASE_URL` or `METRICS_DATABASE_URL` points el
 ### Git repositories
 
 ```bash
-uv run resource-explorer add-project https://github.com/org/repo
-
-# Then index it (downloads + chunks + stores in pgvector)
-uv run resource-explorer index my-repo
+uv run --package resource-explorer resource-explorer add https://github.com/org/repo
 ```
+
+`add` proposes what to index, asks you to agree (or takes `--yes`), then downloads the repository and indexes it so that you
+can ask questions about it. `resource-explorer refresh <slug>` brings the index up to date later.
 
 ### Discovering repos via the web UI
 
@@ -906,11 +906,11 @@ Separately, each sidebar row has a working-set toggle (👁/🚫) — a personal
 ### PostgreSQL databases
 
 ```bash
-uv run resource-explorer add-database \
+uv run --package resource-explorer resource-explorer database register production \
   --host db.example.com \
   --port 5432 \
-  --name production \
-  --display-name "Production DB"
+  --database production \
+  --name "Production DB"
 ```
 
 Or use the web UI: select **Databases** in the left sidebar → **+ Add Database**.
