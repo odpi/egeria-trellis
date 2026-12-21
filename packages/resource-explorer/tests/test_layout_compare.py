@@ -816,3 +816,72 @@ def test_of_several_rules_the_specification_rule_of_this_profile_is_chosen():
     rows = spec_report() + [other]
     eg = lc.read_egeria(rows, layout_qualified_name="TrellisRE::DirectorySchemaType::cae-sweep::0.3.0::abcd1234")
     assert eg.conformance_guid == "conf-spec"
+
+
+# ── Capped lists: Egeria lists at most maxPathViolations of a result's violations, and counts them all ───────────────
+# Egeria origin/main 486eaf83, FolderSurveyService :107 (DEFAULT_MAX_PATH_VIOLATIONS = 100), :1175 (violationCount is
+# the true total) and :1178 (the list stops at maxViolations). The older template model does the same.
+KINDS_CYCLE = ("MISNAMED", "TOO_MANY", "MISSING_CONTENT_FIELD")
+
+
+def capped_spec(total, listed):
+    rows = spec_report(violations=[{"violationType": KINDS_CYCLE[i % 3], "offendingPath": f"runs/run-{i}/x.dat",
+                                    "expectedPattern": "", "ruleId": "r"} for i in range(listed)])
+    rows[0]["detail"]["json_properties"]["violationCount"] = total
+    return rows
+
+
+def alone(rows):
+    return lc.egeria_alone(lc.read_egeria(rows, report_guid="r-capped"))
+
+
+def test_150_violations_with_100_listed_are_counted_as_150_and_kinds_as_of_the_listed():
+    out = alone(capped_spec(150, 100))
+    assert out["counts"] == {"egeria_violations": 150, "egeria_listed": 100}
+    assert out["scores"]["egeria"]["violations"] == 150
+    assert sum(out["by_violation_type"].values()) == 100
+    assert set(out["by_violation_type"]) == set(KINDS_CYCLE), "a kind with none listed may still have some: never 0"
+
+
+def test_40_violations_with_none_listed_are_40():
+    out = alone(capped_spec(40, 0))
+    assert out["counts"] == {"egeria_violations": 40, "egeria_listed": 0} and out["by_violation_type"] == {}
+
+
+def test_a_complete_list_reads_as_before():
+    out = alone(capped_spec(3, 3))
+    assert out["counts"]["egeria_violations"] == 3 and out["by_violation_type"]["UNEXPECTED_FILE"] == 0
+    clean = alone(capped_spec(0, 0))
+    assert clean["counts"]["egeria_violations"] == 0 and set(clean["by_violation_type"].values()) == {0}
+
+
+def test_a_result_with_no_recorded_count_is_neither_complete_nor_capped():
+    rows = capped_spec(2, 2)
+    del rows[0]["detail"]["json_properties"]["violationCount"]
+    eg = lc.read_egeria(rows)
+    assert eg.list_complete is None and lc.egeria_alone(eg)["counts"]["egeria_violations"] == 2
+
+
+def test_a_finding_past_the_end_of_egerias_list_is_not_a_disagreement(tmp_path):
+    root = build_tree("cae-sweep-faulty", tmp_path / "t", tmp_path / "o")
+    row = conformance_row("cae-sweep-faulty")
+    row = json.loads(json.dumps(row))
+    props = row["detail"]["json_properties"]
+    every = props["violations"]
+    assert len(every) > 1 and props["violationCount"] == len(every)
+    fp = lc.walk(str(root)).fingerprint
+
+    def run(listed):
+        props["violations"] = listed
+        eg = lc.read_egeria([row])
+        eg.fingerprint = fp
+        return lc.compare(published=True, reach="both", egeria=eg, has_survey=True, root=str(root))
+
+    whole = run(every)
+    assert whole["state"] == lc.COMPARED and "not_listed" not in whole
+    cut = run(every[:1])
+    assert cut["counts"]["disagreement"] == whole["counts"]["disagreement"]
+    assert cut["counts"]["not_listed"] == whole["counts"]["agree"] - 1 and cut["counts"]["egeria_listed"] == 1
+    assert cut["scores"]["egeria"]["violations"] == len(every)
+    stray = {"violationType": "UNEXPECTED_FILE", "offendingPath": "only-egeria.txt", "expectedPattern": ""}
+    assert [d["only"] for d in run([stray])["disagreement"]] == ["egeria"], "what only Egeria lists still disagrees"

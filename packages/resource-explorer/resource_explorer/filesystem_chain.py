@@ -109,12 +109,15 @@ def _run_check(slug: str, chain: dict | None) -> str:
 def _run_press(registry, target: dict, step: dict, chain: dict | None, by: str) -> str:
     """A walk or read press as a step: its own row (as the single queued press opens it), then `filesystem_press.run`."""
     from resource_explorer import filesystem_press as fp
+    from resource_explorer.filesystem_stage_surveys import EGERIA_SURVEY_PRESS
 
     step_target: dict = {"slug": target["slug"], "press": step["press"]}
     if step.get("content"):
         step_target["content"] = step["content"]
     if step.get("profile_id"):
         step_target["profile_id"] = step["profile_id"]
+    if step["press"] == "survey" and step.get("label") == EGERIA_SURVEY_PRESS:
+        step_target["egeria_survey"] = True      # the step submits Egeria's survey: its entry says so, not "Detail every file"
     if chain:
         step_target["chain"] = chain
     if target.get("presser"):
