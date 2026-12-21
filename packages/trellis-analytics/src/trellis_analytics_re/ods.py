@@ -431,9 +431,21 @@ class OdsReader:
     OPEN_DATA_PROFILE_STEP = "external_data_profile"
     #: `resource_explorer.open_data.absence.NOT_REPORTED`: the publisher states nothing for it.
     NOT_REPORTED = "not_reported"
-    #: The keys of one profiled distribution a step is given: what was read and the scope facts, never its columns' values
-    #: or rows. A key not named here is left out.
+    #: The keys of one profiled distribution a step is given: what was read and the scope facts. Never a row, and never a
+    #: column's profile (its sampled values): the scope facts carry, per date, coordinate or place-code column, only the
+    #: earliest and latest dates, the grain and gaps, placeholder dates counted, coordinate limits and up to 50 distinct
+    #: place codes. A key not named here is left out.
     OPEN_DATA_DISTRIBUTION_KEYS = ("name", "format", "state", "words", "rows", "sample_ratio", "scope_facts")
+    #: The measures of each open data analysis's stored result a step is given, by analysis id: each analysis's own
+    #: top-level keys (resource_explorer.open_data: licence_usable, cadence_kept, scope; a test in RE checks a stored result
+    #: keeps none outside them). A key not named here, or an analysis not named here, is left out.
+    OPEN_DATA_MEASURE_KEYS: ClassVar[dict[str, tuple[str, ...]]] = {
+        "od_licence_usable": ("licences_read", "judged", "licence_id", "requirements"),
+        "od_cadence_kept": ("cadence_checks", "judged", "verdict", "cadence", "observations", "placeholder", "allowed_days",
+                            "worst_age_days", "worst_look", "days_since_modified", "longest_gap_days", "looks_interval_days",
+                            "last_modified", "last_look"),
+        "od_scope": ("stated", "period", "other_date_columns", "place", "placeholders", "unread_date_columns", "read"),
+    }
 
     @staticmethod
     def _record_extra(record: dict, *keys: str) -> str | None:
@@ -461,7 +473,9 @@ class OdsReader:
         """What the host holds about one open dataset: `{"found", "record", "profile", "results"}`, as the seam
         (`trellis_analytics.readers.OdsRead.open_data_facts`) says. From the stored record, the newest stored profile
         run and the stored open data results only: no portal call. Of a profiled distribution only
-        `OPEN_DATA_DISTRIBUTION_KEYS` are kept, so never a column's values or a row. Three parameterised statements."""
+        `OPEN_DATA_DISTRIBUTION_KEYS` are kept and of a result's measures only `OPEN_DATA_MEASURE_KEYS`, so never a row
+        or a column's sampled values (the scope facts' dates, limits and up to 50 place codes are the most a step sees of
+        a column). Three parameterised statements."""
         s = str(slug)
         rows = self.query(
             "SELECT title, publisher, licence_id, attribution, share_alike, commercial, modified, record_json, retrieved_at "
@@ -491,8 +505,10 @@ class OdsReader:
             if a["step_key"] in results:        # the newest of each, as the dataset page reads it
                 continue
             measures = _json_dict(_json_dict(_json_dict(a.get("detail_json")).get("additionalProperties")).get("measures"))
+            keep = self.OPEN_DATA_MEASURE_KEYS.get(a["step_key"], ())
             results[a["step_key"]] = {"state": a.get("result_state") or "", "summary": a.get("summary") or "",
-                                      "measured_at": str(a.get("measured_at") or ""), "measures": measures}
+                                      "measured_at": str(a.get("measured_at") or ""),
+                                      "measures": {k: measures[k] for k in keep if k in measures}}
         return {"found": True, "record": record, "profile": profile, "results": results}
 
     def filesystem_walk_not_walked(self, slug: str, run_id: str) -> dict | None:

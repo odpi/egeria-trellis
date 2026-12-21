@@ -67,6 +67,10 @@ def test_the_record_profile_and_results_come_from_what_is_stored_with_no_portal_
         assert cell not in text, cell
     assert all(set(d) <= {"name", "format", "state", "words", "rows", "sample_ratio", "scope_facts"} for d in dists)
     assert got["results"]["od_cadence_kept"]["state"] and got["results"]["od_cadence_kept"]["summary"]
+    # a result's measures: the analysis's own named keys only, and none of them dropped
+    stored = store.registry.query_step_annotations("open_data", slug, "od_cadence_kept")[1][0]
+    kept = stored["detail"]["additionalProperties"]["measures"]
+    assert got["results"]["od_cadence_kept"]["measures"] == kept
 
 
 def test_before_any_profile_the_profile_is_none_and_nothing_has_run(store, listed, no_network):  # noqa: F811
@@ -100,3 +104,42 @@ def test_the_readers_stated_facts_are_read_as_resource_explorer_reads_them(extra
     record = {"extras": extras}
     want = coverage_of(record)
     assert OdsReader._open_data_stated(OdsReader.__new__(OdsReader), record) == {k: want[k] for k in ("period", "places", "cadence")}
+
+
+def test_a_result_keeps_only_its_analysiss_named_measures_and_an_unnamed_analysis_gives_none():
+    from trellis_analytics_re.ods import OdsReader
+
+    class Fake(OdsReader):
+        def __init__(self):
+            pass
+
+        def query(self, sql, params=()):
+            if "FROM open_data" in sql:
+                return [{"title": "T", "record_json": "{}"}]
+            if "FROM step_annotations" in sql:
+                detail = {"additionalProperties": {"measures": {"licences_read": 1, "judged": True, "extra": "x"}}}
+                return [{"step_key": "od_licence_usable", "result_state": "measured", "summary": "s", "measured_at": "t",
+                         "detail_json": json.dumps(detail)},
+                        {"step_key": "od_someday", "result_state": "measured", "summary": "s", "measured_at": "t",
+                         "detail_json": json.dumps(detail)}]
+            return []
+
+    got = Fake().open_data_facts("d")["results"]
+    assert got["od_licence_usable"]["measures"] == {"licences_read": 1, "judged": True}
+    assert got["od_someday"]["measures"] == {}
+
+
+@pytest.mark.parametrize("module", ["licence_usable", "cadence_kept"])
+def test_every_measure_an_analysis_can_store_is_named_for_the_reader(module):
+    """Read from the analysis's own source: every `measures={...}` key it writes is one the reader keeps."""
+    import ast
+    import importlib
+    import inspect
+
+    from trellis_analytics_re.ods import OdsReader
+
+    mod = importlib.import_module(f"resource_explorer.open_data.{module}")
+    written = {k.value for node in ast.walk(ast.parse(inspect.getsource(mod)))
+               if isinstance(node, ast.keyword) and node.arg == "measures" and isinstance(node.value, ast.Dict)
+               for k in node.value.keys if isinstance(k, ast.Constant)}
+    assert written and written <= set(OdsReader.OPEN_DATA_MEASURE_KEYS[mod.ANALYSIS_ID]), written
