@@ -22,7 +22,8 @@
 import { getStartCards, getStartCard, queueRepoScoutingScan, queueRepoReadCodeAgain, getFolderSurvey,
   queueFilesystemPress, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData,
   attachFilesystemRoot, runFilesystemStageSurvey, runDatabaseChain, runFilesystemWithPrerequisites,
-  removeInvestigationMember, withdrawPublishWait, acceptMountSource, startChangeCheck } from '/static/re-api.js';
+  removeInvestigationMember, withdrawPublishWait, acceptMountSource, startChangeCheck, listActivity } from '/static/re-api.js';
+import { watchRuns } from '/static/next/run-watch.js';
 import { CHECK_WORDS } from '/static/next/change-checks.js';
 import { kindNoun, kindTitle } from '/static/next/kind-names.js';
 import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, askMessage, runStageSurvey } from '/static/next/fs-stage-survey.js';
@@ -961,7 +962,7 @@ export async function runOverview(kind, slug, onLine = () => {}, run = '', steps
  *  refreshList, stop, filters, setFilters }: `ready` settles once every card's first read has come back. Timers stop
  *  by themselves once `host` no longer holds this page. */
 export function mountStart(host, deps = {}) {
-  const { investigation = '', onOpen = () => {}, onAdd = () => {}, onFilters = () => {}, flightMs = 10000, listMs = 30000,
+  const { investigation = '', onOpen = () => {}, onAdd = () => {}, onFilters = () => {}, flightMs = 10000, listMs = 30000, watchMs = 10000,
     concurrency = 4 } = deps;
   let f = { ...DEFAULT_FILTERS, ...(deps.filters || {}) };
   const heads = new Map();      // key -> list row
@@ -974,7 +975,7 @@ export function mountStart(host, deps = {}) {
   let pending = null;
   let spot = '';                // the card just registered from Start: shown once at the top, whatever the filters
   const alive = () => !!page && page.isConnected && host.contains(page);
-  const stop = () => { while (timers.length) clearInterval(timers.pop()); };
+  const stop = () => { while (timers.length) clearInterval(timers.pop()); watch?.stop(); };
   const cardEl = (key) => page && [...page.querySelectorAll('[data-start-card]')].find((el) => el.dataset.startCard === key);
   const items = () => [...heads.entries()].map(([key, head]) => ({ key, head, state: cardState(details.get(key), ui.get(key)),
     facts: cardFacts(details.get(key)) }));
@@ -1274,6 +1275,11 @@ export function mountStart(host, deps = {}) {
   })();
 
   if (flightMs) timers.push(setInterval(() => { if (alive()) refreshFlights(); else stop(); }, flightMs));
+  // W2c R1: a run that ends on any card's resource, wherever it was started, reads that card again.
+  const watch = watchMs ? watchRuns({ scope: () => 'start', read: () => listActivity(30), liveMs: watchMs, idleMs: watchMs, holdMs: 0,
+    alive: () => !page || alive(),
+    onEnded: (rows) => readAll([...new Set(rows.map((r) => cardKey(r.entity_type === 'database' ? 'db' : r.entity_type, r.entity_slug)))]
+      .filter((k) => heads.has(k) && !(ui.get(k) || {}).busy)) }) : null;
   if (listMs) timers.push(setInterval(() => { if (alive()) refreshList(); else stop(); }, listMs));
 
   /** Keep this page instead of mounting a new one (Start's read-back review: the perspective row and the sidebar chips

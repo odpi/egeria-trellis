@@ -1017,7 +1017,9 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     const d = t.closest('details');
     if (!d || d.open) enhanceTable(t);                 // every /next data table resizes (colresize.js)
   });
+  let busyWith = '';                               // the press running now: its own end reads and draws
   const paint = (busy = '') => {
+    busyWith = busy;
     const open = openMap();
     const typingIn = keyForm && keyForm.contains(host.ownerDocument.activeElement) ? host.ownerDocument.activeElement : null;
     const caret = typingIn && 'selectionStart' in typingIn ? [typingIn.selectionStart, typingIn.selectionEnd] : null;
@@ -1386,6 +1388,16 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   host.innerHTML = folderSurveyReadingHtml();
   await read();
   paint('');
+  // W2c R1: a run that ended elsewhere (another tab, the worker, a schedule) shows here by itself. The card reads again in
+  // place, unless a press here is running (its end does that) or someone is typing a key.
+  const doc = host.ownerDocument;
+  const onEnded = async (e) => {
+    if (!host.isConnected) { doc.removeEventListener('re:runs-ended', onEnded); return; }
+    if (e.detail?.slug !== slug || busyWith) return;
+    await read();
+    if (host.isConnected && !busyWith) paint('');
+  };
+  doc.addEventListener('re:runs-ended', onEnded);
   // How this stage's last survey ended when it did not finish (a step failed, or the server lost the run): said once.
   if (stage) {
     listActivity(30, { entityType: 'filesystem', entitySlug: slug }).then((rows) => {

@@ -115,6 +115,7 @@ import { toggleRfaDrawer } from '/static/next/rfa.js';
 import { openActivityPanel } from '/static/next/stages/activity.js';
 import { noticeActivity } from '/static/next/stages/activity.js';
 import { startActivityWatch } from '/static/next/activity-unread.js';
+import { watchRuns, midEdit, keepingPlace, offerNewResults } from '/static/next/run-watch.js';
 import { startRequested, mountStart, scrollToSection, filtersFromSearch as startFiltersFromSearch,
   filtersToSearch as startFiltersToSearch } from '/static/next/start-view.js';
 import { installHealthBanner, installBootstrapBanner, openConnectionPopover } from '/static/next/shell-status.js';
@@ -205,7 +206,7 @@ import {
   listProjects,
   listRfas,
   clearCache,
-  pollActivity,
+  pollActivity, followedHere,
   getActivityEntry,
   activityFailure,
   failureText,
@@ -7745,6 +7746,58 @@ export function activityWatchEntries(list = listActivity) {
   };
 }
 
+/* ── New results show by themselves (W2c R1) ───────────────────────────────
+ * One watcher for the resource on screen, whatever stage or tab it is on: a run that ends, wherever it was started,
+ * redraws the header and the pane from a fresh read. Start and an open work list are not one resource: Start follows its
+ * own cards (start-view.js), a work list its own batch. */
+export function watchedResource() {
+  if (state.view === 'start' || state.workListSlug || state.workListIndex || !state.selectedSlug) return '';
+  return `${apiEntityType(state.resourceType)}/${state.selectedSlug}`;
+}
+
+/** Read the resource's summary row again and redraw its header. A failed read leaves the header as it was. */
+async function refreshSelectedSummary(slug) {
+  if (state.resourceType === 'filesystem') { await refreshFilesystemSummary(slug); return; }
+  if (state.overview?.slug === slug) state.overview = null;           // read again by the pane's own header read
+  await refreshGroupsAndSidebar().catch(() => {});
+  const host = $('resource-header');
+  if (host && state.selectedSlug === slug) { host.innerHTML = resourceHeaderHtml(slug); bindResourceHeader(); }
+}
+
+export async function showEndedRuns(ended, scope) {
+  const slug = state.selectedSlug;
+  await refreshSelectedSummary(slug);
+  const still = () => watchedResource() === scope;
+  if (!still()) return;
+  const el = $('content');
+  if (['automate', 'investigation'].includes(state.stage)) return;                    // not about this resource's results
+  const chartsOnly = state.stage === 'understanding' && !stageTabsOn('understanding', state.resourceType);
+  if (!chartsOnly && ['disposition', 'context'].includes(state.subTab)) return;        // what people wrote, not results
+  const onSurvey = !chartsOnly && state.subTab === 'survey' && state.stage !== 'enrichment';
+  // A press on this page redraws what it changed, with its own words; drawing over it would lose them.
+  if (ended.every((r) => followedHere(r.id)) && !(onSurvey && state.resourceType === 'filesystem')) return;
+  const draw = async () => {
+    if (!still()) return;
+    if (onSurvey && state.resourceType === 'filesystem') {
+      // The file system card reads itself again in place: its folds, its last press's words and its forms stay.
+      el.ownerDocument.dispatchEvent(new CustomEvent('re:runs-ended', { detail: { slug } }));
+      await renderAnalysesIndexSection(slug, state.stage);
+      return;
+    }
+    await keepingPlace(el, () => loadPane());
+  };
+  if (midEdit(el)) { offerNewResults(el, draw); return; }
+  await draw();
+}
+
+function watchSelectedResource() {
+  return watchRuns({
+    scope: watchedResource,
+    read: (scope) => { const i = scope.indexOf('/'); return listActivity(10, { entityType: scope.slice(0, i), entitySlug: scope.slice(i + 1) }); },
+    onEnded: showEndedRuns,
+  });
+}
+
 export async function openRunsList(slug) {
   const el = openDialog('Runs', slug);
   const body = el.querySelector('#wl-detail-body');
@@ -11735,6 +11788,7 @@ async function start() {
     fetchEntries: activityWatchEntries(),
     openPanel: (opts) => openActivityPanel(opts),
   });
+  watchSelectedResource();
   await loadPane();
 }
 
