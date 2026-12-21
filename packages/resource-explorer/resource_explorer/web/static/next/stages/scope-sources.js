@@ -46,8 +46,11 @@ export function nodeSourceLine(node) {
  *  relations; counts from that survey are scoped to this credential". `thin` is true
  *  when the credential cannot see everything; the scoped sentence is only said then. */
 export function credentialLineText(cap, at, relTotal, relSelect) {
-  const thin = (relSelect ?? 0) < (relTotal ?? 0)
-    || (cap.schema_visible ?? 0) < (cap.schema_total ?? 0);
+  // A probe stored before a count was kept has no such count: its clause says so, never "0 of 0".
+  const both = (a, b) => a != null && b != null;
+  const schemas = both(cap.schema_visible, cap.schema_total);
+  const relations = both(relSelect, relTotal);
+  const thin = (relations && relSelect < relTotal) || (schemas && cap.schema_visible < cap.schema_total);
   const when = md(at) ? ` ${md(at)}` : '';
   // W40: said only when both logins are known and differ; never a password or key.
   const who = cap.connected_as || '(unknown)';
@@ -57,8 +60,8 @@ export function credentialLineText(cap, at, relTotal, relSelect) {
     : cap.credential_typed ? `${who} (a credential typed for that run; the stored login is ${stored})`
       : `${who} (not the stored login, ${stored}; the login may have changed since)`;
   const text = `RE's own survey${when}: connected as ${whoWords}, `
-    + `sees ${cap.schema_visible ?? 0} of ${cap.schema_total ?? 0} schemas, `
-    + `SELECT on ${relSelect ?? 0} of ${relTotal ?? 0} relations`
+    + `${schemas ? `sees ${cap.schema_visible} of ${cap.schema_total} schemas` : 'schemas it sees: not recorded'}, `
+    + `${relations ? `SELECT on ${relSelect} of ${relTotal} relations` : 'relations it can read: not recorded'}`
     + (thin ? '; counts from that survey are scoped to this credential' : '');
   return { text, thin };
 }

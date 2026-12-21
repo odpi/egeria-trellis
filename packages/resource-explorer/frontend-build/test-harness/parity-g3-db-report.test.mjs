@@ -365,3 +365,14 @@ test('the Views section names the PII keyword source of the survey it came from'
   const old = await setUp({});
   assert.equal(old.document.querySelector('[data-views-keyword-source]'), null);
 });
+
+test('a view with no complexity reads "not measured" throughout; SQL that could not be parsed reads "could not be read"', async () => {
+  const { document } = await setUp({ over: { views: { state: 'measured', run: RUN, reason: '', views: [
+    { ...VIEW, name: 'v_none', dependencies: [], complexity: {} },
+    { ...VIEW, name: 'v_bad', dependencies: [], complexity: { complexity_score: -1, portability_rating: 100, join_count: 0, cte_count: 0 } },
+    { ...VIEW, name: 'v_const', dependencies: [] }] } } });
+  const line = (n) => cells(document.querySelector(`[data-view="sales.${n}"]`).querySelector('[role="row"]'));
+  assert.equal(line('v_none'), 'sales.v_none not measured not measured not measured not measured');
+  assert.equal(line('v_bad'), 'sales.v_bad could not be read could not be read could not be read could not be read');
+  assert.match(line('v_const'), /no table dependency found$/, 'a view that was read and names no table');
+});

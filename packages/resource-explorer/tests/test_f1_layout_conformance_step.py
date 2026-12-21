@@ -379,3 +379,35 @@ def test_a_host_with_no_folders_read_runs_the_shipped_profiles_as_before():
     (b,) = _profiles(r)
     assert b["state"] == "checked" and b["default_configuration"] is True and b["overlays"] == []
     assert "non-default" not in r["summary"]
+
+def _nested_only(tmp_path):
+    """An owner's own profile whose only check is of folders inside a study: nothing at the top level is its business."""
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    (mine / "study-parts.yaml").write_text(
+        "profile_id: study-parts\nversion: 0.1.0\nstatus: proposed\napplies_to: any\n"
+        "roles: [component]\nrelevance: {primary: [component], supporting: [], hidden: []}\nrules: []\n"
+        "path_grammar:\n  - {id: PG-study, pattern: 'study-{n}', tokens: {n: {regex: '[0-9]+'}}, yields: study, basis: convention, "
+        "confidence: high, evidence: made up, tuned_on: [made up]}\n"
+        "allowed_only:\n  - {id: AO-study, under: [PG-study], files: [data.csv], basis: convention, confidence: high, evidence: made up}\n",
+        encoding="utf-8")
+    return mine
+
+
+def test_a_layout_that_covers_nothing_here_is_not_measured_never_100_percent(tmp_path):
+    """The recognizer scores nothing checked as 1.0."""
+    ods = OdsWithOwnProfiles([_nested_only(tmp_path)], rows=[_row("notes/todo.txt"), _row("notes/plan.txt")], chosen=("study-parts",))
+    (r,) = S.run(_inputs(ods))
+    (b,) = _profiles(r)
+    assert b["state"] == "checked" and b["checked"] == 0, b
+    assert b["score"] is None and b["headline"] == S.NOTHING_CHECKED_WORDS
+    assert r["state"] == "not_established" and "Findings" not in r["value"]
+    assert "100%" not in r["summary"] and r["summary"].startswith("not measured · ")
+
+
+def test_a_layout_that_covers_nothing_beside_one_that_checked_something_keeps_the_measured_result(tmp_path):
+    ods = OdsWithOwnProfiles([_nested_only(tmp_path)], rows=_bids(), chosen=("bids-dataset", "study-parts"))
+    (r,) = S.run(_inputs(ods))
+    by = {b["profile_id"]: b for b in _profiles(r)}
+    assert r["state"] == "measured" and by["bids-dataset"]["score"] is not None
+    assert by["study-parts"]["score"] is None and S.NOTHING_CHECKED_WORDS in r["summary"]

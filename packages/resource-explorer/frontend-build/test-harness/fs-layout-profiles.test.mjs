@@ -404,3 +404,14 @@ test('a shipped row whose id a profile of the owner\'s own reuses says so, and c
   assert.ok(sec.querySelector('[data-fs-layout-profile-row="beta-dataset"][data-fs-layout-source="user"][data-fs-layout-unavailable]'));
   assert.equal(sec.querySelector('[data-fs-layout-profile-row="alpha-sweep"] [data-fs-layout-note]'), null, 'no note where nothing reuses the id');
 });
+
+test('a block that checked nothing says so, with no score and no "findings 0", kept results included', async () => {
+  const { layoutResultHtml } = await import('/static/next/fs-layout-profiles.js');
+  const el = globalThis.document.createElement('div');
+  const b = checkedBlock({ score: 1, headline: '100% conformant; 0 findings', checked: 0, conformant: 0, findings_total: 0, rules: [], rules_more: 0 });
+  el.innerHTML = layoutResultHtml(STEP({ results: [RESULT({ summary: '', values: { ...RESULT().values, Profiles: JSON.stringify([b]) } })] }));
+  const block = el.querySelector('[data-fs-layout-block="alpha-sweep"]');
+  assert.equal(block.dataset.fsLayoutState, 'nothing_checked');
+  assert.match(block.textContent, /nothing was checked: this layout covers nothing/);
+  assert.doesNotMatch(block.textContent, /100%|findings 0|conformant/);
+});

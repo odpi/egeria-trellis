@@ -209,19 +209,22 @@ export function viewsSectionHtml(resp, { heading = true } = {}) {
   }
   const rows = views.map((v, i) => {
     const c = v.complexity || {};
-    const hasC = typeof c.complexity_score === 'number';
+    // -1 is the analyzer's own mark for SQL it could not parse; its other figures are then defaults, not measurements.
+    const unparsed = c.complexity_score === -1;
+    const hasC = typeof c.complexity_score === 'number' && !unparsed;
+    const absent = unparsed ? 'could not be read' : 'not measured';
     const deps = (v.dependencies || []);
     const key = `${v.schema}.${v.name}`;
     return {
       attrs: `data-view="${esc(key)}"`,
       cells: {
         name: `<span class="font-mono">${esc(key)}</span>`,
-        complexity: hasC ? `${esc(c.complexity_score)} of 100` : 'not measured',
-        portability: typeof c.portability_rating === 'number' ? `${esc(c.portability_rating)}%` : 'not measured',
-        joins: hasC ? `${esc(c.join_count ?? 0)} / ${esc(c.cte_count ?? 0)}` : 'not measured',
+        complexity: hasC ? `${esc(c.complexity_score)} of 100` : absent,
+        portability: typeof c.portability_rating === 'number' && !unparsed ? `${esc(c.portability_rating)}%` : absent,
+        joins: hasC ? `${esc(c.join_count ?? 0)} / ${esc(c.cte_count ?? 0)}` : absent,
         depends: deps.length
           ? `<span data-view-deps>${deps.map((d) => `<span class="mr-s1 inline-block font-mono">${esc(d)}</span>`).join('')}</span>`
-          : '<span data-view-deps>no table dependency found</span>',
+          : `<span data-view-deps>${hasC ? 'no table dependency found' : absent}</span>`,
       },
       after: `<div class="ml-s2 mt-[2px] flex flex-col gap-[2px]">
         <details data-view-sql="${i}"><summary class="cursor-pointer text-caveat text-accent-ink underline">SQL</summary>
