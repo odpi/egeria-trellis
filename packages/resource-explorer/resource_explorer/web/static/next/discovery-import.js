@@ -55,6 +55,7 @@ const view = {
   foundationsError: '',
   status: '',              // feedback line above the results table
   statusIsError: false,
+  listText: '',            // an address the dialog was opened with, to start the pasted list
   listStatus: '',          // separate feedback line for the from-list panel
   listStatusIsError: false,
   busy: false,
@@ -80,7 +81,11 @@ const HIDDEN_DISPOSITIONS = new Set(['abandoned', 'ignored']);
 
 /** Opens the dialog and kicks off the first render. The only export — every
  *  other function here is reached only from within the dialog it builds. */
-export async function openFindReposDialog() {
+/** `address`: a repository to offer, filled in under "From a list". It is not loaded or added until the person presses. */
+export async function openFindReposDialog({ address = '' } = {}) {
+  view.listText = address;
+  if (address) Object.assign(view, { mode: 'list', results: [], resultsSource: '', status: '', listStatus: '' });
+  if (address) view.selected.clear();
   const el = openDialog('Find and import candidate repos',
     'Search GitHub or load a list — nothing is registered until you select rows below',
     { wide: true });
@@ -246,7 +251,7 @@ function listPanelHtml() {
       </button>
     </div>
     <textarea data-list-text rows="4" placeholder="https://github.com/org/repo&#10;https://github.com/org/repo2"
-      class="mt-s2 w-full rounded-sm border border-rule bg-transparent px-2 py-[4px] font-mono text-caveat text-ink"></textarea>
+      class="mt-s2 w-full rounded-sm border border-rule bg-transparent px-2 py-[4px] font-mono text-caveat text-ink">${esc(view.listText)}</textarea>
     <div class="mt-s2 flex items-center gap-s2">
       <button data-act="load-pasted" class="cursor-pointer rounded-sm border border-accent bg-transparent px-s3 py-[3px] text-caveat text-accent-ink" ${view.busy ? 'disabled' : ''}
         >${view.busy ? 'Loading…' : 'Load pasted list'}</button>

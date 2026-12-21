@@ -139,6 +139,7 @@ import { openFindReposDialog } from '/static/next/discovery-import.js';
 // rule as discovery-import.js above. File systems register one by hand
 // (fs-register.js, Files step 1: the classic modal minus its Egeria fields).
 import { openFindDbServersDialog } from '/static/next/db-server-discovery.js';
+import { movedLineHtml } from '/static/next/project-moved.js';
 import { openRegisterFileSystemDialog } from '/static/next/fs-register.js';
 import { openDataRowsHtml, renderOpenDataPane, fetchOpenData, openFindOpenDataDialog } from '/static/next/open-data-kind.js';
 import { kindNoun as kindWord, kindTitle } from '/static/next/kind-names.js';
@@ -3623,14 +3624,14 @@ function renderStartPane(el) {
     filters: state.startFilters || {},
     onFilters: (f) => { state.startFilters = f; writeUrl(); },
     onOpen: (link) => openFromStart(link),
-    onAdd: (kind) => addResourceOfKind(kind),
+    onAdd: (kind, options) => addResourceOfKind(kind, options),
   });
 }
 
 /** "Add a resource": the kind's existing register flow, the same one the sidebar's Find button opens. A file system
  *  registered from here comes back to Start with its card at the top and in view (project owner, 2026-12-10). */
-function addResourceOfKind(kind) {
-  if (kind === 'repo') return openFindReposDialog();
+function addResourceOfKind(kind, options = {}) {
+  if (kind === 'repo') return openFindReposDialog(options);
   if (kind === 'db') return openFindDbServersDialog();
   if (kind === 'filesystem') return openRegisterFileSystemDialog({ onRegistered: (slug) => showNewOnStart('filesystem', slug) });
   if (kind === 'open_data') return openFindOpenDataDialog({ investigation: state.investigation });
@@ -4042,7 +4043,7 @@ export function resourceHeaderHtml(slug) {
         </button>
       </span>
     </div>
-    <div class="mt-s1 text-provenance text-ink-muted">${surveyed} · ${published}${state.resourceType === 'repo' && indexStateCueHtml(p, state.firstIndex?.lines?.[slug]) ? ` · ${indexStateCueHtml(p, state.firstIndex?.lines?.[slug])}` : ''}${state.resourceType === 'repo' && p && p.index_state === 'indexed' ? '<span data-reindex-host></span>' : ''}</div>${state.resourceType === 'repo' ? branchesLineHtml(ov) : ''}${(state.resourceType === 'filesystem' || state.resourceType === 'db') && p.description
+    <div class="mt-s1 text-provenance text-ink-muted">${surveyed} · ${published}${state.resourceType === 'repo' && indexStateCueHtml(p, state.firstIndex?.lines?.[slug]) ? ` · ${indexStateCueHtml(p, state.firstIndex?.lines?.[slug])}` : ''}${state.resourceType === 'repo' && p && p.index_state === 'indexed' ? '<span data-reindex-host></span>' : ''}</div>${state.resourceType === 'repo' ? movedLineHtml(ov?.moved) : ''}${state.resourceType === 'repo' ? branchesLineHtml(ov) : ''}${(state.resourceType === 'filesystem' || state.resourceType === 'db') && p.description
       ? `
     <div data-resource-description class="mt-s1 max-w-[70ch] whitespace-pre-line text-caveat text-ink-muted">${esc(p.description)}</div>` : ''}${state.resourceType === 'filesystem' ? reachHeaderHtml(p) : ''}
     ${credentialBanner}
@@ -4324,6 +4325,8 @@ export function bindResourceHeader() {
     bindFirstIndexDoor(el); ensureFirstIndexFresh();
     // The rebuild door (reindex.js, R2): drawn only once the admin-only progress read succeeds.
     bindReindexDoor(el); refreshReindexCue();
+    el.querySelector('[data-moved-add]')?.addEventListener('click', (e) => openFindReposDialog({ address: e.currentTarget.dataset.movedAdd }));
+    el.querySelector('[data-moved-open]')?.addEventListener('click', (e) => openFromStart({ type: 'repo', resource: e.currentTarget.dataset.movedOpen }));
   }
 
   // Classic's own "Open Investigation →" (index.html ~5779) just switches

@@ -92,6 +92,7 @@ test('the tab: joined on a file system\'s four stages only, and an old link open
 const MATCH = (m) => ({ class_match: { run: { words: 'words of the run', columns: 4, files: 2, catalog: { available: true }, verdicts: {}, matched: 0, ran_at: '2026-12-14T15:23:00', ...m } } });
 const PROFILE = (counts) => ({ file_profiles: { run: { words: 'words of the run', run_id: '2026-12-14T15:23:00', counts } } });
 const READ = (outcomes) => ({ narrative_docs: { run: { words: 'words of the run', ran_at: '2026-12-14T15:23:00', outcomes } } });
+const HASHED = (h) => ({ extensions: { surveyed_at: '2026-12-14T15:23:00', hashing: h } });
 const LOOKED = (d) => ({ discovery_contents: { ready: true, at: '2026-12-14T15:23:00', ...d } });
 for (const [id, name, view, state, words] of [
   ['match', "Egeria's data classes could not be read", MATCH({ catalog: { available: false, unavailable_reason: "Egeria's data classes could not be read" } }), 'cannot', /^Egeria's data classes could not be read$/],
@@ -109,6 +110,10 @@ for (const [id, name, view, state, words] of [
   ['narratives', 'files were read', READ({ read: 2 }), 'found'],
   ['contents', 'the walk found no files', LOOKED({ files: 0 }), 'none'],
   ['contents', 'the answer could not be read', LOOKED({ at: '', error: 'could not read the kinds of content: OSError: x' }), 'failed', /could not read the kinds of content/],
+  ['hashes', 'every file was unreadable', HASHED({ hashed_files: 0, unreadable_files: 3, coverage: { state: 'full', files: 3, words: 'full: 3 unreadable' } }), 'cannot', /3 unreadable/],
+  ['hashes', 'every file was unreadable, saved by an older version', HASHED({ hashed_files: 0, unreadable_files: 3 }), 'cannot'],
+  ['hashes', 'there was no file', HASHED({ hashed_files: 0, coverage: { state: 'full', files: 0, words: 'full' } }), 'none'],
+  ['hashes', 'some files were hashed', HASHED({ hashed_files: 2, unreadable_files: 1 }), 'found'],
   ['heads', 'the walk stopped at its limit', { narrative_heads: { at: '2026-12-14T15:23:00', files_read: 1000, folders: 9, stopped: true } }, 'part', /stopped at its read limit/],
 ]) {
   test(`${id}: ${name} is "${state}"`, async () => {
