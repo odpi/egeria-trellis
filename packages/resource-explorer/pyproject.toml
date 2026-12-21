@@ -258,9 +258,6 @@ dev = [
     # The S3 mock the reach mechanism's tests run against (no network, no real bucket).
     "moto[s3]>=5.0.0",
 ]
-phoenix = [
-    "arize-phoenix>=5.0.0",
-]
 redis = [
     "redis>=5.0.0",
 ]

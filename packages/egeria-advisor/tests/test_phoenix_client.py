@@ -12,6 +12,7 @@ from __future__ import annotations
 import socket
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -19,7 +20,9 @@ from advisor import phoenix_client
 
 
 @pytest.fixture(autouse=True)
-def _clear_cache():
+def _clear_cache(monkeypatch):
+    # No PHOENIX_* setting from this machine or CI: a test that wants one sets it.
+    monkeypatch.setattr("advisor.config.settings", SimpleNamespace(model_fields_set=set()))
     phoenix_client._reachability_cache.clear()
     phoenix_client._initialized = False
     yield
@@ -113,3 +116,30 @@ class TestInitPhoenixIsGated:
 
         monkeypatch.setattr("advisor.config.get_full_config", _boom)
         phoenix_client.init_phoenix()  # must return early on the _initialized guard, never reach _boom
+
+
+class TestTheDocumentedSettings:
+    CFG = SimpleNamespace(enabled=False, collector_endpoint="http://localhost:6006/v1/traces")
+
+    def _read(self, monkeypatch, cfg=CFG, **env):
+        from advisor.config import AdvisorSettings
+
+        for name in ("PHOENIX_ENABLE", "PHOENIX_COLLECTOR_ENDPOINT"):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setattr("advisor.config.settings", AdvisorSettings(_env_file=None))
+        return phoenix_client._enabled_and_endpoint(cfg)
+
+    def test_unset_leaves_advisor_yaml_in_charge(self, monkeypatch):
+        assert self._read(monkeypatch) == (False, "http://localhost:6006/v1/traces")
+
+    def test_they_win_over_advisor_yaml(self, monkeypatch):
+        assert self._read(monkeypatch, PHOENIX_ENABLE="true", PHOENIX_COLLECTOR_ENDPOINT="http://phoenix:6006/v1/traces") \
+            == (True, "http://phoenix:6006/v1/traces")
+        on = SimpleNamespace(enabled=True, collector_endpoint="http://localhost:6006/v1/traces")
+        assert self._read(monkeypatch, cfg=on, PHOENIX_ENABLE="false")[0] is False
+
+    @pytest.mark.parametrize("address", ["http://localhost:6006", "http://localhost:6006/"])
+    def test_an_address_with_no_path_gets_the_one_phoenix_takes_traces_at(self, monkeypatch, address):
+        assert self._read(monkeypatch, PHOENIX_COLLECTOR_ENDPOINT=address)[1] == "http://localhost:6006/v1/traces"

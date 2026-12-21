@@ -259,7 +259,7 @@ None of these are needed to run either app; all are off unless configured.
 | Prefect | `localhost:4200` | Real flow-run state, per-step logs and cancellation for survey steps | `make prefect-up` |
 | Kroki | `localhost:6002` | Server-rendered ER diagrams (database views only) | shared-infra compose |
 | MLflow | `localhost:5025` | Experiment tracking | `mlflow server --port 5025` |
-| Phoenix | `localhost:6006` | LLM tracing | `python -m phoenix.server.main` |
+| Phoenix | `localhost:6006` | LLM tracing | `uvx --from arize-phoenix==23.2.0 phoenix serve` |
 
 Prefect is **on by default** (`PREFECT_ENABLED=true`). With no Prefect server reachable, RE says so at startup
 and runs every step in-process; set `PREFECT_ENABLED=false` only if you will never use Prefect (the QuickStart
