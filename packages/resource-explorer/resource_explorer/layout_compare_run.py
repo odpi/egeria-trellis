@@ -139,6 +139,8 @@ def outcome_words(r: dict) -> tuple[str, str]:
         gap = (f"{c['known_gap']} known gap" if c.get("known_gap") is not None
                else (result.get("re_check") or {}).get("words") or lc.RE_NOT_RUN_WORDS)
         only = f" · {c['egeria_only']} only Egeria reports" if c.get("egeria_only") else ""
+        if c.get("not_listed"):
+            only += f" · {c['not_listed']} not in the part of the list Egeria kept"
         unchecked = " · full check not run" if "egeria_only" in c and c["egeria_only"] is None else ""
         return "ok", (f"{r.get('profile_id')}: {c.get('agree', 0)} agree · {gap} · "
                       f"{c.get('disagreement', 0)} disagreement{only}{unchecked}")
