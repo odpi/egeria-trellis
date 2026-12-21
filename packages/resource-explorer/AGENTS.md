@@ -28,7 +28,7 @@ All imports use `from resource_explorer.X import Y`. The package was ported from
 
 | Component | Package | Notes |
 |---|---|---|
-| Agent framework | `beeai-framework[rag]` | `RequirementAgent` with `@tool`-decorated functions |
+| Agent framework | `beeai-framework` | `RequirementAgent` with `@tool`-decorated functions |
 | Agent runtime | `agentstack-sdk` | A2A server |
 | Vector store | `pgvector` (PostgreSQL) | Multi-tenant via one table per collection, `resource_explorer` schema — shared with Egeria Advisor's `egeria_advisor` database |
 | Registry | PostgreSQL (default) / SQLite (fallback) | Same shared Postgres database, `resource_explorer` schema; `REGISTRY_DATABASE_URL` overrides to SQLite |
