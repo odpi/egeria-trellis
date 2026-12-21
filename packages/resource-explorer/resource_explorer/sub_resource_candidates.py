@@ -532,7 +532,8 @@ def section(registry, slug: str) -> dict:
     """Discovery's "Suggested as resources of their own": {"heading", "state", "words", "lines": [{locator, words, signals,
     bytes}], "more": [...], "groups": [{words, count, pattern, examples, signal}], "count", "note", "children"}. Never a
     silent zero. `locator` is the folder the "Make it a resource" press takes; a group has none. `children` are the folders
-    already made resources of their own (P1), said as such and not suggested again."""
+    already resources of their own, made from here (P1) or registered under their own path, said as such and not
+    suggested again."""
     from resource_explorer import discovery_contents
 
     # The made ones show whatever the candidates' state (a folder made a resource stays listed under its parent).
@@ -577,13 +578,15 @@ def _without(c: dict, made: set[str]) -> dict | None:
 
 
 def _children(registry, slug: str) -> list[dict]:
-    """The folders already made resources of their own (P1), each with the words to show. Never raises: a failed read
-    is logged and lists none, and the candidates still show."""
+    """The folders already resources of their own, made from here (P1) or registered under their own path, each with the
+    words to show. Never raises: a failed read is logged and lists none, and the candidates still show (the press asks
+    again, and does not register one twice)."""
     from resource_explorer import sub_resources
 
     try:
         kids = sub_resources.children_view(registry, slug)
         fs = registry.get_filesystem(slug)
+        separate = sub_resources.registered_inside(registry, fs) if fs else []
     except Exception:
         log.warning("%s: could not read its sub-resources", slug, exc_info=True)
         return []
@@ -591,6 +594,9 @@ def _children(registry, slug: str) -> list[dict]:
     for k in kids:
         k["words"] = (f"{k['locator']}: {k['name']}" if k["found"] is not False
                       else f"{k['locator']}: {k['name']} · folder not found in {name}'s newest file detail")
+    for r in separate:
+        how = f"made from {r['part_of']}" if r["part_of"] else "registered under its own path"
+        kids.append({**r, "found": None, "words": f"{r['locator']}: {r['name']} · {how}"})
     return kids
 
 
