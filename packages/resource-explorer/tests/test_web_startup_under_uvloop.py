@@ -53,6 +53,9 @@ def test_no_module_load_path_imports_pyegeria(tmp_path):
 
 
 def test_import_survives_nest_asyncio_apply_raising(tmp_path):
+    # Resource Explorer's install no longer brings nest_asyncio (pyegeria dropped it in 6.2.16, and nothing else here
+    # needs it). Where it is absent nothing can apply it, so there is nothing to guard.
+    pytest.importorskip("nest_asyncio", reason="nest_asyncio is not installed, so nothing can apply it")
     code = ("import nest_asyncio\n"
             "def boom(*a, **k): raise ValueError(\"Can't patch loop of type uvloop.Loop\")\n"
             "nest_asyncio.apply = boom\n"
