@@ -95,7 +95,8 @@ class TestSkipsAResourceWithFreshSummaries:
         readers = _wire_boards(monkeypatch)
         registry.write_board_summary(
             "database", "mydb", "db_classification",
-            {"id": "db_classification", "has_results": True, "stages": ["discovery"], "analyses": []},
+            {"id": "db_classification", "has_results": True, "stages": ["discovery"], "analyses": [],
+             analysis_mod.WORDS_FROM: analysis_mod._readers_version()},
         )
         result = runner.invoke(app, ["backfill-board-summaries", "mydb"])
         assert result.exit_code == 0, result.output
@@ -136,7 +137,7 @@ class TestContinuesPastAPerBoardFailure:
 
 
 class TestAllIteratesEveryRegistryResource:
-    def test_all_covers_databases_and_filesystems(self, runner, registry, monkeypatch):
+    def test_all_covers_databases_and_leaves_file_systems_which_are_read_live(self, runner, registry, monkeypatch):
         registry.register_filesystem(FileSystemEntity(
             slug="myfs", display_name="My FS", local_mount_point="/tmp/myfs",
         ))
@@ -144,21 +145,20 @@ class TestAllIteratesEveryRegistryResource:
         result = runner.invoke(app, ["backfill-board-summaries", "--all"])
         assert result.exit_code == 0, result.output
         assert "mydb" in result.output
-        assert "myfs" in result.output
-        # Each board's reader is shared across the fake analysis catalog for
-        # both entity_types in this test double, so call_count reflects both
-        # resources' boards having been visited.
-        assert readers["db_classification"].call_count == 2
-        assert readers["db_fingerprint"].call_count == 2
+        assert "myfs" not in result.output
+        assert readers["db_classification"].call_count == 1
+        assert readers["db_fingerprint"].call_count == 1
         assert registry.get_board_summary("database", "mydb", "db_classification") is not None
-        assert registry.get_board_summary("filesystem", "myfs", "db_classification") is not None
+        assert registry.get_board_summary("filesystem", "myfs", "db_classification") is None
+        one = runner.invoke(app, ["backfill-board-summaries", "myfs"])
+        assert one.exit_code == 0 and "nothing to backfill" in " ".join(one.output.split())
 
     def test_all_with_no_registered_resources_says_so(self, runner, monkeypatch, tmp_path):
         empty = ProjectRegistry(db_path=str(tmp_path / "empty.db"))
         monkeypatch.setattr("resource_explorer.registry.ProjectRegistry", lambda *a, **kw: empty)
         result = runner.invoke(app, ["backfill-board-summaries", "--all"])
         assert result.exit_code == 0, result.output
-        assert "No database or filesystem resources registered" in result.output
+        assert "No database resources registered" in result.output
 
 
 class TestArgumentValidation:

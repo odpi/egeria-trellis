@@ -25,6 +25,10 @@ export const STAGE_SURVEY_WORDS = {
   steps: (n) => `${n} step${n === 1 ? '' : 's'}`,
   // W2b part 3: each of the stage's own steps has its own press, beside the whole survey's.
   stepRun: 'Run',
+  // A step that can only say "nothing to read" until another has run offers both, in order.
+  stepNeeds: (first) => `needs ${first} first`,
+  stepRunBoth: 'Run both',
+  stepRunBothHelp: (words) => `Runs ${words.replace(/ · \d+ steps$/, '')}, as one run on the server.`,
   lastHashes: (words) => ` · last hash pass: ${words}`,
   stepRunHelp: (label) => `Runs only "${label}", as one run on the server: leaving the page does not stop it.`,
   askTitle: (label) => `Run the ${label} survey?`,
@@ -157,6 +161,20 @@ export const stagePlanOf = (plans, stage) => ((plans && plans.stages) || []).fin
 /** A step's label without its parenthesis: "Detail every file (names, sizes and times only)" is "Detail every file". */
 export const shortLabel = (label) => String(label || '').replace(/\s*\(.*\)\s*$/, '');
 
+/** A step's own press: Run; "Run both" when it needs another step first (said, never a Run that can only find nothing);
+ *  none, with the reason, where it cannot run here or running it again would say the same. */
+function stepPress(s, stage, busy) {
+  const W = STAGE_SURVEY_WORDS;
+  const need = s.needs_first;
+  if (s.no_run) return `<span data-fs-step-no-run class="text-ink-muted">${esc(s.no_run)}</span>`;
+  if (need && need.cannot) return `<span data-fs-step-cannot class="text-state-warn">${esc(need.cannot)}</span>`;
+  if (need) {
+    return `<span data-fs-step-needs class="text-ink">${esc(W.stepNeeds(need.label))}</span>
+      ${btn(`data-fs-step-both="${esc(need.for)}"`, W.stepRunBoth, !busy, W.stepRunBothHelp(need.words))}`;
+  }
+  return btn(`data-fs-step-run="${esc(s.id)}" data-fs-step-stage="${esc(stage)}"`, W.stepRun, !busy, W.stepRunHelp(s.label));
+}
+
 /** The block for one stage. `ui` = { busy, line, error, last } (`line`: the running step's own words; `last`: the words of
  *  the survey's last run when the page was closed mid-way). '' when the plan has no such stage. */
 export function stageSurveyHtml(plans, stage, ui = {}) {
@@ -171,7 +189,7 @@ export function stageSurveyHtml(plans, stage, ui = {}) {
   const extra = ui.stepExtra || {};
   const stepRows = steps.map((s) => `<li data-fs-stage-step="${esc(s.id)}" class="text-provenance">
       <span class="flex flex-wrap items-baseline gap-s2"><span>${esc(s.label)} · <span class="text-ink-muted">${esc(s.cost_words)}</span> · <span data-fs-stage-estimate class="text-ink-muted">${esc((s.estimate && s.estimate.words) || '')}</span></span>
-      ${btn(`data-fs-step-run="${esc(s.id)}" data-fs-step-stage="${esc(stage)}"`, W.stepRun, !busy, W.stepRunHelp(s.label))}</span>${
+      ${stepPress(s, stage, busy)}</span>${
   extra[s.id] ? `<div data-fs-stage-step-extra class="ml-s2 border-l border-rule pl-s3">${extra[s.id]}</div>` : ''}</li>`).join('');
   const known = (p.known || []).length ? `<div data-fs-stage-known class="mt-[2px] text-provenance text-ink-muted">${esc(W.known)}: ${esc(p.known.join(' · '))}</div>` : '';
   // T71-8d: Discovery answers "what is in here?": kinds of content, heaviest folders, layouts per sub-folder.

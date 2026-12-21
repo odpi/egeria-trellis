@@ -382,6 +382,7 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
     lead = _lead(fork)
     threshold = ask_threshold_seconds("filesystem")
     network = on_network_mount(registry, slug)
+    from resource_explorer import walk_mount as mounted
     from resource_explorer import walk_reuse
 
     out = []
@@ -408,6 +409,11 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
             steps.append({"id": s.id, "n": n, "label": s.label, "kind": s.kind, "press": s.press, "content": s.content,
                           "analysis_id": s.analysis_id, "catalog_id": s.catalog_id, "cost_class": cc,
                           "cost_words": cost_words(cc), "estimate": est})
+            first = step_first(registry, slug, s.id, files) if s.kind == "analysis" else None
+            if first:
+                steps[-1]["needs_first"] = first
+            if s.id == "permissions" and _ran(registry, slug, "fs_permissions") and mounted.faked(registry, slug):
+                steps[-1]["no_run"] = mounted.SAME_AGAIN
         measured_any = any(st["estimate"]["measured"] for st in steps)
         words = (_minutes_words(total) + ("" if all_measured else " for the measured steps; the rest not measured yet")
                  if measured_any else NOT_MEASURED_YET)
@@ -449,6 +455,31 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
 
 #: S8g B1: Match needs profiles, profiles need a walk, and no step can walk this file system here.
 CANNOT_WALK_WORDS = "needs every file detailed first, and that cannot be done here"
+
+
+def _ran(registry, slug: str, step_key: str) -> bool:
+    return bool(registry.query_step_annotations("filesystem", slug, step_key)[0])
+
+
+def step_first(registry, slug: str, step: str, files: int | None = None) -> dict | None:
+    """What a stage's own step needs run first: {for, label, words, reads}, {cannot} where nothing can run it here, or None
+    when it needs nothing now. Duplicate files with no content hashes: its own Run could only say there are none."""
+    from resource_explorer import step_prerequisites as sp
+
+    if step not in sp.PREREQUISITES:
+        return None
+    try:
+        need = sp.missing(registry, slug, step)
+        if not need:
+            return None
+        steps = sp.chain_steps(registry, slug, step)
+        return {"for": step, "label": steps[0]["label"], "words": sp.words(steps),
+                "reads": sp.reads_words(registry, slug, steps, files)}
+    except sp.CannotWalkHere as exc:
+        return {"cannot": str(exc)}
+    except Exception:
+        log.warning("%s: could not read what %s needs first", slug, step, exc_info=True)
+        return None
 
 
 def match_prerequisite(registry, slug: str, files: int | None = None) -> dict | None:

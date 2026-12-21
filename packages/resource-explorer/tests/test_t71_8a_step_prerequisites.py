@@ -93,7 +93,7 @@ def test_the_prerequisite_table():
     from resource_explorer import step_prerequisites as sp
 
     assert sp.PREREQUISITES == {"match-classes": ("profile",), "profile": ("walk",),
-                                "layout-compare": ("egeria-survey",)}
+                                "layout-compare": ("egeria-survey",), "duplicates": ("hashes",)}
     assert sp.READS_CONTENT == {"profile"}
 
     class Reg:

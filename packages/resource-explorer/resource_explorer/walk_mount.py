@@ -32,6 +32,12 @@ CHECKED_FROM = {
     "fs_permissions:world_readable_sensitive": ("fs_permissions", (0, 2, 0)),
     "fs_activity:fs_access_activity": ("fs_activity", (0, 3, 0)),
 }
+#: Said once, for a result the mount fakes: the values shown are this computer's, and another run gives the same.
+SAME_AGAIN = "running it again will not change this"
+FAKED_PLAIN = {
+    "SMB": "the {what} shown on this SMB share are set by this computer, not by the share",
+    "NFS": "the {what} shown on this NFS share are this computer's copy of the server's, and may be out of date",
+}
 RUN_AGAIN = "run again to check the mount"
 RUN_STEP_AGAIN = "run the step again to check the mount"
 
@@ -101,6 +107,37 @@ def _version(text) -> tuple[int, ...]:
         return ()
 
 
+def faked(registry, slug: str) -> str:
+    """The share's family ("SMB", "NFS") when what this file system's newest mount record says owners and modes are not the
+    files' own; '' when they can be measured or the mount is not known."""
+    try:
+        from trellis_analytics_re.ods import OdsReader
+
+        runs = registry.list_filesystem_walk_runs(slug)
+        m = OdsReader(registry.database_url).filesystem_mount(slug, str(runs[0]["run_id"]) if runs else "")
+    except Exception as exc:  # noqa: BLE001 -- not knowing the mount only leaves the press where it was
+        log.warning("%s: the mount could not be read (%s)", slug, type(exc).__name__)
+        return ""
+    return m["family"] if m["kind"] == "network" and m["family"] in FAKED_WHY else ""
+
+
+def _plain(row: dict) -> dict:
+    """A stored "not measured on an SMB mount" result in plain words, said once: its summary and its reason were the same
+    sentence. Worked out on the read, so a result an older version stored says it too."""
+    summary = str(row.get("summary") or "")
+    for family, why in FAKED_WHY.items():
+        head, tail = why.split("{what}")
+        start = f"not measured on {_a(family)} mount: "
+        if not summary.startswith(start) or tail not in summary:
+            continue
+        what = summary[len(start):summary.index(tail)]
+        said = f"{FAKED_PLAIN[family].format(what=what)}; {SAME_AGAIN}"
+        detail = row.get("detail") or {}
+        extra = {**(detail.get("additionalProperties") or {}), "resultStateReason": said}
+        return {**row, "summary": said, "explanation": said, "detail": {**detail, "additionalProperties": extra}}
+    return row
+
+
 def checked(entity_type: str, step_key: str, rows: list[dict]) -> list[dict]:
     """Stored rows as their readers may use them: a result that depends on the mount, from a version of its step that did
     not read it, is not established, keeps only which walk it was of, and says to run the step again. What the step could
@@ -108,7 +145,7 @@ def checked(entity_type: str, step_key: str, rows: list[dict]) -> list[dict]:
     if entity_type != "filesystem" or step_key not in CHECKED_FROM:
         return rows
     step, first = CHECKED_FROM[step_key]
-    return [r if _version(r.get("producer_version")) >= first or _state(r) not in ("measured", "nothing_found")
+    return [_plain(r) if _version(r.get("producer_version")) >= first or _state(r) not in ("measured", "nothing_found")
             else _unchecked(r, step) for r in rows]
 
 

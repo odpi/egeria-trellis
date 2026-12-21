@@ -51,7 +51,7 @@ MOUNT_AT = (("limits",), ("extensions", "limits"))
 #: D2/D7 bumped three steps; their version is named in the card's "step not installed here" sentence. The fixture keeps
 #: the versions it was recorded with: each new version is mapped back to its old one before the bytes are compared.
 STEP_VERSIONS_BUMPED = {"trellis-step-fs-activity 0.3.0": "trellis-step-fs-activity 0.2.1",
-                        "trellis-step-fs-duplicates 0.2.0": "trellis-step-fs-duplicates 0.1.1",
+                        "trellis-step-fs-duplicates 0.3.0": "trellis-step-fs-duplicates 0.1.1",
                         "trellis-step-fs-permissions 0.2.0": "trellis-step-fs-permissions 0.1.1",
                         # A layout that does not start at the folder is not scored: the step's version, and its description.
                         "trellis-step-fs-layout-conformance 0.4.1": "trellis-step-fs-layout-conformance 0.3.0",

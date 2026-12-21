@@ -1,6 +1,6 @@
 """The code: `run(inputs) -> results`. It owns the measurement and its reasons, and nothing else.
 
-From the newest walk run whose per-file rows RE kept: files whose size and SHA-256 are the same are one content.
+From the newest walk run that hashed, of those whose per-file rows RE kept (the newest run when none did): files whose size and SHA-256 are the same are one content.
 Two results, each for the whole file system and naming no file (a result can be published; the paths stay in
 Resource Explorer):
 
@@ -10,7 +10,9 @@ Resource Explorer):
 
 Never a silent zero:
 - no walk: ``not_established``;
-- no file hashed on the newest walk ("no hashes": hashing off, every file over the limit, ...): ``not_established``,
+- a walk after it that did not hash does not hide the hashes. A file whose size or time that later walk saw changed, or
+  that it no longer found, is left out and counted ("Files Changed Since"), and the result says which walk it is from;
+- no file hashed on any kept walk ("no hashes": hashing off, every file over the limit, ...): ``not_established``,
   naming why from the walk's own hash states;
 - no other registered file system has hashed files: ``not_established`` for the cross-file-system measure;
 - files the walk did not hash are counted on every result: a duplicate among them cannot be seen, and the result says
@@ -66,17 +68,34 @@ def _not_hashed_words(states: Counter) -> str:
     return ", ".join(f"{n:,} {_WHY.get(s, s)}" for s, n in states.most_common() if s != "hashed")
 
 
+def _current(hashed: list[dict], newest: list[dict], capped) -> list[dict]:
+    """The hashed rows a later walk saw unchanged (size and modified time). One it did not list is gone, unless that walk
+    may have stopped at a limit: then not listing it says nothing."""
+    seen = {r["file_path"]: (r.get("size_bytes"), r.get("modified_at") or "") for r in newest}
+    out = []
+    for r in hashed:
+        now = seen.get(r["file_path"])
+        if now == (r.get("size_bytes"), r.get("modified_at") or "") or (now is None and capped != 0):
+            out.append(r)
+    return out
+
+
 def run(inputs) -> list[dict]:
     slug = inputs.slug
-    runs = inputs.ods.filesystem_walk_runs(slug, limit=1)
+    runs = inputs.ods.filesystem_walk_runs(slug, limit=6)
     if not runs:
         why = "no walk has kept per-file rows for this file system yet"
         return [_absent(slug, why, "no walk yet"), _absent(slug, why, "no walk yet", ELSEWHERE)]
-    walk = runs[0]
+    walk = next((r for r in runs if int(r.get("hashed") or 0)), runs[0])
     rows = inputs.ods.filesystem_walk_files(slug, walk["run_id"])
     states = Counter(r.get("hash_state") or "not_attempted" for r in rows)
     hashed = [r for r in rows if r.get("hash_state") == "hashed"]
     not_hashed = len(rows) - len(hashed)
+    changed = 0
+    if walk is not runs[0]:
+        current = _current(hashed, inputs.ods.filesystem_walk_files(slug, runs[0]["run_id"]), runs[0].get("capped"))
+        changed = len(hashed) - len(current)
+        hashed = current
     if not hashed:
         why = (f"no file was hashed on the walk of {walk['run_id']}"
                + (f" ({_not_hashed_words(states)})" if rows else ": the walk found no files"))
@@ -95,6 +114,10 @@ def run(inputs) -> list[dict]:
     common = {"asOf": walk["run_id"], "Files Hashed": len(hashed), "Files Not Hashed": not_hashed,
               "Empty Files Not Compared": empty, "Files Walked": len(rows), "Coverage": coverage, "basis": CAVEAT}
     caveat = f"; {coverage}: {_n(not_hashed, 'file', 'files')} not hashed, so not compared" if not_hashed else ""
+    if walk is not runs[0]:
+        common = {**common, "Files Changed Since": changed}
+        caveat += (f"; from the hashes of the walk of {str(walk['run_id'])[:16].replace('T', ' ')}, the last that hashed"
+                   + (f"; {_n(changed, 'file', 'files')} changed or gone since, so not compared" if changed else ""))
     value = {**common, "Duplicate Sets": len(sets), "Files In Duplicate Sets": sum(sets.values()),
              "Redundant Files": copies, "Redundant Bytes": copy_bytes}
     if sets:
@@ -113,7 +136,7 @@ def _elsewhere(inputs, slug: str, walk: dict, hashed: list[dict], common: dict, 
     if not compared:
         others = len(found.get("peers") or [])
         why = ("no other registered file system has a walk with per-file rows" if not others else
-               f"none of the {others:,} other registered file systems has hashed files on its newest walk")
+               f"none of the {others:,} other registered file systems has hashed files on a kept walk")
         return _absent(slug, why, "no other file system's hashes to compare with", ELSEWHERE)
     keys = {(m["content_hash"], int(m["size_bytes"])) for m in found.get("matches") or []}
     mine = [r for r in hashed if (r["content_hash"], int(r.get("size_bytes") or 0)) in keys]

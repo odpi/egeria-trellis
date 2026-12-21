@@ -285,6 +285,38 @@ def test_duplicates_sets_copies_and_bytes_empty_files_apart(fs_steps_installed, 
     assert not leaks(out, ["a/x.csv", "big.bin", "h1"])
 
 
+def test_duplicates_after_a_lighter_walk_still_compares_the_last_hashes(fs_steps_installed, fs_registry):
+    """A walk that did not hash comes after one that did: the hashes stand, less the files that changed or went since."""
+    reg, url = fs_registry
+    names = ["a", "b", "c", "d"]
+    walk(reg, "tree", "2026-10-01T09:30:00", [row(n, size=100, digest="h1", state="hashed") for n in names])
+    walk(reg, "tree", "2026-10-02T00:00:00", [row("a", size=100, state="hashing_off"), row("b", size=100, state="hashing_off"),
+                                              row("c", size=101, state="hashing_off")])
+    a = run(url, "fs_duplicates")["fs_duplicates"]
+    v = a.resource_properties
+    assert state(a) == "measured" and v["Redundant Files"] == "1" and v["Files Changed Since"] == "2"
+    assert v["asOf"] == "2026-10-01T09:30:00"
+    assert "from the hashes of the walk of 2026-10-01 09:30, the last that hashed" in a.summary
+    assert "2 files changed or gone since, so not compared" in a.summary
+
+
+def test_duplicates_a_capped_later_walk_does_not_say_a_file_is_gone(fs_steps_installed, fs_registry):
+    reg, url = fs_registry
+    walk(reg, "tree", "2026-10-01T00:00:00", [row(n, size=100, digest="h1", state="hashed") for n in ("a", "b")])
+    walk(reg, "tree", "2026-10-02T00:00:00", [row("a", size=100, state="hashing_off")], capped=True)
+    v = run(url, "fs_duplicates")["fs_duplicates"].resource_properties
+    assert v["Redundant Files"] == "1" and v["Files Changed Since"] == "0"
+
+
+def test_duplicates_elsewhere_uses_the_other_systems_last_hashes(fs_steps_installed, fs_registry):
+    reg, url = fs_registry
+    walk(reg, "tree", "2026-10-01T00:00:00", [row("a", digest="h1", state="hashed")])
+    walk(reg, "other", "2026-10-01T00:00:00", [row("z", digest="h1", state="hashed")])
+    walk(reg, "other", "2026-10-02T00:00:00", [row("z", state="hashing_off")])
+    e = run(url, "fs_duplicates")["fs_duplicates_elsewhere"]
+    assert state(e) == "measured" and e.resource_properties["Files Also Elsewhere"] == "1"
+
+
 def test_duplicates_none_found_is_nothing_found_not_not_established(fs_steps_installed, fs_registry):
     reg, url = fs_registry
     walk(reg, "tree", "2026-10-01T00:00:00", [row("a", digest="h1", state="hashed"),

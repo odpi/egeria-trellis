@@ -310,7 +310,7 @@ class OdsReader:
     # ── a file system's walk rows (Files build step 1), as RE stores them ──
 
     #: RE keeps the newest five walk runs per file system (`walk_extensions.WALK_RUNS_KEPT`); a step reads at most that.
-    MAX_WALK_RUNS = 5
+    MAX_WALK_RUNS = 6      # five walks, and the newest that hashed when it is older than those
 
     #: How a stored walk says it stopped at a limit. RE stores `survey_data` as `json.dumps` text, so a capped walk's
     #: limits read `"capped": true`. A LIKE on that token is the one test both SQLite and Postgres answer the same way
@@ -318,7 +318,7 @@ class OdsReader:
     CAPPED_TOKEN = '%"capped": true%'
 
     def filesystem_walk_runs(self, slug: str, limit: int = 2) -> list[dict]:
-        """The latest `limit` (1..5) walk runs that kept per-file rows for a file system, newest first:
+        """The latest `limit` (1..6) walk runs that kept per-file rows for a file system, newest first:
         `[{"run_id", "led_by", "files", "bytes", "hashed", "with_mode", "with_access_time", "capped"}]`.
 
         `run_id` is the walk's own time. `capped` is 1 when the walk stopped at a limit, 0 when it walked to the end,
@@ -493,12 +493,13 @@ class OdsReader:
 
     def filesystem_hash_matches(self, slug: str, run_id: str) -> dict:
         """What the OTHER registered file systems hold of this run's content, by (hash, size), from each one's newest
-        walk run: `{"peers": [{filesystem_slug, run_id, hashed}], "matches": [{filesystem_slug, content_hash,
+        walk run that hashed (its newest walk run when none did): `{"peers": [{filesystem_slug, run_id, hashed}], "matches": [{filesystem_slug, content_hash,
         size_bytes, files}]}`. `peers` is every other file system with walk rows, so "no other file system has hashes"
         (nothing to compare) is told apart from "compared and found nothing". Empty files are never matched. Two
         parameterised statements."""
         s = normalize_slug(slug)
-        newest = ("SELECT filesystem_slug, MAX(run_id) AS run_id FROM filesystem_walk_files "
+        newest = ("SELECT filesystem_slug, COALESCE(MAX(CASE WHEN hash_state = 'hashed' THEN run_id END), MAX(run_id)) "
+                  "AS run_id FROM filesystem_walk_files "
                   "WHERE filesystem_slug <> ? GROUP BY filesystem_slug")
         peers = self.query(
             "SELECT o.filesystem_slug AS filesystem_slug, o.run_id AS run_id, "
