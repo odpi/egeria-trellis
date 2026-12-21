@@ -173,7 +173,11 @@ def profile_distribution(dist: dict, *, transport, catalog, workdir: Path, cap: 
     rows_read = cols[0]["record_ct"] if cols else 0
     values, sampled_rows, why = fcm.sample_values(path, ext)
     matches = _class_matches(label, cols, values, sampled_rows, why, catalog)
+    from resource_explorer.open_data import scope_facts
+
+    facts = scope_facts.of_file(path, ext, sample_ratio=ratio)      # read while the file is here: facts, never rows
     return {**row, "state": PROFILED, "bytes_read": len(data), "size_bytes": len(data), "sample_ratio": ratio,
+            "scope_facts": facts,
             "rows": rows_read, "columns": [_column(c) for c in cols],
             "fingerprint": fingerprint_of([c["column_name"] for c in cols]),
             "matches": matches[:MAX_MATCHES_KEPT], "matches_not_kept": max(0, len(matches) - MAX_MATCHES_KEPT),

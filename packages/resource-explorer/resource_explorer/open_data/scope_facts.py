@@ -1,0 +1,259 @@
+"""What an open dataset's own values say about its scope: small facts per column, never rows.
+
+Read from a distribution the profile has just downloaded (`profile.profile_distribution`), while the file is still on disk,
+and kept with that distribution's profile row as `scope_facts`. Three kinds of column are read:
+
+* **date** columns: the earliest and latest date, the grain the values themselves show (day, week, month, quarter, year,
+  or below a day), and the gaps between, counted in that grain. Placeholder dates (`PLACEHOLDER_DATES`) are left out of
+  the period and counted, each by its value;
+* **latitude** and **longitude** columns: the limits, and how many values fall outside the earth's;
+* **place code** columns (a country, region, county, postcode ...): how many distinct codes, and the codes themselves when
+  there are at most `MAX_CODES_KEPT`.
+
+A column is chosen by its type and its values, with its name only to break a tie (a year held as a whole number, a code
+held as text): the name tests are db_derived's own (`_name_suggests_date`, `_PLACE_NAME_TOKENS`), so a database and an
+open dataset read a column's name the same way.
+
+What was read is said, never assumed: `rows_read`, and `read` = "whole" or "part" from the profile's sample ratio. A
+part read makes every period "at least" this, never "this". Nothing here raises: a file that cannot be read again is a
+`not_measured` result with the reason.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+#: Dates that stand for "no date" in published data, left out of a period and counted. 1900-01-01 and 9999-12-31 are the
+#: common ones; 1899-12-30 and 1899-12-31 are spreadsheet day zero; 0001-01-01 is the smallest date many systems hold.
+PLACEHOLDER_DATES = ("0001-01-01", "1899-12-30", "1899-12-31", "1900-01-01", "9999-12-31")
+
+#: A column is read as dates when at least this share of its non-empty values parse as one.
+DATE_SHARE = 0.95
+#: The distinct codes kept with a place code column; above this only the count is kept.
+MAX_CODES_KEPT = 50
+#: The largest gaps kept per date column.
+MAX_GAPS_KEPT = 3
+#: Gaps are not counted when the period spans more steps of its grain than this (a daily column over centuries).
+MAX_PERIODS_COUNTED = 200_000
+
+GRAINS = ("sub-day", "day", "week", "month", "quarter", "year")
+
+MEASURED = "measured"
+NOT_MEASURED = "not_measured"
+
+_LAT_TOKENS = frozenset({"lat", "latitude"})
+_LON_TOKENS = frozenset({"lon", "lng", "long", "longitude"})
+_YEAR_TOKENS = frozenset({"year", "yr", "fiscal_year", "fy"})
+
+
+def _tokens(name: str) -> set[str]:
+    from resource_explorer.surveyors.database.db_derived import _tokenise_name
+
+    return set(_tokenise_name(name or ""))
+
+
+def _name_suggests_date(name: str) -> bool:
+    from resource_explorer.surveyors.database.db_derived import _name_suggests_date as by_name
+
+    return by_name(name or "")
+
+
+def _place_tokens() -> frozenset:
+    from resource_explorer.surveyors.database.db_derived import _PLACE_NAME_TOKENS
+
+    return _PLACE_NAME_TOKENS - _LAT_TOKENS - _LON_TOKENS - {"lng", "geom", "geography", "geo", "timezone", "tz",
+                                                            "address", "location", "locale", "locality", "site", "market"}
+
+
+def read_frame(path: Path, ext: str):
+    """The file's data frame, read as its profile read it. Raises what the parser raises; None for a format not read."""
+    from resource_explorer.surveyors.filesystem.file_profiles import frame_from_bytes
+
+    if ext == "parquet":
+        import pandas as pd
+
+        return pd.read_parquet(path)
+    return frame_from_bytes(Path(path).read_bytes(), ext)
+
+
+def of_file(path: Path, ext: str, *, sample_ratio: float = 1.0) -> dict:
+    """The scope facts of one downloaded file. Never raises."""
+    try:
+        df = read_frame(path, ext)
+    except Exception as exc:  # noqa: BLE001 -- said, never "found nothing"
+        return {"state": NOT_MEASURED, "words": f"could not read the file again for its scope: {type(exc).__name__}"[:200],
+                "columns": []}
+    if df is None:
+        return {"state": NOT_MEASURED, "words": f"format {ext} is not read for scope", "columns": []}
+    return of_frame(df, sample_ratio=sample_ratio)
+
+
+def of_frame(df, *, sample_ratio: float = 1.0) -> dict:
+    """The scope facts of a data frame: one entry per date, latitude, longitude or place code column."""
+    columns = []
+    for name in df.columns:
+        try:
+            fact = _column_fact(str(name), df[name])
+        except Exception as exc:  # noqa: BLE001 -- one odd column never hides the others
+            fact = {"column_name": str(name), "kind": "unread", "words": f"not read: {type(exc).__name__}"}
+        if fact:
+            columns.append(fact)
+    part = sample_ratio < 1.0
+    return {"state": MEASURED, "rows_read": int(len(df)), "read": "part" if part else "whole",
+            "sample_ratio": sample_ratio, "columns": columns,
+            "words": (f"{len(df):,} rows read" + (f", part of the file (ratio {sample_ratio:g})" if part else ", the whole file")
+                      + f" · {sum(1 for c in columns if c['kind'] == 'date')} date column(s)")}
+
+
+def _column_fact(name: str, series) -> dict | None:
+    import pandas as pd
+
+    values = series.dropna()
+    tokens = _tokens(name)
+    if values.empty:
+        return None
+    if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series):
+        if tokens & _LAT_TOKENS:
+            return _coordinate(name, "latitude", values, 90)
+        if tokens & _LON_TOKENS:
+            return _coordinate(name, "longitude", values, 180)
+        if tokens & _YEAR_TOKENS or name.lower() in _YEAR_TOKENS:
+            whole = values[(values == values.round()) & (values >= 1000) & (values <= 2999)]
+            if len(whole) >= DATE_SHARE * len(values):
+                return _years(name, whole.astype(int), len(values))
+        return None
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return _dates(name, pd.to_datetime(values, utc=True, errors="coerce"), len(values), basis="type")
+    text = values.astype(str).str.strip()
+    text = text[text != ""]
+    if text.empty:
+        return None
+    if text.str.match(r"^\d{4}-\d{2}(-\d{2})?([ T]\d{2}:\d{2}(:\d{2})?.*)?$|^\d{1,2}/\d{1,2}/\d{4}$").mean() >= DATE_SHARE \
+            or _name_suggests_date(name):
+        # A placeholder is taken out as text first: 9999-12-31 is past the last date pandas can hold, so parsed it would
+        # be lost, not counted.
+        placeholder = text.str[:10].isin(PLACEHOLDER_DATES)
+        held = {p: int(n) for p, n in text[placeholder].str[:10].value_counts().sort_index().items()}
+        parsed = _parse_dates(text[~placeholder])
+        if parsed.notna().sum() + int(placeholder.sum()) >= DATE_SHARE * len(text):
+            return _dates(name, parsed, len(text), placeholders=held,
+                          basis="values" if not _name_suggests_date(name) else "values and name")
+    if tokens & _place_tokens():
+        distinct = sorted(set(text))
+        return {"column_name": name, "kind": "place_code", "values_read": int(len(text)), "distinct": len(distinct),
+                "codes": distinct if len(distinct) <= MAX_CODES_KEPT else [],
+                "codes_kept": len(distinct) <= MAX_CODES_KEPT}
+    return None
+
+
+def _parse_dates(text):
+    import pandas as pd
+
+    iso = pd.to_datetime(text, errors="coerce", utc=True, format="ISO8601")
+    if iso.notna().mean() >= DATE_SHARE:
+        return iso
+    return pd.to_datetime(text, errors="coerce", utc=True, format="%m/%d/%Y")
+
+
+def _coordinate(name: str, kind: str, values, limit: float) -> dict:
+    inside = values[(values >= -limit) & (values <= limit)]
+    return {"column_name": name, "kind": kind, "values_read": int(len(values)),
+            "min": float(inside.min()) if len(inside) else None, "max": float(inside.max()) if len(inside) else None,
+            "out_of_range": int(len(values) - len(inside))}
+
+
+def _years(name: str, years, values_read: int) -> dict:
+    present = sorted(set(int(y) for y in years))
+    gaps = _gaps_between([(y,) for y in present], "year")
+    return {"column_name": name, "kind": "date", "basis": "whole numbers named as a year", "values_read": values_read,
+            "dated": int(len(years)), "not_dates": int(values_read - len(years)), "placeholders": {},
+            "earliest": str(present[0]), "latest": str(present[-1]), "grain": "year", **gaps}
+
+
+def _dates(name: str, parsed, values_read: int, *, basis: str, placeholders: dict | None = None) -> dict:
+    stamps = parsed.dropna()
+    day = stamps.dt.strftime("%Y-%m-%d")
+    # `placeholders` are those already taken out as text, so not in `parsed`; the rest are found here among the parsed.
+    held_as_text = sum((placeholders or {}).values())
+    placeholders = dict(placeholders or {})
+    for p in PLACEHOLDER_DATES:
+        if (day == p).any():
+            placeholders[p] = placeholders.get(p, 0) + int((day == p).sum())
+    real = stamps[~day.isin(PLACEHOLDER_DATES)]
+    dated = int(len(stamps)) + held_as_text
+    fact = {"column_name": name, "kind": "date", "basis": basis, "values_read": values_read, "dated": dated,
+            "not_dates": int(values_read - dated), "placeholders": dict(sorted(placeholders.items()))}
+    if real.empty:
+        return {**fact, "earliest": None, "latest": None, "grain": "", "periods_present": 0,
+                "words": "every date is a placeholder"}
+    grain = grain_of(real)
+    keys = sorted(set(_period_key(t, grain) for t in real))
+    return {**fact, "earliest": real.min().strftime("%Y-%m-%d"), "latest": real.max().strftime("%Y-%m-%d"),
+            "grain": grain, **_gaps_between(keys, grain)}
+
+
+def grain_of(stamps) -> str:
+    """The finest step the values themselves use: below a day when any carries a time of day, else year, quarter, month,
+    week (one weekday only) or day."""
+    if ((stamps.dt.hour != 0) | (stamps.dt.minute != 0) | (stamps.dt.second != 0)).any():
+        return "sub-day"
+    days = stamps.dt.normalize().drop_duplicates()
+    if (days.dt.day == 1).all():
+        if (days.dt.month == 1).all():
+            return "year"
+        if days.dt.month.isin([1, 4, 7, 10]).all() and len(days) > 1:
+            return "quarter"
+        return "month"
+    if len(days) > 2 and days.dt.weekday.nunique() == 1:
+        return "week"
+    return "day"
+
+
+def _period_key(t, grain: str) -> tuple:
+    if grain == "year":
+        return (t.year,)
+    if grain == "quarter":
+        return (t.year, (t.month - 1) // 3)
+    if grain == "month":
+        return (t.year, t.month - 1)
+    if grain == "week":
+        return (t.date().toordinal() // 7,)
+    return (t.date().toordinal(),)
+
+
+def _index(key: tuple, grain: str) -> int:
+    if grain == "quarter":
+        return key[0] * 4 + key[1]
+    if grain == "month":
+        return key[0] * 12 + key[1]
+    return key[0]
+
+
+def _label(i: int, grain: str) -> str:
+    from datetime import date
+
+    if grain == "year":
+        return str(i)
+    if grain == "quarter":
+        return f"{i // 4}-Q{i % 4 + 1}"
+    if grain == "month":
+        return f"{i // 12}-{i % 12 + 1:02d}"
+    if grain == "week":
+        return f"week of {date.fromordinal(i * 7).isoformat()}"
+    return date.fromordinal(i).isoformat()
+
+
+def _gaps_between(keys: list[tuple], grain: str) -> dict:
+    """The periods of `grain` between the first and last present that have no value. Below a day, gaps are not counted."""
+    if grain == "sub-day":
+        return {"periods_present": None, "periods_missing": None, "largest_gaps": [],
+                "gaps_words": "gaps are not counted below a day"}
+    idx = sorted(set(_index(k, grain) for k in keys))
+    span = idx[-1] - idx[0] + 1
+    if span > MAX_PERIODS_COUNTED:
+        return {"periods_present": len(idx), "periods_missing": None, "largest_gaps": [],
+                "gaps_words": f"gaps not counted: the period spans {span:,} {grain}s"}
+    runs = [(a, b) for a, b in zip(idx, idx[1:]) if b - a > 1]
+    runs.sort(key=lambda r: (-(r[1] - r[0]), r[0]))
+    return {"periods_present": len(idx), "periods_missing": span - len(idx),
+            "largest_gaps": [{"from": _label(a + 1, grain), "to": _label(b - 1, grain), "periods": b - a - 1}
+                             for a, b in runs[:MAX_GAPS_KEPT]]}
