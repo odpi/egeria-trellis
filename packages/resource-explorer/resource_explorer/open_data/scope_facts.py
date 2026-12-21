@@ -127,7 +127,11 @@ def _periods_by_place(df, columns: list[dict]) -> None:
     dated = [c for c in columns if c.get("kind") == "date" and c.get("earliest")]
     if not dated:
         return
-    main = max(dated, key=lambda c: c.get("dated") or 0)["column_name"]
+    chosen = max(dated, key=lambda c: c.get("dated") or 0)
+    main = chosen["column_name"]
+    # Each place is read in the order the whole column settled (03/04 day first), never settled again on its few rows.
+    basis = chosen.get("basis") or ""
+    order = "day" if "day first" in basis else "month" if "month first" in basis else ""
     for c in columns:
         if c.get("kind") != "place_code" or not c.get("codes_kept"):
             continue
@@ -135,7 +139,7 @@ def _periods_by_place(df, columns: list[dict]) -> None:
         by_code = {}
         for code in c["codes"]:
             rows = df[main][codes == code]
-            fact = _column_fact(main, rows) if len(rows) else None
+            fact = _column_fact(main, rows, order=order) if len(rows) else None
             if fact and fact.get("kind") == "date" and fact.get("earliest"):
                 by_code[code] = {"earliest": fact["earliest"], "latest": fact["latest"], "rows": len(rows)}
             else:
@@ -144,7 +148,7 @@ def _periods_by_place(df, columns: list[dict]) -> None:
         c["periods"] = {"column": main, "by_code": by_code}
 
 
-def _column_fact(name: str, series) -> dict | None:
+def _column_fact(name: str, series, *, order: str = "") -> dict | None:
     import pandas as pd
 
     values = series.dropna()
@@ -182,7 +186,7 @@ def _column_fact(name: str, series) -> dict | None:
         # be lost, not counted.
         placeholder = text.str[:10].isin(PLACEHOLDER_DATES)
         held = {p: int(n) for p, n in text[placeholder].str[:10].value_counts().sort_index().items()}
-        parsed, form, why = _parse_dates(text[~placeholder])
+        parsed, form, why = _parse_dates(text[~placeholder], order=order)
         if parsed is not None and parsed.notna().sum() + int(placeholder.sum()) >= DATE_SHARE * len(text):
             return _dates(name, parsed, len(text), placeholders=held,
                           basis=form + ("" if not _name_suggests_date(name) else ", and the column is named as a date"))
@@ -206,10 +210,11 @@ _FORMS = (("ISO dates", r"^\d{4}-\d{2}(-\d{2})?([ T]\d{2}:\d{2}(:\d{2})?.*)?$"),
 _SEPARATOR_WORDS = {"/": "slashes", "-": "dashes", ".": "dots"}
 
 
-def _parse_dates(text) -> tuple:
+def _parse_dates(text, *, order: str = "") -> tuple:
     """(parsed, the form in words, None) for the form most of the values have; (None, None, why) when that form cannot be
     read without a guess. Day and month (with a slash, a dash or a dot) are read only when some value has a day over 12
-    on one side and none on the other: otherwise 03/04/2020 could be either, and that is said."""
+    on one side and none on the other: otherwise 03/04/2020 could be either, and that is said. `order` ("day" or "month")
+    is an order already settled by the whole column, for reading a part of it (one place's rows)."""
     import pandas as pd
 
     if text.empty:                                   # every value was a placeholder: nothing left to parse
@@ -228,6 +233,8 @@ def _parse_dates(text) -> tuple:
         named = f"dates with {_SEPARATOR_WORDS[sep]}"
         first, second = parts[0].astype(float), parts[2].astype(float)
         first_over, second_over = (first > 12).any(), (second > 12).any()
+        if order and not (first_over and second_over):
+            first_over, second_over = order == "day", order == "month"
         if first_over and not second_over:
             return pd.to_datetime(text, errors="coerce", utc=True, format=f"%d{sep}%m{sep}%Y"), f"{named}, day first", None
         if second_over and not first_over:

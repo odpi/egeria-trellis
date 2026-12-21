@@ -185,3 +185,10 @@ def test_a_place_with_no_date_in_its_rows_says_so_and_more_than_the_cap_keeps_no
     assert by["South"] == {"earliest": None, "latest": None, "rows": 1, "words": "no date read in this place's rows"}
     many = pd.DataFrame({"admin1": [f"R{i}" for i in range(60)], "month": ["2020-01-01"] * 60})
     assert "periods" not in _one(many, "admin1")
+
+
+def test_a_place_is_read_in_the_day_and_month_order_the_whole_column_settled():
+    north = [f"{d:02d}/03/2021" for d in range(1, 29)]
+    df = pd.DataFrame({"admin1": ["North"] * 28 + ["South"] * 2, "date": [*north, "02/04/2021", "05/06/2021"]})
+    by = _one(df, "admin1")["periods"]["by_code"]
+    assert by["South"] == {"earliest": "2021-04-02", "latest": "2021-06-05", "rows": 2}
