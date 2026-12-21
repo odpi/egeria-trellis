@@ -46,6 +46,13 @@ class TestWhereTheyLive:
         assert "recordExportHref(slug, r.id, 'md')" in body and "recordExportHref(slug, r.id, 'csv')" in body
         assert "curateRecordHtml(r)" in body, "a catalogue record shows its steps inline"
         assert "No record has been written for this resource yet" in body
+        # A survey publish writes no record here, so an empty list cannot say "nothing published".
+        assert "nothing published" not in body
+
+    def test_an_empty_disposition_trail_names_the_resource_kind_and_claims_only_the_trail(self):
+        app = _app()
+        body = app[app.index("async function renderDispositionHistory("):app.index("function dispositionPickerHtml(")]
+        assert "No change of disposition has been recorded for this ${kindNoun(entityType)}." in body
 
 
 class TestTheThreeActsOnAReport:

@@ -117,7 +117,11 @@ function stubServer(calls) {
     }
     if (/\/api\/(databases|filesystems)\/[^/]+\/questions/.test(u)) return ok({ questions: [q] });
     if (/\/api\/analyses\/(repo|database|filesystem)(\?|$)/.test(u)) return ok([{ id: 'a1', display_name: 'Row counts' }]);
-    if (u.includes('/api/analyses/facts')) return ok({ states: {}, subjects: {} });
+    if (u.includes('/api/analyses/facts')) {
+      // Read, and holding nothing: a resource left out of `subjects` is one the server could not read.
+      const slugs = (new URL(u, 'https://x.invalid').searchParams.get('slugs') || '').split(',');
+      return ok({ states: {}, subjects: Object.fromEntries(slugs.map((x) => [x, []])) });
+    }
     if (u.includes('/api/work-lists/runs/batch')) return ok({ set_id: 'set-1', runs: [{}, {}], ...BATCH_EXTRA });
     if (u.includes('/api/work-lists/runs/sets/')) return ok({ counts: { succeeded: 2 }, finished: 2, total: 2, complete: true, unrecognised_states: [] });
     return ok({});

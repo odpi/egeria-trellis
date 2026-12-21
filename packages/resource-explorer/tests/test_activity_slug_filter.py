@@ -42,3 +42,25 @@ def test_entity_slug_narrows_to_that_slug(client):
 def test_entity_type_narrows_a_shared_slug_further(client):
     assert _ids(client.get("/api/activity/?entity_slug=a&entity_type=repo")) == ["r-a"]
     assert _ids(client.get("/api/activity/?entity_slug=a&entity_type=database")) == ["d-a"]
+
+
+def test_status_takes_one_word_or_several(client):
+    """An Activity button stands for more than one stored word: "error" is error and failed."""
+    import resource_explorer.web.routes.activity as routes
+    for eid, status in (("s-err", "error"), ("s-fail", "failed"), ("s-run", "running")):
+        routes._registry().write_activity(ActivityEntry(
+            id=eid, ts="2026-10-13T00:00:00", operation="survey", intent="assessment", entity_type="repo",
+            entity_slug="s", status=status))
+    assert _ids(client.get("/api/activity/?entity_slug=s&status=error")) == ["s-err"]
+    assert _ids(client.get("/api/activity/?entity_slug=s&status=error,failed")) == ["s-err", "s-fail"]
+    assert _ids(client.get("/api/activity/?entity_slug=s&status=,")) == []
+
+
+def test_status_not_finds_the_words_the_page_has_no_button_for(client):
+    import resource_explorer.web.routes.activity as routes
+    for eid, status in (("n-ok", "ok"), ("n-err", "error"), ("n-new", "a-word-added-later")):
+        routes._registry().write_activity(ActivityEntry(
+            id=eid, ts="2026-10-13T00:00:00", operation="survey", intent="assessment", entity_type="repo",
+            entity_slug="n", status=status))
+    assert _ids(client.get("/api/activity/?entity_slug=n&status_not=ok,error")) == ["n-new"]
+    assert _ids(client.get("/api/activity/?entity_slug=n&status_not=,")) == ["n-err", "n-new", "n-ok"]

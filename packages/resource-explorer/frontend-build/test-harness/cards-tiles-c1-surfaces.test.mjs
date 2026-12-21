@@ -254,3 +254,11 @@ test('At a glance (repository): the file count and the survey date are tiles tha
   const zero = document.createElement('div'); zero.innerHTML = g.repoHeadlineHtml({ total_curr: 0 });
   assert.equal(zero.querySelector('[data-tile-key="files"]').dataset.tileState, 'zero');
 });
+
+test('the analyses label leaves out a count the server did not give, as its tile does; a real 0 stays', async () => {
+  const none = await surveyPane({ defs: [], analyses: { analyses: [analysis(1)] } });
+  const label = text(none.content.querySelector('#analyses-index-section'));
+  assert.match(label, /^Analyses · 1 by name/, 'the label ends at the total');
+  const zero = await surveyPane({ defs: [], analyses: { analyses: [analysis(1)], counts: { never_run: 0, no_question: 0 } } });
+  assert.match(text(zero.content.querySelector('#analyses-index-section')), /Analyses · 1 · 0 not yet run · 0 no question asks/);
+});

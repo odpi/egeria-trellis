@@ -60,7 +60,7 @@ test('a status chip is sent to the server as status; "all" sends none', async ()
   const t = await open();
   t.q('[data-activity-status="error"]').click();
   await tick();
-  assert.equal(t.queries.at(-1).status, 'error');
+  assert.equal(t.queries.at(-1).status, 'error,failed', 'every stored word the button stands for');
   t.q('[data-activity-status="all"]').click();
   await tick();
   assert.equal('status' in t.queries.at(-1), false);
@@ -107,4 +107,27 @@ test('sinceValue is empty for any time', async () => {
   const mod = await import(`/static/next/stages/activity.js?t=${Math.random()}`);
   assert.equal(mod.sinceValue(''), '');
   assert.equal(mod.sinceValue('bogus'), '');
+});
+
+test('every status a row can carry has a button that shows it', async () => {
+  const words = ['ok', 'success', 'error', 'failed', 'running', 'queued', 'pending', 'triggered', 'cancelled',
+    'interrupted', 'partial', 'unconfirmed', 'refused', 'warning', 'a-word-added-later'];
+  const rows = words.map((w) => ({ ...ALL[0], id: `s-${w}`, status: w, summary: w }));
+  const t = await open({ responder: (q) => rows.filter((r) => (!q.status || q.status.split(',').includes(r.status))
+    && !(q.status_not || '').split(',').includes(r.status)) });
+  const seen = [];
+  for (const b of [...t.document.querySelectorAll('[data-activity-status]')].map((x) => x.dataset.activityStatus).filter((x) => x !== 'all')) {
+    t.q(`[data-activity-status="${b}"]`).click();
+    await tick();
+    seen.push(...[...t.document.querySelectorAll('[data-activity-id]')].map((r) => r.dataset.activityId.slice(2)));
+  }
+  assert.deepEqual(seen.sort(), [...words].sort(), 'each once, none under "all" alone');
+});
+
+test('the panel says it shows the latest, not every operation; a result with no count says so', async () => {
+  const t = await open({ responder: () => [{ ...ALL[0], annotations: [{ annotation_type: 'licence_check' }, { analysis_name: 'Health', count: 0 }] }] });
+  const said = t.document.querySelector('#activity-panel').textContent.replace(/\s+/g, ' ');
+  assert.match(said, /The latest operations recorded here, at most 300 at a time/);
+  assert.doesNotMatch(said, /Every scouting/);
+  assert.match(said, /licence_check: count not recorded · Health: 0/);
 });

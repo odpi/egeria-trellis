@@ -4085,7 +4085,8 @@ async function renderDispositionHistory(entityType, identifier, target = 'dispos
   if (!Array.isArray(rows) || !rows.length) {
     // Distinct from "no history was readable" above. Nothing has been set,
     // which is itself the answer.
-    el.textContent = 'No disposition has been recorded for this repo.';
+    // The current value is the picker's to show; this line is about its changes.
+    el.textContent = `No change of disposition has been recorded for this ${kindNoun(entityType)}.`;
     return;
   }
   // Oldest first, the same as the matrix's trail: the point is the
@@ -5314,7 +5315,7 @@ export async function renderRecords(slug, entityType) {
   try { recs = (await listRecords(slug, entityType)).records || []; }
   catch (err) { host.innerHTML = `<span class="text-state-warn">The records could not be read: ${esc(err.message)}</span>`; return; }
   if (slug !== state.selectedSlug) return;
-  if (!recs.length) { host.textContent = 'No record has been written for this resource yet — nothing published, nothing written down.'; return; }
+  if (!recs.length) { host.textContent = 'No record has been written for this resource yet.'; return; }
   const scopeAct = await scopeActState(entityType, slug);
   if (slug !== state.selectedSlug) return;
   host.innerHTML = recs.map((r) => {
@@ -5783,6 +5784,16 @@ function producesTypes(c) {
   return [...seen];
 }
 
+/** Why a definition's "produces" line has no types: its steps could not be read, some step's types are not known here
+ *  (a step this Resource Explorer does not register, or an Egeria step whose types its catalog does not give), or
+ *  every step is known and declares none. */
+function producesNoneWords(c) {
+  const steps = c.steps || [];
+  if (!steps.length) return c.error ? 'not known: its steps could not be read' : 'not stated';
+  return (c.unregistered_steps || []).length || !steps.every((s) => Array.isArray(s.annotation_types))
+    ? 'not stated' : 'its steps declare no result types';
+}
+
 /** A run that failed because the database is not cataloged in Egeria (the
  *  executor's own two sentences, the same ones Classic matched). */
 const NOT_CATALOGED_RE = /no stored Egeria asset guid|is not yet cataloged in Egeria|is not yet published to Egeria|uncataloged database|unpublished database/i;
@@ -5858,7 +5869,8 @@ function definitionRunBlockHtml(c) {
 }
 
 export function surveyRowHtml(c) {
-  const steps = (c.steps || []).length || c.step_count || 0;
+  // null: not known (the definition could not be read, and the catalog gave no count). Never "0 steps".
+  const steps = (c.steps || []).length || (c.step_count ?? null);
   const produces = producesTypes(c);
   // One survey definition is one card (PLAN-CARDS-AND-TILES.md): the title and the step count in the header, the
   // buttons at the top right, the run line and the rest in the body, the definition's name and history as the footer.
@@ -5874,7 +5886,8 @@ export function surveyRowHtml(c) {
     state: runNeedsYou(c) ? 'needs_you' : 'ordinary',
     attrs: `data-def-row="${esc(c.qualified_name || '')}"`,
     title: esc(c.display_name || c.qualified_name),
-    meta: `<span class="tnum">${steps} step${steps === 1 ? '' : 's'}${
+    meta: `<span class="tnum">${steps === null ? (c.error ? 'its steps could not be read' : 'step count not known')
+      : `${steps} step${steps === 1 ? '' : 's'}`}${
       // Point 2 (SPEC-THE-STAGE-PAGE.md): the axis tiering itself turns on --
       // "4 steps · 2 fetch" beside "7 steps · none fetch" reads as peers with
       // one that fetches twice and one that doesn't. `fetch_steps` is not on
@@ -5886,7 +5899,7 @@ export function surveyRowHtml(c) {
       ${c.description ? `<div class="text-caveat text-ink-muted">${esc(onePurpose(c.description))}</div>` : ''}
       ${c.no_catalog_question ? `<div data-def-no-question class="mt-[2px] text-provenance text-ink-muted"><span class="font-glyph" aria-hidden="true">${GLYPH_STATES.undecided_count.glyph}</span> ${esc(c.no_catalog_question)}</div>` : ''}
       <div class="mt-[2px] text-provenance text-ink-muted">produces · ${
-        produces.length ? `<span class="font-mono">${produces.map((t) => esc(t)).join(', ')}</span>` : 'nothing declared'}</div>
+        produces.length ? `<span class="font-mono">${produces.map((t) => esc(t)).join(', ')}</span>` : producesNoneWords(c)}</div>
       ${engineNoteHtml(c)}
       ${definitionRunBlockHtml(c)}
       ${coordinatedRunShown(c) ? '' : `<div class="tnum mt-[2px] text-caveat">${lastRunHtml(c)}</div>`}
@@ -6895,9 +6908,11 @@ async function renderAnalysesIndexSection(slug, stage) {
   // controls at the top right of the card.
   host.innerHTML = `
     <div class="mb-s3 text-caps uppercase tracking-caps text-ink-muted">Analyses ·
-        <span class="tnum">${rows.length}</span> ·
-        <span class="tnum">${data.counts?.never_run ?? 0}</span> not yet run ·
-        <span class="tnum">${data.counts?.no_question ?? 0}</span> no question asks</div>
+        <span class="tnum">${rows.length}</span>${
+      // A count the server did not give is left out, as the tile beside it says "not measured": never a 0.
+      [[data.counts?.never_run, 'not yet run'], [data.counts?.no_question, 'no question asks']]
+        .filter(([n]) => typeof n === 'number').map(([n, w]) => ` ·
+        <span class="tnum">${n}</span> ${w}`).join('')}</div>
     ${cardHtml({
     attrs: 'data-analyses-card',
     actions: sortChips,
