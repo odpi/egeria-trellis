@@ -187,7 +187,9 @@ class TestNotEstablishedBoardsReadAsSuch:
 
     def test_board_state_key_recognizes_not_established_results(self):
         body = _fn("function boardStateKey(entry)")
-        assert "a.results && a.results.state === 'not_established'" in body
+        # The state is read from a library step's `_status` first, then from the result itself.
+        assert "a.results._status.state) || a.results.state" in body
+        assert "said(a) === 'not_established'" in body
         assert "return 'not_established';" in body
 
     def test_not_established_check_runs_before_the_plain_measured_fallthrough(self):
