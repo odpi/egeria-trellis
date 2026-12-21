@@ -95,7 +95,7 @@ test('an earlier capped hash pass still shows, with its walk, after a walk that 
     coverage: { state: 'capped', words: 'capped: covers 5% of bytes · hashed 2 of 6 files' } });
   const li = host.querySelector('[data-fs-stage-step="hashes"]');
   assert.match(text(li), /covers 5% of bytes/);
-  assert.match(text(li), /from the hash pass of 2026-11-30 .*the walk after it did not hash/);
+  assert.match(text(li), /from the hash pass of 2026-11-30 08:00 UTC; the walk after it did not hash/);
   assert.ok(li.querySelector('[data-fs-hash-override-act]'), 'Go beyond the limits is offered');
 });
 

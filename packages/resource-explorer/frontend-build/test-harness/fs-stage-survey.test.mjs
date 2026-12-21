@@ -95,11 +95,12 @@ test('each stage shows its own survey: the cost before it starts, then one press
   assert.equal(text(runBtn(s.host, 'scouting')), 'Run the Scouting survey');   // T71-8c: one survey press per stage
   assert.match(text(block.querySelector('[data-fs-stage-cost]')), /^before it starts: not measured yet$/);
   assert.equal(s.host.querySelectorAll('[data-fs-stage-survey]').length, 1, 'only this stage\'s survey');
-  assert.ok(s.host.querySelector('[data-fs-act="survey"]'), 'the single Survey press stays on the card');
+  // W2c D5: a step is pressed on its own row, once: the card draws no second press for it.
+  assert.ok(s.host.querySelector('[data-fs-stage-step] [data-fs-step-run]'), 'a step has its own Run');
   const a = await setUp('assessment');
   assert.equal(text(runBtn(a.host, 'assessment')), 'Run the Assessment survey');
   const steps = [...a.host.querySelectorAll('[data-fs-stage-step]')].map(text);
-  assert.deepEqual(steps.map((t) => t.split(' · ')[0]), ['Content hashes', 'Permissions']);
+  assert.deepEqual([...a.host.querySelectorAll('[data-fs-step-label]')].map(text), ['Content hashes', 'Permissions']);
   assert.match(steps[0], /content · reads at most 64 KB · not measured yet/);
   const none = await setUp('');
   assert.equal(none.host.querySelectorAll('[data-fs-stage-survey]').length, 0, 'no stage: no stage survey');

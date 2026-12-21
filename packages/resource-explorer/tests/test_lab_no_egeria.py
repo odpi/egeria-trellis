@@ -502,7 +502,7 @@ def test_r2_setting_lab_while_an_egeria_survey_runs_succeeds_and_says_so(api, re
     r = client.patch("/api/filesystems/lake", json={"lab_no_egeria": True}, headers=headers)
     assert r.status_code == 200, r.text
     assert r.json()["lab_no_egeria"] is True
-    assert r.json()["note"] == f"an Egeria action is still running ({nsr.FOLDER_SURVEY_QN}); cancel it from Survey & analyses"
+    assert r.json()["note"] == f"an Egeria action is still running ({nsr.FOLDER_SURVEY_QN}); cancel it from the survey tab"
     # nothing was cancelled: the run is still the newest, in flight
     assert registry.list_native_survey_runs("filesystem", "lake")[0]["engine_action_guid"] == "ea-lab-1"
 

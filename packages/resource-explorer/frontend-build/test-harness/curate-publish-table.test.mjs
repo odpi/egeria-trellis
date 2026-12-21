@@ -242,7 +242,7 @@ test("the question row never says 'the figures above' for an analysis whose figu
   const lines = readEnvelope({ analysis_ids: ['fs_lead', 'fs_permissions'] },
     { facts: [fact('fs_permissions'), fact('fs_lead', { headline: 'Three owners.' })], answerable: true }, esc, esc);
   assert.ok(!/figures above/.test(lines.caveat), lines.caveat);
-  assert.match(lines.caveat, /fs_permissions has no written summary and is not shown here — see Survey & analyses/);
+  assert.match(lines.caveat, /fs_permissions has no written summary and is not shown here — see the survey tab/);
   // alone, its raw measures ARE the answer line, and the caveat may say so
   const alone = readEnvelope({}, { facts: [fact('fs_permissions')], answerable: true }, esc, esc);
   assert.match(alone.caveat, /fs_permissions has no written summary — the figures above are the raw measures/);
@@ -256,7 +256,7 @@ test("a library step whose value is nested measures shows no figures, and the ro
   const lines = readEnvelope({ analysis_ids: ['fs_activity'] }, { facts: [nested], answerable: true }, esc, esc);
   assert.equal(lines.answer, '');
   assert.ok(!/figures above/.test(lines.caveat), lines.caveat);
-  assert.match(lines.caveat, /fs_activity has no written summary and is not shown here — see Survey & analyses/);
+  assert.match(lines.caveat, /fs_activity has no written summary and is not shown here — see the survey tab/);
 });
 
 test("a derived row says what it was derived from, not a second identical date (F18)", async () => {

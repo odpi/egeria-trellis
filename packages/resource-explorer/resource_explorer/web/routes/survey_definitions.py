@@ -323,7 +323,7 @@ def list_definitions() -> list[dict]:
 
 
 #: What a card says when no catalog question is scoped to its definition (the absence is shown, not filtered).
-NO_CATALOG_QUESTION_WORDS = "no catalog question yet · run from Survey & analyses"
+NO_CATALOG_QUESTION_WORDS = "no catalog question yet · run from the survey tab"
 
 
 @router.get("/{entity_type}/{slug}/candidates")

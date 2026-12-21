@@ -124,14 +124,15 @@ def test_the_press_is_offered_only_when_the_server_would_run_it(reg):
         return next(s for s in st.plan(reg, "box", fork)["stages"] if s["stage"] == "discovery")
 
     assert dc.ready(reg, "box") is False
-    assert folder_survey_view(reg, "box")["discovery_contents"] == {"ready": False}
+    assert folder_survey_view(reg, "box")["discovery_contents"] == {"ready": False, "at": ""}
     assert disc()["contents_press"] == ""
     reg.add_filesystem_walk_files("box", "2026-12-13T10:00:00", _tree())
     assert dc.ready(reg, "box") is True
-    assert folder_survey_view(reg, "box")["discovery_contents"] == {"ready": True}
+    assert folder_survey_view(reg, "box")["discovery_contents"] == {"ready": True, "at": ""}
     assert disc()["contents"] == ["kinds of content and layouts: not looked at yet"]
     assert disc()["contents_press"] == "discovery-contents"
     dc.run(reg, "box", ranker=_fake_ranker())
+    assert folder_survey_view(reg, "box")["discovery_contents"]["at"], "the row says when it was looked at"
     assert disc()["contents_press"] == "", "once it has run, the card's own press runs it again"
 
 

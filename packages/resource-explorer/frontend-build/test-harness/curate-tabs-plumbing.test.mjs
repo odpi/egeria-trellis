@@ -73,9 +73,11 @@ afterEach(async () => {
 /* ── gate OFF: byte-identical to main ────────────────────────────────── */
 
 // What main shows: Context on Enrichment only, Schema Inventory and Table preview on a database only.
+// W2c D5: a file system's four survey stages hold their results in the survey tab.
+const joined = (stage, kind) => kind === 'filesystem' && ['scouting', 'discovery', 'assessment', 'analysis'].includes(stage);
 const MAIN_IDS = (stage, kind) => [
   ...(stage === 'enrichment' ? ['context'] : []),
-  'questions', 'survey', 'by_analysis', 'disposition',
+  'questions', 'survey', ...(joined(stage, kind) ? [] : ['by_analysis']), 'disposition',
   ...(kind === 'db' ? ['schema_inventory', 'value_profile', 'table_preview'] : []),
 ];
 const MAIN_LABEL = { context: 'Context', questions: 'Questions', survey: 'Survey & analyses', by_analysis: 'By analysis', disposition: 'Disposition', schema_inventory: 'Schema Inventory', value_profile: 'Value profile', table_preview: 'Table preview' };
@@ -93,7 +95,7 @@ for (const kind of ['repo', 'db', 'filesystem']) {
       assert.ok(html.startsWith('<div class="mb-s4 flex flex-wrap items-baseline gap-s3 font-heading text-subtab">'), 'rail wrapper unchanged');
       assert.ok(html.endsWith('</div>'), 'nothing after the rail');
       const labels = [...html.matchAll(/>([^<>]+)<\/(?:span|button)>/g)].map((m) => m[1]);
-      assert.deepEqual(labels, MAIN_IDS(stage, kind).map((id) => MAIN_LABEL[id]));
+      assert.deepEqual(labels, MAIN_IDS(stage, kind).map((id) => (id === 'survey' && joined(stage, kind) ? 'Survey & Results' : MAIN_LABEL[id])));
     });
   }
 }

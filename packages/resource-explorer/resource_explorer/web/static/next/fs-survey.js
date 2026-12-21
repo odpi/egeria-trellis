@@ -38,6 +38,7 @@ import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystem
 import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, followChain, findRunningPress, chainRunOf, CHAIN_PRESSES } from '/static/next/fs-press-queue.js';
 import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, askMessage, lastRunWords, runStageSurvey, promoteFormHtml, promoteBody } from '/static/next/fs-stage-survey.js';
 import { getSubResourceOptions, makeSubResource } from '/static/re-api.js';
+import { stepResult, derivedStepOf, storedTime } from '/static/next/fs-step-results.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
 import { LAYOUT_STEP, LAYOUT_WORDS, COMPARE_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, layoutAnswer, layoutRows, layoutBodyHtml, folderLinksHtml, wireLayoutPicks, UNITS_SHOWN } from '/static/next/fs-layout-profiles.js';
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
@@ -68,6 +69,9 @@ export const FOLDER_SURVEY_WORDS = {
   leadRe: "this is the folder survey: Resource Explorer leads here and lists every file's name, size and time",
   leadEgeria: "adds to Egeria's survey: a row for each file, owners and README heads · content hashes are their own step, on Assessment",
   stageHeading: (label) => `${label} steps`,
+  // W2c D5: the presses that are not a step of the list (attach, publish, read back).
+  alsoHere: 'Also here',
+  contentsFirst: 'detail every file first (Scouting)',
   // W2b part 3: an override offer drawn on Assessment's capped steps leaves this pointer on the file detail.
   overrideElsewhere: 'a pass beyond the limits is offered on Assessment, on its content-hash step',
   check: 'Check again',
@@ -206,8 +210,6 @@ export const clock = (iso) => {
   const ms = whenMs(iso);
   return Number.isNaN(ms) ? '' : new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 };
-/** The day and time of a walk. */
-const walkTime = (iso) => `${day(iso)} ${clock(iso)}`.trim();
 /** Whole days since a stored time, or null when it cannot be read. */
 const wholeDays = (iso) => { const d = daysSince(iso); return d == null ? null : Math.floor(d); };
 const num = (n) => (typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('en-US') : dash);
@@ -239,6 +241,8 @@ export function reachLineHtml(reach, keptNote = '') {
  *  above it: 'loose' (mt-s3), 'tight' (mt-s2) or 'none' (its wrapper spaces it); literal branches, so the CSS build
  *  and test_tailwind_next_class_coverage see each class. */
 function sectionHtml(key, open, heading, answer, attrs, body, space = 'loose') {
+  // W2c D5: inside a step's row, which is the fold and gives the answer: the heading and the body, drawn open.
+  if (open === 'flat') return `<div data-fs-section="${esc(key)}" ${attrs} class="mt-s2"><div class="text-caps uppercase tracking-caps text-ink-muted">${esc(heading)}</div>${body}</div>`;
   return `<details data-fs-section="${esc(key)}" ${attrs} class="${space === 'tight' ? 'mt-s2' : space === 'none' ? '' : 'mt-s3'}"${open ? ' open' : ''}>
     <summary class="cursor-pointer" data-fs-section-summary><span class="text-caps uppercase tracking-caps text-ink-muted">${esc(heading)}</span>${
   answer ? `<span class="text-caveat text-ink-muted" data-fs-section-answer> · ${esc(answer)}</span>` : ''}</summary>
@@ -439,6 +443,30 @@ function overrideHtml(o) {
     <button type="button" data-fs-hash-override-act="start" title="${esc(W.overrideHelp)}" class="rounded-sm border border-rule px-s2 py-[1px] text-caveat text-ink hover:border-rule-strong">${esc(W.overridePress)}</button></div>`;
 }
 
+/** What the newest hash pass covered, and what it left out. */
+function hashDetailHtml(h) {
+  const W = FOLDER_SURVEY_WORDS;
+  const notHashed = W.notHashed(h.over_limit_files, h.secret_named_files, h.symlink_files, h.unreadable_files);
+  return `${h.budget_words ? `<div data-fs-measures-hash-budget class="text-caveat text-state-warn"><span class="font-glyph" aria-hidden="true">⚠</span> ${esc(h.budget_words)}</div>` : ''}
+    <div class="text-provenance text-ink-muted" data-fs-measures-hash>${esc(h.off ? W.hashesOff : W.hashed(h.hashed_files, h.limit_bytes))}${h.from_walk ? ` · <span data-fs-hash-from>${esc(W.hashesFrom(storedTime(h.from_walk)))}</span>` : ''}${notHashed ? ` · ${esc(notHashed)}` : ''}</div>
+    ${!h.off && h.coverage ? `<div class="text-provenance ${h.coverage.state === 'capped' ? 'text-state-warn' : 'text-ink-muted'}" data-fs-measures-hash-coverage="${esc(h.coverage.state)}">${esc(h.coverage.words)}</div>` : ''}`;
+}
+
+/** The folders that describe themselves: each narrative file's own words, as a proposal. */
+function narrativesHtml(narr, notShown = 0, ns = {}) {
+  const W = FOLDER_SURVEY_WORDS;
+  return `<div class="mt-s2" data-fs-narratives>
+      <div class="text-caps uppercase tracking-caps text-ink-muted">Folders that describe themselves</div>
+      ${narr.length ? narr.map((n) => `<div class="mb-[2px] text-caveat" data-fs-narrative>
+        <span class="break-words text-ink">${esc(n.folder || '(root)')}</span>
+        <span class="text-ink-muted" title="${esc(n.file || '')}"> · ${esc(W.narrativeLine(n.stated_by, day(n.modified_at)))}${n.licence ? ` · license ${esc(n.licence)}` : ''}</span>
+        <div class="break-words text-provenance text-ink-muted">${esc(n.title || '')}${n.description ? ` · ${esc(n.description)}` : ''} · ${esc(W.proposal)}</div></div>`).join('')
+      : `<div class="text-provenance text-ink-muted">${esc(W.noNarratives)}</div>`}
+      ${notShown ? `<div class="text-provenance text-ink-muted">and ${num(notShown)} more</div>` : ''}
+      ${ns.stopped_at_read_cap ? `<div class="text-provenance text-state-warn">stopped after ${num(ns.read_cap)} files read · not every folder was looked at</div>` : ''}
+    </div>`;
+}
+
 export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null, override = null) {
   const W = FOLDER_SURVEY_WORDS;
   if (!ext) return `<div data-fs-measures data-fs-measures-state="none" class="mt-s3 text-caveat text-ink-muted">${esc(W.measuresHeading)} · ${esc(W.noMeasures)}</div>`;
@@ -457,7 +485,6 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null, o
       : W.detailKept), ext.published ? ext.measures_pending : 0));
   const notWalked = Object.entries(ext.not_walked_by_name || {}).map(([n, c]) => `${n} ×${num(c)}`).join(', ');
   const modes = Object.entries(ext.modes || {}).slice(0, 8).map(([m, c]) => `${m} ×${num(c)}`).join(', ');
-  const notHashed = W.notHashed(h.over_limit_files, h.secret_named_files, h.symlink_files, h.unreadable_files);
   const narr = ext.narratives || [];
   const ns = ext.narratives_summary || {};
   const attrs = `data-fs-measures data-fs-measures-state="measured" data-fs-measures-led="${esc(ext.led_by)}"`;
@@ -485,24 +512,13 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null, o
       ${own && own.words ? `<div data-fs-measures-ownership="caveat" class="text-caveat text-ink-muted">${esc(`owners and modes: ${own.words}`)}</div>` : ''}`}
       ${statRow('Not entered', notWalked || 'none')}
     </div>
-    ${h.budget_words ? `<div data-fs-measures-hash-budget class="text-caveat text-state-warn"><span class="font-glyph" aria-hidden="true">⚠</span> ${esc(h.budget_words)}</div>` : ''}
-    <div class="text-provenance text-ink-muted" data-fs-measures-hash>${esc(h.off ? W.hashesOff : W.hashed(h.hashed_files, h.limit_bytes))}${h.from_walk ? ` · <span data-fs-hash-from>${esc(W.hashesFrom(walkTime(h.from_walk)))}</span>` : ''}${notHashed ? ` · ${esc(notHashed)}` : ''}</div>
-    ${!h.off && h.coverage ? `<div class="text-provenance ${h.coverage.state === 'capped' ? 'text-state-warn' : 'text-ink-muted'}" data-fs-measures-hash-coverage="${esc(h.coverage.state)}">${esc(h.coverage.words)}</div>` : ''}
+    ${hashDetailHtml(h)}
     ${!h.off && h.coverage && h.coverage.state === 'capped' ? overrideHtml(override) : ''}
     ${(f.largest_folders || []).length ? measureTableHtml('largest', 'Heaviest folders', ['Folder', 'Depth', 'Files', 'Size'],
       f.largest_folders.map((x) => [x.path, num(x.depth), num(x.files), fmtBytes(x.bytes)])) : ''}
     ${(f.depth_histogram || []).length ? measureTableHtml('depths', 'By depth', ['Depth', 'Folders', 'Files', 'Size'],
       f.depth_histogram.map((x) => [String(x.depth), num(x.folders), num(x.files), fmtBytes(x.bytes)])) : ''}
-    <div class="mt-s2" data-fs-narratives>
-      <div class="text-caps uppercase tracking-caps text-ink-muted">Folders that describe themselves</div>
-      ${narr.length ? narr.map((n) => `<div class="mb-[2px] text-caveat" data-fs-narrative>
-        <span class="break-words text-ink">${esc(n.folder || '(root)')}</span>
-        <span class="text-ink-muted" title="${esc(n.file || '')}"> · ${esc(W.narrativeLine(n.stated_by, day(n.modified_at)))}${n.licence ? ` · license ${esc(n.licence)}` : ''}</span>
-        <div class="break-words text-provenance text-ink-muted">${esc(n.title || '')}${n.description ? ` · ${esc(n.description)}` : ''} · ${esc(W.proposal)}</div></div>`).join('')
-      : `<div class="text-provenance text-ink-muted">${esc(W.noNarratives)}</div>`}
-      ${ext.narratives_not_shown ? `<div class="text-provenance text-ink-muted">and ${num(ext.narratives_not_shown)} more</div>` : ''}
-      ${ns.stopped_at_read_cap ? `<div class="text-provenance text-state-warn">stopped after ${num(ns.read_cap)} files read · not every folder was looked at</div>` : ''}
-    </div>`);
+    ${narrativesHtml(narr, ext.narratives_not_shown, ns)}`);
 }
 
 /** Walk measures' rows: its narratives; a table (heaviest folders, by depth) collapses it whatever the count. */
@@ -587,6 +603,33 @@ export function priceLineHtml(price, lead = '') {
 
 const STEP_GLYPH = { measured: '●', nothing_found: '○', not_established: '◌', not_applicable: '–' };
 
+/** One derived step: its results in its own words, or that it has not run or is not installed. */
+function derivedStepHtml(s) {
+  const W = FOLDER_SURVEY_WORDS;
+  const head = `<span class="font-medium text-ink">${esc(s.name)}</span>`;
+  if (!s.installed) {
+    return `<li data-fs-step="${esc(s.step)}" data-fs-step-state="not_installed" class="text-provenance">${head} · <span class="text-state-warn">${esc(s.missing_reason)}</span></li>`;
+  }
+  if (!s.run) {
+    return `<li data-fs-step="${esc(s.step)}" data-fs-step-state="not_run" class="text-provenance">${head} · <span class="text-ink-muted">${esc(W.notRun)}</span></li>`;
+  }
+  // W2b G-5: a step whose measures answer in the same words is said once (two "not established · no content hashes"
+  // read as the step listed twice).
+  const seen = new Set();
+  const results = (s.results || []).filter((r) => {
+    const k = [r.state, r.state_words, r.summary, r.reason, r.published ? 1 : 0].join('\u0001');
+    if (seen.has(k)) return false;
+    seen.add(k); return true;
+  }).map((r) => {
+    const absent = r.state === 'not_established' || r.state === 'not_applicable';
+    return `<div data-fs-result="${esc(r.measure)}" data-fs-result-state="${esc(r.state || 'no_envelope')}">
+      <span class="font-glyph" aria-hidden="true">${STEP_GLYPH[r.state] || '?'}</span> ${esc(r.state_words || '')} · ${esc(plainWords(r.summary))}${r.published ? ` <span data-fs-result-published class="text-ink-muted">· ${esc(W.derivedPublished(r.published.report_guid))}</span>` : ''}
+      ${absent && r.reason && !String(r.summary || '').includes(r.reason) ? `<div class="ml-s3 text-ink-muted">${esc(plainWords(r.reason))}</div>` : ''}</div>`;
+  }).join('');
+  return `<li data-fs-step="${esc(s.step)}" data-fs-step-state="run" class="text-provenance">${head} · <span class="text-ink-muted">${esc(W.derivedAt(day(s.run)))}</span>${
+    results ? `<div data-fs-step-body class="ml-s2 border-l border-rule pl-s3">${results}</div>` : ''}</li>`;
+}
+
 /** Files build step 6: the derived steps' stored results, each in the step's own words (state words, summary, and the
  *  reason when it could not measure). A step never run is "not run yet"; an uninstalled one names its package. */
 export function derivedHtml(derived, fold = null) {
@@ -595,30 +638,7 @@ export function derivedHtml(derived, fold = null) {
   if (derived.error) return `<div data-fs-derived data-fs-derived-state="error" class="mt-s3 text-provenance text-state-warn">${esc(derived.error)}</div>`;
   const steps = derived.steps || [];
   if (!steps.length) return '';
-  const rows = steps.map((s) => {
-    const head = `<span class="font-medium text-ink">${esc(s.name)}</span>`;
-    if (!s.installed) {
-      return `<li data-fs-step="${esc(s.step)}" data-fs-step-state="not_installed" class="text-provenance">${head} · <span class="text-state-warn">${esc(s.missing_reason)}</span></li>`;
-    }
-    if (!s.run) {
-      return `<li data-fs-step="${esc(s.step)}" data-fs-step-state="not_run" class="text-provenance">${head} · <span class="text-ink-muted">${esc(W.notRun)}</span></li>`;
-    }
-    // W2b G-5: a step whose measures answer in the same words is said once (two "not established · no content hashes"
-    // read as the step listed twice).
-    const seen = new Set();
-    const results = (s.results || []).filter((r) => {
-      const k = [r.state, r.state_words, r.summary, r.reason, r.published ? 1 : 0].join('\u0001');
-      if (seen.has(k)) return false;
-      seen.add(k); return true;
-    }).map((r) => {
-      const absent = r.state === 'not_established' || r.state === 'not_applicable';
-      return `<div data-fs-result="${esc(r.measure)}" data-fs-result-state="${esc(r.state || 'no_envelope')}">
-        <span class="font-glyph" aria-hidden="true">${STEP_GLYPH[r.state] || '?'}</span> ${esc(r.state_words || '')} · ${esc(plainWords(r.summary))}${r.published ? ` <span data-fs-result-published class="text-ink-muted">· ${esc(W.derivedPublished(r.published.report_guid))}</span>` : ''}
-        ${absent && r.reason && !String(r.summary || '').includes(r.reason) ? `<div class="ml-s3 text-ink-muted">${esc(plainWords(r.reason))}</div>` : ''}</div>`;
-    }).join('');
-    return `<li data-fs-step="${esc(s.step)}" data-fs-step-state="run" class="text-provenance">${head} · <span class="text-ink-muted">${esc(W.derivedAt(day(s.run)))}</span>${
-      results ? `<div data-fs-step-body class="ml-s2 border-l border-rule pl-s3">${results}</div>` : ''}</li>`;
-  }).join('');
+  const rows = steps.map(derivedStepHtml).join('');
   return sectionHtml('derived', !fold || fold.open, W.derivedHeading, derivedAnswer(steps), 'data-fs-derived', `
     <div class="text-provenance text-ink-muted">${esc(W.derivedKept)}</div>
     <ul class="m-0 list-none p-0">${rows}</ul>`);
@@ -826,18 +846,27 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
   // and Duplicate files (which compares those hashes). Scouting's walk measures keep a one-line pointer.
   const capped = !!(view && (((view.extensions || {}).hashing || {}).coverage || {}).state === 'capped' && !((view.extensions || {}).hashing || {}).off);
   const hashFrom = ((((view && view.extensions) || {}).hashing) || {}).from_walk;
-  const fromWords = hashFrom ? ` · ${W.hashesFrom(walkTime(hashFrom))}` : '';
-  const coverage = capped ? `<div data-fs-step-coverage class="text-provenance text-state-warn">${esc((view.extensions.hashing.coverage.words || '') + fromWords)}</div>` : '';
-  const offer = capped ? `${coverage}${view.hash_override || view.hash_override_error || view.hash_override_line
-    ? overrideHtml({ offer: view.hash_override, error: view.hash_override_error, line: view.hash_override_line }) : ''}` : '';
-  const hashCoverage = (((view && view.extensions) || {}).hashing || {}).off ? null : ((((view && view.extensions) || {}).hashing || {}).coverage || null);
-  const stageUiAll = { ...(stageUi || {}), busy: !!busy, coverage: hashCoverage,
-    stepExtra: stage === 'assessment' && offer ? { hashes: offer, 'hashes-beside': offer, duplicates: offer }
-      : stage === 'assessment' && hashCoverage && hashCoverage.words
-        ? Object.fromEntries(['hashes', 'hashes-beside'].map((k) => [k, `<div data-fs-step-coverage class="text-provenance text-ink-muted">${esc(hashCoverage.words + fromWords)}</div>`]))
-        : {} };
+  const fromWords = hashFrom ? ` · ${W.hashesFrom(storedTime(hashFrom))}` : '';
+  const override = capped && (view.hash_override || view.hash_override_error || view.hash_override_line)
+    ? overrideHtml({ offer: view.hash_override, error: view.hash_override_error, line: view.hash_override_line }) : '';
+  const own = stage && STAGE_ACTS[stage] ? STAGE_ACTS[stage] : null;
+  const plan = own ? stagePlanOf(view && view.stage_surveys, stage) : null;
+  const steps = (plan && plan.steps) || [];
+  // W2c D5: each step once, with its last result, its detail and its press. The rest of the card is what no step covers.
+  const rows = Object.fromEntries(steps.map((s) => [s.id, { r: stepResult(view, s, plan), detail: stepDetailHtml(view, s, plan, { publishNote, read, layout, keptNote, lead: reach.surveyor === 'Resource Explorer' ? W.leadRe : '' }),
+    open: open && `step:${s.id}` in open ? !!open[`step:${s.id}`] : false,
+    // The offer to hash beyond the limits sits on the steps the cap limits (G-3); Duplicate files says what was hashed too.
+    extra: !capped ? '' : isHashStep(s) ? override
+      : s.id === 'duplicates' ? `<div data-fs-step-coverage class="text-provenance text-state-warn">${esc((view.extensions.hashing.coverage.words || '') + fromWords)}</div>${override}` : '',
+    off: s.id === 'walk' && !surveyOn && !busy ? surveyWhy || surveyLabel
+      : s.id === 'contents' && view && view.discovery_contents && !view.discovery_contents.ready ? W.contentsFirst : '' }]));
+  const stageUiAll = { ...(stageUi || {}), busy: !!busy, rows };
+  const covered = new Set(steps.flatMap((s) => (s.kind === 'check' ? ['check'] : s.kind === 'press' ? [s.press] : [])));
+  const derivedCovered = steps.length && ((derivedOf(view && view.derived, stage === 'analysis' ? 'analysis' : 'assessment') || {}).steps || [])
+    .every((d) => steps.some((s) => s.analysis_id === d.analysis_id));
+  if (derivedCovered) covered.add('derive');
   // W2b G-1: does this stage have a survey block to hold the rest? (stageSurveyHtml draws nothing without a plan)
-  const hasStageBlock = !!stage && !!stageSurveyHtml(view && view.stage_surveys, stage, stageUiAll);
+  const hasStageBlock = !!plan;
   // Every press the card can offer now, in its usual order; a stage page shows its own and folds the rest (T71-8c).
   const presses = [
     ['check', btn('check', busy === 'check' ? W.checking : W.check, !busy, W.checkHelp)],
@@ -855,36 +884,75 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
     view && view.class_match && view.class_match.price && view.class_match.price.columns && ['match-classes', btn('match-classes', busy === 'match-classes' ? W.classMatching : W.classPress, !busy, W.classPressHelp)],
     view && view.discovery_contents && view.discovery_contents.ready && ['discovery-contents', btn('discovery-contents', busy === 'discovery-contents' ? W.contentsReading : W.contentsPress, !busy, W.contentsHelp)],
   ].filter(Boolean).map(([act, html]) => ({ act, html }));
-  const own = stage && STAGE_ACTS[stage] ? STAGE_ACTS[stage] : null;
-  const mine = own ? presses.filter((p) => own.includes(p.act)) : presses;
+  const mine = own ? presses.filter((p) => own.includes(p.act) && !covered.has(p.act)) : presses;
   const drawn = (act) => mine.some((p) => p.act === act);     // the line under a press goes where the press is
   const rest = own ? presses.filter((p) => !own.includes(p.act)) : [];
   // W2b part 3 (F-2): another stage's presses are not drawn here: each is one line under "From other stages…", with a
   // link to the stage that owns it (its first home in STAGE_ACTS).
   const homeOf = (act) => Object.keys(STAGE_ACTS).find((k) => STAGE_ACTS[k].includes(act)) || 'scouting';
   const otherPresses = rest.map((p) => ({ home: homeOf(p.act), act: p.act, line: (p.html.match(/>([^<]*)<\/button>/) || [])[1] || p.act }));
-  const inner = `
-    <div class="${hasStageBlock ? 'mt-s3 ' : ''}text-caps uppercase tracking-caps text-ink-muted">${esc(own ? W.stageHeading(stagePlanOf(view && view.stage_surveys, stage)?.label || stage[0].toUpperCase() + stage.slice(1)) : W.heading)}</div>
+  const label = own ? (plan && plan.label) || stage[0].toUpperCase() + stage.slice(1) : '';
+  const checkRow = covered.has('check');
+  const rowUsed = mine.length || !checkRow;
+  const lead = `${rowUsed ? `
+    ${steps.length && !mine.length ? '' : `<div class="${hasStageBlock ? 'mt-s3 ' : ''}text-caps uppercase tracking-caps text-ink-muted">${esc(steps.length ? W.alsoHere : own ? W.stageHeading(label) : W.heading)}</div>`}
     <div class="mt-[2px] flex flex-wrap items-baseline gap-s2" data-fs-stage-steps-row="${esc(stage)}">
-      ${reachLineHtml(reach, keptNote)}
+      ${checkRow ? '' : reachLineHtml(reach, keptNote)}
       ${mine.map((p) => p.html).join('')}
-    </div>
+    </div>` : ''}
     ${view && view.stored_key ? '<div data-fs-key-slot></div>' : ''}${keyNote ? `<div data-fs-key-note class="mt-[2px] text-provenance text-ink">${esc(keyNote)}</div>` : ''}
     ${pressLineHtml(queuedLine, esc)}
-    ${surveyWhy ? `<div data-fs-survey-why class="mt-[2px] text-provenance text-ink-muted">${esc(surveyWhy)}</div>` : ''}${lab ? `<div data-fs-lab class="mt-[2px] text-provenance text-accent-ink">${esc(LAB_PRESS_HELP)} · publishing is off</div>` : ''}
-    ${priceLineHtml(view && view.price, reach.surveyor === 'Resource Explorer' && drawn('survey') ? W.leadRe : '')}
+    ${surveyWhy && (!steps.length || (steps.some((s) => s.press === 'survey') && !steps.some((s) => s.id === 'walk'))) ? `<div data-fs-survey-why class="mt-[2px] text-provenance text-ink-muted">${esc(surveyWhy)}</div>` : ''}${lab ? `<div data-fs-lab class="mt-[2px] text-provenance text-accent-ink">${esc(LAB_PRESS_HELP)} · publishing is off</div>` : ''}
+    ${steps.length ? '' : priceLineHtml(view && view.price, reach.surveyor === 'Resource Explorer' && drawn('survey') ? W.leadRe : '')}
     ${besideEgeria && view && drawn('measure') ? `<div data-fs-measure-price class="mt-[2px] text-caveat text-ink-muted">${esc(words(W.leadEgeria, (view.measure_price || {}).words || W.notPriced))}</div>` : ''}
-    ${error ? `<div data-fs-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}
-    ${resultSectionsHtml(view, { stage: own ? stage : '', fold, publishNote, read, layout, otherPresses })}`;
+    ${error ? `<div data-fs-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}`;
+  const inner = resultSectionsHtml(view, { stage: own ? stage : '', fold, publishNote, read, layout, otherPresses, steps });
   // W2b G-1: on a stage page the survey block CONTAINS the stage's steps, presses and results (they were its peers).
   return `<div id="fs-folder-survey" class="mt-s3 mb-s3" data-fs-card>
-    ${hasStageBlock ? stageSurveyHtml(view && view.stage_surveys, stage, { ...stageUiAll, inner }) : inner}
+    ${hasStageBlock ? stageSurveyHtml(view && view.stage_surveys, stage, { ...stageUiAll, lead, inner })
+    : `${own ? stageSurveyHtml(view && view.stage_surveys, stage, stageUiAll) : ''}${lead}${inner}`}
   </div>`;
 }
 
+const isHashStep = (s) => s.id === 'hashes' || s.id === 'hashes-beside';
+/** What a step's row opens to: the result sections that are its own, drawn open; '' when there is nothing to show yet. */
+function stepDetailHtml(view, s, plan, { publishNote, read, layout, keptNote, lead }) {
+  const W = FOLDER_SURVEY_WORDS;
+  if (!view) return '';
+  const flat = { open: 'flat' };
+  const ext = view.extensions;
+  if (s.kind === 'check') return reachLineHtml(view.reach || {}, keptNote);
+  if (s.kind === 'analysis') {
+    const d = derivedStepOf(view, s.analysis_id);
+    const own = d && (d.run || !d.installed) ? `<ul class="m-0 list-none p-0">${derivedStepHtml(d)}</ul>` : '';
+    return s.id === 'layout' ? `${own}${layoutSectionHtml(view, flat, layout)}` : own;
+  }
+  if (s.id === 'walk') {
+    return `${priceLineHtml(view.price, lead)}${view.state === 'measured' ? folderResultsHtml(view, flat, publishNote) : ''}${
+      ext ? walkMeasuresHtml(ext, flat, publishNote, view.fidelity, { elsewhere: true }) : ''}`;
+  }
+  if (s.id === 'heads' || s.id === 'measure') {
+    const h = view.narrative_heads;
+    return `${s.id === 'measure' ? `<div data-fs-measure-price class="text-caveat text-ink-muted">${esc(words(W.leadEgeria, (view.measure_price || {}).words || W.notPriced))}</div>` : ''}${
+      h && h.files_read ? narrativesHtml(h.entries || [], h.not_shown) : ''}`;
+  }
+  if (s.id === 'contents') {
+    return (view.discovery_contents || {}).at && (plan.contents || []).length
+      ? `<ul data-fs-stage-contents class="m-0 list-none p-0 text-ink">${plan.contents.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : '';
+  }
+  if (isHashStep(s)) return ext && ext.hashing && !ext.hashing.off ? hashDetailHtml(ext.hashing) : '';
+  if (s.id === 'profile') return fileProfilesHtml(view.file_profiles, flat, read);
+  if (s.id === 'match') return classMatchHtml(view.class_match, flat);
+  if (s.id === 'narratives') return narrativeDocsHtml(view.narrative_docs);
+  return '';
+}
+
+/** The result sections a stage's steps already hold in their rows, by step id. */
+const SECTION_IN_ROW = { walk: ['files', 'measures'], narratives: ['narrative'], profile: ['profiles'], match: ['classes'], layout: ['layout'] };
+
 /** The result sections. With no stage, all of them as before. On a stage page (S8e), that stage's own sections in full and
  *  every other stage's under one folded "From other stages…", one line each with a link to the stage that owns it. */
-function resultSectionsHtml(view, { stage, fold, publishNote, read, layout, otherPresses = [] }) {
+function resultSectionsHtml(view, { stage, fold, publishNote, read, layout, otherPresses = [], steps = [] }) {
   const W = FOLDER_SURVEY_WORDS;
   const d = view && view.derived;
   const parts = [
@@ -901,7 +969,16 @@ function resultSectionsHtml(view, { stage, fold, publishNote, read, layout, othe
     ['derived-analysis', () => (stage ? derivedHtml(derivedOf(d, 'analysis'), fold('derived')) : '')],
   ];
   if (!stage) return parts.filter(([k]) => k !== 'derived-analysis').map(([, f]) => f()).join('\n    ');
-  const mine = parts.filter(([k]) => SECTION_HOME[k].includes(stage)).map(([, f]) => f()).join('\n    ');
+  // W2c D5: what a step's row holds is not drawn again; a derived step the plan does not name keeps its own section.
+  const held = new Set(steps.flatMap((s) => SECTION_IN_ROW[s.id] || []));
+  const left = (which) => {
+    const x = derivedOf(d, which);
+    if (!x || x.error) return steps.some((s) => s.kind === 'analysis') ? null : x;
+    const more = x.steps.filter((y) => !steps.some((s) => s.analysis_id === y.analysis_id));
+    return more.length ? { ...x, steps: more } : null;
+  };
+  const mine = parts.filter(([k]) => SECTION_HOME[k].includes(stage) && !held.has(k))
+    .map(([k, f]) => [k, k.startsWith('derived-') && steps.length ? () => derivedHtml(left(k.slice(8)), fold('derived')) : f]).map(([, f]) => f()).join('\n    ');
   const others = parts.filter(([k]) => !SECTION_HOME[k].includes(stage))
     .map(([k, f]) => ({ home: SECTION_HOME[k][0], line: foldedLine(f()) })).filter((o) => o.line)
     .concat(otherPresses.map((o) => ({ home: o.home, line: esc(o.line), act: o.act })));
@@ -1009,13 +1086,16 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   // Which sections start open: the press that just filled one, else the person's choice for this resource, else rows.
   const openMap = () => {
     const rowsBy = sectionRows(view);
-    return Object.fromEntries(SECTION_KEYS.map((k) => [k,
-      sectionStartsOpen({ ...rowsBy[k], pref: readSectionPref(storage(), me, slug, k), justFilled: filled === k })]));
+    const steps = ((stagePlanOf(view && view.stage_surveys, stage) || {}).steps || []).map((s) => `step:${s.id}`);
+    return Object.fromEntries([...SECTION_KEYS.map((k) => [k,
+      sectionStartsOpen({ ...rowsBy[k], pref: readSectionPref(storage(), me, slug, k), justFilled: filled === k })]),
+    // A step's row says its result closed, so it starts closed; the step just run opens once.
+    ...steps.map((k) => [k, filled === k || readSectionPref(storage(), me, slug, k) === 'open'])]);
   };
   // A table in a closed section has no width to measure: it is made resizable when its section first opens.
   const enhanceOpen = () => host.querySelectorAll('table[data-rc-id]:not([data-rc-auto])').forEach((t) => {
     const d = t.closest('details');
-    if (!d || d.open) enhanceTable(t);                 // every /next data table resizes (colresize.js)
+    if (!d || (d.open && !d.parentElement.closest('details:not([open])'))) enhanceTable(t);                 // every /next data table resizes (colresize.js)
   });
   let busyWith = '';                               // the press running now: its own end reads and draws
   const paint = (busy = '') => {
@@ -1033,7 +1113,8 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     host.querySelectorAll('details').forEach((d) => {
       const k = detailsKey(d);
       if (!k) return;
-      if (touched.has(k) && !(filled && d.dataset.fsSection === filled)) d.open = touched.get(k);
+      const mine = d.dataset.fsSection || (d.dataset.fsStepRow && `step:${d.dataset.fsStepRow}`);
+      if (touched.has(k) && !(filled && mine === filled)) d.open = touched.get(k);
       const drawn = d.open;
       d.addEventListener('toggle', () => { if (d.open !== drawn || touched.has(k)) touched.set(k, d.open); });
     });
@@ -1068,7 +1149,9 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     wireLinks();
     host.querySelectorAll('[data-fs-stage-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsStageAct)));
     host.querySelectorAll('[data-fs-stage-run]').forEach((b) => b.addEventListener('click', () => runStage(b.dataset.fsStageRun)));
-    host.querySelectorAll('[data-fs-step-run]').forEach((b) => b.addEventListener('click', () => runStage(b.dataset.fsStepStage, b.dataset.fsStepRun)));
+    // Check answers at once, and says when it left a settled survey standing: its own press, not a queued run.
+    host.querySelectorAll('[data-fs-step-run]').forEach((b) => b.addEventListener('click', () => (b.dataset.fsStepRun === 'check'
+      ? press('check') : runStage(b.dataset.fsStepStage, b.dataset.fsStepRun))));
     host.querySelectorAll('[data-fs-step-both]').forEach((b) => b.addEventListener('click', () => press('with-prerequisites', b)));
     host.querySelectorAll('[data-fs-go-stage]').forEach((b) => b.addEventListener('click', () => onGoStage(b.dataset.fsGoStage)));
     host.querySelectorAll('[data-fs-sub-promote]').forEach((b) => b.addEventListener('click', () => openPromote(host, slug, b.dataset.fsSubPromote, onPromoted)));
@@ -1079,12 +1162,12 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
         walkKept: derivable(view).includes(LAYOUT_STEP) });
     }
     enhanceOpen();
-    host.querySelectorAll('details[data-fs-section]').forEach((d) => {
+    host.querySelectorAll('details[data-fs-section], details[data-fs-step-row]').forEach((d) => {
       let was = d.open;                                // a toggle the page made (the open it was drawn with) writes nothing
       d.addEventListener('toggle', () => {
         if (d.open === was) return;
         was = d.open;
-        writeSectionPref(storage(), me, slug, d.dataset.fsSection, d.open);   // best effort: the page works without storage
+        writeSectionPref(storage(), me, slug, d.dataset.fsSection || `step:${d.dataset.fsStepRow}`, d.open);   // best effort: the page works without storage
         if (d.open) enhanceOpen();
       });
     });
@@ -1222,7 +1305,9 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     }
     stageUi.error = out.failed.join(' · ');
     await read();
+    filled = step ? `step:${step}` : '';
     paint('');
+    filled = '';
     onChange(which === 'scouting' ? 'survey' : `stage-${which}`, { failed: !!out.failed.length });
   };
   const queueIt = async (act, body = {}) => {
