@@ -411,3 +411,14 @@ def test_a_layout_that_covers_nothing_beside_one_that_checked_something_keeps_th
     by = {b["profile_id"]: b for b in _profiles(r)}
     assert r["state"] == "measured" and by["bids-dataset"]["score"] is not None
     assert by["study-parts"]["score"] is None and S.NOTHING_CHECKED_WORDS in r["summary"]
+
+
+def test_a_layout_that_covers_nothing_beside_a_recognise_only_one_is_not_measured(tmp_path):
+    """Neither gave a verdict: "measured" with 0 findings would read as conformant."""
+    ods = OdsWithOwnProfiles([_nested_only(tmp_path)], rows=[_row("notes/todo.txt"), _row("notes/plan.txt")],
+                             chosen=("study-parts", "code-repo"))
+    (r,) = S.run(_inputs(ods))
+    by = {b["profile_id"]: b["state"] for b in _profiles(r)}
+    assert by == {"study-parts": "checked", "code-repo": "recognised_only"}
+    assert r["state"] == "not_established" and "Findings" not in r["value"]
+    assert r["reason"] == S.NOTHING_CHECKED_WORDS and "recognised only" in r["summary"]
