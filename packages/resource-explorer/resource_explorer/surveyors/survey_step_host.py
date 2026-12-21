@@ -964,7 +964,7 @@ def set_price(registry, manifest, members: list[tuple[str, str]]) -> dict:
     said as not priced, in its own words, never as a database it is not."""
     from resource_explorer import quality_batch
 
-    rows, measured, unmeasured, skipped, free = [], [], 0, 0, 0
+    rows, measured, unmeasured, skipped, free, unpriced = [], [], 0, 0, 0, 0
     for etype, slug in members:
         if etype not in manifest.resource_types:
             skipped += 1
@@ -979,7 +979,7 @@ def set_price(registry, manifest, members: list[tuple[str, str]]) -> dict:
             elif etype == "open_data":
                 free += 1
             else:
-                unmeasured += 1
+                unpriced += 1
             continue
         row = quality_batch.price_row(registry, slug, definition=manifest.name)
         rows.append({**row, "entity_type": etype})
@@ -992,6 +992,9 @@ def set_price(registry, manifest, members: list[tuple[str, str]]) -> dict:
     total_tables = sum((r.get("tables") or {}).get("count") or 0 for r in rows)
     if priced and priced == free:
         total = {"seconds": None, "words": "no portal call · each member reads what RE stored"}
+    elif unpriced:
+        # A kind RE never prices: a run does not price it either, so "the first run sets the price" would not be true.
+        total = {"seconds": None, "words": f"{unpriced} of {priced} members not priced · no total"}
     elif priced and not unmeasured and measured:
         total = {"seconds": sum(measured), "words": f"about {quality_batch._duration_words(sum(measured))} in all · "
                                                     "the sum of its members' measured times"}

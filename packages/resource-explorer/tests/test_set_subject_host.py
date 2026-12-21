@@ -192,4 +192,4 @@ def test_another_kind_with_no_price_says_so_in_its_own_words(registry):
     row = price["rows"][0]
     assert row["words"] == "not priced · RE prices a set run from a database's stored inventory, and this is a file system"
     assert "no such database" not in row["words"] and price["total"]["seconds"] is None
-    assert "not measured yet" in price["total"]["words"]
+    assert price["total"]["words"] == "1 of 1 members not priced · no total"
