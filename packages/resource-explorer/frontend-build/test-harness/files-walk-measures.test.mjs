@@ -10,7 +10,7 @@
  *  - narratives are proposals with their file and modified date as evidence;
  *  - every table is a real table with a header row (resizable by colresize.js) inside a box that scrolls, with cells that
  *    truncate, so nothing overruns at the largest text;
- *  - "Measure beside Egeria's survey" is offered only where Egeria leads, posts to walk-extensions, and repaints from the re-read.
+ *  - "Walk the folders beside Egeria's survey" is offered only where Egeria leads, posts to walk-extensions, and repaints from the re-read.
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';

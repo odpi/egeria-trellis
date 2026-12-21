@@ -94,8 +94,9 @@ def test_the_list_is_every_shipped_profile_with_its_facts():
 def test_a_profile_with_no_line_gets_a_derived_line_never_blank(monkeypatch):
     monkeypatch.setattr(lpc, "_words_table", lambda: {})
     by = {p["id"]: p for p in lpc.available_profiles()}
-    assert by["bids-dataset"]["words"] == "applies to any · checks conformance"
-    assert by["code-repo"]["words"] == "applies to code-repo · recognises only"
+    # W2b part 5 (G-6): the line does not repeat the mark the chooser draws from declares_conformance.
+    assert by["bids-dataset"]["words"] == "applies to any" and by["bids-dataset"]["declares_conformance"] is True
+    assert by["code-repo"]["words"] == "applies to code-repo" and by["code-repo"]["declares_conformance"] is False
 
 
 def test_every_known_profile_has_its_own_line_in_the_words_file():
@@ -448,12 +449,35 @@ def test_a_missing_folder_says_so_in_words_and_lists_the_shipped_profiles(tmp_pa
     assert lpc.profiles_dir_state(str(tmp_path / "a-file"))["state"] == "not_a_folder"
 
 
-def test_the_get_route_says_the_folder_state(api, own_dir):
+@pytest.fixture
+def as_admin(monkeypatch):
+    """The caller is an admin (`admin_auth.is_admin_request`, which the route asks)."""
+    monkeypatch.setattr("resource_explorer.web.admin_auth.is_admin_request", lambda request, cfg: True)
+
+
+@pytest.mark.usefixtures("as_admin")
+def test_the_get_route_says_the_folder_state_with_its_path_to_an_admin(api, own_dir):
     client, _ = api
     body = client.get(f"/api/filesystems/{SLUG}/layout-profiles").json()
     assert body["profiles_dir"]["state"] == "ok" and str(own_dir) in body["profiles_dir"]["words"]
+    assert body["profiles_dir"]["path"] == str(own_dir)
 
 
+def test_the_get_route_never_names_the_host_path_to_anyone_else(api, own_dir):
+    """W2b part 5 (G-6): a person who is not an admin reads the folder's state in words, never its host path."""
+    _own(own_dir, "my-bids", MINE)
+    _own(own_dir, "half", "profile_id: half\nversion: 0.1.0\n")
+    client, _ = api
+    raw = client.get(f"/api/filesystems/{SLUG}/layout-profiles").text
+    body = json.loads(raw)
+    assert body["profiles_dir"]["state"] == "ok" and body["profiles_dir"]["path"] == ""
+    assert lpc.PROFILES_DIR_UNNAMED in body["profiles_dir"]["words"]
+    mine = {p["id"]: p for p in body["available"] if p["source"] == "user"}
+    assert set(mine) == {"my-bids", "half"} and all(p["path"] == "" for p in mine.values())
+    assert str(own_dir) not in raw and str(own_dir.resolve()) not in raw
+
+
+@pytest.mark.usefixtures("as_admin")
 def test_a_profile_of_ones_own_is_listed_as_yours_and_can_be_chosen(api, registry, own_dir):
     _own(own_dir, "my-bids", MINE)
     client, headers = api

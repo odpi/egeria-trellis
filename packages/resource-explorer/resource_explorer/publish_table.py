@@ -4,7 +4,7 @@
 Every row comes from an analysis's declaration (`trellis_analytics.declaration.Declaration`, carried on the
 catalogue entry) and from the fact layer's read of that analysis; nothing here is written per analysis. A row says
 the analysis, the measure, the value with its unit, the as-of, the confidence form with its basis, the scope, and
-what it writes as: the declared Egeria type, or "generic measure · no native type declared" (owner's answer 1). Rows
+what it writes as: the declared Egeria type, or Egeria's general measure (owner's answer 1; shown as GENERIC_SHOWN). Rows
 of kind `proposal` are not here: a proposal has the verdict selector on Structure, and a verdict is a fact path,
 not a publish of a measure.
 
@@ -52,6 +52,13 @@ log = logging.getLogger(__name__)
 GENERIC_WORDS = "generic measure · no native type declared"
 #: What the generic route writes as in Egeria.
 GENERIC_TYPE = "ResourceMeasureAnnotation"
+#: W2b part 5 (F-10): what the table SHOWS for the generic route, in plain words. GENERIC_WORDS stays the words the
+#: published annotation carries (`declaredRouteWords`), so what is already in Egeria does not change its words.
+GENERIC_SHOWN = "Egeria's general measure · Egeria has no type of its own for this"
+#: W2b part 5 (F-10): a row that cannot be published writes as nothing: it stays in Resource Explorer, and says so.
+KEPT_IN_RE_SHOWN = "kept in Resource Explorer only"
+#: An absence sentence longer than this is said as its first words, with the whole sentence behind "why".
+SHORT_ABSENCE_CHARS = 80
 #: Declared types this publisher can write from a declaration alone (the owner's answer 2, 2026-10-28:
 #: SchemaAnalysisAnnotation first, ResourcePhysicalStatusAnnotation in a later slice, now written: a file system's
 #: activity, with the declared property map naming its DATE fields). Every other type needs its own
@@ -239,11 +246,23 @@ def writes_as(measure, confidence_form: str = "") -> dict:
                 "writable": False, "why": "a generated answer is not published"}
     ann = getattr(measure, "annotation", None)
     if ann is None:
-        return {"route": "generic", "type": GENERIC_TYPE, "words": GENERIC_WORDS, "writable": True, "why": ""}
+        return {"route": "generic", "type": GENERIC_TYPE, "words": GENERIC_WORDS, "shown": GENERIC_SHOWN,
+                "writable": True, "why": ""}
     writable = ann.type in NATIVE_WRITABLE
     return {"route": "native", "type": ann.type, "words": ann.type, "writable": writable,
             "properties": dict(ann.properties or {}),
             "why": "" if writable else f"Resource Explorer does not write {ann.type} from a declaration yet"}
+
+
+def short_absence(words: str) -> str:
+    """W2b part 5 (F-10): the one line a row with no value shows; the whole sentence is its "why", on demand. A short
+    sentence is the line itself. A long one is said by its own first words, the part before its first colon ("Not
+    measured", "Not run", "Not probed"), when that part is short; otherwise "not measured". Never a guess at a reason."""
+    words = str(words or "").strip()
+    if len(words) <= SHORT_ABSENCE_CHARS:
+        return words
+    head = words.split(":", 1)[0].strip()
+    return head[:1].lower() + head[1:] if head and len(head) <= 40 and head != words else "not measured"
 
 
 def confidence_words(conf) -> dict:
@@ -614,10 +633,20 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                 elif v is _MISSING:
                     why = f"nothing to publish · {row['absence_words']}"
                 elif not _scalar(v):
-                    why = f"the value is a {type(v).__name__}, not one number or word"
+                    why = f"a {type(v).__name__} stays in Resource Explorer: only one number or word is published"
                 elif not as_of:
                     why = "no as-of: a number never travels without its as-of"
                 row["publishable"], row["why_not"] = not why, why
+                if row.get("absence_words"):
+                    row["absence_short"] = short_absence(row["absence_words"])
+                # W2b part 5 (F-10): the reason a row cannot publish, once. Where it is the row's own absence, the value
+                # cell already says it (one line, "why" on demand), so the choice cell says only that nothing goes out.
+                row["why_not_short"] = ("" if not why else
+                                        "nothing to publish" if row.get("absence_words") and row["absence_words"] in why
+                                        else why)
+                if why and not elsewhere:
+                    # Nothing of this row goes to Egeria: it writes as nothing, and the column says so.
+                    row["writes_as"] = {**w, "shown": KEPT_IN_RE_SHOWN}
                 ch = choices.get(loc)
                 row["choice"] = ({"choice": ch["choice"], "by": ch["author"], "at": ch["changed_at"]}
                                  if ch and ch.get("choice") else None)

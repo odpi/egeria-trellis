@@ -250,7 +250,7 @@ def test_where_egeria_leads_the_hash_pass_is_measure_beside_with_hashes(world, m
     assert plain.status_code == 200 and (got[1].heads, got[1].hash) == (True, False)    # Discovery's press, as before
     # The walk press refuses a content choice where Egeria leads: Measure beside reads it there.
     refused = client.post("/api/filesystems/one/folder-survey", headers=headers, json={"content": "hashes"})
-    assert refused.status_code == 409 and "Measure beside" in refused.json()["detail"]
+    assert refused.status_code == 409 and "Walk the folders beside" in refused.json()["detail"]
 
 
 def _egeria_fork(fork):

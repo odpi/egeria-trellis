@@ -183,8 +183,9 @@ test('profiles a pyegeria without search_dirs cannot rank are named, and a file 
   const { host } = await setUp({ views: [VIEW({ steps: [STEP({ results: [r] })] })] });
   const b = block(host);
   const notYet = [...b.querySelectorAll('[data-fs-suggest-not-yet]')].map(text);
-  assert.deepEqual(notYet, ['your own profiles are not suggested yet (my-own, my-other): choose them by hand below',
-    "trellis's own profiles are not suggested yet (tr-copies): choose them by hand below"]);
+  // W2b part 5 (F-4): trellis's own profiles are not the folder's business: only the person's own are said.
+  assert.deepEqual(notYet, ['your own profiles are not suggested yet (my-own, my-other): choose them by hand below']);
+  assert.ok(!/trellis's own/.test(text(b)));
   assert.equal(text(b.querySelector('[data-fs-suggest-not-loaded="broken"]')), 'not ranked: broken · missing fields');
 });
 

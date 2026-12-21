@@ -66,18 +66,22 @@ test('a freshly submitted action is not flagged; one with no status read stalls 
   assert.match(text(ns.nativeSurveyStatusHtml(run({ state: 'submitted', egeria_status: '', phase: '', stalled: true }))), /◐ stalled\?/);
 });
 
-test('scope message: no questions for the stage says so and offers no retry', () => {
+test('scope message: a stage no survey is marked for draws no box and no retry; a failed lookup keeps retry', () => {
+  // W2b part 5 (F-5): every survey listed because none is marked for the stage is the catalog's setup, not a fault: the
+  // page says nothing about it (no box, no retry). Only a lookup that failed (an older server's reasonless answer) says so.
   app.state.resourceType = 'db';
-  const none = ns && app.scopeFallbackHtml({ scoping: 'full-scan', scoping_reason: 'no_questions' }, 'curate');
-  assert.match(text(none), /every survey is listed: none is marked for Curate for a database yet/);
-  assert.doesNotMatch(none, /data-act="rescope"/);
-  const unres = app.scopeFallbackHtml({ scoping: 'full-scan', scoping_reason: 'none_resolved' }, 'discovery');
-  assert.match(text(unres), /every survey is listed: none is marked for Discovery yet · retry/);
-  assert.doesNotMatch(text(unres), /published survey is scoped|all stages —/, 'S8e: no raw internal words');
+  assert.equal(ns && app.scopeFallbackHtml({ scoping: 'full-scan', scoping_reason: 'no_questions' }, 'curate'), '');
+  assert.equal(app.scopeFallbackHtml({ scoping: 'full-scan', scoping_reason: 'none_resolved' }, 'discovery'), '');
+  assert.equal(app.scopeBoxHtml({ scoping: 'full-scan', scoping_reason: 'none_resolved' }, [1], 'assessment'), '');
   assert.equal(app.scopeIsWarning({ scoping: 'full-scan', scoping_reason: 'none_resolved' }, [1]), false, 'S8e: a known reason is not red');
   assert.equal(app.scopeIsWarning({ scoping: 'full-scan' }, [1]), true, 'older server: still a warning');
-  assert.match(unres, /data-act="rescope"/);
-  assert.match(text(app.scopeFallbackHtml({ scoping: 'full-scan' }, 'x')), /stage filter unavailable/, 'older server: the old words');
+  const old = app.scopeFallbackHtml({ scoping: 'full-scan' }, 'x');
+  assert.match(text(old), /stage filter unavailable/, 'older server: the old words');
+  assert.match(old, /data-act="rescope"/);
+  assert.match(text(app.scopeBoxHtml({ scoping: 'question' }, [1], 'discovery')), /Scope: discovery/, 'a narrowed list still says its scope');
+  const empty = app.scopeBoxHtml({ scoping: 'full-scan' }, [], 'discovery');
+  assert.match(text(empty), /Scope: discovery/, 'no candidates: the plain stage, never the stage-filter warning');
+  assert.doesNotMatch(empty, /border-state-warn|rescope/);
 });
 
 test('singular units: "1 hour", "1 day"', () => {

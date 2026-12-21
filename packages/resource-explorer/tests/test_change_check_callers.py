@@ -129,7 +129,7 @@ def _egeria_survey(registry, at):  # noqa: F811
                                          report_at=at, read_at=at, annotations=[{"guid": "a1", "annotation_type": "X"}])
 
 
-@pytest.mark.parametrize("outcome, again", [("egeria_verified", "Measure beside Egeria's survey"), ("expected_reachable", "Measure beside Egeria's survey"),
+@pytest.mark.parametrize("outcome, again", [("egeria_verified", "Walk the folders beside Egeria's survey"), ("expected_reachable", "Walk the folders beside Egeria's survey"),
                                             ("", "Survey again")])
 def test_after_egerias_own_survey_an_older_walk_finds_no_change_again(registry, share, outcome, again):  # noqa: F811
     if outcome:

@@ -227,7 +227,7 @@ def test_the_profile_family_each_writes_one_row(api, registry, tmp_path, monkeyp
         "surveyed_at": "2026-11-19T01:32:00", "walk_limits": {}})
     for url, what in (("/file-profiles", "Profile data files"), ("/file-profiles/read-egeria", "Read Egeria's reports"),
                       ("/class-match", "Match data classes"), ("/narrative-docs", "Read narrative files"),
-                      ("/walk-extensions", "Measure beside Egeria's survey")):
+                      ("/walk-extensions", "Walk the folders beside Egeria's survey")):
         r = client.post(f"/api/filesystems/lake{url}", json={}, headers=headers)
         assert r.status_code == 200, (url, r.text)
         _one_row(registry, what)

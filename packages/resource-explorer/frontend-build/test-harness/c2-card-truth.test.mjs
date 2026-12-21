@@ -299,10 +299,11 @@ test('item 5: when a survey settles the stage header is redrawn from the list re
   const host = document.createElement('div'); host.id = 'resource-header'; document.body.appendChild(host);
   host.innerHTML = app.resourceHeaderHtml('loading_bay');
   assert.match(text(host), /surveyed \d+d ago/);
-  assert.match(text(host), /not published to Egeria/);
+  // W2b part 5 (F-10): a file system's header says its folder is cataloged, not "published".
+  assert.match(text(host), /folder not cataloged in Egeria/);
   await app.refreshFilesystemSummary('loading_bay');
   assert.match(text(host), /surveyed just now/);
-  assert.match(text(host), /published to Egeria/);
-  assert.doesNotMatch(text(host), /not published/);
+  assert.match(text(host), /folder cataloged in Egeria/);
+  assert.doesNotMatch(text(host), /not cataloged/);
   app.state.subTab = 'questions';
 });

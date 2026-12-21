@@ -64,7 +64,9 @@ test('a row the server offers shows an ENABLED Request action with its title and
   assert.match(text(t.host.querySelector('[data-publish-row]')), /A request goes to Egeria only when you press it; no finding files one by itself\./);
   // the same row still reads "Keep in RE only" and cannot publish: the request is a different write
   assert.match(text(t.host.querySelector('[data-why-not]')), /^Keep in RE only/);
-  assert.equal(t.host.querySelector('[data-publish-choice="publish"]').disabled, true);
+  // W2b part 5 (F-10): a row that cannot publish has no Publish press at all.
+  assert.equal(t.host.querySelector('[data-publish-choice]'), null);
+  assert.equal(text(t.host.querySelector('[data-no-publish]')), 'kept in Resource Explorer');
 });
 
 test('no button without an offer (not measured, zero, not allowlisted) and none when signed out', async () => {
@@ -84,7 +86,10 @@ test('a press POSTs once to the finding route with step, finding and run, and ne
   assert.deepEqual(JSON.parse(p[0].body), { step: 'fs_permissions', finding: 'world_readable_sensitive', run_id: '2026-11-19T03:00:00' });
   assert.ok(!t.calls.some((c) => /publish-table\/.*(choice|press)|\/choice/.test(c.u) && c.m !== 'GET'), 'no publish-choice write');
   assert.equal(text(t.host.querySelector('[data-request-action-feedback]')), 'requested · RFA abcdef12');
-  assert.equal(t.host.querySelector('[data-choice-line]') && text(t.host.querySelector('[data-choice-line]')), 'not chosen · stays in RE');
+  // The row stays kept in Resource Explorer: the request changed no choice (W2b part 5: a row that cannot publish says
+  // "kept in Resource Explorer" and has no choice line until someone has chosen).
+  assert.equal(t.host.querySelector('[data-choice-line]'), null);
+  assert.equal(text(t.host.querySelector('[data-no-publish]')), 'kept in Resource Explorer');
 });
 
 test('the feedback words: already requested · nothing new, and not sent · <why>', async () => {

@@ -76,10 +76,10 @@ def test_egeria_led_with_no_walk_gets_a_3_step_chain_that_starts_with_measure_be
     b = _card(registry, monkeypatch)["button"]
     assert b["state"] == ss.MATCH and b["enabled"] is True and b["prerequisites"] is True
     assert [s["id"] for s in b["steps"]] == ["measure", "profile", "match"]
-    assert b["words"] == ("Measure beside Egeria's survey (with narrative heads), then Profile data files, then Match data "
+    assert b["words"] == ("Walk the folders (with narrative heads), then Profile data files, then Match data "
                           "classes · 3 steps")
     # the walk's cost is said before it starts, as Profile's is
-    assert "Measure beside Egeria's survey (with narrative heads) reads file contents: " in b["reads"]
+    assert "Walk the folders (with narrative heads) reads file contents: " in b["reads"]
     assert "Profile data files reads file contents: " in b["reads"]
 
 
@@ -88,9 +88,9 @@ def test_re_led_with_no_walk_gets_a_3_step_chain_that_starts_with_walk_the_folde
     _lead(registry, RE_LEADS)
     b = _card(registry, monkeypatch)["button"]
     assert [s["id"] for s in b["steps"]] == ["walk", "profile", "match"]
-    assert b["words"].startswith("Walk the folders (names, sizes and times only), then Profile data files, then Match")
+    assert b["words"].startswith("Walk the folders, then Profile data files, then Match")
     assert b["words"].endswith(" · 3 steps")
-    assert b["reads"].startswith("Walk the folders (names, sizes and times only) reads names, sizes and times: ")
+    assert b["reads"].startswith("Walk the folders reads names, sizes and times: ")
 
 
 def test_the_assessment_line_offers_the_same_3_steps(world):
@@ -148,11 +148,11 @@ def test_egeria_led_but_this_server_cannot_read_the_path_offers_no_chain(world, 
                      (str(tmp_path / "not-mounted-here"), "trialbox"))
     with pytest.raises(CannotWalkHere) as e:
         walk_step_id(registry, "trialbox")
-    assert str(e.value) == ("Egeria's Folder Survey leads here, and Measure beside it walks the folder on this server, "
+    assert str(e.value) == ("Egeria's Folder Survey leads here, and Walk the folders beside it reads the folder on this server, "
                             "which cannot read it: not a folder on this server")
     b = _card(registry, monkeypatch)["button"]
     assert b["enabled"] is False and "prerequisites" not in b and b["why"].startswith(CANNOT_WALK_WORDS)
-    assert "Measure beside it walks the folder on this server" in b["why"]
+    assert "Walk the folders beside it reads the folder on this server" in b["why"]
     line = sensitive_line(None, match_prerequisite(registry, "trialbox", 2))
     assert "press" not in line and line["words"].startswith(CANNOT_WALK_WORDS)
     r = client.post("/api/filesystems/trialbox/with-prerequisites", headers=headers, json={"press": "match-classes"})
@@ -179,7 +179,7 @@ def test_profile_alone_runs_its_missing_walk_first(world):
     registry, client, headers = world
     _lead(registry, RE_LEADS)
     out = client.post("/api/filesystems/trialbox/with-prerequisites", headers=headers, json={"press": "profile"}).json()
-    assert out["words"] == "Walk the folders (names, sizes and times only), then Profile data files · 2 steps"
+    assert out["words"] == "Walk the folders, then Profile data files · 2 steps"
 
 
 # ── B2: "Open where it ran" opens the failed step's own stage ──────────────────────────────────────────────────────

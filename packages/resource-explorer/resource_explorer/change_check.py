@@ -752,7 +752,7 @@ def _check_filesystem(registry, slug: str, opts: dict, **_) -> Answer:
         return Answer(COULD_NOT_TELL, "nothing compared", details=[lead])
     since = _egeria_surveyed_since(registry, slug, str(runs[0].get("run_id") or ""))
     if since:
-        again = "Measure beside Egeria's survey" if _egeria_leads(registry, fs) else "Survey again"
+        again = "Walk the folders beside Egeria's survey" if _egeria_leads(registry, fs) else "Survey again"
         why = (f"Egeria surveyed it at {since[:16]}, after RE's newest walk, and RE keeps no walk of that survey; "
                f"{again} gives RE a new walk to compare with")
         return Answer(COULD_NOT_TELL, "nothing compared", details=[why])

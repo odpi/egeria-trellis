@@ -733,7 +733,6 @@ export const SUGGEST_WORDS = {
   trellis: 'trellis',
   fallback: (id) => `${id} is the fallback, not a fit`,
   notYetYours: (ids) => `your own profiles are not suggested yet (${ids.join(', ')}): choose them by hand below`,
-  notYetTrellis: (ids) => `trellis's own profiles are not suggested yet (${ids.join(', ')}): choose them by hand below`,
   notLoaded: (id, why) => `not ranked: ${id} · ${why}`,
 };
 
@@ -811,7 +810,8 @@ export function suggestionsHtml(ui) {
       const fb = !parsed.suggestions.length && parsed.fallback
         ? `<div class="ml-s3 text-provenance text-ink-muted" data-fs-suggest-fallback>${esc(W.fallback(parsed.fallback.profile_id))}</div>` : '';
       const ny = parsed.notYet || {};
-      const notYet = [(ny.yours || []).length ? W.notYetYours(ny.yours) : '', (ny.trellis || []).length ? W.notYetTrellis(ny.trellis) : '']
+      // W2b part 5 (F-4): trellis's own profiles are trellis's business, not the folder's: only the person's own are said.
+      const notYet = [(ny.yours || []).length ? W.notYetYours(ny.yours) : '']
         .filter(Boolean).map((t) => `<div class="ml-s3 text-provenance text-state-warn" data-fs-suggest-not-yet>${esc(t)}</div>`).join('');
       const gone = parsed.notLoaded.map((x) => `<div class="ml-s3 text-provenance text-ink-muted" data-fs-suggest-not-loaded="${esc(x.profile_id)}">${esc(W.notLoaded(x.profile_id, x.reason || ''))}</div>`).join('');
       body = `<div data-fs-suggest-state="${esc(r.state)}">${frame}${list}${fb}${notYet}${gone}</div>`;

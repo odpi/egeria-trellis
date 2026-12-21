@@ -189,14 +189,11 @@ test('S8e: the prerequisite confirm says which step needs which, in plain words'
   assert.equal(W.prereqAsk('', ''), 'Match data classes needs Profile data files to run first.');
 });
 
-test('S8e: the scope line says what it means, in plain words, and is not red', async () => {
+test('S8e / W2b part 5 (F-5): Assessment with no survey marked for it shows no scope box and no retry, and is not red', async () => {
   const { app } = await setUp();
   app.state.resourceType = 'filesystem';
-  const html = app.scopeFallbackHtml({ scoping: 'full-scan', scoping_reason: 'none_resolved' }, 'assessment');
-  const { document } = makeDomEnvironment();
-  const el = document.createElement('div');
-  el.innerHTML = html;
-  assert.match(text(el), /^every survey is listed: none is marked for Assessment yet · retry$/);
+  assert.equal(app.scopeBoxHtml({ scoping: 'full-scan', scoping_reason: 'none_resolved' }, [1], 'assessment'), '');
+  assert.match(app.scopeBoxHtml({ scoping: 'question' }, [1], 'discovery'), /data-scope-box/);
   assert.equal(app.scopeIsWarning({ scoping: 'full-scan', scoping_reason: 'none_resolved' }, [1]), false);
 });
 

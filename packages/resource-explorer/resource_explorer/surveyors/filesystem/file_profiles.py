@@ -1415,7 +1415,7 @@ def _mb(n: int) -> str:
 #: The price before any walk has listed the files.
 NO_WALK_WORDS = "no walk yet · run the folder survey first"
 #: After an Egeria-led Folder Survey and no walk of RE's own: the survey ran, but it keeps counts, not a file list (W51).
-EGERIA_COUNTS_ONLY_WORDS = ("Egeria's survey reports counts, not files · Measure beside Egeria's survey to list them, "
+EGERIA_COUNTS_ONLY_WORDS = ("Egeria's survey reports counts, not files · Walk the folders beside Egeria's survey to list them, "
                             "then profile")
 
 

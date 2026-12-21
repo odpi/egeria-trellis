@@ -33,7 +33,7 @@ log = logging.getLogger(__name__)
 RUN_KIND = "filesystem_press_run"
 
 #: press id (the card's `data-fs-act`) -> the press's label in the activity log.
-WHAT = {"discovery-contents": "Kinds of content and layouts", "survey": "Survey", "measure": "Measure beside Egeria's survey", "read-narratives": "Read narrative files",
+WHAT = {"discovery-contents": "Kinds of content and layouts", "survey": "Survey", "measure": "Walk the folders beside Egeria's survey", "read-narratives": "Read narrative files",
         "profile": "Profile data files", "match-classes": "Match data classes", "fingerprints": "Publish fingerprints",
         "layout-publish": "Publish layout to Egeria", "layout-compare": "Compare layout with Egeria",
         "stage-survey": "Stage survey", "derive": "Derive", "with-prerequisites": "Steps"}

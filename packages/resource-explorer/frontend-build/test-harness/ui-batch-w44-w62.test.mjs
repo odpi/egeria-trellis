@@ -108,7 +108,7 @@ test('W56 a card run by its own Run → says so, with the survey id; a real surv
 test('W51 Egeria counts only: the profiles price says so and points at Measure beside, with no Profile press', async () => {
   await load();
   const fs = await import('/static/next/fs-survey.js');
-  const words = "Egeria's survey reports counts, not files · Measure beside Egeria's survey to list them, then profile";
+  const words = "Egeria's survey reports counts, not files · Walk the folders beside Egeria's survey to list them, then profile";
   const html = fs.fileProfilesHtml({ price: { walk: false, needs: 'measure_beside', words }, run: null });
   assert.match(text(html).replace(/&apos;/g, "'"), /Egeria's survey reports counts, not files/);
   assert.match(html, /data-fs-act="measure"[^>]*data-fp-measure-pointer/);

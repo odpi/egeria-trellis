@@ -98,8 +98,8 @@ SURVEY_BEFORE_PUBLISH_WORDS = ("Egeria's newest folder survey of this folder ran
                                "published, so it did not check it")
 
 
-#: Egeria leads, and this server cannot open the path "Measure beside Egeria's survey" would walk.
-MEASURE_CANNOT_READ = ("Egeria's Folder Survey leads here, and Measure beside it walks the folder on this server, which "
+#: Egeria leads, and this server cannot open the path "Walk the folders beside Egeria's survey" would walk.
+MEASURE_CANNOT_READ = ("Egeria's Folder Survey leads here, and Walk the folders beside it reads the folder on this server, which "
                        "cannot read it: {why}")
 
 
@@ -110,7 +110,7 @@ class CannotWalkHere(Exception):
 
 def walk_step_id(registry, slug: str) -> str:
     """The stage step that leaves a walk with per-file rows, by who leads (file_reach): "walk" (Survey) where Resource
-    Explorer leads, "measure" (Measure beside Egeria's survey) where Egeria's Folder Survey leads. Raises CannotWalkHere
+    Explorer leads, "measure" (Walk the folders beside Egeria's survey) where Egeria's Folder Survey leads. Raises CannotWalkHere
     with the reach check's words otherwise. Reads the registry, and where Egeria leads one stat of the path: "Measure
     beside" walks the folder on THIS server (walk_extensions.run_alongside_egeria), so Egeria reading it is not enough."""
     from resource_explorer import file_reach
@@ -170,7 +170,9 @@ def step_by_id(step_id: str):
 
 
 def _step_dict(s) -> dict:
-    return {"id": s.id, "label": s.label, "kind": s.kind, "press": s.press, "content": s.content,
+    """A chain step. Its label is the step's short name where it has one (W2b part 5, K-2): the walk a chain adds reads
+    "Walk the folders", the workbench's own press, on the card and in the run's entries."""
+    return {"id": s.id, "label": s.short or s.label, "kind": s.kind, "press": s.press, "content": s.content,
             "analysis_id": s.analysis_id}
 
 

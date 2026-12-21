@@ -2,8 +2,12 @@
  * CONFIDENCE.md §5, the owner's answer 3). On a database's "Describe and publish" tab, above the Publish band:
  *
  *   a row per declared measure: analysis, measure, value with unit, as-of, confidence form with its basis, scope,
- *   and "writes as" (the declared Egeria type, or "generic measure · no native type declared"); a Publish | Keep in
- *   RE selector per row, saved at once as a signed choice; the state of the last publish, from proof rows.
+ *   and "writes as" (the declared Egeria type, Egeria's general measure, or "kept in Resource Explorer only"); a
+ *   Publish | Keep in RE selector on each row that can publish, saved at once as a signed choice; the state of the last
+ *   publish, from proof rows.
+ *
+ * W2b part 5 (F-10): a row with no value says so in one line (`absence_short`), the whole reason behind "why"; a row that
+ * cannot publish has no Publish press, and its reason is said once (`why_not_short`), never the value's reason again.
  *
  * Nothing here is written per analysis: every word comes from the server's `publish_table.build_rows`, which reads
  * the declarations. There is no press on this table: a database's one press is the commit on Contents, a file
@@ -26,6 +30,9 @@ export const TABLE_HEAD = 'Publish · declared measures';
 export const NO_ROWS_WORDS = 'no analysis declares a measure for this resource yet';
 export const NOT_READ_WORDS = 'the declared measures could not be read';
 export const SIGN_IN_WORDS = 'sign in to choose — a choice needs an author';
+/** W2b part 5 (F-10): the choice cell of a row that cannot publish (it has no Publish press), and the fold of a long reason. */
+export const KEPT_WORDS = 'kept in Resource Explorer';
+export const WHY_WORD = 'why';
 /** C3: a file system's one publish of its chosen measures (the same call the Survey card's Publish makes). */
 export const PUBLISH_CHOSEN = 'Publish chosen measures';
 export const PUBLISH_CHOSEN_NONE = 'choose a measure to Publish first';
@@ -95,8 +102,12 @@ function choiceLineHtml(r) {
 
 function valueHtml(r) {
   if (r.value === null || r.value === undefined) {
+    // One line; a longer reason is on demand ("why"), never printed in full on every row.
+    const full = r.absence_words || '';
+    const line = r.absence_short || full;
     return `<span class="text-ink-muted" data-absence="${esc(r.absence || '')}">—</span>
-      <span class="block max-w-[40ch] text-provenance text-ink-muted">${esc(r.absence_words || '')}</span>`;
+      <span class="block max-w-[40ch] text-provenance text-ink-muted" data-absence-line>${esc(line)}</span>${full && full !== line
+    ? `<details class="max-w-[40ch] text-provenance text-ink-muted" data-absence-why><summary class="cursor-pointer">${esc(WHY_WORD)}</summary><span class="block">${esc(full)}</span></details>` : ''}`;
   }
   // A size in bytes reads as every other size in RE does (native-report's fmtBytes), not as a raw count.
   const words = r.unit === 'bytes' && typeof r.value === 'number' ? fmtBytes(r.value) : r.value_words;
@@ -107,7 +118,9 @@ function valueHtml(r) {
 
 function writesAsHtml(r) {
   const w = r.writes_as || {};
-  return `<span data-writes-as="${esc(w.route || '')}" class="${w.route === 'generic' ? 'text-ink-muted' : 'text-ink'}">${esc(w.words || '')}</span>`;
+  // The words shown (`shown`: Egeria's general measure, or kept in Resource Explorer only), else the declared type.
+  const muted = w.route === 'generic' || !r.publishable;
+  return `<span data-writes-as="${esc(w.route || '')}" class="${muted ? 'text-ink-muted' : 'text-ink'}">${esc(w.shown || w.words || '')}</span>`;
 }
 
 function stateHtml(r) {
@@ -148,6 +161,11 @@ function requestActionHtml(r, signedIn, entityType) {
 
 /** One row; the reason a row cannot publish sits under it, in words. */
 export function rowHtml(r, signedIn, entityType = 'database') {
+  const choiceCell = r.publishable
+    ? `${selectorHtml(r, signedIn, entityType)}
+      <span class="block">${choiceLineHtml(r)}</span>`
+    : `<span class="text-provenance text-ink-muted" data-no-publish>${esc(KEPT_WORDS)}</span>${r.choice ? `
+      <span class="block">${choiceLineHtml(r)}</span>` : ''}`;
   return `<tr class="border-b border-rule align-top" data-publish-row="${esc(r.locator)}">
     <td class="py-[4px] pr-s2 text-left">${esc(r.analysis)}${r.rows_band ? `<span class="block text-provenance text-ink-muted" data-rows-band>${esc(r.rows_band)}</span>` : ''}</td>
     <td class="py-[4px] pr-s2 text-left">${esc(r.measure)} <span class="text-provenance text-ink-muted">· ${esc(r.unit)}</span></td>
@@ -157,9 +175,8 @@ export function rowHtml(r, signedIn, entityType = 'database') {
     <td class="py-[4px] pr-s2 text-left">${esc((r.confidence && r.confidence.words) || '')}</td>
     <td class="py-[4px] pr-s2 text-left">${esc(r.scope || '—')}</td>
     <td class="py-[4px] pr-s2 text-left">${writesAsHtml(r)}</td>
-    <td class="py-[4px] pr-s2 text-left">${selectorHtml(r, signedIn, entityType)}
-      <span class="block">${choiceLineHtml(r)}</span>
-      ${!r.publishable && r.why_not ? `<span class="block max-w-[48ch] text-provenance text-ink-muted" data-why-not>${esc(r.why_not)}</span>` : ''}
+    <td class="py-[4px] pr-s2 text-left">${choiceCell}
+      ${!r.publishable && (r.why_not_short || r.why_not) ? `<span class="block max-w-[48ch] text-provenance text-ink-muted" data-why-not title="${esc(r.why_not || '')}">${esc(r.why_not_short || r.why_not)}</span>` : ''}
       <span class="block text-provenance text-state-warn" data-choice-feedback></span>${requestActionHtml(r, signedIn, entityType)}</td>
     <td class="py-[4px] text-left">${stateHtml(r)}</td>
   </tr>`;

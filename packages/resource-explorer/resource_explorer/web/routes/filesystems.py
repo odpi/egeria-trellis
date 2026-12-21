@@ -1313,7 +1313,7 @@ def run_filesystem_folder_survey(slug: str, req: FolderSurveyRequest = FolderSur
     fork = file_reach.ensure_checked(slug, registry)
     if req.content and fork.state in (file_reach.EGERIA, file_reach.EXPECTED):
         raise HTTPException(status_code=409, detail=(
-            "Egeria's Folder Survey leads this file system: Measure beside Egeria's survey reads the "
+            "Egeria's Folder Survey leads this file system: Walk the folders beside Egeria's survey reads the "
             f"{'narrative heads' if req.content == 'heads' else 'content hashes'} here."))
     if fork.state in (file_reach.EGERIA, file_reach.EXPECTED):
         from resource_explorer.web.routes.native_surveys import _port, _technology_type
@@ -1469,7 +1469,7 @@ class WalkExtensionsRequest(BaseModel):
 
 
 @router.post("/{slug}/walk-extensions")
-@_logged_press("Measure beside Egeria's survey", outcome=lambda r: f"measured {r.get('files')} files · {r.get('run_id', '')[:10]}",
+@_logged_press("Walk the folders beside Egeria's survey", outcome=lambda r: f"measured {r.get('files')} files · {r.get('run_id', '')[:10]}",
                cost_press="measure")
 def run_filesystem_walk_extensions(slug: str, req: WalkExtensionsRequest = WalkExtensionsRequest()) -> dict:
     """Resource Explorer's measures BESIDE an Egeria-led folder survey (Files build step 1): per-folder bytes and depth,
@@ -1717,17 +1717,22 @@ class LayoutProfilesBody(BaseModel):
 
 
 @router.get("/{slug}/layout-profiles")
-def get_filesystem_layout_profiles(slug: str) -> dict:
+def get_filesystem_layout_profiles(slug: str, request: Request) -> dict:
     """The profiles available (trellis-layout's shipped ones and the install's own, each with `source`, `ok` and its
     `reason` when it does not load), the state of the install's own profiles folder in words (`profiles_dir`), and the ones
-    chosen for this file system. RE's own rows and settings: no Egeria call."""
+    chosen for this file system. RE's own rows and settings: no Egeria call. Only an admin reads the folder's host path
+    (W2b part 5, G-6: `layout_profile_choice.for_viewer`)."""
     from resource_explorer import layout_profile_choice as lpc
+    from resource_explorer.config import get_config
+    from resource_explorer.web.admin_auth import is_admin_request
 
     registry = ProjectRegistry()
     if not registry.filesystem_exists(slug):
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
     state = lpc.profiles_dir_state()
-    return {"slug": slug, "chosen": lpc.chosen(registry, slug), "available": lpc.available_profiles(state["path"]),
+    state, available = lpc.for_viewer(state, lpc.available_profiles(state["path"]),
+                                      admin=is_admin_request(request, get_config().feedback))
+    return {"slug": slug, "chosen": lpc.chosen(registry, slug), "available": available,
             "profiles_dir": state, "changed_at": lpc.last_change(registry, slug)}
 
 

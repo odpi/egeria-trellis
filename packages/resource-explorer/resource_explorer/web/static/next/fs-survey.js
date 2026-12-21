@@ -95,7 +95,7 @@ export const FOLDER_SURVEY_WORDS = {
   brokenLinks: (n) => `${n} broken link${n === 1 ? '' : 's'} (target gone) · counted, not walked`,
   egeriaList: "the names are in Egeria's own file · not read here",
   // Walk measures (Files build step 1): what Egeria's Folder Survey does not keep.
-  measureBeside: "Measure beside Egeria's survey",
+  measureBeside: "Walk the folders beside Egeria's survey",
   measureBesideHelp: "Walks the folder again for what Egeria's survey does not keep (per-file rows, owners, narrative file heads; no content hash). Stores them here; publishes nothing.",
   measuringBeside: 'Measuring…',
   publishMeasures: 'Publish these measures to Egeria',
