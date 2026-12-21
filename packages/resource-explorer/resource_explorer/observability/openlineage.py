@@ -17,6 +17,16 @@ turn it on and the exact URL.
 * ``file`` -- one JSON object per line under ``RE_OPENLINEAGE_DIR``;
 * ``http`` -- POST to ``RE_OPENLINEAGE_URL`` (optional bearer token in
   ``RE_OPENLINEAGE_TOKEN``), bounded by ``RE_OPENLINEAGE_TIMEOUT_S`` (2s).
+  Plain ``urllib`` with the default certificate checks: it cannot reach an
+  Egeria with a self-signed certificate, and a fixed token expires.
+* ``egeria`` -- sent to the integration daemon named by
+  ``RE_OPENLINEAGE_DAEMON`` with pyegeria's
+  ``RuntimeManager.publish_open_lineage_event``, through RE's own service
+  account (``Daemon(DaemonReason.OPENLINEAGE)``) and RE's Egeria settings. So
+  pyegeria handles the certificate, and the token is re-minted before it
+  expires (and once more on a 401). No extra credential or token setting.
+  Sends run on one worker thread that owns the client; a step waits at most
+  ``RE_OPENLINEAGE_TIMEOUT_S`` for its event.
 
 **Emission never breaks or slows a step**, and a failed emission is never
 silent: it is counted on the run's state, which `step_cost_observer` copies
@@ -37,6 +47,9 @@ import os
 import re
 import threading
 import urllib.request
+import queue
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as _FutureTimeout
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -56,7 +69,7 @@ ERROR_MESSAGE_SCHEMA = f"{_FACET}/ErrorMessageRunFacet.json#/$defs/ErrorMessageR
 PROCESSING_ENGINE_SCHEMA = (
     f"{_SPEC}/facets/1-1-1/ProcessingEngineRunFacet.json#/$defs/ProcessingEngineRunFacet")
 
-OFF, FILE, HTTP = "off", "file", "http"
+OFF, FILE, HTTP, EGERIA = "off", "file", "http", "egeria"
 _FILE_LOCK = threading.Lock()
 
 
@@ -73,7 +86,7 @@ def transport() -> str:
     if _suppressed.get():
         return OFF
     t = (os.environ.get("RE_OPENLINEAGE_TRANSPORT") or OFF).strip().lower()
-    return t if t in (FILE, HTTP) else OFF
+    return t if t in (FILE, HTTP, EGERIA) else OFF
 
 
 #: True inside `suppressed()`: work Egeria dispatched (an engine action RE runs as an engine host) emits no
@@ -236,6 +249,9 @@ def _send(event: dict, mode: str) -> None:
         with _FILE_LOCK, open(path / "openlineage-events.jsonl", "a", encoding="utf-8") as fh:
             fh.write(line + "\n")
         return
+    if mode == EGERIA:
+        _EGERIA.send(event)
+        return
     url = os.environ.get("RE_OPENLINEAGE_URL", "").strip()
     if not url:
         raise RuntimeError("RE_OPENLINEAGE_TRANSPORT=http but RE_OPENLINEAGE_URL is not set")
@@ -247,6 +263,118 @@ def _send(event: dict, mode: str) -> None:
     with urllib.request.urlopen(req, timeout=_timeout()) as resp:  # noqa: S310
         if resp.status >= 300:
             raise RuntimeError(f"HTTP {resp.status}")
+
+
+#: At most this many events may be waiting for the Egeria worker; past it an event is counted as failed at once, so
+#: a stalled Egeria never builds an unbounded backlog.
+_EGERIA_MAX_PENDING = 32
+
+
+class _EgeriaSender:
+    """The ``egeria`` transport: one worker thread owns RE's Egeria client and the daemon's GUID.
+
+    The worker thread has no event loop, so pyegeria's sync calls are safe there even when the step itself runs
+    inside one; and a pyegeria client stays on the thread that first drove it (its HTTP pool is bound to that
+    thread's loop), so it is built in the worker and used only there. A step waits at most `_timeout()` for its
+    event; past that the event is counted as failed and, if it has not started, dropped (one already being sent may
+    still arrive).
+
+    Why not `resource_explorer.concurrency`'s shared pool: its threads take whatever task is next, so the one
+    Egeria client would be driven from several threads. This is one long-lived thread that owns one client
+    (`egeria_client(..., shared=False)`, as the factory documents), bounded by `_EGERIA_MAX_PENDING`.
+    """
+
+    def __init__(self) -> None:
+        self._queue: queue.Queue | None = None
+        self._lock = threading.Lock()
+        self._pending = 0
+        # Worker-thread state only.
+        self._clients = None
+        self._daemon_guid: str | None = None
+        self._daemon_for: str = ""
+
+    def send(self, event: dict) -> None:
+        daemon = os.environ.get("RE_OPENLINEAGE_DAEMON", "").strip()
+        if not daemon:
+            raise RuntimeError("RE_OPENLINEAGE_TRANSPORT=egeria but RE_OPENLINEAGE_DAEMON is not set")
+        with self._lock:
+            if self._pending >= _EGERIA_MAX_PENDING:
+                raise RuntimeError(f"{self._pending} events already waiting for Egeria; not queued")
+            if self._queue is None:
+                self._queue = queue.Queue()
+                threading.Thread(target=self._work, name="re-openlineage", daemon=True).start()
+            self._pending += 1
+        future: Future = Future()
+        future.add_done_callback(lambda _f: self._done())
+        self._queue.put((future, event, daemon))
+        try:
+            future.result(timeout=_timeout())
+        except _FutureTimeout:
+            # Not started yet: cancelled, so the worker skips it. Already being sent: it may still arrive.
+            future.cancel()
+            raise RuntimeError(f"no answer from Egeria within {_timeout():g}s") from None
+
+    def _done(self) -> None:
+        with self._lock:
+            self._pending -= 1
+
+    # -- worker thread ---------------------------------------------------------------------------------------------
+
+    def _work(self) -> None:
+        while True:
+            future, event, daemon = self._queue.get()
+            if not future.set_running_or_notify_cancel():
+                continue
+            try:
+                self._deliver(event, daemon)
+            except BaseException as exc:  # noqa: BLE001 - handed to the waiting step, which counts it
+                future.set_exception(exc)
+            else:
+                future.set_result(None)
+
+    def _runtime_manager(self):
+        from pyegeria import RuntimeManager
+
+        from resource_explorer.egeria_clients import Daemon, DaemonReason, egeria_client
+
+        if self._clients is None:
+            self._clients = egeria_client(Daemon(DaemonReason.OPENLINEAGE), purpose="openlineage run events",
+                                          shared=False)
+        return self._clients.of(RuntimeManager)
+
+    def _guid(self, rm, daemon: str) -> str:
+        """The daemon's GUID, looked up once by its server name and cached; a failed lookup is not cached."""
+        if self._daemon_guid and self._daemon_for == daemon:
+            return self._daemon_guid
+        found = rm.get_servers_by_name(daemon)
+        elements = [e for e in (found if isinstance(found, list) else []) if isinstance(e, dict)]
+        guids = {(e.get("elementHeader") or {}).get("guid") for e in elements} - {None, ""}
+        if len(guids) > 1:
+            exact = {(e.get("elementHeader") or {}).get("guid") for e in elements
+                     if str((e.get("properties") or {}).get("qualifiedName", "")).endswith("::" + daemon)}
+            guids = exact if len(exact) == 1 else guids
+        if len(guids) != 1:
+            raise RuntimeError(f"integration daemon {daemon!r} not found in Egeria" if not guids
+                               else f"{len(guids)} servers named {daemon!r} in Egeria")
+        self._daemon_guid, self._daemon_for = guids.pop(), daemon
+        return self._daemon_guid
+
+    def _deliver(self, event: dict, daemon: str) -> None:
+        from resource_explorer.egeria_clients import is_person_token_refused
+
+        rm = self._runtime_manager()
+        guid = self._guid(rm, daemon)
+        try:
+            rm.publish_open_lineage_event(event, server_guid=guid)
+        except Exception as exc:
+            if not is_person_token_refused(exc):
+                raise
+            # The token was refused before its expiry (Egeria restarted): mint a new one and send once more.
+            self._clients.refresh()
+            rm.publish_open_lineage_event(event, server_guid=guid)
+
+
+_EGERIA = _EgeriaSender()
 
 
 def emit(event_type: str, st: RunState, *, ended_at: str = "", error: str = "") -> bool:

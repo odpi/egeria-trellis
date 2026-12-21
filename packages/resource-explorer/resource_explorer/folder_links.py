@@ -495,7 +495,36 @@ class PyegeriaFolderGateway:
         raise FolderGatewayError("read a folder: an answer that does not name it")
 
     def has_layout(self, guid: str) -> bool:
-        return self._call("read a folder's layout", self._schema.get_folder_layout, guid) is not None
+        """A layout in either model: the DirectorySchemaType pyegeria's `get_folder_layout` finds, or (Egeria's 0583
+        model, which `get_folder_layout` does not read) a LayoutStandardRule governing the folder that is bound to a
+        folder layout specification by DataFolderLayoutDefinition."""
+        if self._call("read a folder's layout", self._schema.get_folder_layout, guid) is not None:
+            return True
+        return bool(self._call("read a folder's layout specification", self.specifications_of, guid))
+
+    def specifications_of(self, folder_guid: str) -> list[dict]:
+        """The folder layout specifications bound to the rules governing this folder: [{rule, specification}] by
+        qualified name. Empty on an Egeria without the 0583 model."""
+        from pyegeria.core import directory_layout as dl
+        from pyegeria.core import egeria_layout_names as names
+        from pyegeria.core.async_runner import run_sync
+        from pyegeria.core.egeria_layout_gate import async_specification_types_status
+
+        async def read() -> list[dict]:
+            if await async_specification_types_status(self._schema) is not True:
+                return []
+            out = []
+            for rule in await dl.async_related(self._schema, folder_guid, names.GOVERNED_BY, start_at_end=0):
+                if not dl.is_type(rule, names.LAYOUT_STANDARD_RULE):
+                    continue
+                for spec in await dl.async_related(self._schema, dl.element_guid(rule),
+                                                   names.DATA_FOLDER_LAYOUT_DEFINITION):
+                    if dl.is_type(spec, names.DATA_FOLDER_LAYOUT_SPECIFICATION):
+                        out.append({"rule": str(dl.element_properties(rule).get("qualifiedName") or ""),
+                                    "specification": str(dl.element_properties(spec).get("qualifiedName") or "")})
+            return out
+
+        return run_sync(read())
 
     def layout_results(self, *, folder: str = "", report: str = "") -> set[str]:
         """The GUIDs of a folder's own layout results, or of those in one survey report. A short page is not the end: Egeria

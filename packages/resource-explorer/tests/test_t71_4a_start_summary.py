@@ -118,6 +118,32 @@ def test_card_state_decides_the_button(kw, state):
     assert b["enabled"] is (state != ss.UP_TO_DATE)
 
 
+STALE = {"stale": True, "fix": "survey", "why": "surveyed 45 days ago, more than 30 days"}
+
+
+@pytest.mark.parametrize("kind, kw", [
+    ("filesystem", {"to_send": 0, "published": False}),              # the resource itself not published, taken on
+    ("filesystem", {"to_send": 2, "published": True}),               # confirmed classes not sent
+    ("db", {"to_send": 0, "published": False, "matched": False}),    # and never matched
+    ("repo", {"to_send": 0, "published": False}),
+])
+def test_a_stale_resource_is_brought_up_to_date_before_it_is_published(kind, kw):
+    """W2b H-5: a stale resource's press is its re-survey, never Publish of the stale results (nor Match from them)."""
+    b = ss.button(kind, surveyed=True, to_review=0, in_flight=False, stale=STALE, **kw)
+    assert b["state"] == ss.SURVEY_AGAIN and b["words"] == "Survey again"
+
+
+def test_stale_open_data_re_imports_before_it_is_published():
+    b = ss.button("open_data", surveyed=True, to_review=0, to_send=0, published=False, in_flight=False,
+                  stale={**STALE, "fix": "import"})
+    assert b["state"] == ss.REIMPORT
+
+
+def test_a_review_waiting_still_comes_before_a_stale_re_survey():
+    b = ss.button("filesystem", surveyed=True, to_review=3, to_send=0, published=False, in_flight=False, stale=STALE)
+    assert b["state"] == ss.REVIEW
+
+
 def test_the_overview_button_uses_the_scouting_press_words_and_run():
     fs = ss.button("filesystem", surveyed=False, to_review=0, to_send=0, published=None, in_flight=False)
     assert fs["words"] == "Get a quick overview" and fs["run"] == "filesystem_scouting_survey"
@@ -679,7 +705,7 @@ def test_a_repository_read_for_search_is_surveyed_on_its_line_too(reg):
     c = ss.card(reg, "repo", "arepo")
     assert c["button"]["state"] != ss.OVERVIEW
     words = [p["words"] for p in c["status"]]
-    assert "not surveyed yet" not in words and "read for search" in words
+    assert "not surveyed yet" not in words and "made searchable" in words
 
 
 def test_kinds_of_data_found_counts_proposed_classes_as_a_database_does(reg):
@@ -763,3 +789,39 @@ def test_a_part_finished_overview_is_not_joined_to_an_older_ones_steps():
             return newest_first
 
     assert ss._activity(Reg(), "db", "aw")["last_run_failed"] == ""
+
+
+# ── W2b H-6: a match older than the newest survey is not "none found", and not "Up to date" ───────────────────────────
+
+def test_a_match_older_than_the_newest_survey_is_not_matched_since(reg):
+    _match_run(reg)                                   # matched 2026-12-06, after the walk of 2026-12-05: none found
+    assert ss.card(reg, "filesystem", "walked")["numbers"][2]["state"] == ss.NONE_FOUND
+    _walked(reg, "walked", files=40, data_files=0)
+    with reg._conn() as conn:                         # surveyed again after the match
+        conn.execute("UPDATE file_systems SET last_surveyed_at = ? WHERE slug = ?", ("2026-12-07T10:00:00", "walked"))
+    card = ss.card(reg, "filesystem", "walked")
+    kinds = card["numbers"][2]
+    assert kinds["state"] == ss.MATCH_OLDER and kinds["words"] == "not matched since the last survey" and kinds["value"] is None
+    assert card["button"]["state"] != ss.UP_TO_DATE
+
+
+def test_an_older_match_offers_match_rather_than_up_to_date():
+    b = ss.button("filesystem", surveyed=True, to_review=0, to_send=0, published=True, in_flight=False, matched=False)
+    assert b["state"] == ss.MATCH
+
+
+@pytest.mark.parametrize("matched_at, surveyed_at, older", [
+    ("2026-12-06T09:00:00", "2026-12-07T10:00:00", True),
+    ("2026-12-08T09:00:00", "2026-12-07T10:00:00", False),
+    ("2026-12-07T10:00:00", "2026-12-07T10:00:00.123456", False),   # the same second is not older
+    ("", "2026-12-07T10:00:00", False), ("2026-12-06T09:00:00", "", False),
+    # An Egeria survey time in Java's date form: the match of 12-06 is newer than the survey of 11-29, so not older.
+    ("2026-12-06T09:00:00", "Sun Nov 29 15:25:54 GMT 2026", False),
+    ("2026-11-28T09:00:00", "Sun Nov 29 15:25:54 GMT 2026", True),
+    # A zone offset: 10:00+01:00 is 09:00Z, so a match at 09:30Z is newer than the survey, not older.
+    ("2026-12-07T09:30:00+00:00", "2026-12-07T10:00:00+01:00", False),
+    ("2026-12-07T08:30:00+00:00", "2026-12-07T10:00:00+01:00", True),
+    ("2026-12-06T09:00:00", "not_reported", False),                  # a time that does not parse is not older
+])
+def test_match_predates_survey(matched_at, surveyed_at, older):
+    assert ss.match_predates_survey(matched_at, surveyed_at) is older

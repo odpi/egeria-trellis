@@ -983,6 +983,8 @@ def extension_specs(sd: dict, mount: dict | None = None) -> list[dict]:
             "Files not hashed (hashing budget spent)": hs.get("over_budget_files"),
             "Files not hashed (multipart etag)": hs.get("multipart_etag_files"),
             "Hashing stopped by": hs.get("budget_stopped_by") or None,
+            # W2b G-4: how much the pass covered, in the same words the card and the step say.
+            "Coverage": ((hs.get("coverage") or {}).get("words") or None) if not hs.get("off") else None,
             "Hashing off": str(bool(hs.get("off"))).lower(),
         })
         out.append(spec(CAPTURE_CONTENT_HASHES, "measure", resource_properties=props, json_properties=dict(props)))

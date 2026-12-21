@@ -43,6 +43,12 @@ Disagreement (one engine only, with no gap to explain it; never
 hidden); Only Egeria (both engines on the published layout, but not the full check: the published layout leaves out
 something the profile allows, or the profile hides the entry).
 
+**Egeria's 0583 model** (a survey whose conformance names `layoutSpecification`): Resource Explorer's own check
+stays of the older layout model, so it is not run against a specification. Egeria's findings are shown on their own
+(`egeria_alone`), counted by the eight violation types and carrying each broken rule's `ruleId`, and the state says
+plainly that nothing was compared. A layout is "this profile's" in either model by its profile id and version
+(`same_layout`).
+
 **Absence is never agreement** (`STATE_WORDS`): not published, Egeria cannot reach the folder, no Egeria survey yet,
 no layout check in Egeria's newest survey, no change fingerprint (or a report read back before Resource
 Explorer kept fingerprints), the folder changed, Resource Explorer cannot read the
@@ -82,18 +88,20 @@ NO_FINGERPRINT = "no_fingerprint"
 CHANGED = "changed"
 RE_UNREADABLE = "re_unreadable"
 TWO_LAYOUT_CHECKS = "two_layout_checks"
+SPECIFICATION = "specification"
 FINGERPRINT_NOT_KEPT = "fingerprint_not_kept"
 
 STATE_WORDS = {
-    NOT_PUBLISHED: "Not published: this profile has no layout bound to the folder in Egeria, so there is nothing to "
-                   "compare",
+    NOT_PUBLISHED: "No layout: this profile has no layout bound to the folder in Egeria, so there is nothing to "
+                   "compare and nothing conforms or fails",
     NO_REACH: "Egeria can't reach this folder: it is not mounted in Egeria's platform, so only Resource Explorer "
               "checks it",
     MOUNTS_UNKNOWN: "Not compared: Egeria's mounts are unknown on this deployment, so whether Egeria can reach this "
                     "folder is not known",
     NO_SURVEY: "No Egeria survey yet: run Egeria's folder survey, then compare",
-    NO_LAYOUT_CHECK: "Not compared: Egeria's newest folder survey holds no layout check (it ran without layout "
-                     "analysis, or before the layout was bound): run Egeria's folder survey again",
+    NO_LAYOUT_CHECK: "No layout check: Egeria's newest folder survey did not check a layout (it ran without layout "
+                     "analysis, or before the layout was bound), so it says nothing about conformance: run Egeria's "
+                     "folder survey again",
     OTHER_LAYOUT: "Not compared: Egeria's newest folder survey checked a different layout ({checked}), not this "
                   "profile's ({ours}): publish this profile's layout to the folder again if the card says it has "
                   "changed, then run Egeria's folder survey again",
@@ -106,6 +114,9 @@ STATE_WORDS = {
     RE_UNREADABLE: "Not comparable: Resource Explorer can't read the folder ({reason})",
     TWO_LAYOUT_CHECKS: "Not compared: Egeria's newest folder survey checked this folder against {n} ({rules}), "
                        "and none of them is this profile's",
+    SPECIFICATION: "Egeria's findings on their own: Egeria checked this folder against its folder layout "
+                   "specification, and Resource Explorer's own layout check is of the older layout model, so the two "
+                   "are not compared",
 }
 #: TWO_LAYOUT_CHECKS when more than one of the rules is this profile's: said apart, since no survey would change it.
 TWO_OF_OURS_WORDS = ("Not compared: Egeria's newest folder survey checked this folder against {n} ({rules}), "
@@ -214,6 +225,10 @@ class EgeriaLayout:
     #: The other rules of the same report on nested folders (Egeria #9507): [{rule, folder, findings}], each finding's
     #: offendingPath made relative to the surveyed folder, as Resource Explorer's own paths are.
     nested_rules: list = field(default_factory=list)
+    #: "specification" when the survey checked a folder layout specification (Egeria's 0583 model: its jsonProperties
+    #: name `layoutSpecification`), "template" when it checked a DirectorySchemaType layout (`layoutStandard`).
+    layout_model: str = ""
+    unchecked_count: int | None = None
 
 
 def _detail(row: dict) -> dict:
@@ -272,7 +287,8 @@ def _rule_of(d: dict) -> str:
     c280b064ce, #9507: the subject is the rule's qualified name, or its GUID, or the layout's name when there is no
     rule), else its layout."""
     props = d.get("json_properties") or {}
-    return str(props.get("rule") or d.get("annotation_subject") or props.get("layoutStandard") or "")
+    return str(props.get("rule") or d.get("annotation_subject") or props.get("layoutSpecification")
+               or props.get("layoutStandard") or "")
 
 
 def _profiles_rule(d: dict, layout_qualified_name: str) -> bool:
@@ -282,8 +298,33 @@ def _profiles_rule(d: dict, layout_qualified_name: str) -> bool:
 
     parts = lp.parse_rule_qualified_name(str((d.get("json_properties") or {}).get("rule") or "")) \
         or lp.parse_rule_qualified_name(str(d.get("annotation_subject") or ""))
-    return bool(parts) and lp.layout_qualified_name(parts["profile_id"], parts["version"],
-                                                    parts["cfg8"]) == layout_qualified_name
+    if not parts:
+        return False
+    if parts["cfg8"] == lp.SPECIFICATION_FORM:
+        return _layout_key(layout_qualified_name) == (parts["profile_id"], parts["version"])
+    return lp.layout_qualified_name(parts["profile_id"], parts["version"], parts["cfg8"]) == layout_qualified_name
+
+
+def _layout_key(qualified_name: str) -> tuple[str, str] | None:
+    """(profile id, version) of a layout Resource Explorer publishes, in either model: its DirectorySchemaType
+    (`TrellisRE::DirectorySchemaType::<id>::<version>::<cfg8>`) or its folder layout specification
+    (`DataFolderLayoutSpecification::<id>::<version>`). None for any other name."""
+    parts = str(qualified_name or "").split("::")
+    if len(parts) == 5 and parts[1] == "DirectorySchemaType":
+        return parts[2], parts[3]
+    if len(parts) == 3 and parts[0] == "DataFolderLayoutSpecification":
+        return parts[1], parts[2]
+    return None
+
+
+def same_layout(checked: str, ours: str) -> bool:
+    """Whether the layout a survey checked is this profile's: the same name, or (one model each) the same profile and
+    version. Two DirectorySchemaType forms of one version stay different: the configuration differs."""
+    if checked == ours:
+        return True
+    a, b = _layout_key(checked), _layout_key(ours)
+    models = {len(str(checked).split("::")), len(str(ours).split("::"))}
+    return a is not None and a == b and models == {3, 5}
 
 
 def _checks_layout(d: dict, layout_qualified_name: str) -> bool:
@@ -291,7 +332,9 @@ def _checks_layout(d: dict, layout_qualified_name: str) -> bool:
     (in survey reports before Egeria #9507, a conformance annotation's subject was the qualified name of the layout
     it checked)."""
     props = d.get("json_properties") or {}
-    return layout_qualified_name in (str(props.get("layoutStandard") or ""), str(d.get("annotation_subject") or ""))
+    return any(same_layout(str(name), layout_qualified_name) for name in (
+        props.get("layoutSpecification") or "", props.get("layoutStandard") or "", d.get("annotation_subject") or "")
+        if name)
 
 
 def _of_the_root(d: dict) -> bool:
@@ -387,7 +430,8 @@ def read_egeria(rows: list[dict], *, report_guid: str = "", report_at: str = "",
             out.violation_annotations.append({
                 names.VIOLATION_TYPE: str(action.get("violationType") or ""),
                 names.OFFENDING_PATH: str(action.get("relativePath") or ""),
-                names.EXPECTED_PATTERN: str(d.get("expected_pattern") or "")})
+                names.EXPECTED_PATTERN: str(d.get("expected_pattern") or ""),
+                **({names.RULE_ID: str(action["ruleId"])} if action.get("ruleId") else {})})
     if not conformance:
         return None
     every = conformance
@@ -402,7 +446,10 @@ def read_egeria(rows: list[dict], *, report_guid: str = "", report_at: str = "",
     row, d = conformance[0]
     props = d.get("json_properties") or {}
     out.conformance_guid = row.get("annotation_guid") or ""
-    out.layout_standard = str(props.get("layoutStandard") or "")
+    out.layout_standard = str(props.get("layoutSpecification") or props.get("layoutStandard") or "")
+    out.layout_model = ("specification" if props.get("layoutSpecification")
+                        else "template" if props.get("layoutStandard") else "")
+    out.unchecked_count = _int(props.get("uncheckedCount"))
     out.rule = str(props.get("rule") or "")
     out.enforcement_mode = str(props.get("enforcementMode") or "")
     out.expression = str(d.get("expression") or "")
@@ -410,7 +457,8 @@ def read_egeria(rows: list[dict], *, report_guid: str = "", report_at: str = "",
     out.violation_count = _int(props.get(names.VIOLATION_COUNT))
     out.findings = [{names.VIOLATION_TYPE: str(v.get(names.VIOLATION_TYPE) or ""),
                      names.OFFENDING_PATH: str(v.get(names.OFFENDING_PATH) or ""),
-                     names.EXPECTED_PATTERN: str(v.get(names.EXPECTED_PATTERN) or "")}
+                     names.EXPECTED_PATTERN: str(v.get(names.EXPECTED_PATTERN) or ""),
+                     **({names.RULE_ID: str(v[names.RULE_ID])} if v.get(names.RULE_ID) else {})}
                     for v in props.get("violations") or [] if isinstance(v, dict)]
     out.score = _int(d.get("conformance_score"))
     if out.score is None and out.checked_count is not None:
@@ -629,6 +677,26 @@ def re_check_of(runs: list[dict], profile_id: str) -> tuple[list[dict], dict]:
 
 
 # ── the comparison ────────────────────────────────────────────────────────────────────────────────────────────────────
+def egeria_alone(egeria: EgeriaLayout) -> dict:
+    """A survey of Egeria's 0583 model: its findings on their own, counted by violation type (all eight are listed:
+    a specification survey checks every one, so 0 means none found). Never "agree" or "disagreement": Resource
+    Explorer's own check is of the older layout model and is not run against it."""
+    from pyegeria.layout.survey_results import count_violations
+
+    by_type = count_violations(egeria.findings, names.SPECIFICATION_VIOLATION_TYPES)
+    return {"state": SPECIFICATION, "compared": False, "words": STATE_WORDS[SPECIFICATION],
+            "report_guid": egeria.report_guid, "surveyed_at": egeria.report_at,
+            "layout_specification": egeria.layout_standard, "rule": egeria.rule,
+            "enforcement_mode": egeria.enforcement_mode, "findings": egeria.findings,
+            "by_violation_type": {str(k) if k is not None else "unreadable": n for k, n in by_type.items()},
+            "counts": {"egeria_violations": len(egeria.findings)},
+            "scores": {"egeria": {"score": egeria.score, "checked": egeria.checked_count,
+                                  "unchecked": egeria.unchecked_count, "violations": egeria.violation_count,
+                                  "formula": "Egeria's own score" + (
+                                      " (computed from Egeria's counts)" if egeria.score_from_counts else "")}},
+            "nested_rules": egeria.nested_rules}
+
+
 def _absent(state: str, **fmt) -> dict:
     return {"state": state, "words": STATE_WORDS[state].format(**fmt), "compared": False}
 
@@ -659,10 +727,13 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
         return _absent(MOUNTS_UNKNOWN)
     if not has_survey:
         return _absent(NO_SURVEY)
-    if egeria is None or not egeria.expression:
+    if egeria is None or (not egeria.expression and egeria.layout_model != "specification"):
         return _absent(NO_LAYOUT_CHECK)
-    if layout_qualified_name and egeria.layout_standard and egeria.layout_standard != layout_qualified_name:
+    if layout_qualified_name and egeria.layout_standard and not same_layout(egeria.layout_standard,
+                                                                             layout_qualified_name):
         return _absent(OTHER_LAYOUT, checked=egeria.layout_standard, ours=layout_qualified_name)
+    if egeria.layout_model == "specification":
+        return egeria_alone(egeria)
     if not egeria.fingerprint:
         return _absent(FINGERPRINT_NOT_KEPT if egeria.fingerprint_not_kept else NO_FINGERPRINT)
     try:

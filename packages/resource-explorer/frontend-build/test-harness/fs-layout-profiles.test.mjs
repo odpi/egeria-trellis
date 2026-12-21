@@ -164,8 +164,12 @@ test('a refused Save says why and the card stays; signed out, Save and the ticks
 test('Check layout is off, with its reason, until a choice is saved and a walk has kept its rows', async () => {
   const none = await setUp({ views: [VIEW({ steps: [STEP({ run: '', results: [] })] })], layouts: [DATA([])] });
   open(none.host);
-  assert.equal(btn(none.host, 'layout-check').disabled, true);
-  assert.match(text(none.host.querySelector('[data-fs-layout-why]')), /choose at least one profile and save the choice/);
+  // W2b part 3 (F-3): nothing chosen is said once, in the answer; the body is the choice, with no Check press to explain.
+  assert.equal(btn(none.host, 'layout-check'), null);
+  assert.equal(text(none.host.querySelector('[data-fs-layout-why]')), '');
+  assert.equal(text(none.host.querySelector('[data-fs-layout-status]')), '');
+  assert.match(text(section(none.host).querySelector('summary')), /^Layout profiles · no layout profile chosen$/);
+  assert.equal((text(section(none.host)).match(/no layout profile chosen|none chosen|not established|not checked yet/g) || []).length, 1, 'said once');
   none.host.querySelector('[data-fs-layout-pick="alpha-sweep"]').click();
   assert.match(text(none.host.querySelector('[data-fs-layout-why]')), /save the choice first/);
   const nowalk = await setUp({ views: [VIEW({ extensions: { rows: { kept: false }, led_by: 're' } })], layouts: [DATA(['alpha-sweep'])] });

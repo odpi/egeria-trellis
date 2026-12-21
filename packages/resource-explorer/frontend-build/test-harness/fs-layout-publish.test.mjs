@@ -125,7 +125,7 @@ test('the press sends the mode chosen on its row, then the card re-reads and sho
   const a = row(host, 'alpha-sweep');
   assert.equal(a.dataset.fsPublishState, 'published');
   assert.match(text(a), /published \(enforced\) by tester/);
-  assert.match(text(a), /Run Egeria's folder survey above/);
+  assert.match(text(a), /Egeria checks the folder against it in its next folder survey: Compare with Egeria below offers to run that survey first/);
   assert.ok(a.querySelector('[data-fs-act="layout-withdraw"]'), 'withdraw is offered once published');
   assert.equal(a.querySelector('[data-fs-layout-mode]').value, 'enforced', 'the row shows the mode it is published in');
   assert.equal(host.querySelector('[data-fs-publish-error]'), null);

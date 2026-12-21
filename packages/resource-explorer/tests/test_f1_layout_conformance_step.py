@@ -117,6 +117,7 @@ def test_a_conformance_profile_is_scored_with_the_rules_that_fired():
     assert 0 <= b["score"] < 1 and b["findings_total"] >= 1 and b["checked"] >= b["conformant"]
     assert b["content_fields"] == "not checked: no file content is read"
     assert r["value"]["Findings"] == b["findings_total"]
+    assert r["value"]["Model Note"] == S.MODEL_WORDS and "older layout model" in S.MODEL_WORDS
     assert "% conformant" in b["headline"] and b["rules"], "the rules that fired are named"
     assert any("stray.txt" in e for rule in b["rules"] for e in rule["examples"])
 

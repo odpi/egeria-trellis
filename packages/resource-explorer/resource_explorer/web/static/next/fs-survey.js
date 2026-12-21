@@ -39,7 +39,7 @@ import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, follow
 import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, askMessage, lastRunWords, runStageSurvey, promoteFormHtml, promoteBody } from '/static/next/fs-stage-survey.js';
 import { getSubResourceOptions, makeSubResource } from '/static/re-api.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
-import { LAYOUT_STEP, LAYOUT_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, layoutAnswer, layoutRows, layoutBodyHtml, folderLinksHtml, wireLayoutPicks, UNITS_SHOWN } from '/static/next/fs-layout-profiles.js';
+import { LAYOUT_STEP, LAYOUT_WORDS, COMPARE_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, layoutAnswer, layoutRows, layoutBodyHtml, folderLinksHtml, wireLayoutPicks, UNITS_SHOWN } from '/static/next/fs-layout-profiles.js';
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
 import { fmtBytesDecimal as fmtBytes } from '/static/next/stages/native-report.js';
 import { whenMs, localTime, daysSince } from '/static/next/format.js';
@@ -61,8 +61,8 @@ export const FOLDER_SURVEY_WORDS = {
   press: 'Walk the folders',
   pressing: 'Walking…',
   stageHeading: (label) => `${label} steps`,
-  oneStep: 'Run one step…',
-  oneStepHelp: "Every other step on this file system, whatever its stage. A stage is a suggested order, not a gate.",
+  // W2b part 3: an override offer drawn on Assessment's capped steps leaves this pointer on the walk's measures.
+  overrideElsewhere: 'a pass beyond the limits is offered on Assessment, on its content-hash step',
   check: 'Check again',
   checkHelp: 'Reads whether the surveyor can still reach the folder path. Opens no file; writes a reachability row here.',
   checking: 'Checking…',
@@ -230,7 +230,7 @@ function sectionHtml(key, open, heading, answer, attrs, body, space = 'loose') {
   return `<details data-fs-section="${esc(key)}" ${attrs} class="${space === 'tight' ? 'mt-s2' : space === 'none' ? '' : 'mt-s3'}"${open ? ' open' : ''}>
     <summary class="cursor-pointer" data-fs-section-summary><span class="text-caps uppercase tracking-caps text-ink-muted">${esc(heading)}</span>${
   answer ? `<span class="text-caveat text-ink-muted" data-fs-section-answer> · ${esc(answer)}</span>` : ''}</summary>
-    ${body}
+    <div data-fs-section-body class="ml-s2 border-l border-rule pl-s3">${body}</div>
   </details>`;
 }
 const words = (...parts) => parts.filter(Boolean).join(' · ');
@@ -413,6 +413,7 @@ export function measureTableHtml(id, title, headers, rows) {
 function overrideHtml(o) {
   const W = FOLDER_SURVEY_WORDS;
   if (!o) return '';
+  if (o.elsewhere) return `<div data-fs-hash-override="elsewhere" class="text-caveat text-ink-muted">${esc(W.overrideElsewhere)}</div>`;
   if (o.error) return `<div data-fs-hash-override="error" class="text-caveat text-state-warn">${esc(`could not read whether a pass beyond the limits can run: ${o.error}`)}</div>`;
   const offer = o.offer || {};
   if (o.line) return `<div data-fs-hash-override="line" class="text-caveat text-ink">${esc(o.line)}</div>`;
@@ -590,13 +591,21 @@ export function derivedHtml(derived, fold = null) {
     if (!s.run) {
       return `<li data-fs-step="${esc(s.step)}" data-fs-step-state="not_run" class="text-provenance">${head} · <span class="text-ink-muted">${esc(W.notRun)}</span></li>`;
     }
-    const results = (s.results || []).map((r) => {
+    // W2b G-5: a step whose measures answer in the same words is said once (two "not established · no content hashes"
+    // read as the step listed twice).
+    const seen = new Set();
+    const results = (s.results || []).filter((r) => {
+      const k = [r.state, r.state_words, r.summary, r.reason, r.published ? 1 : 0].join('\u0001');
+      if (seen.has(k)) return false;
+      seen.add(k); return true;
+    }).map((r) => {
       const absent = r.state === 'not_established' || r.state === 'not_applicable';
-      return `<div data-fs-result="${esc(r.measure)}" data-fs-result-state="${esc(r.state || 'no_envelope')}" class="ml-s3">
+      return `<div data-fs-result="${esc(r.measure)}" data-fs-result-state="${esc(r.state || 'no_envelope')}">
         <span class="font-glyph" aria-hidden="true">${STEP_GLYPH[r.state] || '?'}</span> ${esc(r.state_words || '')} · ${esc(r.summary)}${r.published ? ` <span data-fs-result-published class="text-ink-muted">· ${esc(W.derivedPublished(r.published.report_guid))}</span>` : ''}
         ${absent && r.reason ? `<div class="ml-s3 text-ink-muted">${esc(r.reason)}</div>` : ''}</div>`;
     }).join('');
-    return `<li data-fs-step="${esc(s.step)}" data-fs-step-state="run" class="text-provenance">${head} · <span class="text-ink-muted">${esc(W.derivedAt(day(s.run)))}</span>${results}</li>`;
+    return `<li data-fs-step="${esc(s.step)}" data-fs-step-state="run" class="text-provenance">${head} · <span class="text-ink-muted">${esc(W.derivedAt(day(s.run)))}</span>${
+      results ? `<div data-fs-step-body class="ml-s2 border-l border-rule pl-s3">${results}</div>` : ''}</li>`;
   }).join('');
   return sectionHtml('derived', !fold || fold.open, W.derivedHeading, derivedAnswer(steps), 'data-fs-derived', `
     <div class="text-provenance text-ink-muted">${esc(W.derivedKept)}</div>
@@ -606,8 +615,10 @@ export function derivedHtml(derived, fold = null) {
 /** "5 steps · 4 measured · 1 not established · derived · 2026-11-01": the results by their state words, the steps not run
  *  or not installed said as such, never folded into a count of nothing. */
 function derivedAnswer(steps) {
-  const results = steps.flatMap((s) => (s.installed && s.run ? s.results || [] : []));
-  const by = (st) => results.filter((r) => r.state === st).length;
+  // W2b G-5/F-7: counted by STEP, so the counts add up to the steps ("5 steps · 1 measured · 1 nothing found · 6 not
+  // established" counted results). A step that ran is said by its most informative result (stepState).
+  const ran = steps.filter((s) => s.installed && s.run).map(stepState);
+  const by = (st) => ran.filter((x) => x === st).length;
   const notRun = steps.filter((s) => s.installed && !s.run).length;
   const notInstalled = steps.filter((s) => !s.installed).length;
   const last = steps.map((s) => s.run || '').filter(Boolean).sort().pop();
@@ -617,6 +628,16 @@ function derivedAnswer(steps) {
     by('not_applicable') ? `${num(by('not_applicable'))} not applicable` : '',
     notRun ? `${num(notRun)} ${FOLDER_SURVEY_WORDS.notRun}` : '', notInstalled ? `${num(notInstalled)} not installed` : '',
     last ? FOLDER_SURVEY_WORDS.derivedAt(day(last)) : '');
+}
+
+/** A run step's one state: measured if any measure measured, else nothing found, else not applicable when every result
+ *  says so, else not established (a step with no results stored is not established). */
+export function stepState(s) {
+  const st = new Set((s.results || []).map((r) => r.state));
+  if (st.has('measured')) return 'measured';
+  if (st.has('nothing_found')) return 'nothing_found';
+  if (st.size && [...st].every((x) => x === 'not_applicable')) return 'not_applicable';
+  return 'not_established';
 }
 
 /** Derived from the walk's rows: one per step and one per result line. */
@@ -726,9 +747,10 @@ export const STAGE_ACTS = {
  *  Assessment checks layout conformance, permissions, duplicates and activity; Analysis profiles, matches classes, reads
  *  narrative files in full, and reads Layout Signals and Change). "Narrative files, read in full" is the Analysis step's
  *  result (its press, read-narratives, is Analysis's); the heads the walk found stay in Walk measures. A stage page draws its own sections in full and folds the others to one line each.
- *  Layouts have two homes: suggestions on Discovery, conformance on Assessment (the full profile list folded on both).
+ *  Layouts have one home (W2b part 3, F-3): Assessment, where conformance is checked; Discovery keeps a one-line pointer
+ *  under "From other stages…" (it was drawn on both, word for word).
  *  The derived steps split by stage: `DERIVED_ANALYSIS` on Analysis, the rest on Assessment. */
-export const SECTION_HOME = { files: ['scouting'], measures: ['scouting'], narrative: ['analysis'], layout: ['discovery', 'assessment'],
+export const SECTION_HOME = { files: ['scouting'], measures: ['scouting'], narrative: ['analysis'], layout: ['assessment'],
   'derived-assessment': ['assessment'], profiles: ['analysis'], classes: ['analysis'], 'derived-analysis': ['analysis'] };
 export const DERIVED_ANALYSIS = new Set(['fs_layout_signals', 'fs_change_rates']);
 export const STAGE_LABEL = { scouting: 'Scouting', discovery: 'Discovery', assessment: 'Assessment', analysis: 'Analysis' };
@@ -750,7 +772,7 @@ export function foldedLine(html) {
   return head ? `${head}${answer ? ` · ${answer}` : ''}` : '';
 }
 
-export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '', layout = null, queuedLine = '', stage = '', stageUi = null, oneStepOpen = false, keyNote = '' } = {}) {
+export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '', layout = null, queuedLine = '', stage = '', stageUi = null, keyNote = '' } = {}) {
   const W = FOLDER_SURVEY_WORDS;
   const reach = (view && view.reach) || {};
   const canSurvey = !!reach.surveyor;     // a state that names who leads (Egeria expected or verified; RE-led)
@@ -786,7 +808,20 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
   // A press that sends to Egeria is drawn off on a lab file system (the card says why on one line, below the presses).
   const sendOn = (act) => !(lab && sends.has(act));
   // The stage's own survey first (summary, cost, one press); the card's single presses below stay pressable on their own.
-  const stageBlock = stage ? stageSurveyHtml(view && view.stage_surveys, stage, { ...(stageUi || {}), busy: !!busy }) : '';
+  // W2b part 3 (G-3): the offer to hash beyond the limits sits on the steps the cap limits: Assessment's content hashes
+  // and Duplicate files (which compares those hashes). Scouting's walk measures keep a one-line pointer.
+  const capped = !!(view && (((view.extensions || {}).hashing || {}).coverage || {}).state === 'capped' && !((view.extensions || {}).hashing || {}).off);
+  const coverage = capped ? `<div data-fs-step-coverage class="text-provenance text-state-warn">${esc(view.extensions.hashing.coverage.words || '')}</div>` : '';
+  const offer = capped ? `${coverage}${view.hash_override || view.hash_override_error || view.hash_override_line
+    ? overrideHtml({ offer: view.hash_override, error: view.hash_override_error, line: view.hash_override_line }) : ''}` : '';
+  const hashCoverage = (((view && view.extensions) || {}).hashing || {}).off ? null : ((((view && view.extensions) || {}).hashing || {}).coverage || null);
+  const stageUiAll = { ...(stageUi || {}), busy: !!busy, coverage: hashCoverage,
+    stepExtra: stage === 'assessment' && offer ? { hashes: offer, 'hashes-beside': offer, duplicates: offer }
+      : stage === 'assessment' && hashCoverage && hashCoverage.words
+        ? Object.fromEntries(['hashes', 'hashes-beside'].map((k) => [k, `<div data-fs-step-coverage class="text-provenance text-ink-muted">${esc(hashCoverage.words)}</div>`]))
+        : {} };
+  // W2b G-1: does this stage have a survey block to hold the rest? (stageSurveyHtml draws nothing without a plan)
+  const hasStageBlock = !!stage && !!stageSurveyHtml(view && view.stage_surveys, stage, stageUiAll);
   // Every press the card can offer now, in its usual order; a stage page shows its own and folds the rest (T71-8c).
   const presses = [
     ['check', btn('check', busy === 'check' ? W.checking : W.check, !busy, W.checkHelp)],
@@ -807,36 +842,40 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
   const own = stage && STAGE_ACTS[stage] ? STAGE_ACTS[stage] : null;
   const mine = own ? presses.filter((p) => own.includes(p.act)) : presses;
   const rest = own ? presses.filter((p) => !own.includes(p.act)) : [];
-  const restOpen = !!oneStepOpen || rest.some((p) => p.act === busy);
-  return `<div id="fs-folder-survey" class="mt-s3 mb-s3" data-fs-card>
-    ${stageBlock}
-    <div class="${stageBlock ? 'mt-s3 ' : ''}text-caps uppercase tracking-caps text-ink-muted">${esc(own ? W.stageHeading(stagePlanOf(view && view.stage_surveys, stage)?.label || stage[0].toUpperCase() + stage.slice(1)) : W.heading)}</div>
+  // W2b part 3 (F-2): another stage's presses are not drawn here: each is one line under "From other stages…", with a
+  // link to the stage that owns it (its first home in STAGE_ACTS).
+  const homeOf = (act) => Object.keys(STAGE_ACTS).find((k) => STAGE_ACTS[k].includes(act)) || 'scouting';
+  const otherPresses = rest.map((p) => ({ home: homeOf(p.act), act: p.act, line: (p.html.match(/>([^<]*)<\/button>/) || [])[1] || p.act }));
+  const inner = `
+    <div class="${hasStageBlock ? 'mt-s3 ' : ''}text-caps uppercase tracking-caps text-ink-muted">${esc(own ? W.stageHeading(stagePlanOf(view && view.stage_surveys, stage)?.label || stage[0].toUpperCase() + stage.slice(1)) : W.heading)}</div>
     <div class="mt-[2px] flex flex-wrap items-baseline gap-s2" data-fs-stage-steps-row="${esc(stage)}">
       ${reachLineHtml(reach, keptNote)}
       ${mine.map((p) => p.html).join('')}
-    </div>${rest.length ? `
-    <details data-fs-one-step class="mt-[2px]" ${restOpen ? 'open' : ''}><summary class="cursor-pointer text-provenance text-ink-muted" title="${esc(W.oneStepHelp)}">${esc(W.oneStep)}</summary>
-      <div class="mt-[2px] flex flex-wrap items-baseline gap-s2">${rest.map((p) => p.html).join('')}</div></details>` : ''}
+    </div>
     ${view && view.stored_key ? '<div data-fs-key-slot></div>' : ''}${keyNote ? `<div data-fs-key-note class="mt-[2px] text-provenance text-ink">${esc(keyNote)}</div>` : ''}
     ${pressLineHtml(queuedLine, esc)}
     ${surveyWhy ? `<div data-fs-survey-why class="mt-[2px] text-provenance text-ink-muted">${esc(surveyWhy)}</div>` : ''}${lab ? `<div data-fs-lab class="mt-[2px] text-provenance text-accent-ink">${esc(LAB_PRESS_HELP)} · publishing is off</div>` : ''}
     ${priceLineHtml(view && view.price)}
     ${besideEgeria && view && view.measure_price ? `<div data-fs-measure-price class="mt-[2px] text-caveat text-ink-muted">${esc(view.measure_price.words || W.notPriced)}</div>` : ''}
     ${error ? `<div data-fs-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}
-    ${resultSectionsHtml(view, { stage: own ? stage : '', fold, publishNote, read, layout })}
+    ${resultSectionsHtml(view, { stage: own ? stage : '', fold, publishNote, read, layout, otherPresses })}`;
+  // W2b G-1: on a stage page the survey block CONTAINS the stage's steps, presses and results (they were its peers).
+  return `<div id="fs-folder-survey" class="mt-s3 mb-s3" data-fs-card>
+    ${hasStageBlock ? stageSurveyHtml(view && view.stage_surveys, stage, { ...stageUiAll, inner }) : inner}
   </div>`;
 }
 
 /** The result sections. With no stage, all of them as before. On a stage page (S8e), that stage's own sections in full and
  *  every other stage's under one folded "From other stages…", one line each with a link to the stage that owns it. */
-function resultSectionsHtml(view, { stage, fold, publishNote, read, layout }) {
+function resultSectionsHtml(view, { stage, fold, publishNote, read, layout, otherPresses = [] }) {
   const W = FOLDER_SURVEY_WORDS;
   const d = view && view.derived;
   const parts = [
     ['files', () => folderResultsHtml(view, fold('files'), publishNote)],
     ['measures', () => walkMeasuresHtml(view && view.extensions, fold('measures'), publishNote, view && view.fidelity,
-      view && (view.hash_override || view.hash_override_error || view.hash_override_line)
-        ? { offer: view.hash_override, error: view.hash_override_error, line: view.hash_override_line } : null)],
+      stage ? { elsewhere: true }
+        : view && (view.hash_override || view.hash_override_error || view.hash_override_line)
+          ? { offer: view.hash_override, error: view.hash_override_error, line: view.hash_override_line } : null)],
     ['narrative', () => narrativeDocsHtml(view && view.narrative_docs)],
     ['profiles', () => fileProfilesHtml(view && view.file_profiles, fold('profiles'), read)],
     ['classes', () => classMatchHtml(view && view.class_match, fold('classes'))],
@@ -847,10 +886,11 @@ function resultSectionsHtml(view, { stage, fold, publishNote, read, layout }) {
   if (!stage) return parts.filter(([k]) => k !== 'derived-analysis').map(([, f]) => f()).join('\n    ');
   const mine = parts.filter(([k]) => SECTION_HOME[k].includes(stage)).map(([, f]) => f()).join('\n    ');
   const others = parts.filter(([k]) => !SECTION_HOME[k].includes(stage))
-    .map(([k, f]) => ({ home: SECTION_HOME[k][0], line: foldedLine(f()) })).filter((o) => o.line);
+    .map(([k, f]) => ({ home: SECTION_HOME[k][0], line: foldedLine(f()) })).filter((o) => o.line)
+    .concat(otherPresses.map((o) => ({ home: o.home, line: esc(o.line), act: o.act })));
   const fromOthers = others.length ? `
     <details data-fs-other-stages class="mt-s3"><summary class="cursor-pointer text-provenance text-ink-muted">${esc(W.fromOtherStages)}</summary>
-      <ul class="mt-[2px] text-provenance">${others.map((o) => `<li data-fs-other-line="${esc(o.home)}">${o.line} · <button type="button" data-fs-go-stage="${esc(o.home)}" class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(W.onStage(STAGE_LABEL[o.home]))}</button></li>`).join('')}</ul></details>` : '';
+      <ul class="mt-[2px] text-provenance">${others.map((o) => `<li data-fs-other-line="${esc(o.home)}"${o.act ? ` data-fs-other-press="${esc(o.act)}"` : ''}>${o.line} · <button type="button" data-fs-go-stage="${esc(o.home)}" class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(W.onStage(STAGE_LABEL[o.home]))}</button></li>`).join('')}</ul></details>` : '';
   return `${mine}${fromOthers}`;
 }
 
@@ -873,8 +913,6 @@ function layoutSectionHtml(view, fold, layout) {
   return sectionHtml('layout', fold.open, LAYOUT_WORDS.heading, layoutAnswer(data, step), 'data-fs-layout-section', layoutBodyHtml(ui));
 }
 
-/** The "Run one step…" fold's remembered choice, under sections.js's key for this person and file system. */
-const ONE_STEP_PREF = 'one-step';
 const whoAmI = () => (state.me && (state.me.user_id || state.me.username || state.me.egeria_user)) || '';
 const storage = () => { try { return globalThis.localStorage || null; } catch { return null; } };
 
@@ -967,7 +1005,6 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     const typingIn = keyForm && keyForm.contains(host.ownerDocument.activeElement) ? host.ownerDocument.activeElement : null;
     const caret = typingIn && 'selectionStart' in typingIn ? [typingIn.selectionStart, typingIn.selectionEnd] : null;
     host.innerHTML = folderSurveyCardHtml(view, { busy, error, open, keptNote, read: readNote, publishNote, queuedLine, stage, stageUi, keyNote,
-      oneStepOpen: readSectionPref(storage(), me, slug, ONE_STEP_PREF) === 'open',
       layout: { foldList: !!STAGE_ACTS[stage], draft: layoutDraft, error: layoutError, busy: busy && busy.startsWith('layout-') ? busy : '',
         publishError: layoutPublishError, publishBusy: layoutPublishBusy, compareError: layoutCompareError, compareBusy: layoutCompareBusy, links } });
     linksSlot = host.querySelector('[data-fs-links-slot]');
@@ -1012,6 +1049,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     wireLinks();
     host.querySelectorAll('[data-fs-stage-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsStageAct)));
     host.querySelectorAll('[data-fs-stage-run]').forEach((b) => b.addEventListener('click', () => runStage(b.dataset.fsStageRun)));
+    host.querySelectorAll('[data-fs-step-run]').forEach((b) => b.addEventListener('click', () => runStage(b.dataset.fsStepStage, b.dataset.fsStepRun)));
     host.querySelectorAll('[data-fs-go-stage]').forEach((b) => b.addEventListener('click', () => onGoStage(b.dataset.fsGoStage)));
     host.querySelectorAll('[data-fs-sub-promote]').forEach((b) => b.addEventListener('click', () => openPromote(host, slug, b.dataset.fsSubPromote, onPromoted)));
     host.querySelectorAll('[data-fs-hash-override-act]').forEach((b) => b.addEventListener('click', () => overridePress(b.dataset.fsHashOverrideAct)));
@@ -1021,14 +1059,6 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
         walkKept: derivable(view).includes(LAYOUT_STEP) });
     }
     enhanceOpen();
-    host.querySelectorAll('details[data-fs-one-step]').forEach((d) => {
-      let was = d.open;                                // T71-8c: the fold is remembered per viewer, as a section is
-      d.addEventListener('toggle', () => {
-        if (d.open === was) return;
-        was = d.open;
-        writeSectionPref(storage(), me, slug, ONE_STEP_PREF, d.open);
-      });
-    });
     host.querySelectorAll('details[data-fs-section]').forEach((d) => {
       let was = d.open;                                // a toggle the page made (the open it was drawn with) writes nothing
       d.addEventListener('toggle', () => {
@@ -1147,10 +1177,14 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   };
   // One stage's survey: ONE queued server run whose steps run in turn in the worker (T71-1), asking once first when its
   // measured cost is above the threshold. The run's own row is the stage line; a failed step is said and the rest still run.
-  const runStage = async (which) => {
+  // W2b part 3: `step` runs one of the stage's steps on its own (its own Run press); it asks first only when it reads the
+  // folder itself (a press step: the walk, its hashes) and the stage asks.
+  const runStage = async (which, step = '') => {
     const p = stagePlanOf(view && view.stage_surveys, which);
     if (!p) return;
-    if (asksFirst(p)) {
+    const one = step ? (p.steps || []).find((s) => s.id === step) : null;
+    if (step && !one) return;
+    if (asksFirst(p) && (!one || one.kind === 'press')) {
       const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.askTitle(p.label),
         message: askMessage(p, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
       if (!ok) return;
@@ -1160,7 +1194,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     let out;
     try {
       out = await runStageSurvey(p, {
-        start: () => runFilesystemStageSurvey(slug, which),
+        start: () => runFilesystemStageSurvey(slug, which, step),
         onLine: (words) => { stageUi.line = words; paint('stage'); },
       });
     } catch (e) {
@@ -1273,9 +1307,22 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       else if (act === 'layout-compare') {
         // RE layout L5: writes nothing to Egeria. A queued run's row says how far it has got; its end, how it came out.
         const id = (el && el.dataset && el.dataset.fsLayoutCompare) || '';
+        // Its input is missing (Egeria's newest survey ran before the layout was published): ask, then ONE run that
+        // surveys, waits for the report and compares (step_prerequisites). Declined: nothing runs.
+        const prereq = (el && el.dataset && el.dataset.fsComparePrereq) || '';
+        const CW = COMPARE_WORDS;
+        const go = !prereq || await inPageConfirm({ title: CW.prereqTitle(prereq),
+          message: CW.prereqAsk((el.dataset && el.dataset.fsCompareWhy) || ''), confirmLabel: CW.prereqYes });
+        if (go) {
         layoutCompareBusy = `${act}:${id}`;
         paint(act);
         try {
+          if (prereq) {
+            const ran = await runStageSurvey({ steps: [1, 2, 3] }, {
+              start: () => runFilesystemWithPrerequisites(slug, 'layout-compare', id),
+              onLine: (w) => { queuedLine = w; paint(act); } });
+            if (ran.failed.length) layoutCompareError = ran.failed.join(' · ');
+          } else {
           const out = await compareFilesystemLayout(slug, id);
           if (out && out.status === 'started' && out.activity_id) {
             const { entry, unclaimed } = await followPress(out.activity_id, { onTick: (e) => { queuedLine = pressLineOf(e); paint(act); } });
@@ -1284,8 +1331,10 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
             if (unclaimed) layoutCompareError = QUEUE_WORDS.unclaimed;
             else if (f) layoutCompareError = failureText(f);
           }
+          }
         } catch (e) { layoutCompareError = e.message || String(e); }
         layoutCompareBusy = '';
+        }
       }
       else if (act === 'layout-check') {
         try {

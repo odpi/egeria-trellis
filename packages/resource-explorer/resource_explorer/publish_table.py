@@ -279,6 +279,23 @@ def _scalar(v) -> bool:
 CAPPED_WORDS = "at least"
 CAPPED_PROPERTY = "capped"
 
+#: W2b part 4 (G-4): a result that compared only part of what it covers says how much ("compared 120 of 2,400 files (5%
+#: of bytes)", the step's own `Coverage` field). Its row carries those words beside the value, and the published
+#: annotation carries them too, so a capped zero is never a plain zero.
+COVERAGE_FIELD = "Coverage"
+COVERAGE_PROPERTY = "coverage"
+_COMPARED = re.compile(r"compared ([\d,]+) of ([\d,]+) files")
+
+
+def partial_coverage(source) -> str:
+    """The source's coverage words when they say it covered less than all, else ""."""
+    words = str((source or {}).get(COVERAGE_FIELD) or "") if isinstance(source, dict) else ""
+    m = _COMPARED.search(words)
+    if not m:
+        return ""
+    done, of = (int(x.replace(",", "")) for x in m.groups())
+    return words if done < of else ""
+
 
 def kind_route(dec) -> dict | None:
     """Where a finding or a proposal goes in Egeria, from its declared block (brief 2026-10-30, Part B), or None for any
@@ -500,7 +517,7 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                 # Any record of the step can carry the parameter (an unmeasured access row still ran with Cold Days).
                 unit = filled_unit(m.unit, source, *(r.get("value") for r in records.values()), raw)
                 w = writes_as(m, conf["form"])
-                row = {"capped": False, "kind_route": kind_route(dec), "analysis_id": entry.id, "analysis": entry.name, "measure": m.name, "locator": loc,
+                row = {"capped": False, "coverage": partial_coverage(source) if known else "", "kind_route": kind_route(dec), "analysis_id": entry.id, "analysis": entry.name, "measure": m.name, "locator": loc,
                        "unit": unit, "value_field": m.value_field, "as_of_field": m.as_of,
                        "state": fact.get("state", ""), "as_of": as_of, "confidence": conf,
                        "scope": scope, "writes_as": w, "result_kind": dec.result_kind,
@@ -691,8 +708,11 @@ def annotation_for(row: dict):
     extra = {k: str(v) for k, v in extra.items() if v not in (None, "")}
     if row.get("capped"):
         extra[CAPPED_PROPERTY] = "true"
+    if row.get("coverage"):
+        extra[COVERAGE_PROPERTY] = row["coverage"]
     common = {
-        "summary": f"{row['analysis']} · {row['measure']}: {row['value_words']} · as of {row['as_of']}",
+        "summary": (f"{row['analysis']} · {row['measure']}: {row['value_words']}"
+                    f"{' · ' + row['coverage'] if row.get('coverage') else ''} · as of {row['as_of']}"),
         "analysis_step": row["analysis_id"], "annotation_type_name": row["measure"].replace("_", " ").title(),
         "explanation": f"Declared measure '{row['measure']}' of {row['analysis']}, published from Curate's table "
                        f"({w['words']}).",

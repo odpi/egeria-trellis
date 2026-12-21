@@ -27,7 +27,7 @@ CAVEAT = ("the SHA-256 and size the walk kept for each file it hashed (plain fil
 
 #: The walk's hash states (walk_extensions), in words, for "why there are no hashes".
 _WHY = {"hashing_off": "hashing off", "over_limit": "over the hash limit", "secret_name": "with a secret-looking name",
-        "symlink": "linked", "unreadable": "unreadable", "over_budget": "past the run's hashing budget",
+        "symlink": "linked", "unreadable": "unreadable", "over_budget": "not hashed: the run's hashing budget ran out",
         "not_a_file": "not a plain file", "not_attempted": "not attempted"}
 
 
@@ -80,7 +80,10 @@ def run(inputs) -> list[dict]:
     if not hashed:
         why = (f"no file was hashed on the walk of {walk['run_id']}"
                + (f" ({_not_hashed_words(states)})" if rows else ": the walk found no files"))
-        said = NO_HASHES_YET if rows and set(states) == {"hashing_off"} else ""
+        # W2b G-4: a walk that hashed none of its files says how much was compared ("compared 0 of 18,795 files"),
+        # then why, never only "18,795 past the run's hashing budget".
+        said = (NO_HASHES_YET if set(states) == {"hashing_off"} else
+                f"not compared: {coverage_words([], rows)} · {_not_hashed_words(states)}") if rows else ""
         return [_absent(slug, why, "no hashes", summary=said), _absent(slug, why, "no hashes", ELSEWHERE, summary=said)]
 
     empty = sum(1 for r in hashed if not int(r.get("size_bytes") or 0))

@@ -218,8 +218,14 @@ def test_refusals_and_the_not_compared_yet_read(api, registry, no_egeria):
                        json={"profile_id": PROFILE}).status_code == 404
     assert client.get("/api/filesystems/nope/layout-compare").status_code == 404
     (row,) = client.get(f"{BASE}/layout-compare").json()["profiles"]
+    prerequisite = row.pop("prerequisite")
     assert row == {"profile_id": PROFILE, "stored": False, "state": "not_compared_yet",
                    "words": "Not compared yet: press Compare with Egeria"}
+    # Published, Egeria leads, and no Egeria survey since: Compare's input is missing, and the read says so
+    # (step_prerequisites, test_layout_compare_prerequisite).
+    from resource_explorer import step_prerequisites as sp
+
+    assert prerequisite["why"] == sp.SURVEY_BEFORE_PUBLISH_WORDS
     assert registry.layout_comparisons(SLUG) == []
 
 

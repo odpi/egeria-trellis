@@ -727,3 +727,92 @@ def test_a_rule_on_the_folder_itself_is_not_a_nested_rule():
     rows = [ruled_row("cae-sweep-faulty", rule_qn, layout_qn, guid="ours"),
             ruled_row("cae-sweep-clean", TRIAL_RULE, TRIAL_LAYOUT, guid="root-trial")]
     assert lc.read_egeria(rows, layout_qualified_name=layout_qn).nested_rules == []
+
+
+# ── Egeria's 0583 model: a survey of a folder layout specification ────────────────────────────────────────────────────
+# Built from source, not captured: Egeria origin/main 486eaf83f1, FolderSurveyService :1164-:1195 (the conformance
+# annotation's jsonProperties name layoutSpecification, add uncheckedCount, and give each violation its ruleId) and
+# :1253-:1257 (a path violation's actionProperties: violationType, relativePath, layoutSpecification, ruleId).
+SPEC_QN = "DataFolderLayoutSpecification::cae-sweep::0.3.0"
+SPEC_RULE_QN = "TrellisRE::LayoutStandardRule::cae-sweep::0.3.0::spec::advisory::ze3b0c442"
+SPEC_VIOLATIONS = [
+    {"violationType": "MISNAMED", "offendingPath": "runs/run-7/result.dat", "expectedPattern": "result-{n}.dat",
+     "ruleId": "cae-sweep:result-name"},
+    {"violationType": "MISSING_CONTENT_FIELD", "offendingPath": "runs/run-7/params.json",
+     "expectedPattern": "solver", "ruleId": "cae-sweep:params-fields"},
+    {"violationType": "MISNAMED", "offendingPath": "runs/run-8/result.dat", "expectedPattern": "result-{n}.dat",
+     "ruleId": "cae-sweep:result-name"},
+]
+
+
+def spec_report(*, layout_qn=SPEC_QN, violations=SPEC_VIOLATIONS) -> list[dict]:
+    conformance = {"annotation_guid": "conf-spec", "annotation_type": "Directory Layout Conformance", "detail": {
+        "type_name": "DirectoryStructureAnnotation", "expression": "runs/\n  run-{n}/\n", "conformance_score": 67,
+        "annotation_subject": SPEC_RULE_QN,
+        "json_properties": {"layoutSpecification": layout_qn, "rule": SPEC_RULE_QN, "enforcementMode": "advisory",
+                            "checkedCount": 9, "uncheckedCount": 2, "violationCount": len(violations),
+                            "violations": violations}}}
+    rows = [conformance]
+    for i, v in enumerate(violations):
+        rows.append({"annotation_guid": f"pv-spec-{i}",
+                     "annotation_type": lc.names.SPECIFICATION_ANNOTATION_TYPE_BY_VIOLATION_TYPE[v["violationType"]],
+                     "detail": {"type_name": "PathViolationAnnotation", "expected_pattern": v["expectedPattern"],
+                                "annotation_subject": f"{SPEC_RULE_QN}::{v['offendingPath']}",
+                                "action_properties": {"violationType": v["violationType"],
+                                                      "relativePath": v["offendingPath"],
+                                                      "layoutSpecification": layout_qn, "ruleId": v["ruleId"]}}})
+    return rows
+
+
+def test_a_specification_survey_is_read_with_its_model_rules_and_unchecked_count():
+    eg = lc.read_egeria(spec_report(), report_guid="r-spec")
+    assert eg.layout_model == "specification" and eg.layout_standard == SPEC_QN
+    assert eg.unchecked_count == 2 and eg.checked_count == 9 and eg.score == 67
+    assert [f["ruleId"] for f in eg.findings] == [v["ruleId"] for v in SPEC_VIOLATIONS]
+    assert [v["violationType"] for v in eg.violation_annotations] == [v["violationType"] for v in SPEC_VIOLATIONS]
+    assert eg.violation_annotations[1]["ruleId"] == "cae-sweep:params-fields"
+
+
+def test_a_template_survey_reads_as_the_template_model():
+    eg = lc.read_egeria([conformance_row("cae-sweep-faulty")])
+    assert eg.layout_model == "template" and eg.unchecked_count is None
+
+
+def test_a_specification_survey_is_shown_alone_never_compared_and_says_why(tmp_path):
+    def walker(root):
+        raise AssertionError("Resource Explorer's own check must not run against a specification")
+
+    eg = lc.read_egeria(spec_report(), report_guid="r-spec", report_at="2026-12-19T22:00:00Z")
+    re_qn = "TrellisRE::DirectorySchemaType::cae-sweep::0.3.0::abcd1234"
+    out = lc.compare(published=True, reach="both", egeria=eg, has_survey=True, root=str(tmp_path),
+                     layout_qualified_name=re_qn, walker=walker)
+    assert out["state"] == lc.SPECIFICATION and out["compared"] is False
+    assert "not compared" in out["words"] and "older layout model" in out["words"]
+    assert "agree" not in out and "disagreement" not in out
+    assert out["by_violation_type"]["MISNAMED"] == 2 and out["by_violation_type"]["MISSING_CONTENT_FIELD"] == 1
+    assert set(out["by_violation_type"]) == set(lc.names.SPECIFICATION_VIOLATION_TYPES)   # all eight, 0 = none found
+    assert out["by_violation_type"]["TOO_MANY"] == 0
+    assert out["scores"]["egeria"]["unchecked"] == 2 and out["layout_specification"] == SPEC_QN
+
+
+def test_a_specification_of_another_profile_or_version_is_another_layout(tmp_path):
+    eg = lc.read_egeria(spec_report(layout_qn="DataFolderLayoutSpecification::cae-sweep::0.2.0"))
+    out = lc.compare(published=True, reach="both", egeria=eg, has_survey=True, root=str(tmp_path),
+                     layout_qualified_name="TrellisRE::DirectorySchemaType::cae-sweep::0.3.0::abcd1234")
+    assert out["state"] == lc.OTHER_LAYOUT
+
+
+def test_the_same_layout_in_either_model_is_matched_by_profile_and_version():
+    tmpl = "TrellisRE::DirectorySchemaType::cae-sweep::0.3.0::abcd1234"
+    assert lc.same_layout(SPEC_QN, tmpl) and lc.same_layout(tmpl, SPEC_QN)
+    assert not lc.same_layout(tmpl, "TrellisRE::DirectorySchemaType::cae-sweep::0.3.0::ffff0000")
+    assert not lc.same_layout("DataFolderLayoutSpecification::bids-dataset::0.3.0", tmpl)
+
+
+def test_of_several_rules_the_specification_rule_of_this_profile_is_chosen():
+    other = spec_report(layout_qn="DataFolderLayoutSpecification::fea-sweep::1.0.0")[0]
+    other["annotation_guid"] = "conf-other"
+    other["detail"]["json_properties"]["rule"] = "TrellisRE::LayoutStandardRule::fea-sweep::1.0.0::spec::advisory::z0"
+    rows = spec_report() + [other]
+    eg = lc.read_egeria(rows, layout_qualified_name="TrellisRE::DirectorySchemaType::cae-sweep::0.3.0::abcd1234")
+    assert eg.conformance_guid == "conf-spec"

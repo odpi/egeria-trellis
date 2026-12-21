@@ -131,7 +131,7 @@ test('an absence state is said in its own words, with no counts, and points at t
   assert.match(text(b.querySelector('[data-fs-compare-words]')), new RegExp(NO_FP_WORDS.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.equal(b.querySelector('[data-fs-compare-count]'), null, 'no counts for a comparison that did not run');
   assert.doesNotMatch(text(b), /0 disagreements?|Disagreement 0/);
-  assert.match(text(b.querySelector('[data-fs-compare-run-survey]')), /^Run Egeria's folder survey above/);
+  assert.match(text(b.querySelector('[data-fs-compare-run-survey]')), /^Run Egeria's folder survey \(Walk the folders, on Scouting\)/);
   assert.match(text(b.querySelector('[data-fs-compare-as-of]')), /^as of 2026-12-11 02:11 UTC/);
 });
 
@@ -287,4 +287,90 @@ test('nothing is drawn for caught findings when there are none', async () => {
   const result = { ...RESULT, counts: { ...RESULT.counts, caught_elsewhere: 0 }, caught_elsewhere: [] };
   const { host } = await setUp(CMP([{ ...STORED, counts: result.counts, result }]));
   assert.equal(row(host, 'alpha-sweep').querySelector('[data-fs-compare-count="caught_elsewhere"]'), null);
+});
+
+// ── Egeria's folder layout specification (0583): its findings alone, "conforms" apart from "no layout" ───────────────
+const SPEC_WORDS = "Egeria's findings on their own: Egeria checked this folder against its folder layout specification, and Resource Explorer's own layout check is of the older layout model, so the two are not compared";
+const KINDS = ['MISSING_REQUIRED', 'UNEXPECTED_FILE', 'UNEXPECTED_DIRECTORY', 'TOO_MANY', 'MISNAMED', 'MISSING_CONTENT_FIELD',
+  'INVALID_CONTENT_VALUE', 'UNREADABLE_CONTENT'];
+const specRow = (findings) => ({ profile_id: 'alpha-sweep', stored: true, profile_version: '1.0', state: 'specification',
+  compared_at: '2026-12-20T02:10:00+00:00', report_guid: 'rep-2', report_time: '2026-12-20T01:40:00+00:00',
+  counts: { egeria_violations: findings.length },
+  result: { state: 'specification', compared: false, words: SPEC_WORDS, findings,
+    layout_specification: 'DataFolderLayoutSpecification::alpha-sweep::1.0',
+    by_violation_type: Object.fromEntries(KINDS.map((k) => [k, findings.filter((f) => f.violationType === k).length])),
+    scores: { egeria: { score: findings.length ? 80 : 100, checked: 10, unchecked: 2, violations: findings.length } } } });
+const NO_LAYOUT_WORDS = 'No layout: this profile has no layout bound to the folder in Egeria, so there is nothing to compare and nothing conforms or fails';
+
+test('a specification survey with violations: Egeria alone, every kind counted, each finding with its rule', async () => {
+  const findings = [
+    { violationType: 'MISNAMED', offendingPath: 'campaign=x/run-7.dat', expectedPattern: 'run-{n}.out', ruleId: 'alpha-sweep:names' },
+    { violationType: 'MISSING_CONTENT_FIELD', offendingPath: 'campaign=x/params.json', expectedPattern: 'solver', ruleId: 'alpha-sweep:fields' }];
+  const { host } = await setUp(CMP([specRow(findings)]));
+  const a = row(host, 'alpha-sweep');
+  assert.equal(a.dataset.fsCompareState, 'specification');
+  assert.equal(text(a.querySelector('[data-fs-compare-spec-verdict="violations"]')), 'Egeria: 2 violations in 10 checks · score 80 (2 not checked)');
+  assert.equal(a.querySelector('[data-fs-compare-spec-verdict="conforms"]'), null);
+  assert.equal(text(a.querySelector('[data-fs-compare-spec-layout]')), 'checked against DataFolderLayoutSpecification::alpha-sweep::1.0');
+  const kinds = [...a.querySelectorAll('[data-fs-compare-spec-type]')].map((li) => [li.dataset.fsCompareSpecType, text(li)]);
+  assert.equal(kinds.length, 8, 'all eight kinds, 0 included');
+  assert.deepEqual(kinds.find(([k]) => k === 'MISNAMED'), ['MISNAMED', 'MISNAMED · 1']);
+  assert.deepEqual(kinds.find(([k]) => k === 'TOO_MANY'), ['TOO_MANY', 'TOO_MANY · 0']);
+  const listed = [...a.querySelectorAll('[data-fs-compare-list="egeria_findings"] li')].map(text);
+  assert.deepEqual(listed, ['campaign=x/run-7.dat · MISNAMED · rule alpha-sweep:names',
+    'campaign=x/params.json · MISSING_CONTENT_FIELD · rule alpha-sweep:fields']);
+  assert.equal(text(a.querySelector('[data-fs-compare-words]')), SPEC_WORDS);
+  assert.doesNotMatch(text(a), /Agree|Disagreement|parity score/, 'nothing is paired with the older-model check');
+  assert.deepEqual(writes(), []);
+});
+
+test('a specification survey that found nothing says conforms; a folder with no layout says no layout, never conforms', async () => {
+  const noLayout = { profile_id: 'beta-dataset', stored: true, profile_version: '1.0', state: 'not_published',
+    compared_at: '2026-12-20T02:11:00+00:00', report_guid: '', report_time: '', counts: {},
+    result: { state: 'not_published', words: NO_LAYOUT_WORDS, compared: false } };
+  const { host } = await setUp(CMP([specRow([]), noLayout]));
+  const a = row(host, 'alpha-sweep');
+  assert.equal(text(a.querySelector('[data-fs-compare-spec-verdict="conforms"]')), 'Egeria: conforms · no violations in 10 checks (2 not checked)');
+  assert.match(text(a.querySelector('[data-fs-compare-count="egeria_findings"]')), /^Egeria found 0$/);
+  const b = row(host, 'beta-dataset');
+  assert.match(text(b.querySelector('[data-fs-compare-words]')), /^· No layout: /);
+  assert.doesNotMatch(text(b), /conforms ·|score/);
+  assert.equal(b.querySelector('[data-fs-compare-spec-verdict]'), null);
+});
+
+// Live check, 2026-12-20: Compare's input is an Egeria survey newer than the publish (step_prerequisites). The card says
+// it is missing, and the press asks before running the survey, the wait and Compare as ONE run; declined, nothing runs.
+const NEEDS_SURVEY = { ...NOT_YET, profile_id: 'alpha-sweep', prerequisite: {
+  why: "Egeria's newest folder survey of this folder ran before this layout was last published, so it did not check it",
+  words: "Run Egeria's folder survey, then Wait for Egeria's survey report, then Compare layout with Egeria · 3 steps" } };
+
+test('a missing survey is said beside Compare, and the press asks first; declined, nothing is written', async () => {
+  const { host } = await setUp(CMP([NEEDS_SURVEY]));
+  const a = row(host, 'alpha-sweep');
+  assert.match(text(a.querySelector('[data-fs-compare-prereq-line]')),
+    /^Egeria's newest folder survey of this folder ran before this layout was last published, so it did not check it · Compare offers to run Egeria's folder survey first$/);
+  const btn = a.querySelector('[data-fs-act="layout-compare"]');
+  assert.equal(btn.dataset.fsComparePrereq, NEEDS_SURVEY.prerequisite.words);
+  btn.click();
+  await tick();
+  const dlg = host.ownerDocument.querySelector('[data-confirm-dialog]');
+  assert.ok(dlg, 'the press asks before it runs anything');
+  assert.match(text(dlg), /^Run Egeria's folder survey, then Wait for Egeria's survey report, then Compare layout with Egeria\?/);
+  assert.match(text(dlg), /Egeria writes a new survey report; Compare writes nothing to Egeria/);
+  dlg.querySelector('[data-confirm-no]').click();
+  await tick();
+  assert.deepEqual(writes(), [], 'declined: nothing runs');
+});
+
+test('accepted, the survey, the wait and Compare are ONE run of the prerequisite press, for this profile', async () => {
+  const { host } = await setUp(CMP([NEEDS_SURVEY]));
+  row(host, 'alpha-sweep').querySelector('[data-fs-act="layout-compare"]').click();
+  await tick();
+  host.ownerDocument.querySelector('[data-confirm-dialog] [data-confirm-yes]').click();
+  await tick(80);
+  const posts = writes();
+  assert.equal(posts.length >= 1, true);
+  assert.match(posts[0].u, /\/api\/filesystems\/lab\/with-prerequisites$/);
+  assert.deepEqual(posts[0].body, { press: 'layout-compare', profile_id: 'alpha-sweep' });
+  assert.equal(posts.filter((c) => /\/layout-compare$/.test(c.u)).length, 0, 'never Compare on its own');
 });

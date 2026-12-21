@@ -193,7 +193,10 @@ test('sidebar, none current: "Work lists · N" lists every bench; suggestions st
   assert.equal(text(sb.querySelector('[data-all-lists-head]')), 'Work lists · 5');
   assert.equal(sb.querySelector('[data-act="sidebar-scope"]'), null, 'no scope line without an investigation');
   assert.equal(sb.querySelector('details[data-other-lists]'), null);
-  const benches = [...sb.querySelectorAll('button[data-worklist]')].filter((b) => !b.closest('details'));
+  // W2b H-9: the benches are folded to their header and count, closed until asked.
+  const fold = sb.querySelector('details[data-all-lists]');
+  assert.ok(fold && !fold.open, 'folded, closed');
+  const benches = [...fold.querySelectorAll('button[data-worklist]')];
   assert.equal(benches.length, 5);
   assert.ok(!benches.some((b) => b.dataset.worklist.startsWith('suggested-to-')));
   assert.equal(text(sb.querySelector('details[data-suggestions] summary')), 'Suggestions · 1');

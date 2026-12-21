@@ -929,9 +929,10 @@ export function renderTopBar() {
   // off this same element so the two can never fall out of sync.
   $('scope-slug').dataset.entityType = requireKind('renderTopBar', apiEntityType(state.resourceType));
   const inv = state.investigations.find((i) => i.slug === state.investigation);
-  $('investigation-name').textContent = state.investigation
-    ? (inv?.display_name || state.investigation)
-    : 'No investigation';
+  // W2b H-10: the investigation is said once. With none, the sidebar's selector says "— none —", so the top bar is
+  // empty rather than saying "No investigation" again.
+  $('investigation-name').textContent = state.investigation ? (inv?.display_name || state.investigation) : '';
+  $('investigation-name').hidden = !state.investigation;
   // RULING-NAV-GROUPING.md §3: the ad-hoc/bound-to-a-Project distinction
   // "deserves permanent visibility" — a fact about the investigation, read
   // straight off `egeria_binding` (investigations.py/registry.py
@@ -2395,8 +2396,6 @@ export function renderSidebar() {
     ${investigationBarHtml()}
     ${workListsSidebarHtml()}
 
-    ${state.view === 'start' ? `<div data-sidebar-start-note class="mb-s2 text-caps text-chrome-muted"
-      >Resource Explorer Home's own bar filters the page while it is showing.</div>` : ''}
     <div data-sidebar-filters ${state.view === 'start' ? 'hidden' : ''}>
     <input id="resource-filter" placeholder="Filter ${kindWord(state.resourceType, 2)}…" value="${esc(state.filter)}"
       class="mb-s2 w-full rounded-sm border border-chrome-line bg-transparent px-[9px] py-[5px]
@@ -2710,9 +2709,9 @@ export function splitWorkLists() {
 }
 
 function workListRowHtml(w) {
-  return `<div class="flex items-baseline gap-[2px]">${workListOpenButtonHtml(w)}<button type="button" data-wl-hide="${esc(w.slug)}" data-wl-hidden="${w.hidden ? 'yes' : 'no'}"
+  return `<div class="group flex items-baseline gap-[2px]">${workListOpenButtonHtml(w)}<button type="button" data-wl-hide="${esc(w.slug)}" data-wl-hidden="${w.hidden ? 'yes' : 'no'}"
     title="${w.hidden ? 'Show this list in your sidebar again. A view preference: nothing else changes.' : 'Hide this list from your sidebar. Only you stop seeing it; it is not deleted, and Show hidden brings it back.'}"
-    class="shrink-0 cursor-pointer bg-transparent px-1 text-caps text-chrome-muted hover:text-chrome-ink"
+    class="shrink-0 cursor-pointer bg-transparent px-1 text-caps text-chrome-muted opacity-0 hover:text-chrome-ink focus:opacity-100 group-hover:opacity-100"
     >${w.hidden ? 'unhide' : 'hide'}</button></div>`;
 }
 
@@ -2751,8 +2750,11 @@ function workListsSidebarHtml() {
       </details>`;
     }
   } else if (benches.length) {
-    html += `<div class="mb-[7px] font-heading uppercase tracking-caps text-caps text-chrome-muted" data-all-lists-head>Work lists · <span class="tnum">${benches.length}</span></div>
-      ${rows(benches)}`;
+    // W2b H-9: folded to its header and count; opened, each list's "hide" shows on hover or focus.
+    html += `<details class="mb-s2" data-all-lists${state.workListSlug ? ' open' : ''}>
+        <summary class="mb-[7px] cursor-pointer font-heading uppercase tracking-caps text-caps text-chrome-muted" data-all-lists-head>Work lists · <span class="tnum">${benches.length}</span></summary>
+        ${rows(benches)}
+      </details>`;
   }
   if (!benches.length && hiddenCount) {
     html += `<div class="mb-[7px] text-provenance text-chrome-muted" data-all-lists-hidden>no work lists shown</div>`;
@@ -8446,6 +8448,9 @@ export function boardStateKey(entry) {
   const notEstablished = (board.analyses || []).some(
     (a) => a.results && a.results.state === 'not_established');
   if (notEstablished) return 'not_established';
+  // W2b F-9: a reading whose answer is "there are none" (the walk found no narrative files) is ∅, never a plain ✓.
+  const analyses = board.analyses || [];
+  if (analyses.length && analyses.every((a) => a.results && a.results.state === 'nothing_found')) return 'nothing';
   return RESULT_STATE_GLYPH[boardResultState(board)] || 'not_established';
 }
 
@@ -8722,7 +8727,7 @@ export function boardCountsHtml(board, disagreeing) {
           <td class="py-[5px] pr-s3 text-ink">${esc(c.key.replace(/_/g, ' '))}${
             disagree ? ' <span class="text-state-warn" title="reported with different values elsewhere -- see Shared names above">≠</span>' : ''}</td>
           <td class="tnum py-[5px] pr-s3 text-right text-ink">${esc(measureDisplay(c, c.key))}</td>
-          <td class="py-[5px] text-right font-mono text-provenance text-ink-muted">${esc(c.analysisId)}${
+          <td class="py-[5px] text-right text-provenance text-ink-muted" title="${esc(c.analysisId)}">${esc(c.analysisId.replace(/_/g, ' '))}${
             c.when ? ` · ${esc(ago(c.when))}` : ''}</td>
         </tr>`;
       }).join('')}

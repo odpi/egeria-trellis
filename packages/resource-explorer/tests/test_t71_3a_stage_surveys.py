@@ -175,7 +175,8 @@ def test_duplicates_with_hashes_off_for_another_reason_keep_their_own_words(inst
     from fs_duplicates import step
     runs = [{"run_id": "2026-11-03T00:00:00"}]
     out = step.run(_inputs(runs, {"2026-11-03T00:00:00": [_row("a", state="over_limit")]}))
-    assert out[0]["summary"] == "not measured · no hashes"
+    # W2b G-4: it says how much it compared first, then its own reason, never only "no hashes".
+    assert out[0]["summary"] == "not compared: compared 0 of 1 files (0% of bytes) · 1 over the hash limit"
 
 
 # ── the fingerprint press reads the newest walk that kept hashes ───────────────────────────────────────────────────────────────

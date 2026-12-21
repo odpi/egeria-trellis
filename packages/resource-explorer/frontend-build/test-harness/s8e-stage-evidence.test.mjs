@@ -5,7 +5,8 @@
  *
  *  - a stage page draws its own result sections in full (the table, SECTION_HOME) and every other stage's under one
  *    folded "From other stages…", one line each with a link to the stage that owns it;
- *  - the full layout profile list folds under "Choose layouts…" on a stage page, below the chosen ones;
+ *  - the full layout profile list folds under "Choose layouts…" on a stage page, below the chosen ones; W2b part 3
+ *    (F-3): the layout block has one home, Assessment, and Discovery keeps a one-line pointer;
  *  - each stage's survey says what it runs;
  *  - a fold a person opened stays open across two poll redraws;
  *  - the prerequisite confirm and the scope line are plain words;
@@ -83,7 +84,7 @@ test('S8e table: each stage draws its own sections in full, and no other stage\'
   const { host, fs } = await setUp();
   const want = {
     scouting: { keys: ['files', 'measures'], steps: [] },
-    discovery: { keys: ['layout'], steps: [] },
+    discovery: { keys: [], steps: [] },            // W2b part 3: layouts are Assessment's alone
     assessment: { keys: ['derived', 'layout'], steps: ['fs_activity', 'fs_duplicates'] },
     analysis: { keys: ['classes', 'derived', 'narrative', 'profiles'], steps: ['fs_change_rates', 'fs_layout_signals'] },
   };
@@ -113,7 +114,7 @@ test('S8e: another stage\'s sections are one folded line each, with a link to th
   assert.equal(fold.open, false, 'folded');
   assert.match(text(fold.querySelector('summary')), /^From other stages…$/);
   const lines = [...fold.querySelectorAll('[data-fs-other-line]')];
-  assert.deepEqual([...new Set(lines.map((l) => l.dataset.fsOtherLine))].sort(), ['analysis', 'assessment', 'discovery']);
+  assert.deepEqual([...new Set(lines.map((l) => l.dataset.fsOtherLine))].sort(), ['analysis', 'assessment']);
   for (const l of lines) {
     const go = l.querySelector('[data-fs-go-stage]');
     assert.equal(go.dataset.fsGoStage, l.dataset.fsOtherLine, 'the link goes to the stage that owns the line');
@@ -132,7 +133,7 @@ test('S8e: the link on a folded line asks the page to open that stage', async ()
 
 test('S8e: on a stage page the 17 layout profiles fold under "Choose layouts…", below the chosen ones', async () => {
   const { host, fs } = await setUp();
-  for (const stage of ['discovery', 'assessment']) {
+  for (const stage of ['assessment']) {
     host.innerHTML = fs.folderSurveyCardHtml(VIEW(), { stage, layout: { foldList: true } });
     const choose = host.querySelector('details[data-fs-layout-choose]');
     assert.ok(choose, stage);
@@ -140,8 +141,14 @@ test('S8e: on a stage page the 17 layout profiles fold under "Choose layouts…"
     assert.equal(choose.querySelectorAll('[data-fs-layout-profile-row]').length, 17, `${stage}: the list is inside the fold`);
     assert.match(text(host.querySelector('[data-fs-layout-chosen]')), /^chosen: profile-3$/);
   }
-  host.innerHTML = fs.folderSurveyCardHtml({ ...VIEW(), layout_profiles: { ...VIEW().layout_profiles, chosen: [] } }, { stage: 'discovery', layout: { foldList: true } });
-  assert.equal(text(host.querySelector('[data-fs-layout-chosen]')), 'none chosen');
+  // W2b part 3 (F-3): drawn once. Discovery has its one-line pointer, not the block.
+  host.innerHTML = fs.folderSurveyCardHtml(VIEW(), { stage: 'discovery', layout: { foldList: true } });
+  assert.equal(host.querySelector('[data-fs-layout-section]'), null);
+  assert.match(text(host.querySelector('[data-fs-other-line="assessment"]')), /^Layout profiles · 1 chosen/);
+  // Nothing chosen: said once, in the section's answer; the body is the choice.
+  host.innerHTML = fs.folderSurveyCardHtml({ ...VIEW(), layout_profiles: { ...VIEW().layout_profiles, chosen: [] } }, { stage: 'assessment', layout: { foldList: true } });
+  assert.equal(host.querySelector('[data-fs-layout-chosen]'), null);
+  assert.equal(text(host.querySelector('[data-fs-layout-section] [data-fs-section-answer]')), '· no layout profile chosen');
   host.innerHTML = fs.folderSurveyCardHtml(VIEW());
   assert.equal(host.querySelector('[data-fs-layout-choose]'), null, 'no stage: the list as before');
 });

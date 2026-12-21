@@ -12,6 +12,12 @@
  *
  * Pure: no DOM, no imports. */
 
+/** W2b G-1 (containment): what belongs to something sits visibly inside it, under a left rule. The stage survey holds
+ *  its steps, a step its details and results, a section its rows. Written out literally at each use (fs-survey.js,
+ *  fs-stage-survey.js, understanding.js), never interpolated: test_tailwind_next_class_coverage can check a literal and
+ *  counts an interpolated constant as unresolvable. This names the standard; the harness checks each use against it. */
+export const CONTAINED = 'ml-s2 border-l border-rule pl-s3';
+
 /** More than this many rows starts a section collapsed. */
 export const SECTION_ROWS_OPEN = 8;
 
