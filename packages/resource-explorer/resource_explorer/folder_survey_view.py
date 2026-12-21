@@ -347,7 +347,13 @@ def _stage_surveys(registry, slug: str, fork, base: dict) -> dict:
 def _discovery_contents(registry, slug: str) -> dict:
     from resource_explorer import discovery_contents
 
-    return {"ready": discovery_contents.ready(registry, slug), "at": (discovery_contents.view(registry, slug) or {}).get("at") or ""}
+    ready = discovery_contents.ready(registry, slug)        # guarded where it is read
+    try:
+        kept = discovery_contents.view(registry, slug) or {}
+    except Exception as exc:  # noqa: BLE001 -- the folder survey card still renders
+        log.warning("%s: the kinds of content could not be read", slug, exc_info=True)
+        return {"ready": ready, "at": "", "error": f"could not read the kinds of content: {type(exc).__name__}: {exc}"}
+    return {"ready": ready, "at": kept.get("at") or "", **({"files": kept["files"]} if "files" in kept else {})}
 
 
 def _narrative_heads(registry, slug: str) -> dict | None:
@@ -360,7 +366,9 @@ def _narrative_heads(registry, slug: str) -> dict | None:
         if found is None:
             return None
         run, entries = found
-        return {"at": run, "files_read": len(narrative_docs._files(entries)),
+        row = (registry.newest_narratives_survey(slug) or {}).get("survey_data") or {}
+        stopped = bool(((row.get("walk_extensions") or {}).get("narratives") or {}).get("stopped_at_read_cap"))
+        return {"at": run, "stopped": stopped, "files_read": len(narrative_docs._files(entries)),
                 "folders": len({str(e.get("folder") or "") for e in entries if e.get("file")}),
                 "entries": entries[:NARRATIVES_SHOWN], "not_shown": max(0, len(entries) - NARRATIVES_SHOWN)}
     except Exception as exc:  # noqa: BLE001

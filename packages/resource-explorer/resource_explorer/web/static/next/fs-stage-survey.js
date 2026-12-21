@@ -175,9 +175,10 @@ function stepPress(s, stage, busy) {
 function stepRowHtml(s, stage, busy, { r, detail = '', open = false, extra = '', off = '' }) {
   const [glyph, said] = RESULT_GLYPH[r.state];
   const when = storedTime(r.at);
-  const line = `<span class="font-glyph ${r.state === 'part' || r.state === 'failed' ? 'text-state-warn' : 'text-ink'}" role="img" aria-label="${esc(said)}" title="${esc(said)}">${esc(glyph)}</span>
+  const warn = ['part', 'old', 'failed'].includes(r.state);
+  const line = `<span class="font-glyph ${warn ? 'text-state-warn' : 'text-ink'}" role="img" aria-label="${esc(said)}" title="${esc(said)}">${esc(glyph)}</span>
       <span data-fs-step-label class="font-medium text-ink">${esc(s.label)}</span>
-      <span data-fs-step-result class="block break-words ${r.state === 'not_run' ? 'text-ink-muted' : r.state === 'part' || r.state === 'failed' ? 'text-state-warn' : 'text-ink'}">${esc(r.words)}</span>
+      <span data-fs-step-result class="block break-words ${r.state === 'not_run' ? 'text-ink-muted' : warn ? 'text-state-warn' : 'text-ink'}">${esc(r.words)}</span>
       <span class="block text-ink-muted">${when ? `<span data-fs-step-at>${esc(when)}</span> · ` : ''}${esc(s.cost_words)} · <span data-fs-stage-estimate>${esc((s.estimate && s.estimate.words) || '')}</span></span>`;
   return `<li data-fs-stage-step="${esc(s.id)}" data-fs-step-result-state="${esc(r.state)}" class="border-t border-rule py-s2 text-provenance">
       <div class="flex items-start gap-s3">${detail

@@ -88,3 +88,43 @@ test('the tab: joined on a file system\'s four stages only, and an old link open
   assert.equal(t.tabThatHolds('by_analysis', 'assessment', 'db'), 'by_analysis');
   assert.equal(t.tabThatHolds('questions', 'assessment', 'filesystem'), 'questions');
 });
+
+const MATCH = (m) => ({ class_match: { run: { words: 'words of the run', columns: 4, files: 2, catalog: { available: true }, verdicts: {}, matched: 0, ran_at: '2026-12-14T15:23:00', ...m } } });
+const PROFILE = (counts) => ({ file_profiles: { run: { words: 'words of the run', run_id: '2026-12-14T15:23:00', counts } } });
+const READ = (outcomes) => ({ narrative_docs: { run: { words: 'words of the run', ran_at: '2026-12-14T15:23:00', outcomes } } });
+const LOOKED = (d) => ({ discovery_contents: { ready: true, at: '2026-12-14T15:23:00', ...d } });
+for (const [id, name, view, state, words] of [
+  ['match', "Egeria's data classes could not be read", MATCH({ catalog: { available: false, unavailable_reason: "Egeria's data classes could not be read" } }), 'cannot', /^Egeria's data classes could not be read$/],
+  ['match', 'no column matched', MATCH({ verdicts: { no_match: 4 } }), 'none'],
+  ['match', 'every column was inconclusive', MATCH({ verdicts: { inconclusive: 4 } }), 'cannot'],
+  ['match', 'there was no column', MATCH({ columns: 0 }), 'none', /no column to match/],
+  ['match', 'a column matched', MATCH({ matched: 1 }), 'found'],
+  ['match', 'a column matched, then the files changed', MATCH({ matched: 1, stale: true }), 'old', /the files changed since/],
+  ['profile', 'four files could not be read', PROFILE({ files: 4, profiled: 0, not_read: 4 }), 'cannot'],
+  ['profile', 'Egeria has not answered', PROFILE({ files: 4, profiled: 0, submitted: 4 }), 'cannot', /4 files sent to Egeria, not answered yet/],
+  ['profile', 'there was no data file', PROFILE({ files: 0, profiled: 0 }), 'none', /no data file to profile/],
+  ['profile', 'files were profiled', PROFILE({ files: 4, profiled: 3 }), 'found'],
+  ['narratives', 'every file was too large', READ({ read: 0, too_large: 2 }), 'cannot'],
+  ['narratives', 'there was nothing to read', READ({}), 'none'],
+  ['narratives', 'files were read', READ({ read: 2 }), 'found'],
+  ['contents', 'the walk found no files', LOOKED({ files: 0 }), 'none'],
+  ['contents', 'the answer could not be read', LOOKED({ at: '', error: 'could not read the kinds of content: OSError: x' }), 'failed', /could not read the kinds of content/],
+  ['heads', 'the walk stopped at its limit', { narrative_heads: { at: '2026-12-14T15:23:00', files_read: 1000, folders: 9, stopped: true } }, 'part', /stopped at its read limit/],
+]) {
+  test(`${id}: ${name} is "${state}"`, async () => {
+    await dom();
+    const { stepResult, summaryWords, HAS_RESULT } = await import('/static/next/fs-step-results.js');
+    const got = stepResult(view, { id, kind: 'press' });
+    assert.equal(got.state, state);
+    if (words) assert.match(got.words, words);
+    assert.equal(/1 has a result/.test(summaryWords([got])), HAS_RESULT.has(state));
+    assert.equal(HAS_RESULT.has('cannot') || HAS_RESULT.has('failed'), false);
+  });
+}
+
+test('a step that found nothing and could not establish another measure says both', async () => {
+  await dom();
+  const { stepResult } = await import('/static/next/fs-step-results.js');
+  const view = { derived: { steps: [D('fs_duplicates', '2026-12-14T15:23:00', [R('nothing_found', 'no copies here'), R('not_established', 'nothing to compare with')])] } };
+  assert.equal(stepResult(view, STEP('duplicates', 'Duplicate files', 'analysis', { analysis_id: 'fs_duplicates' })).words, 'no copies here · another measure could not be established');
+});

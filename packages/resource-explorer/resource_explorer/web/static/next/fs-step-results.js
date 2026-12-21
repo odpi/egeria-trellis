@@ -10,11 +10,12 @@ import { plainWords } from '/static/next/format.js';
 
 /** Each state's glyph and the word a reader hears for it. */
 export const RESULT_GLYPH = { found: ['✓', 'has a result'], part: ['✓', 'has a result, for part of the files'],
-  none: ['–', 'ran and found nothing'], cannot: ['–', 'ran and could not tell'], not_run: ['○', 'not run'], failed: ['?', 'could not be read'] };
+  old: ['✓', 'has a result, from before the files changed'], none: ['–', 'ran and found nothing'], cannot: ['–', 'ran and could not tell'], not_run: ['○', 'not run'], failed: ['?', 'could not be read'] };
 /** The states that count as a result: an answer, "nothing found" included. */
-export const HAS_RESULT = new Set(['found', 'part', 'none']);
+export const HAS_RESULT = new Set(['found', 'part', 'old', 'none']);
 export const RESULT_WORDS = { notRun: 'not run', chooseLayout: 'not run · choose a layout first', noHeads: 'no README-type file found',
-  noWords: 'ran' };
+  noWords: 'ran', stopped: 'stopped at its read limit', stale: 'the files changed since', alsoUnknown: 'another measure could not be established',
+  noDataFiles: 'no data file to profile', sent: (x) => `${x} sent to Egeria, not answered yet`, noColumns: 'no column to match' };
 
 /** A stored time as the page says it, in UTC like the server's own sentences: "2026-12-14 15:23 UTC". */
 export const storedTime = (iso) => { const t = String(iso || ''); return t.length >= 16 ? `${t.slice(0, 16).replace('T', ' ')} UTC` : t; };
@@ -39,7 +40,8 @@ function derivedResult(view, step) {
   const rs = s.results || [];
   const pick = ['measured', 'nothing_found', 'not_established', 'not_applicable'].map((st) => rs.find((r) => r.state === st)).find(Boolean) || rs[0];
   const state = pick && pick.state === 'measured' ? 'found' : pick && pick.state === 'nothing_found' ? 'none' : 'cannot';
-  return { state, words: pick ? plainWords(pick.summary || pick.reason || pick.state_words || '') : RESULT_WORDS.noWords, at: s.run };
+  const words = pick ? plainWords(pick.summary || pick.reason || pick.state_words || '') : RESULT_WORDS.noWords;
+  return { state, words: join(words, state === 'none' && rs.some((r) => r.state === 'not_established') ? RESULT_WORDS.alsoUnknown : ''), at: s.run };
 }
 
 const OF = {
@@ -66,14 +68,17 @@ const OF = {
     const h = v.narrative_heads;
     if (!h) return NOT_RUN;
     if (h.error) return { state: 'failed', words: h.error, at: '' };
-    return { state: h.files_read ? 'found' : 'none', at: h.at || '',
-      words: h.files_read ? `read the start of ${some(h.files_read, 'file', 'files')} in ${some(h.folders, 'folder', 'folders')}` : RESULT_WORDS.noHeads };
+    const read = h.files_read ? `read the start of ${some(h.files_read, 'file', 'files')} in ${some(h.folders, 'folder', 'folders')}` : '';
+    return { state: h.stopped ? (read ? 'part' : 'cannot') : read ? 'found' : 'none', at: h.at || '',
+      words: join(read || (h.stopped ? '' : RESULT_WORDS.noHeads), h.stopped ? RESULT_WORDS.stopped : '') };
   },
   contents: (v, s, plan) => {
-    const at = (v.discovery_contents || {}).at;
+    const d = v.discovery_contents || {};
+    if (d.error) return { state: 'failed', words: d.error, at: '' };
+    const at = d.at;
     const first = ((plan && plan.contents) || [])[0] || '';
     if (!at) return { ...NOT_RUN, words: /not looked at yet: (.*)$/.test(first) ? `${RESULT_WORDS.notRun} · ${first.match(/not looked at yet: (.*)$/)[1]}` : RESULT_WORDS.notRun };
-    return { state: 'found', words: first.replace(/^kinds of content: /, ''), at };
+    return { state: d.files === 0 ? 'none' : 'found', words: first.replace(/^kinds of content: /, ''), at };
   },
   hashes: (v) => {
     const h = (v.extensions || {}).hashing;
@@ -82,18 +87,34 @@ const OF = {
     return { state: cov.state === 'capped' ? 'part' : h.hashed_files === 0 ? 'none' : 'found', at: h.from_walk || (v.extensions || {}).surveyed_at || '',
       words: cov.words || `${some(h.hashed_files || 0, 'file', 'files')} hashed` };
   },
-  profile: (v) => ran(v.file_profiles),
-  match: (v) => ran(v.class_match),
-  narratives: (v) => ran(v.narrative_docs),
+  // A run that measured nothing is not a result: it found nothing to look at, or it could not look.
+  profile: (v) => ran(v.file_profiles, ({ counts: c }) => {
+    if (!c || c.profiled) return null;
+    return c.files ? { state: 'cannot', words: c.submitted ? RESULT_WORDS.sent(some(c.submitted, 'file', 'files')) : '' } : { state: 'none', words: RESULT_WORDS.noDataFiles };
+  }),
+  match: (v) => ran(v.class_match, (m) => {
+    const cat = m.catalog || {};
+    if (cat.available === false) return { state: 'cannot', words: cat.unavailable_reason || "Egeria's data classes could not be read" };
+    if (m.matched || m.proposals) return null;
+    if (m.columns === 0) return { state: 'none', words: RESULT_WORDS.noColumns };
+    return m.matched === 0 ? { state: (m.verdicts || {}).no_match ? 'none' : 'cannot' } : null;
+  }),
+  narratives: (v) => ran(v.narrative_docs, ({ outcomes: o }) => {
+    if (!o || o.read) return null;
+    return ['too_large', 'not_a_plain_file', 'secret_name', 'binary'].some((k) => o[k]) ? { state: 'cannot' } : { state: 'none' };
+  }),
 };
 OF.measure = OF.heads;
 OF['hashes-beside'] = OF.hashes;
 
-function ran(block) {
+/** A stored run: `empty(run)` = { state, words? } when it measured nothing, else null. */
+function ran(block, empty) {
   if (block && block.error) return { state: 'failed', words: block.error, at: '' };
   const run = block && block.run;
   if (!run) return NOT_RUN;
-  return { state: run.stale ? 'part' : 'found', words: join(run.words || RESULT_WORDS.noWords, run.stale ? 'the files changed since' : ''), at: run.ran_at || run.run_id || '' };
+  const none = empty(run);
+  return { state: none ? none.state : run.stale ? 'old' : 'found',
+    words: join((none && none.words) || run.words || RESULT_WORDS.noWords, run.stale ? RESULT_WORDS.stale : ''), at: run.ran_at || run.run_id || '' };
 }
 
 export function stepResult(view, step, plan = null) {

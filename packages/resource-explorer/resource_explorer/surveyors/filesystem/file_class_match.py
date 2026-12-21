@@ -382,6 +382,6 @@ def view(registry, slug: str) -> dict:
     p = price(registry, slug)
     run = None
     if m:
-        run = {**m, "words": run_words(m), "stale": bool(p.get("run") and p["run"] != m.get("profile_run")),
+        run = {**m, "words": run_words(m), "matched": matching(m.get("verdicts")), "stale": bool(p.get("run") and p["run"] != m.get("profile_run")),
                "rule": "every match is a proposal · a person confirms it; nothing is published to Egeria"}
     return {"price": p, "run": run, "words": "" if run else "not matched yet"}
