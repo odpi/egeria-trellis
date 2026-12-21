@@ -81,13 +81,7 @@ dev = [
 ]
 
 [tool.uv]
-# Combining both members' constraints in one resolution otherwise pulls an
-# ancient numba (0.53.1 -> llvmlite 0.36.0) via beeai-framework[rag] ->
-# unstructured, which doesn't build on Python 3.13. RE's own standalone
-# lockfile already resolved numba to 0.65.1 with no such issue — this
-# override just restores that same resolution inside the shared workspace.
 override-dependencies = [
-    "numba>=0.60.0",
     # uvloop 0.17.0 cannot build on Python 3.12+ — it uses PyLongObject.ob_digit,
     # removed in 3.12 — and ships no cp313 wheel, so it falls back to a source
     # build that fails. uvicorn[standard] resolved to it on Linux while macOS
