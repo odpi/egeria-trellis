@@ -42,7 +42,7 @@ import { inPageConfirm } from '/static/next/confirm-dialog.js';
 import { LAYOUT_STEP, LAYOUT_WORDS, COMPARE_WORDS, SUGGEST_STEP, layoutStepOf, suggestStepOf, layoutAnswer, layoutRows, layoutBodyHtml, folderLinksHtml, wireLayoutPicks, UNITS_SHOWN } from '/static/next/fs-layout-profiles.js';
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
 import { fmtBytesDecimal as fmtBytes } from '/static/next/stages/native-report.js';
-import { whenMs, localTime, daysSince } from '/static/next/format.js';
+import { whenMs, localTime, daysSince, plainWords } from '/static/next/format.js';
 import { readSectionPref, writeSectionPref, sectionStartsOpen, detailsKey } from '/static/next/sections.js';
 import { typeKeyForm, typeKeyPressHtml } from '/static/next/fs-type-key.js';
 export { detailsKey };
@@ -116,6 +116,8 @@ export const FOLDER_SURVEY_WORDS = {
   rowsKept: (n, runs) => `per-file rows kept · ${num(n)} files${runs > 1 ? ` · ${num(runs)} runs held` : ''}`,
   rowsNotKept: (why) => `per-file rows not kept${why ? ` · ${why}` : ''}`,
   hashesOff: 'hashing off · no content hash taken',
+  // The newest walk did not hash: the hashes shown are an earlier walk's.
+  hashesFrom: (when) => `from the hash pass of ${when}; the walk after it did not hash`,
   // S8g C2: one hash pass past the caps, for one run only
   overridePress: 'Go beyond the limits…',
   overrideHelp: 'One run only: hashes the files the last pass did not, up to the administrator\'s ceiling. Says its cost first.',
@@ -167,9 +169,9 @@ export const FOLDER_SURVEY_WORDS = {
     c.header_suspect ? `${num(c.header_suspect)} with a header that looks like data · those names not published` : ''].filter(Boolean).join(' · '),
   // Files build step 6: the derived steps, and F12's price line.
   derivedHeading: 'Derived from the file detail',
-  derivePress: 'Derive',
-  deriveHelp: "Runs the installed derived steps over the newest file detail. Opens no file, calls nothing outside; results go under Derived from the file detail. Publishes nothing.",
-  deriving: 'Deriving…',
+  derivePress: 'Run the follow-on steps',
+  deriveHelp: "Works out activity, duplicates, permissions and more from the newest file detail. Opens no file, calls nothing outside. Publishes nothing.",
+  deriving: 'Running the follow-on steps…',
   notRun: 'not yet run',
   derivedAt: (date) => `derived${date ? ` · ${date}` : ''}`,
   notPriced: 'not priced',
@@ -204,6 +206,8 @@ export const clock = (iso) => {
   const ms = whenMs(iso);
   return Number.isNaN(ms) ? '' : new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 };
+/** The day and time of a walk. */
+const walkTime = (iso) => `${day(iso)} ${clock(iso)}`.trim();
 /** Whole days since a stored time, or null when it cannot be read. */
 const wholeDays = (iso) => { const d = daysSince(iso); return d == null ? null : Math.floor(d); };
 const num = (n) => (typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('en-US') : dash);
@@ -482,7 +486,7 @@ export function walkMeasuresHtml(ext, fold = null, note = '', fidelity = null, o
       ${statRow('Not entered', notWalked || 'none')}
     </div>
     ${h.budget_words ? `<div data-fs-measures-hash-budget class="text-caveat text-state-warn"><span class="font-glyph" aria-hidden="true">⚠</span> ${esc(h.budget_words)}</div>` : ''}
-    <div class="text-provenance text-ink-muted" data-fs-measures-hash>${esc(h.off ? W.hashesOff : W.hashed(h.hashed_files, h.limit_bytes))}${notHashed ? ` · ${esc(notHashed)}` : ''}</div>
+    <div class="text-provenance text-ink-muted" data-fs-measures-hash>${esc(h.off ? W.hashesOff : W.hashed(h.hashed_files, h.limit_bytes))}${h.from_walk ? ` · <span data-fs-hash-from>${esc(W.hashesFrom(walkTime(h.from_walk)))}</span>` : ''}${notHashed ? ` · ${esc(notHashed)}` : ''}</div>
     ${!h.off && h.coverage ? `<div class="text-provenance ${h.coverage.state === 'capped' ? 'text-state-warn' : 'text-ink-muted'}" data-fs-measures-hash-coverage="${esc(h.coverage.state)}">${esc(h.coverage.words)}</div>` : ''}
     ${!h.off && h.coverage && h.coverage.state === 'capped' ? overrideHtml(override) : ''}
     ${(f.largest_folders || []).length ? measureTableHtml('largest', 'Heaviest folders', ['Folder', 'Depth', 'Files', 'Size'],
@@ -609,8 +613,8 @@ export function derivedHtml(derived, fold = null) {
     }).map((r) => {
       const absent = r.state === 'not_established' || r.state === 'not_applicable';
       return `<div data-fs-result="${esc(r.measure)}" data-fs-result-state="${esc(r.state || 'no_envelope')}">
-        <span class="font-glyph" aria-hidden="true">${STEP_GLYPH[r.state] || '?'}</span> ${esc(r.state_words || '')} · ${esc(r.summary)}${r.published ? ` <span data-fs-result-published class="text-ink-muted">· ${esc(W.derivedPublished(r.published.report_guid))}</span>` : ''}
-        ${absent && r.reason ? `<div class="ml-s3 text-ink-muted">${esc(r.reason)}</div>` : ''}</div>`;
+        <span class="font-glyph" aria-hidden="true">${STEP_GLYPH[r.state] || '?'}</span> ${esc(r.state_words || '')} · ${esc(plainWords(r.summary))}${r.published ? ` <span data-fs-result-published class="text-ink-muted">· ${esc(W.derivedPublished(r.published.report_guid))}</span>` : ''}
+        ${absent && r.reason && !String(r.summary || '').includes(r.reason) ? `<div class="ml-s3 text-ink-muted">${esc(plainWords(r.reason))}</div>` : ''}</div>`;
     }).join('');
     return `<li data-fs-step="${esc(s.step)}" data-fs-step-state="run" class="text-provenance">${head} · <span class="text-ink-muted">${esc(W.derivedAt(day(s.run)))}</span>${
       results ? `<div data-fs-step-body class="ml-s2 border-l border-rule pl-s3">${results}</div>` : ''}</li>`;
@@ -821,14 +825,16 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
   // W2b part 3 (G-3): the offer to hash beyond the limits sits on the steps the cap limits: Assessment's content hashes
   // and Duplicate files (which compares those hashes). Scouting's walk measures keep a one-line pointer.
   const capped = !!(view && (((view.extensions || {}).hashing || {}).coverage || {}).state === 'capped' && !((view.extensions || {}).hashing || {}).off);
-  const coverage = capped ? `<div data-fs-step-coverage class="text-provenance text-state-warn">${esc(view.extensions.hashing.coverage.words || '')}</div>` : '';
+  const hashFrom = ((((view && view.extensions) || {}).hashing) || {}).from_walk;
+  const fromWords = hashFrom ? ` · ${W.hashesFrom(walkTime(hashFrom))}` : '';
+  const coverage = capped ? `<div data-fs-step-coverage class="text-provenance text-state-warn">${esc((view.extensions.hashing.coverage.words || '') + fromWords)}</div>` : '';
   const offer = capped ? `${coverage}${view.hash_override || view.hash_override_error || view.hash_override_line
     ? overrideHtml({ offer: view.hash_override, error: view.hash_override_error, line: view.hash_override_line }) : ''}` : '';
   const hashCoverage = (((view && view.extensions) || {}).hashing || {}).off ? null : ((((view && view.extensions) || {}).hashing || {}).coverage || null);
   const stageUiAll = { ...(stageUi || {}), busy: !!busy, coverage: hashCoverage,
     stepExtra: stage === 'assessment' && offer ? { hashes: offer, 'hashes-beside': offer, duplicates: offer }
       : stage === 'assessment' && hashCoverage && hashCoverage.words
-        ? Object.fromEntries(['hashes', 'hashes-beside'].map((k) => [k, `<div data-fs-step-coverage class="text-provenance text-ink-muted">${esc(hashCoverage.words)}</div>`]))
+        ? Object.fromEntries(['hashes', 'hashes-beside'].map((k) => [k, `<div data-fs-step-coverage class="text-provenance text-ink-muted">${esc(hashCoverage.words + fromWords)}</div>`]))
         : {} };
   // W2b G-1: does this stage have a survey block to hold the rest? (stageSurveyHtml draws nothing without a plan)
   const hasStageBlock = !!stage && !!stageSurveyHtml(view && view.stage_surveys, stage, stageUiAll);
@@ -1011,7 +1017,9 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     const d = t.closest('details');
     if (!d || d.open) enhanceTable(t);                 // every /next data table resizes (colresize.js)
   });
+  let busyWith = '';                               // the press running now: its own end reads and draws
   const paint = (busy = '') => {
+    busyWith = busy;
     const open = openMap();
     const typingIn = keyForm && keyForm.contains(host.ownerDocument.activeElement) ? host.ownerDocument.activeElement : null;
     const caret = typingIn && 'selectionStart' in typingIn ? [typingIn.selectionStart, typingIn.selectionEnd] : null;
@@ -1061,6 +1069,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     host.querySelectorAll('[data-fs-stage-act]').forEach((b) => b.addEventListener('click', () => press(b.dataset.fsStageAct)));
     host.querySelectorAll('[data-fs-stage-run]').forEach((b) => b.addEventListener('click', () => runStage(b.dataset.fsStageRun)));
     host.querySelectorAll('[data-fs-step-run]').forEach((b) => b.addEventListener('click', () => runStage(b.dataset.fsStepStage, b.dataset.fsStepRun)));
+    host.querySelectorAll('[data-fs-step-both]').forEach((b) => b.addEventListener('click', () => press('with-prerequisites', b)));
     host.querySelectorAll('[data-fs-go-stage]').forEach((b) => b.addEventListener('click', () => onGoStage(b.dataset.fsGoStage)));
     host.querySelectorAll('[data-fs-sub-promote]').forEach((b) => b.addEventListener('click', () => openPromote(host, slug, b.dataset.fsSubPromote, onPromoted)));
     host.querySelectorAll('[data-fs-hash-override-act]').forEach((b) => b.addEventListener('click', () => overridePress(b.dataset.fsHashOverrideAct)));
@@ -1255,7 +1264,10 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       else if (act === 'match-classes') await queueIt(act);
       else if (act === 'with-prerequisites') {
         // T71-8a: Match with its missing step first (the Assessment line's press), said before it starts, ONE run.
-        const sens = (stagePlanOf(view && view.stage_surveys, 'assessment') || {}).sensitive || {};
+        const both = el && el.dataset && el.dataset.fsStepBoth;
+        const assess = stagePlanOf(view && view.stage_surveys, 'assessment') || {};
+        const own = both && ((assess.steps || []).find((s) => s.needs_first && s.needs_first.for === both) || {}).needs_first;
+        const sens = own ? { for: own.for, label: own.words, reads: own.reads } : assess.sensitive || {};
         const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.prereqTitle(sens.label || 'both steps'),
           message: STAGE_SURVEY_WORDS.prereqAsk(sens.reads || '', sens.label || ''), confirmLabel: STAGE_SURVEY_WORDS.prereqYes });
         if (ok) {
@@ -1358,7 +1370,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
         // ONE queued server run (T71-1): its steps run in turn in the worker; a failed one is said with its own reason, the
         // others still run. The page follows the run's row; leaving the page stops nothing.
         const out = await runFilesystemDerive(slug);
-        if (!(out && out.activity_id)) throw new Error('Derive could not be started');
+        if (!(out && out.activity_id)) throw new Error('The follow-on steps could not be started');
         const { failed } = await followChain(out.activity_id, { onLine: (w) => { queuedLine = w; paint(act); } });
         if (failed.length) error = failed.join(' · ');
       }
@@ -1376,6 +1388,16 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   host.innerHTML = folderSurveyReadingHtml();
   await read();
   paint('');
+  // W2c R1: a run that ended elsewhere (another tab, the worker, a schedule) shows here by itself. The card reads again in
+  // place, unless a press here is running (its end does that) or someone is typing a key.
+  const doc = host.ownerDocument;
+  const onEnded = async (e) => {
+    if (!host.isConnected) { doc.removeEventListener('re:runs-ended', onEnded); return; }
+    if (e.detail?.slug !== slug || busyWith) return;
+    await read();
+    if (host.isConnected && !busyWith) paint('');
+  };
+  doc.addEventListener('re:runs-ended', onEnded);
   // How this stage's last survey ended when it did not finish (a step failed, or the server lost the run): said once.
   if (stage) {
     listActivity(30, { entityType: 'filesystem', entitySlug: slug }).then((rows) => {

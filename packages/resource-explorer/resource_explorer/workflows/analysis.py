@@ -16,6 +16,7 @@ must not be "simplified" on the way past.
 """
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import time
@@ -1763,6 +1764,33 @@ def _reset_fields(registry, slug: str, published_at: str) -> dict:
     return publish_fields(registry, slug, published_at)
 
 
+#: Entity types whose boards are never served from `board_summary`. A stored board is judged only against the runs of its
+#: own analysis, but a file system's answers also change with a later walk, with narrative heads read on their own, and
+#: with a new version's words, none of which is such a run: "0 narrative file heads read in 0 folders" stayed on the page,
+#: through reloads, after the reader had stopped saying it. These readers open stored rows only, as the Questions tab
+#: does on every read, so the board is worked out when it is asked for.
+READ_LIVE = frozenset({"filesystem"})
+#: The key a stored board carries beside its own: which version of the readers wrote its words (`_readers_version`).
+WORDS_FROM = "_words_from"
+
+
+@functools.lru_cache(maxsize=1)
+def _readers_version() -> str:
+    """A short hash of the code and catalog that turn stored results into a board's words. A database's or repository's
+    readers can take tens of seconds, so their boards are kept; one kept by other code is worked out again on its next
+    read, once, never shown in an older version's words. (`backfill-board-summaries` does that ahead of a visitor.)"""
+    import hashlib
+    from pathlib import Path
+
+    here = Path(__file__).resolve()
+    root = here.parent.parent
+    files = [here, root / "configdata" / "analysis_catalog.yaml", *sorted((root / "surveyors").rglob("*.py"))]
+    h = hashlib.sha256()
+    for f in files:
+        h.update(str(f.relative_to(root)).encode() + b"\0" + f.read_bytes() + b"\0")
+    return h.hexdigest()[:16]
+
+
 def _read_board_summary_if_fresh(
     registry, entity_type: str, slug: str, board_id: str, stage: str, include_empty: bool,
 ) -> dict | None:
@@ -1777,6 +1805,8 @@ def _read_board_summary_if_fresh(
     slow one about what to return, which is the one thing a read-cost-only
     change must never do (see this function's caller's docstring).
     """
+    if entity_type in READ_LIVE:
+        return None
     analysis_ids = _board_analysis_ids(entity_type, board_id)
     if not analysis_ids:
         return None
@@ -1791,6 +1821,8 @@ def _read_board_summary_if_fresh(
     board = persisted["summary"]
     if not isinstance(board, dict) or board.get("id") != board_id:
         return None  # malformed/mismatched row — recompute rather than trust it
+    if board.pop(WORDS_FROM, "") != _readers_version():
+        return None  # another version's words
     if stage and stage not in (board.get("stages") or []):
         return {"slug": slug, "stage": stage, "dashboards": []}
     if not board.get("has_results") and not include_empty:
@@ -1803,10 +1835,13 @@ def _persist_board_summary(registry, entity_type: str, slug: str, board_id: str,
     as this board's fast-read row. Never raises — a persist failure must not
     turn a successful read into an error; the next read just falls back to
     recomputing again, same as if this had never been called."""
+    if entity_type in READ_LIVE:
+        return
     try:
         analysis_ids = _board_analysis_ids(entity_type, board_id) or [board_id]
         source_run_at = _latest_run_at(registry, entity_type, slug, analysis_ids)
-        registry.write_board_summary(entity_type, slug, board_id, board, source_run_at=source_run_at)
+        registry.write_board_summary(entity_type, slug, board_id, {**board, WORDS_FROM: _readers_version()},
+                                     source_run_at=source_run_at)
     except Exception:
         log.warning(
             "board_summary persist failed for %s/%s/%s", entity_type, slug, board_id, exc_info=True,

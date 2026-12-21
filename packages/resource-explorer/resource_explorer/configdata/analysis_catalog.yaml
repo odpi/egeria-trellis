@@ -3820,7 +3820,7 @@ filesystem_analyses:
       package: trellis-step-fs-duplicates
       entry_point: fs_duplicates
       step: fs_duplicates
-      version: 0.2.0
+      version: 0.3.0
       kind: step
       source: ods
       credential_tier: none

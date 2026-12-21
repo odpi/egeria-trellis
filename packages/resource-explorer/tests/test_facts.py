@@ -145,13 +145,13 @@ class TestQuestionRouting:
         env = FactLayer().answer("any-slug", self._q("gap", note="GAP: CVE scan"))
         assert env.answerable is False
         assert env.facts == []
-        assert "No mechanism exists" in env.blocked_reason
-        assert "CVE scan" in env.blocked_reason
+        assert "no way to answer this yet" in env.blocked_reason
+        assert "CVE scan" not in env.blocked_reason, "the catalog's note is for its builders"
 
     def test_a_human_question_is_not_answered_from_surveys(self):
         env = FactLayer().answer("any-slug", self._q("human"))
         assert env.answerable is False
-        assert "human-supplied" in env.blocked_reason
+        assert "for a person to record" in env.blocked_reason
 
     def test_an_undeclared_kind_is_not_reported_as_a_missing_mechanism(self):
         """`direct` questions ARE answerable -- from a field on the resource.
@@ -159,8 +159,8 @@ class TestQuestionRouting:
         the largest cheap fix in the catalog."""
         env = FactLayer().answer("any-slug", self._q("direct"))
         assert env.answerable is False
-        assert "No mechanism exists" not in env.blocked_reason
-        assert "catalog records" in env.blocked_reason
+        assert "no way to answer" not in env.blocked_reason
+        assert "may already hold this" in env.blocked_reason
 
     def test_the_two_tables_do_not_overlap(self):
         """A kind in both would resolve by dict order, silently."""
@@ -169,7 +169,7 @@ class TestQuestionRouting:
     def test_a_question_declaring_no_analysis_says_so(self):
         env = FactLayer().answer("any-slug", self._q("analysis"))
         assert env.answerable is False
-        assert "declares no analysis" in env.blocked_reason
+        assert "No analysis answers this yet" in env.blocked_reason
 
 
 class TestAgainstRealCatalog:

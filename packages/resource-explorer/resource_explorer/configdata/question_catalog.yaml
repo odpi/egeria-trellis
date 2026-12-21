@@ -4044,8 +4044,9 @@ filesystem_questions:
     kind: analysis
     analysis_ids:
     - fs_layout_signals
+    - fs_layout_suggest
     checks: []
-    note: fs_layout_signals
+    note: fs_layout_signals + fs_layout_suggest (which known layout the names resemble)
   answering_mechanism: Code Analysis
   rationale: fs_layout_signals matches the names on the walk's kept rows (project manifests and .git directories,
     dated and partition folders, dictionary and schema files, archive and backup names) without opening
@@ -4053,7 +4054,7 @@ filesystem_questions:
     never 'nothing recognised'.
   catalog_history: '2026-10-22: added: F10 of the Files brief (§2), owner pick 2026-10-20 (review §4).
     | 2026-10-28: answered by fs_layout_signals, an Analytic Library step over the walk''s kept per-file
-    rows (Files build step 7); was GAP.'
+    rows (Files build step 7); was GAP. | 2026-12-21: fs_layout_suggest answers it too.'
   retired: false
 - id: Q-0105
   question: What do the narrative files inside it (README, INDEX, ABOUT, NOTES, a data dictionary, a codebook,
@@ -4072,15 +4073,16 @@ filesystem_questions:
     kind: analysis
     analysis_ids:
     - narrative_docs
+    - narrative_heads
     checks: []
     note: 'narrative_docs (the narrative files the walk found, read in full: files, sections and passages;
-      each passage a proposal stated by its file)'
+      each passage a proposal stated by its file) + narrative_heads (their first lines, read by the walk)'
   answering_mechanism: Agent-Based Analysis + Human-Supplied
   rationale: folder_narratives is sought proactively, read as evidence, and proposes — a document says
     what the data is, a person confirms. For a repository the README is already read by architecture_doc_lens.
   catalog_history: '2026-10-22: added: F11 of the Files brief (§2), owner pick 2026-10-20 (review §4);
     kinds filesystem and repo (the open-data kind has no adapter yet). | 2026-11-19: C1: answered from
-    the narrative_docs run; was GAP.'
+    the narrative_docs run; was GAP. | 2026-12-21: the heads the walk read answer it too.'
   retired: false
 - id: Q-0106
   question: Which files are duplicates of each other, or of files in another registered file system?

@@ -1,6 +1,6 @@
 /* Egeria survey report viewer: what a SurveyReport's annotations say, by element.
  *
- * Pure render functions (no imports) over the annotations RE stored from the report
+ * Pure render functions over the annotations RE stored from the report
  * (`GET .../reports/{guid}`, RE's own copy). Egeria writes one annotation per measured element, each with the
  * same generic type description, so a flat list of "type — summary" says nothing. This groups them by
  * annotation kind and shows, per element, the name and the measured values the annotation carries.
@@ -11,6 +11,8 @@
  * is "Annotation::<type>::<element name>::<guid>" and is the fallback. A kind whose rows carry no name says so
  * in its group; a value an annotation does not carry shows as "–", never 0.
  */
+import { fmtBytesDecimal } from '/static/trellis-ui/format.js';
+
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -19,19 +21,8 @@ export const GROUP_CAP = 25;
 
 const fmtN = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : String(n));
 
-/** The one size format in the UI (D12, TR-81): decimal (1 KB = 1,000 bytes), as macOS Finder and the server's price line
- *  say it, labelled B/KB/MB/GB/TB with one decimal above bytes. Python twin: `resource_explorer/byte_format.py`. Every
- *  size labelled KB/MB/GB goes through here; binary units belong only where the words say KiB/MiB/GiB. */
-export function fmtBytesDecimal(n) {
-  if (typeof n !== 'number' || !Number.isFinite(n)) return String(n);
-  if (n < 1000) return `${Math.round(n)} B`;
-  let v = n;
-  for (const unit of ['KB', 'MB', 'GB', 'TB']) {
-    v /= 1000;
-    if (Math.round(v * 10) / 10 < 1000 || unit === 'TB') return `${v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ${unit}`;
-  }
-  return `${n} B`;
-}
+/** The one size format (its rules are with it, in the shared package). */
+export { fmtBytesDecimal };
 
 /** Older name for `fmtBytesDecimal`: kept so existing callers keep one format, not two. */
 export const fmtBytes = fmtBytesDecimal;

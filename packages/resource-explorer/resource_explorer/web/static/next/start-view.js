@@ -22,12 +22,14 @@
 import { getStartCards, getStartCard, queueRepoScoutingScan, queueRepoReadCodeAgain, getFolderSurvey,
   queueFilesystemPress, activityFailure, failureText, VALID_DISPOSITIONS, reimportOpenData,
   attachFilesystemRoot, runFilesystemStageSurvey, runDatabaseChain, runFilesystemWithPrerequisites,
-  removeInvestigationMember, withdrawPublishWait, acceptMountSource, startChangeCheck } from '/static/re-api.js';
+  removeInvestigationMember, withdrawPublishWait, acceptMountSource, startChangeCheck, listActivity, getStartPress } from '/static/re-api.js';
+import { watchRuns } from '/static/next/run-watch.js';
 import { CHECK_WORDS } from '/static/next/change-checks.js';
 import { kindNoun, kindTitle } from '/static/next/kind-names.js';
 import { STAGE_SURVEY_WORDS, stagePlanOf, asksFirst, askMessage, runStageSurvey } from '/static/next/fs-stage-survey.js';
 import { QUEUE_WORDS, pressLineOf, followPress } from '/static/next/fs-press-queue.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
+import { GROUP_LIMIT, GROUP_PRESSES, chooseResources, groupHtml, groupItems, runGroup, runHtml, storeClosed, storedClosed } from '/static/next/start-groups.js';
 import { ago } from '/static/next/format.js';
 import { detailsKey } from '/static/next/sections.js';
 
@@ -100,6 +102,7 @@ export const START_WORDS = {
   moreFold: 'more',
   moreReasons: (n) => `+${n} more`,
   upToDate: 'Up to date',
+  staleAfter: (days) => `Out of date after ${days} days.`,
   // H-7: said once for the page, never on every card.
   noOwnerAll: 'No resource has an owner recorded.',
   noOwnerSome: (n) => `${n.toLocaleString('en-US')} resource${n === 1 ? ' has' : 's have'} no owner recorded.`,
@@ -125,40 +128,52 @@ export function cardReasons(card) {
   if (card.last_run_failed) {
     out.push({ kind: 'failed', words: (card.last_run_problem && card.last_run_problem.line) || START_WORDS.lastFailed(card.last_run_failed) });
   }
-  for (const n of needs) if (n.could_not_read) out.push({ kind: 'unread', words: n.words });
+  const ofNeed = (n) => ({ words: n.words, link: n.link || null, counts: n.counts !== false });
+  for (const n of needs) if (n.could_not_read) out.push({ kind: 'unread', ...ofNeed(n) });
   const b = card.button || {};
   if (b.state === 'overview') out.push({ kind: 'not_surveyed', words: 'not surveyed yet' });
   const st = card.stale || {};
-  if (st.stale) out.push({ kind: 'stale', words: `stale: ${st.why}` });
+  if (st.stale) out.push({ kind: 'stale', words: `stale: ${st.why}`, limit: st.limit_days || 0, counts: st.counts !== false });
   const plain = needs.filter((n) => !n.could_not_read && !n.not_published && n.words !== 'no description yet');
-  for (const n of plain) out.push({ kind: n.waits_for_you ? 'wait' : 'need', words: n.words });
+  for (const n of plain) out.push({ kind: n.waits_for_you ? 'wait' : 'need', ...ofNeed(n) });
   // W2b H-6: a match older than the newest survey is said as that, never as "none found" or "up to date".
   const older = (card.numbers || []).some((n) => n.state === 'match_older');
   const unmatched = older || b.state === 'match' || (card.numbers || []).some((n) => n.state === 'not_matched');
-  if (unmatched) out.push({ kind: 'not_matched', words: older ? 'not matched since the last survey' : 'data classes not matched yet' });
-  for (const n of needs) if (n.not_published) out.push({ kind: 'not_published', words: n.words });
-  for (const n of needs) if (n.words === 'no description yet') out.push({ kind: 'no_description', words: n.words });
-  return out;
+  if (unmatched) out.push({ kind: 'not_matched', words: older ? 'not matched since the last survey' : 'data classes not matched yet',
+    counts: b.state === 'match' || !('counts' in st) });
+  for (const n of needs) if (n.not_published) out.push({ kind: 'not_published', ...ofNeed(n) });
+  for (const n of needs) if (n.words === 'no description yet') out.push({ kind: 'no_description', ...ofNeed(n) });
+  // W2c H2: what the card is listed for comes first. Out of date (or not published) on a resource nobody has taken on is
+  // said after it, not as the reason.
+  return [...out.filter((r) => r.counts !== false), ...out.filter((r) => r.counts === false)];
 }
 
 /** The one reason line: the first reason, then "+N more" (the rest are in the fold). */
-export function reasonHtml(reasons) {
+export function reasonHtml(reasons, button = null) {
   if (!reasons.length) return '';
   const [r] = reasons;
   const warn = r.kind === 'failed' || r.kind === 'unread' || r.kind === 'stale';
   const failedAttrs = r.kind === 'failed' ? ` data-start-last-failed ${helpAttr(LINE_HELP.lastFailed)}` : '';
-  return `<div data-start-reason="${esc(r.kind)}"${failedAttrs} class="mt-s1 text-answer ${warn ? 'text-state-warn' : 'text-ink'}">${esc(r.words)}${
-    reasons.length > 1 ? ` <span data-start-reason-more class="text-provenance text-ink-muted">${esc(START_WORDS.moreReasons(reasons.length - 1))}</span>` : ''}</div>`;
+  const limit = r.limit ? ` ${helpAttr(START_WORDS.staleAfter(r.limit))}` : '';
+  // The reason opens where it is done, unless the card's press already goes there.
+  const own = r.link && JSON.stringify(r.link) !== JSON.stringify((button && button.link) || null);
+  const words = own ? `<button type="button" data-start-need${r.kind === 'unread' ? ' data-start-need-unread' : ''} data-start-link="${linkAttr(r.link)}" ${helpAttr(r.kind === 'unread' ? LINE_HELP.unread : LINE_HELP.need)}
+    class="cursor-pointer bg-transparent p-0 text-left underline">${esc(r.words)}</button>` : esc(r.words);
+  return `<div data-start-reason="${esc(r.kind)}"${failedAttrs}${limit} class="text-answer ${warn ? 'text-state-warn' : 'text-ink'}">${words}${
+    reasons.length > 1 ? ` <span data-start-reason-more class="whitespace-nowrap text-provenance text-ink-muted">${esc(START_WORDS.moreReasons(reasons.length - 1))}</span>` : ''}</div>`;
 }
 
 /** "a, b and c". */
 const listWords = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
-/** The survey line from the server's parts: each with its time as "2d ago", read when the card is drawn. */
+/** The survey line from the server's parts: each with its time as "2d ago", read when the card is drawn. W2c H5: the
+ *  dates the row already shows (surveyed, imported) are left out. */
 export function statusLine(card) {
   const parts = Array.isArray(card.status) && card.status.length && typeof card.status[0] === 'object' ? card.status : null;
   if (!parts) return card.status_words || '';
-  return parts.map((x) => (x.at ? `${x.words} ${ago(x.at) || String(x.at).slice(0, 16).replace('T', ' ')}` : x.words)).join(' · ');
+  const shown = (x) => (x.words === 'surveyed' && x.at && x.at === card.surveyed_at) || (x.words === 'imported' && x.at && x.at === card.imported_at)
+    || x.words === 'not surveyed' || x.words === 'not surveyed yet';
+  return parts.filter((x) => !shown(x)).map((x) => (x.at ? `${x.words} ${ago(x.at) || String(x.at).slice(0, 16).replace('T', ' ')}` : x.words)).join(' · ');
 }
 
 /** The URL params that name a place in the workbench. Start is the default only when the URL names none of them. */
@@ -226,7 +241,8 @@ export const BUTTON_HELP = {
   reimport: 'Reads this dataset again from its portal.',
   // "Published" on Start is the resource itself in Egeria (start_summary._published), not its survey results, which the
   // workbench says are "kept here" (W3 re-walk, 2026-12-10): the words say which.
-  up_to_date: 'Surveyed, reviewed, and the resource is in Egeria: nothing is waiting.',
+  up_to_date: 'Nothing here is waiting for you.',
+  attend: 'Opens the place where the first thing waiting is done.',
   could_not_read: 'Part of this card could not be read.',
 };
 /** What each kind of line on a card means, and where its links go. */
@@ -577,15 +593,20 @@ export const importedWords = (head) => (head.import_unread ? 'import time could 
 export const datesWords = (head) => (head.kind === 'open_data' || head.imported_at
   ? [importedWords(head), surveyedWords(head)] : [surveyedWords(head)]);
 
+/** When anything last ran on it; '' when that is what the survey date already says (W2c H3). */
+export const lookedWords = (head) => (head.last_looked_at && head.surveyed_at && when(head.last_looked_at) === when(head.surveyed_at)
+  ? '' : START_WORDS.lookedAt(head.last_looked_at));
+
 /** What a card is, from the list: drawn before its detail arrives. `order` "survey" also shows when it was surveyed.
  *  The name is the clearest thing on the card: a step above a question title, in the theme's accent ink (AA on the
  *  card's paper in every look: 8.1, 6.6 and 6.0 to 1), never a status colour, and it wraps rather than overflowing. */
 export function cardHeadHtml(head, { order = '' } = {}) {
   return `<div class="flex flex-wrap items-baseline gap-s2">
       <span data-start-name class="min-w-0 break-words font-heading text-card-title font-bold text-accent-ink">${esc(head.name)}</span>
-      ${kindBadgeHtml(head.kind)}${dispositionHtml(head)}</div>
-    <div data-start-what class="mt-[2px] text-provenance text-ink-muted">${hasOwner(head) ? `${esc(START_WORDS.owner(head.owner_words || head.owner))} · ` : ''}<span data-start-looked>${esc(START_WORDS.lookedAt(head.last_looked_at))}</span></div>
-    <div data-start-dates class="text-provenance text-ink-muted">${datesWords(head).map((w) => `<span data-start-date>${esc(w)}</span>`).join(' · ')}</div>`;
+    </div>
+    <div data-start-what class="mt-[2px] flex flex-wrap items-baseline gap-x-s2 text-provenance text-ink-muted">${kindBadgeHtml(head.kind)}${dispositionHtml(head)}
+      <span data-start-dates>${datesWords(head).map((w) => `<span data-start-date>${esc(w)}</span>`).join(' · ')}</span>
+      <span data-start-looked>${esc(lookedWords(head))}</span>${hasOwner(head) ? `<span data-start-owner>${esc(START_WORDS.owner(head.owner_words || head.owner))}</span>` : ''}</div>`;
 }
 
 /** The detail part of a card. `ui` = { line, error } from a press this page started. */
@@ -625,8 +646,9 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
     ? `<div data-start-not-surveyed class="text-answer text-ink-muted">${esc(card.button && card.button.refused ? START_WORDS.notSurveyedYet : START_WORDS.notSurveyed(listWords(nums.map((n) => n.label)), !!(card.button && card.button.run)))}</div>`
     : nums.map(numberHtml).join('');
   const line = statusLine(card);
-  const needs = (card.needs_you || []).slice(0, 3);
   const reasons = cardReasons(card);
+  // W2c H5: the reason on the row is not said again in the fold.
+  const needs = (card.needs_you || []).slice(0, 3).filter((n) => card.in_flight || !(reasons[0] && reasons[0].words === n.words));
   const flight = card.in_flight ? `<div data-start-inflight ${helpAttr(LINE_HELP.inFlight)} class="mt-s1 text-provenance text-ink">${esc(START_WORDS.inFlight(card.in_flight_words || '', card.in_flight_since || ''))}</div>` : '';
   const why = card.button && card.button.why && !card.button.enabled && (!never || card.button.refused)
     ? `<div data-start-why class="mt-[2px] text-provenance text-ink-muted">${esc(card.button.why)}</div>` : '';
@@ -637,7 +659,7 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const act = problem && problem.action ? problem.action : null;
   const actPrimary = act && (act.kind === 'take_out' || act.kind === 'accept_source');
   const problemFold = !problem ? ''
-    : `${act && !actPrimary && act.link ? `<div data-start-problem-action class="mt-[2px]"><button type="button" data-start-link="${linkAttr(act.link)}" data-start-problem-open ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(act.words)}</button></div>` : ''}
+    : `${act && !actPrimary && act.link && !(card.button && card.button.from_problem) ? `<div data-start-problem-action class="mt-[2px]"><button type="button" data-start-link="${linkAttr(act.link)}" data-start-problem-open ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(act.words)}</button></div>` : ''}
     ${problem.why ? `<details data-start-why-more class="mt-[2px] text-provenance text-ink-muted"><summary class="cursor-pointer">${esc(START_WORDS.why)}</summary><div data-start-why-text class="mt-[2px]">${esc(problem.why)}</div></details>` : ''}`;
   const status = line && !never ? `<div data-start-status ${helpAttr(LINE_HELP.status)} class="mt-s1 text-provenance text-ink-muted">${esc(line)}</div>` : '';
   const st = card.stale || {};
@@ -645,7 +667,7 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const stale = (st.stale && !(reasons[0] && reasons[0].kind === 'stale') ? `<div data-start-stale ${helpAttr(LINE_HELP.stale)} class="mt-[2px] text-provenance text-state-warn">${esc(`Stale: ${st.why}`)}</div>` : '')
     + (st.source_words ? `<div data-start-source class="mt-[2px] text-provenance text-ink-muted">${esc(st.source_words)}</div>` : '');
   const needsList = needs.length ? `<ul data-start-needs class="mt-s2">${needs.map(needHtml).join('')}</ul>` : '';
-  const said = (ui.line && !card.in_flight ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : '')
+  const said = (ui.line && ui.line !== ui.error && !card.in_flight ? `<div data-start-line class="mt-s1 text-provenance text-ink-muted">${esc(ui.line)}</div>` : '')
     + (ui.error ? `<div data-start-error class="mt-s1 text-provenance text-state-warn">${esc(ui.error)}</div>` : '')
     + (ui.link ? `<div class="mt-[2px]"><button type="button" data-start-link="${linkAttr(ui.link)}" data-start-step-link ${helpAttr(LINE_HELP.need)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.openSurveyStep)}</button></div>` : '');
   const nothing = !reasons.length && !card.in_flight && !ui.error && !(card.button && card.button.state === 'up_to_date')
@@ -660,29 +682,34 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   const b0 = card.button || {};
   const cost = !actPrimary && b0.prerequisites && b0.reads && b0.enabled && !b0.busy && !b0.in_flight
     ? `<div data-start-press-cost class="mt-[2px] text-provenance text-ink-muted">${esc(b0.reads)}</div>` : '';
-  const press = `<div data-start-press class="mt-s2 min-w-0">${primary}${cost}</div>`;
-  // Everything else, behind "more": the numbers, the survey line, every reason as a link, the checks, the waits, and the
-  // other presses (the workbench, Check for changes, and the card's button when a refusal's action took its place).
-  const fold = `<details data-start-more class="mt-s1 min-w-0 text-provenance">
+  // W2c H6: the two other presses sit under it as small links, not in the fold.
+  const small = (attr, help, words) => `<button type="button" ${attr} ${helpAttr(help)} class="cursor-pointer bg-transparent p-0 text-left text-provenance text-accent-ink underline">${esc(words)}</button>`;
+  const links = (/data-start-instead/.test(primary) ? '' : small('data-start-open', LINE_HELP.open, START_WORDS.open))
+    + (card.can_check && !card.in_flight ? small('data-start-check-changes', CHECK_WORDS.oneHelp, CHECK_WORDS.one) : '');
+  const press = `<div data-start-press class="${layout === 'list' ? '' : 'mt-s2 '}min-w-0">${primary}${cost}</div>
+    ${links ? `<div data-start-press-links class="mt-[2px] flex flex-wrap items-baseline gap-x-s2">${links}</div>` : ''}`;
+  // Everything else, behind "more": the numbers, the survey line, every other reason as a link, the checks, the waits, and
+  // the card's own button when a refusal's action took its place.
+  const fold = `<details data-start-more class="${layout === 'list' ? '' : 'mt-s1 '}min-w-0 text-provenance">
       <summary class="cursor-pointer text-caveat text-ink-muted">${esc(START_WORDS.moreFold)}</summary>
       <div data-start-numbers class="mt-s1">${numbers}</div>
       ${status}${stale}${needsList}${problemFold}${waitsHtml(card.publish_waits)}${checkHtml(card.change_check)}${why}
-      <div data-start-more-actions class="mt-s2 flex flex-wrap items-baseline gap-s2">${actPrimary ? buttonHtml(card.button) : ''}
-        <button type="button" data-start-open ${helpAttr(LINE_HELP.open)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(START_WORDS.open)}</button>
-        ${card.can_check && !card.in_flight ? `<button type="button" data-start-check-changes ${helpAttr(CHECK_WORDS.oneHelp)} class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(CHECK_WORDS.one)}</button>` : ''}</div>
+      ${actPrimary ? `<div data-start-more-actions class="mt-s2">${buttonHtml(card.button)}</div>` : ''}
     </details>`;
-  const top = `${reasonHtml(reasons)}${nothing}${flight}${said}`;
+  const top = `${reasonHtml(reasons, card.button)}${nothing}${flight}${said}`;
   if (layout === 'list') {
     // One row: what needs you, then the one press; the fold spans the row under them. At a narrow width they wrap.
-    return `<div class="min-w-0">${top}</div>
-      <div class="min-w-0">${press}</div>
-      <div class="min-w-0" style="grid-column: 1 / -1;">${fold}</div>`;
+    return `<div class="min-w-0" style="${ROW_PART.why}">${top}</div>
+      <div class="min-w-0" style="${ROW_PART.press}">${press}</div>
+      <div class="min-w-0" style="${ROW_PART.fold}">${fold}</div>`;
   }
   return `${top}${press}${fold}`;
 }
 
-/** The grid a list row uses: name, numbers, status, actions; columns wrap at a narrow width. */
-const ROW_GRID = 'display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.5rem 1rem; align-items: start;';
+/** The layout of a list row: what it is, why it is listed, its press; they share the whole width and wrap when it is narrow.
+ *  "more" is under them. */
+const ROW_LAYOUT = 'display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; align-items: flex-start;';
+const ROW_PART = { head: 'flex: 2.4 1 17rem;', why: 'flex: 2 1 12rem;', press: 'flex: 2.8 1 13rem;', fold: 'flex: 1 0 100%;' };
 
 /** A card before (or without) its detail: the head, "Reading…" or the read's failure, and the way to the workbench. */
 export function cardShellHtml(head, { error = '', layout = 'cards', order = '' } = {}) {
@@ -693,8 +720,8 @@ export function cardShellHtml(head, { error = '', layout = 'cards', order = '' }
     : `<div class="mt-s2 text-provenance text-ink-muted">${esc(START_WORDS.reading)}</div>`;
   return `<article data-start-card="${esc(head.kind)}/${esc(head.slug)}" data-start-kind-id="${esc(head.kind)}" data-start-slug="${esc(head.slug)}"
       data-start-layout="${list ? 'list' : 'cards'}"
-      class="min-w-0 rounded-sm border border-rule-strong bg-paper ${list ? 'p-s2' : 'p-s3'}"${list ? ` style="${ROW_GRID}"` : ''}>
-    ${list ? `<div class="min-w-0">${cardHeadHtml(head, { order })}${familyHtml(head)}</div>` : cardHeadHtml(head, { order }) + familyHtml(head)}
+      class="min-w-0 rounded-sm border border-rule-strong bg-paper ${list ? 'p-s2' : 'p-s3'}"${list ? ` style="${ROW_LAYOUT}"` : ''}>
+    ${list ? `<div class="min-w-0" style="${ROW_PART.head}">${cardHeadHtml(head, { order })}${familyHtml(head)}</div>` : cardHeadHtml(head, { order }) + familyHtml(head)}
     <div data-start-body${list ? ' style="display: contents;"' : ''}>${body}</div>
   </article>`;
 }
@@ -802,24 +829,35 @@ export function controlsHtml(f) {
     </div></div>`;
 }
 
+/** The cards of a section or group, in the chosen layout. */
+function cardsHtml(items, f) {
+  const grid = f.layout === 'list' ? 'display: flex; flex-direction: column; gap: 0.5rem;' : 'grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));';
+  return `<div data-start-cards class="mt-s2 grid gap-s3" style="${grid}">
+      ${items.map((it) => cardShellHtml(it.head, { layout: f.layout, order: f.order })).join('')}</div>`;
+}
+
+/** The rows a "Needs you" group draws: its first few, or all of them once asked for. */
+const shownIn = (g, expanded) => (expanded.has(`needs:${g.id}`) ? g.items : g.items.slice(0, GROUP_LIMIT));
+
 /** One section: its heading, its cards (the first SECTION_LIMIT unless shown in full), and "Show all N". */
 export function sectionHtml(id, title, items, f, { expanded = false } = {}) {
   if (!items.length) return '';
   const shown = expanded ? items : items.slice(0, SECTION_LIMIT);
-  const grid = f.layout === 'list' ? 'display: flex; flex-direction: column; gap: 0.5rem;' : 'grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));';
   return `<section data-start-section="${id}" class="mt-s3">
     <h2 class="text-caps uppercase tracking-caps text-ink-muted">${esc(title)} ${countHtml(items.length)}</h2>
-    <div data-start-cards class="mt-s2 grid gap-s3" style="${grid}">
-      ${shown.map((it) => cardShellHtml(it.head, { layout: f.layout, order: f.order })).join('')}</div>
+    ${cardsHtml(shown, f)}
     ${items.length > shown.length ? `<button type="button" data-start-show-all="${id}" class="mt-s2 cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">Show all ${countHtml(items.length)}</button>` : ''}
   </section>`;
 }
 
 /** The sections for an arrangement: "Needs you" first, then the rest in the chosen order. */
-export function sectionsHtml(a, f, expanded = new Set()) {
+export function sectionsHtml(a, f, expanded = new Set(), { groups = null, closed = new Set(), running = false } = {}) {
   const restTitle = f.state === 'all' || f.state === 'needs' ? 'Everything else' : STATE_LABELS[f.state];
   const body = sectionHtml('added', START_WORDS.justAdded, a.added || [], f)
-    + sectionHtml('needs', STATE_LABELS.needs, a.needs, f, { expanded: expanded.has('needs') })
+    + (groups && a.needs.length ? `<section data-start-section="needs" class="mt-s3">
+        <h2 class="text-caps uppercase tracking-caps text-ink-muted">${esc(STATE_LABELS.needs)} ${countHtml(a.needs.length)}</h2>
+        ${groups.map((g) => { const shown = shownIn(g, expanded); return groupHtml(g, cardsHtml(shown, f), { open: !closed.has(g.id), shown: shown.length, running }); }).join('')}
+      </section>` : sectionHtml('needs', STATE_LABELS.needs, a.needs, f, { expanded: expanded.has('needs') }))
     + sectionHtml('rest', restTitle, a.rest, f, { expanded: expanded.has('rest') });
   if (body) return body;
   // Nothing matches, but there are resources: offer the way back to all of them, never a dead end (W3 re-walk).
@@ -849,6 +887,7 @@ export function startPageHtml(list, f = DEFAULT_FILTERS) {
         <div class="mt-s1 flex flex-col gap-s1"><div data-start-tabs-host></div><div data-start-disps-host></div></div>
       </details>
     </div>
+    <div data-start-group-host></div>
     <div data-start-sections></div></section>`;
 }
 
@@ -865,13 +904,13 @@ const databaseIo = (slug, name, onLine) => ({ start: () => runDatabaseChain(slug
  *  MATCH_STEPS). A database's is ONE queued server run. A file system's is its one queued press (it needs the person's
  *  Egeria session: queued where this server can hold it, else it runs in the request), followed to its end. */
 const MATCH_RUN_KINDS = { filesystem_match: 'filesystem', database_match: 'db' };
-async function matchClasses(kind, slug, steps, onLine, { prerequisites = false, reads = '', words = '' } = {}) {
+async function matchClasses(kind, slug, steps, onLine, { prerequisites = false, reads = '', words = '', confirmed = false } = {}) {
   const p = { stage: 'analysis', label: 'Data class match', steps: steps || [] };
   if (!p.steps.length) throw new Error('there is no data-class match to run');
   if (kind === 'db') return runStageSurvey(p, databaseIo(slug, 'match', onLine));
   if (prerequisites) {
     // T71-8a: Match's input is missing: the missing step runs first, in the same queued run, said before it starts.
-    const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.prereqTitle(words || 'both steps'),
+    const ok = confirmed || await inPageConfirm({ title: STAGE_SURVEY_WORDS.prereqTitle(words || 'both steps'),
       message: STAGE_SURVEY_WORDS.prereqAsk(reads, words), confirmLabel: STAGE_SURVEY_WORDS.prereqYes });
     if (!ok) return { cancelled: true, failed: [] };
     return runStageSurvey(p, { start: () => runFilesystemWithPrerequisites(slug, 'match-classes'), onLine });
@@ -899,7 +938,7 @@ export async function attachThenMayOverview(slug, onLine) {
   return '';
 }
 
-async function fileSystemOverview(slug, onLine, { attachFirst = false } = {}) {
+async function fileSystemOverview(slug, onLine, { attachFirst = false, confirmed = false } = {}) {
   if (attachFirst) {
     const stop = await attachThenMayOverview(slug, onLine);
     if (stop) return { failed: [stop], stopped: true, link: { type: 'filesystem', resource: slug, stage: 'scouting' } };
@@ -907,7 +946,7 @@ async function fileSystemOverview(slug, onLine, { attachFirst = false } = {}) {
   const view = await getFolderSurvey(slug);
   const p = stagePlanOf(view && view.stage_surveys, 'scouting');
   if (!p) throw new Error('this file system has no Scouting survey to run');
-  if (asksFirst(p)) {
+  if (asksFirst(p) && !confirmed) {
     const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.askTitle(p.label),
       message: askMessage(p, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
     if (!ok) return { cancelled: true, failed: [] };
@@ -925,10 +964,11 @@ function databaseOverview(slug, steps, onLine) {
 
 /** Run a card's button: the quick overview, "Survey again" (the same press) or "Re-import". Repositories queue their
  *  Scouting Scan and open data its re-read, and return at once (the card follows the activity row on its own timer);
- *  file systems and databases queue ONE server run of their Scouting steps and follow it to its end. */
-export async function runOverview(kind, slug, onLine = () => {}, run = '', steps = [], { attachFirst = false, button = {} } = {}) {
+ *  file systems and databases queue ONE server run of their Scouting steps and follow it to its end. `confirmed`: the
+ *  group window already said what it takes, so it is not asked again. */
+export async function runOverview(kind, slug, onLine = () => {}, run = '', steps = [], { attachFirst = false, button = {}, confirmed = false } = {}) {
   if (MATCH_RUN_KINDS[run] === kind) {
-    return matchClasses(kind, slug, steps, onLine, { prerequisites: !!button.prerequisites, reads: button.reads || '', words: button.words || '' });
+    return matchClasses(kind, slug, steps, onLine, { prerequisites: !!button.prerequisites, reads: button.reads || '', words: button.words || '', confirmed });
   }
   if (kind === 'open_data' || run === 'open_data_reimport') {
     // Re-import: the existing one-dataset re-read from its portal, queued; the card follows its activity row.
@@ -938,7 +978,7 @@ export async function runOverview(kind, slug, onLine = () => {}, run = '', steps
   }
   if (kind === 'repo' && run === READ_CODE_AGAIN) {
     // The quick overview reads no code, so it could not clear the change. What this reads and its cost are said first.
-    const ok = await inPageConfirm({ title: START_WORDS.readCodeTitle, message: button.reads || '', confirmLabel: START_WORDS.readCodeYes });
+    const ok = confirmed || await inPageConfirm({ title: START_WORDS.readCodeTitle, message: button.reads || '', confirmLabel: START_WORDS.readCodeYes });
     if (!ok) return { cancelled: true, failed: [] };
     const out = await queueRepoReadCodeAgain(slug);
     onLine(START_WORDS.started);
@@ -949,7 +989,7 @@ export async function runOverview(kind, slug, onLine = () => {}, run = '', steps
     onLine(START_WORDS.started);
     return { failed: [], activity_id: out && out.activity_id };
   }
-  if (kind === 'filesystem') return fileSystemOverview(slug, onLine, { attachFirst: attachFirst && run === 'filesystem_scouting_survey' });
+  if (kind === 'filesystem') return fileSystemOverview(slug, onLine, { attachFirst: attachFirst && run === 'filesystem_scouting_survey', confirmed });
   if (kind === 'db') return databaseOverview(slug, steps, onLine);
   throw new Error(`no quick overview for a ${kindNoun(kind)} yet`);
 }
@@ -960,20 +1000,22 @@ export async function runOverview(kind, slug, onLine = () => {}, run = '', steps
  *  refreshList, stop, filters, setFilters }: `ready` settles once every card's first read has come back. Timers stop
  *  by themselves once `host` no longer holds this page. */
 export function mountStart(host, deps = {}) {
-  const { investigation = '', onOpen = () => {}, onAdd = () => {}, onFilters = () => {}, flightMs = 10000, listMs = 30000,
+  const { investigation = '', onOpen = () => {}, onAdd = () => {}, onFilters = () => {}, flightMs = 10000, listMs = 30000, watchMs = 10000,
     concurrency = 4 } = deps;
   let f = { ...DEFAULT_FILTERS, ...(deps.filters || {}) };
   const heads = new Map();      // key -> list row
   const details = new Map();    // key -> card detail
   const ui = new Map();         // key -> { line, error, busy }
-  const expanded = new Set();   // sections shown in full
+  const expanded = new Set();   // sections and groups shown in full
+  const closed = storedClosed();   // the Needs you groups the person folded
+  let group = null;             // the group being run (start-groups.js runHtml), or what the last one did
   const timers = [];
   let page = null;
   let drawnSig = '';
   let pending = null;
   let spot = '';                // the card just registered from Start: shown once at the top, whatever the filters
   const alive = () => !!page && page.isConnected && host.contains(page);
-  const stop = () => { while (timers.length) clearInterval(timers.pop()); };
+  const stop = () => { while (timers.length) clearInterval(timers.pop()); watch?.stop(); };
   const cardEl = (key) => page && [...page.querySelectorAll('[data-start-card]')].find((el) => el.dataset.startCard === key);
   const items = () => [...heads.entries()].map(([key, head]) => ({ key, head, state: cardState(details.get(key), ui.get(key)),
     facts: cardFacts(details.get(key)) }));
@@ -992,7 +1034,7 @@ export function mountStart(host, deps = {}) {
     // The card's own read of the activity log is newer than the list's, when it has one.
     if (card.last_activity_at) {
       const looked = el.querySelector('[data-start-looked]');
-      if (looked) looked.textContent = START_WORDS.lookedAt(card.last_activity_at);
+      if (looked) looked.textContent = lookedWords({ surveyed_at: 'surveyed_at' in card ? card.surveyed_at : head.surveyed_at, last_looked_at: card.last_activity_at });
     }
     // S8e: the head's dates come from the same read as the body, so "not surveyed" never sits over a surveyed body.
     if ('surveyed_at' in card) {
@@ -1027,13 +1069,20 @@ export function mountStart(host, deps = {}) {
     page.querySelector('[data-start-owner-note]').textContent = !noOwner ? ''
       : noOwner === all.length ? START_WORDS.noOwnerAll : START_WORDS.noOwnerSome(noOwner);
     bindBar();
+    const groups = groupItems(a.needs, (key) => details.get(key));
     const shownKeys = (xs, id) => (expanded.has(id) ? xs : xs.slice(0, SECTION_LIMIT)).map((it) => it.key);
-    const sig = JSON.stringify([spot, f.layout, f.order, f.state, shownKeys(a.needs, 'needs'), shownKeys(a.rest, 'rest'),
+    const sig = JSON.stringify([spot, f.layout, f.order, f.state, groups.map((g) => [g.id, g.words, g.items.length, shownIn(g, expanded).map((it) => it.key)]), !!group && !group.over, shownKeys(a.rest, 'rest'),
       a.needs.length, a.rest.length, a.total ? a.reading > 0 : null]);
     if (!force && sig === drawnSig) return;
     drawnSig = sig;
     const sections = page.querySelector('[data-start-sections]');
-    sections.innerHTML = sectionsHtml(a, f, expanded);
+    sections.innerHTML = sectionsHtml(a, f, expanded, { groups, closed, running: !!group && !group.over });
+    sections.querySelectorAll('[data-start-group]').forEach((d) => d.addEventListener('toggle', () => {
+      if (!d.isConnected) return;
+      if (d.open) closed.delete(d.dataset.startGroup); else closed.add(d.dataset.startGroup);
+      storeClosed(closed);
+    }));
+    sections.querySelectorAll('[data-start-group-press]').forEach((b) => b.addEventListener('click', () => pressGroup(b.dataset.startGroupPress)));
     sections.querySelector('[data-start-empty-all]')?.addEventListener('click', () => setFilters({ state: 'all', kind: 'all', q: '' }));
     sections.querySelectorAll('[data-start-show-all]').forEach((b) => b.addEventListener('click', () => {
       expanded.add(b.dataset.startShowAll);
@@ -1074,22 +1123,57 @@ export function mountStart(host, deps = {}) {
     if (alive()) { paint(key); scheduleRender(); }
   };
 
-  const press = async (key, run = '') => {
+  /** Start a card's own press and follow it. Resolves how it ended, for a group: { failed: words or '', refused, waiting }
+   *  (`waiting`: no worker has picked it up). */
+  const press = async (key, run = '', { confirmed = false } = {}) => {
     const head = heads.get(key);
+    let refused = false;
     const u = { line: STAGE_SURVEY_WORDS.running, error: '', busy: true };
     ui.set(key, u);
     paint(key);
     try {
       const b = (details.get(key) || {}).button || {};
       const out = await runOverview(head.kind, head.slug, (words) => { u.line = words; if (alive()) paint(key); }, run, b.steps || [],
-        { attachFirst: !!b.attach_first, button: b });
+        { attachFirst: !!b.attach_first, button: b, confirmed });
+      if (confirmed && out && out.activity_id) {
+        // One at a time: a queued run is followed to its end here, not left to the card's timer.
+        const { entry, unclaimed } = await followPress(out.activity_id, { onTick: (e) => { u.line = pressLineOf(e); if (alive()) paint(key); } });
+        const f = unclaimed ? QUEUE_WORDS.unclaimed : (activityFailure(entry) ? failureText(activityFailure(entry)) : '');
+        if (f) u.error = f;
+        u.line = '';
+      }
       if (out && out.failed && out.failed.length) u.error = out.failed.join(' · ');
       if (out && out.stopped) { u.link = out.link || null; u.line = ''; }
     } catch (e) {
+      refused = !!e && (e.status === 403 || e.status === 409);
       u.error = START_WORDS.runFailed((e && e.message) || String(e));
     }
     u.busy = false;
     await readCard(key);
+    return { failed: u.error, refused, waiting: u.error.includes(QUEUE_WORDS.unclaimed) };
+  };
+
+  const drawGroup = () => {
+    if (!alive()) return;
+    const at = page.querySelector('[data-start-group-host]');
+    at.innerHTML = runHtml(group);
+    at.querySelector('[data-start-group-stop]')?.addEventListener('click', () => { group.stop = true; drawGroup(); });
+    at.querySelector('[data-start-group-close]')?.addEventListener('click', () => { group = null; drawGroup(); });
+    scheduleRender();
+  };
+
+  // W2c H4: one press for a whole group. Listed with what each takes, started only once confirmed, one at a time.
+  const pressGroup = async (id) => {
+    if ((group && !group.over) || !GROUP_PRESSES[id]) return;
+    const g = groupItems(arrange(items(), f).needs, (key) => details.get(key)).find((x) => x.id === id);
+    if (!g) return;
+    const name = (key) => (heads.get(key) || {}).name || key;
+    const chosen = await chooseResources({ words: g.words, items: g.items.map((it) => ({ key: it.key, name: it.head.name })),
+      read: (key) => { const h = heads.get(key); return getStartPress(h.kind, h.slug); } });
+    if (!chosen || !alive() || (group && !group.over)) return;
+    group = { words: g.words, total: chosen.length, results: [], name: '', stop: false, over: false };
+    await runGroup(group, chosen, id, { alive, name, draw: drawGroup,
+      card: async (key) => { await readCard(key); return details.get(key); }, press: (key, run) => press(key, run, { confirmed: true }) });
   };
 
   // Check for changes: asks the source, surveys nothing. The card is read again after, so its line, its stale state and
@@ -1229,6 +1313,7 @@ export function mountStart(host, deps = {}) {
     page = host.querySelector('[data-start-page]');
     drawnSig = '';
     bindPage();
+    drawGroup();
     render({ force: true });
   };
 
@@ -1273,6 +1358,11 @@ export function mountStart(host, deps = {}) {
   })();
 
   if (flightMs) timers.push(setInterval(() => { if (alive()) refreshFlights(); else stop(); }, flightMs));
+  // W2c R1: a run that ends on any card's resource, wherever it was started, reads that card again.
+  const watch = watchMs ? watchRuns({ scope: () => 'start', read: () => listActivity(30), liveMs: watchMs, idleMs: watchMs, holdMs: 0,
+    alive: () => !page || alive(),
+    onEnded: (rows) => readAll([...new Set(rows.map((r) => cardKey(r.entity_type === 'database' ? 'db' : r.entity_type, r.entity_slug)))]
+      .filter((k) => heads.has(k) && !(ui.get(k) || {}).busy)) }) : null;
   if (listMs) timers.push(setInterval(() => { if (alive()) refreshList(); else stop(); }, listMs));
 
   /** Keep this page instead of mounting a new one (Start's read-back review: the perspective row and the sidebar chips

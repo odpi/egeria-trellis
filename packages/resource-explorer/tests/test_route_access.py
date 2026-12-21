@@ -273,6 +273,7 @@ GET /api/schedules/{entity_type}/{slug}
 GET /api/start
 GET /api/start/
 GET /api/start/{kind}/{slug}
+GET /api/start/{kind}/{slug}/press
 GET /api/stats/compare/charts/stats
 GET /api/stats/databases/{slug}/column_types
 GET /api/stats/databases/{slug}/schema_distribution

@@ -25,7 +25,7 @@
 // and it goes when the experiment goes.
 import { listWorkLists, openWorkList, saveAsWorkList, openDialog, closeCellDetail, CELL }
   from '/static/next/worklist.js';
-import { ago, whenMs, houseTime, verdictLineHtml, changedTimesHtml, savedLine, readBackAt, stepOutcome, statusToken, publishedEarlierSentence, PUBLISHED_EARLIER_WORD } from '/static/next/format.js';
+import { ago, whenMs, houseTime, plainWords, measureLabel, verdictLineHtml, changedTimesHtml, savedLine, readBackAt, stepOutcome, statusToken, publishedEarlierSentence, PUBLISHED_EARLIER_WORD } from '/static/next/format.js';
 import { fmtBytesDecimal } from '/static/next/stages/native-report.js';
 import { showMarkdown } from '/static/trellis-ui/markdown.js';
 // The one glyph table (REPLY-DESIGNER-ROUND2-DATABASE-SCREENS.md §1). `GLYPH`
@@ -115,6 +115,7 @@ import { toggleRfaDrawer } from '/static/next/rfa.js';
 import { openActivityPanel } from '/static/next/stages/activity.js';
 import { noticeActivity } from '/static/next/stages/activity.js';
 import { startActivityWatch } from '/static/next/activity-unread.js';
+import { watchRuns, midEdit, keepingPlace, offerNewResults } from '/static/next/run-watch.js';
 import { startRequested, mountStart, scrollToSection, filtersFromSearch as startFiltersFromSearch,
   filtersToSearch as startFiltersToSearch } from '/static/next/start-view.js';
 import { installHealthBanner, installBootstrapBanner, openConnectionPopover } from '/static/next/shell-status.js';
@@ -205,7 +206,7 @@ import {
   listProjects,
   listRfas,
   clearCache,
-  pollActivity,
+  pollActivity, followedHere,
   getActivityEntry,
   activityFailure,
   failureText,
@@ -753,10 +754,10 @@ export function rowState(entry, env) {
   if (env && env.answerable) {
     if (env.level_mismatch) return 'partial';
     if (needsLensDeclaration(env)) return 'needs-lens';
-    // A direct-field answer that is a known "nothing there" (every known
-    // fact `nothing_found`, e.g. an empty description) is ∅, not ✓.
+    // An answer that is a known "nothing there" (every known fact `nothing_found`: an empty description, a walk that
+    // found no recognisable layout) is ∅, not ✓ (W2c A4), as By analysis says it.
     const known = (env.facts || []).filter((f) => f.is_known);
-    if (kind === 'direct' && known.length && known.every((f) => f.state === 'nothing_found')) return 'nothing';
+    if (known.length && known.every((f) => f.state === 'nothing_found')) return 'nothing';
     return ['direct', 'registry', 'chart'].includes(kind) ? 'automatic' : 'answered';
   }
   // Something ran and could not settle an answer (a CVE scan that could query none of its dependencies): the state
@@ -1356,7 +1357,7 @@ function renderWorkListNav() {
  * perspective that matched nothing is indistinguishable from one that
  * matched and passed. A chip that can only ever empty the list must say so.
  */
-function renderPerspectiveRow() {
+export function renderPerspectiveRow() {
   const row = $('perspective-row');
   const held = state.activePerspectives;
   const total = state.perspectives.length;
@@ -1397,6 +1398,18 @@ function renderPerspectiveRow() {
        <span class="tnum">${total_q}</span> questions shown ·
        <span class="tnum">${Math.max(0, total_q - shown)}</span> hidden</span>`;
 
+  // W2c H7: with none chosen the chips are one line, until someone opens them.
+  if (!held.size && total && !state.perspectivesOpen) {
+    row.innerHTML = `<button type="button" data-persp-open aria-expanded="false" title="Choose a perspective to narrow the questions to the ones that role asks"
+      class="cursor-pointer bg-transparent p-0 text-chrome-muted hover:text-chrome-ink"><span class="font-heading uppercase tracking-caps text-caps">Perspective ·</span>
+      none chosen · <span class="underline">choose from <span class="tnum">${total}</span></span></button>`;
+    row.querySelector('[data-persp-open]').addEventListener('click', () => {
+      state.perspectivesOpen = true;
+      renderPerspectiveRow();
+      row.querySelector('[data-persp]')?.focus();
+    });
+    return;
+  }
   row.innerHTML = `
     <span class="mr-1 font-heading uppercase tracking-caps text-caps">Perspective ·
       <span class="tnum">${held.size}</span> of <span class="tnum">${total}</span></span>
@@ -7760,6 +7773,58 @@ export function activityWatchEntries(list = listActivity) {
   };
 }
 
+/* ── New results show by themselves (W2c R1) ───────────────────────────────
+ * One watcher for the resource on screen, whatever stage or tab it is on: a run that ends, wherever it was started,
+ * redraws the header and the pane from a fresh read. Start and an open work list are not one resource: Start follows its
+ * own cards (start-view.js), a work list its own batch. */
+export function watchedResource() {
+  if (state.view === 'start' || state.workListSlug || state.workListIndex || !state.selectedSlug) return '';
+  return `${apiEntityType(state.resourceType)}/${state.selectedSlug}`;
+}
+
+/** Read the resource's summary row again and redraw its header. A failed read leaves the header as it was. */
+async function refreshSelectedSummary(slug) {
+  if (state.resourceType === 'filesystem') { await refreshFilesystemSummary(slug); return; }
+  if (state.overview?.slug === slug) state.overview = null;           // read again by the pane's own header read
+  await refreshGroupsAndSidebar().catch(() => {});
+  const host = $('resource-header');
+  if (host && state.selectedSlug === slug) { host.innerHTML = resourceHeaderHtml(slug); bindResourceHeader(); }
+}
+
+export async function showEndedRuns(ended, scope) {
+  const slug = state.selectedSlug;
+  await refreshSelectedSummary(slug);
+  const still = () => watchedResource() === scope;
+  if (!still()) return;
+  const el = $('content');
+  if (['automate', 'investigation'].includes(state.stage)) return;                    // not about this resource's results
+  const chartsOnly = state.stage === 'understanding' && !stageTabsOn('understanding', state.resourceType);
+  if (!chartsOnly && ['disposition', 'context'].includes(state.subTab)) return;        // what people wrote, not results
+  const onSurvey = !chartsOnly && state.subTab === 'survey' && state.stage !== 'enrichment';
+  // A press on this page redraws what it changed, with its own words; drawing over it would lose them.
+  if (ended.every((r) => followedHere(r.id)) && !(onSurvey && state.resourceType === 'filesystem')) return;
+  const draw = async () => {
+    if (!still()) return;
+    if (onSurvey && state.resourceType === 'filesystem') {
+      // The file system card reads itself again in place: its folds, its last press's words and its forms stay.
+      el.ownerDocument.dispatchEvent(new CustomEvent('re:runs-ended', { detail: { slug } }));
+      await renderAnalysesIndexSection(slug, state.stage);
+      return;
+    }
+    await keepingPlace(el, () => loadPane());
+  };
+  if (midEdit(el)) { offerNewResults(el, draw); return; }
+  await draw();
+}
+
+function watchSelectedResource() {
+  return watchRuns({
+    scope: watchedResource,
+    read: (scope) => { const i = scope.indexOf('/'); return listActivity(10, { entityType: scope.slice(0, i), entitySlug: scope.slice(i + 1) }); },
+    onEnded: showEndedRuns,
+  });
+}
+
 export async function openRunsList(slug) {
   const el = openDialog('Runs', slug);
   const body = el.querySelector('#wl-detail-body');
@@ -8473,12 +8538,12 @@ export function boardStateKey(entry) {
   // localhost_docker_coco_pharma) has a not-established analysis today, so
   // this is covered by a harness fixture test instead of a live screenshot
   // -- see frontend-build/test-harness's by-analysis-not-established test.
-  const notEstablished = (board.analyses || []).some(
-    (a) => a.results && a.results.state === 'not_established');
+  const said = (a) => (a.results && ((a.results._status && a.results._status.state) || a.results.state)) || '';
+  const notEstablished = (board.analyses || []).some((a) => said(a) === 'not_established');
   if (notEstablished) return 'not_established';
   // W2b F-9: a reading whose answer is "there are none" (the walk found no narrative files) is ∅, never a plain ✓.
   const analyses = board.analyses || [];
-  if (analyses.length && analyses.every((a) => a.results && a.results.state === 'nothing_found')) return 'nothing';
+  if (analyses.length && analyses.every((a) => said(a) === 'nothing_found')) return 'nothing';
   return RESULT_STATE_GLYPH[boardResultState(board)] || 'not_established';
 }
 
@@ -8751,8 +8816,8 @@ export function boardCountsHtml(board, disagreeing) {
         const disagree = disagreeing.has(c.key);
         return `<tr class="wl-countrow cursor-pointer border-b border-rule ${disagree ? 'bg-state-warn/[.07]' : ''}"
           data-measure="${esc(c.analysisId)}" data-metric="${esc(c.key)}"
-          data-title="${esc(c.key.replace(/_/g, ' '))}" data-when="${esc(c.when || '')}">
-          <td class="py-[5px] pr-s3 text-ink">${esc(c.key.replace(/_/g, ' '))}${
+          data-title="${esc(measureLabel(c.key))}" data-when="${esc(c.when || '')}">
+          <td class="py-[5px] pr-s3 text-ink">${esc(measureLabel(c.key))}${
             disagree ? ' <span class="text-state-warn" title="reported with different values elsewhere -- see Shared names above">≠</span>' : ''}</td>
           <td class="tnum py-[5px] pr-s3 text-right text-ink">${esc(measureDisplay(c, c.key))}</td>
           <td class="py-[5px] text-right text-provenance text-ink-muted" title="${esc(c.analysisId)}">${esc(c.analysisId.replace(/_/g, ' '))}${
@@ -9047,12 +9112,13 @@ export function renderByAnalysisContents(slug, boards, boardState, settled, tota
   contentsEl.innerHTML = `
     <div class="sticky top-0 z-10 -mx-s1 border-b border-rule-strong bg-paper px-s1 pb-s2">
       <div class="mb-s1 text-caveat text-ink-muted">
-        <span class="tnum">${counts.total}</span> analyses ·
+        <span class="tnum">${counts.total}</span> ${counts.total === 1 ? 'analysis' : 'analyses'} shown here ·
         <span class="tnum">${counts.ran}</span> ran${counts.parts.filter((p) => p.n > 0 && p.key !== 'loading').map((p) =>
           ` · <span class="tnum">${p.n}</span> ${esc(p.label)}`).join('')}
         ${stillReading > 0
           ? ` · <span class="text-accent-ink">still reading <span class="tnum">${stillReading}</span> of <span class="tnum">${counts.total}</span></span>`
           : ''}
+        <span data-by-analysis-scope class="text-provenance"> · Survey &amp; analyses lists every analysis, with or without results here</span>
       </div>
       <div>${rows}</div>
     </div>`;
@@ -9346,7 +9412,7 @@ function headlineHtml(a) {
         esc(fmtScalar(r.overall))}</div>
     </div>
     <div class="text-caveat text-ink">
-      ${subs.map(([k, v]) => `<span class="mr-s3">${esc(k.replace(/_/g, ' '))}
+      ${subs.map(([k, v]) => `<span class="mr-s3">${esc(measureLabel(k))}
         <strong class="tnum font-semibold">${esc(fmtScalar(v))}</strong></span>`).join('')}
       <div class="mt-[3px] font-mono text-provenance text-ink-muted">${esc(a.analysis_id)}${
         a.last_surveyed_at ? ` · ${esc(ago(a.last_surveyed_at))}` : ''}</div>
@@ -9908,7 +9974,9 @@ async function loadPane() {
     return;
   }
 
-  rows.innerHTML = state.questions.map((q, i) => rowShell(q, i)).join('');
+  rows.innerHTML = questionListHtml();
+  rows.querySelector('[data-questions-cannot]').addEventListener('toggle', (ev) => { cannotAnswerOpen = ev.currentTarget.open; });
+  placeQuestionRows();
   wireHumanAnswers(rows, slug);
   // The judgement/observation form used to render inline here
   // (`renderEnrichment`, writing to `#enrichment-form`) whenever
@@ -9922,7 +9990,7 @@ async function loadPane() {
 
   // Fetch each answer independently and replace its row as it lands.
   state.answers.clear();
-  state.questions.forEach((q, i) => loadAnswer(q, i, slug));
+  state.questions.forEach((q, i) => loadAnswer(q, i, slug, { firstRead: true }));
 }
 
 /* ── Answering a question that only a person can answer ───────────────────
@@ -10061,34 +10129,67 @@ function purposeLegendHtml() {
   // it. Measured: Assessment has 0 of 7 for Explore + Learn.
   if (!lead) {
     return `<span class="text-ink-muted">none of these serve ${esc(purposes.join(', '))} ·
-      catalog order</span>`;
+      answered first</span>`;
   }
-  return `<span class="text-ink-muted">ordered by purpose · ${esc(purposes.join(', '))} ·
-    <span class="tnum">${lead}</span> of <span class="tnum">${total}</span> lead${
-    lead < total ? ', the rest follow in catalog order' : ''}</span>`;
+  return `<span class="text-ink-muted">answered first, then by purpose · ${esc(purposes.join(', '))} ·
+    <span class="tnum">${lead}</span> of <span class="tnum">${total}</span> lead</span>`;
 }
 
-/** The boundary between the questions the investigation's purposes promoted
- *  and the ones they did not. Rendered ONCE, at the first unranked row, and
- *  only when both groups are non-empty — a rule above the first row or below
- *  the last says nothing. Without this the second group reads as a
- *  continuation, or as an oversight; with it, it reads as what it is. */
-function purposeBreakHtml(i) {
-  if (!currentPurposes().length) return '';
-  const q = state.questions[i];
-  const prev = state.questions[i - 1];
-  if (!prev || !prev.derivation?.purpose_ranked || q.derivation?.purpose_ranked) return '';
-  return `<div class="mt-s2 mb-s1 flex items-baseline gap-s2 text-caps uppercase tracking-caps text-ink-muted">
-    <span>Not among this investigation's purposes</span>
-    <span class="h-px flex-1 bg-rule"></span>
-  </div>`;
-}
+/** Rows Resource Explorer can never fill in as things stand: no way to answer, or nothing here reads the answer. */
+const CANNOT_ANSWER = new Set(['no-surveyor', 'no_reader', 'unclassified']);
+/** Once every answer is back: rows with an answer, then those that looked and have none to give, then the rest. */
+const answerRank = (st) => (['answered', 'automatic', 'partial', 'needs-lens'].includes(st) ? 0
+  : ['nothing', 'not_established'].includes(st) ? 1 : 2);
+let cannotAnswerOpen = false;
 
 function rowShell(entry, i) {
-  const last = i === state.questions.length - 1;
-  return `${purposeBreakHtml(i)}<div id="${rowKey(i)}" class="py-s3 ${last ? '' : 'border-b border-rule'}">
+  return `<div id="${rowKey(i)}" data-question-row="${i}" class="border-b border-rule py-s3">
     ${rowInner(entry, i, 'loading')}
   </div>`;
+}
+
+/** The checklist: the questions, and below them one closed line for those Resource Explorer can't answer yet (W2c D1).
+ *  A gap is known from the catalog, so it starts below the line; the rest move there when their answer says so. */
+export function questionListHtml() {
+  const cannot = (q) => ['gap', 'unknown'].includes(q.kind || 'unknown') && !contextRecorded(q);
+  const rows = (want) => state.questions.map((q, i) => (cannot(q) === want ? rowShell(q, i) : '')).join('');
+  return `<div data-questions-main>${rows(false)}</div>
+    <details data-questions-cannot ${cannotAnswerOpen ? 'open' : ''} class="mt-s3" hidden>
+      <summary data-questions-cannot-line class="cursor-pointer text-caveat text-ink-muted"></summary>
+      <div data-questions-cannot-rows>${rows(true)}</div>
+    </details>`;
+}
+
+/** Put each row on its side of the line, and say how many are below it. Once every answer is back, `sort` puts the
+ *  rows with something to read first; after that a row keeps its place, so a re-run doesn't move what is being read. */
+export function placeQuestionRows({ sort = false } = {}) {
+  const main = document.querySelector('[data-questions-main]');
+  const below = document.querySelector('[data-questions-cannot-rows]');
+  if (!main || !below) return;
+  const inOrder = (box) => [...box.children].sort((x, y) => Number(x.dataset.questionRow) - Number(y.dataset.questionRow));
+  const stateOf = (row) => {
+    const q = state.questions[Number(row.dataset.questionRow)];
+    const env = q && state.answers.get(q.question);
+    return !env || env === 'loading' || env.__error ? '' : effectiveRowState(q, env);
+  };
+  for (const row of [...main.children, ...below.children]) {
+    const st = stateOf(row);
+    if (!st) continue;
+    const box = CANNOT_ANSWER.has(st) ? below : main;
+    if (row.parentElement !== box) {
+      const next = [...box.children].find((r) => Number(r.dataset.questionRow) > Number(row.dataset.questionRow));
+      box.insertBefore(row, next || null);
+    }
+  }
+  if (sort) {
+    const rows = inOrder(main);
+    main.append(...[0, 1, 2].flatMap((rank) => rows.filter((r) => answerRank(stateOf(r)) === rank)));
+  }
+  const n = below.children.length;
+  const fold = below.closest('[data-questions-cannot]');
+  fold.hidden = !n;
+  fold.querySelector('[data-questions-cannot-line]').textContent = n === 1
+    ? "1 question Resource Explorer can't answer yet" : `${n} questions Resource Explorer can't answer yet`;
 }
 
 /** One question row. The layout is fixed across states so a column of rows
@@ -10204,11 +10305,9 @@ export function whyHereHtml(entry, i) {
     bits.push(line('Serves purpose:', 'not reported'));
   }
   const ids = d.analysis_ids || entry.analysis_ids || [];
-  const checks = d.checks || [];
   bits.push(ids.length
     ? line('Answered by:', ids.map(esc).join(', '))
-    : `<div class="text-state-warn">No analysis answers this yet${entry.answering_mechanism ? ` — ${esc(entry.answering_mechanism)}` : ''}</div>`);
-  if (checks.length) bits.push(line('Checks:', checks.map(esc).join(', ')));
+    : `<div class="text-state-warn">No analysis answers this yet</div>`);
   return `<details data-why="${i}" ${open ? 'open' : ''} class="ml-[22px] mt-[4px] text-provenance text-ink-muted">
     <summary class="cursor-pointer" title="Why this question is on this list, and what answers it">why is this here</summary>
     <div data-why-body class="mt-[2px] space-y-[1px] border-l border-rule pl-s2">${bits.join('')}</div>
@@ -10258,8 +10357,7 @@ function bodyLines(entry, i, st, env) {
 
   if (st === 'no-surveyor') {
     const why = (env && env.blocked_reason)
-      || entry.note
-      || 'No surveyor exists for this question. Nothing has run and nothing can.';
+      || 'Resource Explorer has no way to answer this yet.';
     return `<div class="ml-[22px] mt-[6px] text-answer text-ink">${tnum(esc(why))}</div>`;
   }
 
@@ -10268,13 +10366,12 @@ function bodyLines(entry, i, st, env) {
   // at all). DATABASE-DIRECT-FIELD-ROWS-IMPLEMENTED.md.
   if (st === 'no_reader') {
     const why = (env && env.blocked_reason)
-      || entry.note
-      || 'Answerable from a stored field, but no reader has been wired up for it yet.';
+      || 'Resource Explorer may already hold this, but does not show it here yet.';
     return `<div class="ml-[22px] mt-[6px] text-answer text-ink">${tnum(esc(why))}</div>`;
   }
 
   if (st === 'human') {
-    const why = entry.note || 'This is answered by someone stating it, not by a survey.';
+    const why = (env && env.blocked_reason) || 'This is answered by someone stating it, not by a survey.';
     const key = questionKey(entry.question);
     const held = (state.contextAnswers || {})[key];
     const declared = (entry.answering_mechanism || '');
@@ -10328,9 +10425,8 @@ function bodyLines(entry, i, st, env) {
            </div>`)}
       ${editorHtml}
       ${wanted
-        ? `<div class="ml-[22px] mt-[6px] text-provenance text-ink-muted">The catalog says
-             ${esc(declared)}, but no analysis is attached to this question, so
-             nothing was queried — the answer here is yours alone.</div>`
+        ? `<div class="ml-[22px] mt-[6px] text-provenance text-ink-muted">No
+             analysis is attached to this question, so nothing was looked up: the answer here is yours alone.</div>`
         : ''}`;
   }
 
@@ -10506,7 +10602,6 @@ function provenanceLine(entry, i, lines, st) {
   const runnable = (lines.canRun && lines.canRun.length) ? lines.canRun.join(', ') : sources;
   if (st === 'unrun' && runnable) bits.push(`run: ${esc(runnable)}`);
   else if (sources) bits.push(esc(sources));
-  else if (entry.answering_mechanism) bits.push(esc(entry.answering_mechanism));
 
   // WHEN, said exactly as precisely as the record allows. Three different
   // statements, never folded together:
@@ -10633,7 +10728,7 @@ function updateAnsweredCount() {
     + ` · ${stageLabel()}`;
 }
 
-async function loadAnswer(entry, i, slug) {
+async function loadAnswer(entry, i, slug, { firstRead = false } = {}) {
   state.answers.set(entry.question, 'loading');
   let env;
   try {
@@ -10652,6 +10747,9 @@ async function loadAnswer(entry, i, slug) {
   if (slug !== state.selectedSlug) return;
   state.answers.set(entry.question, env);
   replaceRow(entry, i, env);
+  // Sorted once, when the last answer is in: rows that move while they are being read cannot be read.
+  const left = state.questions.filter((q) => state.answers.get(q.question) === 'loading' || !state.answers.has(q.question)).length;
+  placeQuestionRows({ sort: !left && firstRead });
   updateAnsweredCount();
   renderLegend();
 }
@@ -10980,7 +11078,7 @@ async function toggleMeasurementsInPlace(i, analysisId, btn, level) {
       ${rows.map((m) => `<tr class="border-b border-rule">
         <td class="py-[4px] pr-s3 text-ink">${typeof m.opens === 'string'
           // A row that opens a screen names a real thing (a table): its name is shown as stored, never respaced.
-          ? `<span class="font-mono">${esc(m.name)}</span>` : esc(String(m.name || '').replace(/_/g, ' '))}</td>
+          ? `<span class="font-mono">${esc(m.name)}</span>` : esc(measureLabel(m.name))}</td>
         <td class="tnum py-[4px] pr-s3 text-right text-ink">${m.value == null ? '<span class="text-ink-muted">not recorded</span>' : esc(fmtScalar(m.value, m.name))}</td>
         <td class="py-[4px] text-right text-provenance">${
           typeof m.opens === 'string'
@@ -10989,8 +11087,8 @@ async function toggleMeasurementsInPlace(i, analysisId, btn, level) {
                  class="cursor-pointer text-accent-ink underline">open ›</a>`
             : m.opens
             ? `<button data-numbers-open="${esc(m.opens.analysis_id || analysisId)}" data-numbers-metric="${esc(m.opens.metric || m.name)}"
-                 data-numbers-title="${esc(String(m.name || '').replace(/_/g, ' '))}"
-                 class="cursor-pointer bg-transparent text-accent-ink underline">the ${tnum(esc(String(m.value)))} ${esc(String(m.name || '').replace(/_/g, ' '))} ›</button>`
+                 data-numbers-title="${esc(measureLabel(m.name))}"
+                 class="cursor-pointer bg-transparent text-accent-ink underline">the ${tnum(esc(String(m.value)))} ${esc(measureLabel(m.name))} ›</button>`
             // A row read from an annotation carries its envelope's state words (the reader derives them from
             // the envelope, never from the value): the word, then why when it is not a measurement.
             : m.state_words ? `<span class="text-ink">${esc(m.state_words)}</span>${
@@ -11238,7 +11336,7 @@ async function rerun(entry, i, { background = false, skipPlanCheck = false, forc
  *  findings show their own summaries; anything else shows its shape and its
  *  size, which is enough to know whether to go and look at it properly. */
 export function measureHtml(key, v) {
-  const label = `<span class="text-chrome-muted">${esc(key.replace(/_/g, ' '))}</span>`;
+  const label = `<span class="text-chrome-muted">${esc(measureLabel(key))}</span>`;
   if (v === null || v === undefined || v === '') {
     // No value is "not measured", never blank and never zero: the survey could not establish it. (A sibling
     // `unmeasured_*_count` field, shown by this same loop, says how many things it left out.)
@@ -11346,8 +11444,8 @@ function rowAnswerParts(entry) {
   // regex over markup is how a stray `<` ends up in someone's issue.
   const said = [];
   for (const f of ((env && env.facts) || []).filter((x) => x.is_known)) {
-    if (f.headline) said.push(f.headline);
-    else if (prose(f)) said.push(f.value?.verdict ? `${cap(String(f.value.verdict))} — ${prose(f)}` : prose(f));
+    if (f.headline) said.push(plainWords(f.headline));
+    else if (prose(f)) said.push(f.value?.verdict ? `${cap(String(f.value.verdict))} — ${plainWords(prose(f))}` : plainWords(prose(f)));
     else if (scalarMeasures(f.value)) said.push(scalarMeasures(f.value));
   }
   const answer = said.length
@@ -11750,6 +11848,7 @@ async function start() {
     fetchEntries: activityWatchEntries(),
     openPanel: (opts) => openActivityPanel(opts),
   });
+  watchSelectedResource();
   await loadPane();
 }
 

@@ -167,6 +167,25 @@ def _publish_words(proof: dict) -> dict:
 NARRATIVES_SHOWN = 50
 
 
+def _hashing(ext: dict, carriers: list[dict], registry, slug: str) -> dict | None:
+    """The hashing summary to show: the newest walk's own when it hashed, else the newest earlier walk's that did and
+    whose rows are still kept, with `from_walk` (that walk's time). A lighter walk never hides an earlier hash pass."""
+    own = ext.get("hashing")
+    if own and not own.get("off"):
+        return own
+    kept = registry.newest_filesystem_hash_pass(slug)
+    if kept is None:
+        return own
+    for r in carriers:
+        sd = r["survey_data"]
+        found = (sd.get("walk_extensions") or {})
+        run = found.get("run_id") or sd.get("surveyed_at") or r.get("surveyed_at") or ""
+        h = found.get("hashing")
+        if run == kept["run_id"] and h and not h.get("off"):
+            return {**h, "from_walk": run}
+    return own
+
+
 def extensions_view(registry, slug: str) -> dict | None:
     """The newest walk's extensions (Files build step 1), whoever led the folder survey, or None when no walk measured them.
 
@@ -215,7 +234,7 @@ def extensions_view(registry, slug: str) -> dict | None:
         "folder_pair": folder_pair(ext.get("folders"), sd.get("total_directories"),
                                    capped=bool((sd.get("walk_limits") or {}).get("capped"))),
         "owners": ext.get("owners") if shown else None, "modes": ext.get("modes") if shown else None,
-        "ownership": ownership, "hashing": ext.get("hashing"),
+        "ownership": ownership, "hashing": _hashing(ext, carriers, registry, slug),
         "narratives_summary": ext.get("narratives"), "narratives": narratives[:NARRATIVES_SHOWN],
         "narratives_not_shown": max(0, len(narratives) - NARRATIVES_SHOWN),
         "not_walked_by_name": (sd.get("walk_limits") or {}).get("not_walked_by_name") or {},

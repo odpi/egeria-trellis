@@ -172,13 +172,29 @@ class TestFastPathAvoidsRecompute:
         mock_reader, _ = _wire_one_analysis(monkeypatch)
         registry.write_board_summary(
             "database", "mydb", "db_classification",
-            {"id": "db_classification", "has_results": True, "stages": ["discovery"], "analyses": []},
+            {"id": "db_classification", "has_results": True, "stages": ["discovery"], "analyses": [],
+             analysis_mod.WORDS_FROM: analysis_mod._readers_version()},
         )
         result = analysis_mod.build_survey_results(
             registry, "database", "mydb", include_empty=True, board_id="db_classification",
         )
         assert mock_reader.call_count == 0
         assert result["dashboards"][0]["has_results"] is True
+
+    def test_a_summary_another_version_wrote_is_worked_out_again_once(self, registry, monkeypatch):
+        """The words are the readers' own: a row other code wrote (or one from before rows said which) is not shown."""
+        mock_reader, _ = _wire_one_analysis(monkeypatch)
+        old = {"id": "db_classification", "has_results": True, "stages": ["discovery"],
+               "analyses": [{"analysis_id": "db_classification", "headline": {"label": "an old sentence"}}]}
+        for stamp in ({}, {analysis_mod.WORDS_FROM: "another-version"}):
+            registry.write_board_summary("database", "mydb", "db_classification", {**old, **stamp})
+            mock_reader.reset_mock()
+            for _ in range(2):
+                board = analysis_mod.build_survey_results(
+                    registry, "database", "mydb", include_empty=True, board_id="db_classification")["dashboards"][0]
+                assert board["analyses"][0]["headline"] == {"label": "5 rows classified."}
+                assert analysis_mod.WORDS_FROM not in board
+            assert mock_reader.call_count == 1
 
     def test_no_board_id_never_uses_the_fast_path(self, registry, monkeypatch):
         """The board_id-scoped short-circuit must not engage for the

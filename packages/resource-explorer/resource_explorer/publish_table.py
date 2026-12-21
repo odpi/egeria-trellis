@@ -91,6 +91,7 @@ NOT_FOR_KIND_WORDS = "this kind of resource has no survey report of Resource Exp
 #: A measure the step ran for and could not establish: said as such, never as a zero.
 NOT_MEASURED_WORDS = "not measured this run"
 PRESS_KINDS = ("database", "filesystem")
+KIND_WORDS = {"database": "database", "filesystem": "file system", "repo": "repository"}
 #: A choice of Publish lasts across surveys (the owner's answer 4): every commit sends the measure until Keep in RE is chosen.
 STANDING_WORDS = "sent by every commit until Keep in RE"
 #: A file system has no commit (C3): a chosen row is sent by "Publish chosen measures", the one publish the Survey card's
@@ -556,9 +557,11 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                 elif v is _MISSING and known and record and record["state"] not in ("", "measured"):
                     # The measure's own record says why it has no value: its state, and the step's reason.
                     absence = _ABSENCE_OF.get(record["state"], "not_measured")
-                    reason = f" · {record['reason']}" if record["reason"] else ""
-                    row.update(value=None, value_words="—", absence=absence,
-                               absence_words=dec.absence.sentence(absence) + reason)
+                    # The step's own reason is the reason (W2c C3): the declared sentence lists every cause there could be,
+                    # some of them untrue here, so it is said only where the step gave none.
+                    words = (f"Not measured: {record['reason'].rstrip('.')}." if record["reason"] and absence == "not_measured"
+                             else dec.absence.sentence(absence) + (f" · {record['reason']}" if record["reason"] else ""))
+                    row.update(value=None, value_words="—", absence=absence, absence_words=words)
                 elif v is _MISSING and known and record and record["state"] == "measured":
                     # The step stored this measure and the stored record has no such field: never "found nothing".
                     row.update(value=None, value_words="—", absence=NOT_RECORDED,
@@ -587,7 +590,10 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                             # The reader holds the field as None: not measured by this surveyor, never "measured
                             # nothing" (an Egeria-led survey's count Egeria does not make, F39).
                             absence, why_none = "not_measured", held_why
+                    never = fact.get("state") == "never_run" and bool(provided)
                     words = (own_words if own_words and not known else
+                             # A library step's declared sentence is about a run; before one it guessed at causes (C3).
+                             f"Not run: {entry.name} has not run on this {KIND_WORDS.get(entity_type, 'resource')} yet." if never else
                              f"Not measured: {why_none}." if why_none else dec.absence.sentence(absence) + reason)
                     row.update(value=None, value_words="—", absence=absence, absence_words=words)
                 else:
@@ -637,6 +643,9 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                 elif not as_of:
                     why = "no as-of: a number never travels without its as-of"
                 row["publishable"], row["why_not"] = not why, why
+                if row.get("value") is None:
+                    # W2c C1: how sure a measure is says nothing where there is no measure.
+                    row["confidence"] = {**conf, "words": ""}
                 if row.get("absence_words"):
                     row["absence_short"] = short_absence(row["absence_words"])
                 # W2b part 5 (F-10): the reason a row cannot publish, once. Where it is the row's own absence, the value

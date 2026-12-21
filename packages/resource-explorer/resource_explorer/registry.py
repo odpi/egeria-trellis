@@ -16510,7 +16510,7 @@ class ProjectRegistry:
     def add_filesystem_walk_files(self, fs_slug: str, run_id: str, rows: list[dict], *, led_by: str = "re",
                                   egeria_report_guid: str = "", keep_runs: int | None = None) -> dict:
         """Store one run's per-file rows (all or none: one transaction), then remove the runs older than the newest
-        `keep_runs`. Returns {rows, run_id, pruned_runs}. The rows hold no content, only names, sizes, owner, mode and a hash."""
+        `keep_runs`, but never the newest walk that hashed. Returns {rows, run_id, pruned_runs}. The rows hold no content, only names, sizes, owner, mode and a hash."""
         from resource_explorer.surveyors.filesystem.walk_extensions import WALK_RUNS_KEPT
 
         keep = WALK_RUNS_KEPT if keep_runs is None else keep_runs
@@ -16543,6 +16543,11 @@ class ProjectRegistry:
                 "SELECT DISTINCT run_id FROM filesystem_walk_files WHERE filesystem_slug = ? ORDER BY run_id DESC",
                 (normalized,)).fetchall()]
             pruned = runs[keep:] if keep >= 0 else []
+            if pruned:
+                # The newest walk that hashed stays, however many lighter walks came after it: its hashes cost the most.
+                hashed = conn.execute("SELECT MAX(run_id) FROM filesystem_walk_files WHERE filesystem_slug = ? "
+                                      "AND hash_state = 'hashed'", (normalized,)).fetchone()[0]
+                pruned = [r for r in pruned if r != hashed]
             for old in pruned:
                 conn.execute("DELETE FROM filesystem_walk_files WHERE filesystem_slug = ? AND run_id = ?", (normalized, old))
         return {"rows": len(rows), "run_id": run_id, "pruned_runs": pruned}
@@ -16708,12 +16713,23 @@ class ProjectRegistry:
             rows = conn.execute(
                 """SELECT run_id, COUNT(*) AS files, COALESCE(SUM(size_bytes), 0) AS bytes,
                           SUM(CASE WHEN hash_state = 'hashed' THEN 1 ELSE 0 END) AS hashed,
+                          SUM(CASE WHEN hash_state = 'over_budget' THEN 1 ELSE 0 END) AS over_budget,
                           MAX(led_by) AS led_by, MAX(egeria_report_guid) AS egeria_report_guid
                    FROM filesystem_walk_files WHERE filesystem_slug = ?
                    GROUP BY run_id ORDER BY run_id DESC""",
                 (normalized,),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def newest_filesystem_hash_pass(self, fs_slug: str) -> dict | None:
+        """The newest stored walk that hashed (or was stopped by its hashing budget), as `list_filesystem_walk_runs` gives
+        it, with `is_newest`: False when a later walk did not hash. None when no kept walk did. A lighter walk says
+        nothing about content, so it never stands for the hash pass before it."""
+        runs = self.list_filesystem_walk_runs(fs_slug)
+        for n, r in enumerate(runs):
+            if int(r.get("hashed") or 0) or int(r.get("over_budget") or 0):
+                return {**r, "is_newest": n == 0}
+        return None
 
     def list_filesystem_walk_files(self, fs_slug: str, run_id: str, *, folder: str | None = None,
                                    limit: int | None = None) -> list[dict]:

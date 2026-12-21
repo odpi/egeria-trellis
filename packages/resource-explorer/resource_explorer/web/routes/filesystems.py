@@ -2437,7 +2437,7 @@ def run_filesystem_stage_survey(slug: str, body: StageSurveyBody) -> dict:
 
 class WithPrerequisitesBody(BaseModel):
     #: The press to run after its missing prerequisites (step_prerequisites.PREREQUISITES): "match-classes",
-    #: "profile" or "layout-compare".
+    #: "profile", "layout-compare" or "duplicates".
     press: str
     #: The chosen layout profile, for "layout-compare".
     profile_id: str = ""

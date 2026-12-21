@@ -48,10 +48,15 @@ async def list_start_cards(request: Request, investigation: str = "") -> dict:
 def _start_refusal(entity_type: str, slug: str) -> str:
     """Why the caller may not start a survey of this resource, or "": the same decision the run routes make."""
     from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.a2a_auth import caller
     from resource_explorer.workflows.curate import resource_access
 
     d = resource_access(ProjectRegistry(), entity_type, slug, "start_action")
-    return "" if d.allowed else (d.reason or "You may not start a survey of it.")
+    if d.allowed:
+        return ""
+    if not (getattr(caller(), "user_id", "") or "").strip():
+        return "Sign in to start a survey of it."
+    return d.reason or "You may not start a survey of it."
 
 
 @router.get("/{kind}/{slug}")
@@ -69,6 +74,29 @@ async def get_start_card(kind: str, slug: str) -> dict:
     viewer_id = (getattr(caller(), "user_id", "") or "").strip()
     got = await asyncio.to_thread(start_summary.card, ProjectRegistry(), kind, slug, viewer_id=viewer_id,
                                   start_refusal=_start_refusal)
+    if got is None:
+        raise HTTPException(status_code=404, detail=f"No {kind} {slug!r}.")
+    return got
+
+
+@router.get("/{kind}/{slug}/press")
+async def get_start_press(kind: str, slug: str) -> dict:
+    """What this card's Survey again or Match would run, what it takes, and whether the caller may start it (Home's group
+    press, `start_press`). Starts nothing."""
+    from resource_explorer import start_press, start_summary
+    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.web.visibility import signed_in_user_id
+
+    if kind not in start_summary.KINDS:
+        raise HTTPException(status_code=404, detail=f"No resource kind {kind!r}.")
+    viewer_id = signed_in_user_id(words="Sign in to start a survey.")
+
+    def read() -> dict | None:
+        registry = ProjectRegistry()
+        got = start_summary.card(registry, kind, slug, viewer_id=viewer_id)
+        return got and start_press.press(registry, kind, slug, got, start_refusal=_start_refusal)
+
+    got = await asyncio.to_thread(read)
     if got is None:
         raise HTTPException(status_code=404, detail=f"No {kind} {slug!r}.")
     return got

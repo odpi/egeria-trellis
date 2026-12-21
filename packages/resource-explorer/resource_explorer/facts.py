@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from resource_explorer.resource_types import DEFAULT_RESOURCE_TYPE
+from resource_explorer.question_reasons import reason_for
 from resource_explorer.surveyors.result_status import (
     MEASURED,
     MEASURED_WITHIN_CREDENTIAL_SCOPE,
@@ -319,11 +320,9 @@ def clear_target_shape_cache() -> None:
 #: real answer -- "nothing can answer this yet" is useful and true -- but never
 #: an answer about the resource.
 UNANSWERABLE_KINDS = {
-    "gap": "No mechanism exists for this yet — no analysis produces it.",
-    "human": "This comes from human-supplied context (the Enrichment form), "
-             "not from any survey.",
-    "unknown": "This question has not been classified, so how to answer it "
-               "is not recorded.",
+    "gap": "Resource Explorer has no way to answer this yet.",
+    "human": "This is for a person to record, in Enrichment. No survey reads it.",
+    "unknown": "The question list does not say how this would be answered.",
 }
 
 #: Questions answerable from the resource's own recorded state rather than from
@@ -1260,6 +1259,72 @@ DATABASE_RESOURCE_STATE_SOURCES = {
         (_db_r_changed_since_survey, "db_change_since_last_survey"),
 }
 
+
+# ── the FILE SYSTEM table (W2c D3) ────────────────────────────────────────────────────────────────────────────────────
+# The header said a file system was published and surveyed while Questions said neither could be answered: the type had
+# no table. Each reader is the database's, over the file system's own rows.
+def _fs_r_catalogued(reg, fs) -> tuple:
+    from resource_explorer.catalogue_commit import publish_fields
+    from resource_explorer.egeria_linkage import describe_publish_status
+
+    guid = getattr(fs, "egeria_asset_guid", "") or ""
+    status = describe_publish_status(reg, "filesystem", fs.slug, guid)
+    recent = reg.list_activity(entity_type="filesystem", entity_slug=fs.slug, operation="publish", limit=1) if guid else []
+    when = (recent[0].get("ts") or "") if recent else ""
+    return ({"catalogued": bool(status.get("is_published")), "egeria_asset_guid": guid, "last_published_at": when,
+             "note": status.get("note", ""), **publish_fields(reg, fs.slug, when)},
+            MEASURED if status.get("is_published") else NOTHING_FOUND)
+
+
+def _fs_r_existing_use(reg, fs) -> tuple:
+    group = getattr(fs, "group_slug", "") or ""
+    siblings = [x.slug for x in (reg.list_filesystems_in_group(group) or []) if x.slug != fs.slug] if group else []
+    investigations = reg.find_entity_investigations("filesystem", fs.slug) or []
+    return ({"registered": True, "group": group, "siblings_in_group": len(siblings), "sibling_slugs": siblings[:20],
+             "investigation_count": len(investigations),
+             "investigation_names": [i.get("display_name", "") for i in investigations[:10]]}, MEASURED)
+
+
+def _fs_r_feedback(reg, fs) -> tuple:
+    rows = reg.list_resource_feedback("filesystem", fs.slug) or []
+    return ({"feedback_count": len(rows)}, MEASURED if rows else NOTHING_FOUND)
+
+
+def _fs_r_disposition(reg, fs) -> tuple:
+    d = reg.get_disposition_for_entity("filesystem", fs.slug) or {}
+    verdict = d.get("disposition") or ""
+    return ({"disposition": verdict, "reason": d.get("reason", ""), "decided_at": d.get("decided_at", "")},
+            MEASURED if verdict and verdict != "undecided" else NOTHING_FOUND)
+
+
+def _h_fs_description(value: dict, state: str) -> str:
+    return value.get("description") or "No description recorded for this file system yet."
+
+
+def _h_fs_catalogued(value: dict, state: str) -> str:
+    when = str(value.get("last_published_at") or "")
+    return _h_db_catalogued({**value, "last_published_at": when[:16].replace("T", " ")}, state)
+
+
+def _h_fs_surveyed(value: dict, state: str) -> str:
+    when = str(value.get("last_surveyed_at") or "")
+    return f"Last surveyed {when[:16].replace('T', ' ')}." if when else "Not surveyed yet."
+
+
+_RESOURCE_STATE_HEADLINES.update({
+    "fs_description": _h_fs_description, "fs_catalogued": _h_fs_catalogued, "fs_existing_use": _h_db_existing_use,
+    "fs_feedback": _h_db_feedback, "fs_surveyed": _h_fs_surveyed, "fs_disposition": _h_db_disposition})
+
+FILESYSTEM_RESOURCE_STATE_SOURCES = {
+    "What is this resource, and what is it for?": (_db_r_description, "fs_description"),
+    "Has this resource already been cataloged in Egeria, and when?": (_fs_r_catalogued, "fs_catalogued"),
+    "Is there any existing use within our organization?": (_fs_r_existing_use, "fs_existing_use"),
+    "Any known feedback?": (_fs_r_feedback, "fs_feedback"),
+    "Has this resource already been surveyed at any tier, and what did earlier signals reveal?":
+        (_db_r_surveyed, "fs_surveyed"),
+    "Given what is known, is this worth a full survey?": (_fs_r_disposition, "fs_disposition"),
+}
+
 #: Kinds that ARE answerable, but not from analysis results — and not yet
 #: readable here. `direct` questions come from a field on the resource
 #: (Project.description and the like) and `chart` from a trend series. The
@@ -1271,9 +1336,8 @@ DATABASE_RESOURCE_STATE_SOURCES = {
 #: can answer this" would be false, and would hide the largest and cheapest fix
 #: in the catalog — 11 of 41 questions, needing a field name each.
 UNDECLARED_KINDS = {
-    "direct": "Answerable from a field on the resource, but the catalog records "
-              "which field only in prose, so it cannot be read automatically yet.",
-    "chart": "Answerable from a trend series, which this layer does not read yet.",
+    "direct": "Resource Explorer may already hold this, but does not show it here yet.",
+    "chart": "This is a trend over time, which is not shown here yet.",
 }
 
 
@@ -1762,31 +1826,22 @@ class FactLayer:
 
         for table in (UNANSWERABLE_KINDS, UNDECLARED_KINDS):
             if kind in table:
-                env.blocked_reason = table[kind]
-                note = (answering.get("note") or "").strip()
-                if note:
-                    env.blocked_reason += f" ({note[:200]})"
+                env.blocked_reason = reason_for(env.question_id, self.resource_type, table[kind])
                 return env
 
         ids = answering.get("analysis_ids") or []
         if not ids and kind in ("mixed", "partial"):
             # Not "declares no analysis": these kinds say part of the answer
             # exists somewhere other than an analysis result (a person's
-            # Enrichment input, a fact shown elsewhere). The note, written for
-            # this resource type, says where -- so it is shown, as it is for
-            # `gap`/`human`, rather than a generic "nothing to read".
-            env.blocked_reason = (
-                "No single analysis answers this: part of it is not an "
-                "analysis result."
-            )
-            note = (answering.get("note") or "").strip()
-            if note:
-                env.blocked_reason += f" ({note[:400]})"
+            # Enrichment input, a fact shown elsewhere). `question_reasons` says
+            # where, for the questions that have more to say than this.
+            env.blocked_reason = reason_for(
+                env.question_id, self.resource_type,
+                "No single analysis answers this: part of the answer is not an analysis result.")
             return env
         if not ids:
             env.blocked_reason = (
-                "This question declares no analysis that answers it, so there is "
-                "nothing to read."
+                "No analysis answers this yet."
             )
             return env
         env.facts = [self._for_question(f, question.get("id", "")) for f in self.facts(slug, ids, self._primary_level(question))]

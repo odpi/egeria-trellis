@@ -3086,9 +3086,9 @@ def prefect_worker(
 @app.command(name="backfill-board-summaries")
 def backfill_board_summaries(
     slug: Optional[str] = typer.Argument(
-        None, help="Database or filesystem slug to backfill. Omit and pass --all instead."),
+        None, help="Database slug to backfill. Omit and pass --all instead."),
     all_resources: bool = typer.Option(
-        False, "--all", help="Backfill every database and filesystem resource in the registry."),
+        False, "--all", help="Backfill every database in the registry."),
 ):
     """Pre-populate `board_summary` rows for a resource (or every resource)
     BEFORE any real user visits its By-analysis pane.
@@ -3110,7 +3110,11 @@ def backfill_board_summaries(
     later real run's write hook has a consistent row to update rather than a
     gap.
 
-    Scoped to `database` and `filesystem` entity types only. `repo` boards
+    Run it after an update too: a board kept by another version's readers is
+    worked out again, once.
+
+    Scoped to the `database` entity type only. A file system's boards are not
+    kept (they are read from its stored rows each time), and `repo` boards
     are not covered — no per-analysis run route exists for repo through this
     branch's writer hook shape (see the IMPLEMENTED doc's writer-path
     section); nothing here silently pretends otherwise.
@@ -3136,14 +3140,14 @@ def backfill_board_summaries(
     targets: list[tuple[str, str]] = []
     if all_resources:
         targets.extend(("database", db.slug) for db in registry.list_databases())
-        targets.extend(("filesystem", fs.slug) for fs in registry.list_filesystems())
         if not targets:
-            console.print("[dim]No database or filesystem resources registered.[/dim]")
+            console.print("[dim]No database resources registered.[/dim]")
             return
     elif registry.database_exists(slug):
         targets.append(("database", slug))
     elif registry.filesystem_exists(slug):
-        targets.append(("filesystem", slug))
+        console.print(f"[dim]{slug} is a file system: its boards are read each time, so there is nothing to backfill.[/dim]")
+        return
     else:
         console.print(f"[red]'{slug}' is not a registered database or filesystem.[/red]")
         raise typer.Exit(code=1)
