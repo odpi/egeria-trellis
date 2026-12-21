@@ -165,6 +165,8 @@ export const STATES = {
   // than a paraphrase, so a schema row's title/aria-label matches its
   // visible word one-for-one.
   not_established: { glyph: '?', family: 'not-established', word: 'not established', tone: 'text-ink-muted' },
+  // A run is on record and left no rows (the work list): not "never run", and nothing was found either way.
+  nothing_stored:  { glyph: '?', family: 'not-established', word: 'ran, nothing stored', tone: 'text-ink-muted' },
   // A registration that existed: Egeria answered that the element RE had stored is no longer there. NO GLYPH
   // (designer 2026-10-16, Q10): the ? family means "couldn't establish", and this WAS established -- Egeria
   // answered. The words carry it.

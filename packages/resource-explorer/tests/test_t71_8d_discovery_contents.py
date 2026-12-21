@@ -136,6 +136,15 @@ def test_the_press_is_offered_only_when_the_server_would_run_it(reg):
     assert disc()["contents_press"] == "", "once it has run, the card's own press runs it again"
 
 
+def test_a_failed_read_of_the_kinds_of_content_is_one_row_not_the_whole_card(reg, monkeypatch):
+    from resource_explorer.folder_survey_view import folder_survey_view
+
+    monkeypatch.setattr(dc, "view", lambda *a: (_ for _ in ()).throw(OSError("gone")))
+    got = folder_survey_view(reg, "box")
+    assert got["discovery_contents"]["error"] == "could not read the kinds of content: OSError: gone"
+    assert got["stage_surveys"]["stages"], "the rest of the card is there"
+
+
 def test_the_discovery_plan_carries_the_lines(reg):
     from resource_explorer import file_reach
     from resource_explorer import filesystem_stage_surveys as st
