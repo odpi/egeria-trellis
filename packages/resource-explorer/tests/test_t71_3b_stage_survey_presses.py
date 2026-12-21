@@ -161,11 +161,11 @@ def test_a_queued_step_says_its_place_in_the_survey_from_queue_to_end(world):
     target = json.loads(run["target"])
     assert target["content"] == "hashes" and target["chain"] == {"stage": "assessment", "n": 1, "m": 5}
     opened = registry.get_activity(q.json()["activity_id"])
-    assert opened["summary"].startswith("Survey with content hashes (Assessment survey, step 1 of 5) · by stage-tester")
+    assert opened["summary"].startswith("Detail every file with content hashes (Assessment survey, step 1 of 5) · by stage-tester")
     assert _execute_one(registry) is not None
     closed = registry.get_activity(q.json()["activity_id"])
     assert closed["status"] == "ok", closed
-    assert closed["summary"].split(" · ")[0] == "Survey with content hashes (Assessment survey, step 1 of 5)"
+    assert closed["summary"].split(" · ")[0] == "Detail every file with content hashes (Assessment survey, step 1 of 5)"
     assert json.loads(closed["detail"])["chain"] == {"stage": "assessment", "n": 1, "m": 5}
     # The walk the run took hashed: the content work is on the walk record.
     sd = registry.get_latest_filesystem_survey("two")["survey_data"]
@@ -250,7 +250,7 @@ def test_where_egeria_leads_the_hash_pass_is_measure_beside_with_hashes(world, m
     assert plain.status_code == 200 and (got[1].heads, got[1].hash) == (True, False)    # Discovery's press, as before
     # The walk press refuses a content choice where Egeria leads: Measure beside reads it there.
     refused = client.post("/api/filesystems/one/folder-survey", headers=headers, json={"content": "hashes"})
-    assert refused.status_code == 409 and "Walk the folders beside" in refused.json()["detail"]
+    assert refused.status_code == 409 and "Detail every file reads the content hashes" in refused.json()["detail"]
 
 
 def _egeria_fork(fork):
@@ -353,7 +353,7 @@ def test_the_price_line_is_stored_by_the_walk_and_served_without_computing_it(wo
     registry, client, headers, _ = world
     assert client.post("/api/filesystems/one/folder-survey", headers=headers, json={}).status_code == 200
     stored = json.loads(registry.get_setting(stage.PRICE_KEY + "one"))
-    assert stored["walk_id"] == registry.latest_filesystem_survey_id("one") and "last walk" in stored["price"]["words"]
+    assert stored["walk_id"] == registry.latest_filesystem_survey_id("one") and "last run" in stored["price"]["words"]
 
     def boom(*a, **k):
         raise AssertionError("the price was computed on the card's read")

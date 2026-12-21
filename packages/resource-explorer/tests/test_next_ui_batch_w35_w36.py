@@ -55,7 +55,7 @@ def test_hover_help_every_folder_survey_press_carries_its_words():
 def test_hover_help_analysis_run_presses_say_what_they_queue():
     assert "export function analysisRunTitle(" in APP
     assert "Queues this one analysis on ${name}. Watch it in Activity; the card redraws when it ends." in APP
-    assert "kind === 'filesystem' ? \" Runs over the last walk's kept rows; publishes nothing.\" : ''" in APP
+    assert "kind === 'filesystem' ? \" Runs over the newest file detail; publishes nothing.\" : ''" in APP
     # the Analyses index row: the title when runnable, the runnable_reason when off (kept)
     assert ("<button data-analysis-run=\"${esc(row.analysis_id)}\" ${row.runnable ? `title=\"${esc(analysisRunTitle())}\"` "
             ": 'disabled title=\"' + esc(row.runnable_reason) + '\"'}") in APP

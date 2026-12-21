@@ -10,7 +10,7 @@
  *  - narratives are proposals with their file and modified date as evidence;
  *  - every table is a real table with a header row (resizable by colresize.js) inside a box that scrolls, with cells that
  *    truncate, so nothing overruns at the largest text;
- *  - "Walk the folders beside Egeria's survey" is offered only where Egeria leads, posts to walk-extensions, and repaints from the re-read.
+ *  - "Detail every file" is offered only where Egeria leads, posts to walk-extensions, and repaints from the re-read.
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -105,7 +105,7 @@ test('no walk measures is "not measured yet", never zeros', async () => {
   host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.re_only, null));
   const m = host.querySelector('[data-fs-measures]');
   assert.equal(m.dataset.fsMeasuresState, 'none');
-  assert.match(text(m), /Walk measures · not measured yet/);
+  assert.match(text(m), /File detail · not measured yet/);
   assert.doesNotMatch(text(m), /\b0\b/);
 });
 
@@ -120,10 +120,10 @@ test('the measures: depth, owners, modes, hashes, noise directories, each from t
   assert.match(t, /Owners\s?2/);
   assert.match(t, /World-readable\s?77/);
   assert.match(t, /0644 ×900, 0755 ×20/);
-  assert.match(t, /Not walked\s?\.git ×3, node_modules ×12/, 'noise directories are counted and named');
+  assert.match(t, /Not entered\s?\.git ×3, node_modules ×12/, 'noise directories are counted and named');
   assert.match(text(m.querySelector('[data-fs-measures-hash]')), /880 files hashed \(SHA-256\) · files over 10\.5 MB are not hashed/);
   assert.match(text(m.querySelector('[data-fs-measures-hash]')), /3 over the size limit · 5 with a secret-looking name · 2 linked/);
-  assert.match(t, /walked to the end of every folder it entered/);
+  assert.match(t, /reached the end of every folder it entered/);
 });
 
 test('a capped walk says capped at N and never reads as the whole tree', async () => {
@@ -179,7 +179,7 @@ test('"rows kept" follows the stored proof: kept says how many, not kept says wh
 test('publish words come from what landed: N of M, or not published and why, or kept here', async () => {
   const { host, fs } = await setUp();
   host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.re_only, EXT()));
-  assert.match(text(host.querySelector('[data-fs-measures-published]')), /kept here · not published to Egeria/);
+  assert.match(text(host.querySelector('[data-fs-measures-published]')), /the per-file detail stays in Resource Explorer · measures can be chosen for Egeria on Curate/);
   host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.re_only, EXT({ published: true, report_guid: 'abcdef12345',
     publish: { published: true, landed_words: '12 of 12 annotations in Egeria', not_published_why: '' } })));
   assert.match(text(host.querySelector('[data-fs-measures-published]')), /published · 12 of 12 annotations in Egeria · report abcdef12/);
@@ -259,4 +259,26 @@ test('S8g A follow-up: the folders read as one pair, the server\'s words, the sa
     /Folders\s?350 folders below the top · 309 with files at or below them · 41 with no file at any depth/);
   assert.match(text(m), /309 folders with files/, 'the summary counts folders below the top, not the top folder');
   assert.doesNotMatch(text(m), /Folders holding files/);
+});
+
+test('W2b part 5 item 9: one name, "Detail every file", and one line under it by who leads, with its cost', async () => {
+  const { host, fs } = await setUp();
+  const COST = 'last run (2026-10-21): 920 files, 9.0 MB · about 4 s to run again on this machine';
+  // Egeria leads: the line says what the press adds to Egeria's survey, and that hashes are not part of it.
+  host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.egeria, null, { measure_price: { priced: true, words: COST } }));
+  assert.equal(text(host.querySelector('[data-fs-act="measure"]')), 'Detail every file');
+  assert.equal(text(host.querySelector('[data-fs-measure-price]')),
+    `adds to Egeria's survey: a row for each file, owners and README heads · content hashes are their own step, on Assessment · ${COST}`);
+  // Egeria's own survey is another action: never two presses of one name on one card.
+  assert.equal(text(host.querySelector('[data-fs-act="survey"]')), "Run Egeria's folder survey");
+  // Resource Explorer leads: the press IS the survey.
+  host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.re_only, null, { price: { priced: true, words: COST } }));
+  assert.equal(text(host.querySelector('[data-fs-act="survey"]')), 'Detail every file');
+  assert.equal(text(host.querySelector('[data-fs-price]')),
+    `this is the folder survey: Resource Explorer leads here and lists every file's name, size and time · ${COST}`);
+  assert.equal(host.querySelector('[data-fs-measure-price]'), null);
+  // A stage that does not draw the press does not draw its line.
+  host.innerHTML = fs.folderSurveyCardHtml(VIEW(REACH.egeria, null, { measure_price: { priced: true, words: COST } }), { stage: 'analysis' });
+  assert.equal(host.querySelector('[data-fs-act="measure"]'), null);
+  assert.equal(host.querySelector('[data-fs-measure-price]'), null);
 });

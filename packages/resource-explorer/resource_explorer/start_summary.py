@@ -586,9 +586,9 @@ def _source_changed_problem(kind: str, slug: str, why: str) -> dict:
     said = next((p.strip() for p in why.split(" · ") if SOURCE_CHANGED_MARK in p), why)
     return {"line": f"Not read · {said}",
             "action": {"kind": "accept_source", "words": ACCEPT_SOURCE_WORDS, "entity_slug": slug,
-                       "confirm": f"{said}. Accept it as this file system's source from now on? Its walks and history "
+                       "confirm": f"{said}. Accept it as this file system's source from now on? Its file detail and history "
                                   "then continue from the new source. If this is the wrong share or disk, remount the "
-                                  "right one instead and walk again."}}
+                                  "right one instead and detail every file again."}}
 
 
 #: The stages a run happens on; a failure's link opens the one it ran on (Scouting when the row does not say).

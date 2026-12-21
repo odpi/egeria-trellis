@@ -45,7 +45,7 @@ export const STAGE_SURVEY_WORDS = {
   prereqAsk: (reads, words = '') => {
     const [first, last] = String(words).replace(/ · \d+ steps$/, '').split(', then ');
     const head = first && last ? `${last} needs ${first} to run first.` : 'Match data classes needs Profile data files to run first.';
-    const said = String(reads || '').replace(/^([A-Z][a-z]+)[^:;]* reads /, '$1 reads ');
+    const said = String(reads || '').replace(/^(?!Detail every file )([A-Z][a-z]+)[^:;]* reads /, '$1 reads ');
     return `${head}${said ? ` ${said}.` : ''}`;
   },
   prereqYes: 'Run both',
@@ -54,16 +54,16 @@ export const STAGE_SURVEY_WORDS = {
   sensitive: 'personal or sensitive data',
   matchPress: 'Match data classes',
   contentsPress: 'Kinds of content and layouts',
-  contentsHelp: "Reads the last walk's stored names and sizes; opens no file.",
+  contentsHelp: "Reads the names and sizes kept in the newest file detail; opens no file.",
   matchHelp: 'Matches the profiled columns against the data classes Egeria holds (an Analysis step); it can run from here.',
   // P0: folders that may be resources of their own, from the walk's names. A listing only: nothing is pressed here.
   subMore: (n) => `${n} more`,
   subHintGo: 'on Analysis',
-  subHelp: "Listed from the newest walk's stored names when the walk finished; no file is opened. Nothing is chosen.",
+  subHelp: "Listed from the names in the newest file detail, when it finished; no file is opened. Nothing is chosen.",
   subExamples: (xs) => `e.g. ${xs.join(', ')}`,
   // P1: one folder becomes a resource of its own.
   promote: 'Make it a resource',
-  promoteHelp: "Registers this folder as a file system of its own, part of this one: same reach, its slice of this walk as its first data.",
+  promoteHelp: "Registers this folder as a file system of its own, part of this one: same reach, its slice of this file detail as its first data.",
   made: 'Already resources of their own',
   promoteName: 'Name',
   promoteInvestigation: 'Investigation',
@@ -147,7 +147,7 @@ const btn = (attrs, label, on, help) => `<button type="button" ${attrs} ${on ? '
 /** The stage's entry in the plan, or null. */
 export const stagePlanOf = (plans, stage) => ((plans && plans.stages) || []).find((s) => s.stage === stage) || null;
 
-/** A step's label without its parenthesis: "Walk the folders (names, sizes and times only)" is "Walk the folders". */
+/** A step's label without its parenthesis: "Detail every file (names, sizes and times only)" is "Detail every file". */
 export const shortLabel = (label) => String(label || '').replace(/\s*\(.*\)\s*$/, '');
 
 /** The block for one stage. `ui` = { busy, line, error, last } (`line`: the running step's own words; `last`: the words of

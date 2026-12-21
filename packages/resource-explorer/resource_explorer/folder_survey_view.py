@@ -228,7 +228,7 @@ def extensions_view(registry, slug: str) -> dict | None:
 
 def _egeria_counts_only(file_profiles: dict, egeria: dict | None) -> None:
     """W51: an Egeria-led Folder Survey ran but RE has walked nothing, so there is no file list to profile. "no walk yet ·
-    run the folder survey first" was false (it ran); the prerequisite is Measure beside, and the card points at it."""
+    run it first" was false (it ran); the prerequisite is Measure beside, and the card points at it."""
     from resource_explorer.surveyors.filesystem.file_profiles import EGERIA_COUNTS_ONLY_WORDS
 
     price = (file_profiles or {}).get("price")
@@ -256,7 +256,7 @@ def _walk_derived(registry, slug: str, fork) -> tuple[dict, dict]:
         price = _stored_prices(registry, slug, fork)["price"]
     except Exception as exc:  # noqa: BLE001
         log.warning("%s: the price line could not be read", slug, exc_info=True)
-        price = {"priced": False, "words": f"not priced · could not read the last walk: {type(exc).__name__}: {exc}"}
+        price = {"priced": False, "words": f"not priced · could not read the last run: {type(exc).__name__}: {exc}"}
     try:
         derived = walk_derived.derived_view(registry, slug)
     except Exception as exc:  # noqa: BLE001
@@ -285,7 +285,7 @@ def _measure_price(registry, slug: str, fork=None) -> dict:
         return _stored_prices(registry, slug, fork)["measure_price"]
     except Exception as exc:  # noqa: BLE001
         log.warning("%s: the measure-beside price could not be read", slug, exc_info=True)
-        return {"priced": False, "words": f"not priced · could not read the last walk: {type(exc).__name__}: {exc}"}
+        return {"priced": False, "words": f"not priced · could not read the last run: {type(exc).__name__}: {exc}"}
 
 
 def _narrative_docs(registry, slug: str) -> dict:

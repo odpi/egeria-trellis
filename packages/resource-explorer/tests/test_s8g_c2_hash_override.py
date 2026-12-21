@@ -99,7 +99,7 @@ def _states(registry) -> dict:
 def test_nothing_is_offered_before_a_capped_pass(world):
     _registry, client, headers, _root = world
     o = client.get("/api/filesystems/share/hash-beyond-limits", headers=headers(CURATOR, "curator")).json()
-    assert o["offered"] is False and o["why_not"] == "no walk with its per-file rows yet"
+    assert o["offered"] is False and o["why_not"] == "no file detail yet"
 
 
 def test_the_offer_says_what_it_reads_how_long_where_from_and_the_ceiling(world):

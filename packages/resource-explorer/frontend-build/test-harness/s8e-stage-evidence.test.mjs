@@ -44,7 +44,7 @@ const VIEW = () => ({
     run: { ran_at: '2026-12-01T09:10:00', words: '12 columns examined', matches: [], name_signals: [], name_signal_files: 0, stale: false, rule: '' } },
   layout_profiles: { available: PROFILES, chosen: ['profile-3'], changed_at: '2026-12-01T09:00:00' },
   derived: { steps: [STEP('fs_activity'), STEP('fs_duplicates'), STEP('fs_layout_signals'), STEP('fs_change_rates')] },
-  stage_surveys: { stages: [PLAN('scouting', ['Check the path', 'Walk the folders (names, sizes and times only)']),
+  stage_surveys: { stages: [PLAN('scouting', ['Check the path', 'Detail every file (names, sizes and times only)']),
     PLAN('discovery', ['Kinds of content', 'Narrative files (heads only)']), PLAN('assessment', ['Hash the files']),
     PLAN('analysis', ['Profile data files', 'Match data classes'])] },
 });
@@ -160,7 +160,7 @@ test('S8e: each stage survey says what it runs, so the surveys visibly differ', 
     host.innerHTML = fs.folderSurveyCardHtml(VIEW(), { stage });
     said[stage] = text(host.querySelector('[data-fs-stage-runs]'));
   }
-  assert.equal(said.scouting, 'runs: Check the path, Walk the folders', 'the parenthesis is dropped');
+  assert.equal(said.scouting, 'runs: Check the path, Detail every file', 'the parenthesis is dropped');
   assert.equal(said.discovery, 'runs: Kinds of content, Narrative files');
   assert.notEqual(said.scouting, said.discovery);
 });
@@ -207,8 +207,8 @@ test('S8e Home: while a run is in flight, one running line and no "Nothing needs
   assert.doesNotMatch(text(el), /Nothing needs you/);
   assert.equal((text(el).match(/Running/g) || []).length, 1, `one running line: ${text(el)}`);
   assert.match(text(el.querySelector('[data-start-inflight]')), /^Running: a run · started /);
-  el.innerHTML = sv.cardBodyHtml({ ...card, in_flight_words: 'Walk the folders' }, {});
-  assert.match(text(el.querySelector('[data-start-inflight]')), /^Running: Walk the folders · started /);
+  el.innerHTML = sv.cardBodyHtml({ ...card, in_flight_words: 'Detail every file' }, {});
+  assert.match(text(el.querySelector('[data-start-inflight]')), /^Running: Detail every file · started /);
   el.innerHTML = sv.cardBodyHtml({ ...card, in_flight: false }, {});
   assert.match(text(el), /Nothing needs you right now/, 'once settled, the line is back');
 });

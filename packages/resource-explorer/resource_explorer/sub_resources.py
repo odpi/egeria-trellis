@@ -11,7 +11,7 @@ What the child is:
   secret is ever copied; the parent row's stored Egeria password, user and asset GUID are not carried (``CARRIED``);
 - **its first data** is the parent's newest walk rows under the locator, copied ONCE, re-rooted to the child, with
   ``led_by`` = ``LED_BY_PARENT``, and a survey row (``source`` = ``SOURCE_PARENT_WALK``) holding their counts, so the
-  Start card shows counts at once, labelled "from <parent>'s walk of <date>". The child's own later walk replaces them
+  Start card shows counts at once, labelled "from <parent>'s file detail of <date>". The child's own later walk replaces them
   as any walk does. Profiles and matches stay where they are (D-SUB-4);
 - **what it inherits:** the disposition ("undecided" when the parent's is "using") and the group. Resources record no
   owner yet (``start_summary._head``: "No resource kind records an owner yet"), so there is no owner to copy; the
@@ -35,7 +35,7 @@ from datetime import UTC, datetime
 log = logging.getLogger(__name__)
 
 KIND = "filesystem"
-#: `led_by` on walk rows copied from the parent's walk ('re' and 'egeria' are the walks' own).
+#: `led_by` on walk rows copied from the parent's file detail ('re' and 'egeria' are the walks' own).
 LED_BY_PARENT = "parent_walk"
 #: `source` of the survey row that carries those rows' counts.
 SOURCE_PARENT_WALK = "parent_walk"
@@ -347,7 +347,7 @@ def _log(registry, parent, slug: str, name: str, loc: str, files: int, inv: dict
             intent="analysis", entity_type=KIND, entity_slug=slug, entity_name=name,
             entity_location=loc, status="ok",
             summary=f"Made a resource of its own from {parent.display_name or parent.slug}: {loc}",
-            detail=f"part of {parent.slug} · {files:,} files from its walk · investigation {inv['slug']}"))
+            detail=f"part of {parent.slug} · {files:,} files from its file detail · investigation {inv['slug']}"))
     except Exception:  # the resource stands; the log line is the record, and its failure is said in the server log
         log.warning("%s: the sub-resource's activity row was not written", slug, exc_info=True)
 
@@ -368,9 +368,9 @@ def children_view(registry, parent_slug: str) -> list[dict]:
 
 
 def from_parent_words(registry, slug: str, surveyed_at: str) -> str:
-    """'from <parent>'s walk' when the child's newest survey is still the copy of its parent's walk, else ""."""
+    """'from <parent>'s file detail' when the child's newest survey is still the copy of its parent's file detail, else ""."""
     link = registry.get_resource_parent(KIND, slug)
     if not link or not link.get("from_walk") or str(surveyed_at or "")[:19] != str(link["from_walk"])[:19]:
         return ""
     p = registry.get_filesystem(link["parent_slug"])
-    return f"from {(p.display_name if p else '') or link['parent_slug']}'s walk"
+    return f"from {(p.display_name if p else '') or link['parent_slug']}'s file detail"

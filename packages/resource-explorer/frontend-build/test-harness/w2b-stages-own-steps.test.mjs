@@ -3,7 +3,7 @@
  *  Real fs-survey.js and fs-stage-survey.js against a jsdom DOM; only fetch is stubbed.
  *  - Assessment's own steps are shown open, each with its own Run press; Duplicate files can run on its own, and the
  *    press posts the stage survey with that one step (not the whole survey);
- *  - "Derived from the walk" says each step once: two measures that answer in the same words are one line, and the
+ *  - "Derived from the file detail" says each step once: two measures that answer in the same words are one line, and the
  *    header's counts add up to the steps it lists.
  *  The other part 3 pins live beside what they change: the press sets (t71-8c-stage-steps), the override offer on the
  *  capped steps (s8g-c2-hash-override), the layout block once (s8e-stage-evidence, fs-layout-profiles).
@@ -88,7 +88,7 @@ test('Duplicate files runs on its own: its press posts the Assessment survey wit
   assert.deepEqual(posts[0].body, { stage: 'assessment', step: 'duplicates' });
 });
 
-test('"Derived from the walk" says each step once, and its header counts add up to the steps', async () => {
+test('"Derived from the file detail" says each step once, and its header counts add up to the steps', async () => {
   const { host } = await mount();
   const sec = host.querySelector('details[data-fs-section="derived"]');
   const steps = [...sec.querySelectorAll('[data-fs-step]')];

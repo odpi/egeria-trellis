@@ -16,7 +16,7 @@ The table, as built (T71-8a, S8g B1):
                              "no walk of this file system yet" without one)
 
 "walk" is not one press: it is whichever press leaves a walk with per-file rows on this file system, by who leads
-(`walk_step_id`). Where Resource Explorer leads that is "Walk the folders" (Survey). Where Egeria's Folder Survey leads,
+(`walk_step_id`). Where Resource Explorer leads that is "Detail every file" (Survey). Where Egeria's Folder Survey leads,
 Survey submits Egeria's survey again and keeps no rows of Resource Explorer's own, so the walk is "Measure beside
 Egeria's survey". Where nobody can be shown to read the path, no step would walk it: `CannotWalkHere` carries the reach
 check's words, and no chain is offered (a press is never offered when its first step would refuse for a known reason).
@@ -98,8 +98,8 @@ SURVEY_BEFORE_PUBLISH_WORDS = ("Egeria's newest folder survey of this folder ran
                                "published, so it did not check it")
 
 
-#: Egeria leads, and this server cannot open the path "Walk the folders beside Egeria's survey" would walk.
-MEASURE_CANNOT_READ = ("Egeria's Folder Survey leads here, and Walk the folders beside it reads the folder on this server, which "
+#: Egeria leads, and this server cannot open the path "Detail every file" would read.
+MEASURE_CANNOT_READ = ("Egeria's Folder Survey leads here, and Detail every file reads the folder on this server, which "
                        "cannot read it: {why}")
 
 
@@ -110,7 +110,7 @@ class CannotWalkHere(Exception):
 
 def walk_step_id(registry, slug: str) -> str:
     """The stage step that leaves a walk with per-file rows, by who leads (file_reach): "walk" (Survey) where Resource
-    Explorer leads, "measure" (Walk the folders beside Egeria's survey) where Egeria's Folder Survey leads. Raises CannotWalkHere
+    Explorer leads, "measure" (Detail every file, beside Egeria's survey) where Egeria's Folder Survey leads. Raises CannotWalkHere
     with the reach check's words otherwise. Reads the registry, and where Egeria leads one stat of the path: "Measure
     beside" walks the folder on THIS server (walk_extensions.run_alongside_egeria), so Egeria reading it is not enough."""
     from resource_explorer import file_reach
@@ -171,7 +171,7 @@ def step_by_id(step_id: str):
 
 def _step_dict(s) -> dict:
     """A chain step. Its label is the step's short name where it has one (W2b part 5, K-2): the walk a chain adds reads
-    "Walk the folders", the workbench's own press, on the card and in the run's entries."""
+    "Detail every file", the workbench's own press, on the card and in the run's entries."""
     return {"id": s.id, "label": s.short or s.label, "kind": s.kind, "press": s.press, "content": s.content,
             "analysis_id": s.analysis_id}
 

@@ -19,9 +19,9 @@ const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 
 const REACH = { state: 're_only', sentence: 'only Resource Explorer can read this path · checked 2026-10-28', surveyor: 'Resource Explorer', decided: true };
-const NOT_PRICED = { priced: false, files: null, bytes: null, walk: '', words: 'not priced · no walk has looked for narrative files yet' };
+const NOT_PRICED = { priced: false, files: null, bytes: null, walk: '', words: 'not priced · narrative files have not been looked for yet: detail every file first' };
 const PRICED = { priced: true, files: 2, bytes: 540, walk: '2026-10-28T09:00:00',
-  words: 'reads 2 narrative files in full (540 B), each under 524.3 KB · found by the walk of 2026-10-28 · opens no other file' };
+  words: 'reads 2 narrative files in full (540 B), each under 524.3 KB · found in the file detail of 2026-10-28 · opens no other file' };
 const RUN = (over = {}) => ({ walk_run: '2026-10-28T09:00:00', ran_at: '2026-10-28T09:05:00', collection: 'fs_tree_narratives',
   files: 2, outcomes: { read: 2 }, sections: 4, chunks: 4, stored: 4,
   words: "2 files read in full · 4 sections · 4 passages in Resource Explorer's search index",
@@ -68,7 +68,7 @@ test('before any walk the price says "not priced" and nothing says read; no pres
   const sec = host.querySelector('[data-fs-narr]');
   assert.equal(sec.dataset.fsNarrState, 'none');
   assert.equal(host.querySelector('[data-fs-narr-price]').dataset.fsNarrPriced, 'no');
-  assert.match(text(sec), /not priced · no walk has looked for narrative files yet/);
+  assert.match(text(sec), /not priced · narrative files have not been looked for yet: detail every file first/);
   assert.match(text(sec), /not read yet/);
   assert.doesNotMatch(text(sec), /\b0 (files|passages|sections)\b/);
   assert.equal(host.querySelector('[data-fs-act="read-narratives"]'), null);
@@ -81,7 +81,7 @@ test('a walk that found narrative files prices the read before the press, and of
   assert.match(text(host.querySelector('[data-fs-narr-price]')), /reads 2 narrative files in full \(540 B\)/);
   assert.ok(host.querySelector('[data-fs-act="read-narratives"]'));
   // a walk that found none is priced ("nothing to read") but has nothing to press
-  host.innerHTML = fs.folderSurveyCardHtml(VIEW({ narrative: ND({ ...PRICED, files: 0, words: 'nothing to read · the walk of 2026-10-28 found no narrative file' }) }));
+  host.innerHTML = fs.folderSurveyCardHtml(VIEW({ narrative: ND({ ...PRICED, files: 0, words: 'nothing to read · the file detail of 2026-10-28 found no narrative file' }) }));
   assert.equal(host.querySelector('[data-fs-act="read-narratives"]'), null);
   assert.match(text(host.querySelector('[data-fs-narr]')), /found no narrative file/);
 });
@@ -96,7 +96,7 @@ test('a stored run shows its own words, that every passage is a proposal, and th
   assert.match(text(sec), /not published to Egeria/);
   assert.equal(host.querySelector('[data-fs-narr-stale]'), null);
   host.innerHTML = fs.folderSurveyCardHtml(VIEW({ narrative: ND(PRICED, RUN({ stale: true })) }));
-  assert.match(text(host.querySelector('[data-fs-narr-stale]')), /a newer walk found these files/);
+  assert.match(text(host.querySelector('[data-fs-narr-stale]')), /newer file detail found these files/);
 });
 
 test('the press posts once and repaints from the re-read', async () => {

@@ -20,7 +20,7 @@ from resource_explorer.surveyors.filesystem.walk_extensions import looks_secret
 
 WORDS = {
     "no_profile": "no units: no layout profile is chosen for this file system",
-    "no_walk": "no units: no walk has kept per-file rows yet, so walk first",
+    "no_walk": "no units yet: detail every file first",
     "not_run": "no units: the layout check has not been run yet",
     "measured_nothing": "no units: the newest layout check measured nothing ({reason})",
     "none": "no units recognised",

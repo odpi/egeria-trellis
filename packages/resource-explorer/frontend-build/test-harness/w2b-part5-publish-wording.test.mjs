@@ -1,7 +1,7 @@
 /** Behavior: W2b part 5, Curate Publish table and wording (F-5, F-8, F-10, K-2, K-3). SYNTHETIC data only.
  *
  *  Real start-view.js, ui-cards.js and publish.js against a jsdom DOM; only fetch is stubbed.
- *  - K-2/K-3: a card whose press runs the walk first names it "Walk the folders" and says its cost beside the press;
+ *  - K-2/K-3: a card whose press runs the walk first names it "Detail every file" and says its cost beside the press;
  *  - F-8: the "need you" tile says "nothing needs you" in words, never "∅ 0";
  *  - F-10: a file system with no survey report says its folder is cataloged and no report is published yet.
  *  (The Publish table's rows and the scope box have their own tests: curate-publish-table, native-stalled-actions.)
@@ -19,11 +19,11 @@ const card = (kind, slug, extra = {}) => ({ kind, slug, status: [], status_words
   in_flight: false, in_flight_words: '', last_activity_at: null, published: true, stale: { stale: false },
   button: { state: 'up_to_date', words: 'Up to date', enabled: false, in_flight: false }, ...extra });
 
-const COST = 'Walk the folders reads names, sizes and times: about 12 minutes, as its last run here';
+const COST = 'Detail every file reads names, sizes and times: about 12 minutes, as its last run here';
 const CARDS = {
   'filesystem/chain': card('filesystem', 'chain', { needs_attention: true,
     numbers: [{ label: 'kinds of data found', state: 'not_matched', value: null, words: 'not matched' }],
-    button: { state: 'match', words: 'Walk the folders, then Profile data files, then Match data classes · 3 steps', enabled: true,
+    button: { state: 'match', words: 'Detail every file, then Profile data files, then Match data classes · 3 steps', enabled: true,
       in_flight: false, run: 'filesystem_match', prerequisites: true, reads: COST, steps: [] } }),
   'filesystem/plain': card('filesystem', 'plain', { needs_attention: true,
     button: { state: 'match', words: 'Match data classes', enabled: true, in_flight: false, run: 'filesystem_match', steps: [] } }),
@@ -63,7 +63,7 @@ const cardOf = (host, key) => host.querySelector(`[data-start-card="${key}"]`);
 test('K-2/K-3: the walk a chain adds is named as the workbench names it, and its cost sits beside the one press', async () => {
   const { host } = await mount();
   const press = cardOf(host, 'filesystem/chain').querySelector('[data-start-press]');
-  assert.match(text(press.querySelector('button')), /^Walk the folders, then Profile data files/);
+  assert.match(text(press.querySelector('button')), /^Detail every file, then Profile data files/);
   assert.doesNotMatch(text(press), /Measure beside/);
   assert.equal(text(press.querySelector('[data-start-press-cost]')), COST);
   assert.equal(press.querySelectorAll('button').length, 1, 'the cost is words, not a second press');

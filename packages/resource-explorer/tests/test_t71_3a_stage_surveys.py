@@ -211,7 +211,7 @@ def test_candidates_read_the_hash_walk_not_the_newest_walk_and_say_which():
     assert got["older_than_newest"] is True and [f["path"] for f in got["files"]] == ["a.csv", "b.csv"]
     said = wf.words({"state": got["state"], "run_id": got["run_id"], "newest_run_id": got["newest_run_id"],
                      "older_than_newest": True, "added": 2})
-    assert said.startswith("hashes from the walk of 2026-11-02; the newest walk (2026-11-05) kept none")
+    assert said.startswith("hashes from the file detail of 2026-11-02; the newest file detail (2026-11-05) kept none")
 
 
 def test_a_file_changed_or_gone_since_the_hash_walk_is_refused_as_stale():

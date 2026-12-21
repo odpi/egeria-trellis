@@ -747,14 +747,14 @@ def _check_filesystem(registry, slug: str, opts: dict, **_) -> Answer:
                       details=[f"method not available for a {protocol} file system yet (local paths only)"])
     runs = registry.list_filesystem_walk_runs(slug)
     if not runs:
-        lead = ("Egeria leads this survey and RE keeps no walk" if _egeria_leads(registry, fs)
-                else "RE keeps no walk of this file system to compare with")
+        lead = ("Egeria leads this survey and RE keeps no file detail" if _egeria_leads(registry, fs)
+                else "RE keeps no file detail of this file system to compare with")
         return Answer(COULD_NOT_TELL, "nothing compared", details=[lead])
     since = _egeria_surveyed_since(registry, slug, str(runs[0].get("run_id") or ""))
     if since:
-        again = "Walk the folders beside Egeria's survey" if _egeria_leads(registry, fs) else "Survey again"
-        why = (f"Egeria surveyed it at {since[:16]}, after RE's newest walk, and RE keeps no walk of that survey; "
-               f"{again} gives RE a new walk to compare with")
+        again = "Detail every file" if _egeria_leads(registry, fs) else "Survey again"
+        why = (f"Egeria surveyed it at {since[:16]}, after RE's newest file detail, and RE keeps none for that survey; "
+               f"{again} gives RE new file detail to compare with")
         return Answer(COULD_NOT_TELL, "nothing compared", details=[why])
     root = Path(fs.local_mount_point).expanduser()
     if not root.is_dir():
@@ -790,14 +790,14 @@ def _check_filesystem(registry, slug: str, opts: dict, **_) -> Answer:
     levels = "the top folder" if depth == 1 else "the top two folder levels"
     compared = (f"{len(files)} file(s) directly in {levels} and {len(folders)} first-level folder(s), "
                 f"listed at most {bounds()['filesystem_entries']:,} entries")
-    basis = (f"the walk of {walk['run_id'][:16]}; folders by name and the files directly in them: a gone folder is "
+    basis = (f"the file detail of {walk['run_id'][:16]}; folders by name and the files directly in them: a gone folder is "
              "seen, a new folder only by its files, so a new empty folder is not seen")
     level = f"{levels} (files directly there: path, size, modified time); changes deeper down are not seen"
     if details:
         return Answer(CHANGED, compared, level=level, details=details, basis=basis)
     if added and capped:
         return Answer(COULD_NOT_TELL, compared, basis=basis,
-                      details=[(f"{len(added)} file(s) here are not in the stored walk, which stopped at a limit, so "
+                      details=[(f"{len(added)} file(s) here are not in the stored file detail, which stopped at a limit, so "
                                 "whether they are new cannot be told")])
     return Answer(UNCHANGED, compared, level=level, basis=basis)
 

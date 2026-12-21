@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 log = logging.getLogger(__name__)
@@ -46,8 +46,10 @@ PRICE_KEY = "filesystem_price_line:"
 ANY, RE_LEADS, EGERIA_LEADS = "any", "re", "egeria"
 
 
-#: W2b part 5 (K-2): the walk has one name wherever it is offered, the workbench's press: "Walk the folders".
-WALK_SHORT = "Walk the folders"
+#: W2b part 5 (K-2): Resource Explorer's own pass over the files has one name wherever it is offered: "Detail every file".
+DETAIL_PRESS = "Detail every file"
+#: Where Egeria leads, Scouting's step submits Egeria's Folder Survey instead: a different action, so a different name.
+EGERIA_SURVEY_PRESS = "Run Egeria's folder survey"
 
 
 @dataclass(frozen=True)
@@ -61,21 +63,22 @@ class Step:
     analysis_id: str = ""   # the derived step, for kind "analysis"
     lead: str = ANY
     cost_class: str = ""    # when the step costs more than its catalog entry says (a walk that also reads content)
-    short: str = ""         # W2b part 5 (K-2): its name in a chain of other stages' steps ("Walk the folders"), else label
+    short: str = ""         # W2b part 5 (K-2): its name in a chain of other stages' steps ("Detail every file"), else label
+    egeria_label: str = ""  # its label where Egeria leads, when the press does something else there
 
 
 def _steps() -> dict[str, tuple[Step, ...]]:
     return {
         "scouting": (
             Step("check", "Check", "check", "resource_reachability"),
-            Step("walk", "Walk the folders (names, sizes and times only)", "press", "filesystem_inventory", press="survey",
-                 short=WALK_SHORT),
+            Step("walk", f"{DETAIL_PRESS} (names, sizes and times only)", "press", "filesystem_inventory", press="survey",
+                 short=DETAIL_PRESS, egeria_label=EGERIA_SURVEY_PRESS),
         ),
         "discovery": (
             Step("heads", "Narrative file heads", "press", "narrative_heads", press="survey", content="heads",
                  lead=RE_LEADS, cost_class="2+3"),
-            Step("measure", "Walk the folders beside Egeria's survey (with narrative heads)", "press", "narrative_heads",
-                 press="measure", content="heads", lead=EGERIA_LEADS, cost_class="2+3", short=f"{WALK_SHORT} (with narrative heads)"),
+            Step("measure", f"{DETAIL_PRESS} (owners and README heads)", "press", "narrative_heads",
+                 press="measure", content="heads", lead=EGERIA_LEADS, cost_class="2+3", short=DETAIL_PRESS),
             # T71-8d: what is in here, from the walk's names only: kinds of content, and the layouts the top folder
             # and its notable sub-folders resemble (a listing; nothing is chosen or promoted).
             Step("contents", "Kinds of content and layouts, per sub-folder", "press", "fs_layout_suggest",
@@ -111,7 +114,8 @@ def steps_for(stage: str, lead: str) -> list[Step]:
     if stage not in STEPS:
         raise ValueError(f"unknown stage {stage!r}: one of {', '.join(STAGES)}")
     here = lead or RE_LEADS
-    return [s for s in STEPS[stage] if s.lead in (ANY, here)]
+    steps = [s for s in STEPS[stage] if s.lead in (ANY, here)]
+    return [replace(s, label=s.egeria_label) if here == EGERIA_LEADS and s.egeria_label else s for s in steps]
 
 
 # ── Cost: what each step reads, from measured history or its caps ─────────────────────────────────────────────────
@@ -129,7 +133,7 @@ def _caps_words(step: Step) -> str:
     if step.kind == "check":
         return "one folder check and one access check; opens no file"
     if step.kind == "analysis":
-        return "reads the last walk's stored rows; opens no file"
+        return "reads the newest file detail; opens no file"
     if step.press in ("survey", "measure") and step.content == "heads":
         return (f"{walk}; reads at most {format_bytes(we.NARRATIVE_READ_BYTES)} of each of at most "
                 f"{we.NARRATIVE_MAX_READS:,} narrative files")
@@ -144,9 +148,9 @@ def _caps_words(step: Step) -> str:
         return (f"reads at most {format_bytes(fcm.SAMPLE_BYTES)} of each profiled file and {fcm.MAX_VALUES} values "
                 "per column; reads Egeria's data classes")
     if step.press == "discovery-contents":
-        return "reads the last walk's stored names and sizes; opens no file"
+        return "reads the names and sizes in the newest file detail; opens no file"
     if step.press == "read-narratives":
-        return (f"reads each narrative file the walk found whole, up to {format_bytes(we.NARRATIVE_MAX_FILE_BYTES)} "
+        return (f"reads each narrative file that was found, whole, up to {format_bytes(we.NARRATIVE_MAX_FILE_BYTES)} "
                 f"each, at most {we.NARRATIVE_MAX_READS:,} files")
     return ""
 
@@ -444,7 +448,7 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
 
 
 #: S8g B1: Match needs profiles, profiles need a walk, and no step can walk this file system here.
-CANNOT_WALK_WORDS = "needs a walk of the folders first, and none can be taken here"
+CANNOT_WALK_WORDS = "needs every file detailed first, and that cannot be done here"
 
 
 def match_prerequisite(registry, slug: str, files: int | None = None) -> dict | None:

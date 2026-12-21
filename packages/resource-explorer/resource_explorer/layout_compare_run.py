@@ -111,7 +111,7 @@ def gather_and_compare(registry, slug: str, profile_id: str, *, walker=lc.walk, 
     walked: dict = {}
 
     def walk_and_keep(root: str):
-        say("walking the folder")
+        say("reading the folder's names")
         here = walker(root)
         walked["fingerprint"] = here.fingerprint
         return here

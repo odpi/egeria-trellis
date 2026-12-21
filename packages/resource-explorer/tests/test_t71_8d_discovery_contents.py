@@ -63,7 +63,7 @@ def test_discovery_has_the_step_and_says_its_cost_from_its_limits():
 
     step = next(s for s in st.STEPS["discovery"] if s.id == "contents")
     assert (step.kind, step.press) == ("press", "discovery-contents")
-    assert st._caps_words(step) == "reads the last walk's stored names and sizes; opens no file"
+    assert st._caps_words(step) == "reads the names and sizes in the newest file detail; opens no file"
     from resource_explorer.filesystem_press import WHAT
 
     assert WHAT["discovery-contents"] == "Kinds of content and layouts"
@@ -108,7 +108,7 @@ def test_the_answer_is_kept_and_read_back_as_discoverys_lines(reg):
 def test_no_walk_is_a_refusal_and_the_line_says_what_is_needed(reg):
     with pytest.raises(dc.NothingToRead):
         dc.run(reg, "box", ranker=_fake_ranker())
-    assert dc.lines(reg, "box")[0] == "kinds of content and layouts: not looked at yet: walk the folders first"
+    assert dc.lines(reg, "box")[0] == "kinds of content and layouts: not looked at yet: detail every file first"
 
 
 def test_the_press_is_offered_only_when_the_server_would_run_it(reg):

@@ -217,7 +217,7 @@ export function publishTableHtml(table, signedIn, entityType = 'database', slugW
 /** The ONE press under a file system's table: Publish chosen measures, and what the last press ended with. */
 function publishChosenHtml(chosen, signedIn, said) {
   const off = !signedIn || chosen < 1;
-  const why = !signedIn ? SIGN_IN_WORDS : chosen < 1 ? PUBLISH_CHOSEN_NONE : 'Sends the chosen measures to Egeria in the walk\'s survey report, the same press as the Survey card\'s.';
+  const why = !signedIn ? SIGN_IN_WORDS : chosen < 1 ? PUBLISH_CHOSEN_NONE : 'Sends the chosen measures to Egeria in Resource Explorer\'s survey report, the same press as the Survey card\'s.';
   return `<div class="mt-s2 flex flex-wrap items-baseline gap-s3">
     <button type="button" data-publish-chosen title="${esc(why)}"${off ? ' disabled' : ''}
       class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[2px] text-caveat text-accent-ink disabled:cursor-default disabled:opacity-60">${esc(PUBLISH_CHOSEN)}</button>

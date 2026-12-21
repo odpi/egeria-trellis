@@ -7,7 +7,7 @@ The server's half, on a real-shaped file system (walked, with the catalogue's ow
   Explorer only"; a generic row says Egeria's general measure in words, while the published annotation keeps its words;
   a list (Survey price) stays in Resource Explorer and says so.
 * G-6 a profile's derived line does not repeat the conformance mark the chooser draws.
-* K-2 a chain that adds the walk names it "Walk the folders", the workbench's own press.
+* K-2 a chain that adds the walk names it "Detail every file", the workbench's own press.
 """
 from __future__ import annotations
 
@@ -106,9 +106,35 @@ def test_the_viewer_filter_blanks_every_path_and_names_the_folder_in_words(tmp_p
 
 def test_a_chain_names_the_walk_as_the_workbench_does():
     from resource_explorer import step_prerequisites as sp
-    from resource_explorer.filesystem_stage_surveys import WALK_SHORT
+    from resource_explorer.filesystem_stage_surveys import DETAIL_PRESS
     from resource_explorer.step_prerequisites import step_by_id
 
-    assert sp._step_dict(step_by_id("walk"))["label"] == WALK_SHORT == "Walk the folders"
-    assert sp._step_dict(step_by_id("measure"))["label"].startswith(WALK_SHORT)
+    assert sp._step_dict(step_by_id("walk"))["label"] == DETAIL_PRESS == "Detail every file"
+    assert sp._step_dict(step_by_id("measure"))["label"].startswith(DETAIL_PRESS)
     assert sp._step_dict(step_by_id("profile"))["label"] == "Profile data files", "a step with no short name keeps its own"
+
+
+def test_item_9_no_screen_text_offers_the_old_press_names():
+    """One name for the press, "Detail every file": none of the three old names is left in the page scripts or the server."""
+    from pathlib import Path
+
+    import resource_explorer
+
+    root = Path(resource_explorer.__file__).parent
+    files = [p for p in root.rglob("*.py")] + [p for p in (root / "web/static/next").rglob("*.js") if "dist" not in p.parts]
+    old = ("walk the folders", "measure beside egeria's survey", "run the folder survey first")
+    left = [f"{p.relative_to(root)}: {o}" for p in files for o in old if o in p.read_text(encoding="utf-8").lower()]
+    assert not left, left
+
+
+def test_item_9_where_egeria_leads_scouting_names_egerias_own_survey():
+    """Scouting's press submits Egeria's survey where Egeria leads, so it does not carry the name of RE's own pass."""
+    from resource_explorer.filesystem_stage_surveys import DETAIL_PRESS, steps_for
+
+    def label(stage, lead, step):
+        return next(s.label for s in steps_for(stage, lead) if s.id == step)
+
+    assert label("scouting", "re", "walk").startswith(DETAIL_PRESS)
+    assert label("scouting", "", "walk").startswith(DETAIL_PRESS)
+    assert label("scouting", "egeria", "walk") == "Run Egeria's folder survey"
+    assert label("discovery", "egeria", "measure").startswith(DETAIL_PRESS)

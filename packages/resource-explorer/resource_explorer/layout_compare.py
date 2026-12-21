@@ -775,7 +775,7 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
                                          " (computed from Egeria's counts)" if egeria.score_from_counts else "")},
                "resource_explorer_parity": {"score": mine[names.CONFORMANCE_SCORE], "checked": mine[names.CHECKED_COUNT],
                                             "violations": mine[names.VIOLATION_COUNT],
-                                            "formula": "the same formula, over Resource Explorer's walk"}},
+                                            "formula": "the same formula, over Resource Explorer's own reading of the folder"}},
            "unreadable_directories": here.unreadable}
     if egeria.checked_count is not None and egeria.checked_count != mine[names.CHECKED_COUNT]:
         out["count_note"] = (f"Egeria checked {egeria.checked_count} entries and Resource Explorer "

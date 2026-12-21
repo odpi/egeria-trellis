@@ -18,7 +18,7 @@ export const LAYOUT_PROFILE_CAP = 5;
 
 export const LAYOUT_WORDS = {
   heading: 'Layout profiles',
-  basis: "Checks the names and sizes on the newest walk against the layout profiles you choose. No file is opened and no content is read; the result stays here and is never published.",
+  basis: "Checks the names and sizes in the newest file detail against the layout profiles you choose. No file is opened and no content is read; the result stays here and is never published.",
   choose: (cap) => `Choose how this file system should be laid out (up to ${cap})`,
   scored: 'checks conformance',
   yours: 'yours',
@@ -37,10 +37,10 @@ export const LAYOUT_WORDS = {
   unsaved: (n) => `${n} selected · not saved yet`,
   signInToSave: 'Save is off: sign in to save a choice',
   saveHelp: 'Stores your choice for this file system. Nothing is checked until you press Check layout.',
-  checkHelp: "Checks the newest walk's file names and sizes against the saved profiles. Opens no file; stores the result here; publishes nothing.",
+  checkHelp: "Checks the newest file detail's names and sizes against the saved profiles. Opens no file; stores the result here; publishes nothing.",
   checkOffNone: 'Check layout is off: choose at least one profile and save the choice',
   checkOffUnsaved: 'Check layout is off: save the choice first',
-  checkOffWalk: 'Check layout is off: no walk has kept its per-file rows yet',
+  checkOffWalk: 'Check layout is off: detail every file first',
   notRun: 'not checked yet',
   notRead: 'the stored result could not be read',
   readFailed: (why) => `the layout profiles could not be read: ${why}`,
@@ -54,7 +54,7 @@ export const LAYOUT_WORDS = {
   startsOrName: "Or, if this is the right folder, check that folder's name.",
   startsNotTried: (n) => `${n} more place${n === 1 ? ' was' : 's were'} not tried.`,
   contentNote: 'not checked: no file content is read',
-  cappedNote: 'the walk was capped, so this is the walked part only',
+  cappedNote: 'the file detail stopped at a limit, so this is the part it reached',
   more: (n) => `and ${n} more`,
   moreGroups: (n) => `and ${n} more finding group${n === 1 ? '' : 's'} not shown`,
 };
@@ -203,7 +203,7 @@ export function layoutResultHtml(step) {
   const absent = r.state === 'not_established' || r.state === 'not_applicable' || r.state === 'nothing_found';
   const { blocks } = parseBlocks(r);
   const walk = dayOf(v.asOf);
-  const frame = [walk ? `from the walk of ${walk}` : '', v['Files Walked'] !== undefined && v['Files Walked'] !== '' ? `${num(Number(v['Files Walked']))} files walked` : '',
+  const frame = [walk ? `from the file detail of ${walk}` : '', v['Files Walked'] !== undefined && v['Files Walked'] !== '' ? `${num(Number(v['Files Walked']))} files detailed` : '',
     v['Walk Capped'] === 'yes' ? W.cappedNote : '', v['Reach Words'] || '', 'names and sizes only · no file opened · nothing published']
     .filter(Boolean).join(' · ');
   const summaryLine = r.summary ? `<div data-fs-layout-summary class="ml-s3">${esc(r.summary)}</div>` : '';
@@ -407,10 +407,10 @@ export function folderLinksHtml(ui) {
 export const COMPARE_WORDS = {
   heading: 'Compare with Egeria',
   basis: "compares Egeria's newest folder survey of this folder with Resource Explorer's own check of the same layout · reads "
-    + 'only what Resource Explorer holds and walks the folder · writes nothing to Egeria · paths stay here',
+    + "only what Resource Explorer holds and reads the folder's names · writes nothing to Egeria · paths stay here",
   readFailed: (why) => `the comparison could not be read: ${why}`,
   compare: 'Compare with Egeria', comparing: 'Comparing…',
-  compareHelp: "Reads Egeria's newest folder survey report as Resource Explorer stored it, walks the folder, and compares the "
+  compareHelp: "Reads Egeria's newest folder survey report as Resource Explorer stored it, reads the folder's names, and compares the "
     + 'findings. Writes nothing to Egeria.',
   signIn: 'sign in to compare',
   asOf: (when, report) => `as of ${when || 'a time not recorded'}${report ? ` · Egeria's survey of ${report}` : ''} · a past result, not the folder now`,
@@ -433,7 +433,7 @@ export const COMPARE_WORDS = {
   caughtBy: (c) => `${c.rule || 'a rule not named'} on ${c.folder || 'a folder not named'}`,
   only: { egeria: 'Egeria only', resource_explorer: 'Resource Explorer only' },
   fromCheck: (when) => `from Resource Explorer's check of ${when}`,
-  runSurvey: "Run Egeria's folder survey (Walk the folders, on Scouting) with layout analysis and change detection on, then compare again",
+  runSurvey: "Run Egeria's folder survey (on Scouting) with layout analysis and change detection on, then compare again",
   /** The press's input is missing (step_prerequisites): said beside it; the press then asks before running it first. */
   prereqLine: (why) => `${why} · Compare offers to run Egeria's folder survey first`,
   prereqTitle: (words) => `${String(words).replace(/ · \d+ steps$/, '')}?`,
@@ -589,7 +589,7 @@ export const UNITS_WORDS = {
   readFailed: (why) => `the recognised units could not be read: ${why}`,
   show: (n) => `show ${num(n)}`,
   more: (n) => `and ${num(n)} more`,
-  from: (walk) => `from the walk of ${walk}`,
+  from: (walk) => `from the file detail of ${walk}`,
   notChosen: 'no longer chosen',
   basis: 'from names only · stays in Resource Explorer · nothing published',
 };
@@ -717,11 +717,11 @@ export const SUGGEST_WORDS = {
   heading: 'Suggested from names',
   press: 'Suggest from names',
   pressing: 'Suggesting…',
-  pressHelp: "Ranks the layout profiles against the newest walk's file names. Opens no file; chooses nothing; publishes nothing.",
-  pressOffWalk: 'Suggest is off: no walk has kept its per-file rows yet',
+  pressHelp: "Ranks the layout profiles against the newest file detail's names. Opens no file; chooses nothing; publishes nothing.",
+  pressOffWalk: 'Suggest is off: detail every file first',
   notRun: 'not suggested yet: press Suggest from names',
   notRead: 'the stored suggestions could not be read',
-  namesRead: (date) => `names read from the walk of ${date}`,
+  namesRead: (date) => `names read from the file detail of ${date}`,
   choose: 'Choose',
   chosen: 'chosen',
   chooseHelp: (ids) => `Add ${ids.join(' and ')} to this file system's saved choice (nothing else changes)`,

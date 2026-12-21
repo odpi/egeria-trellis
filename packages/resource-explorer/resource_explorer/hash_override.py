@@ -147,7 +147,7 @@ def offer(registry, slug: str, identity=None) -> dict:
     runs = registry.list_filesystem_walk_runs(slug)
     run = runs[0] if runs else None
     if run is None:
-        out["why_not"] = "no walk with its per-file rows yet"
+        out["why_not"] = "no file detail yet"
         return out
     # Summed by the database: the page asks this on load, and a large tree's per-file rows are many
     files, to_read = registry.filesystem_walk_state_totals(slug, run["run_id"], we.OVER_BUDGET)
@@ -157,7 +157,7 @@ def offer(registry, slug: str, identity=None) -> dict:
         return out
     press = _lead_press(registry, slug)
     if press is None:
-        out["why_not"] = "no walk can be taken here (a remote source, or a path nobody can read)"
+        out["why_not"] = "the files cannot be detailed here (a remote source, or a path nobody can read)"
         return out
     ceil = ceiling()
     rate = _measured_rate(registry, slug)

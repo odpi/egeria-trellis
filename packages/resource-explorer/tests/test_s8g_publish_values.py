@@ -123,7 +123,7 @@ def test_a3_a_walk_with_no_narrative_file_says_nothing_to_read_with_its_date(reg
     monkeypatch.setattr(narrative_docs, "files_to_read", lambda registry, slug: (WALK_AT, []))
     row = _rows(registry, "narrative_docs")["narrative_docs"]
     assert row["value"] is None and row["absence"] == "not_applicable"
-    assert row["absence_words"] == "nothing to read · the walk of 2026-12-14 found no narrative file"
+    assert row["absence_words"] == "nothing to read · the file detail of 2026-12-14 found no narrative file"
     assert "Not run" not in row["why_not"]
 
 

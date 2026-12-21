@@ -51,7 +51,7 @@ test("the newer of RE's walk and Egeria's Folder Survey is the tile's", async ()
   assert.equal(app.newerSurvey(null, null), null);
   const host = globalThis.document.createElement('div');
   host.innerHTML = app.surveyTilesHtml('x', DEFS, null, walk);
-  assert.match(text(host.querySelector('[data-tile-key="last_survey"]')), /Resource Explorer walk · stopped at its limit/,
+  assert.match(text(host.querySelector('[data-tile-key="last_survey"]')), /detailed by Resource Explorer · stopped at its limit/,
     "RE's own walk reads as before");
 });
 

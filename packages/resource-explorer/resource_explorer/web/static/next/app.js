@@ -6102,7 +6102,7 @@ export function enrichmentAnalysisCardStateKey(row) {
  *  system what it reads and that it publishes nothing. A disabled press keeps the title that says why it is off. */
 export function analysisRunTitle(kind = state.resourceType, name = runTitleName()) {
   return `Queues this one analysis on ${name}. Watch it in Activity; the card redraws when it ends.${
-    kind === 'filesystem' ? " Runs over the last walk's kept rows; publishes nothing." : ''}`;
+    kind === 'filesystem' ? " Runs over the newest file detail; publishes nothing." : ''}`;
 }
 function runTitleName() {
   const p = selectedProject();
@@ -6758,7 +6758,7 @@ export function newerSurvey(reWalk, egeria) {
 /** What the "last survey" tile says under its figure for a folder survey. */
 const folderSurveySub = (walk) => (walk.kind === 'egeria_folder_survey'
   ? "Egeria's Folder Survey"
-  : 'Resource Explorer walk' + (walk.capped ? ' · stopped at its limit' : ''));
+  : 'detailed by Resource Explorer' + (walk.capped ? ' · stopped at its limit' : ''));
 
 /** An analysis row whose last run failed, or whose run just now failed to start: the rows that "need you". */
 export function analysisNeedsYou(slug, row) {

@@ -1,6 +1,6 @@
 /** Behavior: T71-8c, one vocabulary, and each stage shows its own steps (SYNTHETIC data only).
  *  The real fs-survey.js card against a jsdom DOM; only fetch is stubbed. Pinned:
- *    - each stage's one survey press reads "Run the <Stage> survey", and the walk's press is "Walk the folders";
+ *    - each stage's one survey press reads "Run the <Stage> survey", and the walk's press is "Detail every file";
  *    - each stage page shows the card's presses of that stage only. W2b part 3 (F-2): every other stage's press is one
  *      line under "From other stages…" with a link to the stage that owns it (the "Run one step…" fold of buttons is
  *      gone: it drew the same row on Discovery and Assessment, only reordered);
@@ -77,8 +77,8 @@ for (const [stage, want] of Object.entries(EXPECT)) {
 test('the walk is a step named for what it does', async () => {
   globalThis.localStorage?.clear?.();
   const host = await mount('scouting');
-  assert.equal(text(host.querySelector('[data-fs-act="survey"]')), 'Walk the folders');
-  assert.match(host.querySelector('[data-fs-act="survey"]').title, /^Walks every file's name, size and time/);
+  assert.equal(text(host.querySelector('[data-fs-act="survey"]')), 'Detail every file');
+  assert.match(host.querySelector('[data-fs-act="survey"]').title, /^Lists every file's name, size and time/);
 });
 
 test('W2b part 3: Discovery and Assessment show different press sets', async () => {

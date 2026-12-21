@@ -139,7 +139,7 @@ A proposal, such as a component in Architecture Recovery, carries a **confidence
 
 ### Where it lives: "local · not published" and "published as <you>"
 
-- **local · not published**: RE holds it and Egeria does not. The file-system walk measures read "kept here · not published to Egeria", and a repository's tags read "□ saved · will publish". (the exact words "local · not published" were not seen on a screen on 2026-10-28, not re-verified)
+- **local · not published**: RE holds it and Egeria does not. The file detail of a file system reads "the per-file detail stays in Resource Explorer · measures can be chosen for Egeria on Curate", and a repository's tags read "□ saved · will publish". (the exact words "local · not published" were not seen on a screen on 2026-10-28, not re-verified)
 - **published as <you>**: Egeria has it, written under your user id: notes read "as peterprofile" for a signed-in user of that name. Someone else's rating or note reads "<person>'s · waiting for them". (the words "published as" were not seen on a screen on 2026-10-28, not re-verified)
 
 ### Decisions in Curate
@@ -424,9 +424,9 @@ Everything in sections 3 and 4 was written for a repository first: **＋ Find re
 
 A file system is registered with a **host** and a **container path** (remote mechanisms are not built, see section 10). Its **Survey & analyses** tab, read on the file system `loading_bay`, shows these sections in order:
 
-- **FOLDER SURVEY**, with the reach line: "✓ Egeria can read /deployments/loading-bay · verified 2026-10-25 · led by Egeria's Folder Survey", and **Check again**. The presses are **Survey**, **Measure beside Egeria's survey**, **Publish these measures to Egeria**, **Profile data files**, **Derive**, **Read narrative files** and **Match data classes**. The price line reads "Egeria's Folder Survey leads here: its run time is Egeria's and is not priced by Resource Explorer; Resource Explorer's last walk beside it saw 134 files". It also says "Egeria writes a file-name CSV inside its container on every Egeria-led survey; Resource Explorer never reads, stores or shows it."
+- **FOLDER SURVEY**, with the reach line: "✓ Egeria can read /deployments/loading-bay · verified 2026-10-25 · led by Egeria's Folder Survey", and **Check again**. The presses are **Run Egeria's folder survey**, **Detail every file** (what it adds to Egeria's survey and its cost are on the line under it), **Publish these measures to Egeria**, **Profile data files**, **Derive**, **Read narrative files** and **Match data classes**. The price line reads "Egeria's Folder Survey leads here: its run time is Egeria's and is not priced by Resource Explorer; Resource Explorer's last file detail has 134 files". It also says "Egeria writes a file-name CSV inside its container on every Egeria-led survey; Resource Explorer never reads, stores or shows it."
 - Counts (Files, Folders, Total size, File types, Unclassified, Last modified, Inaccessible), **FILE TYPES** and **FILE EXTENSIONS**.
-- **WALK MEASURES**: "walked to the end of every folder it entered", "per-file rows kept · 134 files", "kept here · not published to Egeria", then Deepest level, Folders with files, Owners, Groups, World-readable, Modes, "Not walked" and "133 files hashed (SHA-256) · files over 10.0 MB are not hashed".
+- **FILE DETAIL**: "reached the end of every folder it entered", "per-file rows kept · 134 files", "the per-file detail stays in Resource Explorer · measures can be chosen for Egeria on Curate", then Deepest level, Folders with files, Owners, Groups, World-readable, Modes, "Not entered" and "133 files hashed (SHA-256) · files over 10.0 MB are not hashed".
 - **HEAVIEST FOLDERS** and **BY DEPTH**.
 - **FOLDERS THAT DESCRIBE THEMSELVES**: each folder with the file that describes it and its first words, marked "a proposal · confirm it on Curate".
 - **NARRATIVE FILES, READ IN FULL**: "each passage is stated by its file · a proposal, never a fact, until a person confirms it", "kept in Resource Explorer's search index · not published to Egeria".
