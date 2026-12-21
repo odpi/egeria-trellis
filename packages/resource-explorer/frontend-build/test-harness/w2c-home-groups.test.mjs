@@ -81,6 +81,13 @@ test('Needs you is grouped by the press its rows carry, each group with its coun
   assert.equal(host.querySelector('[data-start-group="survey_again"]').open, true);
 });
 
+test('a resource never surveyed has a group of its own, with the words of its press', async () => {
+  const { groupItems } = await import('../../resource_explorer/web/static/next/start-groups.js');
+  const cards = { new1: { button: { state: 'overview', words: 'Get a quick overview' } }, old: { button: PRESS.survey_again } };
+  const groups = groupItems([{ key: 'old' }, { key: 'new1' }], (k) => cards[k]);
+  assert.deepEqual(groups.map((g) => [g.id, g.words, g.items.length]), [['overview', 'Get a quick overview', 1], ['survey_again', 'Survey again', 1]]);
+});
+
 test('a long group shows its first rows, then all of them', async () => {
   const { host } = await mount(Array.from({ length: 9 }, (_, i) => [`r${i}`, 'publish']));
   const rows = () => host.querySelectorAll('[data-start-group="publish"] [data-start-card]').length;

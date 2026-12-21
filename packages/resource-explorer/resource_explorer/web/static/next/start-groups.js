@@ -42,8 +42,8 @@ export const GROUP_WORDS = {
   changed: 'what it needs has changed since you chose it',
 };
 
-const ORDER = ['review', 'survey_again', 'reimport', 'match', 'publish'];
-const WORDS = { review: 'Review', survey_again: 'Survey again', reimport: 'Re-import', match: 'Match data classes', publish: 'Publish',
+const ORDER = ['review', 'overview', 'survey_again', 'reimport', 'match', 'publish'];
+const WORDS = { review: 'Review', overview: 'Get a quick overview', survey_again: 'Survey again', reimport: 'Re-import', match: 'Match data classes', publish: 'Publish',
   could_not_read: 'Could not read' };
 
 /** The group a card is in: { id, words }. Its one press names it, so a group's heading and its rows' presses agree. */
