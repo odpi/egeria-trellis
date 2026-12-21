@@ -255,3 +255,20 @@ def test_a_surveyed_and_published_card_with_no_description_is_not_ticked(registr
         conn.execute("UPDATE file_systems SET last_surveyed_at = ?, egeria_asset_guid = ? WHERE slug = ?", (RUN, "g-1", "disk"))
     for card in (ss.card(registry, "filesystem", slug) for slug in ("disk", "share")):
         assert not (card["needs_attention"] and card["button"]["state"] == ss.UP_TO_DATE), card["button"]
+
+
+# ── a question counts either step that can answer it (project owner, 2026-12-21) ──
+
+@pytest.mark.parametrize("ran", ["fs_layout_signals", "fs_layout_suggest"])
+def test_the_folder_structure_question_is_answered_by_either_step(registry, ran):
+    _walk(registry, "disk", RUN, [_row("a")])
+    _library_step(registry, ran, "measured", "a structure was recognised")
+    registry.record_step_run("disk", ran, RUN, entity_type="filesystem")
+    env = _answer(registry, "Q-0104")
+    assert env.answerable and [f.analysis_id for f in env.facts if f.is_known] == [ran]
+
+
+def test_the_narrative_question_is_answered_by_the_first_lines_the_walk_read(registry):
+    _walk(registry, "disk", RUN, [_row("README.md")], folder_narratives=[{"folder": "", "file": "README.md", "title": "T"}])
+    env = _answer(registry, "Q-0105")
+    assert env.answerable and [f.analysis_id for f in env.facts if f.is_known] == ["narrative_heads"]

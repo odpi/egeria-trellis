@@ -232,9 +232,8 @@ class TestAnOrphanAnalysisWarns:
         # library steps are no longer orphans: their declarations name the questions they answer.
         # fs_layout_conformance (F1 step 2) names no question yet: the question catalog is the owner's, so it is a known
         # orphan until the owner registers one for it.
-        # narrative_heads (T71-3a) is read from the walk and names no question yet, for the same reason.
-        # fs_layout_suggest (RE layout L2) likewise names no question yet.
-        assert orphans == {"semantic_suggestions", "fs_layout_conformance", "fs_layout_suggest", "narrative_heads"}, orphans
+        # narrative_heads and fs_layout_suggest answer Q-0105 and Q-0104 (project owner, 2026-12-21).
+        assert orphans == {"semantic_suggestions", "fs_layout_conformance"}, orphans
 
 
 # ---------------------------------------------------------------- rule 5: retired and merged rows
@@ -407,15 +406,15 @@ class TestTheCommittedCsvGeneratesTheNumbersInThePrBody:
         fs = {e["id"]: e for e in out["filesystem_questions"]}
         # built in Files build steps 5 and 7 and answered from their runs (C1, 2026-11-19), and in steps 6 and 7
         # (2026-10-28): no longer gaps
-        for qid, name in (("Q-0101", "file_profiles"), ("Q-0105", "narrative_docs")):
+        for qid, names in (("Q-0101", ["file_profiles"]), ("Q-0105", ["narrative_docs", "narrative_heads"])):
             assert fs[qid]["answering"]["kind"] == "analysis", qid
-            assert fs[qid]["answering"]["analysis_ids"] == [name], qid
+            assert fs[qid]["answering"]["analysis_ids"] == names, qid
         # the repository copy of Q-0105 is still the CSV's own gap
         assert {e["id"]: e for e in out["repo_questions"]}["Q-0105"]["answering"]["kind"] == "gap"
         assert fs["Q-0102"]["answering"]["kind"] == "analysis"
         assert fs["Q-0102"]["answering"]["analysis_ids"] == ["fs_change_rates"]
         assert fs["Q-0104"]["answering"]["kind"] == "analysis"
-        assert fs["Q-0104"]["answering"]["analysis_ids"] == ["fs_layout_signals"]
+        assert fs["Q-0104"]["answering"]["analysis_ids"] == ["fs_layout_signals", "fs_layout_suggest"]
 
     def test_the_merge_targets_name_what_they_absorbed(self, generated):
         rows, _, _ = generated
