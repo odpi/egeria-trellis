@@ -491,7 +491,7 @@ class ScoutingOverview(BaseModel):
     docs_scope: str = ""
     homepage_source: str = ""
     homepage_scope: str = ""
-    # The project says it now lives in another repository, or is archived (resource_explorer/project_moved.py); None = neither.
+    # Its own details point to another repository, or it is archived (resource_explorer/project_moved.py); None = neither.
     moved: dict | None = None
     security_and_analysis: dict = {}
     deployments_count: int = 0
@@ -625,7 +625,7 @@ async def get_scouting_overview(slug: str) -> ScoutingOverview:
         # fallback for repos surveyed before that step existed.
         homepage=(project.homepage_url or stats.get("homepage") or ""),
         **_docs_overview_fields(registry, project),
-        moved=project_moved.notice(registry, project),
+        moved=project_moved.page_notice(registry, project),
         security_and_analysis=security_and_analysis,
         deployments_count=stats.get("deployments_count") or 0,
         latest_deployment_at=stats.get("latest_deployment_at") or "",

@@ -1,10 +1,10 @@
-/** Behaviour: the "has moved" line in a repository's header and on its Home row, and what its one press does. */
+/** Behaviour: the line that points to another repository in a repository's header and on its Home row, and what its one press does. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { makeDomEnvironment, ensureLoaderRegistered } from './dom-harness.mjs';
 
 const text = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : null);
-const MOVED = { state: 'moved', to: 'lfn-cnti/certification', url: 'https://github.com/lfn-cnti/certification', slug: '', words: 'This project has moved to lfn-cnti/certification' };
+const MOVED = { state: 'moved', to: 'lfn-cnti/certification', url: 'https://github.com/lfn-cnti/certification', slug: '', words: 'This project is archived. Its homepage is' };
 
 async function dom() {
   const env = makeDomEnvironment(); ensureLoaderRegistered();
@@ -20,7 +20,7 @@ test('one line, a link and one press: add it, or open it when it is already here
   const { host } = await dom();
   const { movedLineHtml } = await import('/static/next/project-moved.js');
   host.innerHTML = movedLineHtml(MOVED);
-  assert.equal(text(host), 'This project has moved to lfn-cnti/certification · Add the new one');
+  assert.equal(text(host), 'This project is archived. Its homepage is lfn-cnti/certification · Add it');
   assert.equal(host.querySelector('a').getAttribute('href'), MOVED.url);
   host.innerHTML = movedLineHtml({ ...MOVED, slug: 'cert' });
   assert.equal(text(host.querySelector('button')), 'Open it');
@@ -48,7 +48,7 @@ test('the Home row says it above the reason', async () => {
   const sv = await import('/static/next/start-view.js');
   const card = { kind: 'repo', slug: 'old', numbers: [], status: [], needs_you: [], button: { state: 'up_to_date', words: 'Up to date', enabled: false }, moved: MOVED };
   host.innerHTML = sv.cardBodyHtml(card, {}, { layout: 'list' });
-  assert.match(text(host), /^This project has moved to lfn-cnti\/certification · Add the new one/);
+  assert.match(text(host), /^This project is archived. Its homepage is lfn-cnti\/certification · Add it/);
   host.innerHTML = sv.cardBodyHtml({ ...card, moved: undefined }, {}, { layout: 'list' });
   assert.equal(host.querySelector('[data-moved]'), null);
 });

@@ -989,11 +989,11 @@ def _repo(registry, slug: str) -> dict:
     status = [_part("surveyed", when)] if when else ([] if surveyed else [_part("not surveyed yet")])
     if _attr(p, "last_indexed_at"):
         status.append(_part("made searchable", p.last_indexed_at))
-    moved = _read("whether the project has moved", lambda: project_moved.notice(registry, p), "repo", slug)
+    moved = _read("whether the project points to another one", lambda: project_moved.notice(registry, p), "repo", slug)
     return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": [], "to_review": 0, "to_send": 0,
             "guid": _attr(p, "egeria_asset_guid"), "description": _attr(p, "description"), "surveyed_at": when,
             "moved": None if moved == COULD_NOT_READ else moved,
-            "unread": ["whether the project has moved"] if moved == COULD_NOT_READ else []}
+            "unread": ["whether the project points to another one"] if moved == COULD_NOT_READ else []}
 
 
 def _open_data(registry, slug: str, store=None) -> dict:
