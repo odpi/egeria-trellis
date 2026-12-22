@@ -9,7 +9,7 @@ Trellis is two applications (plus an emerging preview, Trellis Studio) that sit 
   repositories today) into Egeria, and answers questions about them.
 - **Egeria Advisor (EA)** answers questions about Egeria itself and runs Egeria reports, with a
   retrieval corpus over the Egeria code bases and documentation.
-- **Trellis Studio** (an emerging preview in the 6.3 Tech Preview) is a third web app on port 8840. It runs natively only
+- **Trellis Studio** (an emerging preview) is a third web app on port 8840. It runs natively only
   (there is no Studio image and it is not in the demo compose), has no service account, and uses the same
   `TRELLIS_JWT_SECRET` and Egeria sign-in as RE and EA. This document is about RE and EA; Studio's setup is in
   `QUICKSTART.md` and `packages/studio/.env.example`, and §3.4 and §5 note where it differs.
@@ -133,11 +133,11 @@ This is the `trellis` optional runtime: three containers (`trellis-re-web`, `tre
 
 ### 2.1 Images
 
-Either pull the multi-arch images CI publishes on every merge to `main`:
+Either pull the multi-arch images published with the release:
 
 ```
-ghcr.io/dwolfson/trellis-resource-explorer:main
-ghcr.io/dwolfson/trellis-egeria-advisor:main
+ghcr.io/odpi/trellis-resource-explorer:6.4.0
+ghcr.io/odpi/trellis-egeria-advisor:6.4.0
 ```
 
 or build them on the box from the trellis checkout (`make images`, about six minutes with a warm
