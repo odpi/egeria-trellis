@@ -61,10 +61,18 @@ def test_the_record_profile_and_results_come_from_what_is_stored_with_no_portal_
     assert dists and all(d["state"] and d["words"] for d in dists)
     profiled = [d for d in dists if d["state"] == "profiled"]
     assert profiled and all(isinstance(d["rows"], int) for d in profiled)
-    # never a column's values or a row: the CSV's own cells are not anywhere in what a step is given
+    # never a column's values or a row: the CSV's own cells are not anywhere in what a step is given, except a place code
+    # column's codes (up to 50), which the scope facts keep by design ("Leeds" and "York" in the city column)
     text = json.dumps(got)
-    for cell in ("Ada", "ada@example.org", "bo@example.org", "Leeds"):
+    for cell in ("Ada", "ada@example.org", "bo@example.org"):
         assert cell not in text, cell
+    places = [c for d in dists for c in (d.get("scope_facts") or {}).get("columns") or [] if c.get("kind") == "place_code"]
+    kept = {code for c in places for code in c.get("codes") or []}
+    for d in dists:
+        for c in (d.get("scope_facts") or {}).get("columns") or []:
+            if c.get("kind") != "place_code":
+                assert not kept & set(map(str, c.values())), c
+    assert "Leeds" in kept
     assert all(set(d) <= {"name", "format", "state", "words", "rows", "sample_ratio", "scope_facts"} for d in dists)
     assert got["results"]["od_cadence_kept"]["state"] and got["results"]["od_cadence_kept"]["summary"]
     # a result's measures: the analysis's own named keys only, and none of them dropped
