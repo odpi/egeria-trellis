@@ -24,7 +24,7 @@ from test_open_data import FakeTransport, reg, store  # noqa: E402,F401
 
 from resource_explorer.open_data import dataset_questions  # noqa: E402
 
-LICENCE, CADENCE, PROFILE = "od_licence_usable", "od_cadence_kept", "od_profile"
+LICENCE, CADENCE, PROFILE, SCOPE = "od_licence_usable", "od_cadence_kept", "od_profile", "od_scope"
 
 
 def _fixture_catalogue(*, built=True, wired=None):
@@ -32,7 +32,7 @@ def _fixture_catalogue(*, built=True, wired=None):
     absence = NS(sentence=lambda key: {"nothing_found": "Measured: the source states nothing for this question.",
                                        "not_measured": "Not measured: nothing has run yet."}.get(key, key))
     return {a: NS(id=a, answers_questions=wired, declaration=NS(built=built, absence=absence))
-            for a in (LICENCE, CADENCE, PROFILE)}
+            for a in (LICENCE, CADENCE, PROFILE, SCOPE)}
 
 
 def _bare(reg, slug):
@@ -74,7 +74,7 @@ def a_reader_with_a_purpose(monkeypatch):
 def test_an_analysis_that_is_not_built_reads_no_reader_yet(reg, store, dataset):
     _bare(reg, dataset["slug"])
     res = _build(reg, store, dataset, _fixture_catalogue(built=False))
-    assert [q["state"] for q in _rows(res).values()] == ["no_reader"] * 3 and res["answered"] == 0
+    assert [q["state"] for q in _rows(res).values()] == ["no_reader"] * 4 and res["answered"] == 0
 
 
 # ── (2) built, not wired: partial, and not counted as the answer ─────────────
@@ -242,7 +242,7 @@ def test_the_route_serves_the_stored_result_after_a_run_and_only_known_states(re
     url = f"/api/open-data/datasets/{dataset['slug']}/questions"
     before = served.get(url).json()
     assert {q["state"] for q in before["questions"]} <= SERVED_STATES and before["answered"] == 0
-    assert [q["state"] for q in before["questions"] if q["kind"] == "open_data"] == ["unrun"] * 3
+    assert [q["state"] for q in before["questions"] if q["kind"] == "open_data"] == ["unrun"] * 4
     _set_licence(reg, dataset["slug"], "cc0-1.0")
     _run(reg, dataset, LICENCE)
     after = served.get(url).json()
@@ -269,6 +269,6 @@ def test_the_catalogue_wires_the_three_built_checks_and_not_the_work_list_entrie
     from resource_explorer.open_data import analyses
 
     declared = analyses._declared()
-    assert [declared[a].answers_questions for a in (LICENCE, CADENCE, PROFILE)] == [True, True, True]
+    assert [declared[a].answers_questions for a in (LICENCE, CADENCE, PROFILE, SCOPE)] == [True] * 4
     assert [declared[a].answers_questions for a in ("external_data_scout", "external_data_refresh", "external_data_profile")] == [False] * 3
-    assert all(declared[a].declaration.built for a in (LICENCE, CADENCE, PROFILE))
+    assert all(declared[a].declaration.built for a in (LICENCE, CADENCE, PROFILE, SCOPE))

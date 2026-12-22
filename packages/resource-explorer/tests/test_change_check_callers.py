@@ -129,7 +129,7 @@ def _egeria_survey(registry, at):  # noqa: F811
                                          report_at=at, read_at=at, annotations=[{"guid": "a1", "annotation_type": "X"}])
 
 
-@pytest.mark.parametrize("outcome, again", [("egeria_verified", "Measure beside Egeria's survey"), ("expected_reachable", "Measure beside Egeria's survey"),
+@pytest.mark.parametrize("outcome, again", [("egeria_verified", "Detail every file"), ("expected_reachable", "Detail every file"),
                                             ("", "Survey again")])
 def test_after_egerias_own_survey_an_older_walk_finds_no_change_again(registry, share, outcome, again):  # noqa: F811
     if outcome:
@@ -143,7 +143,7 @@ def test_after_egerias_own_survey_an_older_walk_finds_no_change_again(registry, 
     assert _card(registry)["stale"]["stale"] is False, "the survey clears it"
     got = cc.run_check(registry, "filesystem", "share")
     assert got["result"] == cc.COULD_NOT_TELL, "not the same change against the same old walk"
-    assert "RE keeps no walk of that survey" in got["details"][0] and again in got["details"][0]
+    assert "RE keeps none for that survey" in got["details"][0] and again in got["details"][0]
     card = _card(registry)
     assert card["stale"]["stale"] is False and card["change_check"]["result"] == cc.COULD_NOT_TELL
 
@@ -298,6 +298,7 @@ def test_the_repositorys_button_is_disabled_with_the_reason_before_any_press(rep
     from resource_explorer.web.app import app
 
     headers = {"Authorization": "Bearer " + create_access_token(user_id="alice", egeria_token="t")}
+    repo.set_disposition_for_entity("repo", "r", "investigating")   # out of date counts once it is taken on
     asked = _access(monkeypatch, False)
     b = TestClient(app).get("/api/start/repo/r", headers=headers).json()["button"]
     assert (b["state"], b["enabled"], b["refused"]) == (ss.SURVEY_AGAIN, False, True)
@@ -308,6 +309,7 @@ def test_the_repositorys_button_is_disabled_with_the_reason_before_any_press(rep
 
 
 def test_who_may_start_is_asked_only_where_the_button_starts_a_repository_survey(repo, share):
+    repo.set_disposition_for_entity("repo", "r", "investigating")   # out of date counts once it is taken on
     asked = []
 
     def ask(entity_type, slug):

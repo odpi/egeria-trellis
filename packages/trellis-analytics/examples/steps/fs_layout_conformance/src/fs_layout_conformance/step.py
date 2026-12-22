@@ -315,7 +315,10 @@ def check_profile(profile_id: str, listing: Path, work: Path, dirs: list[str] | 
         except (OSError, ValueError) as exc:
             block["_kept"] = {"profile": None, "configuration": None, "findings": None, "unreadable": str(exc)[:200]}
         block["_kept"].update(kept_units(out))
-    block.update({"declares_conformance": True, "state": "checked", "score": s["score"], "headline": conformance.headline(s),
+    # Zero findings of zero checked entries is no verdict: no score, and never "100% conformant".
+    judged = s["checked"]["total"] > 0 or s["findings_total"] > 0
+    block.update({"declares_conformance": True, "state": "checked", "score": s["score"] if judged else None,
+                  "headline": conformance.headline(s) if judged else NOTHING_CHECKED_WORDS,
                   "checked": s["checked"]["total"], "conformant": s["conformant"], "findings_total": s["findings_total"],
                   "by_kind_status": s["findings_by_kind_status"], "not_checked_files": s["not_checked_files"],
                   "content_fields": "not checked: no file content is read",
@@ -362,6 +365,9 @@ def kept_units(out: Path) -> dict:
     if n > MAX_KEPT_UNITS:
         return {"units": None, "units_too_many": n}
     return {"units": units}
+
+
+NOTHING_CHECKED_WORDS = "nothing was checked: this layout covers nothing in this folder"
 
 
 def _summary(blocks: list[dict]) -> str:
@@ -439,6 +445,12 @@ def run(inputs) -> list[dict]:
         # No chosen profile could be judged at this folder: no score, and no number of findings.
         del value["Findings"]
         return [{"scope": slug, "state": "not_established", "value": value, "reason": NOT_HERE_WORDS,
+                 "summary": "not measured · " + _summary(blocks) + caveat}]
+    if checked and all(b["score"] is None for b in checked):
+        # Every checked profile had no rule for anything here, recognise-only ones beside it or not: no score, and no
+        # number of findings.
+        del value["Findings"]
+        return [{"scope": slug, "state": "not_established", "value": value, "reason": NOTHING_CHECKED_WORDS,
                  "summary": "not measured · " + _summary(blocks) + caveat}]
     if not checked:
         # Only recognition-only profiles were chosen: said as such, never as conformant, never with a score.

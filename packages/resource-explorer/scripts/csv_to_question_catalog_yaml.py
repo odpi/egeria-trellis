@@ -844,7 +844,7 @@ PER_TYPE_ANSWERING_OVERRIDES: dict[str, dict[str, dict[str, str]]] = {
     # CSV row stays the repository's (or the database's) answer; only the filesystem copy is replaced.
     _NARRATIVE_Q: {
         "filesystem": {
-            "Answering Analysis": "narrative_docs (the narrative files the walk found, read in full: files, sections and passages; each passage a proposal stated by its file)",
+            "Answering Analysis": "narrative_docs (the narrative files the walk found, read in full: files, sections and passages; each passage a proposal stated by its file) + narrative_heads (their first lines, read by the walk)",
             "Answering Mechanism": 'Agent-Based Analysis + Human-Supplied',
             "Rationale/Source": (
                 'folder_narratives is sought proactively, read as evidence, and proposes — a document says what the '
@@ -852,7 +852,8 @@ PER_TYPE_ANSWERING_OVERRIDES: dict[str, dict[str, dict[str, str]]] = {
             ),
             "Catalog History": (
                 "2026-10-22: added: F11 of the Files brief (§2), owner pick 2026-10-20 (review §4); kinds filesystem and "
-                "repo (the open-data kind has no adapter yet). | 2026-11-19: C1: answered from the narrative_docs run; was GAP."
+                "repo (the open-data kind has no adapter yet). | 2026-11-19: C1: answered from the narrative_docs run; was GAP. | "
+                "2026-12-21: the heads the walk read answer it too."
             ),
         },
     },

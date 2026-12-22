@@ -27,7 +27,7 @@ The [Quick Start](user-docs/QUICK_START.md) goes through the same steps with che
 | Egeria platform | `https://localhost:9443`, view server `qs-view-server` | Sign-in, reports, dashboards and actions. |
 | Ollama | `http://localhost:11434` | Answers and planning. By default the models are `llama3.1:8b` for questions and `qwen2.5-coder:32b` for the planner. The model tier changes them. |
 | MLflow (optional) | `http://localhost:5025` | Tracking query metrics. It is on by default; turn it off if you do not run MLflow. |
-| Arize Phoenix (optional) | `http://localhost:6006` | Tracing. Off by default. |
+| Arize Phoenix (optional) | `http://localhost:6006` | Tracing. Off by default. It is a separate program: `uvx --from arize-phoenix==23.2.0 phoenix serve`. |
 
 The embedding model, `all-MiniLM-L6-v2`, is downloaded once from Hugging Face and then used offline.
 
@@ -73,7 +73,7 @@ Advisor reads settings in this order: the environment, then `.env`, then `adviso
 |---|---|---|
 | `ADVISOR_MODEL_TIER` | `dev`, `demo-gpu` or `demo-cpu`. Sets the models, context size and maximum answer length together. | `dev` |
 | `OLLAMA_BASE_URL` | Where Ollama is. | `http://localhost:11434` |
-| `OLLAMA_MODEL`, `OLLAMA_CODE_MODEL` | Override the tier's question model and code model. | `llama3.1:8b`, `codellama:13b` |
+| `OLLAMA_MODEL` | Overrides the tier's question model, which answers questions about code too. | `llama3.1:8b` |
 | `OLLAMA_TEMPERATURE` | Sampling temperature. | `0.3` (from `advisor.yaml`) |
 | `EMBEDDING_MODEL` | The sentence-embedding model. | `all-MiniLM-L6-v2` |
 
@@ -110,7 +110,7 @@ Planning work is kept in your home folder: plans under `egeria-plans/` and sessi
 | Key | Meaning | Default |
 |---|---|---|
 | `MLFLOW_ENABLE_TRACKING`, `MLFLOW_TRACKING_URI`, `MLFLOW_EXPERIMENT_NAME` | MLflow tracking. The `.env.example` shows port 5000; the code's default is 5025. | `true`, `http://localhost:5025`, `egeria-advisor` |
-| `PHOENIX_ENABLE`, `PHOENIX_COLLECTOR_ENDPOINT` | Phoenix tracing. | `false`, `http://localhost:6006` |
+| `PHOENIX_ENABLE`, `PHOENIX_COLLECTOR_ENDPOINT` | Phoenix tracing. | `false`, `http://localhost:6006/v1/traces` |
 | `ADVISOR_LOG_LEVEL` | Log level. | `INFO` |
 
 ### The web server script

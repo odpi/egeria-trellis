@@ -42,7 +42,8 @@ _HOST_RX = {k: re.compile(r'"' + re.escape(k) + r'":"([^"\\]*)"') for k in HOST_
 OTHER_HOST = "ci-runner-not-this-mac"
 
 
-CARD_KEYS_ADDED = ("stage_surveys", "start_lines", "discovery_contents")      # T71-8d: whether its press can run
+CARD_KEYS_ADDED = ("stage_surveys", "start_lines", "discovery_contents",       # T71-8d: whether its press can run
+                   "narrative_heads")                                       # W2c D5: the README step's own last result
 #: D2/D7: the walk records the mount it read (walk_limits.mount), shown under the card's limits and its extensions'
 #: copy. Its VALUES are the host's (apfs here, ext4 or overlay on a runner), so its keys are asserted and it is removed
 #: before the bytes are compared; nothing else in the limits changed.
@@ -51,10 +52,10 @@ MOUNT_AT = (("limits",), ("extensions", "limits"))
 #: D2/D7 bumped three steps; their version is named in the card's "step not installed here" sentence. The fixture keeps
 #: the versions it was recorded with: each new version is mapped back to its old one before the bytes are compared.
 STEP_VERSIONS_BUMPED = {"trellis-step-fs-activity 0.3.0": "trellis-step-fs-activity 0.2.1",
-                        "trellis-step-fs-duplicates 0.2.0": "trellis-step-fs-duplicates 0.1.1",
+                        "trellis-step-fs-duplicates 0.3.0": "trellis-step-fs-duplicates 0.1.1",
                         "trellis-step-fs-permissions 0.2.0": "trellis-step-fs-permissions 0.1.1",
                         # A layout that does not start at the folder is not scored: the step's version, and its description.
-                        "trellis-step-fs-layout-conformance 0.4.0": "trellis-step-fs-layout-conformance 0.3.0",
+                        "trellis-step-fs-layout-conformance 0.4.1": "trellis-step-fs-layout-conformance 0.3.0",
                         "never scored, and a layout that does not start at this folder is not checked here.": "never scored."}
 #: S8g D6: the walk's listing time, said apart from hashing's, in the walk's limits (the card's and its extensions').
 LIMIT_KEYS_ADDED = ("listing_seconds",)

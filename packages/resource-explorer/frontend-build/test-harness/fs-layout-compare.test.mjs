@@ -37,7 +37,7 @@ const RESULT = {
   known_gap: [{ gap: 5, owner: 'the project owner, then Egeria', path: 'campaign=x/notes.bin', kind: 'content-type', status: 'mismatch' }],
   disagreement: [{ finding_id: 'f3', violationType: 'UNEXPECTED_FILE', offendingPath: 'campaign=x/stray.txt', only: 'egeria' }],
   scores: { egeria: { score: 92, checked: 42, violations: 3, formula: EGERIA_FORMULA },
-    resource_explorer_parity: { score: 95, checked: 42, violations: 2, formula: 'the same formula, over Resource Explorer\'s walk' } },
+    resource_explorer_parity: { score: 95, checked: 42, violations: 2, formula: 'the same formula, over Resource Explorer\'s own reading of the folder' } },
   count_note: '',
   re_check: { state: 'checked', run_id: '2026-12-11T00:30:00+00:00', words: '' },
 };
@@ -119,7 +119,7 @@ test('a stored comparison: as of when it ran, counts with the lists on demand, b
   const eg = text(a.querySelector('[data-fs-compare-score="egeria"]'));
   const re = text(a.querySelector('[data-fs-compare-score="resource_explorer"]'));
   assert.equal(eg, `Egeria's score 92 (42 checked, 3 violations) · ${EGERIA_FORMULA}`);
-  assert.equal(re, "Resource Explorer's parity score 95 (42 checked, 2 violations) · the same formula, over Resource Explorer's walk");
+  assert.equal(re, "Resource Explorer's parity score 95 (42 checked, 2 violations) · the same formula, over Resource Explorer's own reading of the folder");
   assert.ok(a.querySelector('[data-fs-act="layout-compare"]'), 'the press is offered again');
   assert.deepEqual(writes(), [], 'loading the card writes nothing');
 });
@@ -131,7 +131,7 @@ test('an absence state is said in its own words, with no counts, and points at t
   assert.match(text(b.querySelector('[data-fs-compare-words]')), new RegExp(NO_FP_WORDS.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.equal(b.querySelector('[data-fs-compare-count]'), null, 'no counts for a comparison that did not run');
   assert.doesNotMatch(text(b), /0 disagreements?|Disagreement 0/);
-  assert.match(text(b.querySelector('[data-fs-compare-run-survey]')), /^Run Egeria's folder survey \(Walk the folders, on Scouting\)/);
+  assert.match(text(b.querySelector('[data-fs-compare-run-survey]')), /^Run Egeria's folder survey \(on Scouting\)/);
   assert.match(text(b.querySelector('[data-fs-compare-as-of]')), /^as of 2026-12-11 02:11 UTC/);
 });
 
@@ -336,6 +336,49 @@ test('a specification survey that found nothing says conforms; a folder with no 
   assert.match(text(b.querySelector('[data-fs-compare-words]')), /^· No layout: /);
   assert.doesNotMatch(text(b), /conforms ·|score/);
   assert.equal(b.querySelector('[data-fs-compare-spec-verdict]'), null);
+});
+
+// Egeria counts every violation and lists only the first maxPathViolations (100 by default, 0 allowed).
+const cappedRow = (total, listed) => {
+  const r = specRow(Array.from({ length: listed }, (_, i) => ({ violationType: KINDS[i % 2], offendingPath: `run-${i}.dat`, ruleId: 'r' })));
+  r.result.scores.egeria.violations = total;
+  return r;
+};
+
+test('150 violations with 100 listed: the total is 150, and the kinds are of the first 100', async () => {
+  const { host } = await setUp(CMP([cappedRow(150, 100)]));
+  const a = row(host, 'alpha-sweep');
+  assert.match(text(a.querySelector('[data-fs-compare-spec-verdict="violations"]')), /^Egeria: 150 violations/);
+  assert.match(text(a.querySelector('[data-fs-compare-listed-of]')), /first 100 of its 150 violations/);
+  assert.equal(text(a.querySelector('[data-fs-compare-spec-types] summary')), 'By kind, of the first 100 listed');
+  assert.deepEqual([...a.querySelectorAll('[data-fs-compare-spec-type]')].map(text), [`${KINDS[0]} · 50`, `${KINDS[1]} · 50`], 'no kind reads 0');
+});
+
+test('40 violations with none listed never reads as conforms or as none found', async () => {
+  const { host } = await setUp(CMP([cappedRow(40, 0)]));
+  const a = row(host, 'alpha-sweep');
+  assert.equal(a.querySelector('[data-fs-compare-spec-verdict="conforms"]'), null);
+  assert.match(text(a.querySelector('[data-fs-compare-spec-verdict="violations"]')), /^Egeria: 40 violations/);
+  assert.match(text(a.querySelector('[data-fs-compare-listed-of]')), /lists none of its 40 violations/);
+  assert.equal(a.querySelector('[data-fs-compare-spec-types]'), null);
+  assert.equal(a.querySelector('[data-fs-compare-count="egeria_findings"]'), null);
+});
+
+test('no recorded count and an empty list is not said to conform; a whole list has no cut-short line', async () => {
+  const { host } = await setUp(CMP([cappedRow(null, 0), { ...cappedRow(3, 3), profile_id: 'beta-dataset' }]));
+  assert.ok(row(host, 'alpha-sweep').querySelector('[data-fs-compare-spec-verdict="not_recorded"]'));
+  assert.equal(row(host, 'beta-dataset').querySelector('[data-fs-compare-listed-of]'), null);
+});
+
+test('a comparison with a cut-short list draws what is not in it apart from Disagreement', async () => {
+  const result = { ...RESULT, counts: { ...RESULT.counts, not_listed: 1, egeria_listed: 100 },
+    not_listed: [{ violationType: 'UNEXPECTED_FILE', offendingPath: 'late.dat', only: 'resource_explorer' }],
+    scores: { ...RESULT.scores, egeria: { ...RESULT.scores.egeria, violations: 150 } } };
+  const { host } = await setUp(CMP([{ ...STORED, counts: result.counts, result }]));
+  const a = row(host, 'alpha-sweep');
+  assert.match(text(a.querySelector('[data-fs-compare-listed-of]')), /first 100 of its 150/);
+  assert.equal(text(a.querySelector('[data-fs-compare-list="not_listed"] li')), 'late.dat · UNEXPECTED_FILE');
+  assert.doesNotMatch(text(a.querySelector('[data-fs-compare-count="disagreement"]')), /late\.dat/);
 });
 
 // Live check, 2026-12-20: Compare's input is an Egeria survey newer than the publish (step_prerequisites). The card says

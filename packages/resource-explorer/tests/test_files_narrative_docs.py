@@ -127,7 +127,7 @@ def test_text_with_no_heading_is_one_section():
 def test_with_no_walk_it_is_not_priced(registry, tmp_path):
     _register(registry, tmp_path)
     p = nd.price(registry, "tree")
-    assert p["priced"] is False and p["files"] is None and "no walk has looked" in p["words"]
+    assert p["priced"] is False and p["files"] is None and "narrative files have not been looked for yet" in p["words"]
     v = nd.view(registry, "tree")
     assert v["run"] is None and v["words"] == "not read yet"
 
@@ -218,7 +218,7 @@ def test_a_file_swapped_for_a_link_or_grown_past_the_limit_is_not_read(registry,
                                "binary": 0}
     assert out["stored"] == 0
     words = nd.run_words(out)
-    assert "0 files read in full" in words and "grown past the size limit since the walk" in words
+    assert "0 files read in full" in words and "grown past the size limit since the file was listed" in words
     assert "no longer a plain file" in words
 
 
@@ -329,7 +329,7 @@ def test_the_routes_price_refuse_and_run(api, registry, tmp_path, monkeypatch, s
     assert client.get("/api/filesystems/ghost/narrative-docs", headers=headers).status_code == 404
     fs = _register(registry, _tree(tmp_path))
     r = client.post("/api/filesystems/tree/narrative-docs", headers=headers)
-    assert r.status_code == 409 and "No walk has looked" in r.json()["detail"]
+    assert r.status_code == 409 and "Narrative files have not been looked for yet" in r.json()["detail"]
     _walk(registry, fs)
     assert client.get("/api/filesystems/tree/narrative-docs", headers=headers).json()["price"]["files"] == 2
     monkeypatch.setattr(nd, "default_store", lambda: store)

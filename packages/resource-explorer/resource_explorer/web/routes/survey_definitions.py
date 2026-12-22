@@ -323,7 +323,7 @@ def list_definitions() -> list[dict]:
 
 
 #: What a card says when no catalog question is scoped to its definition (the absence is shown, not filtered).
-NO_CATALOG_QUESTION_WORDS = "no catalog question yet · run from Survey & analyses"
+NO_CATALOG_QUESTION_WORDS = "no catalog question yet · run from the survey tab"
 
 
 @router.get("/{entity_type}/{slug}/candidates")
@@ -521,12 +521,12 @@ async def list_candidates(
         # Brief section 9: which analyses each definition runs, read from the definition's own
         # `re_analysis_step` properties mapped through the adapter, never from a list kept by hand.
         from resource_explorer.surveyors.analysis_catalog_reader import get_analyses as _get_analyses
-        from resource_explorer.workflows.stage_page import analyses_run_by_definition
+        from resource_explorer.workflows.stage_page import analyses_run_by_definition, source_steps_of
 
         _catalog_entries = [a for a in _get_analyses(entity_type, include_egeria_live=False)
                             if a.get("action") != "publish"]
         _analysis_names = {a["id"]: a.get("name", "") or a["id"] for a in _catalog_entries}
-        _source_steps = adapter.analysis_source_steps() if adapter.analysis_source_steps else {}
+        _source_steps = source_steps_of(adapter, entity_type)
 
         class _DocStep:
             __slots__ = ("qualified_name", "display_name", "description", "executes_at", "re_analysis_step")
@@ -708,6 +708,17 @@ async def list_candidates(
                 cand["last_run_via"] = best["qualified_name"]
                 cand["last_run_engine_note"] = best.get("last_run_engine_note", "")
 
+        # A definition nobody ran as one survey, whose steps ran on their own (a file system's stage survey presses
+        # them one by one): "not yet run" beside their results was false. How many ran, and the newest, are said.
+        newest_run: dict[str, str] = {}
+        for step_key, ran_at in _reg._step_run_times(entity_type, slug):
+            newest_run.setdefault(step_key, ran_at)
+        for cand in detailed:
+            own_steps = step_sets.get(cand["qualified_name"])
+            ran = [newest_run[k] for k in own_steps or () if k in newest_run]
+            if ran and not cand.get("last_run_at"):
+                cand["steps_run"] = {"ran": len(ran), "of": len(own_steps), "newest": max(ran)}
+
         # Extends the registry's own repo-wide-publish fallback (see
         # get_survey_definition_last_activity's docstring) to candidates that
         # only got a last_run_at just above, via composite propagation, not a
@@ -879,6 +890,16 @@ def _start_override_run(registry, entity_type: str, slug: str,
             status_code=400,
             detail="A credential for this run needs both a user and a password; the password alone is not enough.",
         )
+    # Tested before anything starts, like a login that is to be saved.
+    from resource_explorer.credential_check import CredentialCheckError, check_run_credential
+
+    database = registry.get_database(slug, allow_unreadable=True) if entity_type == "database" else None
+    try:
+        if database is not None:
+            check_run_credential(database, body.db_user, body.db_pwd)
+    except CredentialCheckError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
     ran_as = {"user": body.db_user, "scope": OVERRIDE_SCOPE}
     activity_id = log_survey(
         registry, entity_type=entity_type, entity_slug=slug, entity_name=slug,
@@ -1160,7 +1181,7 @@ async def run_survey_definition_route(entity_type: str, slug: str,
         existing = await asyncio.to_thread(_find_in_flight, registry, entity_type, slug, body.survey_definition_ref)
         if existing:
             return _in_flight_409(RunAlreadyInFlight(existing, in_flight_words(existing, slug)), entity_type)
-        return _start_override_run(registry, entity_type, slug, body)
+        return await asyncio.to_thread(_start_override_run, registry, entity_type, slug, body)
 
     try:
         return await asyncio.to_thread(enqueue_definition_run, registry, entity_type, slug, _params(body),

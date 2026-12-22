@@ -3820,7 +3820,7 @@ filesystem_analyses:
       package: trellis-step-fs-duplicates
       entry_point: fs_duplicates
       step: fs_duplicates
-      version: 0.2.0
+      version: 0.3.0
       kind: step
       source: ods
       credential_tier: none
@@ -3904,7 +3904,7 @@ filesystem_analyses:
       package: trellis-step-fs-layout-conformance
       entry_point: fs_layout_conformance
       step: fs_layout_conformance
-      version: 0.4.0
+      version: 0.4.1
       kind: step
       source: ods
       credential_tier: none
@@ -4357,7 +4357,7 @@ open_data_analyses:
         not_measured: 'Not measured: the licence check has not run on this dataset, so no licence has been judged against a purpose.'
         not_permitted: 'Not permitted: the source refused the read.'
         not_applicable: 'Not applicable: the dataset is not on a portal RE can read yet.'
-        nothing_found: 'Measured: the source states nothing for this question.'
+        nothing_found: 'Measured: no license was found in the publisher''s record.'
       extents:
       - name: summary
         fields: [licences_read]
@@ -4373,9 +4373,11 @@ open_data_analyses:
   - id: od_cadence_kept
     name: "Open Data Cadence Kept"
     description: >
-      Says whether a dataset is kept to the update cadence its publisher states (accrualPeriodicity), by comparing it with the modified
+      Says whether a dataset is kept to the update cadence its publisher states (accrualPeriodicity, or a portal's own frequency or
+      nhs_frequency field), by comparing it with the modified
       dates RE observed over the dataset's refresh history. One refresh is "not enough history (1 refresh)", never "kept"; no cadence
-      stated is nothing found; a cadence that is not an interval (irregular, continuous) is stated and not judged. It reads the stored
+      found in the record is nothing found; a cadence in a field this check does not read is "not read", with the field named; a cadence that is not an interval (irregular, continuous) is stated and not judged,
+      and so is one worded in a way this check cannot read. It reads the stored
       history: no portal call.
     resource_types: ["open_data"]
     intent: scouting
@@ -4403,7 +4405,7 @@ open_data_analyses:
         not_measured: 'Not measured: the cadence check has not run on this dataset, or its refresh history is too short to compare.'
         not_permitted: 'Not permitted: the source refused the read.'
         not_applicable: 'Not applicable: the dataset is not on a portal RE can read yet.'
-        nothing_found: 'Measured: the source states nothing for this question.'
+        nothing_found: 'Measured: no update cadence was found in the publisher''s record.'
       extents:
       - name: summary
         fields: [cadence_checks]
@@ -4411,6 +4413,54 @@ open_data_analyses:
         order: the dataset as a whole
         truncation: '{shown} of {total} summaries shown'
         token_cost: 48
+        citation: '{analysis} · {scope} · as of {as_of}'
+      confidence:
+        form: measured
+      scope: resource
+
+  - id: od_scope
+    name: "Open Data Scope"
+    description: >
+      Says what a dataset really covers: the period, its grain and gaps, and the place its own values show, beside the period and
+      place its publisher states. Read from the stored profile (run Open Data Profile first): no portal call. The period comes from
+      one named date column; placeholder dates such as 1900-01-01 and 9999-12-31 are left out and counted; a file read in part or
+      not read makes the period "at least" this, naming what was not read. A column dated by its name or look that cannot be
+      read without a guess is "could not tell", naming it; no column read as dates in a whole read is a real absence; nothing
+      read is "could not tell", never zero.
+    resource_types: ["open_data"]
+    intent: discovery
+    perspectives: ["all", "Steward"]
+    annotation_types: []
+    source: local
+    run_time: fast
+    availability: queued
+    answers_questions: true      # Q-0156, What does this dataset really cover?
+    action: survey
+    target_shape: whole_resource_only
+    recommended: false
+    egeria_registration:
+      candidate: false
+      native_process_ref: null
+    declaration:
+      built: true
+      result_kind: measure
+      measures:
+      - name: scope_found
+        unit: datasets
+        as_of: retrieved_at
+        value_field: scope_found
+      absence:
+        not_measured: 'Not measured: Open Data Profile has not run on this dataset, or none of its data was read.'
+        not_permitted: 'Not permitted: the source refused the read.'
+        not_applicable: 'Not applicable: the dataset is not on a portal RE can read yet.'
+        nothing_found: 'Measured: the data holds no date or place column.'
+      extents:
+      - name: summary
+        fields: [scope_found]
+        rows: 1
+        order: the dataset as a whole
+        truncation: '{shown} of {total} summaries shown'
+        token_cost: 64
         citation: '{analysis} · {scope} · as of {as_of}'
       confidence:
         form: measured
@@ -4449,7 +4499,7 @@ open_data_analyses:
         not_measured: 'Not measured: no distribution of this dataset has been profiled yet, so nothing has been summarised.'
         not_permitted: 'Not permitted: the source refused the read.'
         not_applicable: 'Not applicable: the dataset is not on a portal RE can read yet.'
-        nothing_found: 'Measured: the source states nothing for this question.'
+        nothing_found: 'Measured: the portal lists no files for this dataset.'
       extents:
       - name: summary
         fields: [distributions_profiled_summary]

@@ -167,6 +167,41 @@ def _publish_words(proof: dict) -> dict:
 NARRATIVES_SHOWN = 50
 
 
+def _hashing(ext: dict, carriers: list[dict], registry, slug: str) -> dict | None:
+    """The hashing summary to show: the newest walk's own when it hashed, else the newest earlier walk's that did and
+    whose rows are still kept, with `from_walk` (that walk's time). A lighter walk never hides an earlier hash pass."""
+    own = ext.get("hashing")
+    if own and own.get("coverage"):
+        return own
+    kept = registry.newest_filesystem_hash_pass(slug)
+    if own and not own.get("off"):
+        return _covered(own, registry, slug, kept if kept and kept["is_newest"] else None)
+    if kept is None:
+        return own
+    for r in carriers:
+        sd = r["survey_data"]
+        found = (sd.get("walk_extensions") or {})
+        run = found.get("run_id") or sd.get("surveyed_at") or r.get("surveyed_at") or ""
+        h = found.get("hashing")
+        if run == kept["run_id"] and h and not h.get("off"):
+            return {**_covered(h, registry, slug, kept), "from_walk": run}
+    return own
+
+
+def _covered(hashing: dict, registry, slug: str, run: dict | None) -> dict:
+    """A hashing summary with its coverage. A pass stored before the coverage was (2026-12-15) has none, and the page would
+    then say "0 files hashed" with no reason and never offer to go beyond the limits: it is counted from the pass's rows."""
+    if hashing.get("coverage") or run is None:
+        return hashing
+    from resource_explorer.surveyors.filesystem import walk_extensions as we
+
+    hashed_files, hashed = registry.filesystem_walk_state_totals(slug, run["run_id"], we.HASHED)
+    return {**hashing, "coverage": we.coverage_of_totals(
+        files=int(run["files"]), total=int(run["bytes"]), hashed_files=hashed_files, hashed=hashed,
+        over_budget=int(run.get("over_budget") or 0),
+        unreadable=registry.filesystem_walk_state_totals(slug, run["run_id"], we.UNREADABLE)[0])}
+
+
 def extensions_view(registry, slug: str) -> dict | None:
     """The newest walk's extensions (Files build step 1), whoever led the folder survey, or None when no walk measured them.
 
@@ -215,7 +250,7 @@ def extensions_view(registry, slug: str) -> dict | None:
         "folder_pair": folder_pair(ext.get("folders"), sd.get("total_directories"),
                                    capped=bool((sd.get("walk_limits") or {}).get("capped"))),
         "owners": ext.get("owners") if shown else None, "modes": ext.get("modes") if shown else None,
-        "ownership": ownership, "hashing": ext.get("hashing"),
+        "ownership": ownership, "hashing": _hashing(ext, carriers, registry, slug),
         "narratives_summary": ext.get("narratives"), "narratives": narratives[:NARRATIVES_SHOWN],
         "narratives_not_shown": max(0, len(narratives) - NARRATIVES_SHOWN),
         "not_walked_by_name": (sd.get("walk_limits") or {}).get("not_walked_by_name") or {},
@@ -228,7 +263,7 @@ def extensions_view(registry, slug: str) -> dict | None:
 
 def _egeria_counts_only(file_profiles: dict, egeria: dict | None) -> None:
     """W51: an Egeria-led Folder Survey ran but RE has walked nothing, so there is no file list to profile. "no walk yet ·
-    run the folder survey first" was false (it ran); the prerequisite is Measure beside, and the card points at it."""
+    run it first" was false (it ran); the prerequisite is Measure beside, and the card points at it."""
     from resource_explorer.surveyors.filesystem.file_profiles import EGERIA_COUNTS_ONLY_WORDS
 
     price = (file_profiles or {}).get("price")
@@ -256,7 +291,7 @@ def _walk_derived(registry, slug: str, fork) -> tuple[dict, dict]:
         price = _stored_prices(registry, slug, fork)["price"]
     except Exception as exc:  # noqa: BLE001
         log.warning("%s: the price line could not be read", slug, exc_info=True)
-        price = {"priced": False, "words": f"not priced · could not read the last walk: {type(exc).__name__}: {exc}"}
+        price = {"priced": False, "words": f"not priced · could not read the last run: {type(exc).__name__}: {exc}"}
     try:
         derived = walk_derived.derived_view(registry, slug)
     except Exception as exc:  # noqa: BLE001
@@ -285,7 +320,7 @@ def _measure_price(registry, slug: str, fork=None) -> dict:
         return _stored_prices(registry, slug, fork)["measure_price"]
     except Exception as exc:  # noqa: BLE001
         log.warning("%s: the measure-beside price could not be read", slug, exc_info=True)
-        return {"priced": False, "words": f"not priced · could not read the last walk: {type(exc).__name__}: {exc}"}
+        return {"priced": False, "words": f"not priced · could not read the last run: {type(exc).__name__}: {exc}"}
 
 
 def _narrative_docs(registry, slug: str) -> dict:
@@ -328,7 +363,33 @@ def _stage_surveys(registry, slug: str, fork, base: dict) -> dict:
 def _discovery_contents(registry, slug: str) -> dict:
     from resource_explorer import discovery_contents
 
-    return {"ready": discovery_contents.ready(registry, slug)}
+    ready = discovery_contents.ready(registry, slug)        # guarded where it is read
+    try:
+        kept = discovery_contents.view(registry, slug) or {}
+    except Exception as exc:  # noqa: BLE001 -- the folder survey card still renders
+        log.warning("%s: the kinds of content could not be read", slug, exc_info=True)
+        return {"ready": ready, "at": "", "error": f"could not read the kinds of content: {type(exc).__name__}: {exc}"}
+    return {"ready": ready, "at": kept.get("at") or "", **({"files": kept["files"]} if "files" in kept else {})}
+
+
+def _narrative_heads(registry, slug: str) -> dict | None:
+    """The newest walk that read narrative heads and what it found, None when none has: a later walk that read none does not
+    stand for it. A failed read is said on its own line; the card still renders."""
+    from resource_explorer.surveyors.filesystem import narrative_docs
+
+    try:
+        found = narrative_docs.newest_narratives(registry, slug)
+        if found is None:
+            return None
+        run, entries = found
+        row = (registry.newest_narratives_survey(slug) or {}).get("survey_data") or {}
+        stopped = bool(((row.get("walk_extensions") or {}).get("narratives") or {}).get("stopped_at_read_cap"))
+        return {"at": run, "stopped": stopped, "files_read": len(narrative_docs._files(entries)),
+                "folders": len({str(e.get("folder") or "") for e in entries if e.get("file")}),
+                "entries": entries[:NARRATIVES_SHOWN], "not_shown": max(0, len(entries) - NARRATIVES_SHOWN)}
+    except Exception as exc:  # noqa: BLE001
+        log.warning("%s: the narrative heads could not be read", slug, exc_info=True)
+        return {"error": f"could not read the narrative heads: {type(exc).__name__}: {exc}"}
 
 
 def folder_survey_view(registry, slug: str) -> dict:
@@ -345,7 +406,7 @@ def folder_survey_view(registry, slug: str) -> dict:
             "file_profiles": _file_profiles(registry, slug), "narrative_docs": _narrative_docs(registry, slug),
             "class_match": _class_match(registry, slug),
             # T71-8d: whether "Kinds of content and layouts" can run: the server's own read, so the card's press matches it.
-            "discovery_contents": _discovery_contents(registry, slug)}
+            "discovery_contents": _discovery_contents(registry, slug), "narrative_heads": _narrative_heads(registry, slug)}
     base["price"], base["derived"] = _walk_derived(registry, slug, fork)
     base["measure_price"] = _measure_price(registry, slug, fork)
     base["stage_surveys"] = _stage_surveys(registry, slug, fork, base)

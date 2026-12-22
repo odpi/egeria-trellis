@@ -86,10 +86,6 @@ onnx-tools = [
     "onnxruntime-tools>=1.7.0",  # Model optimization tools
 ]
 
-phoenix = [
-    "arize-phoenix>=5.0.0",  # the local collector server itself; matches resource-explorer's extra
-]
-
 [project.scripts]
 egeria-advisor = "advisor.cli.main:cli"
 egeria-advisor-web = "advisor.cli.main:web_command"

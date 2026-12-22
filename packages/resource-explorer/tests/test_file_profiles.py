@@ -383,7 +383,7 @@ def test_the_cost_line_before_any_run_and_after_one(registry, tmp_path):
 
 def test_no_walk_yet_says_so(registry, tmp_path):
     registry.register_filesystem(FileSystemEntity(slug="empty", display_name="E", local_mount_point=str(tmp_path)))
-    assert fp.price(registry, "empty")["words"] == "no walk yet · run the folder survey first"
+    assert fp.price(registry, "empty")["words"] == "not listed yet · detail every file first"
     with pytest.raises(fp.NothingToProfile):
         fp.run_file_profiles(registry.get_filesystem("empty"), registry)
 
@@ -522,7 +522,7 @@ def test_the_press_with_no_walk_is_409_with_the_words(api, registry, tmp_path):
     client, headers = api
     registry.register_filesystem(FileSystemEntity(slug="nowalk", display_name="N", local_mount_point=str(tmp_path)))
     r = client.post("/api/filesystems/nowalk/file-profiles", headers=headers)
-    assert r.status_code == 409 and "run the folder survey first" in r.json()["detail"]
+    assert r.status_code == 409 and "detail every file first" in r.json()["detail"]
 
 
 # ── 10. fix round 1 (Opus review, 2026-10-23) ────────────────────────────────────────────────────────────────────────

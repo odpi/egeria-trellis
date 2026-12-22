@@ -63,7 +63,7 @@ def test_discovery_has_the_step_and_says_its_cost_from_its_limits():
 
     step = next(s for s in st.STEPS["discovery"] if s.id == "contents")
     assert (step.kind, step.press) == ("press", "discovery-contents")
-    assert st._caps_words(step) == "reads the last walk's stored names and sizes; opens no file"
+    assert st._caps_words(step) == "reads the names and sizes in the newest file detail; opens no file"
     from resource_explorer.filesystem_press import WHAT
 
     assert WHAT["discovery-contents"] == "Kinds of content and layouts"
@@ -108,7 +108,7 @@ def test_the_answer_is_kept_and_read_back_as_discoverys_lines(reg):
 def test_no_walk_is_a_refusal_and_the_line_says_what_is_needed(reg):
     with pytest.raises(dc.NothingToRead):
         dc.run(reg, "box", ranker=_fake_ranker())
-    assert dc.lines(reg, "box")[0] == "kinds of content and layouts: not looked at yet: walk the folders first"
+    assert dc.lines(reg, "box")[0] == "kinds of content and layouts: not looked at yet: detail every file first"
 
 
 def test_the_press_is_offered_only_when_the_server_would_run_it(reg):
@@ -124,15 +124,25 @@ def test_the_press_is_offered_only_when_the_server_would_run_it(reg):
         return next(s for s in st.plan(reg, "box", fork)["stages"] if s["stage"] == "discovery")
 
     assert dc.ready(reg, "box") is False
-    assert folder_survey_view(reg, "box")["discovery_contents"] == {"ready": False}
+    assert folder_survey_view(reg, "box")["discovery_contents"] == {"ready": False, "at": ""}
     assert disc()["contents_press"] == ""
     reg.add_filesystem_walk_files("box", "2026-12-13T10:00:00", _tree())
     assert dc.ready(reg, "box") is True
-    assert folder_survey_view(reg, "box")["discovery_contents"] == {"ready": True}
+    assert folder_survey_view(reg, "box")["discovery_contents"] == {"ready": True, "at": ""}
     assert disc()["contents"] == ["kinds of content and layouts: not looked at yet"]
     assert disc()["contents_press"] == "discovery-contents"
     dc.run(reg, "box", ranker=_fake_ranker())
+    assert folder_survey_view(reg, "box")["discovery_contents"]["at"], "the row says when it was looked at"
     assert disc()["contents_press"] == "", "once it has run, the card's own press runs it again"
+
+
+def test_a_failed_read_of_the_kinds_of_content_is_one_row_not_the_whole_card(reg, monkeypatch):
+    from resource_explorer.folder_survey_view import folder_survey_view
+
+    monkeypatch.setattr(dc, "view", lambda *a: (_ for _ in ()).throw(OSError("gone")))
+    got = folder_survey_view(reg, "box")
+    assert got["discovery_contents"]["error"] == "could not read the kinds of content: OSError: gone"
+    assert got["stage_surveys"]["stages"], "the rest of the card is there"
 
 
 def test_the_discovery_plan_carries_the_lines(reg):

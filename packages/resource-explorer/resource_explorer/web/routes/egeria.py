@@ -272,6 +272,12 @@ class SurveyReportData(BaseModel):
     # False when no project_stats row exists: `health` then carries zeros that were never measured, and
     # the Next report view draws them as "not read" (PI-053).
     health_read: bool = False
+    # Why `dependencies` / `data_profiles` is empty ("" when it has rows): `none` (the step looked, and had something to
+    # look in), `unverified` (it ran and could not tell), `not_profiled` (data files found, none opened) or `not_run`
+    # (no run of the step is on record). A kept file-type survey does not prove that either step ran.
+    dependencies_absent: str = ""
+    data_files_absent: str = ""
+    data_files_found: int = 0
 
 
 class CatalogItemResult(BaseModel):
@@ -1052,6 +1058,28 @@ async def resync_apply(req: ResyncApplyRequest, request: Request) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+def _absent_state(outcomes, ran: bool) -> str:
+    from resource_explorer.step_outcome import NO_SIGNAL
+
+    return "not_run" if not ran else "none" if NO_SIGNAL in outcomes else "unverified"
+
+
+def _dependencies_absent(registry, slug: str) -> str:
+    """From the newest run of the dependency step: it records `no_signal` only when it had a file inventory to look in and
+    no manifest was there."""
+    rows = registry.query_step_runs(slug=slug, step_key="repo_dependency", entity_type="repo", limit=1)
+    return _absent_state((rows[0]["metrics"].get("outcomes") or ()) if rows else (), bool(rows))
+
+
+def _data_files_absent(registry, slug: str) -> tuple[str, int]:
+    """(state, data files found) from the metric row the data-file step writes on every path, its zeros included."""
+    m = registry.query_metrics(slug, "data_profile")
+    found = int(m.get("total_files") or 0)
+    if found:
+        return "not_profiled", found
+    return _absent_state(((m.get("detail") or {}).get("outcome"),), bool(m)), 0
+
+
 @router.get("/{slug}/survey-report", response_model=SurveyReportData)
 async def get_survey_report(slug: str) -> SurveyReportData:
     """Assemble survey report data entirely from SQLite — no Egeria connection needed.
@@ -1133,6 +1161,7 @@ async def get_survey_report(slug: str) -> SurveyReportData:
             annotation_count=latest_raw.get("annotation_count"),
         )
 
+    data_files_absent, data_files_found = ("", 0) if data_profiles else _data_files_absent(registry, project.slug)
     return SurveyReportData(
         slug=slug,
         display_name=project.display_name,
@@ -1147,6 +1176,9 @@ async def get_survey_report(slug: str) -> SurveyReportData:
         data_profiles=data_profiles,
         local_surveyed_at=local_surveyed_at,
         health_read=bool(stats),
+        dependencies_absent="" if dep_summary else _dependencies_absent(registry, project.slug),
+        data_files_absent=data_files_absent,
+        data_files_found=data_files_found,
     )
 
 

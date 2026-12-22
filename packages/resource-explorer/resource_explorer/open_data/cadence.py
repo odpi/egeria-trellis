@@ -25,12 +25,77 @@ _IRI = re.compile(r"^https?://purl\.org/cld/freq/([A-Za-z]+)/?$", re.IGNORECASE)
 _WORDS: dict[str, float | None] = {
     "daily": 1, "weekly": 7, "biweekly": 14, "bi-weekly": 14, "fortnightly": 14, "monthly": 30, "bimonthly": 61, "quarterly": 91,
     "semiannual": 182, "semiannually": 182, "biannual": 182, "semi-annual": 182, "annual": 365, "annually": 365, "yearly": 365,
+    "biennial": 730, "biennially": 730, "triennial": 1095, "triennially": 1095,
     "continuous": None, "continuously": None, "irregular": None, "as needed": None, "asneeded": None,
+    "as_needed": None, "continual": None, "not planned": None, "not_planned": None, "ad hoc": None, "ad-hoc": None,
 }
+
+#: Stated cadences known to name no interval, as opposed to words this module cannot read.
+NOT_INTERVALS = frozenset(w for w, days in _WORDS.items() if days is None)
 
 #: Words a portal puts in the cadence field that state none: read as no cadence stated, with the raw word noted (like E1-1's licence words).
 PLACEHOLDERS = frozenset({"unknown", "none", "n/a", "na", "tbd", "null", "nil", "not specified", "not stated", "unspecified",
-                          "not available", "other", "-", "?"})
+                          "not available", "not applicable", "other", "-", "?"})
+
+
+#: The fields of the publisher's record the cadence is read from, in order: DCAT's own, then two portals' own fields
+#: (`frequency`, open.canada.ca; `nhs_frequency`, opendata.nhs.scot).
+PORTAL_FIELDS = ("frequency", "nhs_frequency")
+READ_FIELDS = ("accrualPeriodicity", *PORTAL_FIELDS)
+_CADENCE_NAMES = ("frequency", "periodicity", "cadence")
+_SHOWN_MAX = 80
+
+
+def _local_name(key) -> str:
+    """The last part of a field name ("dct:accrualPeriodicity", "http://purl.org/dc/terms/accrualPeriodicity" -> "accrualPeriodicity")."""
+    return re.split(r"[/#:]", str(key))[-1]
+
+
+def _shown(value) -> str | None:
+    """A field's value for a sentence, or None when the field is empty or holds a placeholder (it then states no cadence)."""
+    if isinstance(value, list) and len(value) == 1:
+        value = value[0]
+    if isinstance(value, dict):
+        value = value.get("@id") or value.get("@value") or ("a structured value" if value else None)
+    elif isinstance(value, list):
+        value = "several values" if value else None
+    if value is None or isinstance(value, bool) or value == NOT_REPORTED:
+        return None
+    text = " ".join(str(value).split())
+    if not text or placeholder_of(text):
+        return None
+    return text if len(text) <= _SHOWN_MAX else text[:_SHOWN_MAX - 1] + "…"
+
+
+def stated_cadence(record, fields: tuple[str, ...] = READ_FIELDS) -> str | None:
+    """The cadence the record states, as written: the first of `fields` that holds plain text and is not a placeholder. When only
+    placeholders are there, the first of those (it states none, and the caller can say so); None when there is no plain text."""
+    if not isinstance(record, dict):
+        return None
+    texts = [v for v in (record.get(f) for f in fields) if isinstance(v, str) and v.strip() and v != NOT_REPORTED]
+    return next((t for t in texts if not placeholder_of(t)), texts[0] if texts else None)
+
+
+def unread_cadence_fields(record) -> list[tuple[str, str]]:
+    """The fields of a publisher's record that are NAMED like an update cadence and that the cadence check does not read, each with its
+    value for display: a portal's own field that is not one of `READ_FIELDS`, a CKAN extra, a prefixed or full-IRI `accrualPeriodicity`,
+    or one of `READ_FIELDS` that is not plain text. It interprets none of them: it is what lets the check say "not read" instead of
+    "not stated". Looks at the record's own fields, its CKAN `extras`, and a repository descriptor held in it; not at single files."""
+    if not isinstance(record, dict):
+        return []
+    fields = list(record.items())
+    fields += [(e.get("key"), e.get("value")) for e in record.get("extras") or [] if isinstance(e, dict)]
+    if isinstance(record.get("descriptor"), dict):
+        fields += list(record["descriptor"].items())
+    found: dict[str, str] = {}
+    for key, value in fields:
+        if not key or str(key).startswith("_") or (key in READ_FIELDS and value is record.get(key) and isinstance(value, str)):
+            continue
+        if any(n in _local_name(key).lower() for n in _CADENCE_NAMES):
+            shown = _shown(value)
+            if shown is not None:
+                found.setdefault(str(key), shown)
+    return list(found.items())
 
 
 def placeholder_of(raw) -> str | None:

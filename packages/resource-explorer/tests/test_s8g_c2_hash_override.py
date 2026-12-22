@@ -99,7 +99,7 @@ def _states(registry) -> dict:
 def test_nothing_is_offered_before_a_capped_pass(world):
     _registry, client, headers, _root = world
     o = client.get("/api/filesystems/share/hash-beyond-limits", headers=headers(CURATOR, "curator")).json()
-    assert o["offered"] is False and o["why_not"] == "no walk with its per-file rows yet"
+    assert o["offered"] is False and o["why_not"] == "no file detail yet"
 
 
 def test_the_offer_says_what_it_reads_how_long_where_from_and_the_ceiling(world):
@@ -299,3 +299,78 @@ def test_the_override_never_reads_a_changed_file_from_the_old_hash(world, monkey
     opened = _opened(monkeypatch)
     _execute_one(registry)
     assert first in opened, "a changed file is read again, never given its old hash"
+
+
+# ── a lighter walk after the hash pass ────────────────────────────────────────────────────────────────────────────────
+
+def _light_walk(registry, client, headers):
+    out = client.post("/api/filesystems/share/folder-survey", headers=headers(CURATOR, "curator"), json={"queued": True}).json()
+    assert out["status"] == "started", out
+    _execute_one(registry)
+
+
+def test_a_later_walk_that_did_not_hash_hides_neither_the_offer_nor_the_coverage(world):
+    from resource_explorer.folder_survey_view import extensions_view
+
+    registry, client, headers, _root = world
+    _capped_walk(registry, client, headers)
+    passed = registry.list_filesystem_walk_runs("share")[0]["run_id"]
+    before = extensions_view(registry, "share")["hashing"]
+    assert before["coverage"]["state"] == "capped" and "from_walk" not in before
+    _light_walk(registry, client, headers)
+    runs = registry.list_filesystem_walk_runs("share")
+    assert len(runs) == 2 and not runs[0]["hashed"] and registry.newest_filesystem_hash_pass("share")["is_newest"] is False
+    o = client.get("/api/filesystems/share/hash-beyond-limits", headers=headers(CURATOR, "curator")).json()
+    assert o["offered"] and o["can_press"] and o["files"] == FILES - 2
+    after = extensions_view(registry, "share")["hashing"]
+    assert after["from_walk"] == passed and after["coverage"] == before["coverage"]
+
+
+def test_going_beyond_the_limits_after_a_lighter_walk_hashes_what_was_left(world):
+    registry, client, headers, _root = world
+    first = _capped_walk(registry, client, headers)
+    _light_walk(registry, client, headers)
+    out = client.post("/api/filesystems/share/hash-beyond-limits", headers=headers(CURATOR, "curator"), json={}).json()
+    assert out["status"] == "started", out
+    _execute_one(registry)
+    states = _states(registry)
+    assert all(states[p] == we.HASHED for p in first if p != "secrets.env")
+    newest = registry.newest_filesystem_hash_pass("share")
+    assert newest["is_newest"] and int(newest["hashed"]) == FILES
+
+
+def test_the_newest_hash_pass_is_kept_however_many_lighter_walks_follow(world):
+    registry, client, headers, _root = world
+    _capped_walk(registry, client, headers)
+    kept = registry.list_filesystem_walk_runs("share")[0]["run_id"]
+    row = registry.list_filesystem_walk_files("share", kept)[0]
+    for i in range(we.WALK_RUNS_KEPT + 3):
+        registry.add_filesystem_walk_files("share", f"2027-01-0{i + 1}T00:00:00", [{**row, "hash_state": "hashing_off", "content_hash": ""}])
+    runs = [r["run_id"] for r in registry.list_filesystem_walk_runs("share")]
+    assert len(runs) == we.WALK_RUNS_KEPT + 1 and runs[-1] == kept
+
+
+@pytest.mark.parametrize("lighter_walk_after", [False, True])
+def test_a_capped_pass_stored_before_coverage_was_still_says_why_and_is_offered(world, monkeypatch, lighter_walk_after):
+    """A pass from before 2026-12-15 carries no coverage: the page said "0 files hashed", gave no reason and offered nothing."""
+    from resource_explorer import folder_survey_view as fsv
+
+    registry, client, headers, _root = world
+    _capped_walk(registry, client, headers)
+    whole = fsv.extensions_view(registry, "share")["hashing"]["coverage"]
+    assert whole["state"] == "capped"
+    listed = registry.list_filesystem_surveys
+
+    def as_stored_then(slug):
+        rows = listed(slug)
+        for r in rows:
+            ((r["survey_data"].get("walk_extensions") or {}).get("hashing") or {}).pop("coverage", None)
+        return rows
+
+    if lighter_walk_after:
+        client.post("/api/filesystems/share/folder-survey", headers=headers(CURATOR, "curator"), json={"queued": True})
+        _execute_one(registry)
+    monkeypatch.setattr(registry, "list_filesystem_surveys", as_stored_then)
+    got = fsv.extensions_view(registry, "share")["hashing"]
+    assert got["coverage"] == whole and ("from_walk" in got) is lighter_walk_after
+    assert client.get("/api/filesystems/share/hash-beyond-limits", headers=headers(CURATOR, "curator")).json()["offered"] is True

@@ -130,7 +130,7 @@ test('results name the surveyor and the report sentence; no survey is "no folder
   const by = text(host.querySelector('[data-fs-surveyed-by]'));
   assert.match(by, /surveyed by Resource Explorer · 2026-10-20/);
   assert.match(by, /surveyed by Resource Explorer · 2026-10-20 · Egeria could not reach the path/);
-  assert.match(text(host.querySelector('[data-fs-published]')), /kept here · not published to Egeria/);
+  assert.match(text(host.querySelector('[data-fs-published]')), /the per-file detail stays in Resource Explorer · measures can be chosen for Egeria on Curate/);
   const all = text(host.querySelector('[data-fs-results]'));
   assert.match(all, /Files\s?4,200/);
   assert.match(all, /Inaccessible\s?2/);
@@ -158,14 +158,14 @@ test('a capped walk says so and never reads as complete; an uncapped walk says i
   host.innerHTML = fs.folderSurveyCardHtml(capped);
   const c = text(host.querySelector('[data-fs-limits]'));
   assert.match(c, /capped \(entry cap\) · not the whole tree/);
-  assert.doesNotMatch(c, /walked to the end/);
+  assert.doesNotMatch(c, /reached the end/);
   assert.ok(host.querySelector('[data-fs-capped]'));
   assert.match(c, /limits: depth 20, entries 100,000/);
-  assert.match(c, /12 directories not walked: \.git, node_modules, \.venv, 1 linked folders not followed/);
+  assert.match(c, /12 directories not entered: \.git, node_modules, \.venv, 1 linked folders not followed/);
 
   host.innerHTML = fs.folderSurveyCardHtml(MEASURED(REACH.re_only));
   const u = text(host.querySelector('[data-fs-limits]'));
-  assert.match(u, /walked to the end of every folder it entered/);
+  assert.match(u, /reached the end of every folder it entered/);
   assert.equal(host.querySelector('[data-fs-capped]'), null);
 });
 
@@ -299,7 +299,7 @@ test('an Egeria-led report states the analysis level and the file-name CSV line,
 test('nothing skipped is said plainly, and a walk that was not published says why', async () => {
   const { host, fs } = await setUp();
   assert.equal(fs.notWalkedWords({ not_walked_directories: 0 }), 'no directories skipped');
-  assert.equal(fs.notWalkedWords({ not_walked_directories: 1, not_walked_names_found: ['.git'] }), '1 directory not walked: .git');
+  assert.equal(fs.notWalkedWords({ not_walked_directories: 1, not_walked_names_found: ['.git'] }), '1 directory not entered: .git');
   host.innerHTML = fs.folderSurveyCardHtml(MEASURED(REACH.re_only, { published: false, report_guid: 'abcdef12345',
     publish: { published: false, not_published_why: 'no annotation landed in Egeria', landed_words: '0 of 7 annotations in Egeria' } }));
   assert.match(text(host.querySelector('[data-fs-published]')), /not published · no annotation landed in Egeria/);

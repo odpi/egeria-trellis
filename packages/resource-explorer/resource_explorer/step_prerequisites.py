@@ -12,11 +12,12 @@ measured cost where one exists (filesystem_stage_surveys.estimate), on the press
 
 The table, as built (T71-8a, S8g B1):
   match-classes ← profile   (Match reads the newest profile run's columns: file_class_match.run_file_class_match)
+  duplicates ← hashes       (Duplicate files compares the content hashes a walk kept; without any it can only say so)
   profile ← walk            (Profile reads the newest walk's per-file rows: file_profiles.walk_data_files, which refuses
                              "no walk of this file system yet" without one)
 
 "walk" is not one press: it is whichever press leaves a walk with per-file rows on this file system, by who leads
-(`walk_step_id`). Where Resource Explorer leads that is "Walk the folders" (Survey). Where Egeria's Folder Survey leads,
+(`walk_step_id`). Where Resource Explorer leads that is "Detail every file" (Survey). Where Egeria's Folder Survey leads,
 Survey submits Egeria's survey again and keeps no rows of Resource Explorer's own, so the walk is "Measure beside
 Egeria's survey". Where nobody can be shown to read the path, no step would walk it: `CannotWalkHere` carries the reach
 check's words, and no chain is offered (a press is never offered when its first step would refuse for a known reason).
@@ -28,6 +29,7 @@ PREREQUISITES: dict[str, tuple[str, ...]] = {
     "match-classes": ("profile",),
     "profile": ("walk",),
     "layout-compare": ("egeria-survey",),
+    "duplicates": ("hashes",),
 }
 
 #: The prerequisites that read file contents: said, with their cost, before the chain starts.
@@ -41,6 +43,14 @@ def _has_profiles(registry, slug: str, **_) -> bool:
 def _has_walk(registry, slug: str, **_) -> bool:
     """A walk with per-file rows, the one thing Profile reads (file_profiles.walk_data_files)."""
     return bool(registry.list_filesystem_walk_runs(slug))
+
+
+def _has_hashes(registry, slug: str, **_) -> bool:
+    """A hash that still stands: a kept walk hashed the file, and no later walk saw it changed or gone. Hashes that are all
+    out of date are not met: a run could only say so again."""
+    from trellis_analytics_re.ods import OdsReader, filesystem_hashes_standing
+
+    return filesystem_hashes_standing(OdsReader(registry.database_url), slug) > 0
 
 
 def _when(text: str):
@@ -80,7 +90,7 @@ def egeria_surveyed_since_publish(registry, slug: str, profile_id: str = "", **_
 
 
 #: press -> whether its output is there now. A press with no entry here is never a missing prerequisite.
-MET = {"profile": _has_profiles, "walk": _has_walk, "egeria-survey": egeria_surveyed_since_publish}
+MET = {"profile": _has_profiles, "walk": _has_walk, "hashes": _has_hashes, "egeria-survey": egeria_surveyed_since_publish}
 
 #: Egeria's Folder Survey run again, then the wait for its report: the two steps "egeria-survey" stands for. Survey
 #: only submits Egeria's survey (it takes minutes); the wait reads it back (filesystem_chain._await_egeria).
@@ -98,8 +108,8 @@ SURVEY_BEFORE_PUBLISH_WORDS = ("Egeria's newest folder survey of this folder ran
                                "published, so it did not check it")
 
 
-#: Egeria leads, and this server cannot open the path "Measure beside Egeria's survey" would walk.
-MEASURE_CANNOT_READ = ("Egeria's Folder Survey leads here, and Measure beside it walks the folder on this server, which "
+#: Egeria leads, and this server cannot open the path "Detail every file" would read.
+MEASURE_CANNOT_READ = ("Egeria's Folder Survey leads here, and Detail every file reads the folder on this server, which "
                        "cannot read it: {why}")
 
 
@@ -110,7 +120,7 @@ class CannotWalkHere(Exception):
 
 def walk_step_id(registry, slug: str) -> str:
     """The stage step that leaves a walk with per-file rows, by who leads (file_reach): "walk" (Survey) where Resource
-    Explorer leads, "measure" (Measure beside Egeria's survey) where Egeria's Folder Survey leads. Raises CannotWalkHere
+    Explorer leads, "measure" (Detail every file, beside Egeria's survey) where Egeria's Folder Survey leads. Raises CannotWalkHere
     with the reach check's words otherwise. Reads the registry, and where Egeria leads one stat of the path: "Measure
     beside" walks the folder on THIS server (walk_extensions.run_alongside_egeria), so Egeria reading it is not enough."""
     from resource_explorer import file_reach
@@ -170,7 +180,9 @@ def step_by_id(step_id: str):
 
 
 def _step_dict(s) -> dict:
-    return {"id": s.id, "label": s.label, "kind": s.kind, "press": s.press, "content": s.content,
+    """A chain step. Its label is the step's short name where it has one (W2b part 5, K-2): the walk a chain adds reads
+    "Detail every file", the workbench's own press, on the card and in the run's entries."""
+    return {"id": s.id, "label": s.short or s.label, "kind": s.kind, "press": s.press, "content": s.content,
             "analysis_id": s.analysis_id}
 
 
@@ -182,6 +194,11 @@ def chain_steps(registry, slug: str, press: str, *, profile_id: str = "") -> lis
     for p in [*missing(registry, slug, press, profile_id=profile_id), press]:
         if p == "walk":
             out.append(_step_dict(step_by_id(walk_step_id(registry, slug))))
+        elif p == "hashes":
+            beside = walk_step_id(registry, slug) == "measure"
+            out.append(_step_dict(step_by_id("hashes-beside" if beside else "hashes")))
+        elif p == "duplicates":
+            out.append(_step_dict(step_by_id("duplicates")))
         elif p == "egeria-survey":
             out.extend({**s, "profile_id": profile_id} for s in EGERIA_SURVEY_STEPS)
         elif p == "layout-compare":

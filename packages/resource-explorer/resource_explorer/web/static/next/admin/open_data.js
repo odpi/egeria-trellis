@@ -18,7 +18,7 @@ import {
   listOpenDataPortals, registerOpenDataPortal, checkOpenDataPortal, openDataPrice, searchOpenData, importOpenData,
   openDataLensTerms, listPortalDirectories, registerPortalDirectory, runPortalDirectory, importDirectoryPortals,
   listOpenData, getOpenData, openDataDirectoryPrice, listPortalSeeds, addPortalSeed,
-  repositoryDatasetState, importFromRepository,
+  repositoryDatasetState, importFromRepository, listWorkLists,
 } from '/static/re-api.js';
 import { esc } from '/static/next/app.js';
 import { ago } from '/static/next/format.js';
@@ -240,6 +240,30 @@ export function noCandidatesWords(res, licence) {
   return 'No candidates: the portal has no datasets for these terms and filters.';
 }
 
+/** The lists an import may add to: those holding open data, and empty ones made for it; not the ones this person hid. */
+export function openDataLists(lists) {
+  return (lists || []).filter((l) => !l.hidden && ((l.kinds && l.kinds.open_data) || (l.entity_type === 'open_data' && !l.member_count)));
+}
+
+/** Where the import goes: a new list (the default, named beside it) or one already there. */
+export function listPickHtml() {
+  return `<label class="text-caveat text-ink-muted">Add to <select name="work_list_slug" data-od-list-pick class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink"><option value="">a new work list</option></select></label>`;
+}
+
+/** Fill a form's list picker, keeping what was chosen. Lists that cannot be read leave "a new work list" and say so. */
+export async function fillListPick(form) {
+  const pick = q(form, '[data-od-list-pick]');
+  const chosen = pick.value;
+  let lists;
+  try { lists = openDataLists(await listWorkLists()); } catch (e) {
+    pick.title = `The existing work lists could not be read: ${e && e.message ? e.message : e}`;
+    pick.options[0].textContent = 'a new work list (existing lists could not be read)';
+    return;
+  }
+  pick.innerHTML = `<option value="">a new work list</option>${lists.map((l) => `<option value="${esc(l.slug)}">${esc(l.display_name || l.slug)} (${l.member_count})</option>`).join('')}`;
+  if (lists.some((l) => l.slug === chosen)) pick.value = chosen;
+}
+
 export function drawCandidates(pane, out, slug, res, terms, requestName, investigation, licence = null) {
   const rows = res.rows;
   out.innerHTML = `
@@ -259,7 +283,8 @@ export function drawCandidates(pane, out, slug, res, terms, requestName, investi
         <td class="py-s2 pr-s3 text-caveat align-top font-mono text-provenance break-all" data-od-identifier>${show(r.identifier)}${r.doi === NOT_REPORTED ? ' <span class="text-ink-muted">· no DOI reported</span>' : ''}</td>
         <td class="py-s2 pr-s3 text-caveat align-top text-ink-muted">${esc(r.portal_name)}</td></tr>`).join('')}</tbody></table>
       <form data-od-import class="mt-s3 flex flex-wrap items-end gap-[6px]">
-        <label class="text-caveat text-ink-muted">Work list <input name="work_list_name" value="${esc(requestName || terms || 'open data')}" class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink" style="width:240px"></label>
+        ${listPickHtml()}
+        <label data-od-new-list class="text-caveat text-ink-muted">Name <input name="work_list_name" value="${esc(requestName || terms || 'open data')}" class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink" style="width:240px"></label>
         <button type="submit" class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent">Import chosen</button>
         <span data-od-import-price class="text-provenance text-ink-muted tnum">0 chosen · 0 calls</span>
         <span class="text-provenance text-ink-muted">at most 25 per import</span>
@@ -267,6 +292,10 @@ export function drawCandidates(pane, out, slug, res, terms, requestName, investi
   watchTables(out);
   const form = q(out, '[data-od-import]');
   if (!form) return;
+  const listPick = q(form, '[data-od-list-pick]');
+  const showName = () => { q(form, '[data-od-new-list]').style.display = listPick.value ? 'none' : ''; };
+  listPick.addEventListener('change', showName);
+  fillListPick(form).then(showName);
   const picked = () => [...out.querySelectorAll('[data-od-pick]:checked')].map((c) => rows[Number(c.dataset.odPick)]);
   out.querySelectorAll('[data-od-pick]').forEach((c) => c.addEventListener('change', () => {
     const n = picked().length;
@@ -279,8 +308,9 @@ export function drawCandidates(pane, out, slug, res, terms, requestName, investi
     if (!chosen.length) { result.textContent = 'Choose at least one row.'; return; }
     result.textContent = 'Importing…';
     try {
-      const r = await importOpenData(slug, { rows: chosen, work_list_name: form.work_list_name.value, terms, investigation });
+      const r = await importOpenData(slug, { rows: chosen, work_list_name: form.elements.work_list_name.value, work_list_slug: listPick.value, terms, investigation });
       result.innerHTML = importResultHtml(r);
+      fillListPick(form).then(showName);          // a list just made can take the next import
       document.dispatchEvent(new CustomEvent('re:open-data-imported', { detail: { work_list: r.work_list } }));
       watchTables(result);
     } catch (e) { result.innerHTML = `<p class="text-state-warn">${errText(e)}</p>`; }
@@ -294,12 +324,14 @@ export function drawRepositoryImport(host) {
   host.innerHTML = `<details class="rounded-sm border border-rule px-s3 py-s2"><summary class="cursor-pointer text-caveat text-ink">From a registered repository</summary>
     <form data-od-repo-form class="mt-s2 flex flex-wrap items-end gap-s2">
       <label class="text-caveat text-ink-muted">Repository slug <input name="repo_slug" required class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink" style="width:220px"></label>
+      ${listPickHtml()}
       <button type="button" data-od-repo-check class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent">Check</button>
       <button type="submit" data-od-repo-import-press title="Writes one open-data row to this app's registry and nothing to Egeria." class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent">Import as open data</button>
       <span data-od-repo-state class="basis-full text-provenance text-ink-muted" aria-live="polite">no network · reads the descriptor already on disk (+1 DataCite call if a DOI)</span>
     </form></details>`;
   const form = q(host, '[data-od-repo-form]');
   const state = q(host, '[data-od-repo-state]');
+  q(host, 'details').addEventListener('toggle', () => { fillListPick(form); });      // read when opened, not on every page
   q(host, '[data-od-repo-check]').addEventListener('click', async () => {
     const slug = form.elements.repo_slug.value.trim();
     if (!slug) { state.textContent = 'Name a registered repository.'; return; }
@@ -312,9 +344,9 @@ export function drawRepositoryImport(host) {
     ev.preventDefault();
     state.textContent = 'Importing…';
     try {
-      const r = await importFromRepository({ repo_slug: form.elements.repo_slug.value.trim(), descriptor_path: '' });
+      const r = await importFromRepository({ repo_slug: form.elements.repo_slug.value.trim(), descriptor_path: '', work_list_slug: q(form, '[data-od-list-pick]').value });
       state.textContent = r.words || r.outcome;
-      if (r.outcome === 'imported') document.dispatchEvent(new CustomEvent('re:open-data-imported', { detail: { work_list: r.work_list } }));
+      if (r.outcome === 'imported' || r.work_list) document.dispatchEvent(new CustomEvent('re:open-data-imported', { detail: { work_list: r.work_list } }));
     } catch (e) { state.textContent = e && e.message ? e.message : 'The import did not complete.'; }
   });
 }
@@ -328,7 +360,7 @@ const WRAP = 'overflow-wrap:anywhere;word-break:break-word';
 
 export function importResultHtml(r) {
   const cue = (o) => (o.outcome === 'imported' ? '✓' : o.outcome === 'already_in_catalog' ? '=' : '✗');
-  return `<p class="mb-s2 text-answer text-ink tnum" style="${WRAP}">${r.imported} imported · ${r.already_in_catalog} already in the catalog${r.refused ? ` · ${r.refused} refused` : ''}
+  return `<p class="mb-s2 text-answer text-ink tnum" style="${WRAP}">${r.imported} imported · ${r.already_in_catalog} already in the catalog${r.added_to_list ? ` (${r.added_to_list} added to the list)` : ''}${r.refused ? ` · ${r.refused} refused` : ''}
       ${r.work_list ? ` · work list <span class="font-mono">${esc(r.work_list)}</span>` : ''}
       ${r.investigation && !r.investigation_note ? ` · ${r.investigation_members || 0} added to <span class="font-mono">${esc(r.investigation)}</span>` : ''}</p>
     ${r.investigation_note ? `<p class="mb-s2 text-caveat text-state-warn" style="${WRAP}">${esc(r.investigation_note)}</p>` : ''}
@@ -339,7 +371,7 @@ export function importResultHtml(r) {
       <td class="py-s2 pr-s3 text-caveat align-top" style="${WRAP}">${cue(o)}</td><td class="py-s2 pr-s3 text-caveat align-top" style="${WRAP}">${show(o.title)}</td>
       <td class="py-s2 pr-s3 text-caveat align-top font-mono text-provenance" style="${WRAP}">${esc(o.identifier || o.dataset_id || '')}</td>
       <td class="py-s2 pr-s3 text-caveat align-top text-ink-muted" style="${WRAP}">${esc((o.portals || [o.portal]).join(', '))}</td>
-      <td class="py-s2 pr-s3 text-caveat align-top ${o.outcome === 'refused' ? 'text-state-warn' : ''}" style="${WRAP}">${esc(o.words)}${o.investigation ? `<span class="block text-ink-muted">${esc(o.investigation)}</span>` : ''}</td>
+      <td class="py-s2 pr-s3 text-caveat align-top ${o.outcome === 'refused' ? 'text-state-warn' : ''}" style="${WRAP}">${esc(o.words)}${o.work_list_words ? `<span class="block text-ink-muted">${esc(o.work_list_words)}</span>` : ''}${o.investigation ? `<span class="block text-ink-muted">${esc(o.investigation)}</span>` : ''}</td>
       <td class="py-s2 pr-s3 text-caveat align-top text-ink-muted" style="${WRAP}">${esc(o.datacite || '')}</td></tr>`).join('')}</tbody></table></div>`;
 }
 

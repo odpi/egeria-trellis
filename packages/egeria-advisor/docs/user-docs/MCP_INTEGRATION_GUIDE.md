@@ -129,7 +129,7 @@ export EA_DAEMON_USER_PASSWORD="<from coco-user-directory.omsecrets>"
 export EGERIA_VIEW_SERVER_URL="https://localhost:9443"
 ```
 
-These are EA's own service-account credentials (TR-34), not a person's. The old `EGERIA_USER` / `EGERIA_PASSWORD` are still read, with a warning, until after 6.3.
+These are EA's own service-account credentials, not a person's. The old `EGERIA_USER` / `EGERIA_PASSWORD` are still read in 6.4, with a warning.
 
 Then in your config:
 

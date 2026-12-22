@@ -1,0 +1,20 @@
+[project]
+name = "trellis-step-od-usable"
+dynamic = ["version"]
+description = "Analytic Library step: how much of this open data could we really use? Each dataset of a work list judged against a need you set (period, places, commercial use): usable, usable in part, not usable (with the ground) or could not tell (with the reason), from the facts Resource Explorer stored. A set step. Installable on its own; installing it is registering it."
+requires-python = ">=3.12,<4.0"
+dependencies = ["egeria-trellis-analytics>=0.9,<0.10"]
+
+# Installation is registration: Resource Explorer finds the step through this entry point.
+[project.entry-points."pyegeria.analytics"]
+od_usable = "od_usable.manifest:MANIFEST"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/od_usable/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/od_usable"]

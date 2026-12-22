@@ -6,7 +6,7 @@
  * The press answers `{status: 'started', activity_id, run_id}` when it was queued, or its ordinary synchronous answer when it
  * could not be queued here (the card then behaves as it always did).
  */
-import { getActivityEntry, listActivity } from '/static/re-api.js';
+import { getActivityEntry, listActivity, noteFollowed } from '/static/re-api.js';
 
 /** The presses the card flags `queued`: the card's `data-fs-act` ids. Check again, Publish and Read Egeria's reports are not.
  *  'stage-survey' and 'derive' are the chains (T71-1): ONE queued server run each, its steps in turn in the worker. */
@@ -71,6 +71,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  *  `unclaimed` is true when the entry stayed 'queued' past the bound (the caller says the words and stops watching). A failed read
  *  is not a status: ask again at the same pace. */
 export async function followPress(entryId, { onTick = () => {}, intervalMs = 1000, boundMs = QUEUED_BOUND_MS, now = Date.now } = {}) {
+  noteFollowed(entryId);
   const give = now() + 6 * 60 * 60 * 1000;
   let entry = null;
   for (;;) {
@@ -94,6 +95,7 @@ export async function followPress(entryId, { onTick = () => {}, intervalMs = 100
  *  `failed` is each step that did not finish, in its own words, as the run recorded them; a run that ended without
  *  recording its steps (lost to a restart, or never taken) says that instead. Nothing here runs a step. */
 export async function followChain(entryId, { onLine = () => {}, intervalMs = 1000 } = {}) {
+  noteFollowed(entryId);
   const { entry, unclaimed } = await followPress(entryId, { onTick: (e) => onLine(pressLineOf(e)), intervalMs });
   if (unclaimed) return { entry, failed: [QUEUE_WORDS.unclaimed], unclaimed: true };
   const d = detailOf(entry);

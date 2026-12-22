@@ -21,6 +21,14 @@ Clusters: layout candidates by (parent folder, layout), so 212 look-alike runs r
 one layout (kedro)"; marker candidates by kind ("3 sub-folders look like code repositories (pyproject.toml)"). Each
 cluster keeps its pattern, member count, up to `EXAMPLES` example paths and its evidence.
 
+* **Size** (W2b part 6): a folder holding at least `SHARE_MIN` of the bytes, the outer one of a nest (a folder's share
+  includes what is inside it). A folder holding `WRAPPER_SHARE` or more is nearly the whole resource, so what is inside it
+  is looked at instead (`heavy_folders`).
+
+Shown on Discovery as "Suggested as resources of their own" (`section`): single folders, at most `SHOWN` before "more",
+those with two signals first, then a marker or a layout, then size alone, larger first. A cluster is one line with no
+press and is not one of the `SHOWN`. Analysis keeps a one-line pointer (`pointer`).
+
 Kept as a step run (`STEP_KEY`), computed right after a walk keeps its rows (`walk_extensions.attach_extensions`) and
 read back; never a silent zero: no walk, an older walk, nothing found, and a ranking that is not installed each say so.
 """
@@ -57,14 +65,24 @@ SHOWN = 5
 #: The walk rows read at most (the layout ranking's own cap, as S8d).
 MAX_ROWS = 1_000_000
 
-# On screen these are "folders that may be resources of their own": "sub-resource" stays an internal word
+# On screen these are "folders suggested as resources of their own": "sub-resource" stays an internal word
 # (wording-component-files-blueprint.test.mjs).
-HEADING = "Folders that may be resources of their own"
-NO_WALK = "not listed yet: walk the folders first"
-NOT_YET = "not listed for the newest walk yet: they are listed when a walk finishes, so walk the folders again"
+HEADING = "Suggested as resources of their own"
+NO_WALK = "not listed yet: detail every file first"
+NOT_YET = "not listed for the newest file detail yet: they are listed when it finishes, so detail every file again"
 NOTHING = "no sub-folder looks like a resource of its own"
 NOT_HERE = "layout recognition cannot run here: the layout ranking is not installed"
 COULD_NOT_READ = "could not be read"
+NOT_ONE_BY_ONE = "not offered one by one"
+NO_SIZES = "folder sizes were not looked at for this file detail: detail every file again to suggest by size too"
+PART_ONLY = "the file detail stopped at a limit, so shares are of the part it reached"
+PART_LOOKED_AT = "the file detail stopped at a limit, so only the part it reached was looked at"
+
+#: A folder holding at least this share of the resource's bytes is suggested for its size alone. A first value, to be
+#: tuned on real file systems.
+SHARE_MIN = 0.10
+#: A folder holding this share or more is a wrapper round nearly the whole resource: what is inside it is looked at.
+WRAPPER_SHARE = 0.90
 
 
 # ── markers ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -273,6 +291,44 @@ def layout_candidates(rows: list[dict], skip: set[str], ranker, dirs: list[str],
     return {"groups": groups, "ranked": L.ranked, "eligible": eligible, "capped": capped}
 
 
+# ── size ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def folder_bytes(rows: list[dict]) -> tuple[Counter, int]:
+    """(bytes under each folder at all depths, bytes in all), from the walk's rows; the root left out of the first."""
+    size: Counter = Counter()
+    total = 0
+    for r in rows:
+        n = int(r.get("size_bytes") or 0)
+        total += n
+        folder = _parent(str(r.get("file_path") or ""))
+        if folder:
+            size[folder] += n
+            for a in _ancestors(folder):
+                size[a] += n
+    return size, total
+
+
+def heavy_folders(size: Counter, total: int) -> list[dict]:
+    """[{folder, bytes, share}] of the folders holding at least SHARE_MIN of the bytes, larger first: the outer one of a
+    nest, except that a wrapper (WRAPPER_SHARE or more) gives way to the ones inside it when any qualifies."""
+    if total <= 0:
+        return []
+    inside: dict[str, list[str]] = defaultdict(list)
+    for f, n in size.items():
+        if n / total >= SHARE_MIN:
+            inside[_parent(f)].append(f)
+
+    def pick(parent: str) -> list[str]:
+        out: list[str] = []
+        for f in inside.get(parent, []):
+            deeper = pick(f) if size[f] / total >= WRAPPER_SHARE else []
+            out += deeper or [f]
+        return out
+
+    return [{"folder": f, "bytes": size[f], "share": round(size[f] / total, 4)}
+            for f in sorted(pick(""), key=lambda f: (-size[f], f))]
+
+
 # ── clusters ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def _pattern(members: list[str]) -> str:
@@ -352,8 +408,15 @@ def listing(rows: list[dict], *, ranker=None, dirs: list[str] | None = None, cap
                         "ranked" if lay["capped"] else "")
     cs = clusters(found, lay)
     lay.pop("groups", None)
+    size, all_bytes = folder_bytes(rows)
+    for c in cs:
+        if c["count"] == 1:
+            c["bytes"] = size[c["members"][0]]              # orders the single folders; a cluster is not ordered by size
+        if c["signal"] == "marker":                         # its members large enough to be suggested on their own
+            c["heavy"] = {m: size[m] for m in c["members"] if all_bytes and size[m] / all_bytes >= SHARE_MIN}
     total = sum(c["count"] for c in cs)
-    return {"clusters": cs, "candidates": total, "layouts": lay,
+    return {"clusters": cs, "candidates": total, "layouts": lay, "heavy": heavy_folders(size, all_bytes),
+            "bytes": all_bytes,
             "words": f"{total:,} folder{'s' if total != 1 else ''} that may be resources of their own" if cs else NOTHING}
 
 
@@ -391,45 +454,112 @@ def view(registry, slug: str) -> dict | None:
     return {**m, "at": rows[0].get("surveyed_at")}
 
 
+def _size_words(h: dict) -> str:
+    from resource_explorer.byte_format import format_bytes
+
+    # Rounded first: 0.29 * 100 is 28.999..., which would read 28%.
+    return f"holds {int(round(h['share'] * 100, 6))}% of the bytes ({format_bytes(int(h['bytes']))})"
+
+
+def suggest(v: dict, made: set[str]) -> tuple[list[dict], list[dict]]:
+    """(single folders, groups) to show, from a kept listing, less the folders already made resources (`made`).
+    A folder: {locator, words, signals, bytes}; ordered two signals first, then a marker or layout, then size alone, larger
+    first. Look-alikes sharing one layout stay one group however large each is (they are parts of one set); a folder of a
+    marker group that is also heavy is suggested on its own and leaves its group. A folder is not suggested for its size
+    alone inside one that is already suggested, and nothing inside a folder already made a resource is suggested."""
+    total = int(v.get("bytes") or 0)
+
+    def taken(folder: str) -> bool:
+        return folder in made or any(a in made for a in _ancestors(folder))
+
+    heavy = {h["folder"]: h for h in v.get("heavy") or [] if not taken(h["folder"])}
+    found: dict[str, dict] = {}
+    groups = []
+
+    def add(folder: str, signal: str, why: str, size: int) -> None:
+        h = {"bytes": size, "share": size / total} if total and size / total >= SHARE_MIN else None
+        found[folder] = {"locator": folder, "signals": [signal] + (["size"] if h else []),
+                         "words": f"{folder}: " + " · ".join([_size_words(h), why] if h else [why]),
+                         "bytes": size}
+
+    for kept in v.get("clusters") or []:
+        # A made folder, and everything inside one: what is inside is that resource's own Discovery.
+        c = _without(kept, {m for m in kept.get("members") or [] if taken(m)})
+        if c is None:
+            continue
+        members = c.get("members") or []
+        if c["count"] > 1 and c["signal"] == "layout":
+            heavy = {f: h for f, h in heavy.items() if f not in members}
+        elif kept["count"] > 1 and c["signal"] == "marker":
+            # The group's marker names are every member's together, so only the kind is said for one of them.
+            kind = f"looks like {kind_one(c['evidence']['kind'])}"
+            own = {m: int(n) for m, n in (c.get("heavy") or {}).items() if m in members}
+            for m, n in own.items():
+                add(m, c["signal"], kind, n)
+            c = _without(c, set(own))
+            if c is None:
+                continue
+            if c["count"] == 1:
+                add(c["members"][0], c["signal"], kind, 0)
+                continue
+        if c["count"] > 1:
+            groups.append({**{k: c.get(k) for k in ("count", "pattern", "examples", "signal")},
+                           "words": f"{c['words']}: {NOT_ONE_BY_ONE}"})
+            continue
+        folder = (c.get("members") or c.get("examples") or [""])[0]
+        if folder:
+            add(folder, c["signal"], c["words"].removeprefix(f"{folder} "), int(c.get("bytes") or 0))
+    signalled = set(found)
+    for f, h in heavy.items():
+        if f not in found and not any(a in signalled for a in _ancestors(f)):
+            found[f] = {"locator": f, "signals": ["size"], "words": f"{f}: {_size_words(h)}", "bytes": int(h["bytes"])}
+
+    def rank(x: dict) -> int:
+        return 0 if len(x["signals"]) > 1 else 2 if x["signals"] == ["size"] else 1
+
+    return sorted(found.values(), key=lambda x: (rank(x), -x["bytes"], x["locator"])), groups
+
+
+def _stopped_short(registry, slug: str, walk: str) -> bool:
+    """Whether the walk these rows came from stopped at a limit (its shares are then of a part)."""
+    from resource_explorer.surveyors.filesystem import walk_derived
+
+    sd = walk_derived._newest_walk(registry, slug) or {}
+    return str(sd.get("surveyed_at") or "")[:19] == str(walk)[:19] and bool((sd.get("walk_limits") or {}).get("capped"))
+
+
 def section(registry, slug: str) -> dict:
-    """Analysis's "Possible sub-resources": {"heading", "state", "words", "lines": [{words, count, pattern, examples,
-    signal, locator}], "more": [...], "note", "children"}. Never a silent zero. `locator` is the folder of a single-folder
-    line (the "Make it a resource" press), "" on a cluster; `children` are the folders already made resources of their
-    own (P1), which are not listed as candidates again."""
+    """Discovery's "Suggested as resources of their own": {"heading", "state", "words", "lines": [{locator, words, signals,
+    bytes}], "more": [...], "groups": [{words, count, pattern, examples, signal}], "count", "note", "children"}. Never a
+    silent zero. `locator` is the folder the "Make it a resource" press takes; a group has none. `children` are the folders
+    already resources of their own, made from here (P1) or registered under their own path, said as such and not
+    suggested again."""
     from resource_explorer import discovery_contents
 
     # The made ones show whatever the candidates' state (a folder made a resource stays listed under its parent).
     children = _children(registry, slug)
-    out = {"heading": HEADING, "lines": [], "more": [], "note": "", "count": 0, "children": children}
+    out = {"heading": HEADING, "lines": [], "more": [], "groups": [], "note": "", "count": 0, "children": children}
     try:
         with registry._conn() as conn:
             newest = discovery_contents._newest_run_id(conn, registry._normalize_slug(slug))
         v = view(registry, slug)
+        if newest is None:
+            return {**out, "state": "no_walk", "words": NO_WALK}
+        if not v or str(v.get("walk")) != str(newest):
+            return {**out, "state": "not_yet", "words": NOT_YET}
+        lines, groups = suggest(v, {c["locator"] for c in children})
+        short = _stopped_short(registry, slug, str(newest))
     except Exception:
         log.warning("%s: could not read the possible sub-resources", slug, exc_info=True)
         return {**out, "state": "could_not_read", "words": COULD_NOT_READ}
-    if newest is None:
-        return {**out, "state": "no_walk", "words": NO_WALK}
-    if not v or str(v.get("walk")) != str(newest):
-        return {**out, "state": "not_yet", "words": NOT_YET}
-    cs = v.get("clusters") or []
-    # P1: a folder already made a resource of its own is not listed again; the made ones are listed apart
-    # (`children`), and one whose folder is not in the newest walk says so, never dropped silently.
-    made = {c["locator"] for c in children}
-    cs = [c for c in (_without(c, made) for c in cs) if c]
-    lines = [{**{k: c.get(k) for k in ("words", "count", "pattern", "examples", "signal")},
-              # the folder a single-folder line names: the press makes it a resource ("Make it a resource")
-              "locator": (c.get("members") or c.get("examples") or [""])[0] if c.get("count") == 1 else ""}
-             for c in cs]
     lay = v.get("layouts") or {}
-    notes = [w for w in (lay.get("words"), f"from the first {MAX_ROWS:,} files of the walk only"
-                         if v.get("rows_capped") else "") if w]
-    count = sum(int(c.get("count") or 0) for c in cs)
-    words = (f"{count:,} folder{'s' if count != 1 else ''} that may be resources of their own" if cs else NOTHING) \
-        if made else (v.get("words") or NOTHING)
-    return {**out, "state": "listed" if cs else "nothing_found", "words": words,
-            "count": count if made else int(v.get("candidates") or 0), "lines": lines[:SHOWN], "more": lines[SHOWN:],
-            "note": "; ".join(notes)}
+    notes = [w for w in (lay.get("words"), f"from the first {MAX_ROWS:,} files only" if v.get("rows_capped") else "",
+                         (PART_ONLY if v.get("heavy") else PART_LOOKED_AT) if short else "", NO_SIZES if "heavy" not in v else "") if w]
+    n, g = len(lines), len(groups)
+    words = " · ".join(w for w in (f"{n:,} folder{'s' if n != 1 else ''}" if n else "",
+                                   f"{g:,} group{'s' if g != 1 else ''} of look-alikes" if g else "") if w)
+    return {**out, "state": "listed" if words else "nothing_found", "words": words or NOTHING, "count": n,
+            "lines": lines[:SHOWN], "more": lines[SHOWN:], "groups": groups, "note": "; ".join(notes)}
 
 
 def _without(c: dict, made: set[str]) -> dict | None:
@@ -448,26 +578,31 @@ def _without(c: dict, made: set[str]) -> dict | None:
 
 
 def _children(registry, slug: str) -> list[dict]:
-    """The folders already made resources of their own (P1), each with the words to show. Never raises: a failed read
-    is logged and lists none, and the candidates still show."""
+    """The folders already resources of their own, made from here (P1) or registered under their own path, each with the
+    words to show. Never raises: a failed read is logged and lists none, and the candidates still show (the press asks
+    again, and does not register one twice)."""
     from resource_explorer import sub_resources
 
     try:
         kids = sub_resources.children_view(registry, slug)
         fs = registry.get_filesystem(slug)
+        separate = sub_resources.registered_inside(registry, fs) if fs else []
     except Exception:
         log.warning("%s: could not read its sub-resources", slug, exc_info=True)
         return []
     name = (fs.display_name if fs else "") or slug
     for k in kids:
         k["words"] = (f"{k['locator']}: {k['name']}" if k["found"] is not False
-                      else f"{k['locator']}: {k['name']} · folder not found in {name}'s newest walk")
+                      else f"{k['locator']}: {k['name']} · folder not found in {name}'s newest file detail")
+    for r in separate:
+        how = f"made from {r['part_of']}" if r["part_of"] else "registered under its own path"
+        kids.append({**r, "found": None, "words": f"{r['locator']}: {r['name']} · {how}"})
     return kids
 
 
-def hint(registry, slug: str) -> dict | None:
-    """Discovery's one line, "N folders that may be resources of their own", or None when there are none (or none are listed yet)."""
+def pointer(registry, slug: str) -> dict | None:
+    """Analysis's one line to Discovery, where the folders are suggested, or None when there are none (or none are listed yet)."""
     s = section(registry, slug)
     if s["state"] != "listed":
         return None
-    return {"words": s["words"], "stage": "analysis"}
+    return {"words": f"{s['heading']}: {s['words']}", "stage": "discovery"}

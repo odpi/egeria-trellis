@@ -13,7 +13,7 @@ the Survey press: the newest walk's files and bytes, its wall time on this machi
 `machine` with its limits), whether it was capped (then the full size is NOT known and the line says so), the
 directories it did not walk, and the heaviest folders' share of the bytes, which is the "which parts are not worth it"
 half. Where Egeria's Folder Survey leads, the counts are Egeria's own and its time is Egeria's: the line says it is not
-priced here. With no survey at all: "not priced · no walk has measured this file system yet", never a zero.
+priced here. With no survey at all: "not priced · not run here yet", never a zero.
 
 Paths appear only on Resource Explorer's own screen (the heaviest folders); nothing here is published.
 """
@@ -138,33 +138,33 @@ def price(registry, slug: str, *, egeria_leads: bool = False) -> dict:
     sd = _newest_walk(registry, slug)
     if egeria_leads:
         tail = ("Egeria's Folder Survey leads here: its run time is Egeria's and is not priced by Resource Explorer"
-                + (f"; Resource Explorer's last walk beside it saw {int(sd.get('total_files') or 0):,} files"
+                + (f"; Resource Explorer's last file detail has {int(sd.get('total_files') or 0):,} files"
                    if sd and sd.get("total_files") is not None else ""))
         return {"priced": False, "words": tail}
     if not sd:
-        return {"priced": False, "words": "not priced · no walk has measured this file system yet"}
+        return {"priced": False, "words": "not priced · not run here yet"}
     lim = sd.get("walk_limits") or {}
     files = sd.get("total_files")
     size = sd.get("total_size_bytes")
     capped = bool(lim.get("capped"))
     seconds = lim.get("walk_seconds")
     here = same_machine(lim.get("machine"))
-    parts = [f"last walk ({str(sd.get('surveyed_at') or '')[:10]}): {int(files or 0):,} files, "
+    parts = [f"last run ({str(sd.get('surveyed_at') or '')[:10]}): {int(files or 0):,} files, "
              f"{_fmt_bytes(int(size or 0))}"]
     if capped:
         parts.append(f"{lim.get('capped_words') or 'capped'}: the full tree is larger and its size is not known")
     if seconds is None:
-        parts.append("time not measured (walked before Resource Explorer timed its walks)")
+        parts.append("time not measured (it ran before Resource Explorer timed these runs)")
     elif not here:
         parts.append(f"took {float(seconds):,.0f} s on another machine ({lim.get('machine') or 'unnamed'}); "
                      "not priced for this one")
     else:
         took = "under a second" if float(seconds) < 1 else f"about {float(seconds):,.0f} s"
-        parts.append(f"{took} to walk again on this machine" + (" for the part walked" if capped else ""))
+        parts.append(f"{took} to run again on this machine" + (" for the part reached" if capped else ""))
     skipped = int(lim.get("not_walked_directories") or 0)
     if skipped:
         names = ", ".join(lim.get("not_walked_names_found") or []) or "noise directories"
-        parts.append(f"{skipped:,} directories not walked ({names})")
+        parts.append(f"{skipped:,} directories not entered ({names})")
     ext = sd.get("walk_extensions") or {}
     heavy = (ext.get("folders") or {}).get("largest_folders") or []
     total = int((ext.get("folders") or {}).get("total_bytes") or size or 0)
@@ -192,7 +192,7 @@ def measure_price(registry, slug: str) -> dict:
     time on this machine; "not priced" until a walk has measured the tree. Reads stored rows only."""
     out = price(registry, slug, egeria_leads=False)
     if not out.get("priced") and _newest_walk(registry, slug) is None:
-        out["words"] = "not priced · Resource Explorer has not walked this folder yet"
+        out["words"] = "not priced · not run here yet"
     return out
 
 

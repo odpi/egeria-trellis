@@ -38,8 +38,8 @@ REACH_KEYS_ADDED = ("provenance",)
 #: A never-surveyed row's counts: null now, 0 on main (review of #1204). Asserted null, then compared as main's 0.
 SUMMARY_NULL_UNTIL_SURVEYED = ("file_count", "data_file_count")
 #: The folder-survey card's read gained the stage surveys and Start's lines that need Analysis, and (T71-8d) whether
-#: Discovery's "Kinds of content and layouts" can run; the rest is byte for byte.
-CARD_KEYS_ADDED = ("stage_surveys", "start_lines", "discovery_contents")
+#: Discovery's "Kinds of content and layouts" can run, and (W2c D5) the README step's own last result; the rest is byte for byte.
+CARD_KEYS_ADDED = ("stage_surveys", "start_lines", "discovery_contents", "narrative_heads")
 #: S8g D6: the walk's listing time, said apart from hashing's, in the walk's limits (the card's and its extensions').
 LIMIT_KEYS_ADDED = ("listing_seconds",)
 FIXED = 1764496800                       # every file and folder in the tree
@@ -206,10 +206,10 @@ def _without(text: str, keys) -> object:
 #: D2/D7 bumped three steps; their version is named in the card's "step not installed here" sentence. The fixture keeps
 #: the versions it was recorded with: each new version is mapped back to its old one before the bytes are compared.
 STEP_VERSIONS_BUMPED = {"trellis-step-fs-activity 0.3.0": "trellis-step-fs-activity 0.2.1",
-                        "trellis-step-fs-duplicates 0.2.0": "trellis-step-fs-duplicates 0.1.1",
+                        "trellis-step-fs-duplicates 0.3.0": "trellis-step-fs-duplicates 0.1.1",
                         "trellis-step-fs-permissions 0.2.0": "trellis-step-fs-permissions 0.1.1",
                         # A layout that does not start at the folder is not scored: the step's version, and its description.
-                        "trellis-step-fs-layout-conformance 0.4.0": "trellis-step-fs-layout-conformance 0.3.0",
+                        "trellis-step-fs-layout-conformance 0.4.1": "trellis-step-fs-layout-conformance 0.3.0",
                         "never scored, and a layout that does not start at this folder is not checked here.": "never scored."}
 
 

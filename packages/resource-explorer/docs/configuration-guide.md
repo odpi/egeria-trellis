@@ -33,7 +33,6 @@ This guide was called the Admin Guide; `admin-guide.md` now points here.
 git clone https://github.com/odpi/egeria-trellis.git
 cd egeria-trellis
 uv sync   # from the workspace root: every package, into one shared .venv
-uv sync --all-packages --extra dev --extra phoenix   # adds Arize Phoenix tracing; RE runs without it
 
 cp packages/resource-explorer/.env.example packages/resource-explorer/.env
 # Edit .env — see Configuration section below
@@ -222,7 +221,7 @@ account in Egeria's platform user directory, in its `governanceEngine` and `omag
 (ITProfile `ITProfile::ResourceExplorer`). Egeria's administrator creates and maintains the
 account; RE holds only the credential it presents.
 
-- **Today: `.env`.** `RE_DAEMON_USER_ID` / `RE_DAEMON_USER_PASSWORD` (the old `EGERIA_USER_ID` / `EGERIA_USER_PASSWORD` are read for one release, removed after 6.3). **Development bootstrap; not for a
+- **Today: `.env`.** `RE_DAEMON_USER_ID` / `RE_DAEMON_USER_PASSWORD` (the old `EGERIA_USER_ID` / `EGERIA_USER_PASSWORD` are still read in 6.4, with a warning at startup; use the new names). **Development bootstrap; not for a
   shipped product.** RE logs one INFO line at startup naming the source, e.g. `daemon identity:
   'resourceexplorernpa' from .env (RE_DAEMON_USER_ID) — development bootstrap; not for a shipped
   product` (never a password).
@@ -816,8 +815,21 @@ mlflow server --port 5025
 ### Arize Phoenix (optional)
 
 ```bash
-python -m phoenix.server.main    # starts on :6006
+uvx --from arize-phoenix==23.2.0 phoenix serve    # starts on :6006
 ```
+
+Phoenix is a separate program, not part of Resource Explorer's or Egeria Advisor's install. Both send it traces when it is
+running and tracing is on, and work without it. The command needs only `uv`, which Trellis's own install already uses. The
+first run downloads Phoenix, so it needs the network and takes a minute or so. This version, 23.2.0, is the one
+tested with Trellis.
+
+- **Traces you already have are kept.** Phoenix stores them in `~/.phoenix` by default, wherever it is installed. The first
+  start of a newer Phoenix upgrades that store, and an older Phoenix may not open it afterwards. Copy the folder first if
+  you might want to go back.
+- **Phoenix listens on this machine only.** To let other machines or containers reach it, set `PHOENIX_HOST=0.0.0.0`.
+  Phoenix then asks for sign-in and refuses traces that have no API key. Resource Explorer and Egeria Advisor do not send a
+  key, so set `PHOENIX_ENABLE_AUTH=false` as well, and only on a network you trust.
+- **If you installed it with `--extra phoenix`**, that extra no longer exists. Use the command above.
 
 ---
 
@@ -880,11 +892,11 @@ same Postgres unless `FEEDBACK_DATABASE_URL` or `METRICS_DATABASE_URL` points el
 ### Git repositories
 
 ```bash
-uv run resource-explorer add-project https://github.com/org/repo
-
-# Then index it (downloads + chunks + stores in pgvector)
-uv run resource-explorer index my-repo
+uv run --package resource-explorer resource-explorer add https://github.com/org/repo
 ```
+
+`add` proposes what to index, asks you to agree (or takes `--yes`), then downloads the repository and indexes it so that you
+can ask questions about it. `resource-explorer refresh <slug>` brings the index up to date later.
 
 ### Discovering repos via the web UI
 
@@ -906,11 +918,11 @@ Separately, each sidebar row has a working-set toggle (👁/🚫) — a personal
 ### PostgreSQL databases
 
 ```bash
-uv run resource-explorer add-database \
+uv run --package resource-explorer resource-explorer database register production \
   --host db.example.com \
   --port 5432 \
-  --name production \
-  --display-name "Production DB"
+  --database production \
+  --name "Production DB"
 ```
 
 Or use the web UI: select **Databases** in the left sidebar → **+ Add Database**.

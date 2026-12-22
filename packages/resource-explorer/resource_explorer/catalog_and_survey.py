@@ -1191,6 +1191,13 @@ def discovered_database_names(annotations: list[dict]) -> list[str]:
     return names
 
 
+def _registered_on_server(registry, entity) -> dict:
+    """{database name: RE's registration} for the databases registered on this database's server."""
+    host = (getattr(entity, "egeria_host", "") or entity.host)
+    return {d.database_name: d for d in registry.list_databases()
+            if (d.egeria_host or d.host) == host and d.port == entity.port}
+
+
 def discovered_databases(registry, entity, server_run: dict | None) -> list[dict]:
     """For the newest complete server survey of this database's server: each database Egeria
     reported, whether RE has it registered under that server, and whether Egeria has an asset for
@@ -1200,11 +1207,7 @@ def discovered_databases(registry, entity, server_run: dict | None) -> list[dict
     if not report:
         return []
     names = discovered_database_names(registry.query_native_survey_annotations(report))
-    host = (getattr(entity, "egeria_host", "") or entity.host)
-    by_name = {}
-    for d in registry.list_databases():
-        if (d.egeria_host or d.host) == host and d.port == entity.port:
-            by_name[d.database_name] = d
+    by_name = _registered_on_server(registry, entity)
     out = []
     for name in names:
         d = by_name.get(name)
@@ -1216,3 +1219,59 @@ def discovered_databases(registry, entity, server_run: dict | None) -> list[dict
             "control": REGISTER_LABEL if (d and not pointer) else "",
         })
     return out
+
+
+# ── the databases a server survey has no result for ─────────────────────────
+
+SERVER_LIST_TIMEOUT_S = 8
+
+
+def _server_login(registry, entity) -> tuple[str, str]:
+    """RE's stored login for this database's server: the server registration's own when it has one for the same address,
+    else the database's. ("", "") when neither is stored."""
+    server = registry.get_server(entity.server_slug) if getattr(entity, "server_slug", "") else None
+    if server is not None and server.db_user and (server.host, server.port) == (entity.host, entity.port):
+        return server.db_user, server.db_password or ""
+    return getattr(entity, "db_user", "") or "", getattr(entity, "db_password", "") or ""
+
+
+def read_server_databases(registry, entity) -> list[str]:
+    """The names of the server's databases now, read with RE's stored login: no templates, and none that refuses every
+    connection. One this login may not open is kept (the server lists it). Raises when the list cannot be read."""
+    from resource_explorer.secret_redaction import scrub
+    from resource_explorer.surveyors.database.connection import server_connection
+
+    user, password = _server_login(registry, entity)
+    if not user:
+        raise RuntimeError("no login is stored for this server")
+    try:
+        with server_connection(entity.host, entity.port, user, password, entity.db_type,
+                               connect_timeout=SERVER_LIST_TIMEOUT_S) as conn:
+            listed = conn.list_databases()
+    except Exception as exc:  # noqa: BLE001 -- the caller says the list could not be read; the login is never in the words
+        raise RuntimeError(scrub(str(exc), password)) from None
+    return [d["name"] for d in listed if d.get("allows_connections") is not False]
+
+
+def databases_without_result(registry, entity, report_guid: str, *, list_server=read_server_databases) -> dict:
+    """The databases a completed server survey's report has no result for. Compared with the server's own list, read now
+    (`compared_with` "server"); when that cannot be read, with the databases registered in RE ("registered"), and
+    `not_read` says why, so an incomplete comparison is never shown as a complete one. Why a database has no result is not
+    known here: Egeria's report does not say, and RE reads no exclusion list. The caller checks that the survey completed.
+
+    Only registered databases are NAMED (`missing`). The others are a number (`unregistered_missing`): some databases are not
+    meant to be discoverable, so their names never leave this function."""
+    reported = set(discovered_database_names(registry.query_native_survey_annotations(report_guid)))
+    registered = _registered_on_server(registry, entity)
+    not_read = ""
+    try:
+        names, compared_with = list_server(registry, entity), "server"
+    except Exception as exc:  # noqa: BLE001 -- said on screen, never "nothing missing"
+        names, compared_with, not_read = list(registered), "registered", (str(exc).strip().splitlines() or ["no reason given"])[0][:300]
+    without = set(names) - reported
+    return {
+        "compared_with": compared_with, "not_read": not_read, "compared": len(names),
+        "read_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "missing": sorted(without & set(registered)),
+        "unregistered_missing": len(without - set(registered)),
+    }

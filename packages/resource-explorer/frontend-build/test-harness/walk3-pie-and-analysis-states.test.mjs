@@ -108,7 +108,7 @@ test('the header counts every analysis: the parts sum to the total, with and wit
   const document = globalThis.document;
   const el = document.createElement('div'); el.id = 'by-analysis-contents'; document.body.appendChild(el);
   app.renderByAnalysisContents('s', boards, new Map(entries), 13, 13, new Map());
-  assert.ok(text(el.querySelector('div > div').innerHTML).startsWith('13 analyses · 10 ran · 2 not in the last survey · 1 no results view yet'));
+  assert.ok(text(el.querySelector('div > div').innerHTML).startsWith('13 analyses shown here · 10 ran · 2 not in the last survey · 1 no results view yet'));
 });
 
 /* ── 4. closed cards ─────────────────────────────────────────────────────────────────────────── */

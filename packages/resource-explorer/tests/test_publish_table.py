@@ -99,7 +99,7 @@ def test_two_declared_measures_are_two_generic_rows_with_unit_as_of_confidence_a
     assert set(rows) == {"buckets", "rows_sampled"}
     b, r = rows["buckets"], rows["rows_sampled"]
     assert b["value"] == 2 and b["value_words"] == "2 buckets"            # `buckets[]`: the list, counted
-    assert r["value"] == 1200 and r["value_words"] == "1200 rows"
+    assert r["value"] == 1200 and r["value_words"] == "1,200 rows"
     for row in (b, r):
         assert row["analysis"] == "Example Step X"
         assert row["writes_as"]["words"] == pt.GENERIC_WORDS == "generic measure · no native type declared"
@@ -715,7 +715,7 @@ def test_a_resource_scoped_library_step_reads_each_measure_from_where_the_host_s
         assert access["value"] == held["values"]["Cold Files"]
     else:
         assert access["value"] is None and access["absence"] != "nothing_found"
-        assert access["absence_words"].endswith(f" · {held['reason']}")
+        assert access["absence_words"] == f"Not measured: {held['reason'].rstrip('.')}."
     if access["value"] is None:
         # find-absence-as-answer: not established is "not measured this run", never a zero, and offers no Publish
         assert not access["publishable"] and access["why_not"].startswith(pt.NOT_MEASURED_WORDS)

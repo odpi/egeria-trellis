@@ -80,12 +80,23 @@ def test_a_queued_catalog_commit_stamps_the_server_and_database_with_the_request
 
 
 def test_with_a_declared_owner_the_database_keeps_the_owner_step_and_still_records_the_requester(world, fake):
-    world["registry"].save_context("database", "db", {"enrichment": {"owner": {"value": "Data Team"}}})
+    world["registry"].save_context("database", "db", {"enrichment": {"owner": {"value": "Data Team", "author": "dana"}}})
     choose(world, "sales", "catalogue")
     _press_then_queue(world, fake)
     stamped = {c[1]: (c[2], c[3]) for c in fake.calls if c[0] == "mark_on_behalf"}
     assert stamped[fake.db_guid] == ("dana", "")          # requestedBy; Ownership left to the owner step
     assert ("set_owner", fake.db_guid, "Data Team") in fake.calls
+
+
+@pytest.mark.parametrize("fact", [
+    {"value": "dana", "author": "dana", "interim": True}, {"value": "Data Team"}, {"value": "Data Team", "author": " "}])
+def test_an_owner_that_is_held_back_leaves_a_new_database_with_the_requester(world, fake, fact):
+    """An interim or unsigned owner counts as not declared: the new database is never left with no Ownership at all."""
+    world["registry"].save_context("database", "db", {"enrichment": {"owner": fact}})
+    choose(world, "sales", "catalogue")
+    _press_then_queue(world, fake)
+    stamped = {c[1]: (c[2], c[3]) for c in fake.calls if c[0] == "mark_on_behalf"}
+    assert stamped[fake.db_guid] == ("dana", "dana") and not [c for c in fake.calls if c[0] == "set_owner"]
 
 
 def test_a_stamp_that_did_not_land_makes_the_publish_step_partial(world, fake):

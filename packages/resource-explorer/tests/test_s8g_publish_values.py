@@ -123,7 +123,7 @@ def test_a3_a_walk_with_no_narrative_file_says_nothing_to_read_with_its_date(reg
     monkeypatch.setattr(narrative_docs, "files_to_read", lambda registry, slug: (WALK_AT, []))
     row = _rows(registry, "narrative_docs")["narrative_docs"]
     assert row["value"] is None and row["absence"] == "not_applicable"
-    assert row["absence_words"] == "nothing to read · the walk of 2026-12-14 found no narrative file"
+    assert row["absence_words"] == "nothing to read · the file detail of 2026-12-14 found no narrative file"
     assert "Not run" not in row["why_not"]
 
 
@@ -170,3 +170,22 @@ def test_a4_every_declared_filesystem_measure_reads_a_field_its_reader_returns(r
         value = read(registry, "lake")
         for m in entries[aid].declaration.measures:
             assert m.value_field in value, f"{aid}/{m.name}: the reader returns no '{m.value_field}'"
+
+
+# ── the words a row shows, apart from the value it would send ───────────────────────────────────────────────────────
+
+def test_a_count_of_matching_columns_says_out_of_how_many(registry, tmp_path, monkeypatch):
+    _fs(registry, tmp_path)
+    _class_match(monkeypatch, GATE_RUN, registry)
+    row = _rows(registry, "file_data_class_match")["file_data_class_match"]
+    assert (row["value"], row["value_words"]) == (0, "0 of 1,652 columns match a data class")
+
+
+def test_a_shown_value_is_never_a_code_a_bare_list_or_an_unseparated_count():
+    shown = publish_table._shown_words
+    reach = {"state": "re_only", "sentence": "Only Resource Explorer can read it"}
+    assert shown("resource_reachability", "reach", "re_only", "reach state", reach) == "Only Resource Explorer can read it"
+    assert shown("survey_price", "survey_price", ["a", "b"], "steps priced", {}) == "2 steps priced"
+    assert shown("filesystem_inventory", "files", 19201, "files", {}) == "19,201 files"
+    assert shown("x", "y", True, "", {}) == "yes"
+    assert shown("x", "y", {"a": 1}, "", {}) == "a dict"

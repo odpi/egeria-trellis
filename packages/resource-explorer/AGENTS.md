@@ -28,7 +28,7 @@ All imports use `from resource_explorer.X import Y`. The package was ported from
 
 | Component | Package | Notes |
 |---|---|---|
-| Agent framework | `beeai-framework[rag]` | `RequirementAgent` with `@tool`-decorated functions |
+| Agent framework | `beeai-framework` | `RequirementAgent` with `@tool`-decorated functions |
 | Agent runtime | `agentstack-sdk` | A2A server |
 | Vector store | `pgvector` (PostgreSQL) | Multi-tenant via one table per collection, `resource_explorer` schema — shared with Egeria Advisor's `egeria_advisor` database |
 | Registry | PostgreSQL (default) / SQLite (fallback) | Same shared Postgres database, `resource_explorer` schema; `REGISTRY_DATABASE_URL` overrides to SQLite |
@@ -51,7 +51,7 @@ Live Egeria tests are opt-in: a default run never contacts Egeria. Reads need `-
 
 ```bash
 uv sync
-uv sync --extra dev --extra phoenix
+uv sync --extra dev
 
 cp .env.example .env
 # Edit .env: set GITHUB_TOKEN, LLM_BACKEND, Egeria connection, etc.
@@ -63,7 +63,7 @@ External services:
 - **pgvector** — shared Postgres instance (`egeria-shared-postgres`, port 5442) in a Trellis checkout, normally already running (managed by `egeria-workspaces-fs`'s `compose-configs/shared-infra/shared-infra.yaml`); a standalone `pgvector/pgvector:pg17` container for a from-scratch environment
 - **Ollama** at `localhost:11434` — `ollama pull llama3.1:8b`
 - **Egeria** at `EGERIA_PLATFORM_URL` — **required**, for survey/catalog *and* for login (it is the identity provider). `TRELLIS_ANONYMOUS_READ=true` is a dev-box override, not a supported mode
-- **Arize Phoenix** (optional) — `python -m phoenix.server.main` → `localhost:6006`
+- **Arize Phoenix** (optional) — its own tool, not a dependency: `uvx --from arize-phoenix==23.2.0 phoenix serve` → `localhost:6006`
 - **MLflow** (optional) — `mlflow server --port 5025` → `localhost:5025`
 - **Kroki** (optional) at `KROKI_URL`, default `http://localhost:6002` — renders mermaid diagrams server-side (`POST /api/diagrams/mermaid`, see `web/routes/diagrams.py`); only used for the database ER-diagram view, nothing else depends on it. Same shared `egeria-shared-kroki` container as the rest of an egeria-v6 checkout (`egeria-workspaces-fs`'s `compose-configs/shared-infra/shared-infra.yaml`), reached via its published host port `6002` (not Kroki's own default `8000` — that collides with common local dev servers like `mkdocs serve`) — **not** the container-name URL (`http://egeria-shared-kroki:8000`) other, containerized Egeria services use, since resource-explorer runs as a bare host process and isn't on the `egeria_network` docker network. If Egeria/Kroki run on a different host than resource-explorer (a remote/production deployment, not a single-box dev checkout), point `KROKI_URL` at that host's published Kroki port instead — Kroki has no built-in auth, so a remote deployment should sit behind a firewall/VPN/reverse-proxy, not be exposed directly to the internet. See `docs/kroki-diagram-rendering.md` for the full picture (network topology, failure behavior, troubleshooting).
 - **Prefect** (optional, **on by default as of 2026-09-19** — project owner decision, `PLAN-PREFECT-OR-ALTERNATIVE.md` §5 phase 3, once a live end-to-end run through Prefect verified cleanly; was off 2026-09-04 – 2026-09-19 after an earlier default-on period (2026-08-26 – 2026-09-04) caused 13 orphaned `prefect.server.api.server:create_app` subprocess servers to leak — root-caused and fixed at `prefect_adapter.py`'s import-time guard before the default was flipped back on, see `PrefectConfig.enabled`'s docstring in `config.py`) at `PREFECT_API_URL`/`PREFECT_UI_URL`, default `http://localhost:4200` — executes survey steps declaring `executes_at: prefect` (and, if `PREFECT_ROUTE_LOCAL_STEPS=true`, plain `executes_at: resource-explorer` steps too — this stays **off** by default, its per-step overhead is real but still unmeasured), giving those steps real flow-run state, per-task logs, and cancellation — none of which the plain local `threading.Thread` execution path has. **Applies only to locally-run survey steps**; `executes_at: egeria` steps are coordinated by Egeria itself and this gives no additional visibility into those (a separate, deferred problem — see `docs/Backlog.md`). With no Prefect server reachable at `PREFECT_API_URL`, `run_prefect_step` degrades to running the step locally — a checkout with no Prefect server keeps working. **Topology as of 2026-09-19**: the server runs in the existing `egeria-optional-prefect-server` container (`egeria-workspaces`' `optional-associated-runtimes/prefect`, `restart: always`, survives reboots) on a dedicated `resource-explorer-pool` work pool (kept separate from that repo's own `egeria-pool`); the **worker runs as a bare host process** (`uv run --package resource-explorer`, so `resource_explorer` is importable without building a Trellis-owned image) and is the one piece that does NOT survive a reboot — nothing auto-starts it yet (no launchd/systemd unit). Bring it back up with `make prefect-up` (idempotent — detects the container server is already up and only (re)creates the pool/deployment/worker):

@@ -571,49 +571,23 @@ if __name__ == "__main__":
 
 ---
 
-## Phoenix Arize Integration (Advanced)
+## Arize Phoenix (optional)
 
-When MLflow metrics aren't sufficient, use Phoenix Arize for:
+MLflow records metrics for each query. Arize Phoenix shows the steps inside one: each agent step and model call, how long it
+took and the tokens it used.
 
-### 1. Detailed Tracing
+Phoenix is a separate program. Start it, then turn tracing on in `.env` and restart Advisor:
 
-```python
-from phoenix.trace import trace
-
-@trace
-def process_query(query: str) -> Response:
-    """Trace entire query processing pipeline"""
-    # Phoenix automatically captures:
-    # - Function inputs/outputs
-    # - Execution time
-    # - LLM calls
-    # - Embeddings
-    # - Errors
-    pass
+```bash
+uvx --from arize-phoenix==23.2.0 phoenix serve    # http://localhost:6006
 ```
 
-### 2. LLM Observability
-
-```python
-from phoenix.trace.langchain import LangChainInstrumentor
-
-# Auto-instrument LangChain
-LangChainInstrumentor().instrument()
-
-# All LangChain calls are now traced
+```bash
+PHOENIX_ENABLE=true
+PHOENIX_COLLECTOR_ENDPOINT=http://localhost:6006/v1/traces
 ```
 
-### 3. Embedding Drift Detection
-
-Phoenix can detect when embeddings drift from training distribution, indicating potential quality issues.
-
-### 4. Real-time Monitoring
-
-Phoenix provides real-time dashboards for:
-- LLM call latency
-- Token usage
-- Error rates
-- Embedding quality
+If Phoenix is not running when Advisor starts, Advisor works as usual and does not trace.
 
 ---
 

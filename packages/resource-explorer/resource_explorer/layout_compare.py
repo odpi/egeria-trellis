@@ -5,7 +5,9 @@ gap rows) and §6 (the shared conformance suite).
 
 **Egeria's side** is read from ONE stored survey report (`read_egeria`):
   * the conformance annotation (DirectoryStructureAnnotation, "Directory Layout Conformance"): its `jsonProperties`
-    hold every violation, advisory or enforced, with `checkedCount` and `violationCount`; its `expression` is the layout
+    hold the violations, advisory or enforced, with `checkedCount` and `violationCount`. The count is the true total;
+    the list stops at the survey's maxPathViolations (100 by default, 0 allowed), so nothing is said to be absent from
+    Egeria's findings on the strength of a list shorter than the count (`EgeriaLayout.list_complete`). Its `expression` is the layout
     template Egeria checked; `conformanceScore` the score;
   * the root change fingerprint (FingerprintAnnotation, "Change Fingerprint", `additionalProperties.relativePath` "."),
     absent when the survey ran with changeDetection=NONE;
@@ -213,6 +215,8 @@ class EgeriaLayout:
     expression: str = ""
     checked_count: int | None = None
     violation_count: int | None = None
+    #: How many violations the annotation lists (None: it holds no list). Egeria lists at most maxPathViolations.
+    listed_count: int | None = None
     score: int | None = None
     score_from_counts: bool = False
     findings: list = field(default_factory=list)          # [{violationType, offendingPath, expectedPattern}]
@@ -229,6 +233,11 @@ class EgeriaLayout:
     #: name `layoutSpecification`), "template" when it checked a DirectorySchemaType layout (`layoutStandard`).
     layout_model: str = ""
     unchecked_count: int | None = None
+
+    @property
+    def list_complete(self) -> bool | None:
+        """Whether `findings` is every violation Egeria counted; None when it recorded no count."""
+        return None if self.violation_count is None else (self.listed_count or 0) >= self.violation_count
 
 
 def _detail(row: dict) -> dict:
@@ -460,6 +469,7 @@ def read_egeria(rows: list[dict], *, report_guid: str = "", report_at: str = "",
                      names.EXPECTED_PATTERN: str(v.get(names.EXPECTED_PATTERN) or ""),
                      **({names.RULE_ID: str(v[names.RULE_ID])} if v.get(names.RULE_ID) else {})}
                     for v in props.get("violations") or [] if isinstance(v, dict)]
+    out.listed_count = len(props["violations"]) if isinstance(props.get("violations"), list) else None
     out.score = _int(d.get("conformance_score"))
     if out.score is None and out.checked_count is not None:
         # Read back before Resource Explorer kept the score: Egeria's own formula over Egeria's own counts.
@@ -679,17 +689,20 @@ def re_check_of(runs: list[dict], profile_id: str) -> tuple[list[dict], dict]:
 # ── the comparison ────────────────────────────────────────────────────────────────────────────────────────────────────
 def egeria_alone(egeria: EgeriaLayout) -> dict:
     """A survey of Egeria's 0583 model: its findings on their own, counted by violation type (all eight are listed:
-    a specification survey checks every one, so 0 means none found). Never "agree" or "disagreement": Resource
+    a specification survey checks every one, so 0 means none found). When Egeria listed fewer than it counted, the
+    kinds are counted over the listed ones only and a kind with none listed is left out, since it may have some. Never "agree" or "disagreement": Resource
     Explorer's own check is of the older layout model and is not run against it."""
     from pyegeria.layout.survey_results import count_violations
 
-    by_type = count_violations(egeria.findings, names.SPECIFICATION_VIOLATION_TYPES)
+    capped = egeria.list_complete is False
+    by_type = count_violations(egeria.findings, None if capped else names.SPECIFICATION_VIOLATION_TYPES)
+    total = egeria.violation_count if egeria.violation_count is not None else egeria.listed_count
     return {"state": SPECIFICATION, "compared": False, "words": STATE_WORDS[SPECIFICATION],
             "report_guid": egeria.report_guid, "surveyed_at": egeria.report_at,
             "layout_specification": egeria.layout_standard, "rule": egeria.rule,
             "enforcement_mode": egeria.enforcement_mode, "findings": egeria.findings,
             "by_violation_type": {str(k) if k is not None else "unreadable": n for k, n in by_type.items()},
-            "counts": {"egeria_violations": len(egeria.findings)},
+            "counts": {"egeria_violations": total, "egeria_listed": egeria.listed_count},
             "scores": {"egeria": {"score": egeria.score, "checked": egeria.checked_count,
                                   "unchecked": egeria.unchecked_count, "violations": egeria.violation_count,
                                   "formula": "Egeria's own score" + (
@@ -715,7 +728,10 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
     "checked", the Known gap count is not known (None) and its words say why, never "0". `full_check(entries)` is
     Resource Explorer's full check of the profile over this walk (a `layout_full_check.FullCheck`; raises NotRun): what
     it does not have is in `egeria_only`, never in `agree`. When it could not run, that count is None and
-    `full_check.words` says what "agree" then means."""
+    `full_check.words` says what "agree" then means.
+
+    When Egeria listed fewer violations than it counted, a finding of Resource Explorer's that is not in the list is in
+    `not_listed`, never in `disagreement`: Egeria may have found it too."""
     from resource_explorer import layout_full_check
     from pyegeria.layout.egeria_check import check_layout
 
@@ -745,7 +761,11 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
     mine = check_layout(egeria.expression, here.entries)
     hints = hints_for(mine["findings"]) if hints_for else {}
     rows = pair(mine["findings"], egeria.findings, hints=hints)
-    listed = [f for row in rows["agree"] + rows["disagreement"] for f in (row["resource_explorer"], row["egeria"]) if f]
+    capped = egeria.list_complete is False
+    if capped:
+        rows["not_listed"] = [r for r in rows["disagreement"] if r["only"] == "resource_explorer"]
+        rows["disagreement"] = [r for r in rows["disagreement"] if r["only"] != "resource_explorer"]
+    listed = [f for row in rows["agree"] + rows["disagreement"] + rows.get("not_listed", []) for f in (row["resource_explorer"], row["egeria"]) if f]
     full, checked = {}, None
     if full_check is not None:
         try:
@@ -763,6 +783,7 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
            "enforcement_mode": egeria.enforcement_mode,
            "counts": {"agree": len(rows["agree"]), "known_gap": len(gaps) if gap_known else None,
                       "disagreement": len(rows["disagreement"]),
+                      **({"not_listed": len(rows["not_listed"]), "egeria_listed": egeria.listed_count or 0} if capped else {}),
                       "caught_elsewhere": len(caught) if gap_known else None,
                       **({"egeria_only": len(rows["egeria_only"]) if full["state"] == "ran" else None} if full else {})},
            **({"full_check": full} if full else {}),
@@ -775,7 +796,7 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
                                          " (computed from Egeria's counts)" if egeria.score_from_counts else "")},
                "resource_explorer_parity": {"score": mine[names.CONFORMANCE_SCORE], "checked": mine[names.CHECKED_COUNT],
                                             "violations": mine[names.VIOLATION_COUNT],
-                                            "formula": "the same formula, over Resource Explorer's walk"}},
+                                            "formula": "the same formula, over Resource Explorer's own reading of the folder"}},
            "unreadable_directories": here.unreadable}
     if egeria.checked_count is not None and egeria.checked_count != mine[names.CHECKED_COUNT]:
         out["count_note"] = (f"Egeria checked {egeria.checked_count} entries and Resource Explorer "

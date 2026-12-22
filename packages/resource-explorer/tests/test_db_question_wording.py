@@ -93,10 +93,11 @@ class TestTheOwnerQuestionOnADatabase:
             "any_db", _row("database", OWNER_Q))
         shown = env.blocked_reason
         assert shown, "a mixed row with no analysis must say why nothing is read"
-        assert "No mechanism exists" not in shown
+        assert "no way to answer" not in shown
         for word in REPO_WORDING:
             assert word not in shown, word
-        assert "pg_database.datdba" in shown and "Enrichment" in shown
+        assert "owner role" in shown and "Enrichment" in shown
+        assert "pg_database" not in shown
         assert not env.answerable
 
     def test_the_repository_row_is_unchanged(self):

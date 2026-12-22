@@ -178,7 +178,8 @@ def test_an_older_result_says_to_run_the_step_again_and_is_not_published(reg, st
     _store(reg, step, measure, before)
     shown = _on_card(reg, step, measure)
     assert (shown["state"], shown["summary"], shown["values"]) == ("not_established", wm.RUN_AGAIN, {"asOf": RUN})
-    assert f"stored by {step} {before}, which did not check what kind of mount the walk read" in shown["reason"]
+    assert "saved by an earlier version of this step, which did not check what kind of mount the walk read" in shown["reason"]
+    assert before not in shown["reason"]
     out = walk_derived.report_annotations(reg, "share", RUN)
     assert out["sent"] == [] and [r["why"].split(":")[0] for r in out["not_sent"] if r["measure"] == measure] == [wm.RUN_AGAIN]
     assert "1 owner" not in json.dumps(out["not_sent"])

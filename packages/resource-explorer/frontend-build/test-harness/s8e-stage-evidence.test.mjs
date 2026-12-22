@@ -44,7 +44,7 @@ const VIEW = () => ({
     run: { ran_at: '2026-12-01T09:10:00', words: '12 columns examined', matches: [], name_signals: [], name_signal_files: 0, stale: false, rule: '' } },
   layout_profiles: { available: PROFILES, chosen: ['profile-3'], changed_at: '2026-12-01T09:00:00' },
   derived: { steps: [STEP('fs_activity'), STEP('fs_duplicates'), STEP('fs_layout_signals'), STEP('fs_change_rates')] },
-  stage_surveys: { stages: [PLAN('scouting', ['Check the path', 'Walk the folders (names, sizes and times only)']),
+  stage_surveys: { stages: [PLAN('scouting', ['Check the path', 'Detail every file (names, sizes and times only)']),
     PLAN('discovery', ['Kinds of content', 'Narrative files (heads only)']), PLAN('assessment', ['Hash the files']),
     PLAN('analysis', ['Profile data files', 'Match data classes'])] },
 });
@@ -153,31 +153,34 @@ test('S8e: on a stage page the 17 layout profiles fold under "Choose layouts…"
   assert.equal(host.querySelector('[data-fs-layout-choose]'), null, 'no stage: the list as before');
 });
 
-test('S8e: each stage survey says what it runs, so the surveys visibly differ', async () => {
+test('W2c D5: each stage lists its own steps, and says how many have a result, so the surveys visibly differ', async () => {
   const { host, fs } = await setUp();
   const said = {};
   for (const stage of ['scouting', 'discovery', 'analysis']) {
     host.innerHTML = fs.folderSurveyCardHtml(VIEW(), { stage });
-    said[stage] = text(host.querySelector('[data-fs-stage-runs]'));
+    said[stage] = [...host.querySelectorAll('[data-fs-stage-step]')].map((li) => text(li));
+    assert.match(text(host.querySelector('[data-fs-stage-summary]')), new RegExp(`^${said[stage].length} steps? · `));
   }
-  assert.equal(said.scouting, 'runs: Check the path, Walk the folders', 'the parenthesis is dropped');
-  assert.equal(said.discovery, 'runs: Kinds of content, Narrative files');
-  assert.notEqual(said.scouting, said.discovery);
+  assert.match(said.scouting[0], /Check the path/);
+  assert.match(said.discovery[0], /Kinds of content/);
+  assert.notDeepEqual(said.scouting, said.discovery);
 });
 
 test('S8e: a fold a person opened stays open across two poll redraws', async () => {
-  const { host, fs, window } = await setUp();
+  const view = VIEW();
+  Object.assign(view.stage_surveys.stages[0].steps[0], { id: 'check', kind: 'check' });
+  const { host, fs, window } = await setUp([view]);
   const repaint = await fs.mountFolderSurvey(host, 'tree', { stage: 'scouting' });
   const toggle = (d, open) => { d.open = open; d.dispatchEvent(new window.Event('toggle')); };
-  toggle(host.querySelector('details[data-fs-stage-steps]'), true);
+  toggle(host.querySelector('details[data-fs-step-row]'), true);
   toggle(host.querySelector('details[data-fs-other-stages]'), true);
   repaint();
   repaint();
-  assert.equal(host.querySelector('details[data-fs-stage-steps]').open, true, 'the "N steps" twisty');
+  assert.equal(host.querySelector('details[data-fs-step-row]').open, true, 'a step\'s row');
   assert.equal(host.querySelector('details[data-fs-other-stages]').open, true, '"From other stages…"');
-  toggle(host.querySelector('details[data-fs-stage-steps]'), false);
+  toggle(host.querySelector('details[data-fs-step-row]'), false);
   repaint();
-  assert.equal(host.querySelector('details[data-fs-stage-steps]').open, false, 'closing it is kept too');
+  assert.equal(host.querySelector('details[data-fs-step-row]').open, false, 'closing it is kept too');
 });
 
 test('S8e: the prerequisite confirm says which step needs which, in plain words', async () => {
@@ -189,14 +192,11 @@ test('S8e: the prerequisite confirm says which step needs which, in plain words'
   assert.equal(W.prereqAsk('', ''), 'Match data classes needs Profile data files to run first.');
 });
 
-test('S8e: the scope line says what it means, in plain words, and is not red', async () => {
+test('S8e / W2b part 5 (F-5): Assessment with no survey marked for it shows no scope box and no retry, and is not red', async () => {
   const { app } = await setUp();
   app.state.resourceType = 'filesystem';
-  const html = app.scopeFallbackHtml({ scoping: 'full-scan', scoping_reason: 'none_resolved' }, 'assessment');
-  const { document } = makeDomEnvironment();
-  const el = document.createElement('div');
-  el.innerHTML = html;
-  assert.match(text(el), /^every survey is listed: none is marked for Assessment yet · retry$/);
+  assert.equal(app.scopeBoxHtml({ scoping: 'full-scan', scoping_reason: 'none_resolved' }, [1], 'assessment'), '');
+  assert.match(app.scopeBoxHtml({ scoping: 'question' }, [1], 'discovery'), /data-scope-box/);
   assert.equal(app.scopeIsWarning({ scoping: 'full-scan', scoping_reason: 'none_resolved' }, [1]), false);
 });
 
@@ -210,8 +210,8 @@ test('S8e Home: while a run is in flight, one running line and no "Nothing needs
   assert.doesNotMatch(text(el), /Nothing needs you/);
   assert.equal((text(el).match(/Running/g) || []).length, 1, `one running line: ${text(el)}`);
   assert.match(text(el.querySelector('[data-start-inflight]')), /^Running: a run · started /);
-  el.innerHTML = sv.cardBodyHtml({ ...card, in_flight_words: 'Walk the folders' }, {});
-  assert.match(text(el.querySelector('[data-start-inflight]')), /^Running: Walk the folders · started /);
+  el.innerHTML = sv.cardBodyHtml({ ...card, in_flight_words: 'Detail every file' }, {});
+  assert.match(text(el.querySelector('[data-start-inflight]')), /^Running: Detail every file · started /);
   el.innerHTML = sv.cardBodyHtml({ ...card, in_flight: false }, {});
   assert.match(text(el), /Nothing needs you right now/, 'once settled, the line is back');
 });

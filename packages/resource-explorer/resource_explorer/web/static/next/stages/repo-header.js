@@ -160,11 +160,16 @@ export function scoutingTilesHtml(ov) {
   const num = (key, v) => (unread.has(key) ? cue() : esc(String(v)));
   const sec = securityCounts(ov.security_and_analysis);
   const dep = ov.deployments_count || 0;
+  // 'not_checked' with no source is a docs address kept without a Homepage run; with one, the step ran and only its link
+  // was not tried.
+  const neverRan = !ov.docs_state || (ov.docs_state === 'not_checked' && !ov.docs_source);
+  const noSite = neverRan ? 'not looked for yet' : ov.docs_state === 'unknown' ? 'could not be read' : 'none found';
   const tiles = [
-    // Website is derived by the Homepage survey step, not a GitHub stat: no homepage is "none found".
+    // Website is derived by the Homepage survey step, not a GitHub stat. `docs_state` is that step's own record: '' when it
+    // has never run, 'unknown' when it could not read the repository. Only a run that read it makes this "none found".
     tile('website', 'Website', ov.homepage
       ? `<a href="${esc(ov.homepage)}" target="_blank" rel="noopener noreferrer" class="text-accent-ink underline">${esc(prettyHost(ov.homepage))} ↗</a>${docsHtml(ov)}`
-      : `<span class="text-ink-muted">none found</span>${docsHtml(ov)}`, ov.homepage || 'No project website found'),
+      : `<span class="text-ink-muted" data-website-absent>${esc(noSite)}</span>${docsHtml(ov)}`, ov.homepage || `Project website: ${noSite}`),
     languageTileHtml(ov, unread, cue),
     tile('stars', 'Stars', num('stars', ov.stars)),
     tile('forks', 'Forks', num('forks', ov.forks)),

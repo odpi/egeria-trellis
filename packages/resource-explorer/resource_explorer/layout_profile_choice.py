@@ -62,12 +62,17 @@ def declares_conformance(profile) -> bool:
 
 
 def words_for(profile) -> str:
-    """The one line for a profile: the words file's, else derived from the profile ("applies to <x> · checks conformance"
-    or "· recognises only")."""
+    """The one line for a profile: the words file's, else the profile's own `description`, else derived from the profile
+    ("applies to <x>"). Whether it checks
+    conformance or recognises only is not in the line: the chooser says that once, from `declares_conformance`
+    (fs-layout-profiles.js `data-fs-layout-mark`); W2b part 5 (G-6) found it said twice."""
     line = _words_table().get(profile.profile_id)
     if line:
         return line
-    return f"applies to {profile.applies_to} · " + ("checks conformance" if declares_conformance(profile) else "recognises only")
+    own = (getattr(profile, "description", "") or "").strip()
+    if own:
+        return own
+    return f"applies to {profile.applies_to}"
 
 
 def profiles_dir_setting() -> str:
@@ -95,6 +100,28 @@ def profiles_dir_state(profiles_dir: str | None = None) -> dict:
         return {"state": "unreadable", "path": d,
                 "words": f"the user profiles directory {d} cannot be read: {exc.strerror or exc}"}
     return {"state": "ok", "path": d, "words": f"your own profiles are read from {d}"}
+
+
+#: What a person who is not an admin reads in place of the host path of the install's profiles folder (W2b part 5, G-6).
+PROFILES_DIR_UNNAMED = "this install's profiles folder"
+
+
+def for_viewer(state: dict, available: list[dict], *, admin: bool) -> tuple[dict, list[dict]]:
+    """The folder's state and the profile list as a viewer may read them. An admin reads them as they are. Anyone else
+    never reads the host path of a profile folder (W2b part 5, G-6): `path` is blank, and each known folder (the install's,
+    trellis's, pyegeria's shipped one: `known_folders`) is named in words wherever the state's words or a profile's own
+    (`reason`, `note`, `shadowed_by`) held it."""
+    if admin:
+        return state, available
+    folders = known_folders(state)
+
+    def unnamed(text: str) -> str:
+        return _replace_folders(text, folders, keep_words=True)
+
+    shown_state = {**state, "path": "", "words": unnamed(str(state.get("words") or ""))}
+    shown = [{**p, "path": "", "reason": unnamed(str(p.get("reason") or "")), "note": unnamed(str(p.get("note") or "")),
+              "shadowed_by": [unnamed(str(x)) for x in p.get("shadowed_by") or []]} for p in available]
+    return shown_state, shown
 
 
 def trellis_profiles_dir() -> Path:
@@ -188,6 +215,42 @@ def check(profile_ids) -> list[str]:
     if len(ids) > PROFILE_CAP:
         raise ChoiceRefused(f"at most {PROFILE_CAP} layout profiles can be chosen at once; {len(ids)} were sent")
     return ids
+
+
+def known_folders(state: dict | None = None) -> dict[str, str]:
+    """The folders a profile's file can be in, each with the words that name it: pyegeria's shipped profiles, trellis's
+    own, and the install's own folder when one is set. Each as given and as resolved, without a trailing separator."""
+    from pyegeria.layout import SHIPPED_DIR
+
+    state = profiles_dir_state() if state is None else state
+    out: dict[str, str] = {}
+    for folder, words in ((SHIPPED_DIR, "pyegeria's shipped profiles"), (trellis_profiles_dir(), "trellis's profiles"),
+                          (state.get("path") or "", PROFILES_DIR_UNNAMED)):
+        if not folder:
+            continue
+        found = {str(folder)}
+        try:
+            found.add(str(Path(folder).resolve()))
+        except OSError:
+            pass
+        out.update({x.rstrip("/\\"): words for x in found if x.rstrip("/\\")})
+    return out
+
+
+def _replace_folders(text: str, folders: dict[str, str], *, keep_words: bool) -> str:
+    """Each known folder taken out of `text`, longest first (a folder inside another is matched before it): a path into
+    it keeps only what is below the folder, and the folder alone becomes its words."""
+    for folder in sorted(folders, key=len, reverse=True):
+        for sep in ("/", "\\"):
+            text = text.replace(folder + sep, f"{folders[folder]}/" if keep_words else "")
+        text = text.replace(folder, folders[folder])
+    return text
+
+
+def without_folders(text: str) -> str:
+    """`text` with every path into a known profile folder cut to the file's own name: a refusal names the profile file,
+    never the folder it is in on this host."""
+    return _replace_folders(text or "", known_folders(), keep_words=False)
 
 
 def save(registry, slug: str, profile_ids, *, author: str) -> dict:

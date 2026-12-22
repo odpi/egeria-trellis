@@ -50,8 +50,8 @@ Python library by providing:
 ### Technology Stack
 
 - **LLM**: Ollama (local) @ localhost:11434
-  - Primary Model: llama3.1:8b (fast, general purpose)
-  - Code Model: codellama:13b (code-specialized)
+  - Questions, about code too: llama3.1:8b
+  - Governance plans: qwen2.5-coder:32b (about 20 GB; only if you write plans)
 - **Vector Store**: pgvector (PostgreSQL) @ localhost:5442
   - 9 specialized collections (~88,900 entities)
   - 384-dimensional HNSW embeddings
@@ -240,11 +240,9 @@ start EA (`make up-ea`), and that you sign in as yourself.
 ```bash
 # If using Docker
 docker exec ollama ollama pull llama3.1:8b
-docker exec ollama ollama pull codellama:13b
 
 # If using native Ollama
 ollama pull llama3.1:8b
-ollama pull codellama:13b
 ```
 
 ## Usage

@@ -451,7 +451,7 @@ def test_stale_when_imported_before_the_source_changed():
 
 def test_stale_past_the_limit_per_fact_and_not_before_it():
     old = ss.staleness("repo", surveyed_at="2026-10-01T00:00:00", now=NOW, limits=Limits(survey=30))
-    assert old["stale"] and old["fix"] == ss.SURVEY and "more than 30 days" in old["why"]
+    assert old["stale"] and old["fix"] == ss.SURVEY and old["why"] == "surveyed 68 days ago" and old["limit_days"] == 30
     assert not ss.staleness("repo", surveyed_at="2026-10-01T00:00:00", now=NOW, limits=Limits(survey=90))["stale"]
     imp = ss.staleness("open_data", imported_at="2026-10-01T00:00:00", source_modified_at="2026-09-01", now=NOW,
                        limits=Limits(imported=30))
@@ -825,3 +825,138 @@ def test_an_older_match_offers_match_rather_than_up_to_date():
 ])
 def test_match_predates_survey(matched_at, surveyed_at, older):
     assert ss.match_predates_survey(matched_at, surveyed_at) is older
+
+
+# ── W2c H2 (project owner, 2026-12-21): out-of-date results need you only for a resource taken on ─────────────────
+def _stale_card(reg, disposition):
+    reg.set_disposition_for_entity("filesystem", "walked", disposition)
+    return ss.card(reg, "filesystem", "walked", now=ss.parse_time("2028-01-01T00:00:00Z"), limits=Limits(survey=30))
+
+
+def test_stale_needs_you_when_taken_on_and_its_press_is_survey_again(reg):
+    for d in ss.TAKEN_ON_DISPOSITIONS:
+        c = _stale_card(reg, d)
+        assert c["stale"]["counts"] is True and c["needs_attention"] is True
+
+
+def test_stale_on_an_undecided_resource_is_not_why_it_is_listed(reg, monkeypatch):
+    c = _stale_card(reg, "undecided")
+    assert c["stale"]["stale"] is True and c["stale"]["counts"] is False
+    waiting = [n for n in c["needs_you"] if n["counts"]]
+    if c["button"]["state"] != ss.REVIEW:
+        assert c["needs_attention"] is bool(waiting)
+        assert c["button"]["state"] == (ss.ATTEND if waiting else ss.SURVEY_AGAIN)
+        if waiting:
+            assert c["button"]["link"] == waiting[0]["link"] and "run" not in c["button"]
+
+
+def test_a_stale_resource_with_nothing_else_waiting_is_out_of_needs_you_until_taken_on(reg, monkeypatch):
+    real = ss.READERS["filesystem"]
+    monkeypatch.setitem(ss.READERS, "filesystem", lambda r, s: {**real(r, s), "needs": [], "to_review": 0, "to_send": 0,
+                                                                "description": "Said."})
+    c = _stale_card(reg, "undecided")
+    assert c["needs_attention"] is False and c["button"]["state"] == ss.SURVEY_AGAIN
+    monkeypatch.setitem(ss.READERS, "filesystem", lambda r, s: {**real(r, s), "needs": [], "to_review": 0, "to_send": 0,
+                                                                "description": ""})
+    c = _stale_card(reg, "undecided")
+    assert c["button"]["words"] == "Add a description" and c["button"]["state"] == ss.ATTEND
+    # Classes waiting to be sent: old results are never what is published, so the press stays Survey again.
+    monkeypatch.setitem(ss.READERS, "filesystem", lambda r, s: {**real(r, s), "needs": [], "to_review": 0, "to_send": 2,
+                                                                "description": ""})
+    assert _stale_card(reg, "undecided")["button"]["state"] == ss.SURVEY_AGAIN
+
+
+# ── the group press on Home: what each would run, before anything starts ──────────────────────────────────────────
+
+def _press(reg, kind, slug, refusal=lambda *_: "", **card):
+    from resource_explorer import start_press
+
+    got = {"in_flight": False, "button": {"state": ss.SURVEY_AGAIN, "enabled": True, "run": "r"}, **card}
+    return start_press.press(reg, kind, slug, got, start_refusal=refusal)
+
+
+def _finished(reg, kind, target, seconds):
+    run = reg.enqueue_run(kind, target)
+    with reg._conn() as conn:
+        conn.execute("UPDATE runs SET state='succeeded', started_at='2026-12-01T10:00:00+00:00', finished_at=? WHERE id=?",
+                     (f"2026-12-01T10:{seconds // 60:02d}:{seconds % 60:02d}+00:00", run))
+
+
+def test_a_press_says_its_time_only_when_this_resource_was_timed(reg):
+    _finished(reg, "scouting_scan", {"slug": "gone"}, 240)
+    assert _press(reg, "repo", "arepo")["words"] == "how long it takes is not measured yet"
+    _finished(reg, "scouting_scan", {"slug": "arepo"}, 120)
+    got = _press(reg, "repo", "arepo")
+    assert (got["may"], got["seconds"], got["words"]) == (True, 120.0, "about 2 minutes, as its last run here")
+
+
+def test_a_databases_survey_and_match_are_timed_apart(reg):
+    _finished(reg, "database_chain_run", {"slug": "adb", "chain": "scouting"}, 180)
+    match = {"state": ss.MATCH, "enabled": True, "run": "database_match"}
+    assert _press(reg, "db", "adb")["seconds"] == 180.0
+    assert _press(reg, "db", "adb", button=match)["seconds"] is None
+
+
+def test_a_press_the_person_may_not_start_says_why_for_every_kind(reg):
+    asked = []
+
+    def refuse(entity_type, slug):
+        asked.append((entity_type, slug))
+        return "you may not start an action on this resource"
+
+    for kind, slug in (("repo", "arepo"), ("db", "adb"), ("filesystem", "walked")):
+        got = _press(reg, kind, slug, refuse)
+        assert got["may"] is False and got["why"] == "you may not start an action on this resource"
+    assert asked == [("repo", "arepo"), ("database", "adb"), ("filesystem", "walked")]
+
+
+def test_a_rights_check_that_fails_leaves_the_resource_out(reg):
+    def broken(*_):
+        raise RuntimeError("Egeria did not answer")
+
+    got = _press(reg, "db", "adb", broken)
+    assert got["may"] is False and "could not be checked" in got["why"]
+
+
+def test_only_survey_again_and_match_can_be_pressed_for_a_group(reg):
+    for state in (ss.PUBLISH, ss.REVIEW, ss.REIMPORT, ss.OVERVIEW, ss.UP_TO_DATE):
+        assert _press(reg, "repo", "arepo", button={"state": state, "enabled": True, "run": "r"})["may"] is False, state
+    assert _press(reg, "repo", "arepo", in_flight=True)["why"] == "A run is already going."
+
+
+def test_a_press_that_takes_long_is_not_chosen_for_the_person(reg, monkeypatch):
+    _finished(reg, "scouting_scan", {"slug": "arepo"}, 3000)
+    assert _press(reg, "repo", "arepo")["ask"] is True
+    monkeypatch.setattr("resource_explorer.start_press._cost", lambda *a: 1 / 0)
+    got = _press(reg, "repo", "arepo")
+    assert got["may"] is True and got["ask"] is True and got["words"] == "what it takes could not be read"
+
+
+def test_a_file_systems_presses_say_their_cost(reg):
+    survey = _press(reg, "filesystem", "walked")
+    assert survey["may"] and survey["words"] and "could not be read" not in survey["words"]
+    match = {"state": ss.MATCH, "enabled": True, "run": "filesystem_match"}
+    assert "not measured yet" in _press(reg, "filesystem", "walked", button=match)["words"]
+    first = {**match, "prerequisites": True, "words": "Profile, then match", "reads": "Reads 40 files."}
+    got = _press(reg, "filesystem", "walked", button=first)
+    assert got["prerequisites"] is True and got["words"] == "Profile, then match. Reads 40 files."
+
+
+def test_the_press_over_http_is_the_cards_own(client):
+    from resource_explorer.auth import create_access_token
+
+    assert client.get("/api/start/filesystem/fresh/press").status_code == 401, "signed out: nothing can be started"
+    headers = {"Authorization": "Bearer " + create_access_token(user_id="alice", egeria_token="t")}
+    got = client.get("/api/start/filesystem/fresh/press", headers=headers).json()
+    assert got["may"] is False and got["state"] == ss.OVERVIEW
+    assert client.get("/api/start/filesystem/nope/press", headers=headers).status_code == 404
+
+
+def test_nobody_signed_in_is_told_to_sign_in_in_plain_words(client, reg, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr("resource_explorer.workflows.curate.resource_access",
+                        lambda *a, **k: SimpleNamespace(allowed=False, reason="sign in to curate (POST /api/auth/login)"))
+    from resource_explorer.web.routes.start import _start_refusal
+
+    assert _start_refusal("filesystem", "walked") == "Sign in to start a survey of it."

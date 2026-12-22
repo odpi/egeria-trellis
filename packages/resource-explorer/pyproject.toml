@@ -8,7 +8,7 @@ requires-python = ">=3.12,<4.0"
 dependencies = [
     # Agent framework
     "agentstack-sdk>=0.7.0",
-    "beeai-framework[rag]>=0.1.77",
+    "beeai-framework>=0.1.77",
     "openinference-instrumentation-beeai>=0.1.15",
     # Vector store (pgvector, shared with Egeria Advisor's egeria_advisor Postgres db)
     "pgvector>=0.3.0",
@@ -60,7 +60,7 @@ dependencies = [
     # Declared here for the reason trellis-auth is: a root [tool.uv.sources] entry makes a
     # package available, not required. trellis-analytics-re's own `re` extra points back at
     # this package; that is an optional edge.
-    "egeria-trellis-analytics>=0.8,<0.9",
+    "egeria-trellis-analytics>=0.9,<0.10",
     "trellis-analytics-re",
     # Embeddings & LLM
     "sentence-transformers>=3.3.0",
@@ -257,9 +257,6 @@ dev = [
     "watchfiles>=1.0.0",
     # The S3 mock the reach mechanism's tests run against (no network, no real bucket).
     "moto[s3]>=5.0.0",
-]
-phoenix = [
-    "arize-phoenix>=5.0.0",
 ]
 redis = [
     "redis>=5.0.0",

@@ -302,7 +302,10 @@ STEP_ODS_METHODS = ("row_count_snapshots", "commit_proofs", "catalogue_scope_eve
                     "layout_profile_dirs",
                     # what kind of mount a walk read, names only (D2/D7: fs_activity's access times and fs_permissions'
                     # modes are the mount's on SMB or NFS, not the files')
-                    "filesystem_mount")
+                    "filesystem_mount",
+                    # one open dataset's stored record, newest profile (scope facts, never rows) and open data results,
+                    # with no portal call (open data scope, Part 3)
+                    "open_data_facts")
 
 #: Names a step's reader carries that are NOT reads: the host's own answers, never sent to the reader's thread and not
 #: among the library's declared reads (`ODS_READS`). `keeps_layout_findings`: RE layout L3, see `StepOds`.
@@ -431,6 +434,12 @@ def _serve(database_url: str, requests, ready) -> None:
             from resource_explorer import layout_profile_choice
 
             return layout_profile_choice.profile_dirs()
+
+        def _open_data_stated(self, record: dict) -> dict:
+            from resource_explorer.open_data.fit import coverage_of
+
+            stated = coverage_of(record)
+            return {k: stated[k] for k in ("period", "places", "cadence")}
 
     reader = _ThreadReader()
     ready.put("")
@@ -959,15 +968,27 @@ def set_price(registry, manifest, members: list[tuple[str, str]]) -> dict:
     """The priced line of a set run: one row per member (tables and size from RE's stored inventory, the time from this step's
     earlier runs), and a total that is the SUM of the members'. A member the step does not measure is a row that says so and
     adds nothing; a member with no measured time is counted, and with any such member there is no total time, only the words
-    saying how many are not measured yet (an absence is never a zero)."""
+    saying how many are not measured yet (an absence is never a zero). Only a database is priced from a stored inventory;
+    an open data member reads what RE stored, so it costs no portal call (`OPEN_DATA_PRICE_WORDS`); any other kind is
+    said as not priced, in its own words, never as a database it is not."""
     from resource_explorer import quality_batch
 
-    rows, measured, unmeasured, skipped = [], [], 0, 0
+    rows, measured, unmeasured, skipped, free, unpriced = [], [], 0, 0, 0, 0
     for etype, slug in members:
         if etype not in manifest.resource_types:
             skipped += 1
             rows.append({"entity_slug": slug, "entity_type": etype, "can_run": False, "time": None,
                          "words": f"skipped · {slug} is a {etype}; this step measures {', '.join(manifest.resource_types)}"})
+            continue
+        if etype != "database":
+            row = _set_price_row_not_a_database(registry, etype, slug)
+            rows.append(row)
+            if not row["can_run"]:
+                skipped += 1
+            elif etype == "open_data":
+                free += 1
+            else:
+                unpriced += 1
             continue
         row = quality_batch.price_row(registry, slug, definition=manifest.name)
         rows.append({**row, "entity_type": etype})
@@ -978,7 +999,12 @@ def set_price(registry, manifest, members: list[tuple[str, str]]) -> dict:
             measured.append(secs)
     priced = len(rows) - skipped
     total_tables = sum((r.get("tables") or {}).get("count") or 0 for r in rows)
-    if priced and not unmeasured:
+    if priced and priced == free:
+        total = {"seconds": None, "words": "no portal call · each member reads what RE stored"}
+    elif unpriced:
+        # A kind RE never prices: a run does not price it either, so "the first run sets the price" would not be true.
+        total = {"seconds": None, "words": f"{unpriced} of {priced} members not priced · no total"}
+    elif priced and not unmeasured and measured:
         total = {"seconds": sum(measured), "words": f"about {quality_batch._duration_words(sum(measured))} in all · "
                                                     "the sum of its members' measured times"}
     elif measured:
@@ -990,6 +1016,29 @@ def set_price(registry, manifest, members: list[tuple[str, str]]) -> dict:
     return {"step": manifest.name, "members": len(members), "priced": priced, "skipped": skipped,
             "tables": total_tables, "rows": rows, "total": total,
             "words": f"{priced} member(s) · {total['words']}" + (f" · {skipped} skipped" if skipped else "")}
+
+
+#: An open data member's price in a set run: it reads what RE stored (its record, profile and results), not the portal.
+OPEN_DATA_PRICE_WORDS = "1 dataset · no portal call · reads what RE stored"
+#: How each kind is named in a price row.
+KIND_WORDS = {"open_data": "dataset", "filesystem": "file system", "repo": "repository", "database": "database"}
+
+
+def _set_price_row_not_a_database(registry, etype: str, slug: str) -> dict:
+    """The price row of a member that is not a database: never priced from a database's inventory."""
+    base = {"entity_slug": slug, "entity_type": etype, "display_name": slug, "tables": None, "size": None, "time": None,
+            "change": None}
+    if etype == "open_data":
+        from resource_explorer.open_data.store import OpenDataStore
+
+        ds = OpenDataStore(registry).get_dataset(slug)
+        if ds is None:
+            return {**base, "can_run": False, "blocked": f"no such dataset · '{slug}'",
+                    "words": f"cannot run · no such dataset · '{slug}'"}
+        return {**base, "display_name": ds.get("title") or slug, "can_run": True, "words": OPEN_DATA_PRICE_WORDS}
+    kind = KIND_WORDS.get(etype, etype)
+    return {**base, "can_run": True,
+            "words": f"not priced · RE prices a set run from a database's stored inventory, and this is a {kind}"}
 
 
 def set_members(work_list: dict) -> list[tuple[str, str]]:

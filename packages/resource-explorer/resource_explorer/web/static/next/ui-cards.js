@@ -87,7 +87,7 @@ const glyphSpan = (glyph, muted) => (glyph
 
 /** One big-number tile. `opens` is the target it opens (a key the caller binds with bindTiles); a tile without one
  *  is refused. `title` is the hover text: source and as-of, one hover away. */
-export function tileHtml({ label, figure, sub = '', opens, state = 'measured', title = '', key = '' } = {}) {
+export function tileHtml({ label, figure, sub = '', opens, state = 'measured', title = '', key = '', zeroWords = '' } = {}) {
   if (!opens) throw new Error('tileHtml: a tile opens what it counted; a figure that opens nothing goes in a sentence');
   if (!TILE_STATES.includes(state)) throw new Error(`tileHtml: unknown state "${state}"`);
   const cue = TILE_CUE[state];
@@ -96,6 +96,9 @@ export function tileHtml({ label, figure, sub = '', opens, state = 'measured', t
   if (state === 'not_read' || state === 'not_measured') {
     // The state's glyph and word in place of a number. The `figure` argument is deliberately not drawn.
     figureHtml = `${glyphSpan(cue.glyph, false)} <span class="text-answer font-normal text-ink-muted" data-tile-absent>${cue.word}</span>`;
+  } else if (state === 'zero' && zeroWords) {
+    // W2b part 5 (F-8): a tile whose zero is better said in words ("nothing needs you") says them, with no glyph.
+    figureHtml = `<span class="text-answer font-normal text-ink-muted" data-tile-zero-words>${esc(zeroWords)}</span>`;
   } else if (state === 'zero') {
     figureHtml = `${glyphSpan(cue.glyph, true)} <span>0</span>`;
   } else if (state === 'partial') {

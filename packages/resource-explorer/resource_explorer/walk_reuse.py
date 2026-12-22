@@ -4,7 +4,7 @@ Scouting walks the tree. A stage survey run soon after it used to walk the whole
 heads" walked every folder just to open the README-type files (about 735 s over SMB on a 19,201-file share, whose stored
 walk had already found no narrative file). Now a stage survey's chain (`filesystem_chain`) asks here first:
 
-* **A walk step** ("Walk the folders", "Narrative file heads") uses the newest stored walk when it is fresher than
+* **A walk step** ("Detail every file", "Narrative file heads") uses the newest stored walk when it is fresher than
   `RE_WALK_FRESH_HOURS` (default 24): the walk step runs nothing, and its row says "uses the walk of <time>".
 * **Narrative heads** are read from that walk's own per-file rows: only the narrative files it lists (the walk's
   narrative rule, `walk_extensions.is_narrative_candidate`) are opened, for their title and first paragraph. None listed
@@ -16,7 +16,7 @@ walk had already found no narrative file). Now a stage survey's chain (`filesyst
 A walk a later Check for changes found changed, a walk older than the setting, none at all, a walk Egeria led, a walk whose rows are not kept or a file system read
 through a remote mechanism (whose reads go through the walk) walk as before, and the plan says why. Content hashes
 (Assessment) are used again only when the fresh walk hashed: hashing reads every file's bytes, so it needs a walk of
-its own otherwise. The single presses on the card ("Walk the folders" and the rest, each on its own) always do what they
+its own otherwise. The single presses on the card ("Detail every file" and the rest, each on its own) always do what they
 say: a fresh walk on purpose stays one press away.
 
 Both settings are read on every use (no restart needed). Set them in the process environment or `.env`
@@ -111,14 +111,14 @@ def fresh_walk(registry, slug: str, *, now: datetime | None = None, need_hashes:
     hours = walk_fresh_hours()
     out: dict = {"use": False, "run": "", "at": "", "words": "", "why": ""}
     if hours <= 0:
-        out["why"] = f"stored walks are not used ({WALK_FRESH_ENV}=0)"
+        out["why"] = f"stored file detail is not used ({WALK_FRESH_ENV}=0)"
         return out
     fs = registry.get_filesystem(slug)
     if fs is None:
         out["why"] = "the file system is not known"
         return out
     if _remote(fs):
-        out["why"] = "read through a remote mechanism: the walk reads the files"
+        out["why"] = "read through a remote mechanism: the files are read each time"
         return out
     try:
         runs = registry.list_filesystem_walk_runs(slug)
@@ -126,35 +126,35 @@ def fresh_walk(registry, slug: str, *, now: datetime | None = None, need_hashes:
         log.warning("%s: the stored walks could not be read", slug, exc_info=True)
         runs = []
     if not runs:
-        out["why"] = "no stored walk"
+        out["why"] = "no stored file detail"
         return out
     newest = runs[0]
     run = str(newest.get("run_id") or "")
     out.update(run=run, at=run)
     when = _when(run)
     if when is None:
-        out["why"] = "the newest walk has no readable time"
+        out["why"] = "the newest file detail has no readable time"
         return out
     if (newest.get("led_by") or "re") != "re":
-        out["why"] = f"the walk of {time_words(run, now)} was beside Egeria's survey"
+        out["why"] = f"the file detail of {time_words(run, now)} was beside Egeria's survey"
         return out
     age = now - when
     if age > timedelta(hours=hours):
-        out["why"] = f"the walk of {time_words(run, now)} is older than {hours} hour{'' if hours == 1 else 's'}"
+        out["why"] = f"the file detail of {time_words(run, now)} is older than {hours} hour{'' if hours == 1 else 's'}"
         return out
     if need_hashes and not int(newest.get("hashed") or 0):
-        out["why"] = f"the walk of {time_words(run, now)} did not hash: hashes read every file"
+        out["why"] = f"the file detail of {time_words(run, now)} did not hash: hashes read every file"
         return out
     try:
         found = _changed_since(registry, slug, run)
     except Exception:  # not known whether the files changed: walk, and say why
         log.warning("%s: the checks for changes could not be read", slug, exc_info=True)
-        out["why"] = "the checks for changes could not be read, so the stored walk is not used"
+        out["why"] = "the checks for changes could not be read, so the stored file detail is not used"
         return out
     if found:
-        out["why"] = f"a check at {time_words(found, now)} found changes since the walk of {time_words(run, now)}"
+        out["why"] = f"a check at {time_words(found, now)} found changes since the file detail of {time_words(run, now)}"
         return out
-    out.update(use=True, words=f"uses the walk of {time_words(run, now)}")
+    out.update(use=True, words=f"uses the file detail of {time_words(run, now)}")
     return out
 
 
@@ -222,12 +222,12 @@ def heads_from_walk(registry, slug: str, run: str, *, now: datetime | None = Non
         raise HeadsNeedAWalk("the file system is not known")
     rows = registry.list_filesystem_walk_files(slug, run)
     if not rows:
-        raise HeadsNeedAWalk(f"the walk of {time_words(run, now)} kept no file rows")
+        raise HeadsNeedAWalk(f"the file detail of {time_words(run, now)} kept no file rows")
     if any(r.get("hash_state") is None or r.get("folder_path") is None for r in rows[:1]):
-        raise HeadsNeedAWalk(f"the walk of {time_words(run, now)} predates narrative recognition")
+        raise HeadsNeedAWalk(f"the file detail of {time_words(run, now)} predates narrative recognition")
     row = _survey_row_of_walk(registry, slug, run)
     if row is None:
-        raise HeadsNeedAWalk(f"the walk of {time_words(run, now)} has no survey row to keep the heads on")
+        raise HeadsNeedAWalk(f"the file detail of {time_words(run, now)} has no survey row to keep the heads on")
     root = Path(fs.local_mount_point or "")
     listed = we.narrative_candidates(rows, root.name)
     when = time_words(run, now)
@@ -235,7 +235,7 @@ def heads_from_walk(registry, slug: str, run: str, *, now: datetime | None = Non
         narratives = {"entries": [], "summary": {**we.heads_not_read()["summary"], "heads_read": True,
                                                  "folders": len({r["folder_path"] for r in rows})}}
         opened: list[str] = []
-        words = f"nothing to read · the walk of {when} found no narrative file"
+        words = f"nothing to read · the file detail of {when} found no narrative file"
     else:
         if not root.is_dir():
             raise HeadsNeedAWalk(f"the mount point {fs.local_mount_point} cannot be reached from here")
@@ -252,7 +252,7 @@ def heads_from_walk(registry, slug: str, run: str, *, now: datetime | None = Non
                                           lookup=we.classifier_lookup(), reader=reader)
         narratives["summary"]["folders"] = len({r["folder_path"] for r in rows})
         n = narratives["summary"]["files_read"]
-        words = (f"{n:,} narrative file{'' if n == 1 else 's'} read of {len(listed):,} listed · from the walk of {when}")
+        words = (f"{n:,} narrative file{'' if n == 1 else 's'} read of {len(listed):,} listed · from the file detail of {when}")
     _keep(registry, row, narratives, now=now)
     return {"files_listed": len(listed), "files_read": narratives["summary"]["files_read"], "opened": opened,
             "words": words, "walk": run}
@@ -283,7 +283,7 @@ def plan_words(registry, slug: str, step_id: str, press: str, content: str, *, l
     try:
         if press == "survey" and content in ("", "heads", "hashes"):
             if lead != "re":
-                return {"why": "Egeria's Folder Survey leads: it walks for itself" if lead == "egeria"
+                return {"why": "Egeria's Folder Survey leads: it reads the folder for itself" if lead == "egeria"
                         else "who can read the path is not known yet"}
             key = ("walk", content == "hashes")
             if key not in memo:
@@ -293,12 +293,12 @@ def plan_words(registry, slug: str, step_id: str, press: str, content: str, *, l
                 return {"why": fw["why"]}
             if content == "heads":
                 return {"words": f"{fw['words']} · opens only the narrative files it lists", "seconds": 0.0}
-            return {"words": f"{fw['words']} · no walk runs", "seconds": 0.0}
+            return {"words": f"{fw['words']} · the files are not listed again", "seconds": 0.0}
         if press == "" and step_id == CHECK_STEP:
             fr = fresh_reach(registry, slug)
             return {"words": fr["words"], "seconds": 0.0} if fr["use"] else {"why": fr["why"]}
     except Exception as exc:
         # the plan says the step's own estimate, and why no stored walk is used (never a silent fall-back)
         log.warning("%s: could not tell whether a stored walk or check is used", slug, exc_info=True)
-        return {"why": f"whether a stored walk or check can be used could not be read ({type(exc).__name__})"}
+        return {"why": f"whether stored file detail or a stored check can be used could not be read ({type(exc).__name__})"}
     return None

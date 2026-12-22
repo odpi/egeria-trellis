@@ -163,6 +163,7 @@ class TestEveryWalkReadsTheRule:
     """
     #: (module, function) -> why this walk may skip the rule.
     ALLOWED_WITHOUT = {
+        ("workflows/analysis.py", "_readers_version"): "hashes RE's own reader code, to tell which version wrote a stored board; never a surveyed tree",
         ("ingestion/line_census.py", "census_tree"): "reads VENDORED_DIRS by its old name _EXCLUDED_DIRS (pinned by test_line_census_reads_the_same_rule)",
         ("ingestion/dependency_parser.py", "parse"): "manifest walk; excludes vendor/node_modules ad hoc per manifest kind",
         ("ingestion/pipeline.py", "_store_file_inventory"): "records EVERY file on purpose -- provenance, not exclusion; registry.upsert_file_inventory stamps the flag",

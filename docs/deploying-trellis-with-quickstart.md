@@ -9,7 +9,7 @@ Trellis is two applications (plus an emerging preview, Trellis Studio) that sit 
   repositories today) into Egeria, and answers questions about them.
 - **Egeria Advisor (EA)** answers questions about Egeria itself and runs Egeria reports, with a
   retrieval corpus over the Egeria code bases and documentation.
-- **Trellis Studio** (an emerging preview in the 6.3 Tech Preview) is a third web app on port 8840. It runs natively only
+- **Trellis Studio** (an emerging preview) is a third web app on port 8840. It runs natively only
   (there is no Studio image and it is not in the demo compose), has no service account, and uses the same
   `TRELLIS_JWT_SECRET` and Egeria sign-in as RE and EA. This document is about RE and EA; Studio's setup is in
   `QUICKSTART.md` and `packages/studio/.env.example`, and §3.4 and §5 note where it differs.
@@ -24,9 +24,8 @@ three ways they are run, what each needs, and how to check that it works:
 | **Mac developer** (§3) | containers (Docker Desktop) | native, `uv run` from a trellis checkout | host-native, Metal | M-series laptop |
 | **Linux developer** (§4) | containers (native Docker Engine) | native, `uv run` from a trellis checkout | host-native, CUDA or ROCm | workstation or laptop with a GPU |
 
-The same document is kept in both repositories:
-`egeria-workspaces/compose-configs/optional-associated-runtimes/trellis/DEPLOYING-TRELLIS.md` and
-`trellis/docs/deploying-trellis-with-quickstart.md`. Change both.
+This is the only full copy of the guide. In egeria-workspaces, the `README.md` in
+`compose-configs/optional-associated-runtimes/trellis/` has the short version for running in containers.
 
 ---
 
@@ -65,7 +64,7 @@ All identities are in the QuickStart's user directory,
 |---|---|---|
 | Resource Explorer's own service account (background work: the worker role, surveys, publishing) | `resourceexplorernpa` | `RE_DAEMON_USER_ID` / `RE_DAEMON_USER_PASSWORD` |
 | Egeria Advisor's own service account (its report-spec sync and anonymous reads) | `egeriaadvisornpa` | `EA_DAEMON_USER_ID` / `EA_DAEMON_USER_PASSWORD` |
-| Signing in to either app, in the browser or on the command line | any demo user, e.g. `peterprofile` (the demo users share one password: `QUICKSTART_PERSONA_PASSWORD` in egeria-workspaces' `.env`) | nothing: you type it |
+| Signing in to either app, in the browser or on the command line | any demo user, e.g. `peterprofile` (the demo users share one password: `QUICKSTART_PERSONA_PASSWORD` in egeria-workspaces' `compose-configs/egeria-quickstart/.env`) | nothing: you type it |
 | Platform-services reads used in the checks below | `garygeeke` | nothing |
 
 A service account is the app's own account, never a person, and no one can sign in to an app as one. Don't
@@ -85,10 +84,11 @@ platform tokens last one hour; an app session is the shorter of that and the app
 | `RE_DAEMON_USER_ID` / `TRELLIS_SERVICE_ACCOUNTS` | Egeria user ids no human may sign in as (RE's background account; comma-separated list); EA refuses them with 403 because it shares `TRELLIS_JWT_SECRET` with RE | RE's `EGERIA_USER_ID`; unset refuses nobody |
 | `ADVISOR_PORTAL_SECRET` / `TRELLIS_PORTAL_SECRET` | lets the Portal hand a signed-in user to EA and RE | the same value as the QuickStart's `EGERIA_ADVISOR_SSO_SECRET` |
 | `PGVECTOR_PASSWORD` | the `egeria_advisor` Postgres role. Required, no default: compose, RE and EA refuse to start without it | `compose-configs/shared-infra/.env` (`gen-env.sh` generates it on a new install; `init_trellis.sh` creates the role with it). A role still on the old `advisor`: change it first (shared-infra README) |
+| `TRELLIS_DB_CREDENTIAL_KEY` | encrypts the database passwords RE stores. `trellis-re-web`, `trellis-re-worker` and a Prefect worker must share it. The demo compose refuses to start RE without it; natively, RE falls back to a key made from the host name and warns | generate once per box: `openssl rand -hex 32`, and keep it. If `RE_DB_CREDENTIAL_KEY` is also set, it wins, so leave it unset or give it the same value. Passwords stored before you set the key can't be read with it: enter each stored database password again |
 | `GITHUB_TOKEN` | RE's GitHub API access for surveys and discovery. Set it: not optional in practice | a personal token with read scope; without it GitHub's 60 calls/hour are gone in one survey and commit history comes back empty or partial. RE warns at startup when it is unset |
-| `EA_DAEMON_USER_ID` / `EA_DAEMON_USER_PASSWORD` | EA's own service account (the app's own account, never a person): the background report-spec sync and anonymous reads, and EA's MCP children. Required for those; no default, unset refuses in words. Before TR-34: `EGERIA_USER` / `EGERIA_PASSWORD`, read with a warning until after 6.3 | `egeriaadvisornpa`; its password from the QuickStart's user directory |
+| `EA_DAEMON_USER_ID` / `EA_DAEMON_USER_PASSWORD` | EA's own service account (the app's own account, never a person): the background report-spec sync and anonymous reads, and EA's MCP children. Required for those; no default, unset refuses in words. The old names, `EGERIA_USER` / `EGERIA_PASSWORD`, are still read in 6.4, with a warning | `egeriaadvisornpa`; its password from the QuickStart's user directory |
 | `EGERIA_USER` / `EGERIA_USER_PASSWORD` | CLI only: pyegeria's own names for running its tools as yourself in a shell. Never in a server's `.env`: EA and RE warn at startup if they see them | your own demo user, e.g. `erinoverview` |
-| `RE_DAEMON_USER_ID` / `RE_DAEMON_USER_PASSWORD` for RE | RE's daemon identity (these replace RE's `EGERIA_USER_ID` / `EGERIA_USER_PASSWORD`, still read for one release and removed after 6.3; keep `EGERIA_USER` / `EGERIA_USER_PASSWORD` out of RE's environment), RE's own account `resourceexplorernpa` (not a person: RE refuses an interactive sign-in as it). Development bootstrap; not for a shipped product | the account's password in Egeria's user directory; see RE's `docs/configuration-guide.md`, "RE's daemon account" |
+| `RE_DAEMON_USER_ID` / `RE_DAEMON_USER_PASSWORD` for RE | RE's daemon identity (these replace RE's `EGERIA_USER_ID` / `EGERIA_USER_PASSWORD`, still read in 6.4, with a warning; keep `EGERIA_USER` / `EGERIA_USER_PASSWORD` out of RE's environment), RE's own account `resourceexplorernpa` (not a person: RE refuses an interactive sign-in as it). Development bootstrap; not for a shipped product | the account's password in Egeria's user directory; see RE's `docs/configuration-guide.md`, "RE's daemon account" |
 
 Never commit any of these, and never bake them into an image (the trellis `.dockerignore`
 excludes `.env` files for that reason). Keep every file that holds them at mode 600 (`chmod 600 .env`);
@@ -112,15 +112,15 @@ Both apps read a model tier that chooses models, context size and retrieval budg
 
 | Tier | Where | Models | Notes |
 |---|---|---|---|
-| `dev` | developer laptops | `llama3.1:8b` general, `codellama:13b` code, 32k context | the default when unset |
-| `demo-gpu` | a demo box with a usable GPU | `llama3.1:8b`, code model per box, 8k context, 2k retrieval budget | interactive: seconds to first token |
+| `dev` | developer laptops | `llama3.1:8b` for questions, 32k context | the default when unset |
+| `demo-gpu` | a demo box with a usable GPU | `llama3.1:8b`, 8k context, 2k retrieval budget | interactive: seconds to first token |
 | `demo-cpu` | a demo box without a GPU | `llama3.1:8b` everywhere, 8k context, 2k retrieval budget | not interactive: minutes to first token; demo the non-LLM paths |
 
 In the demo configuration one variable, `TRELLIS_MODEL_TIER`, feeds both apps. In the developer
 configurations set `EXPLORER_MODEL_TIER` (RE) and `ADVISOR_MODEL_TIER` (EA), or leave them unset.
 
-Pull the models into whichever Ollama you run: `ollama pull llama3.1:8b` (and `codellama:13b`
-where the tier uses it).
+Pull the models into whichever Ollama you run: `ollama pull llama3.1:8b`.
+Writing governance plans in EA also uses `qwen2.5-coder:32b` in the `dev` tier (about 20 GB); leave it until you need it.
 
 ---
 
@@ -132,16 +132,17 @@ This is the `trellis` optional runtime: three containers (`trellis-re-web`, `tre
 
 ### 2.1 Images
 
-Either pull the multi-arch images CI publishes on every merge to `main`:
+Either pull the multi-arch images published with the release:
 
 ```
-ghcr.io/dwolfson/trellis-resource-explorer:main
-ghcr.io/dwolfson/trellis-egeria-advisor:main
+ghcr.io/odpi/trellis-resource-explorer:6.4.0
+ghcr.io/odpi/trellis-egeria-advisor:6.4.0
 ```
 
 or build them on the box from the trellis checkout (`make images`, about six minutes with a warm
-cache; tags `trellis/resource-explorer:local` and `trellis/egeria-advisor:local`). The compose file
-names the tags it expects; edit `image:` or add a small overlay to switch between the two.
+cache; tags `trellis/resource-explorer:local` and `trellis/egeria-advisor:local`). `TRELLIS_RE_IMAGE` and
+`TRELLIS_EA_IMAGE` in `.env` choose the images: `.env.example` names the published ones, and without them Compose uses
+the ones you built.
 
 ### 2.2 Environment
 
@@ -339,7 +340,7 @@ Minimum edits:
 |---|---|
 | both | `TRELLIS_JWT_SECRET=<one value shared by both files>` so sessions survive restarts (`RE_JWT_SECRET` / `ADVISOR_JWT_SECRET` per app also work) |
 | RE | `GITHUB_TOKEN`; `EGERIA_PLATFORM_URL=https://localhost:9443`, `EGERIA_VIEW_SERVER=qs-view-server`, `RE_DAEMON_USER_ID=resourceexplorernpa` / `RE_DAEMON_USER_PASSWORD` (RE's own service account, never a person; its password is in the QuickStart's `coco-user-directory.omsecrets`); `LLM__OLLAMA__BASE_URL=http://localhost:11434` |
-| EA | `EGERIA_VIEW_SERVER_URL=https://localhost:9443`, `EGERIA_VIEW_SERVER=qs-view-server`, `EA_DAEMON_USER_ID` / `EA_DAEMON_USER_PASSWORD` (EA's own service account, never a person; before TR-34 `EGERIA_USER` / `EGERIA_PASSWORD`, read with a warning until after 6.3); `OLLAMA_BASE_URL=http://localhost:11434`; `ADVISOR_DATA_PATH` for EA's **writable** state (cache, feedback, index — default `./data`), and `ADVISOR_EGERIA_PYTHON_PATH` for the **read-only** egeria-python checkout its data-prep pipeline ingests. These were one env var until 2026-09-06, so setting it for either meaning silently redirected the other |
+| EA | `EGERIA_VIEW_SERVER_URL=https://localhost:9443`, `EGERIA_VIEW_SERVER=qs-view-server`, `EA_DAEMON_USER_ID` / `EA_DAEMON_USER_PASSWORD` (EA's own service account, never a person; the old names `EGERIA_USER` / `EGERIA_PASSWORD` are still read in 6.4, with a warning); `OLLAMA_BASE_URL=http://localhost:11434`; `ADVISOR_DATA_PATH` for EA's **writable** state (cache, feedback, index — default `./data`), and `ADVISOR_EGERIA_PYTHON_PATH` for the **read-only** egeria-python checkout its data-prep pipeline ingests. These were one env var until 2026-09-06, so setting it for either meaning silently redirected the other |
 | optional | `ADVISOR_PORTAL_SECRET` / `RE_PORTAL_SECRET` equal to the QuickStart's `EGERIA_ADVISOR_SSO_SECRET` for tile handoff; `EXPLORER_MODEL_TIER` / `ADVISOR_MODEL_TIER` (default `dev`) |
 
 Postgres defaults (`localhost:5442`, database `egeria_advisor`, user `egeria_advisor`) match `shared-infra`.
@@ -508,6 +509,7 @@ in the shared Postgres.
 | EA start shows `No response from MCP server` | The pyegeria MCP server failed at import; the usual cause is an mcp package below 2.0 (pyegeria declares too loose a floor). Trellis pins `mcp>=2.0`; re-run `uv sync`. |
 | Reports fail with `User ... is not recognized` in the platform log | The view server cannot read the user directory. Check `/deployments/secrets` inside `quickstart-egeria-main` has the `.omsecrets` files; if it is empty, restart that container (a Docker Desktop bind mount went stale after the host directory was rewritten). |
 | Surveys stop with GitHub 403 / rate limit | No `GITHUB_TOKEN`; unauthenticated GitHub allows 60 calls an hour. |
+| RE lists a database as `credential unreadable` | Its password was stored under a different key: before `TRELLIS_DB_CREDENTIAL_KEY` was set (RE then used a key made from the host name), or before the key was changed. Keep the key you have now, and enter that database's password again once. |
 | `docker compose` cannot find `egeria_network` | Create it once: `docker network create egeria_network`. |
 | Stack "disappeared", or `docker inspect` says `no such object` for a container that is running | The active context flipped to `desktop-linux` and you are addressing the wrong engine. Desktop may have started itself. `docker context show` to confirm, `docker context use default` to fix, and `export DOCKER_CONTEXT=default` for anything scripted. |
 | A Portal tile shows as reachable but the link is dead in the browser | `advisor_check_urls()` / `resource_explorer_check_urls()` probe a `host.docker.internal` fallback as well as the configured URL, so the server-side check passes whenever the app is up on the box. It says nothing about whether a *browser* can reach the URL you configured. Test the configured URL itself, from where the browser actually runs. |

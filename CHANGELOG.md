@@ -6,15 +6,145 @@ are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases are named after the
 Egeria release they ship with. Pull requests are `#N` in this repository.
 
-## [Unreleased]
+## [6.4] - not yet released
+
+Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Preview. See
+[RELEASE_NOTES.md](RELEASE_NOTES.md) for the narrative, the known issues and the upgrade notes.
 
 ### Added
 
-#### Shared packages
-- **`trellis-artifact-tree`** 0.2.0: the code adapter reads Go, so Resource Explorer builds containment trees for
-  `go_code`. A method is a sibling of its type and is titled by its receiver (`Circle.Area`). Without RE's `[ast]`
-  extra, which brings Go's grammar, `go_code` reports `unavailable` once instead of skipping every file
-  (odpi/egeria-trellis#144).
+#### Resource Explorer: Home and finding what to do next
+- **Home**, the page Resource Explorer opens on. Each resource has one line saying why it needs you and one button that
+  does it; everything else is behind "more". Search, filter, order and section the list, as rows or cards (#1193, #1196,
+  #1199, #1203, #1247, #1299, #1312).
+- **"Needs you" is grouped by what to do** (review, survey again, match data classes, publish and so on). "Survey again"
+  and "Match data classes" can be run for a whole group, after a window that shows what each will take (#1313).
+- **Back and Forward** work between Home and a resource (#1200). A line on Home opens the exact tab and section it is
+  about (#1239).
+- **Check for changes**: a quick check of whether a resource has changed since its last survey, without surveying it.
+  From Home, for a whole work list, on a schedule, by subscription, or from the command line (#1269, #1270, #1272).
+- **Pages show new results by themselves** when a run ends, wherever it was started (#1311).
+- **Decision trace**: each choice a person makes is recorded with the change it made, and a disposition can carry a
+  reason. `resource-explorer decisions backfill` derives older ones; try it with `--dry-run` first (#1257, #1259, #1268, #1273).
+- **Chat on a work list answers about the list** (#1222, #1223).
+
+#### Resource Explorer: file systems
+- **One survey for each stage** (Scouting, Discovery, Assessment and Analysis), with its cost before it starts. Any step
+  can also be run on its own (#1121, #1188, #1251, #1265, #1301).
+- **"Survey & Results"**, one tab in each stage with every step, its last result, its cost and its Run button (#1315).
+- **Layout profiles**: choose which profiles describe a file system and check it against them; get suggestions from the
+  names found; add your own from one folder (`LAYOUT_PROFILES_DIR`); see what changed between two checks, and which units,
+  such as campaigns, were recognised (#1157, #1159, #1213, #1217, #1218, #1280, #1286, #1320).
+- **Publish a layout to Egeria** and attach it to the root folder, so that Egeria's own folder survey checks it too. On
+  Egeria 6.4 it is published as a folder layout specification. **Compare with Egeria** puts both sets of findings side by
+  side, and nested folders can be linked in Egeria (#1224, #1226, #1228, #1287, #1288, #1294, #1298, #1306).
+- **Folders as resources of their own**: Discovery suggests them, and one press makes a folder a file system of its own
+  (#1249, #1254, #1305).
+- **"Go beyond the limits"**: one pass past the hashing limits, for one run, up to a ceiling the administrator sets (#1266).
+- **"Request action"** on a finding such as world-writable files or duplicates files the request in Egeria. It never sends
+  file names (#1124, #1127).
+- **Describe how a file system is reached** (local, copy, mount, object store or remote worker), and give file systems and
+  databases a description (#1140, #1142, #1250).
+- **S3 file systems**: type a missing or expired key again without registering the file system again (#1291).
+- **File activity and content hashes** are published using Egeria's own annotation types (#1165).
+
+#### Resource Explorer: open data
+- **Open datasets are resources**, with their own pages, and can be members of an investigation (#1127).
+- **Three checks**: is the licence usable for our purpose, is it kept to its stated update cadence, and **what does it
+  really cover?** The last one sets the period and places found in the data beside what the publisher states, with each
+  place's own period (#1130, #1321, #1326).
+- **Run a check from its question**, with its price shown first (#1322).
+
+#### Resource Explorer: repositories and databases
+- **A repository that points to another one says so**, with a link and one press to add it (#1316).
+- **A survey records which branch or tag it read**, and lists the repository's branches (#1129).
+- **Data-class matches on database columns** can be confirmed or rejected, and the confirmed ones sent to Egeria (#1145).
+- **`go_code` containment trees**: the code adapter reads Go. This needs Resource Explorer's `[ast]` extra; without it,
+  `go_code` reports `unavailable` once (odpi/egeria-trellis#144).
+
+#### Running it
+- **OpenLineage events through Resource Explorer's own Egeria connection**: `RE_OPENLINEAGE_TRANSPORT=egeria` (#1296, #1297).
+- **`resource-explorer schema apply`** and `RE_SCHEMA_MODE=external`, for installs where the running service may not change
+  the database schema (#1126, #1128).
+- **Both images run under an arbitrary user id** in group 0, as OpenShift requires (#1126, #1128).
+- **`EGERIA_MOUNT_MAP_ONLY`** uses only the folder mappings you configure (#1166).
+- **`configdata/explorer.yaml` is read when Resource Explorer runs.** The environment and `.env` still win (#1207).
+
+#### Analytic Library and shared packages
+- **egeria-trellis-analytics 0.9**: steps can read what Resource Explorer stored about an open dataset (#1323).
+- **`od_usable`**, an example step: could we really use this open data? It judges each dataset in a list against a need you
+  set (#1325). A step over a list prices each member by its own kind (#1324).
+- **`trellis-layout`**, over pyegeria's layout recogniser (#1144, #1215), and **`trellis-llm`**, one way to reach a language
+  model provider (#1129).
+
+#### Documentation
+- Configuration and user guides for Egeria Advisor (#1176); Resource Explorer's admin guide is now its configuration guide,
+  with every setting (#1172, #1174).
+
+### Changed
+
+- **pyegeria 6.3.16 or later is required** (#1147, #1150, #1161, #1185, #1215, #1280, #1288, #1295, #1298).
+- **Roles in Resource Explorer come from Egeria.** Members of the security groups `ResourceExplorerAdmins` and
+  `ResourceExplorerCurators` are admins and curators; everyone else is a user (#1271, #1274).
+- **A GitHub repository is published as a source control library** on a GitHub platform, no longer as a plain asset, and is
+  named `owner/repo` (#1122, #1126).
+- **Fewer data-class matches, on purpose.** A match on a column's name alone, or on a value such as any date or run of
+  digits, no longer counts (#1128, #1129).
+- **Curate**: each tab opens on a summary line, and one **Publish** runs everything a repository needs, in order, on the
+  server. Presses you rarely need fold away (#1231, #1232, #1233, #1234, #1235, #1237, #1240, #1304).
+- **A press that runs several steps keeps going if you leave the page**, and a missing earlier step is run first
+  (#1164, #1229, #1242, #1264).
+- **The default walk opens no file**; steps that read content say so and show their cost (#1178). A stage survey uses a
+  recent walk instead of repeating it (#1262).
+- **Results say what is missing**: "not measured", "not run", "could not be read" and "none found" are told apart on every
+  page and in Egeria Advisor (#1123, #1302, #1307, #1308, #1309, #1310, #1314).
+- **Surveys keep one history for each measure** in Egeria, updated by later surveys (#1201, #1202, #1206).
+- **Plain wording throughout**, one name for each kind of resource, and questions in a reader's words (#1153, #1208,
+  #1241, #1244, #1314).
+- **Commands that run a survey definition need you to sign in** (`resource-explorer login`) (#1129).
+- **The inventory export format is now version 2** and includes open datasets. Version 1 backups can still be verified (#1129).
+- **Sending confirmed data classes for files is a button on Curate.** The `RE_FS_DATA_CLASS_PUBLISH` setting is gone (#1123, #1177).
+- **Old service-account setting names are still read in 6.4**, with a warning; they will stop in a later release (#1319).
+- **Arize Phoenix is no longer installed with Trellis.** The `phoenix` extra of Resource Explorer and Egeria Advisor is
+  gone. If you used it, run Phoenix as its own program: `uvx --from arize-phoenix==23.2.0 phoenix serve`. It keeps the
+  traces you have, in `~/.phoenix`, and upgrades them when it first starts. Copy that folder first if you might want to go
+  back to the older version. Both apps send traces as before, and still work when Phoenix is not running (#1318).
+
+### Fixed
+
+- **Network mounts**: owners, permissions and access times that a network mount can make up read "not measured", on every
+  page and in what is published (#1267, #1282).
+- **Secrets file**: values are kept exactly as typed, and a file that can't be read is never written over (#1289, #1290).
+- **Two narrative runs at once** no longer crash Resource Explorer on Apple GPUs (#1139).
+- **Large file systems**: Curate and the survey pages read far less for each request (#1135, #1136, #1138).
+- **Egeria 6.4**: requests send only properties Egeria declares, and GUIDs that start with a type name are accepted
+  (#1147, #1148, #1167, #1168, #1169).
+- **Delta tables** count the parts their commit log holds, not every Parquet file (#1171).
+- **Spreadsheets, and CSV files Egeria profiled**, are sampled when matching data classes (#1128).
+- **A publish waiting for its owner**, or a database survey started from the command line, no longer looks like a run that
+  never ends (#1248, #1253).
+- **A cancelled run says it was cancelled**, not that it failed (#1123).
+- **Prefect**: a false "no worker" warning clears within a minute (#1279), and `prefect_down` stops only its own processes
+  (#1129, #1131).
+- **Egeria Advisor** now reads `PHOENIX_ENABLE` and `PHOENIX_COLLECTOR_ENDPOINT`, which were documented but had no effect
+  (#1318). It works with sentence-transformers 5, warns when its collections are empty (#1129), and says which sources an
+  answer about code or commands read (#1121).
+- **Install guides**: commands that exist, and the steps a new user needs, including setting the database password before
+  it is used (#1319).
+
+### Security
+
+- **Private work stays private.** Someone who isn't signed in sees nothing private. Investigations, work lists, data
+  requests, activity and runs in someone else's private investigation are hidden (#1130, #1261, #1281, #1283).
+- **Changing, removing, scheduling, cancelling or starting work** on a resource or an investigation checks who is asking,
+  by every route (#1121, #1246, #1256, #1260, #1275, #1278, #1284).
+- **Signing in from the Portal** is refused when Egeria refuses the person (#1276).
+- **Surveys Egeria starts leave private resources alone** (#1277), and private findings are held where Egeria would make
+  them visible to others (#1179).
+- **S3 logins** are used only with the endpoint they belong to (#1285).
+- **Example scripts and background work no longer fall back to a demo user** (#1175).
+- **Dependency updates** for published advisories: jupyter-server, accelerate, filelock, werkzeug, urllib3, pyjwt, mlflow,
+  litellm, pillow and others (#1182, #1187, #1189, #1317).
 
 ## [6.3 Tech Preview] - 2026-11-19
 
@@ -224,5 +354,5 @@ Resource Explorer and Egeria Advisor as early previews. See [RELEASE_NOTES.md](R
 - Design notes: files, open data, quality, extensibility, local dashboards, OSI metric exchange, feedback extraction,
   closed loop, re-index, hardware acceleration (#785, #786, #889, #939, #978, #984, #1011, #1016, #1035, #1072).
 
-[Unreleased]: https://github.com/dwolfson/trellis/compare/v6.3-tech-preview...HEAD
+[6.4]: https://github.com/dwolfson/trellis/compare/v6.3-tech-preview...HEAD
 [6.3 Tech Preview]: https://github.com/dwolfson/trellis/compare/b74b07f9...v6.3-tech-preview

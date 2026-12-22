@@ -12,20 +12,21 @@
  */
 import { esc } from '/static/next/app.js';
 import { chainRunOf, followChain, pressLineOf } from '/static/next/fs-press-queue.js';
+import { RESULT_GLYPH, storedTime, summaryWords } from '/static/next/fs-step-results.js';
 
 export const STAGE_SURVEY_WORDS = {
   heading: (label) => `${label} survey`,
-  // S8e: what the stage's survey runs, in plain words, so the surveys visibly differ.
-  runs: (labels) => `runs: ${labels.join(', ')}`,
   // T71-8c: each stage has one survey press, the same words on every stage (Start keeps "Get a quick overview").
   press: (stage, label) => `Run the ${label} survey`,
   running: 'Running…',
   help: (label) => `Runs the ${label} survey's steps in turn, as one run on the server: leaving the page does not stop it. Each step says what it reads before it starts. Any survey can run at any stage.`,
   before: (words) => `before it starts: ${words}`,
-  steps: (n) => `${n} step${n === 1 ? '' : 's'}`,
   // W2b part 3: each of the stage's own steps has its own press, beside the whole survey's.
   stepRun: 'Run',
-  lastHashes: (words) => ` · last hash pass: ${words}`,
+  // A step that can only say "nothing to read" until another has run offers both, in order.
+  stepNeeds: (first) => `needs ${first} first`,
+  stepRunBoth: 'Run both',
+  stepRunBothHelp: (words) => `Runs ${words.replace(/ · \d+ steps$/, '')}, as one run on the server.`,
   stepRunHelp: (label) => `Runs only "${label}", as one run on the server: leaving the page does not stop it.`,
   askTitle: (label) => `Run the ${label} survey?`,
   ask: (words, minutes) => `This survey's measured cost is ${words}, above the ${minutes}-minute mark set for file systems. It runs each step in turn.`,
@@ -45,7 +46,7 @@ export const STAGE_SURVEY_WORDS = {
   prereqAsk: (reads, words = '') => {
     const [first, last] = String(words).replace(/ · \d+ steps$/, '').split(', then ');
     const head = first && last ? `${last} needs ${first} to run first.` : 'Match data classes needs Profile data files to run first.';
-    const said = String(reads || '').replace(/^([A-Z][a-z]+)[^:;]* reads /, '$1 reads ');
+    const said = String(reads || '').replace(/^(?!Detail every file )([A-Z][a-z]+)[^:;]* reads /, '$1 reads ');
     return `${head}${said ? ` ${said}.` : ''}`;
   },
   prereqYes: 'Run both',
@@ -53,17 +54,16 @@ export const STAGE_SURVEY_WORDS = {
   known: 'already known to the catalog',
   sensitive: 'personal or sensitive data',
   matchPress: 'Match data classes',
-  contentsPress: 'Kinds of content and layouts',
-  contentsHelp: "Reads the last walk's stored names and sizes; opens no file.",
   matchHelp: 'Matches the profiled columns against the data classes Egeria holds (an Analysis step); it can run from here.',
-  // P0: folders that may be resources of their own, from the walk's names. A listing only: nothing is pressed here.
+  // Folders suggested as resources of their own (Discovery), from names and sizes; each has its own press and confirm.
   subMore: (n) => `${n} more`,
-  subHintGo: 'on Analysis',
-  subHelp: "Listed from the newest walk's stored names when the walk finished; no file is opened. Nothing is chosen.",
+  subMoreGroups: (n) => `${n} more group${n === 1 ? '' : 's'}`,
+  subHintGo: 'on Discovery',
+  subHelp: "Suggested from the names and sizes in the newest file detail; no file is opened. Nothing is made until you press and confirm.",
   subExamples: (xs) => `e.g. ${xs.join(', ')}`,
   // P1: one folder becomes a resource of its own.
   promote: 'Make it a resource',
-  promoteHelp: "Registers this folder as a file system of its own, part of this one: same reach, its slice of this walk as its first data.",
+  promoteHelp: "Registers this folder as a file system of its own, part of this one: same reach, its slice of this file detail as its first data.",
   made: 'Already resources of their own',
   promoteName: 'Name',
   promoteInvestigation: 'Investigation',
@@ -78,22 +78,28 @@ export const STAGE_SURVEY_WORDS = {
   cancel: 'Cancel',
 };
 
-/** P0 (D-SUB-2, a proposal): Discovery's one line, "N folders that may be resources of their own", and the way to Analysis,
- *  where they are listed. Nothing when there are none or none are listed yet. */
+/** W2b part 6: Analysis's one line to Discovery, where folders are suggested as resources of their own. Nothing when
+ *  there are none or none are listed yet. */
 export function subHintHtml(h) {
   if (!h || !h.words) return '';
-  return `<div data-fs-sub-hint class="mt-[2px] text-provenance text-ink">${esc(h.words)} · <button type="button" data-fs-go-stage="${esc(h.stage || 'analysis')}" class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(STAGE_SURVEY_WORDS.subHintGo)}</button></div>`;
+  return `<div data-fs-sub-hint class="mt-[2px] text-provenance text-ink">${esc(h.words)} · <button type="button" data-fs-go-stage="${esc(h.stage || 'discovery')}" class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">${esc(STAGE_SURVEY_WORDS.subHintGo)}</button></div>`;
 }
 
-/** Analysis's "Folders that may be resources of their own": one line per cluster, at most five, the rest under "more"; or what is missing. */
+/** Discovery's "Suggested as resources of their own": one line per folder with why and its press, at most five, the rest
+ *  under "more"; then one line per group of look-alikes, with no press; or what is missing. */
 export function subResourcesHtml(s) {
   if (!s) return '';
   const W = STAGE_SURVEY_WORDS;
-  const press = (l) => (l.locator ? ` <button type="button" data-fs-sub-promote="${esc(l.locator)}" title="${esc(W.promoteHelp)}"
+  const line = (l) => `<li data-fs-sub-line="${esc(l.locator)}" data-fs-sub-signals="${esc((l.signals || []).join(' '))}">${esc(l.words)}
+      <button type="button" data-fs-sub-promote="${esc(l.locator)}" title="${esc(W.promoteHelp)}"
       class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[1px] text-caveat text-accent-ink">${esc(W.promote)}</button>
-      <div data-fs-sub-promote-form="${esc(l.locator)}"></div>` : '');
-  const line = (l) => `<li data-fs-sub-line data-fs-sub-signal="${esc(l.signal || '')}">${esc(l.words)}${(l.examples || []).length > 1
-    ? ` <span class="text-ink-muted">· ${esc(W.subExamples(l.examples))}</span>` : ''}${press(l)}</li>`;
+      <div data-fs-sub-promote-form="${esc(l.locator)}"></div></li>`;
+  const group = (g) => `<li data-fs-sub-group="${esc(g.signal || '')}">${esc(g.words)}${(g.examples || []).length > 1
+    ? ` <span class="text-ink-muted">· ${esc(W.subExamples(g.examples))}</span>` : ''}</li>`;
+  const gs = s.groups || [];
+  const groups = gs.length ? `<ul data-fs-sub-groups class="mt-[2px] text-ink-muted">${gs.slice(0, 3).map(group).join('')}</ul>${gs.length > 3
+    ? `<details data-fs-sub-groups-more class="mt-[2px]"><summary class="cursor-pointer text-ink-muted">${esc(W.subMoreGroups(gs.length - 3))}</summary>
+      <ul class="text-ink-muted">${gs.slice(3).map(group).join('')}</ul></details>` : ''}` : '';
   const kids = (s.children || []).length ? `<div data-fs-sub-made class="mt-[2px]"><span class="text-ink-muted">${esc(W.made)}:</span>
       <ul>${s.children.map((k) => `<li data-fs-sub-child="${esc(k.slug)}" data-fs-sub-found="${k.found === false ? 'no' : 'yes'}"
         class="${k.found === false ? 'text-state-warn' : 'text-ink'}">${esc(k.words || k.locator)}</li>`).join('')}</ul></div>` : '';
@@ -101,9 +107,9 @@ export function subResourcesHtml(s) {
   const more = (s.more || []).length ? `<details data-fs-sub-more class="mt-[2px]"><summary class="cursor-pointer text-ink-muted">${esc(W.subMore(s.more.length))}</summary>
       <ul>${s.more.map(line).join('')}</ul></details>` : '';
   return `<div id="fs-inner-resources" data-fs-inner-resources data-fs-sub-state="${esc(s.state || '')}" title="${esc(W.subHelp)}" class="mt-s2 text-provenance">
-    <div class="text-caps uppercase tracking-caps text-ink-muted">${esc(s.heading || 'Folders that may be resources of their own')}</div>
+    <div class="text-caps uppercase tracking-caps text-ink-muted">${esc(s.heading || 'Suggested as resources of their own')}</div>
     <div data-fs-sub-words class="mt-[2px] ${s.state === 'listed' ? 'text-ink' : 'text-ink-muted'}">${esc(s.words || '')}</div>
-    ${lines ? `<ul data-fs-sub-lines class="mt-[2px] text-ink">${lines}</ul>` : ''}${more}
+    ${lines ? `<ul data-fs-sub-lines class="mt-[2px] text-ink">${lines}</ul>` : ''}${more}${groups}
     ${s.note ? `<div data-fs-sub-note class="mt-[2px] text-ink-muted">${esc(s.note)}</div>` : ''}${kids}
   </div>`;
 }
@@ -147,11 +153,47 @@ const btn = (attrs, label, on, help) => `<button type="button" ${attrs} ${on ? '
 /** The stage's entry in the plan, or null. */
 export const stagePlanOf = (plans, stage) => ((plans && plans.stages) || []).find((s) => s.stage === stage) || null;
 
-/** A step's label without its parenthesis: "Walk the folders (names, sizes and times only)" is "Walk the folders". */
+/** A step's label without its parenthesis: "Detail every file (names, sizes and times only)" is "Detail every file". */
 export const shortLabel = (label) => String(label || '').replace(/\s*\(.*\)\s*$/, '');
 
+/** A step's own press: Run; "Run both" when it needs another step first (said, never a Run that can only find nothing);
+ *  none, with the reason, where it cannot run here or running it again would say the same. */
+function stepPress(s, stage, busy) {
+  const W = STAGE_SURVEY_WORDS;
+  const need = s.needs_first;
+  if (s.no_run) return `<span data-fs-step-no-run class="text-ink-muted">${esc(s.no_run)}</span>`;
+  if (need && need.cannot) return `<span data-fs-step-cannot class="text-state-warn">${esc(need.cannot)}</span>`;
+  if (need) {
+    return `<span data-fs-step-needs class="text-ink">${esc(W.stepNeeds(need.label))}</span>
+      ${btn(`data-fs-step-both="${esc(need.for)}"`, W.stepRunBoth, !busy, W.stepRunBothHelp(need.words))}`;
+  }
+  return btn(`data-fs-step-run="${esc(s.id)}" data-fs-step-stage="${esc(stage)}"`, W.stepRun, !busy, W.stepRunHelp(s.label));
+}
+
+/** One step, once (W2c D5): its last result, when, and its cost on the closed line; its detail inside; its press beside.
+ *  `r` is stepResult's answer, `detail` its detail's HTML ('' when there is nothing to open), `off` why its press is off. */
+function stepRowHtml(s, stage, busy, { r, detail = '', open = false, extra = '', off = '' }) {
+  const [glyph, said] = RESULT_GLYPH[r.state];
+  const when = storedTime(r.at);
+  const warn = ['part', 'old', 'failed'].includes(r.state);
+  const line = `<span class="font-glyph ${warn ? 'text-state-warn' : 'text-ink'}" role="img" aria-label="${esc(said)}" title="${esc(said)}">${esc(glyph)}</span>
+      <span data-fs-step-label class="font-medium text-ink">${esc(s.label)}</span>
+      <span data-fs-step-result class="block break-words ${r.state === 'not_run' ? 'text-ink-muted' : warn ? 'text-state-warn' : 'text-ink'}">${esc(r.words)}</span>
+      <span class="block text-ink-muted">${when ? `<span data-fs-step-at>${esc(when)}</span> · ` : ''}${esc(s.cost_words)} · <span data-fs-stage-estimate>${esc((s.estimate && s.estimate.words) || '')}</span></span>`;
+  return `<li data-fs-stage-step="${esc(s.id)}" data-fs-step-result-state="${esc(r.state)}" class="border-t border-rule py-s2 text-provenance">
+      <div class="flex items-start gap-s3">${detail
+    ? `<details data-fs-step-row="${esc(s.id)}" class="min-w-0 flex-1"${open ? ' open' : ''}><summary class="cursor-pointer">${line}</summary>
+        <div data-fs-step-row-body class="ml-s2 border-l border-rule pl-s3">${detail}</div></details>`
+    : `<div class="min-w-0 flex-1">${line}</div>`}
+      ${off ? btn(`data-fs-step-run="${esc(s.id)}" data-fs-step-stage="${esc(stage)}"`, W_RUN, false, off) : stepPress(s, stage, busy)}</div>
+      ${off ? `<div data-fs-survey-why class="text-ink-muted">${esc(off)}</div>` : ''}${
+  extra ? `<div data-fs-stage-step-extra class="ml-s2 border-l border-rule pl-s3">${extra}</div>` : ''}</li>`;
+}
+const W_RUN = STAGE_SURVEY_WORDS.stepRun;
+
 /** The block for one stage. `ui` = { busy, line, error, last } (`line`: the running step's own words; `last`: the words of
- *  the survey's last run when the page was closed mid-way). '' when the plan has no such stage. */
+ *  the survey's last run when the page was closed mid-way), `rows` ({ step id: stepRowHtml's options }), `lead` (the card's
+ *  other presses and messages, above the list) and `inner` (what follows the list). '' when the plan has no such stage. */
 export function stageSurveyHtml(plans, stage, ui = {}) {
   const W = STAGE_SURVEY_WORDS;
   if (plans && plans.error) return `<div data-fs-stage-survey data-fs-stage-state="error" class="mt-s3 text-provenance text-state-warn">${esc(plans.error)}</div>`;
@@ -159,38 +201,26 @@ export function stageSurveyHtml(plans, stage, ui = {}) {
   if (!p) return '';
   const busy = !!ui.busy;
   const steps = p.steps || [];
-  // W2b part 3: the stage's steps are its own presses, shown open: each says what it costs and has its own Run press;
-  // `ui.stepExtra[id]` is what belongs to that step (the offer to hash beyond the limits sits on the steps it caps).
-  const extra = ui.stepExtra || {};
-  const stepRows = steps.map((s) => `<li data-fs-stage-step="${esc(s.id)}" class="text-provenance">
-      <span class="flex flex-wrap items-baseline gap-s2"><span>${esc(s.label)} · <span class="text-ink-muted">${esc(s.cost_words)}</span> · <span data-fs-stage-estimate class="text-ink-muted">${esc((s.estimate && s.estimate.words) || '')}</span></span>
-      ${btn(`data-fs-step-run="${esc(s.id)}" data-fs-step-stage="${esc(stage)}"`, W.stepRun, !busy, W.stepRunHelp(s.label))}</span>${
-  extra[s.id] ? `<div data-fs-stage-step-extra class="ml-s2 border-l border-rule pl-s3">${extra[s.id]}</div>` : ''}</li>`).join('');
+  const row = (s) => ({ r: { state: 'not_run', words: '', at: '' }, ...((ui.rows || {})[s.id] || {}) });
+  const stepRows = steps.map((s) => stepRowHtml(s, stage, busy, row(s))).join('');
   const known = (p.known || []).length ? `<div data-fs-stage-known class="mt-[2px] text-provenance text-ink-muted">${esc(W.known)}: ${esc(p.known.join(' · '))}</div>` : '';
-  // T71-8d: Discovery answers "what is in here?": kinds of content, heaviest folders, layouts per sub-folder.
-  // T71-8d: the "not looked at yet" line carries its own press, only when the server says the step can run now.
-  const contentsPress = p.contents_press ? ` ${btn(`data-fs-stage-act="${esc(p.contents_press)}"`, W.contentsPress, !busy, W.contentsHelp)}` : '';
-  const contents = (p.contents || []).length ? `<ul data-fs-stage-contents class="mt-[2px] text-provenance text-ink">${p.contents.map((l, i) => `<li>${esc(l)}${i === 0 ? contentsPress : ''}</li>`).join('')}</ul>` : '';
   const sens = p.sensitive ? `<div data-fs-stage-sensitive data-fs-sensitive-state="${esc(p.sensitive.state)}" class="mt-[2px] flex flex-wrap items-baseline gap-s2 text-provenance">
       <span>${esc(W.sensitive)}: ${esc(p.sensitive.words)}</span>
       ${p.sensitive.press ? btn(`data-fs-stage-act="${esc(p.sensitive.press)}"`, p.sensitive.label || W.matchPress, !busy, p.sensitive.reads ? `${W.matchHelp} ${p.sensitive.reads}.` : W.matchHelp) : ''}</div>` : '';
   return `<div data-fs-stage-survey="${esc(stage)}" class="mt-s3">
     <div class="text-caps uppercase tracking-caps text-ink-muted">${esc(W.heading(p.label))}</div>
-    ${steps.length ? `<div data-fs-stage-runs class="text-provenance text-ink">${esc(W.runs(steps.map((s) => shortLabel(s.label))))}</div>` : ''}
+    ${steps.length ? `<div data-fs-stage-summary class="text-answer text-ink">${esc(summaryWords(steps.map((s) => row(s).r)))}</div>` : ''}
     <div class="mt-[2px] flex flex-wrap items-baseline gap-s2">
-      <span data-fs-stage-cost class="text-answer text-ink">${esc(W.before((p.estimate && p.estimate.words) || ''))}</span>${
-  // W2b G-4: a survey that hashes says how much the last hash pass covered as well as how long it took.
-  ui.coverage && steps.some((s) => s.content === 'hashes')
-    ? `<span data-fs-stage-coverage="${esc(ui.coverage.state || '')}" class="text-provenance ${ui.coverage.state === 'capped' ? 'text-state-warn' : 'text-ink-muted'}">${esc(W.lastHashes(ui.coverage.words))}</span>` : ''}
+      <span data-fs-stage-cost class="text-provenance text-ink-muted">${esc(W.before((p.estimate && p.estimate.words) || ''))}</span>
       ${btn(`data-fs-stage-run="${esc(stage)}"`, busy ? W.running : W.press(stage, p.label), !busy, W.help(p.label))}
     </div>
     ${ui.line ? `<div data-fs-stage-line class="mt-[2px] text-provenance text-ink-muted">${esc(ui.line)}</div>` : ''}
     ${!ui.line && ui.last ? `<div data-fs-stage-last class="mt-[2px] text-provenance text-ink-muted">${esc(ui.last)}</div>` : ''}
     ${ui.error ? `<div data-fs-stage-error class="mt-[2px] text-provenance text-state-warn">${esc(ui.error)}</div>` : ''}
-    ${contents}${known}${sens}${subHintHtml(p.sub_resources_hint)}${subResourcesHtml(p.sub_resources)}
-    <details data-fs-stage-steps class="mt-[2px]" open><summary class="cursor-pointer text-provenance text-ink-muted">${esc(W.steps(steps.length))} · ${esc(plans.rule || '')}</summary>
-      <div class="ml-s2 border-l border-rule pl-s3"><ol class="m-0 pl-s3 list-decimal">${stepRows}</ol></div></details>
-    ${ui.inner ? `<div data-fs-stage-inner class="ml-s2 border-l border-rule pl-s3">${ui.inner}</div>` : ''}
+    ${ui.lead || ''}
+    ${steps.length ? `<ol data-fs-stage-steps class="m-0 mt-s2 list-none border-b border-rule p-0">${stepRows}</ol>` : ''}
+    ${known}${sens}${subHintHtml(p.sub_resources_hint)}${subResourcesHtml(p.sub_resources)}
+    ${ui.inner ? `<div data-fs-stage-inner>${ui.inner}</div>` : ''}
   </div>`;
 }
 

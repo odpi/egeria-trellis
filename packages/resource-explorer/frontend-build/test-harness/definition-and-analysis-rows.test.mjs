@@ -99,8 +99,9 @@ test('section 9: the five scouting rows name the Scan and their step', async () 
     credential_capability: 'credential_capability' };
   for (const [aid, step] of Object.entries(steps)) {
     const { box } = await render(row({ analysis_id: aid, definitions: cov({ runs_in: [{ display_name: SCAN, step }] }) }));
-    const t = box.querySelector('[data-analysis-coverage]').textContent.replace(/\s+/g, ' ');
-    assert.match(t, new RegExp(`in ${SCAN} · step ${step}`), aid);
+    const cov1 = box.querySelector('[data-analysis-coverage]');
+    assert.equal(cov1.textContent.replace(/\s+/g, ' ').trim(), `in ${SCAN}`, aid);
+    assert.equal(cov1.querySelector('[title]').title, `step ${step}`, 'the step is on hover');
   }
 });
 
@@ -108,7 +109,7 @@ test('section 9: the bundle side-effects under "Other stages" say they also run 
   const { box } = await render(row({ analysis_id: 'db_external_dependencies', tier: 'analysis',
     definitions: cov({ also_in: [{ display_name: SCAN, step: 'postgres_operations' }] }) }));
   assert.match(box.querySelector('[data-analysis-coverage]').textContent.replace(/\s+/g, ' '),
-    /also runs when Database Scouting Scan runs \(postgres_operations\)/);
+    /also runs when Database Scouting Scan runs$/);
 });
 
 test('section 9: an analysis a definition no longer covers says it runs on its own', async () => {
@@ -122,8 +123,7 @@ test('section 9: several definitions are counted, with the list one gesture away
     { display_name: 'A', step: 's1' }, { display_name: 'B', step: 's1' }] }) }));
   const d = box.querySelector('[data-analysis-coverage] details');
   assert.match(d.querySelector('summary').textContent.replace(/\s+/g, ' '), /in 2 definitions/);
-  assert.match(d.textContent, /A · step s1/);
-  assert.match(d.textContent, /B · step s1/);
+  assert.deepEqual([...d.querySelectorAll('[title="step s1"]')].map((x) => x.textContent), ['A', 'B']);
 });
 
 test('section 9: the definition row says "3 steps · runs 5 analyses", the list one gesture away; no claim when the server did not say', async () => {
@@ -142,4 +142,60 @@ test('section 9: the definition row says "3 steps · runs 5 analyses", the list 
   assert.match(box.querySelector('[data-runs-analyses]').textContent, /also produces, from the same steps/);
   box.innerHTML = app.surveyRowHtml({ display_name: SCAN, qualified_name: 'GovActionProcess::X', steps: [] });
   assert.equal(box.querySelector('[data-runs-analyses]'), null);
+});
+
+test('a definition whose steps are not known never says "0 steps", nor that it produces nothing', async () => {
+  const { document } = makeDomEnvironment();
+  const app = await loadAppModule();
+  const box = document.createElement('div');
+  document.body.appendChild(box);
+  const words = (over) => {
+    box.innerHTML = app.surveyRowHtml({ display_name: SCAN, qualified_name: 'GovActionProcess::X', steps: [], ...over });
+    return box.textContent.replace(/\s+/g, ' ');
+  };
+  const failed = words({ error: 'unsupported' });
+  assert.match(failed, /its steps could not be read/);
+  assert.doesNotMatch(failed, /0 steps|nothing declared/);
+  assert.match(words({}), /step count not known.*produces · not stated/);
+  assert.match(words({ step_count: 0 }), /0 steps/, 'a real zero stays');
+  assert.match(words({ steps: [{ annotation_types: [] }] }), /1 step.*produces · its steps declare no result types/);
+  assert.match(words({ steps: [{ annotation_types: [] }], unregistered_steps: ['x'] }), /produces · not stated/);
+  assert.match(words({ steps: [{ executes_at: 'egeria' }] }), /produces · not stated/);
+});
+
+test('a file system row shows what the analysis found, not that its run ended', async () => {
+  const { document } = makeDomEnvironment();
+  const app = await loadAppModule();
+  const ran = { last_run_at: '2026-12-14T10:00:00Z', last_run_status: 'success' };
+  const { RESULT_GLYPH } = await import('/static/next/fs-step-results.js');
+  for (const st of ['found', 'part', 'none', 'cannot']) {
+    const g = app.analysisRowGlyph({ ...ran, result_state: st });
+    assert.deepEqual([g.glyph, g.said], RESULT_GLYPH[st], st);
+  }
+  assert.equal(app.analysisRowGlyph({ ...ran }).glyph, '✓', 'no result known: the run, as before');
+  assert.notEqual(app.analysisRowGlyph({ ...ran, last_run_status: 'error', result_state: 'found' }).glyph, '✓', 'a failed run is never ticked');
+  const box = document.createElement('div');
+  box.innerHTML = app.analysisIndexRowHtml(row({ last_run_at: '', result_state: 'found', cost: { basis: 'declared', declared: 'fast' } }));
+  assert.match(box.textContent, /read from what is already stored/);
+  assert.match(box.textContent, /usually fast, not timed yet/);
+  assert.doesNotMatch(box.textContent, /not yet run|declared/);
+  box.innerHTML = app.analysisIndexRowHtml(row({ last_run_at: '', result_state: 'failed' }));
+  assert.match(box.textContent, /\?[\s\S]*its result could not be read/);
+});
+
+test('a definition whose steps ran on their own says so; its names for builders are under "technical details"', async () => {
+  const { document } = makeDomEnvironment();
+  const app = await loadAppModule();
+  const words = (steps_run) => app.lastRunHtml({ steps_run }).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ');
+  const newest = new Date(Date.now() - 3 * 86400000).toISOString();
+  assert.match(words({ ran: 7, of: 7, newest }), /^not run as one survey · all 7 of its steps have run on their own, the newest 3d ago$/);
+  assert.match(words({ ran: 1, of: 3, newest }), /1 of its 3 steps has run on their own/);
+  assert.equal(words(undefined), 'not yet run');
+  const box = document.createElement('div');
+  box.innerHTML = app.surveyRowHtml({ display_name: 'S', qualified_name: 'GovActionProcess::S', steps: [{ annotation_types: ['ResourceMeasureAnnotation'] }] });
+  const fold = box.querySelector('[data-def-technical]');
+  assert.equal(fold.open, false);
+  assert.match(fold.textContent, /GovActionProcess::S[\s\S]*ResourceMeasureAnnotation/);
+  fold.remove();
+  assert.doesNotMatch(box.textContent, /GovActionProcess|Annotation/);
 });

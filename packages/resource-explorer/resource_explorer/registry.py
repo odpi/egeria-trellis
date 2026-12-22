@@ -17,6 +17,7 @@ from pathlib import Path
 from collections.abc import Callable, Collection
 from typing import Any, ClassVar, NamedTuple
 from sqlalchemy import create_engine
+from resource_explorer.credential_check import run_login_failure
 from resource_explorer.survey_time import now_utc_iso
 
 log = logging.getLogger(__name__)
@@ -16510,7 +16511,7 @@ class ProjectRegistry:
     def add_filesystem_walk_files(self, fs_slug: str, run_id: str, rows: list[dict], *, led_by: str = "re",
                                   egeria_report_guid: str = "", keep_runs: int | None = None) -> dict:
         """Store one run's per-file rows (all or none: one transaction), then remove the runs older than the newest
-        `keep_runs`. Returns {rows, run_id, pruned_runs}. The rows hold no content, only names, sizes, owner, mode and a hash."""
+        `keep_runs`, but never the newest walk that hashed. Returns {rows, run_id, pruned_runs}. The rows hold no content, only names, sizes, owner, mode and a hash."""
         from resource_explorer.surveyors.filesystem.walk_extensions import WALK_RUNS_KEPT
 
         keep = WALK_RUNS_KEPT if keep_runs is None else keep_runs
@@ -16543,6 +16544,11 @@ class ProjectRegistry:
                 "SELECT DISTINCT run_id FROM filesystem_walk_files WHERE filesystem_slug = ? ORDER BY run_id DESC",
                 (normalized,)).fetchall()]
             pruned = runs[keep:] if keep >= 0 else []
+            if pruned:
+                # The newest walk that hashed stays, however many lighter walks came after it: its hashes cost the most.
+                hashed = conn.execute("SELECT MAX(run_id) FROM filesystem_walk_files WHERE filesystem_slug = ? "
+                                      "AND hash_state = 'hashed'", (normalized,)).fetchone()[0]
+                pruned = [r for r in pruned if r != hashed]
             for old in pruned:
                 conn.execute("DELETE FROM filesystem_walk_files WHERE filesystem_slug = ? AND run_id = ?", (normalized, old))
         return {"rows": len(rows), "run_id": run_id, "pruned_runs": pruned}
@@ -16708,12 +16714,23 @@ class ProjectRegistry:
             rows = conn.execute(
                 """SELECT run_id, COUNT(*) AS files, COALESCE(SUM(size_bytes), 0) AS bytes,
                           SUM(CASE WHEN hash_state = 'hashed' THEN 1 ELSE 0 END) AS hashed,
+                          SUM(CASE WHEN hash_state = 'over_budget' THEN 1 ELSE 0 END) AS over_budget,
                           MAX(led_by) AS led_by, MAX(egeria_report_guid) AS egeria_report_guid
                    FROM filesystem_walk_files WHERE filesystem_slug = ?
                    GROUP BY run_id ORDER BY run_id DESC""",
                 (normalized,),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def newest_filesystem_hash_pass(self, fs_slug: str) -> dict | None:
+        """The newest stored walk that hashed (or was stopped by its hashing budget), as `list_filesystem_walk_runs` gives
+        it, with `is_newest`: False when a later walk did not hash. None when no kept walk did. A lighter walk says
+        nothing about content, so it never stands for the hash pass before it."""
+        runs = self.list_filesystem_walk_runs(fs_slug)
+        for n, r in enumerate(runs):
+            if int(r.get("hashed") or 0) or int(r.get("over_budget") or 0):
+                return {**r, "is_newest": n == 0}
+        return None
 
     def list_filesystem_walk_files(self, fs_slug: str, run_id: str, *, folder: str | None = None,
                                    limit: int | None = None) -> list[dict]:
@@ -16960,6 +16977,7 @@ class ProjectRegistry:
         intent: str | None = None,
         operation: str | None = None,
         status: str | None = None,
+        status_not: str | None = None,
         since: str | None = None,
         limit: int = 200,
         exclude_operations: "tuple[str, ...] | list[str] | None" = None,
@@ -16987,8 +17005,16 @@ class ProjectRegistry:
             filters.append("operation = ?")
             params.append(operation)
         if status:
-            filters.append("status = ?")
-            params.append(status)
+            # One status, or several separated by commas ("error,failed"): a button that stands for more than one word.
+            words = [w for w in (part.strip() for part in status.split(",")) if w]
+            filters.append(f"status IN ({','.join('?' * len(words))})" if words else "1 = 0")
+            params.extend(words)
+        if status_not:
+            # Every status but these: the button for any word the page has no button for.
+            words = [w for w in (part.strip() for part in status_not.split(",")) if w]
+            if words:
+                filters.append(f"COALESCE(status, '') NOT IN ({','.join('?' * len(words))})")
+                params.extend(words)
         if since:
             filters.append("ts >= ?")
             params.append(since)
@@ -17430,6 +17456,9 @@ class ProjectRegistry:
                         # Who a credential-override run (brief section 8) ran as, and the
                         # row's own statement that it is not retried; None for every other run.
                         "ran_as": detail.get("ran_as") or None,
+                        # The database refused the login: who, and why in words. None for any other end.
+                        "login_failure": (run_login_failure(detail)
+                                          if entity_type == "database" and row["status"] == "error" else None),
                         "not_retried": detail.get("not_retried") or "",
                     }
                     if proofs.get(row["publish_run_id"] or ""):

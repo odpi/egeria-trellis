@@ -236,7 +236,5 @@ by a plain `uv sync`.)
   library is a `packages/<name>/` member with its own `pyproject.toml` and tests, added to
   `[tool.uv.sources]`, and imported by both apps. It gets no CLI, no web server and no Egeria
   client: the moment a library needs one of those, it is an app, not a library.
-- **The workspace root's `pyproject.toml`** carries one deliberate dependency override —
-  `numba>=0.60.0` — needed because resolving both members' dependencies together otherwise
-  pulls an ancient `numba`/`llvmlite` (via `beeai-framework[rag]` → `unstructured`) that
-  doesn't build on modern Python. See the comment there before removing it.
+- **The workspace root's `pyproject.toml`** carries one deliberate dependency override,
+  `uvloop>=0.21.0`. See the comment there before removing it.

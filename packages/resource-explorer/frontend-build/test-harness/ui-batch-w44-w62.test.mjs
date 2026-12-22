@@ -12,10 +12,10 @@ async function load() {
 const fact = (id, over = {}) => ({ analysis_id: id, state: 'never_run', is_known: false, headline: '', value: {}, last_run_at: '',
   as_of: '', can_run: [id], note: '', runnable: true, runnable_reason: '', library: false, ...over });
 
-// W54 (ruling 2026-11-04, the owner's "Use Not yet run"): every unrun row answers "Not yet run." once; its source line
-// says what would run it ("run: <analysis>") and does not repeat "not yet run".
+// W54 (ruling 2026-11-04, the owner's "Use Not yet run"): every unrun row answers "Not yet run." once; "why is this
+// here" names what would run it, and the row does not repeat "not yet run".
 for (const [label, second] of [['all never ran', 'never_run'], ['one has no reader', 'no_reader']]) {
-  test(`W54 an unrun row (${label}) says "Not yet run." once and "run: <analysis>" on its source line`, async () => {
+  test(`W54 an unrun row (${label}) says "Not yet run." once and names what would run it under "why is this here"`, async () => {
     const app = await load();
     const entry = { question: 'What columns does it have?', id: 'Q-0010', kind: 'analysis', stage: 'Analysis',
       analysis_ids: ['postgres_column_profile', 'postgres_nested_columns'], answering_mechanism: 'Code Analysis' };
@@ -24,7 +24,7 @@ for (const [label, second] of [['all never ran', 'never_run'], ['one has no read
       facts: [fact('postgres_column_profile'), fact('postgres_nested_columns', { state: second })] };
     const said = text(app.rowInner(entry, 0, env));
     assert.match(said, /Not yet run\./);
-    assert.match(said, /run: postgres_column_profile, postgres_nested_columns/);
+    assert.match(said, /Answered by: postgres_column_profile, postgres_nested_columns/);
     assert.doesNotMatch(said, /Nothing has been measured/);
     assert.equal((said.match(/not yet run/gi) || []).length, 1, said);
   });
@@ -99,7 +99,8 @@ test('W55 the Run → press sends the stage it was pressed on', async () => {
 test('W56 a card run by its own Run → says so, with the survey id; a real survey keeps "via survey"', async () => {
   const app = await load();
   const words = app.lastRunViaWords({ last_run_via: 'per_card', last_run_survey_id: '3f19bc70-5e5c-4eed-b22b-47b11a92dfef' });
-  assert.equal(words.replace(/<[^>]*>/g, ''), 'via Run → on this card (a one-analysis survey, 3f19bc70)');
+  assert.equal(words.replace(/<[^>]*>/g, ''), 'run on its own from this card');
+  assert.match(words, /title="run 3f19bc70"/);
   assert.equal(text(app.lastRunViaWords({ last_run_via: 'survey' })).trim(), 'via survey');
   assert.equal(text(app.lastRunViaWords({ last_run_via: 'step_runs' })).trim(), 'via step runs');
 });
@@ -108,11 +109,11 @@ test('W56 a card run by its own Run → says so, with the survey id; a real surv
 test('W51 Egeria counts only: the profiles price says so and points at Measure beside, with no Profile press', async () => {
   await load();
   const fs = await import('/static/next/fs-survey.js');
-  const words = "Egeria's survey reports counts, not files · Measure beside Egeria's survey to list them, then profile";
+  const words = "Egeria's survey reports counts, not files · detail every file to list them, then profile";
   const html = fs.fileProfilesHtml({ price: { walk: false, needs: 'measure_beside', words }, run: null });
   assert.match(text(html).replace(/&apos;/g, "'"), /Egeria's survey reports counts, not files/);
   assert.match(html, /data-fs-act="measure"[^>]*data-fp-measure-pointer/);
-  const plain = fs.fileProfilesHtml({ price: { walk: false, words: 'no walk yet · run the folder survey first' }, run: null });
+  const plain = fs.fileProfilesHtml({ price: { walk: false, words: 'not listed yet · detail every file first' }, run: null });
   assert.doesNotMatch(plain, /data-fp-measure-pointer/);
 });
 
@@ -125,11 +126,11 @@ test('W47 RE-led FILES header and tiles say the deployed types known, not "0 typ
       times: {}, file_types: [], extensions: [],
       deployed_types: [{ name: 'Parquet Data File', count: 9 }, { name: 'JSON File', count: 2 }, { name: 'Markdown Document', count: 1 }] } };
   const said = text(fs.folderResultsHtml(view, { open: true }));
-  assert.match(said, /types: 3 deployed types known · Egeria file-type reference data not applied \(RE-led walk\)/);
+  assert.match(said, /types: 3 deployed types known · Egeria file-type reference data not applied \(Resource Explorer leads\)/);
   assert.doesNotMatch(said, /\b0 types\b/);
   assert.match(said, /File types 3 deployed types known · file-type reference data not applied/);
   // T71-6 wording (c): the row says what is missing (Egeria's file type), not that nothing is classified.
-  assert.match(said, /No Egeria file type\s?12 files · Egeria(?:'|&apos;|&#39;)s file-type reference data was not applied on this walk; their deployed types are known/);
+  assert.match(said, /No Egeria file type\s?12 files · Egeria(?:'|&apos;|&#39;)s file-type reference data was not applied here; their deployed types are known/);
   assert.doesNotMatch(said, /Unclassified/);
   assert.match(said, /Parquet Data File 9/);
   // Egeria's own survey, or a walk that applied file types, keeps its count.

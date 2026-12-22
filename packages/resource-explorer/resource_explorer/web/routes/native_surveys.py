@@ -19,6 +19,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from resource_explorer import catalog_and_survey as cas
 from resource_explorer import native_survey_run as nsr
 from resource_explorer.registry import ProjectRegistry
 
@@ -137,6 +138,14 @@ async def run_native_survey(entity_type: str, slug: str, body: RunRequest, reque
     from resource_explorer.web.routes.curate import authorize_resource_write
     await authorize_resource_write(registry, entity_type, slug, write="start_action")    # Brief Z2
     _refuse_lab(registry, entity_type, slug, "Egeria survey")
+    if run_credential is not None and entity_type == "database":
+        # Tested before Egeria hears of the run, like a login that is to be saved.
+        from resource_explorer.credential_check import CredentialCheckError, check_run_credential
+
+        try:
+            await asyncio.to_thread(check_run_credential, registry.get_database(slug, allow_unreadable=True), *run_credential)
+        except CredentialCheckError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
 
     def _do() -> dict:
         if entity_type == "filesystem" and body.process_qualified_name == nsr.FOLDER_SURVEY_QN:
@@ -519,6 +528,7 @@ async def native_survey_report(entity_type: str, slug: str, report_guid: str) ->
             if (run.get("step_key") or "").startswith(nsr.NATIVE_SURVEY_STEP_PREFIX) else "",
             "requested_at": run.get("surveyed_at") or "",
             "annotations": annotations,
+            "server_survey": entity_type == "database" and _server_survey_run(registry, slug, report_guid) is not None,
         }
 
     report = await asyncio.to_thread(_do)
@@ -526,6 +536,41 @@ async def native_survey_report(entity_type: str, slug: str, report_guid: str) ->
         raise HTTPException(status_code=404,
                             detail="No such report has been read into RE for this resource")
     return report
+
+
+def _server_survey_run(registry, slug: str, report_guid: str) -> dict | None:
+    """The run of a SERVER survey that produced this report for this database, or None (another kind of survey)."""
+    server_surveys = {p.qualified_name for p in nsr._processes_for_rows("database", _technology_type("database"))
+                      if p.target == "server" and p.kind == nsr.KIND_SURVEY_EXISTING}
+    for run in registry.list_native_survey_runs("database", slug):
+        if run.get("survey_report_guid") == report_guid:
+            qn = (run.get("step_key") or "").removeprefix(nsr.NATIVE_SURVEY_STEP_PREFIX)
+            return run if qn in server_surveys else None
+    return None
+
+
+@router.get("/database/{slug}/reports/{report_guid}/databases-without-result")
+async def databases_without_result(slug: str, report_guid: str, request: Request) -> dict:
+    """The databases on this server that a completed server survey has no result for. `applies` is false for any other
+    report. It signs in to the server with RE's stored login, so it needs a signed-in person."""
+    from resource_explorer.web.visibility import signed_in_user_id
+
+    registry = ProjectRegistry()
+    _check("database", slug, registry)
+
+    def _do() -> dict:
+        run = _server_survey_run(registry, slug, report_guid)
+        if run is None:
+            return {"applies": False}
+        state = nsr.derive_native_state(
+            run, stored_annotation_count=registry.count_native_survey_annotations(report_guid))["state"]
+        if state != nsr.COMPLETE:
+            return {"applies": False}
+        signed_in_user_id(request, words="Sign in to compare this survey with the server's databases.")
+        entity = nsr._resource_entity(registry, "database", slug)
+        return {"applies": True, **cas.databases_without_result(registry, entity, report_guid)}
+
+    return await asyncio.to_thread(_do)
 
 
 def _log_activity(registry, entity_type, slug, process_qn, *, status, summary, detail=None) -> None:

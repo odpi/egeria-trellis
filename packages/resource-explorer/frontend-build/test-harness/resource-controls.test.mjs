@@ -391,7 +391,7 @@ test('the content header lost hide and remove and kept name, provenance and the 
     assert.ok(pill, `${kind}: the pill stays`);
     assert.match(text(pill), /^undecided ▾$/);
     assert.match(text(host), /alpha/);
-    assert.match(text(host), /never surveyed · not published to Egeria/);
+    assert.match(text(host), kind === 'filesystem' ? /never surveyed · folder not cataloged in Egeria/ : /never surveyed · not published to Egeria/);
     assert.doesNotMatch(text(host), /\b(hide|unhide|remove)\b/i, 'no hide/remove words in the header');
   }
 });

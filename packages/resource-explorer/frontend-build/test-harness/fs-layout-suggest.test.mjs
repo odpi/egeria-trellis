@@ -97,7 +97,7 @@ test('up to three suggestions, above the chooser, each with a fit word and bar, 
   assert.match(text(row(host, 'alpha-repo').querySelector('[data-fs-suggest-reasons]')), /manifest names present: pom\.xml · build manifest near the root/);
   assert.equal(text(row(host, 'my-own').querySelector('[data-fs-suggest-badge]')), 'yours');
   assert.equal(text(row(host, 'alpha-repo,beta-docs').querySelector('[data-fs-suggest-badge]')), 'together');
-  assert.match(text(b.querySelector('[data-fs-suggest-frame]')), /suggested from names: .* · names read from the walk of 2026-12-09/);
+  assert.match(text(b.querySelector('[data-fs-suggest-frame]')), /suggested from names: .* · names read from the file detail of 2026-12-09/);
   assert.doesNotMatch(text(b), /detected/i);
 });
 
@@ -150,7 +150,7 @@ test('Suggest from names queues the one step and repaints; it is off with its re
   block(off.host);
   const press = off.host.querySelector('[data-fs-act="layout-suggest"]');
   assert.equal(press.disabled, true);
-  assert.match(press.title, /no walk has kept its per-file rows yet/);
+  assert.match(press.title, /Suggest is off: detail every file first/);
 });
 
 test('nothing fits: said in words, and the fallback is named as the fallback, never as a fit, with no Choose', async () => {
@@ -183,8 +183,9 @@ test('profiles a pyegeria without search_dirs cannot rank are named, and a file 
   const { host } = await setUp({ views: [VIEW({ steps: [STEP({ results: [r] })] })] });
   const b = block(host);
   const notYet = [...b.querySelectorAll('[data-fs-suggest-not-yet]')].map(text);
-  assert.deepEqual(notYet, ['your own profiles are not suggested yet (my-own, my-other): choose them by hand below',
-    "trellis's own profiles are not suggested yet (tr-copies): choose them by hand below"]);
+  // W2b part 5 (F-4): trellis's own profiles are not the folder's business: only the person's own are said.
+  assert.deepEqual(notYet, ['your own profiles are not suggested yet (my-own, my-other): choose them by hand below']);
+  assert.ok(!/trellis's own/.test(text(b)));
   assert.equal(text(b.querySelector('[data-fs-suggest-not-loaded="broken"]')), 'not ranked: broken · missing fields');
 });
 

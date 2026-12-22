@@ -31,7 +31,7 @@ trellis-studio = { workspace = true }
 trellis-analytics-re = { workspace = true }
 trellis-layout = { workspace = true }
 # The Analytic Library left trellis in LS2 (odpi/egeria-trellis-analytics). It has no entry here on purpose: since
-# v0.2.0 (2026-11-05) the requirement (egeria-trellis-analytics>=0.8,<0.9 since 0.8.0, the filesystem_mount read; 0.7.0 brought layout_profile_dirs; 0.6.1 brought the Delta Lake commit-log read) resolves from PyPI like any other dependency.
+# v0.2.0 (2026-11-05) the requirement (egeria-trellis-analytics>=0.9,<0.10 since 0.9.0, the open_data_facts read; 0.8.0 brought the filesystem_mount read; 0.7.0 brought layout_profile_dirs; 0.6.1 brought the Delta Lake commit-log read) resolves from PyPI like any other dependency.
 trellis-step-change-rates = { workspace = true }
 trellis-step-database-staleness = { workspace = true }
 trellis-step-fs-activity = { workspace = true }
@@ -42,6 +42,7 @@ trellis-step-fs-layout-suggest = { workspace = true }
 trellis-step-fs-layout-signals = { workspace = true }
 trellis-step-fs-permissions = { workspace = true }
 trellis-step-hub-tables = { workspace = true }
+trellis-step-od-usable = { workspace = true }
 trellis-step-schema-comparison = { workspace = true }
 trellis-step-statistics-freshness = { workspace = true }
 
@@ -76,18 +77,13 @@ dev = [
     "trellis-step-fs-layout-signals",
     "trellis-step-fs-permissions",
     "trellis-step-hub-tables",
+    "trellis-step-od-usable",
     "trellis-step-schema-comparison",
     "trellis-step-statistics-freshness",
 ]
 
 [tool.uv]
-# Combining both members' constraints in one resolution otherwise pulls an
-# ancient numba (0.53.1 -> llvmlite 0.36.0) via beeai-framework[rag] ->
-# unstructured, which doesn't build on Python 3.13. RE's own standalone
-# lockfile already resolved numba to 0.65.1 with no such issue — this
-# override just restores that same resolution inside the shared workspace.
 override-dependencies = [
-    "numba>=0.60.0",
     # uvloop 0.17.0 cannot build on Python 3.12+ — it uses PyLongObject.ob_digit,
     # removed in 3.12 — and ships no cp313 wheel, so it falls back to a source
     # build that fails. uvicorn[standard] resolved to it on Linux while macOS

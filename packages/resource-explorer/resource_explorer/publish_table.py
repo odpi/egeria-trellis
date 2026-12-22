@@ -4,7 +4,7 @@
 Every row comes from an analysis's declaration (`trellis_analytics.declaration.Declaration`, carried on the
 catalogue entry) and from the fact layer's read of that analysis; nothing here is written per analysis. A row says
 the analysis, the measure, the value with its unit, the as-of, the confidence form with its basis, the scope, and
-what it writes as: the declared Egeria type, or "generic measure · no native type declared" (owner's answer 1). Rows
+what it writes as: the declared Egeria type, or Egeria's general measure (owner's answer 1; shown as GENERIC_SHOWN). Rows
 of kind `proposal` are not here: a proposal has the verdict selector on Structure, and a verdict is a fact path,
 not a publish of a measure.
 
@@ -52,6 +52,13 @@ log = logging.getLogger(__name__)
 GENERIC_WORDS = "generic measure · no native type declared"
 #: What the generic route writes as in Egeria.
 GENERIC_TYPE = "ResourceMeasureAnnotation"
+#: W2b part 5 (F-10): what the table SHOWS for the generic route, in plain words. GENERIC_WORDS stays the words the
+#: published annotation carries (`declaredRouteWords`), so what is already in Egeria does not change its words.
+GENERIC_SHOWN = "Egeria's general measure · Egeria has no type of its own for this"
+#: W2b part 5 (F-10): a row that cannot be published writes as nothing: it stays in Resource Explorer, and says so.
+KEPT_IN_RE_SHOWN = "kept in Resource Explorer only"
+#: An absence sentence longer than this is said as its first words, with the whole sentence behind "why".
+SHORT_ABSENCE_CHARS = 80
 #: Declared types this publisher can write from a declaration alone (the owner's answer 2, 2026-10-28:
 #: SchemaAnalysisAnnotation first, ResourcePhysicalStatusAnnotation in a later slice, now written: a file system's
 #: activity, with the declared property map naming its DATE fields). Every other type needs its own
@@ -84,6 +91,7 @@ NOT_FOR_KIND_WORDS = "this kind of resource has no survey report of Resource Exp
 #: A measure the step ran for and could not establish: said as such, never as a zero.
 NOT_MEASURED_WORDS = "not measured this run"
 PRESS_KINDS = ("database", "filesystem")
+KIND_WORDS = {"database": "database", "filesystem": "file system", "repo": "repository"}
 #: A choice of Publish lasts across surveys (the owner's answer 4): every commit sends the measure until Keep in RE is chosen.
 STANDING_WORDS = "sent by every commit until Keep in RE"
 #: A file system has no commit (C3): a chosen row is sent by "Publish chosen measures", the one publish the Survey card's
@@ -239,11 +247,23 @@ def writes_as(measure, confidence_form: str = "") -> dict:
                 "writable": False, "why": "a generated answer is not published"}
     ann = getattr(measure, "annotation", None)
     if ann is None:
-        return {"route": "generic", "type": GENERIC_TYPE, "words": GENERIC_WORDS, "writable": True, "why": ""}
+        return {"route": "generic", "type": GENERIC_TYPE, "words": GENERIC_WORDS, "shown": GENERIC_SHOWN,
+                "writable": True, "why": ""}
     writable = ann.type in NATIVE_WRITABLE
     return {"route": "native", "type": ann.type, "words": ann.type, "writable": writable,
             "properties": dict(ann.properties or {}),
             "why": "" if writable else f"Resource Explorer does not write {ann.type} from a declaration yet"}
+
+
+def short_absence(words: str) -> str:
+    """W2b part 5 (F-10): the one line a row with no value shows; the whole sentence is its "why", on demand. A short
+    sentence is the line itself. A long one is said by its own first words, the part before its first colon ("Not
+    measured", "Not run", "Not probed"), when that part is short; otherwise "not measured". Never a guess at a reason."""
+    words = str(words or "").strip()
+    if len(words) <= SHORT_ABSENCE_CHARS:
+        return words
+    head = words.split(":", 1)[0].strip()
+    return head[:1].lower() + head[1:] if head and len(head) <= 40 and head != words else "not measured"
 
 
 def confidence_words(conf) -> dict:
@@ -341,7 +361,24 @@ def _value_words(v, unit: str) -> str:
         return f"{'yes' if v else 'no'}"
     if isinstance(v, float):
         v = round(v, 4)
-    return f"{v} {unit}".strip()
+    # A count reads with its separators, as every declared count does ("19,201", never "19201").
+    return f"{v:,} {unit}".strip() if isinstance(v, (int, float)) else f"{v} {unit}".strip()
+
+
+#: Measures whose stored value needs its result's own words, a code ("re_only") or a count that says nothing without its
+#: whole ("0 columns"): (analysis, measure) -> the field of the same result that says it.
+_SAID_BY = {("resource_reachability", "reach"): "sentence",
+            ("file_data_class_match", "file_data_class_match"): "matching_of"}
+
+
+def _shown_words(entry_id: str, measure: str, v, unit: str, source) -> str:
+    """A value as the table says it. The value itself (what a publish sends) is not changed."""
+    said = source.get(_SAID_BY.get((entry_id, measure), "")) if isinstance(source, dict) else ""
+    if said:
+        return str(said)
+    if isinstance(v, (list, tuple)):
+        return f"{len(v):,} {unit}".strip()          # "4 steps priced", never "a list"
+    return _value_words(v, unit) if _scalar(v) else f"a {type(v).__name__}"
 
 
 def current_choices(registry, entity_type: str, slug: str) -> dict[str, dict]:
@@ -537,9 +574,11 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                 elif v is _MISSING and known and record and record["state"] not in ("", "measured"):
                     # The measure's own record says why it has no value: its state, and the step's reason.
                     absence = _ABSENCE_OF.get(record["state"], "not_measured")
-                    reason = f" · {record['reason']}" if record["reason"] else ""
-                    row.update(value=None, value_words="—", absence=absence,
-                               absence_words=dec.absence.sentence(absence) + reason)
+                    # The step's own reason is the reason (W2c C3): the declared sentence lists every cause there could be,
+                    # some of them untrue here, so it is said only where the step gave none.
+                    words = (f"Not measured: {record['reason'].rstrip('.')}." if record["reason"] and absence == "not_measured"
+                             else dec.absence.sentence(absence) + (f" · {record['reason']}" if record["reason"] else ""))
+                    row.update(value=None, value_words="—", absence=absence, absence_words=words)
                 elif v is _MISSING and known and record and record["state"] == "measured":
                     # The step stored this measure and the stored record has no such field: never "found nothing".
                     row.update(value=None, value_words="—", absence=NOT_RECORDED,
@@ -568,11 +607,14 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                             # The reader holds the field as None: not measured by this surveyor, never "measured
                             # nothing" (an Egeria-led survey's count Egeria does not make, F39).
                             absence, why_none = "not_measured", held_why
+                    never = fact.get("state") == "never_run" and bool(provided)
                     words = (own_words if own_words and not known else
+                             # A library step's declared sentence is about a run; before one it guessed at causes (C3).
+                             f"Not run: {entry.name} has not run on this {KIND_WORDS.get(entity_type, 'resource')} yet." if never else
                              f"Not measured: {why_none}." if why_none else dec.absence.sentence(absence) + reason)
                     row.update(value=None, value_words="—", absence=absence, absence_words=words)
                 else:
-                    row.update(value=v, value_words=_value_words(v, unit) if _scalar(v) else f"a {type(v).__name__}")
+                    row.update(value=v, value_words=_shown_words(entry.id, m.name, v, unit, source))
                     if w["route"] == "native" and w.get("properties"):
                         # The declared property map's other fields, read from the same result: the annotation writes
                         # them where the map says (`annotation_for`). A field the result does not hold is not sent.
@@ -614,10 +656,23 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                 elif v is _MISSING:
                     why = f"nothing to publish · {row['absence_words']}"
                 elif not _scalar(v):
-                    why = f"the value is a {type(v).__name__}, not one number or word"
+                    why = f"a {type(v).__name__} stays in Resource Explorer: only one number or word is published"
                 elif not as_of:
                     why = "no as-of: a number never travels without its as-of"
                 row["publishable"], row["why_not"] = not why, why
+                if row.get("value") is None:
+                    # W2c C1: how sure a measure is says nothing where there is no measure.
+                    row["confidence"] = {**conf, "words": ""}
+                if row.get("absence_words"):
+                    row["absence_short"] = short_absence(row["absence_words"])
+                # W2b part 5 (F-10): the reason a row cannot publish, once. Where it is the row's own absence, the value
+                # cell already says it (one line, "why" on demand), so the choice cell says only that nothing goes out.
+                row["why_not_short"] = ("" if not why else
+                                        "nothing to publish" if row.get("absence_words") and row["absence_words"] in why
+                                        else why)
+                if why and not elsewhere:
+                    # Nothing of this row goes to Egeria: it writes as nothing, and the column says so.
+                    row["writes_as"] = {**w, "shown": KEPT_IN_RE_SHOWN}
                 ch = choices.get(loc)
                 row["choice"] = ({"choice": ch["choice"], "by": ch["author"], "at": ch["changed_at"]}
                                  if ch and ch.get("choice") else None)

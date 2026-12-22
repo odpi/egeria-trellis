@@ -34,7 +34,7 @@ const VIEW = () => ({
     STEP('fs_activity', 'File Activity', [{ measure: 'recent_files', state: 'measured', state_words: 'measured', summary: '12 files changed in 30 days' }]),
     { ...STEP('fs_layout_conformance', 'Layout Conformance', []), run: null },
   ] },
-  stage_surveys: { rule: 'any survey can run at any stage', stages: [PLAN('scouting', ['Check', 'Walk the folders (names, sizes and times only)']),
+  stage_surveys: { rule: 'any survey can run at any stage', stages: [PLAN('scouting', ['Check', 'Detail every file (names, sizes and times only)']),
     PLAN('assessment', ASSESSMENT)] },
 });
 
@@ -55,13 +55,10 @@ test('on Assessment, the six steps sit inside the survey block, and each step\'s
   const { host, sections } = await card({ stage: 'assessment' });
   const survey = host.querySelector('[data-fs-stage-survey="assessment"]');
   assert.ok(survey);
-  assert.deepEqual([...survey.querySelectorAll('[data-fs-stage-steps] li')].map(text).map((t) => t.split(' · ')[0]), ASSESSMENT);
-  assert.ok(ruled(survey.querySelector('[data-fs-stage-steps] ol').parentElement, sections.CONTAINED), 'the step list is under the rule');
+  assert.deepEqual([...survey.querySelectorAll('[data-fs-stage-steps] > li [data-fs-step-label]')].map(text), ASSESSMENT);
   // The stage's presses and its results are inside the survey block, under its rule: no longer its peers.
-  const inner = survey.querySelector(':scope > [data-fs-stage-inner]');
-  assert.ok(inner && ruled(inner, sections.CONTAINED));
-  assert.ok(inner.querySelector('[data-fs-stage-steps-row="assessment"]'), 'the "Assessment steps" row is inside');
-  assert.ok(inner.querySelector('details[data-fs-section="derived"]'), 'the results are inside');
+  assert.ok(survey.querySelector('[data-fs-stage-steps-row="assessment"]'), 'the other presses are inside');
+  for (const b of survey.querySelectorAll('[data-fs-step-row-body]')) assert.ok(ruled(b, sections.CONTAINED), 'a row\'s detail is under the rule');
   assert.equal(host.querySelectorAll('#fs-folder-survey > *').length, 1, 'the card holds one block: the survey');
   // Each step that ran holds its results; the reason a result is absent sits inside the result.
   for (const id of ['fs_permissions', 'fs_duplicates', 'fs_activity']) {

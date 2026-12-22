@@ -186,7 +186,7 @@ def test_w44_an_re_led_file_system_is_not_told_to_attach_a_root_folder(monkeypat
     fork = file_reach.ForkState(state=file_reach.RE_ONLY, sentence="only Resource Explorer can read this path · checked 2026-10-21",
                                 surveyor=file_reach.SURVEYOR_RE)
     words = _folder_survey_reason(monkeypatch, fork)
-    assert words.startswith("RE-led walk: no Egeria asset needed")
+    assert words.startswith("Resource Explorer leads: no Egeria asset needed")
     assert "only Resource Explorer can read this path · checked 2026-10-21" in words
     assert "Attach the root folder" not in words
 
@@ -195,7 +195,7 @@ def test_w44_an_s3_bucket_says_egeria_cannot_reach_it(monkeypatch):
     from resource_explorer import file_reach
 
     fork = file_reach.ForkState(state=file_reach.REMOTE, sentence="read through S3", surveyor=file_reach.SURVEYOR_RE)
-    assert _folder_survey_reason(monkeypatch, fork).startswith("Egeria cannot reach this bucket; the walk is RE-led")
+    assert _folder_survey_reason(monkeypatch, fork).startswith("Egeria cannot reach this bucket, so Resource Explorer leads")
 
 
 def test_w44_an_egeria_led_unattached_file_system_keeps_the_w39_words(monkeypatch):
@@ -222,7 +222,7 @@ def test_w45_short_and_full_host_names_are_one_machine(monkeypatch):
           "walk_limits": {"walk_seconds": 0.2, "machine": "laz"}}
     monkeypatch.setattr(walk_derived, "_newest_walk", lambda registry, slug: sd)
     words = walk_derived.price(object(), "dl_minio_datalake")["words"]
-    assert "another machine" not in words and "under a second to walk again on this machine" in words
+    assert "another machine" not in words and "under a second to run again on this machine" in words
 
 
 # --- W46: an S3 walk's access line says object storage keeps no access time, not that the walk predates them -----

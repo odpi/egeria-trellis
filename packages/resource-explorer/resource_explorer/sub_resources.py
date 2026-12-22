@@ -11,7 +11,7 @@ What the child is:
   secret is ever copied; the parent row's stored Egeria password, user and asset GUID are not carried (``CARRIED``);
 - **its first data** is the parent's newest walk rows under the locator, copied ONCE, re-rooted to the child, with
   ``led_by`` = ``LED_BY_PARENT``, and a survey row (``source`` = ``SOURCE_PARENT_WALK``) holding their counts, so the
-  Start card shows counts at once, labelled "from <parent>'s walk of <date>". The child's own later walk replaces them
+  Start card shows counts at once, labelled "from <parent>'s file detail of <date>". The child's own later walk replaces them
   as any walk does. Profiles and matches stay where they are (D-SUB-4);
 - **what it inherits:** the disposition ("undecided" when the parent's is "using") and the group. Resources record no
   owner yet (``start_summary._head``: "No resource kind records an owner yet"), so there is no owner to copy; the
@@ -35,7 +35,7 @@ from datetime import UTC, datetime
 log = logging.getLogger(__name__)
 
 KIND = "filesystem"
-#: `led_by` on walk rows copied from the parent's walk ('re' and 'egeria' are the walks' own).
+#: `led_by` on walk rows copied from the parent's file detail ('re' and 'egeria' are the walks' own).
 LED_BY_PARENT = "parent_walk"
 #: `source` of the survey row that carries those rows' counts.
 SOURCE_PARENT_WALK = "parent_walk"
@@ -55,6 +55,7 @@ WORDS = {
     "is_root": "That is the file system's own root, not a folder inside it.",
     "no_parent": "No such file system.",
     "already": "That folder is already a resource of its own: {name}.",
+    "registered": "That folder is already registered as a resource: {name}. It is not registered a second time.",
     "sign_in": "Sign in to make a folder a resource of its own.",
     "no_owner": ("This file system is in no investigation, so nobody owns it here: only a member of ResourceExplorerCurators or ResourceExplorerAdmins can "
                  "make part of it a resource."),
@@ -183,7 +184,7 @@ def options(registry, parent_slug: str, locator: str, identity, *, current: str 
     default = next((r["slug"] for r in writable if r["slug"] == current and r["parents"]), "") or next(
         (r["slug"] for r in writable if r["parents"]), "")
     return {"name": posixpath.basename(loc), "locator": loc, "investigations": rows, "default": default or "new",
-            "private": _parent_private(held), "refusal": press_refusal(registry, parent_slug, identity),
+            "private": _parent_private(held), "refusal": press_refusal(registry, parent_slug, identity) or already_words(registry, parent, loc),
             "parent": {"slug": parent.slug, "name": parent.display_name or parent.slug}}
 
 
@@ -208,6 +209,86 @@ def existing_child(registry, parent_slug: str, locator: str) -> dict | None:
     loc = clean_locator(locator)
     return next((c for c in registry.list_resource_children(KIND, parent_slug)
                  if c["entity_type"] == KIND and c["parent_locator"] == loc), None)
+
+
+def _store(fs) -> tuple[str, str]:
+    """The object store and bucket a file system is in."""
+    return (getattr(fs, "endpoint_url", "") or "").strip().rstrip("/").lower(), (getattr(fs, "bucket", "") or "").strip()
+
+
+def _locator_in(parent, other) -> str:
+    """The folder of `parent` that `other`'s root is, by their recorded paths; "" when it is not inside `parent`.
+
+    Object stores: the same store and bucket, by prefix. Local ones: by the path read on this server, and by the path
+    Egeria sees only when both are recorded on one machine. The same path on another machine is another folder."""
+    from resource_explorer import folder_links as fl
+
+    def below(inner: tuple, outer: tuple) -> str:
+        return "/".join(inner[len(outer):]) if len(inner) > len(outer) and inner[:len(outer)] == outer else ""
+
+    kinds = {(getattr(f, "protocol", "") or "local").strip().lower() for f in (parent, other)}
+    if kinds == {"s3"}:
+        def prefix(f) -> tuple:
+            return tuple(p for p in (getattr(f, "root_prefix", "") or "").split("/") if p)
+        return below(prefix(other), prefix(parent)) if _store(parent) == _store(other) else ""
+    if kinds != {"local"} or fl.other_machine(parent, other):
+        return ""
+    top = fl._parts(getattr(parent, "local_mount_point", ""))
+    loc = below(fl._parts(getattr(other, "local_mount_point", "")), top) if top else ""
+    if not loc and fl._host(parent) and fl._host(parent) == fl._host(other) and fl.canonical_parts(parent):
+        loc = below(fl.canonical_parts(other), fl.canonical_parts(parent))
+    return loc
+
+
+def registered_inside(registry, parent) -> list[dict]:
+    """The other file systems whose root is a folder of this one, less the ones made from here: [{slug, name, locator,
+    part_of}], by folder. `part_of` names the file system one was made from, "" for one registered under its own path.
+    Read from the recorded paths only; no disk is looked at."""
+    links = {r["entity_slug"]: r["parent_slug"] for r in registry.list_resource_parent_links(KIND)}
+    everything = registry.list_filesystems()
+    names = {f.slug: f.display_name or f.slug for f in everything}
+    out = []
+    for f in everything:
+        made_from = links.get(f.slug, "")
+        if f.slug != parent.slug and made_from != parent.slug and (loc := _locator_in(parent, f)):
+            out.append({"slug": f.slug, "name": names[f.slug], "locator": loc,
+                        "part_of": names.get(made_from, made_from)})
+    return sorted(out, key=lambda r: (r["locator"], r["slug"]))
+
+
+def _same_on_disk(a: str, b: str, mounts) -> bool:
+    """Whether two paths are one folder here, by identity (a link, or a disk that ignores case). Local disks only:
+    looking at a folder on a network mount that is gone can hang."""
+    from resource_explorer import mount_source
+
+    for path in (a, b):
+        held = mount_source.holding(path, mounts) if path.startswith("/") else None
+        if held is None or mount_source.Source(fstype=held.fstype).kind != "local":
+            return False
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def already_words(registry, parent, locator: str) -> str:
+    """Why this folder is not made a resource again: it already is one, made from here or registered under its own
+    path. "" when it is not."""
+    from resource_explorer import folder_links as fl
+    from resource_explorer import mount_source
+
+    loc = clean_locator(locator)
+    have = existing_child(registry, parent.slug, loc)
+    if have:
+        got = registry.get_filesystem(have["entity_slug"])
+        return WORDS["already"].format(name=got.display_name if got else have["entity_slug"])
+    others = [f for f in registry.list_filesystems() if f.slug != parent.slug]
+    found = next((f for f in others if _locator_in(parent, f) == loc), None)
+    if found is None and fl.is_local(parent):
+        mount, mounts = _join(parent.local_mount_point or "", loc), mount_source.read_mounts()
+        found = next((f for f in others if mounts and fl.is_local(f) and not fl.other_machine(parent, f)
+                      and _same_on_disk(mount, f.local_mount_point or "", mounts)), None)
+    return WORDS["registered"].format(name=found.display_name or found.slug) if found else ""
 
 
 def _choose_investigation(registry, parent_slug: str, choice: dict, identity, name: str) -> dict:
@@ -286,10 +367,9 @@ def promote(registry, parent_slug: str, locator: str, identity, *, name: str = "
         raise Refused(refusal, 403)
     loc = clean_locator(locator)
     root = child_root(parent, loc)
-    have = existing_child(registry, parent.slug, loc)
-    if have:
-        got = registry.get_filesystem(have["entity_slug"])
-        raise Refused(WORDS["already"].format(name=(got.display_name if got else have["entity_slug"])), 409)
+    already = already_words(registry, parent, loc)
+    if already:
+        raise Refused(already, 409)
     name = str(name or "").strip() or posixpath.basename(loc)
     # The investigation is checked (and a new one made) before the child exists: a refusal leaves nothing behind.
     inv = _choose_investigation(registry, parent.slug, investigation or {}, identity, name)
@@ -347,7 +427,7 @@ def _log(registry, parent, slug: str, name: str, loc: str, files: int, inv: dict
             intent="analysis", entity_type=KIND, entity_slug=slug, entity_name=name,
             entity_location=loc, status="ok",
             summary=f"Made a resource of its own from {parent.display_name or parent.slug}: {loc}",
-            detail=f"part of {parent.slug} · {files:,} files from its walk · investigation {inv['slug']}"))
+            detail=f"part of {parent.slug} · {files:,} files from its file detail · investigation {inv['slug']}"))
     except Exception:  # the resource stands; the log line is the record, and its failure is said in the server log
         log.warning("%s: the sub-resource's activity row was not written", slug, exc_info=True)
 
@@ -368,9 +448,9 @@ def children_view(registry, parent_slug: str) -> list[dict]:
 
 
 def from_parent_words(registry, slug: str, surveyed_at: str) -> str:
-    """'from <parent>'s walk' when the child's newest survey is still the copy of its parent's walk, else ""."""
+    """'from <parent>'s file detail' when the child's newest survey is still the copy of its parent's file detail, else ""."""
     link = registry.get_resource_parent(KIND, slug)
     if not link or not link.get("from_walk") or str(surveyed_at or "")[:19] != str(link["from_walk"])[:19]:
         return ""
     p = registry.get_filesystem(link["parent_slug"])
-    return f"from {(p.display_name if p else '') or link['parent_slug']}'s walk"
+    return f"from {(p.display_name if p else '') or link['parent_slug']}'s file detail"

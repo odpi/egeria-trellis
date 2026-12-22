@@ -84,10 +84,10 @@ def _hours_words(seconds: float) -> str:
 
 
 def _newest_pass(registry, slug: str) -> tuple[dict | None, list[dict]]:
-    runs = registry.list_filesystem_walk_runs(slug)
-    if not runs:
+    run = registry.newest_filesystem_hash_pass(slug)
+    if run is None:
         return None, []
-    return runs[0], registry.list_filesystem_walk_files(slug, runs[0]["run_id"])
+    return run, registry.list_filesystem_walk_files(slug, run["run_id"])
 
 
 def _measured_rate(registry, slug: str) -> float | None:
@@ -144,20 +144,20 @@ def offer(registry, slug: str, identity=None) -> dict:
     from resource_explorer.surveyors.filesystem import walk_extensions as we
 
     out: dict = {"offered": False, "why_not": "", "can_press": False, "refusal": "", "running": None}
-    runs = registry.list_filesystem_walk_runs(slug)
-    run = runs[0] if runs else None
+    # A later walk that did not hash does not end the offer: the newest pass that hashed is what it continues.
+    run = registry.newest_filesystem_hash_pass(slug)
     if run is None:
-        out["why_not"] = "no walk with its per-file rows yet"
+        out["why_not"] = ("no hash pass has been stopped by its limits" if registry.list_filesystem_walk_runs(slug)
+                          else "no file detail yet")
         return out
     # Summed by the database: the page asks this on load, and a large tree's per-file rows are many
     files, to_read = registry.filesystem_walk_state_totals(slug, run["run_id"], we.OVER_BUDGET)
     if not files:
-        out["why_not"] = ("the newest hash pass was not stopped by its limits" if int(run.get("hashed") or 0)
-                          else "no hash pass has been stopped by its limits")
+        out["why_not"] = "the newest hash pass was not stopped by its limits"
         return out
     press = _lead_press(registry, slug)
     if press is None:
-        out["why_not"] = "no walk can be taken here (a remote source, or a path nobody can read)"
+        out["why_not"] = "the files cannot be detailed here (a remote source, or a path nobody can read)"
         return out
     ceil = ceiling()
     rate = _measured_rate(registry, slug)

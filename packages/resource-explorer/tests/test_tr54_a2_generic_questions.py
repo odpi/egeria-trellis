@@ -71,14 +71,14 @@ def test_every_generic_question_has_a_decision_so_a_new_one_cannot_slip_in_unask
     assert all(reason.strip() for reason in dq.GENERIC_DOES_NOT_APPLY.values())       # an exclusion says why
 
 
-def test_the_page_asks_the_applicable_generic_questions_plus_the_three_open_data_ones(store):
+def test_the_page_asks_the_applicable_generic_questions_plus_the_four_open_data_ones(store):
     out = dq.build(_imported(store))
     ids = [r["id"] for r in out["questions"]]
     assert set(ids) == set(dq.GENERIC_APPLIES) | {e["id"] for e in get_questions("open_data")}
-    assert out["total"] == len(ids) == len(dq.GENERIC_APPLIES) + 3
+    assert out["total"] == len(ids) == len(dq.GENERIC_APPLIES) + 4
     assert len(ids) == len(set(ids))
     assert {r["kind"] for r in out["questions"]} == {"generic", "open_data"}
-    assert sum(1 for r in out["questions"] if r["kind"] == "open_data") == 3
+    assert sum(1 for r in out["questions"] if r["kind"] == "open_data") == 4
 
 
 def test_a_question_that_cannot_apply_is_left_out_of_M_and_is_never_an_unanswered_row(store):
@@ -98,7 +98,7 @@ def test_what_the_publishers_record_states_is_partial_and_the_rest_says_no_reade
         if r["kind"] == "generic":                  # the asked-of-every-kind questions have no check behind them: record or nothing
             assert r["state"] in ("partial", "no_reader")
             assert (r["state"] == "partial") == bool(r["answer"])                     # an answer is only ever from the record
-        else:                                       # the three open data rows follow their lead check (TR-54 B5): none has run here
+        else:                                       # the four open data rows follow their lead check (TR-54 B5): none has run here
             assert r["state"] in ("partial", "no_reader", "unrun")
             assert (r["state"] == "partial") == bool(r["answer"])
     blank = dict(d, title="not_reported", publisher="not_reported", licence_id="not_reported", licence={}, record={},
@@ -128,7 +128,7 @@ def test_the_catalog_sections_are_unchanged_by_an_open_data_row(store, reg):
     _imported(store)
     after = {t: [e["id"] for e in get_questions(t)] for t in (*rt.SURVEYED_RESOURCE_TYPES, "open_data")}
     assert before == after
-    assert len(after["open_data"]) == 3                                              # the generic ones are not merged in
+    assert len(after["open_data"]) == 4                                              # the generic ones are not merged in
 
 
 def test_coverage_sweep_and_its_known_analyses_still_skip_the_row(store, reg):
@@ -162,11 +162,11 @@ def test_batch_import_still_refuses_an_open_data_row(store, reg):
 
 # ── Architect read-back: Q-0041 and Q-0055 are asked of a dataset; M = 20 ────────────────────────────────────────
 
-def test_two_generic_questions_stay_excluded_and_m_is_twenty(store):
+def test_two_generic_questions_stay_excluded_and_m_is_twenty_one(store):
     assert set(dq.GENERIC_DOES_NOT_APPLY) == {"Q-0054", "Q-0098"}
     assert {"Q-0041", "Q-0055"} <= dq.GENERIC_APPLIES
     out = dq.build(_imported(store))
-    assert out["total"] == 20 == len(out["questions"]) and {n["id"] for n in out["not_applicable"]} == {"Q-0054", "Q-0098"}
+    assert out["total"] == 21 == len(out["questions"]) and {n["id"] for n in out["not_applicable"]} == {"Q-0054", "Q-0098"}
 
 
 def test_q0041_is_no_reader_with_the_rulings_words(store):

@@ -274,6 +274,11 @@ export const importDirectoryPortals = (slug, body) => post(od(`/directories/${en
 export const listOpenData = () => get(od('/datasets'));
 export const getOpenDataQuestions = (slug) => get(od(`/datasets/${encodeURIComponent(slug)}/questions`));
 export const getOpenData = (slug) => get(od(`/datasets/${encodeURIComponent(slug)}`));
+/** One open data analysis on one dataset: its price, read BEFORE the press, and the press itself (queued, never run in the request). */
+export const openDataAnalysisPrice = (slug, analysisId) =>
+  get(od(`/datasets/${encodeURIComponent(slug)}/analyses/${encodeURIComponent(analysisId)}/price`));
+export const runOpenDataAnalysis = (slug, analysisId, pressedOn = 'Questions') =>
+  post(od(`/datasets/${encodeURIComponent(slug)}/analyses/${encodeURIComponent(analysisId)}/run?pressed_on=${encodeURIComponent(pressedOn)}`), {});
 
 /** Register a file system (Files step 1). The body is the route's own model: slug, display_name,
  *  local_mount_point, canonical_mount_point, group_slug. The Egeria server and platform come from the platform
@@ -437,6 +442,9 @@ export const getStartCards = (investigation = '') =>
   get(`/api/start${investigation ? `?investigation=${encodeURIComponent(investigation)}` : ''}`);
 /** One card: numbers, status line, needs-you lines, the button, and whether a run is in flight. */
 export const getStartCard = (kind, slug) => get(`/api/start/${encodeURIComponent(kind)}/${encodeURIComponent(slug)}`);
+/** What one card's Survey again or Match would run, what it takes and whether this person may start it (start_press).
+ *  Starts nothing. `{ state, run, prerequisites, may, why, words, seconds, ask }`. */
+export const getStartPress = (kind, slug) => get(`/api/start/${encodeURIComponent(kind)}/${encodeURIComponent(slug)}/press`);
 /** Withdraw a publish that waits for a private investigation's owner (routes/start.py). Writes a close row; nothing is
  *  deleted. `{ withdrawn, activity_id }`. */
 export const withdrawPublishWait = (kind, slug, waitId) =>
@@ -1521,6 +1529,12 @@ export const cancelProcessRun = (slug, instanceGuid, { entityType } = {}) =>
 export const getNativeSurveyReport = (slug, reportGuid, { entityType } = {}) =>
   get(`${nativePath(slug, requireKind('getNativeSurveyReport', entityType))}/reports/${encodeURIComponent(reportGuid)}`);
 
+/** The databases on this server that a completed server survey has no result for (it signs in to the server to read
+ *  its list): {applies, compared_with: 'server'|'registered', not_read, missing: [registered names],
+ *  unregistered_missing: a number, never names, read_at}. */
+export const getDatabasesWithoutResult = (slug, reportGuid) =>
+  get(`${nativePath(slug, 'database')}/reports/${encodeURIComponent(reportGuid)}/databases-without-result`);
+
 /** Every authored Survey Definition, catalog-wide -- step_count/fetch_steps
  *  live here, not on a candidates row: the candidates route asks "which
  *  suit THIS resource" (Egeria-backed, per repo); this asks "what surveys
@@ -2070,7 +2084,8 @@ export const getActivityEntry = (entryId) =>
  *  {entityType, intent, operation, status, since}. Empty values are left off the query. */
 export const listActivity = (limit = 50, filters = {}) => {
   const qs = new URLSearchParams({ limit: String(limit) });
-  const map = { entityType: 'entity_type', entitySlug: 'entity_slug', intent: 'intent', operation: 'operation', status: 'status', since: 'since' };
+  const map = { entityType: 'entity_type', entitySlug: 'entity_slug', intent: 'intent', operation: 'operation', status: 'status',
+    statusNot: 'status_not', since: 'since' };
   for (const [k, q] of Object.entries(map)) if (filters[k]) qs.set(q, filters[k]);
   return get(`/api/activity/?${qs}`);
 };
@@ -2099,6 +2114,14 @@ export const restoreRfaDismissal = (dismissalId) =>
 export const saveRfaNote = (rfaId, notes) =>
   patch(`/api/activity/rfas/${encodeURIComponent(rfaId)}/notes`, { notes });
 
+/** A run started from this page is followed by its own press, which redraws what it changed. Keyed by activity id: the
+ *  address (stage and tab) it was followed from. */
+const followed = new Map();
+const here = () => globalThis.location?.search || '';
+export function noteFollowed(id) { if (id) followed.set(String(id), here()); }
+/** Is this run's own press still on screen to redraw it? False once the person has moved to another stage or tab. */
+export const followedHere = (id) => followed.has(String(id)) && followed.get(String(id)) === here();
+
 /**
  * Poll one activity entry until it stops running.
  *
@@ -2119,6 +2142,7 @@ export async function pollActivity(entryId, {
   timeoutMs = 30 * 60_000,
   onTick = () => {},
 } = {}) {
+  noteFollowed(entryId);
   const deadline = Date.now() + timeoutMs;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const started = Date.now();

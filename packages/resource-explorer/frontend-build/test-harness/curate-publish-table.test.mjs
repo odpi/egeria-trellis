@@ -83,7 +83,7 @@ test('a row per declared measure, every column from the declaration', async () =
   const { document } = await open({ table: TABLE() });
   assert.equal(document.querySelectorAll('[data-publish-row]').length, 3);
   const r = flat(rowEl(document, 'example_step_x/rows_sampled'));
-  for (const words of ['Example Step X', 'rows_sampled', '· rows', '1200 rows', '2026-10-27 08:30', 'estimated · one row in ten, sampled',
+  for (const words of ['Example Step X', 'rows sampled', '· rows', '1200 rows', '2026-10-27 08:30', 'estimated · one row in ten, sampled',
     'resource', GENERIC, 'not chosen · stays in RE', 'local · not published']) {
     assert.ok(r.includes(words), `the row says "${words}": ${r}`);
   }
@@ -106,11 +106,12 @@ test('a size in bytes reads as RE reads every other size, and no row shows a fie
   assert.ok(!flat(band(document)).includes('sample_ratio'), 'the basis field path is not shown');
 });
 
-test('a row that cannot publish disables Publish, says why, and still offers Keep in RE', async () => {
+test('a row that cannot publish has no Publish press, says it is kept in Resource Explorer, and says why once', async () => {
+  // W2b part 5 (F-10): no Publish press on a row that can never publish; nothing to choose, so no selector at all.
   const { document } = await open({ table: TABLE() });
   const r = rowEl(document, 'data_class_match/columns_examined');
-  assert.equal(r.querySelector('[data-publish-choice="publish"]').disabled, true);
-  assert.equal(r.querySelector('[data-publish-choice="keep"]').disabled, false);
+  assert.equal(r.querySelector('[data-publish-choice]'), null);
+  assert.equal(flat(r.querySelector('[data-no-publish]')), 'kept in Resource Explorer');
   assert.equal(flat(r.querySelector('[data-why-not]')), 'Resource Explorer does not write DataClassAnnotation from a declaration yet');
   // The absent value says the declared sentence, never a zero; the failed read-back is a cue, not "published".
   assert.equal(r.querySelector('[data-absence]').dataset.absence, 'not_measured');
@@ -143,7 +144,7 @@ test('Publish saves at once and the row redraws from the saved row, never from t
   assert.equal(flat(document.querySelector('[data-publish-table-chosen]')), '0');
 });
 
-test('a measure already in Egeria another way names that route as its state and offers Keep in RE only', async () => {
+test('a measure already in Egeria another way names that route as its state and offers no Publish', async () => {
   const words = "already in Egeria via Resource Explorer's survey report (the commit on Contents)";
   const t = TABLE();
   t.rows[0] = row({ publishable: false, elsewhere: { route: 'survey_report', words },
@@ -156,8 +157,8 @@ test('a measure already in Egeria another way names that route as its state and 
   assert.equal(st.dataset.elsewhere, 'survey_report');
   assert.ok(flat(st).includes(words));
   assert.ok(!flat(st).includes('read back'), 'the route wins over an earlier proof row of this table');
-  assert.equal(r.querySelector('[data-publish-choice="publish"]').disabled, true);
-  assert.equal(r.querySelector('[data-publish-choice="keep"]').disabled, false);
+  assert.equal(r.querySelector('[data-publish-choice]'), null, 'no Publish press (W2b part 5, F-10)');
+  assert.ok(r.querySelector('[data-no-publish]'));
   assert.ok(flat(r.querySelector('[data-why-not]')).endsWith('would write the same number twice'));
 });
 
@@ -229,7 +230,7 @@ test("a file system's table names its own press, offers no Contents button, and 
   assert.match(html, /data-publish-chosen[^>]*>Publish chosen measures</, 'the one press sits under a file system\'s table');
   const absent = html.slice(html.indexOf('fs_activity/fs_access_activity'));
   assert.ok(absent.includes('not measured this run'));
-  assert.ok(/data-publish-choice="publish"[^>]*disabled/.test(absent), 'no Publish on a measure that was not established');
+  assert.ok(!absent.includes('data-publish-choice'), 'no Publish on a measure that was not established (W2b part 5, F-10)');
 });
 
 test("the question row never says 'the figures above' for an analysis whose figures are not above (F3)", async () => {
@@ -241,7 +242,7 @@ test("the question row never says 'the figures above' for an analysis whose figu
   const lines = readEnvelope({ analysis_ids: ['fs_lead', 'fs_permissions'] },
     { facts: [fact('fs_permissions'), fact('fs_lead', { headline: 'Three owners.' })], answerable: true }, esc, esc);
   assert.ok(!/figures above/.test(lines.caveat), lines.caveat);
-  assert.match(lines.caveat, /fs_permissions has no written summary and is not shown here — see Survey & analyses/);
+  assert.match(lines.caveat, /fs_permissions has no written summary and is not shown here — see the survey tab/);
   // alone, its raw measures ARE the answer line, and the caveat may say so
   const alone = readEnvelope({}, { facts: [fact('fs_permissions')], answerable: true }, esc, esc);
   assert.match(alone.caveat, /fs_permissions has no written summary — the figures above are the raw measures/);
@@ -255,7 +256,7 @@ test("a library step whose value is nested measures shows no figures, and the ro
   const lines = readEnvelope({ analysis_ids: ['fs_activity'] }, { facts: [nested], answerable: true }, esc, esc);
   assert.equal(lines.answer, '');
   assert.ok(!/figures above/.test(lines.caveat), lines.caveat);
-  assert.match(lines.caveat, /fs_activity has no written summary and is not shown here — see Survey & analyses/);
+  assert.match(lines.caveat, /fs_activity has no written summary and is not shown here — see the survey tab/);
 });
 
 test("a derived row says what it was derived from, not a second identical date (F18)", async () => {
@@ -282,7 +283,7 @@ test("S8g A5: one date per row when as-of and measured agree; value and why-not 
   // Starting widths, never floors: a min-width would stop the column being narrowed (review of #1252).
   assert.match(html, /<th class="[^"]*" style="width:18ch" data-pt-col="value">Value</);
   assert.match(html, /<th class="[^"]*" style="width:30ch" data-pt-col="choice">Choice</);
-  assert.match(html, /class="block max-w-\[48ch\][^"]*" data-why-not>/);
+  assert.match(html, /class="block max-w-\[48ch\][^"]*" data-why-not[ >]/);
   assert.ok(!/min-w-\[/.test(html), 'no column has a minimum width');
   assert.ok(!/data-no-resize/.test(html));
 });
@@ -313,4 +314,58 @@ test("a row names both dates: when the statistic is as of, and when it was measu
   assert.match(html, /data-as-of-label>as of</);
   assert.match(html, /data-measured-at>measured 2026-10-29 10:00</);
   assert.ok(!/data-measured-at/.test(rowHtml(row({ measured_at: '' }), true)));
+});
+
+test('W2b part 5 (F-10): an unmeasured row says one line, its reason on demand, and does not repeat it under Choice', async () => {
+  const { document } = await open({ table: TABLE() });
+  const { rowHtml } = await import('/static/next/stages/publish-table.js');
+  const long = 'Not measured: no walk has kept per-file rows, the walk recorded no owner, group or mode (no stat fields), or it classified no file name, so who can read what cannot be told.';
+  const host = document.createElement('tbody');
+  host.innerHTML = rowHtml(row({ analysis_id: 'fs_permissions', measure: 'fs_permissions', locator: 'fs_permissions/fs_permissions',
+    value: null, value_words: '—', as_of: '', absence: 'not_measured', absence_words: long, absence_short: 'not measured',
+    publishable: false, why_not: `nothing to publish · ${long}`, why_not_short: 'nothing to publish',
+    writes_as: { route: 'native', type: 'ResourceProfileAnnotation', words: 'ResourceProfileAnnotation', shown: 'kept in Resource Explorer only' } }), true, 'filesystem');
+  const r = host.firstElementChild;
+  assert.equal(flat(r.querySelector('[data-absence-line]')), 'not measured');
+  const why = r.querySelector('[data-absence-why]');
+  assert.ok(why && !why.open, 'the whole reason is folded');
+  assert.equal(flat(why.querySelector('summary')), 'why');
+  assert.ok(flat(why).includes(long));
+  assert.equal((r.textContent.match(/no walk has kept per-file rows/g) || []).length, 1, 'the reason is said once in the row');
+  assert.equal(flat(r.querySelector('[data-why-not]')), 'nothing to publish');
+  assert.equal(r.querySelector('[data-publish-choice]'), null);
+  assert.equal(flat(r.querySelector('[data-writes-as]')), 'kept in Resource Explorer only');
+  // A short reason is the line itself, with no fold.
+  host.innerHTML = rowHtml(row({ value: null, value_words: '—', as_of: '', absence: 'not_applicable',
+    absence_words: 'nothing to read', absence_short: 'nothing to read', publishable: false, why_not: 'nothing to publish · nothing to read', why_not_short: 'nothing to publish' }), true, 'filesystem');
+  assert.equal(host.querySelector('[data-absence-why]'), null);
+});
+
+test("W2b part 5 (F-10): a generic row writes as Egeria's general measure, in words, and keeps its Publish press", async () => {
+  await open({ table: TABLE() });
+  const { rowHtml } = await import('/static/next/stages/publish-table.js');
+  const html = rowHtml(row({ writes_as: { route: 'generic', type: 'ResourceMeasureAnnotation', words: 'generic measure · no native type declared',
+    shown: "Egeria's general measure · Egeria has no type of its own for this", writable: true } }), true, 'filesystem');
+  assert.ok(/Egeria(&apos;|&#39;|')s general measure · Egeria has no type of its own for this/.test(html), html);
+  assert.ok(!html.includes('no native type declared'));
+  assert.ok(html.includes('data-publish-choice="publish"'));
+});
+
+test('the choice is the first column, measure names are words, and rows with nothing to publish are folded', async () => {
+  const pt = await import('/static/next/stages/publish-table.js');
+  assert.equal(pt.measureName({ measure: 'fs_permissions', analysis_id: 'fs_permissions' }), '');
+  assert.equal(pt.measureName({ measure: 'total_size', analysis_id: 'filesystem_inventory' }), 'total size');
+  const gone = row({ locator: 'survey_price/survey_price', analysis_id: 'survey_price', measure: 'survey_price', unit: 'steps priced',
+    publishable: false, why_not: 'a list stays in Resource Explorer', choice: null });
+  const elsewhere = row({ locator: 'a/b', publishable: false, choice: null, elsewhere: { route: 'egeria', words: 'already in Egeria' } });
+  const asks = row({ locator: 'a/c', publishable: false, choice: null, request_action: { step: 's', finding: 'f', run_id: 'r' } });
+  const box = document.createElement('div');
+  box.innerHTML = pt.publishTableHtml({ rows: [gone, row(), elsewhere, asks], chosen: 0 }, true, 'filesystem');
+  assert.equal(flat(box.querySelector('th')), 'Choice');
+  assert.ok(box.querySelector('[data-publish-row] td').querySelector('[data-publish-choice]'), 'the press is in the first cell');
+  const fold = box.querySelector('[data-publish-nothing]');
+  assert.equal(fold.open, false);
+  assert.equal(flat(fold.querySelector('summary')), '1 measure has nothing to publish');
+  assert.deepEqual([...fold.querySelectorAll('[data-publish-row]')].map((r) => r.dataset.publishRow), ['survey_price/survey_price']);
+  assert.equal(box.querySelectorAll('[data-publish-row]').length, 4, 'every row is still there');
 });

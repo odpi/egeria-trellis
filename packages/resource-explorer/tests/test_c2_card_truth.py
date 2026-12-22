@@ -199,7 +199,7 @@ def test_attach_root_and_the_publish_presses_each_write_one_row(api, registry, t
     assert r.status_code == 200, r.text
     assert "published · 3 of 3" in _one_row(registry, "Publish measures")["summary"]
     assert client.post("/api/filesystems/lake/folder-survey/publish", headers=headers).status_code == 200
-    _one_row(registry, "Publish walk")
+    _one_row(registry, "Publish survey")
 
 
 @pytest.mark.usefixtures("signed_in_caller")
@@ -227,7 +227,7 @@ def test_the_profile_family_each_writes_one_row(api, registry, tmp_path, monkeyp
         "surveyed_at": "2026-11-19T01:32:00", "walk_limits": {}})
     for url, what in (("/file-profiles", "Profile data files"), ("/file-profiles/read-egeria", "Read Egeria's reports"),
                       ("/class-match", "Match data classes"), ("/narrative-docs", "Read narrative files"),
-                      ("/walk-extensions", "Measure beside Egeria's survey")):
+                      ("/walk-extensions", "Detail every file")):
         r = client.post(f"/api/filesystems/lake{url}", json={}, headers=headers)
         assert r.status_code == 200, (url, r.text)
         _one_row(registry, what)
@@ -364,7 +364,7 @@ def test_measure_beside_is_priced_from_the_last_walk_or_says_it_is_not(registry,
         "total_files": 151, "total_size_bytes": 57_400_000, "surveyed_at": "2026-11-18T09:00:00",
         "walk_limits": {"capped": False, "walk_seconds": 0.4, "machine": __import__("socket").gethostname()}})
     words = folder_survey_view(registry, "lake")["measure_price"]["words"]
-    assert "151 files, 57.4 MB" in words and "to walk again on this machine" in words
+    assert "151 files, 57.4 MB" in words and "to run again on this machine" in words
 
 
 # ── D14: a completed RE-led walk refreshes the reach line, once per walk ──────────────────────────────────────────────

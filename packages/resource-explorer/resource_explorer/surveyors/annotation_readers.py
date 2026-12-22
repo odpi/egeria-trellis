@@ -97,9 +97,23 @@ def results_reader(entity_type: str, analysis_step: str, annotation_type: str) -
         counts: dict[str, int] = {}
         for r in rows:
             counts[r["state_words"]] = counts.get(r["state_words"], 0) + 1
-        return {"measurement_rows": rows, "run": run, "state_counts": counts}
+        out = {"measurement_rows": rows, "run": run, "state_counts": counts}
+        state = _overall_state(rows, _declared_summary(registry, entity_type, slug, analysis_step))
+        # The one state every page reads (By analysis, Questions, the publish table), so none ticks a run that
+        # measured nothing. Absent when something was measured.
+        return {**out, "_status": {"state": state}} if state else out
     read.__name__ = f"{analysis_step}_results"
     return read
+
+
+def _overall_state(rows: list[dict], summary: dict | None) -> str:
+    """What a step's stored result comes to when nothing in it was measured, in the fact layer's states, else "". A step
+    that looked and found nothing anywhere is "nothing_found"; one that could not tell is "not_established"."""
+    states = {r.get("state") for r in rows} | ({summary.get("state")} if summary else set())
+    known = states & {"nothing_found", "not_established", "not_applicable"}
+    if not known or states - known:           # something was measured, or a row carries no state to judge by
+        return ""
+    return next(s for s in ("not_established", "nothing_found", "not_applicable") if s in known)
 
 
 def _step_sentence(row: dict) -> str:

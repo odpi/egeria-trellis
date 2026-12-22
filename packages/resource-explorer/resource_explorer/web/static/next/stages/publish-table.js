@@ -2,8 +2,12 @@
  * CONFIDENCE.md §5, the owner's answer 3). On a database's "Describe and publish" tab, above the Publish band:
  *
  *   a row per declared measure: analysis, measure, value with unit, as-of, confidence form with its basis, scope,
- *   and "writes as" (the declared Egeria type, or "generic measure · no native type declared"); a Publish | Keep in
- *   RE selector per row, saved at once as a signed choice; the state of the last publish, from proof rows.
+ *   and "writes as" (the declared Egeria type, Egeria's general measure, or "kept in Resource Explorer only"); a
+ *   Publish | Keep in RE selector on each row that can publish, saved at once as a signed choice; the state of the last
+ *   publish, from proof rows.
+ *
+ * W2b part 5 (F-10): a row with no value says so in one line (`absence_short`), the whole reason behind "why"; a row that
+ * cannot publish has no Publish press, and its reason is said once (`why_not_short`), never the value's reason again.
  *
  * Nothing here is written per analysis: every word comes from the server's `publish_table.build_rows`, which reads
  * the declarations. There is no press on this table: a database's one press is the commit on Contents, a file
@@ -26,6 +30,9 @@ export const TABLE_HEAD = 'Publish · declared measures';
 export const NO_ROWS_WORDS = 'no analysis declares a measure for this resource yet';
 export const NOT_READ_WORDS = 'the declared measures could not be read';
 export const SIGN_IN_WORDS = 'sign in to choose — a choice needs an author';
+/** W2b part 5 (F-10): the choice cell of a row that cannot publish (it has no Publish press), and the fold of a long reason. */
+export const KEPT_WORDS = 'kept in Resource Explorer';
+export const WHY_WORD = 'why';
 /** C3: a file system's one publish of its chosen measures (the same call the Survey card's Publish makes). */
 export const PUBLISH_CHOSEN = 'Publish chosen measures';
 export const PUBLISH_CHOSEN_NONE = 'choose a measure to Publish first';
@@ -95,8 +102,12 @@ function choiceLineHtml(r) {
 
 function valueHtml(r) {
   if (r.value === null || r.value === undefined) {
+    // One line; a longer reason is on demand ("why"), never printed in full on every row.
+    const full = r.absence_words || '';
+    const line = r.absence_short || full;
     return `<span class="text-ink-muted" data-absence="${esc(r.absence || '')}">—</span>
-      <span class="block max-w-[40ch] text-provenance text-ink-muted">${esc(r.absence_words || '')}</span>`;
+      <span class="block max-w-[40ch] text-provenance text-ink-muted" data-absence-line>${esc(line)}</span>${full && full !== line
+    ? `<details class="max-w-[40ch] text-provenance text-ink-muted" data-absence-why><summary class="cursor-pointer">${esc(WHY_WORD)}</summary><span class="block">${esc(full)}</span></details>` : ''}`;
   }
   // A size in bytes reads as every other size in RE does (native-report's fmtBytes), not as a raw count.
   const words = r.unit === 'bytes' && typeof r.value === 'number' ? fmtBytes(r.value) : r.value_words;
@@ -107,7 +118,9 @@ function valueHtml(r) {
 
 function writesAsHtml(r) {
   const w = r.writes_as || {};
-  return `<span data-writes-as="${esc(w.route || '')}" class="${w.route === 'generic' ? 'text-ink-muted' : 'text-ink'}">${esc(w.words || '')}</span>`;
+  // The words shown (`shown`: Egeria's general measure, or kept in Resource Explorer only), else the declared type.
+  const muted = w.route === 'generic' || !r.publishable;
+  return `<span data-writes-as="${esc(w.route || '')}" class="${muted ? 'text-ink-muted' : 'text-ink'}">${esc(w.shown || w.words || '')}</span>`;
 }
 
 function stateHtml(r) {
@@ -146,23 +159,59 @@ function requestActionHtml(r, signedIn, entityType) {
     <span class="block text-provenance text-ink-muted" data-request-action-feedback></span></span>`;
 }
 
-/** One row; the reason a row cannot publish sits under it, in words. */
+/** A measure's name in words: a field name ("total_size") reads "total size", and one that only repeats its analysis
+ *  ("fs_permissions" of File Permissions) is left out, since its unit says what it counts. The field name is on hover. */
+export function measureName(r) {
+  const plain = (s) => String(s || '').replace(/^(fs|db)_/, '');
+  return plain(r.measure) === plain(r.analysis_id) ? '' : plain(r.measure).replace(/_/g, ' ');
+}
+
+/** Rows with nothing to decide or to read here: nothing goes to Egeria, by this table or another way. They sit below the
+ *  table, closed (F14). A row with a choice already made, or a request to file, stays where it can be acted on. */
+export const nothingToDecide = (r) => !r.publishable && !r.elsewhere && !r.choice && !r.request_action;
+export const NOTHING_FOLD = (n) => `${n} ${n === 1 ? 'measure has' : 'measures have'} nothing to publish`;
+
+/** One row; the reason a row cannot publish sits under it, in words. The choice comes first: at any width it is in view. */
 export function rowHtml(r, signedIn, entityType = 'database') {
+  const choiceCell = r.publishable
+    ? `${selectorHtml(r, signedIn, entityType)}
+      <span class="block">${choiceLineHtml(r)}</span>`
+    : `<span class="text-provenance text-ink-muted" data-no-publish>${esc(KEPT_WORDS)}</span>${r.choice ? `
+      <span class="block">${choiceLineHtml(r)}</span>` : ''}`;
   return `<tr class="border-b border-rule align-top" data-publish-row="${esc(r.locator)}">
+    <td class="py-[4px] pr-s2 text-left">${choiceCell}
+      ${!r.publishable && (r.why_not_short || r.why_not) ? `<span class="block max-w-[48ch] text-provenance text-ink-muted" data-why-not title="${esc(r.why_not || '')}">${esc(r.why_not_short || r.why_not)}</span>` : ''}
+      <span class="block text-provenance text-state-warn" data-choice-feedback></span>${requestActionHtml(r, signedIn, entityType)}</td>
     <td class="py-[4px] pr-s2 text-left">${esc(r.analysis)}${r.rows_band ? `<span class="block text-provenance text-ink-muted" data-rows-band>${esc(r.rows_band)}</span>` : ''}</td>
-    <td class="py-[4px] pr-s2 text-left">${esc(r.measure)} <span class="text-provenance text-ink-muted">· ${esc(r.unit)}</span></td>
+    <td class="py-[4px] pr-s2 text-left"><span title="${esc(r.measure)}">${measureName(r) ? `${esc(measureName(r))} <span class="text-provenance text-ink-muted">· ${esc(r.unit)}</span>` : esc(r.unit)}</span></td>
     <td class="py-[4px] pr-s2 text-left">${valueHtml(r)}</td>
     <td class="py-[4px] pr-s2 text-left tnum">${r.as_of ? `${esc(when(r.as_of))}<span class="block text-provenance text-ink-muted" data-as-of-label>as of</span>` : '<span class="text-ink-muted">no as-of</span>'}${
       measuredHtml(r)}</td>
     <td class="py-[4px] pr-s2 text-left">${esc((r.confidence && r.confidence.words) || '')}</td>
     <td class="py-[4px] pr-s2 text-left">${esc(r.scope || '—')}</td>
     <td class="py-[4px] pr-s2 text-left">${writesAsHtml(r)}</td>
-    <td class="py-[4px] pr-s2 text-left">${selectorHtml(r, signedIn, entityType)}
-      <span class="block">${choiceLineHtml(r)}</span>
-      ${!r.publishable && r.why_not ? `<span class="block max-w-[48ch] text-provenance text-ink-muted" data-why-not>${esc(r.why_not)}</span>` : ''}
-      <span class="block text-provenance text-state-warn" data-choice-feedback></span>${requestActionHtml(r, signedIn, entityType)}</td>
     <td class="py-[4px] text-left">${stateHtml(r)}</td>
   </tr>`;
+}
+
+/** One table of rows. `id` keys the kept column widths: a new column order has a new id, or old widths would land on
+ *  other columns. */
+function gridHtml(rows, signedIn, entityType, id) {
+  return `<div class="min-w-0 max-w-full overflow-x-auto">
+      <table class="mt-s2 w-full border-collapse text-caveat" data-rc-id="${id}" data-publish-grid>
+        <thead><tr class="border-b border-rule-strong text-caps uppercase tracking-caps text-ink-muted">
+          <th class="py-[4px] pr-s2 text-left" style="width:30ch" data-pt-col="choice">Choice</th>
+          <th class="py-[4px] pr-s2 text-left">Analysis</th>
+          <th class="py-[4px] pr-s2 text-left">Measure</th>
+          <th class="py-[4px] pr-s2 text-left" style="width:18ch" data-pt-col="value">Value</th>
+          <th class="py-[4px] pr-s2 text-left">As of</th>
+          <th class="py-[4px] pr-s2 text-left">Confidence</th>
+          <th class="py-[4px] pr-s2 text-left">Scope</th>
+          <th class="py-[4px] pr-s2 text-left">Writes as</th>
+          <th class="py-[4px] text-left">State</th>
+        </tr></thead>
+        <tbody>${rows.map((r) => rowHtml(r, signedIn, entityType)).join('')}</tbody>
+      </table></div>`;
 }
 
 /** The whole table. `table` is the server's answer; null = not read. */
@@ -175,32 +224,22 @@ export function publishTableHtml(table, signedIn, entityType = 'database', slugW
     return `${head}<div class="text-caveat text-ink-muted" data-publish-table-state="empty">${esc(NO_ROWS_WORDS)}</div>`;
   }
   const n = Number(table.chosen || 0);
+  const shown = table.rows.filter((r) => !nothingToDecide(r));
+  const rest = table.rows.filter(nothingToDecide);
   return `${head}
     <div class="text-caveat text-ink-muted" data-publish-table-press>${esc(table.press || '')}
       · <span class="tnum" data-publish-table-chosen>${n}</span> chosen to publish
       ${entityType === 'database' ? '· <button type="button" data-publish-table-goto="curate_contents" class="cursor-pointer bg-transparent p-0 text-accent-ink underline">Contents ›</button>' : ''}
       ${signedIn ? '' : `· <span>${esc(SIGN_IN_WORDS)}</span>`}</div>
-    <div class="min-w-0 max-w-full overflow-x-auto" data-publish-table-state="read">
-      <table class="mt-s2 w-full border-collapse text-caveat" data-rc-id="publish-table" data-publish-grid>
-        <thead><tr class="border-b border-rule-strong text-caps uppercase tracking-caps text-ink-muted">
-          <th class="py-[4px] pr-s2 text-left">Analysis</th>
-          <th class="py-[4px] pr-s2 text-left">Measure</th>
-          <th class="py-[4px] pr-s2 text-left" style="width:18ch" data-pt-col="value">Value</th>
-          <th class="py-[4px] pr-s2 text-left">As of</th>
-          <th class="py-[4px] pr-s2 text-left">Confidence</th>
-          <th class="py-[4px] pr-s2 text-left">Scope</th>
-          <th class="py-[4px] pr-s2 text-left">Writes as</th>
-          <th class="py-[4px] pr-s2 text-left" style="width:30ch" data-pt-col="choice">Choice</th>
-          <th class="py-[4px] text-left">State</th>
-        </tr></thead>
-        <tbody>${table.rows.map((r) => rowHtml(r, signedIn, entityType)).join('')}</tbody>
-      </table></div>${entityType === 'filesystem' ? publishChosenHtml(n, signedIn, slugWords) : ''}`;
+    <div data-publish-table-state="read">${shown.length ? gridHtml(shown, signedIn, entityType, 'publish-table-choice-first') : ''}
+      ${rest.length ? `<details data-publish-nothing class="mt-s2"><summary class="cursor-pointer text-caveat text-ink-muted">${esc(NOTHING_FOLD(rest.length))}</summary>
+      ${gridHtml(rest, signedIn, entityType, 'publish-table-nothing')}</details>` : ''}</div>${entityType === 'filesystem' ? publishChosenHtml(n, signedIn, slugWords) : ''}`;
 }
 
 /** The ONE press under a file system's table: Publish chosen measures, and what the last press ended with. */
 function publishChosenHtml(chosen, signedIn, said) {
   const off = !signedIn || chosen < 1;
-  const why = !signedIn ? SIGN_IN_WORDS : chosen < 1 ? PUBLISH_CHOSEN_NONE : 'Sends the chosen measures to Egeria in the walk\'s survey report, the same press as the Survey card\'s.';
+  const why = !signedIn ? SIGN_IN_WORDS : chosen < 1 ? PUBLISH_CHOSEN_NONE : 'Sends the chosen measures to Egeria in Resource Explorer\'s survey report, the same press as the Survey card\'s.';
   return `<div class="mt-s2 flex flex-wrap items-baseline gap-s3">
     <button type="button" data-publish-chosen title="${esc(why)}"${off ? ' disabled' : ''}
       class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[2px] text-caveat text-accent-ink disabled:cursor-default disabled:opacity-60">${esc(PUBLISH_CHOSEN)}</button>
@@ -218,8 +257,7 @@ export async function renderPublishTable(el, slug, entityType = 'database') {
   el.innerHTML = publishTableHtml(table, signedIn, entityType, lastPress.get(slug) || '');
   // Every column resizes (colresize.js). Value and Choice START wide (an inline width, which a drag replaces), never a
   // min-width: a floor would stop a person narrowing them (review of #1252).
-  const grid = el.querySelector('table[data-publish-grid]');
-  if (grid) enhanceTable(grid);
+  el.querySelectorAll('table[data-publish-grid]').forEach((grid) => enhanceTable(grid));
   bindPublishChosen(el, slug);
   const go = el.querySelector('[data-publish-table-goto]');
   if (go) go.onclick = () => openCurate({ tab: go.dataset.publishTableGoto });

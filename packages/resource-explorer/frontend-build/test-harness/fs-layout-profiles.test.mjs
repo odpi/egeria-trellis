@@ -175,7 +175,7 @@ test('Check layout is off, with its reason, until a choice is saved and a walk h
   const nowalk = await setUp({ views: [VIEW({ extensions: { rows: { kept: false }, led_by: 're' } })], layouts: [DATA(['alpha-sweep'])] });
   open(nowalk.host);
   assert.equal(btn(nowalk.host, 'layout-check').disabled, true);
-  assert.match(text(nowalk.host.querySelector('[data-fs-layout-why]')), /no walk has kept its per-file rows yet/);
+  assert.match(text(nowalk.host.querySelector('[data-fs-layout-why]')), /Check layout is off: detail every file first/);
 });
 
 test('Check layout queues the one step, polls it and repaints from the re-read; nothing is published', async () => {
@@ -214,7 +214,7 @@ test('a scored profile: headline, counts, the rules that fired with their exampl
   assert.match(text(rule), /a\/x\.tmp · a\/y\.tmp · \(a file with a secret-looking name\) · and 22 more/);
   assert.match(text(b), /and 3 more finding groups not shown/);
   assert.match(text(b), /content fields not checked: no file content is read/);
-  assert.match(text(r), /from the walk of 2026-12-02 · 120 files walked/);
+  assert.match(text(r), /from the file detail of 2026-12-02 · 120 files detailed/);
   assert.match(text(r), /names and sizes only · no file opened · nothing published/);
   assert.match(text(r), /name and depth checks are unaffected by reach/);
 });
@@ -298,7 +298,7 @@ test('a capped walk says so; a copy or mount says so; a stored result that canno
     views: [VIEW({ steps: [STEP({ results: [RESULT({ values: { asOf: '2026-12-02T14:00:00', 'Files Walked': 50, 'Walk Capped': 'yes',
       'Reach Words': 'a copy, not the original, taken 2026-12-01; name and depth checks are unaffected by reach', Profiles: JSON.stringify([checkedBlock()]) } })] })] })] });
   const r = open(capped.host).querySelector('[data-fs-layout-result]');
-  assert.match(text(r), /the walk was capped, so this is the walked part only/);
+  assert.match(text(r), /the file detail stopped at a limit, so this is the part it reached/);
   assert.match(text(r), /a copy, not the original, taken 2026-12-01/);
   const broken = await setUp({ layouts: [DATA(['alpha-sweep'])],
     views: [VIEW({ steps: [STEP({ results: [RESULT({ values: { asOf: '2026-12-02T14:00:00', Profiles: '{not json' } })] })] })] });
@@ -403,4 +403,15 @@ test('a shipped row whose id a profile of the owner\'s own reuses says so, and c
   assert.ok(shipped.querySelector('[data-fs-layout-pick="beta-dataset"]'), 'the shipped profile can still be ticked');
   assert.ok(sec.querySelector('[data-fs-layout-profile-row="beta-dataset"][data-fs-layout-source="user"][data-fs-layout-unavailable]'));
   assert.equal(sec.querySelector('[data-fs-layout-profile-row="alpha-sweep"] [data-fs-layout-note]'), null, 'no note where nothing reuses the id');
+});
+
+test('a block that checked nothing says so, with no score and no "findings 0", kept results included', async () => {
+  const { layoutResultHtml } = await import('/static/next/fs-layout-profiles.js');
+  const el = globalThis.document.createElement('div');
+  const b = checkedBlock({ score: 1, headline: '100% conformant; 0 findings', checked: 0, conformant: 0, findings_total: 0, rules: [], rules_more: 0 });
+  el.innerHTML = layoutResultHtml(STEP({ results: [RESULT({ summary: '', values: { ...RESULT().values, Profiles: JSON.stringify([b]) } })] }));
+  const block = el.querySelector('[data-fs-layout-block="alpha-sweep"]');
+  assert.equal(block.dataset.fsLayoutState, 'nothing_checked');
+  assert.match(block.textContent, /nothing was checked: this layout covers nothing/);
+  assert.doesNotMatch(block.textContent, /100%|findings 0|conformant/);
 });

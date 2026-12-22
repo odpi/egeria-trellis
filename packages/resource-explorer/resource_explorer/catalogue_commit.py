@@ -102,6 +102,24 @@ WAIT = "wait or cancel"
 FINISHED_ACTIVITY = frozenset({"COMPLETED", "FAILED", "CANCELLED", "INVALID"})
 WORKER_WORDS = "waiting for a worker"
 OWNER_REFUSED = "owner set by Egeria's source · can't change from RE"
+OWNER_NOT_DECLARED = "owner, not declared on Context"
+OWNER_INTERIM = "owner, interim on Context"
+OWNER_UNSIGNED = "owner, not signed on Context"
+
+
+def owner_to_publish(registry, slug: str) -> tuple[str, str]:
+    """(owner, "") when the database's Context owner may be written to Egeria, else ("", why not, in the plan's words).
+    Only a signed owner is written: one with a value and an author, and not interim. The ONE test, for the preview, the
+    requester's stamp on a new element and the owner step, so an owner that is held back counts as not declared in all three."""
+    fact = ((registry.get_context("database", slug) or {}).get("enrichment") or {}).get("owner") or {}
+    value = (fact.get("value") or "").strip()
+    if not value:
+        return "", OWNER_NOT_DECLARED
+    if fact.get("interim"):
+        return "", OWNER_INTERIM
+    if not (fact.get("author") or "").strip():
+        return "", OWNER_UNSIGNED
+    return value, ""
 NO_SCOPE_SENTENCE = "no scope declared · nothing published"
 NOT_COMMITTED_HEADER = "Saved in Resource Explorer · not yet published to Egeria"
 
@@ -1469,8 +1487,7 @@ def build_preview(registry, slug: str, view: dict, gateway: CatalogueGateway | N
     # schema"). It is never read as "nothing hangs off it".
 
     ok_names, comma_names = survey_schema_list(attach)
-    ctx = registry.get_context("database", slug) or {}
-    owner = ((ctx.get("enrichment") or {}).get("owner") or {}).get("value") or ""
+    owner, owner_held = owner_to_publish(registry, slug)
     from resource_explorer.egeria_identity import configured_publish_zones
     zones = configured_publish_zones()
     removes = [r for r in leave if r["form"] == SOFT_DELETE]
@@ -1485,7 +1502,7 @@ def build_preview(registry, slug: str, view: dict, gateway: CatalogueGateway | N
                      "words, not retried (unverified for a second commit). "
                      if zones else
                      "RE writes no ZoneMembership: zones left to Egeria (EXPLORER_PUBLISH_ZONES is not configured). ")
-                  + (f"Owner from Context: {owner}." if owner else "Not carried: owner, not declared on Context."))},
+                  + (f"Owner from Context: {owner}." if owner else f"Not carried: {owner_held}."))},
         {"id": "cataloguer_creates", "mechanism": 2,
          "text": (f"Egeria's cataloger creates tables and columns for {len(attach)} schema target"
                   f"{'s' if len(attach) != 1 else ''} ({n_new} to attach now). Each is a schema-kind target, "
@@ -3136,13 +3153,12 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
         # Brief I: the server and database elements carry the requester like everything else a
         # queued person-action creates: `requestedBy` merged into their provenance, Ownership = the
         # requester. The database's Ownership is left to the owner step below when the Context
-        # DECLARES an owner (that owner fact has its own ruling); otherwise it is the requester.
+        # has a signed owner to publish (`owner_to_publish`); otherwise it is the requester.
         from resource_explorer.egeria_clients import current_principal
         from resource_explorer.egeria_identity import on_behalf_of
 
         behalf = on_behalf_of(current_principal())
-        declared = (((registry.get_context("database", slug) or {}).get("enrichment") or {})
-                    .get("owner") or {}).get("value") or ""
+        declared, _ = owner_to_publish(registry, slug)
         # Brief I round 6: SURE this commit created it = nothing under this host's name before AND
         # the returned GUID reads back with exactly that name. Should the publish hand back an element
         # under another name (a race, or a lookup that landed elsewhere), that one is never stamped,
@@ -3181,11 +3197,11 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
         _fail_step(cur, curation_id, "publish_elements", exc)
 
     # 1b ── owner, added after the database element is read back
-    owner = (((registry.get_context("database", slug) or {}).get("enrichment") or {}).get("owner") or {}).get("value") or ""
+    owner, owner_held = owner_to_publish(registry, slug)
     if not db_guid:
         cur.set_step(curation_id, "owner", "skipped", "no database element")
     elif not owner:
-        cur.set_step(curation_id, "owner", "skipped", "not carried: owner, not declared on Context")
+        cur.set_step(curation_id, "owner", "skipped", f"not carried: {owner_held}")
     else:
         failed_text = ""
         try:

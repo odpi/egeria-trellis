@@ -386,7 +386,8 @@ class TestRunSurveyDefinition:
     test had, plus the new background-completion behavior."""
 
     def test_starts_a_background_run_and_returns_immediately(self, client, registry):
-        with patch("resource_explorer.web.routes.survey_definitions._run_survey_definition_background"):
+        with patch("resource_explorer.web.routes.survey_definitions._run_survey_definition_background"), \
+             patch("resource_explorer.credential_check.check_run_credential"):       # the login is tested first; accepted here
             resp = client.post(
                 "/api/survey-definitions/database/mydb/run",
                 json={"survey_definition_ref": "GovActionProcess::Test", "db_user": "u", "db_pwd": "p"},
@@ -587,7 +588,7 @@ class TestUnscopedDefinitions:
         by_name = {c["qualified_name"]: c for c in data["candidates"]}
         assert data["scoping"] == "questions" and data["scoping_reason"] == ""      # the honesty fields unchanged
         card = by_name[self.QUALITY]
-        assert card["no_catalog_question"] == "no catalog question yet · run from Survey & analyses"
+        assert card["no_catalog_question"] == "no catalog question yet · run from the survey tab"
         assert card["error"] is None and card["steps"]                              # runnable: its document's steps
         assert card["guid"] == f"g-{self.QUALITY}" and card["matched_questions"] == []
         assert "no_catalog_question" not in by_name[self.SCOUT]

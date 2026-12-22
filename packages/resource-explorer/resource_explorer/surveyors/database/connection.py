@@ -1246,6 +1246,7 @@ class PostgreSQLConnection(DatabaseConnection):
             SELECT
                 d.datname                                    AS name,
                 has_database_privilege(d.datname, 'CONNECT') AS can_connect,
+                d.datallowconn                               AS allows_connections,
                 CASE WHEN has_database_privilege(d.datname, 'CONNECT')
                        OR pg_has_role(current_user, 'pg_read_all_stats', 'MEMBER')
                      THEN pg_size_pretty(pg_database_size(d.datname)) END AS size_pretty,
@@ -1267,6 +1268,8 @@ class PostgreSQLConnection(DatabaseConnection):
                 result.append({
                     "name": r["name"],
                     "can_connect": bool(r.get("can_connect")),
+                    # False only when the server itself refuses every connection to it; None = not reported
+                    "allows_connections": r.get("allows_connections"),
                     "size_pretty": r.get("size_pretty") or None,
                     "size_bytes": int(size_bytes) if size_bytes is not None else None,
                     "owner": r.get("owner") or None,
@@ -2191,7 +2194,8 @@ class PostgreSQLConnection(DatabaseConnection):
 
 
 @contextmanager
-def server_connection(host: str, port: int, user: str, password: str, db_type: str = "postgresql"):
+def server_connection(host: str, port: int, user: str, password: str, db_type: str = "postgresql",
+                      connect_timeout: int | None = None):
     """Context manager for connecting to a database server (uses 'postgres' DB to list databases).
 
     Args:
@@ -2200,6 +2204,7 @@ def server_connection(host: str, port: int, user: str, password: str, db_type: s
         user: Database user
         password: Database password
         db_type: Database type (only 'postgresql' supported)
+        connect_timeout: Seconds to wait for the connection; None waits as long as the driver does
 
     Yields:
         PostgreSQLConnection connected to the 'postgres' system database
@@ -2212,6 +2217,7 @@ def server_connection(host: str, port: int, user: str, password: str, db_type: s
             user=user,
             password=password,
         )
+        conn.connect_timeout = connect_timeout
     else:
         raise ValueError(f"Unsupported database type: {db_type}")
 

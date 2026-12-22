@@ -42,10 +42,10 @@ NOT_CHECKED = "the data-file entry could not be looked up"
 OVER_CAP = "over this press's limit: the next press sends them"
 #: Past the files this press creates (MAX_PER_PRESS), no look-up is made in Egeria: counted, and the next press continues.
 NOT_LOOKED = "not looked at this press: the next press looks them up"
-STALE_SINCE = "changed or gone since the walk that hashed it"
+STALE_SINCE = "changed or gone since it was hashed"
 #: Said when walks exist but none kept a content hash (the default walk keeps none).
-NO_HASH_WALK = ("no walk has kept content hashes yet: a hash pass (Assessment) takes them; "
-                "the newest walk read file names, sizes and times only")
+NO_HASH_WALK = ("no content hashes are kept yet: a hash pass (Assessment) takes them; "
+                "the newest file detail has names, sizes and times only")
 
 BASIS = ("the SHA-256 of the file's content, read by Resource Explorer's walk at the walk's time; the walk's stat of "
          "the file comes first, so a change between the stat and the read cannot be seen from the walk")
@@ -139,7 +139,7 @@ def words(proof: dict) -> str:
         return NO_HASH_WALK
     parts = []
     if proof.get("older_than_newest"):
-        parts.append(f"hashes from the walk of {str(proof.get('run_id') or '')[:10]}; the newest walk "
+        parts.append(f"hashes from the file detail of {str(proof.get('run_id') or '')[:10]}; the newest file detail "
                      f"({str(proof.get('newest_run_id') or '')[:10]}) kept none")
     added, held = int(proof.get("added") or 0), int(proof.get("already_in_egeria") or 0)
     parts.append(f"{added:,} fingerprint{'' if added == 1 else 's'} added" if added else "no fingerprint added")

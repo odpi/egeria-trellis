@@ -25,7 +25,7 @@
 // and it goes when the experiment goes.
 import { listWorkLists, openWorkList, saveAsWorkList, openDialog, closeCellDetail, CELL }
   from '/static/next/worklist.js';
-import { ago, whenMs, houseTime, verdictLineHtml, changedTimesHtml, savedLine, readBackAt, stepOutcome, statusToken, publishedEarlierSentence, PUBLISHED_EARLIER_WORD } from '/static/next/format.js';
+import { ago, whenMs, houseTime, plainWords, measureLabel, verdictLineHtml, changedTimesHtml, savedLine, readBackAt, stepOutcome, statusToken, publishedEarlierSentence, PUBLISHED_EARLIER_WORD } from '/static/next/format.js';
 import { fmtBytesDecimal } from '/static/next/stages/native-report.js';
 import { showMarkdown } from '/static/trellis-ui/markdown.js';
 // The one glyph table (REPLY-DESIGNER-ROUND2-DATABASE-SCREENS.md §1). `GLYPH`
@@ -97,8 +97,9 @@ configureLook({ recordUrl: '/api/activity/look-change', feedback: true });
 import { coverageHtml } from '/static/next/stages/curate-coverage.js';
 // Stage-specific leading tabs (Brief S0, dormant): the gate and ids are a leaf module, the label counts and the
 // running-commit line need `state`.
-import { STAGE_TAB_ENTRIES, STAGE_TAB_IDS, isStageTabId, stageTabsOn, stageTabIds } from '/static/next/stages/stage-tabs.js';
+import { STAGE_TAB_ENTRIES, STAGE_TAB_IDS, isStageTabId, stageTabsOn, stageTabIds, surveyHoldsResults, tabThatHolds, JOINED_LABEL } from '/static/next/stages/stage-tabs.js';
 import { tabCountsHtml, commitLineHtml, bindCommitLine, paintTabSummaries } from '/static/next/stages/curate-tabs.js';
+import { RESULT_GLYPH } from '/static/next/fs-step-results.js';
 import { inventoryHeaderText, nodeSourceLine, credentialLineText } from '/static/next/stages/scope-sources.js';
 import { surveySourceWord, threeNumberLine, fkTarget } from '/static/next/stages/db-report.js';
 // Analysis (RULING-SUBRESOURCES-PLACEMENT.md, 2026-09-22) -- Sub-Resources'
@@ -115,6 +116,7 @@ import { toggleRfaDrawer } from '/static/next/rfa.js';
 import { openActivityPanel } from '/static/next/stages/activity.js';
 import { noticeActivity } from '/static/next/stages/activity.js';
 import { startActivityWatch } from '/static/next/activity-unread.js';
+import { watchRuns, midEdit, keepingPlace, offerNewResults } from '/static/next/run-watch.js';
 import { startRequested, mountStart, scrollToSection, filtersFromSearch as startFiltersFromSearch,
   filtersToSearch as startFiltersToSearch } from '/static/next/start-view.js';
 import { installHealthBanner, installBootstrapBanner, openConnectionPopover } from '/static/next/shell-status.js';
@@ -138,6 +140,7 @@ import { openFindReposDialog } from '/static/next/discovery-import.js';
 // rule as discovery-import.js above. File systems register one by hand
 // (fs-register.js, Files step 1: the classic modal minus its Egeria fields).
 import { openFindDbServersDialog } from '/static/next/db-server-discovery.js';
+import { movedLineHtml } from '/static/next/project-moved.js';
 import { openRegisterFileSystemDialog } from '/static/next/fs-register.js';
 import { openDataRowsHtml, renderOpenDataPane, fetchOpenData, openFindOpenDataDialog } from '/static/next/open-data-kind.js';
 import { kindNoun as kindWord, kindTitle } from '/static/next/kind-names.js';
@@ -205,9 +208,10 @@ import {
   listProjects,
   listRfas,
   clearCache,
-  pollActivity,
+  pollActivity, followedHere,
   getActivityEntry,
   activityFailure,
+  changeDatabaseCredentials,
   failureText,
   planPrerequisites,
   runPrerequisites,
@@ -570,12 +574,12 @@ export async function ensureResourceListLoaded(type) {
 const stageLabel = () =>
   STAGES.find((s) => s.id === state.stage)?.label || state.stage;
 
-/** How an analysis card's last run happened. A per-card Run → is a one-analysis survey: "via survey" was literally true
- *  and misleading, so it is named, with the survey row's short id (W56). */
+/** How an analysis card's last run happened. A per-card Run → is named as that, never "via survey" (W56); the run's short
+ *  id is on hover. */
 export function lastRunViaWords(row) {
   if (row.last_run_via === 'per_card') {
     const id = String(row.last_run_survey_id || '').slice(0, 8);
-    return `via Run → on this card (a one-analysis survey${id ? `, <span class="font-mono">${esc(id)}</span>` : ''})`;
+    return `<span${id ? ` title="run ${esc(id)}"` : ''}>run on its own from this card</span>`;
   }
   return `via ${esc(String(row.last_run_via).replace(/_/g, ' '))}`;
 }
@@ -753,10 +757,10 @@ export function rowState(entry, env) {
   if (env && env.answerable) {
     if (env.level_mismatch) return 'partial';
     if (needsLensDeclaration(env)) return 'needs-lens';
-    // A direct-field answer that is a known "nothing there" (every known
-    // fact `nothing_found`, e.g. an empty description) is ∅, not ✓.
+    // An answer that is a known "nothing there" (every known fact `nothing_found`: an empty description, a walk that
+    // found no recognisable layout) is ∅, not ✓ (W2c A4), as By analysis says it.
     const known = (env.facts || []).filter((f) => f.is_known);
-    if (kind === 'direct' && known.length && known.every((f) => f.state === 'nothing_found')) return 'nothing';
+    if (known.length && known.every((f) => f.state === 'nothing_found')) return 'nothing';
     return ['direct', 'registry', 'chart'].includes(kind) ? 'automatic' : 'answered';
   }
   // Something ran and could not settle an answer (a CVE scan that could query none of its dependencies): the state
@@ -774,6 +778,8 @@ export function rowState(entry, env) {
   // Apply this generally: any `direct`/`chart` row that is not answerable
   // shows `◌ no reader`, never `○ not run` -- not only the 11 named above.
   if (['direct', 'chart'].includes(kind)) return 'no_reader';
+  // `mixed`/`partial` with no analysis named: there is nothing to run, so "not run" would promise what no press can do.
+  if (env && ['mixed', 'partial'].includes(kind) && !(entry.analysis_ids || []).length && !(env.facts || []).length) return 'no_reader';
   return 'unrun';
 }
 
@@ -1356,7 +1362,7 @@ function renderWorkListNav() {
  * perspective that matched nothing is indistinguishable from one that
  * matched and passed. A chip that can only ever empty the list must say so.
  */
-function renderPerspectiveRow() {
+export function renderPerspectiveRow() {
   const row = $('perspective-row');
   const held = state.activePerspectives;
   const total = state.perspectives.length;
@@ -1397,6 +1403,18 @@ function renderPerspectiveRow() {
        <span class="tnum">${total_q}</span> questions shown ·
        <span class="tnum">${Math.max(0, total_q - shown)}</span> hidden</span>`;
 
+  // W2c H7: with none chosen the chips are one line, until someone opens them.
+  if (!held.size && total && !state.perspectivesOpen) {
+    row.innerHTML = `<button type="button" data-persp-open aria-expanded="false" title="Choose a perspective to narrow the questions to the ones that role asks"
+      class="cursor-pointer bg-transparent p-0 text-chrome-muted hover:text-chrome-ink"><span class="font-heading uppercase tracking-caps text-caps">Perspective ·</span>
+      none chosen · <span class="underline">choose from <span class="tnum">${total}</span></span></button>`;
+    row.querySelector('[data-persp-open]').addEventListener('click', () => {
+      state.perspectivesOpen = true;
+      renderPerspectiveRow();
+      row.querySelector('[data-persp]')?.focus();
+    });
+    return;
+  }
   row.innerHTML = `
     <span class="mr-1 font-heading uppercase tracking-caps text-caps">Perspective ·
       <span class="tnum">${held.size}</span> of <span class="tnum">${total}</span></span>
@@ -3610,14 +3628,14 @@ function renderStartPane(el) {
     filters: state.startFilters || {},
     onFilters: (f) => { state.startFilters = f; writeUrl(); },
     onOpen: (link) => openFromStart(link),
-    onAdd: (kind) => addResourceOfKind(kind),
+    onAdd: (kind, options) => addResourceOfKind(kind, options),
   });
 }
 
 /** "Add a resource": the kind's existing register flow, the same one the sidebar's Find button opens. A file system
  *  registered from here comes back to Start with its card at the top and in view (project owner, 2026-12-10). */
-function addResourceOfKind(kind) {
-  if (kind === 'repo') return openFindReposDialog();
+function addResourceOfKind(kind, options = {}) {
+  if (kind === 'repo') return openFindReposDialog(options);
   if (kind === 'db') return openFindDbServersDialog();
   if (kind === 'filesystem') return openRegisterFileSystemDialog({ onRegistered: (slug) => showNewOnStart('filesystem', slug) });
   if (kind === 'open_data') return openFindOpenDataDialog({ investigation: state.investigation });
@@ -3651,7 +3669,8 @@ export async function openFromStart(link) {
   state.selectedSlug = link.resource;
   if (link.stage) state.stage = link.stage;
   const tabs = visibleSubTabs().map((t) => t.id);
-  if (link.tab && tabs.includes(link.tab)) state.subTab = link.tab;
+  const linkTab = tabThatHolds(link.tab, state.stage, state.resourceType);
+  if (linkTab && tabs.includes(linkTab)) state.subTab = linkTab;
   else if (link.stage || !tabs.includes(state.subTab)) state.subTab = stageDefaultSubTab();
   writeUrl();
   renderSidebar();
@@ -3822,7 +3841,9 @@ export function readUrl() {
     // A `tab=` is kept only when the strip for THIS stage and kind offers it (visibleSubTabs()); a hand-edited
     // or stale id falls to the stage's landing tab, same as no `tab=`. 'dashboard' is the retired id loadPane()
     // aliases to By analysis. The URL is rewritten below so the bad id does not stick.
-    const wantTab = p.get('tab');
+    const askedTab = p.get('tab');
+    const wantTab = tabThatHolds(askedTab, state.stage, state.resourceType);
+    if (wantTab !== askedTab) rewriteUrl = true;
     const tabOk = Boolean(wantTab) && (wantTab === 'dashboard' || visibleSubTabs().some((t) => t.id === wantTab));
     if (tabOk) state.subTab = wantTab;
     else if (wantTab) { state.subTab = stageDefaultSubTab(); rewriteUrl = true; }
@@ -3926,7 +3947,11 @@ export function resourceHeaderHtml(slug) {
       ? ` · <span data-survey-source>${esc(sourceWord)}</span>` : ''}`
     : 'never surveyed';
   const ov = state.overview?.slug === slug ? state.overview : null;
-  let published = p?.is_published ? 'published to Egeria' : 'not published to Egeria';
+  // W2b part 5 (F-10): a file system's "published" is its folder's asset in Egeria, not a survey report (the reports list
+  // says whether one is published); the header says which.
+  const fsHeader = state.resourceType === 'filesystem';
+  let published = p?.is_published ? (fsHeader ? 'folder cataloged in Egeria' : 'published to Egeria')
+    : (fsHeader ? 'folder not cataloged in Egeria' : 'not published to Egeria');
   if (ov?.last_published_at && p?.is_published) {
     published += ` <span class="tnum">${esc(ago(ov.last_published_at))}</span>`;
     // The row's existence is not proof: a publish that predates an Egeria reset says so, short word on the
@@ -4022,7 +4047,7 @@ export function resourceHeaderHtml(slug) {
         </button>
       </span>
     </div>
-    <div class="mt-s1 text-provenance text-ink-muted">${surveyed} · ${published}${state.resourceType === 'repo' && indexStateCueHtml(p, state.firstIndex?.lines?.[slug]) ? ` · ${indexStateCueHtml(p, state.firstIndex?.lines?.[slug])}` : ''}${state.resourceType === 'repo' && p && p.index_state === 'indexed' ? '<span data-reindex-host></span>' : ''}</div>${state.resourceType === 'repo' ? branchesLineHtml(ov) : ''}${(state.resourceType === 'filesystem' || state.resourceType === 'db') && p.description
+    <div class="mt-s1 text-provenance text-ink-muted">${surveyed} · ${published}${state.resourceType === 'repo' && indexStateCueHtml(p, state.firstIndex?.lines?.[slug]) ? ` · ${indexStateCueHtml(p, state.firstIndex?.lines?.[slug])}` : ''}${state.resourceType === 'repo' && p && p.index_state === 'indexed' ? '<span data-reindex-host></span>' : ''}</div>${state.resourceType === 'repo' ? movedLineHtml(ov?.moved) : ''}${state.resourceType === 'repo' ? branchesLineHtml(ov) : ''}${(state.resourceType === 'filesystem' || state.resourceType === 'db') && p.description
       ? `
     <div data-resource-description class="mt-s1 max-w-[70ch] whitespace-pre-line text-caveat text-ink-muted">${esc(p.description)}</div>` : ''}${state.resourceType === 'filesystem' ? reachHeaderHtml(p) : ''}
     ${credentialBanner}
@@ -4065,7 +4090,8 @@ async function renderDispositionHistory(entityType, identifier, target = 'dispos
   if (!Array.isArray(rows) || !rows.length) {
     // Distinct from "no history was readable" above. Nothing has been set,
     // which is itself the answer.
-    el.textContent = 'No disposition has been recorded for this repo.';
+    // The current value is the picker's to show; this line is about its changes.
+    el.textContent = `No change of disposition has been recorded for this ${kindNoun(entityType)}.`;
     return;
   }
   // Oldest first, the same as the matrix's trail: the point is the
@@ -4303,6 +4329,8 @@ export function bindResourceHeader() {
     bindFirstIndexDoor(el); ensureFirstIndexFresh();
     // The rebuild door (reindex.js, R2): drawn only once the admin-only progress read succeeds.
     bindReindexDoor(el); refreshReindexCue();
+    el.querySelector('[data-moved-add]')?.addEventListener('click', (e) => openFindReposDialog({ address: e.currentTarget.dataset.movedAdd }));
+    el.querySelector('[data-moved-open]')?.addEventListener('click', (e) => openFromStart({ type: 'repo', resource: e.currentTarget.dataset.movedOpen }));
   }
 
   // Classic's own "Open Investigation →" (index.html ~5779) just switches
@@ -4649,7 +4677,10 @@ export function visibleSubTabs() {
     // A leading tab is also gated on the resource kind (stage-tabs.js STAGE_TABS_KINDS; empty = dormant), and a tab
     // that names its `kinds` shows for those only (a file system has no Contents tab).
     .filter((t) => !t.stageTab || stageTabsOn(state.stage, state.resourceType))
-    .filter((t) => !t.kinds || t.kinds.includes(state.resourceType));
+    .filter((t) => !t.kinds || t.kinds.includes(state.resourceType))
+    .filter((t) => tabThatHolds(t.id, state.stage, state.resourceType) === t.id)
+    .map((t) => (t.id === 'survey' && surveyHoldsResults(state.stage, state.resourceType)
+      ? { ...t, label: JOINED_LABEL, does: "This stage's survey, and what each of its steps last found" } : t));
 }
 
 /** The per-resource tabs a work list's strip names in `stage`. The leading tabs (stage-tabs.js) are not columns of
@@ -4690,6 +4721,8 @@ function stageTabCountCtx() {
  *  are left for loadPane()'s own alias and not-built handling. Returns true
  *  when it changed state.subTab. */
 export function reconcileSubTabForStage() {
+  const held = tabThatHolds(state.subTab, state.stage, state.resourceType);
+  if (held !== state.subTab) { state.subTab = held; return true; }
   const known = SUB_TABS.some((t) => t.id === state.subTab);
   if (!known || visibleSubTabs().some((t) => t.id === state.subTab)) return false;
   state.subTab = stageDefaultSubTab();
@@ -5289,7 +5322,7 @@ export async function renderRecords(slug, entityType) {
   try { recs = (await listRecords(slug, entityType)).records || []; }
   catch (err) { host.innerHTML = `<span class="text-state-warn">The records could not be read: ${esc(err.message)}</span>`; return; }
   if (slug !== state.selectedSlug) return;
-  if (!recs.length) { host.textContent = 'No record has been written for this resource yet — nothing published, nothing written down.'; return; }
+  if (!recs.length) { host.textContent = 'No record has been written for this resource yet.'; return; }
   const scopeAct = await scopeActState(entityType, slug);
   if (slug !== state.selectedSlug) return;
   host.innerHTML = recs.map((r) => {
@@ -5659,6 +5692,12 @@ export function runNeedsYou(c) {
 
 export function lastRunHtml(c) {
   const when = c.last_run_at || '';
+  const own = c.steps_run;
+  if (!when && own && own.ran) {
+    return `<span data-steps-run class="text-ink-muted" title="${esc(own.newest)}">not run as one survey · ${
+      own.ran === own.of ? (own.of === 1 ? 'its step has' : `all <span class="tnum">${own.of}</span> of its steps have`)
+        : `<span class="tnum">${own.ran}</span> of its <span class="tnum">${own.of}</span> steps ${own.ran === 1 ? 'has' : 'have'}`} run on their own, the newest ${esc(ago(own.newest))}</span>`;
+  }
   if (!when) return '<span class="text-ink-muted">not yet run</span>';
   const days = (Date.now() - Date.parse(when)) / 86400000;
   const stale = Number.isFinite(days) && days >= SURVEY_STALE_DAYS;
@@ -5758,6 +5797,16 @@ function producesTypes(c) {
   return [...seen];
 }
 
+/** Why a definition's "produces" line has no types: its steps could not be read, some step's types are not known here
+ *  (a step this Resource Explorer does not register, or an Egeria step whose types its catalog does not give), or
+ *  every step is known and declares none. */
+function producesNoneWords(c) {
+  const steps = c.steps || [];
+  if (!steps.length) return c.error ? 'not known: its steps could not be read' : 'not stated';
+  return (c.unregistered_steps || []).length || !steps.every((s) => Array.isArray(s.annotation_types))
+    ? 'not stated' : 'its steps declare no result types';
+}
+
 /** A run that failed because the database is not cataloged in Egeria (the
  *  executor's own two sentences, the same ones Classic matched). */
 const NOT_CATALOGED_RE = /no stored Egeria asset guid|is not yet cataloged in Egeria|is not yet published to Egeria|uncataloged database|unpublished database/i;
@@ -5814,7 +5863,7 @@ export function definitionRunsHtml(c) {
   const own = c.runs_analyses && Array.isArray(c.runs_analyses.own) ? c.runs_analyses.own : null;
   if (!own) return '';
   const also = c.runs_analyses.also || [];
-  const list = (xs) => xs.map((a) => `<li>${esc(a.name || a.analysis_id)} <span class="font-mono text-ink-muted">${esc(a.analysis_id)}</span></li>`).join('');
+  const list = (xs) => xs.map((a) => `<li><span title="${esc(a.analysis_id)}">${esc(a.name || a.analysis_id)}</span></li>`).join('');
   return ` · <details data-runs-analyses class="inline"><summary class="inline cursor-pointer underline">runs <span class="tnum">${own.length}</span> analys${own.length === 1 ? 'is' : 'es'}</summary>
     <ul class="ml-s3 list-disc text-provenance text-ink-muted">${list(own)}</ul>${also.length
       ? `<div class="text-provenance text-ink-muted">also produces, from the same steps:</div><ul class="ml-s3 list-disc text-provenance text-ink-muted">${list(also)}</ul>` : ''}</details>`;
@@ -5833,7 +5882,8 @@ function definitionRunBlockHtml(c) {
 }
 
 export function surveyRowHtml(c) {
-  const steps = (c.steps || []).length || c.step_count || 0;
+  // null: not known (the definition could not be read, and the catalog gave no count). Never "0 steps".
+  const steps = (c.steps || []).length || (c.step_count ?? null);
   const produces = producesTypes(c);
   // One survey definition is one card (PLAN-CARDS-AND-TILES.md): the title and the step count in the header, the
   // buttons at the top right, the run line and the rest in the body, the definition's name and history as the footer.
@@ -5849,7 +5899,8 @@ export function surveyRowHtml(c) {
     state: runNeedsYou(c) ? 'needs_you' : 'ordinary',
     attrs: `data-def-row="${esc(c.qualified_name || '')}"`,
     title: esc(c.display_name || c.qualified_name),
-    meta: `<span class="tnum">${steps} step${steps === 1 ? '' : 's'}${
+    meta: `<span class="tnum">${steps === null ? (c.error ? 'its steps could not be read' : 'step count not known')
+      : `${steps} step${steps === 1 ? '' : 's'}`}${
       // Point 2 (SPEC-THE-STAGE-PAGE.md): the axis tiering itself turns on --
       // "4 steps · 2 fetch" beside "7 steps · none fetch" reads as peers with
       // one that fetches twice and one that doesn't. `fetch_steps` is not on
@@ -5860,14 +5911,16 @@ export function surveyRowHtml(c) {
     body: `<div data-def-text class="min-w-0">
       ${c.description ? `<div class="text-caveat text-ink-muted">${esc(onePurpose(c.description))}</div>` : ''}
       ${c.no_catalog_question ? `<div data-def-no-question class="mt-[2px] text-provenance text-ink-muted"><span class="font-glyph" aria-hidden="true">${GLYPH_STATES.undecided_count.glyph}</span> ${esc(c.no_catalog_question)}</div>` : ''}
-      <div class="mt-[2px] text-provenance text-ink-muted">produces · ${
-        produces.length ? `<span class="font-mono">${produces.map((t) => esc(t)).join(', ')}</span>` : 'nothing declared'}</div>
       ${engineNoteHtml(c)}
       ${definitionRunBlockHtml(c)}
       ${coordinatedRunShown(c) ? '' : `<div class="tnum mt-[2px] text-caveat">${lastRunHtml(c)}</div>`}
     </div>`,
-    footer: `<span class="font-mono">${esc(c.qualified_name || '')}</span>${
-      c.description ? ` · <button type="button" data-defhist="${esc(c.qualified_name)}"
+    // Its name in Egeria and the types it writes are for whoever builds surveys: one closed line, not the card's text.
+    footer: `<details data-def-technical><summary class="cursor-pointer">technical details</summary>
+      <div class="mt-[2px]"><span class="font-mono">${esc(c.qualified_name || '')}</span></div>
+      <div class="mt-[2px]">produces · ${
+        produces.length ? `<span class="font-mono">${produces.map((t) => esc(t)).join(', ')}</span>` : producesNoneWords(c)}</div></details>${
+      c.description ? `<button type="button" data-defhist="${esc(c.qualified_name)}"
           class="cursor-pointer bg-transparent underline">definition history</button>` : ''}`,
   });
 }
@@ -6098,7 +6151,7 @@ export function enrichmentAnalysisCardStateKey(row) {
  *  system what it reads and that it publishes nothing. A disabled press keeps the title that says why it is off. */
 export function analysisRunTitle(kind = state.resourceType, name = runTitleName()) {
   return `Queues this one analysis on ${name}. Watch it in Activity; the card redraws when it ends.${
-    kind === 'filesystem' ? " Runs over the last walk's kept rows; publishes nothing." : ''}`;
+    kind === 'filesystem' ? " Runs over the newest file detail; publishes nothing." : ''}`;
 }
 function runTitleName() {
   const p = selectedProject();
@@ -6320,18 +6373,28 @@ async function loadEnrichmentByAnalysisSummaryPane() {
  *  `no_questions`: the question catalog has none for this kind of resource at this stage (nothing to retry).
  *  `none_resolved`: questions exist, no published survey is scoped to them (a retry can change that).
  *  No reason (an older server): the old words, which claimed more than the response shows.
- *  S8e: the two known reasons are said in plain words, as a fact and not a warning (scopeIsWarning). */
+ *  S8e: the two known reasons are a fact and not a warning (scopeIsWarning); W2b part 5 (F-5) draws no box for them. */
 export function scopeFallbackHtml(data, stage) {
   const retry = `<button type="button" data-act="rescope" class="cursor-pointer bg-transparent underline">retry</button>`;
-  const kind = esc(apiEntityType(state.resourceType) || 'this kind');
-  const label = esc(String(stage || '').replace(/^./, (c) => c.toUpperCase()));
-  if (data.scoping_reason === 'no_questions') {
-    return `<span data-scope-reason="no_questions">every survey is listed: none is marked for ${label} for a ${kind} yet</span>`;
-  }
-  if (data.scoping_reason === 'none_resolved') {
-    return `<span data-scope-reason="none_resolved">every survey is listed: none is marked for ${label} yet · ${retry}</span>`;
-  }
+  // W2b part 5 (F-5): no survey marked for this stage is how the catalog is set up, not a failed lookup: the page lists
+  // every survey and says nothing about it (no box, no retry). Only a lookup that failed offers retry.
+  if (SCOPE_SETUP_REASONS.includes(data.scoping_reason)) return '';
   return `all tiers — stage filter unavailable · ${retry}`;
+}
+
+/** The scoping reasons that are the catalog's setup, said by drawing no Scope box (W2b part 5, F-5). */
+export const SCOPE_SETUP_REASONS = ['no_questions', 'none_resolved'];
+
+/** The Scope box over the survey list: the stage when the list is narrowed to it; nothing when every survey is listed
+ *  because none is marked for the stage; the failed lookup, with retry, otherwise. */
+export function scopeBoxHtml(data, all, stage) {
+  const fallback = data.scoping === 'full-scan' && all.length;
+  const inner = fallback ? scopeFallbackHtml(data, stage) : esc(stage);
+  if (!inner) return '';
+  return `<span class="ml-auto rounded-sm border ${
+    scopeIsWarning(data, all) ? 'border-state-warn text-state-warn' : 'border-rule-strong text-ink-muted'}
+        px-2 py-[1px] text-provenance" data-scope-box>
+        Scope: ${inner}</span>`;
 }
 
 /** S8e: the scope badge is drawn as a warning only when the server gave no reason (an older server); a known reason is a
@@ -6447,17 +6510,18 @@ export async function loadSurveyPane() {
     <details class="mt-s4 border-t border-rule pt-s2" data-survey-more ${foldOpen ? 'open' : ''}>
       <summary class="cursor-pointer text-caps uppercase tracking-caps text-ink-muted">${esc(surveyMoreWords(all.length))}</summary>` : '';
   const foldEnd = fsFold ? '</details>' : '';
-  el.innerHTML = subTabsHtml() + `
-    <div id="survey-tiles" class="mb-s4" data-survey-tiles></div>
-    <div class="mb-s3 flex flex-wrap items-baseline gap-s3">
+  const definitionsHead = `<div class="mb-s3 flex flex-wrap items-baseline gap-s3">
       <span class="text-caps uppercase tracking-caps text-ink-muted">Survey definitions ·
         ${esc(data.technology_type || 'unknown technology type')}</span>
-      <span class="ml-auto rounded-sm border ${
-        scopeIsWarning(data, all) ? 'border-state-warn text-state-warn' : 'border-rule-strong text-ink-muted'}
-        px-2 py-[1px] text-provenance">
-        Scope: ${data.scoping === 'full-scan' && all.length ? scopeFallbackHtml(data, stage) : esc(stage)}</span>
-    </div>
+      ${scopeBoxHtml(data, all, stage)}
+    </div>`;
+  // W2c D5: where the tab holds the results too, the step list is the one count of what ran (no tiles that say another), and
+  // the definitions' own heading sits with them in the fold.
+  const joined = surveyHoldsResults(state.stage, state.resourceType);
+  el.innerHTML = subTabsHtml() + `
+    ${joined ? '' : `<div id="survey-tiles" class="mb-s4" data-survey-tiles></div>${definitionsHead}`}
     ${foldStart}
+    ${joined ? `<div class="mt-s2">${definitionsHead}</div>` : ''}
 
     ${nativeProcessesHtml}
     ${coordinateOffNoteHtml(all)}
@@ -6535,6 +6599,7 @@ export async function loadSurveyPane() {
         : '<p class="max-w-[70ch] text-ink-muted">No step-level error detail was recorded for this run.</p>'}`;
   }));
   bindSurveyRowActions(el, all, slug);
+  bindLaunchLogin(slug);
 
   renderSurveyTiles(slug, null);       // the last survey is known now; the analyses tiles join when their read lands
   renderAnalysesIndexSection(slug, stage);
@@ -6567,6 +6632,13 @@ function analysesIndexSort() {
  *  factGlyph, not re-derived: `success` -> measured, an explicit failure ->
  *  error, nothing recorded -> unrun. */
 export function analysisRowGlyph(row) {
+  // A file system's row shows what the analysis FOUND, with the stage survey's own symbol for it: a run that ended
+  // without an error and could not tell is not a tick. A run that failed still says so.
+  const failed = ['failure', 'error', 'failed'].includes(String(row.last_run_status || '').toLowerCase());
+  const found = !failed && RESULT_GLYPH[row.result_state];
+  if (found) {
+    return { glyph: found[0], said: found[1], tone: ['found', 'part'].includes(row.result_state) ? 'text-state-ok' : 'text-ink-muted' };
+  }
   if (!row.last_run_at) return factGlyph('unrun');
   const s = String(row.last_run_status || '').toLowerCase();
   if (s === 'success' || s === 'ok' || s === '') return factGlyph('measured');
@@ -6576,11 +6648,11 @@ export function analysisRowGlyph(row) {
 }
 
 /** The compact two-number price this row wants -- "0.2s · 80s publish" or
- *  "declared fast" -- not the fuller sentence priceLineHtml renders for the
+ *  "usually fast, not timed yet" -- not the fuller sentence priceLineHtml renders for the
  *  run-choice popover, which is too much copy for a list row. */
 function analysisRowPrice(cost) {
   if (!cost || cost.basis === 'unknown' || (cost.basis === 'measured' && !cost.runs)) return 'price not known';
-  if (cost.basis === 'declared') return `declared ${esc(declaredWord(cost) || cost.sentence || '')}`;
+  if (cost.basis === 'declared') return declaredWord(cost) ? `usually ${esc(declaredWord(cost))}, not timed yet` : esc(cost.sentence || '');
   const bits = [fmtSeconds(cost.steps_seconds != null ? cost.steps_seconds : cost.seconds)];
   if (cost.publish_seconds) bits.push(`${fmtSeconds(cost.publish_seconds)} publish`);
   return bits.join(' · ');
@@ -6605,15 +6677,15 @@ export function analysisCoverageHtml(row) {
   const names = (xs) => xs.map((d) => esc(d.display_name)).join(', ');
   const bits = [];
   if (runs.length === 1) {
-    bits.push(`in ${esc(runs[0].display_name)} · step <span class="font-mono">${esc(runs[0].step)}</span>`);
+    bits.push(`in <span title="step ${esc(runs[0].step)}">${esc(runs[0].display_name)}</span>`);
   } else if (runs.length > 1) {
     bits.push(`<details class="inline"><summary class="inline cursor-pointer underline">in <span class="tnum">${runs.length}</span> definitions</summary>
-      <span class="block">${runs.map((d) => `${esc(d.display_name)} · step <span class="font-mono">${esc(d.step)}</span>`).join('<br>')}</span></details>`);
+      <span class="block">${runs.map((d) => `<span title="step ${esc(d.step)}">${esc(d.display_name)}</span>`).join('<br>')}</span></details>`);
   } else if (notIn.length) {
     bits.push(`not part of ${names(notIn)} · runs on its own`);
   }
   if (also.length) {
-    bits.push(`also runs when ${names(also)} runs (<span class="font-mono">${[...new Set(also.map((d) => d.step))].map(esc).join(', ')}</span>)`);
+    bits.push(`<span title="step ${[...new Set(also.map((d) => d.step))].map(esc).join(', ')}">also runs when ${names(also)} runs</span>`);
   }
   return bits.length ? `<span data-analysis-coverage class="text-ink-muted">${bits.join(' · ')}</span>` : '';
 }
@@ -6643,13 +6715,22 @@ export function analysisRanAsHtml(row) {
     row.last_run_not_retried ? ` · ${esc(row.last_run_not_retried)}` : ''}</span>`;
 }
 
+/** The database refused the login on this row's last run: who and why (the server's words, from the stored run), with
+ *  the way to another login. '' for any other end. */
+export function loginFailureHtml(failure, attr) {
+  if (!failure || !failure.words) return '';
+  return `<span data-login-failure role="alert" class="w-full text-provenance text-state-warn">Failed — ${esc(failure.words)} ·
+    <button type="button" ${attr} class="cursor-pointer bg-transparent p-0 text-accent-ink underline">use another login…</button></span>`;
+}
+
 export function analysisIndexRowHtml(row) {
+  const login = loginFailureHtml(row.last_run_login_failure, `data-analysis-login="${esc(row.analysis_id)}"`);
   const failed = state.analysisRunFailures.get(`${state.selectedSlug}|${row.analysis_id}`);
   const g = analysisRowGlyph(row);
   const qn = (row.questions || []).length;
   const isSubRes = row.analysis_id === SUBRES_ANALYSIS_ID;
   return `<div data-analysis-row="${esc(row.analysis_id)}"${analysisNeedsYou(state.selectedSlug, row) ? ' data-needs-you' : ''} class="flex flex-wrap items-baseline gap-s2 border-b border-rule py-s2">
-    <span class="w-[16px] shrink-0 ${g.tone}">${g.glyph}</span>
+    <span class="w-[16px] shrink-0 ${g.tone}"${g.said ? ` title="${esc(g.said)}" aria-label="${esc(g.said)}"` : ''}>${g.glyph}</span>
     <div class="min-w-0 flex-1">
       <div class="flex flex-wrap items-baseline gap-s2">
         <span class="text-answer text-ink">${esc(row.name || row.analysis_id)}</span>
@@ -6662,7 +6743,7 @@ export function analysisIndexRowHtml(row) {
           ? `<button type="button" data-analysis-questions="${esc(row.analysis_id)}"
                class="cursor-pointer bg-transparent p-0 text-accent-ink underline">${qn} question${qn === 1 ? '' : 's'} ›</button>`
           : row.serves === 'chat-only' ? 'chat-only — no question asks' : 'nothing-yet — no question asks, no reader either'}
-        · ${row.last_run_at ? `<span class="tnum">${esc(ago(row.last_run_at))}</span>${row.last_run_via ? ` · ${lastRunViaWords(row)}` : ''}` : 'not yet run'}
+        · ${row.last_run_at ? `<span class="tnum">${esc(ago(row.last_run_at))}</span>${row.last_run_via ? ` · ${lastRunViaWords(row)}` : ''}` : row.result_state === 'failed' ? 'its result could not be read' : row.result_state ? 'read from what is already stored' : 'not yet run'}
         · ${analysisRowPrice(row.cost)}
         ${row.last_publish_proof ? `· ${publishProofHtml(row.last_publish_proof)}` : ''}
         ${analysisRanAsHtml(row)}
@@ -6683,8 +6764,8 @@ export function analysisIndexRowHtml(row) {
       >with options…</button>` : ''}
     <span data-analysis-run-error="${esc(row.analysis_id)}"
       class="hidden w-full text-provenance text-state-warn"></span>
-    ${failed ? `<span data-analysis-run-failed="${esc(row.analysis_id)}" role="alert"
-      class="w-full text-provenance text-state-warn">${esc(failed)}</span>` : ''}
+    ${login || !failed ? login : `<span data-analysis-run-failed="${esc(row.analysis_id)}" role="alert"
+      class="w-full text-provenance text-state-warn">${esc(failed)}</span>`}
   </div>
   ${isSubRes ? '<div id="subres-panel" class="hidden mb-s3 border-b border-rule pb-s3"></div>' : ''}`;
 }
@@ -6747,7 +6828,7 @@ export function newerSurvey(reWalk, egeria) {
 /** What the "last survey" tile says under its figure for a folder survey. */
 const folderSurveySub = (walk) => (walk.kind === 'egeria_folder_survey'
   ? "Egeria's Folder Survey"
-  : 'Resource Explorer walk' + (walk.capped ? ' · stopped at its limit' : ''));
+  : 'detailed by Resource Explorer' + (walk.capped ? ' · stopped at its limit' : ''));
 
 /** An analysis row whose last run failed, or whose run just now failed to start: the rows that "need you". */
 export function analysisNeedsYou(slug, row) {
@@ -6779,6 +6860,8 @@ export function surveyTilesHtml(slug, defs, analyses, walk) {
       const need = rows.filter((r) => analysisNeedsYou(slug, r)).length;
       tiles.push(tileHtml({
         key: 'need_you', label: 'need you', opens: 'need_you', state: need === 0 ? 'zero' : 'count', figure: String(need),
+        // W2b part 5 (F-8): a zero here is said in words, not as "∅ 0".
+        zeroWords: 'nothing needs you',
         title: 'Analyses whose last run failed.',
       }));
     }
@@ -6857,9 +6940,11 @@ async function renderAnalysesIndexSection(slug, stage) {
   // controls at the top right of the card.
   host.innerHTML = `
     <div class="mb-s3 text-caps uppercase tracking-caps text-ink-muted">Analyses ·
-        <span class="tnum">${rows.length}</span> ·
-        <span class="tnum">${data.counts?.never_run ?? 0}</span> not yet run ·
-        <span class="tnum">${data.counts?.no_question ?? 0}</span> no question asks</div>
+        <span class="tnum">${rows.length}</span>${
+      // A count the server did not give is left out, as the tile beside it says "not measured": never a 0.
+      [[data.counts?.never_run, 'not yet run'], [data.counts?.no_question, 'no question asks']]
+        .filter(([n]) => typeof n === 'number').map(([n, w]) => ` ·
+        <span class="tnum">${n}</span> ${w}`).join('')}</div>
     ${cardHtml({
     attrs: 'data-analyses-card',
     actions: sortChips,
@@ -6960,6 +7045,14 @@ async function renderAnalysesIndexSection(slug, stage) {
       if (runBtn) startRun(runBtn, row.analysis_id, credential);
     });
   }));
+  // The last run's login was refused: another one, for one run or to keep.
+  host.querySelectorAll('[data-analysis-login]').forEach((b) => b.addEventListener('click', () => {
+    const row = rows.find((r) => r.analysis_id === b.dataset.analysisLogin);
+    const runBtn = row && host.querySelector(`[data-analysis-run="${CSS.escape(row.analysis_id)}"]`);
+    if (!runBtn) return;
+    const again = (credential = null) => startRun(runBtn, row.analysis_id, credential);
+    openAnalysisOverrideDialog(row, slug, again, { failure: row.last_run_login_failure.words, onSaved: () => again() });
+  }));
 }
 
 /** "Re-run…" on a database analysis row (brief section 8, optional slice, owner-approved): the same
@@ -6968,7 +7061,8 @@ async function renderAnalysesIndexSection(slug, stage) {
  *  the analysis in its own process: not queued, not stored, not retried. */
 /** `opts.subtitle` replaces the lead line (the coordinated run's, where Egeria runs the definition and RE's own steps
  *  use the credential); `opts.notes` adds one line each under it (the steps Egeria runs itself). Without them the
- *  definition card's copy is unchanged. */
+ *  definition card's copy is unchanged. `opts.failure` is why the dialog is open (a refused login), and `opts.onSaved`
+ *  offers the second choice, saving the login for this database: tested first, and nothing is saved if it is refused. */
 export function openAnalysisOverrideDialog(row, slug, onGo, opts = {}) {
   const el = openDialog(row.name || row.analysis_id, `${slug} · run once with another credential`);
   const body = el.querySelector('#wl-detail-body');
@@ -6978,6 +7072,7 @@ export function openAnalysisOverrideDialog(row, slug, onGo, opts = {}) {
       instead of the one saved for this database. It is not queued and not retried, and nothing is stored.</p>`;
   const notes = (opts.notes || []).map((n) => `<p class="max-w-[70ch] text-caveat text-ink-muted" data-run-override-note>${esc(n)}</p>`).join('');
   body.innerHTML = `
+    ${opts.failure ? `<p class="max-w-[70ch] text-state-warn" data-run-override-failure>The last run ${esc(opts.failure)}.</p>` : ''}
     ${lead}${notes}
     <div class="mt-s2 flex flex-wrap items-center gap-s2">
       <input data-run-override-user type="text" autocomplete="off" placeholder="user"
@@ -6994,6 +7089,9 @@ export function openAnalysisOverrideDialog(row, slug, onGo, opts = {}) {
     <div class="mt-s3 flex gap-s3 border-t border-rule pt-s2">
       <button type="button" data-act="go"
         class="cursor-pointer rounded-sm border border-accent px-2 py-[2px] text-accent-ink">Run once</button>
+      ${opts.onSaved ? `<button type="button" data-act="save"
+        title="Tests this login, then saves it for this database in place of the stored one. If the database refuses it, nothing is saved."
+        class="cursor-pointer rounded-sm border border-rule-strong px-2 py-[2px] text-ink">Save for this database, then run</button>` : ''}
       <button type="button" data-act="close"
         class="cursor-pointer bg-transparent text-ink-muted underline">Cancel</button>
     </div>`;
@@ -7004,21 +7102,49 @@ export function openAnalysisOverrideDialog(row, slug, onGo, opts = {}) {
     body.querySelector('[data-run-override-password]').value = mem.password;
     body.querySelector('[data-run-override-remember]').checked = true;
   }
-  body.querySelector('[data-act="go"]').addEventListener('click', (ev) => {
-    const go = ev.currentTarget;
-    if (go.disabled) return;                       // a pressed control ignores a second press
+  const typed = () => {
     const user = body.querySelector('[data-run-override-user]').value.trim();
     const password = body.querySelector('[data-run-override-password]').value;
     if (!user || !password) {
       body.querySelector('[data-run-override-error]').textContent =
         'A credential for this run needs both a user and a password.';
-      return;
+      return null;
     }
-    setRemembered(slug, { user, password }, body.querySelector('[data-run-override-remember]').checked);
+    return { user, password };
+  };
+  const go = body.querySelector('[data-act="go"]');
+  const save = body.querySelector('[data-act="save"]');
+  go.addEventListener('click', () => {
+    if (go.disabled) return;                       // a pressed control ignores a second press
+    const credential = typed();
+    if (!credential) return;
+    setRemembered(slug, credential, body.querySelector('[data-run-override-remember]').checked);
     go.disabled = true;
     go.textContent = 'Starting…';
     closeCellDetail();
-    onGo({ user, password });
+    onGo(credential);
+  });
+  save?.addEventListener('click', async () => {
+    if (save.disabled) return;
+    const credential = typed();
+    if (!credential) return;
+    const label = save.textContent;
+    const error = body.querySelector('[data-run-override-error]');
+    error.textContent = '';
+    save.disabled = go.disabled = true;
+    save.textContent = 'Testing, then saving…';
+    try {
+      const saved = await changeDatabaseCredentials(slug, credential);
+      setRemembered(slug, null, false);            // the stored login is the one to use now
+      const p = (state.databases || []).find((x) => x.slug === slug);
+      if (p) Object.assign(p, { db_user: saved.db_user || credential.user, credential_changed_at: saved.credential_changed_at || p.credential_changed_at, credential_status: 'ok' });
+      closeCellDetail();
+      opts.onSaved(saved);
+    } catch (err) {
+      error.textContent = err.status === 401 ? 'Not saved: sign in to change a credential.' : (err.message || 'Not saved.');
+      save.disabled = go.disabled = false;
+      save.textContent = label;
+    }
   });
   return el;
 }
@@ -7191,6 +7317,18 @@ function setLaunchNote(slug, html) {
   state.launchNote = { slug, html };
   const note = $('survey-note');
   if (note) note.innerHTML = html;
+  bindLaunchLogin(slug);
+}
+
+/** "use another login…" on a launch note whose run was refused the login: the same dialog, for the same definition. */
+function bindLaunchLogin(slug) {
+  const b = $('survey-note')?.querySelector('[data-launch-login]');
+  const again = state.launchNote && state.launchNote.slug === slug && state.launchNote.login;
+  if (!b || !again) return;
+  b.addEventListener('click', () => openAnalysisOverrideDialog(
+    { name: again.ref, analysis_id: again.ref }, slug,
+    (credential) => launchSurvey(slug, again.ref, { credential, forceCustom: again.forceCustom }),
+    { failure: again.words, onSaved: () => launchSurvey(slug, again.ref, { forceCustom: again.forceCustom }) }));
 }
 
 /** The first sentence of a run's first failure, or '' when it recorded none.
@@ -7287,12 +7425,17 @@ export async function launchSurvey(slug, ref, { credential = null, forceCustom =
         const failed = activityFailure(finishedEntry) || (steps.some((s) => s.status === 'error' || s.status === 'failed')
           ? { reason: '' } : null);
         const sentence = failed ? firstFailureSentence(finishedEntry) : '';
-        if (sentence) {
+        const refused = failed && finishedEntry.login_failure;
+        if (refused) {
+          html += `<div data-launch-failure class="mt-s1"><span class="text-state-warn" aria-hidden="true">${GLYPH_STATES.error.glyph}</span>
+            ${loginFailureHtml(refused, 'data-launch-login')}</div>`;
+        } else if (sentence) {
           html += `<div data-launch-failure class="mt-s1 text-state-warn"><span aria-hidden="true">${GLYPH_STATES.error.glyph}</span>
             failed · ${esc(sentence)}${/authenticat|FATAL|password|credential/i.test(sentence)
               ? ' <span class="text-ink-muted">Use different credentials for this run, or change the stored credential.</span>' : ''}</div>`;
         }
         setLaunchNote(slug, html);
+        if (refused) { state.launchNote.login = { ref, forceCustom, words: refused.words }; bindLaunchLogin(slug); }
       }
       _launchOwned.delete(res.activity_id);
       if (slug === state.selectedSlug && state.subTab === 'survey') {
@@ -7730,6 +7873,58 @@ export function activityWatchEntries(list = listActivity) {
     noticeActivity(entries).catch(() => { /* the list keeps what it shows */ });
     return entries;
   };
+}
+
+/* ── New results show by themselves (W2c R1) ───────────────────────────────
+ * One watcher for the resource on screen, whatever stage or tab it is on: a run that ends, wherever it was started,
+ * redraws the header and the pane from a fresh read. Start and an open work list are not one resource: Start follows its
+ * own cards (start-view.js), a work list its own batch. */
+export function watchedResource() {
+  if (state.view === 'start' || state.workListSlug || state.workListIndex || !state.selectedSlug) return '';
+  return `${apiEntityType(state.resourceType)}/${state.selectedSlug}`;
+}
+
+/** Read the resource's summary row again and redraw its header. A failed read leaves the header as it was. */
+async function refreshSelectedSummary(slug) {
+  if (state.resourceType === 'filesystem') { await refreshFilesystemSummary(slug); return; }
+  if (state.overview?.slug === slug) state.overview = null;           // read again by the pane's own header read
+  await refreshGroupsAndSidebar().catch(() => {});
+  const host = $('resource-header');
+  if (host && state.selectedSlug === slug) { host.innerHTML = resourceHeaderHtml(slug); bindResourceHeader(); }
+}
+
+export async function showEndedRuns(ended, scope) {
+  const slug = state.selectedSlug;
+  await refreshSelectedSummary(slug);
+  const still = () => watchedResource() === scope;
+  if (!still()) return;
+  const el = $('content');
+  if (['automate', 'investigation'].includes(state.stage)) return;                    // not about this resource's results
+  const chartsOnly = state.stage === 'understanding' && !stageTabsOn('understanding', state.resourceType);
+  if (!chartsOnly && ['disposition', 'context'].includes(state.subTab)) return;        // what people wrote, not results
+  const onSurvey = !chartsOnly && state.subTab === 'survey' && state.stage !== 'enrichment';
+  // A press on this page redraws what it changed, with its own words; drawing over it would lose them.
+  if (ended.every((r) => followedHere(r.id)) && !(onSurvey && state.resourceType === 'filesystem')) return;
+  const draw = async () => {
+    if (!still()) return;
+    if (onSurvey && state.resourceType === 'filesystem') {
+      // The file system card reads itself again in place: its folds, its last press's words and its forms stay.
+      el.ownerDocument.dispatchEvent(new CustomEvent('re:runs-ended', { detail: { slug } }));
+      await renderAnalysesIndexSection(slug, state.stage);
+      return;
+    }
+    await keepingPlace(el, () => loadPane());
+  };
+  if (midEdit(el)) { offerNewResults(el, draw); return; }
+  await draw();
+}
+
+function watchSelectedResource() {
+  return watchRuns({
+    scope: watchedResource,
+    read: (scope) => { const i = scope.indexOf('/'); return listActivity(10, { entityType: scope.slice(0, i), entitySlug: scope.slice(i + 1) }); },
+    onEnded: showEndedRuns,
+  });
 }
 
 export async function openRunsList(slug) {
@@ -8445,12 +8640,12 @@ export function boardStateKey(entry) {
   // localhost_docker_coco_pharma) has a not-established analysis today, so
   // this is covered by a harness fixture test instead of a live screenshot
   // -- see frontend-build/test-harness's by-analysis-not-established test.
-  const notEstablished = (board.analyses || []).some(
-    (a) => a.results && a.results.state === 'not_established');
+  const said = (a) => (a.results && ((a.results._status && a.results._status.state) || a.results.state)) || '';
+  const notEstablished = (board.analyses || []).some((a) => said(a) === 'not_established');
   if (notEstablished) return 'not_established';
   // W2b F-9: a reading whose answer is "there are none" (the walk found no narrative files) is ∅, never a plain ✓.
   const analyses = board.analyses || [];
-  if (analyses.length && analyses.every((a) => a.results && a.results.state === 'nothing_found')) return 'nothing';
+  if (analyses.length && analyses.every((a) => said(a) === 'nothing_found')) return 'nothing';
   return RESULT_STATE_GLYPH[boardResultState(board)] || 'not_established';
 }
 
@@ -8723,8 +8918,8 @@ export function boardCountsHtml(board, disagreeing) {
         const disagree = disagreeing.has(c.key);
         return `<tr class="wl-countrow cursor-pointer border-b border-rule ${disagree ? 'bg-state-warn/[.07]' : ''}"
           data-measure="${esc(c.analysisId)}" data-metric="${esc(c.key)}"
-          data-title="${esc(c.key.replace(/_/g, ' '))}" data-when="${esc(c.when || '')}">
-          <td class="py-[5px] pr-s3 text-ink">${esc(c.key.replace(/_/g, ' '))}${
+          data-title="${esc(measureLabel(c.key))}" data-when="${esc(c.when || '')}">
+          <td class="py-[5px] pr-s3 text-ink">${esc(measureLabel(c.key))}${
             disagree ? ' <span class="text-state-warn" title="reported with different values elsewhere -- see Shared names above">≠</span>' : ''}</td>
           <td class="tnum py-[5px] pr-s3 text-right text-ink">${esc(measureDisplay(c, c.key))}</td>
           <td class="py-[5px] text-right text-provenance text-ink-muted" title="${esc(c.analysisId)}">${esc(c.analysisId.replace(/_/g, ' '))}${
@@ -9019,12 +9214,13 @@ export function renderByAnalysisContents(slug, boards, boardState, settled, tota
   contentsEl.innerHTML = `
     <div class="sticky top-0 z-10 -mx-s1 border-b border-rule-strong bg-paper px-s1 pb-s2">
       <div class="mb-s1 text-caveat text-ink-muted">
-        <span class="tnum">${counts.total}</span> analyses ·
+        <span class="tnum">${counts.total}</span> ${counts.total === 1 ? 'analysis' : 'analyses'} shown here ·
         <span class="tnum">${counts.ran}</span> ran${counts.parts.filter((p) => p.n > 0 && p.key !== 'loading').map((p) =>
           ` · <span class="tnum">${p.n}</span> ${esc(p.label)}`).join('')}
         ${stillReading > 0
           ? ` · <span class="text-accent-ink">still reading <span class="tnum">${stillReading}</span> of <span class="tnum">${counts.total}</span></span>`
           : ''}
+        <span data-by-analysis-scope class="text-provenance"> · Survey &amp; analyses lists every analysis, with or without results here</span>
       </div>
       <div>${rows}</div>
     </div>`;
@@ -9318,7 +9514,7 @@ function headlineHtml(a) {
         esc(fmtScalar(r.overall))}</div>
     </div>
     <div class="text-caveat text-ink">
-      ${subs.map(([k, v]) => `<span class="mr-s3">${esc(k.replace(/_/g, ' '))}
+      ${subs.map(([k, v]) => `<span class="mr-s3">${esc(measureLabel(k))}
         <strong class="tnum font-semibold">${esc(fmtScalar(v))}</strong></span>`).join('')}
       <div class="mt-[3px] font-mono text-provenance text-ink-muted">${esc(a.analysis_id)}${
         a.last_surveyed_at ? ` · ${esc(ago(a.last_surveyed_at))}` : ''}</div>
@@ -9880,7 +10076,9 @@ async function loadPane() {
     return;
   }
 
-  rows.innerHTML = state.questions.map((q, i) => rowShell(q, i)).join('');
+  rows.innerHTML = questionListHtml();
+  rows.querySelector('[data-questions-cannot]').addEventListener('toggle', (ev) => { cannotAnswerOpen = ev.currentTarget.open; });
+  placeQuestionRows();
   wireHumanAnswers(rows, slug);
   // The judgement/observation form used to render inline here
   // (`renderEnrichment`, writing to `#enrichment-form`) whenever
@@ -9894,7 +10092,7 @@ async function loadPane() {
 
   // Fetch each answer independently and replace its row as it lands.
   state.answers.clear();
-  state.questions.forEach((q, i) => loadAnswer(q, i, slug));
+  state.questions.forEach((q, i) => loadAnswer(q, i, slug, { firstRead: true }));
 }
 
 /* ── Answering a question that only a person can answer ───────────────────
@@ -10033,34 +10231,69 @@ function purposeLegendHtml() {
   // it. Measured: Assessment has 0 of 7 for Explore + Learn.
   if (!lead) {
     return `<span class="text-ink-muted">none of these serve ${esc(purposes.join(', '))} ·
-      catalog order</span>`;
+      answered first</span>`;
   }
-  return `<span class="text-ink-muted">ordered by purpose · ${esc(purposes.join(', '))} ·
-    <span class="tnum">${lead}</span> of <span class="tnum">${total}</span> lead${
-    lead < total ? ', the rest follow in catalog order' : ''}</span>`;
+  return `<span class="text-ink-muted">answered first, then by purpose · ${esc(purposes.join(', '))} ·
+    <span class="tnum">${lead}</span> of <span class="tnum">${total}</span> lead</span>`;
 }
 
-/** The boundary between the questions the investigation's purposes promoted
- *  and the ones they did not. Rendered ONCE, at the first unranked row, and
- *  only when both groups are non-empty — a rule above the first row or below
- *  the last says nothing. Without this the second group reads as a
- *  continuation, or as an oversight; with it, it reads as what it is. */
-function purposeBreakHtml(i) {
-  if (!currentPurposes().length) return '';
-  const q = state.questions[i];
-  const prev = state.questions[i - 1];
-  if (!prev || !prev.derivation?.purpose_ranked || q.derivation?.purpose_ranked) return '';
-  return `<div class="mt-s2 mb-s1 flex items-baseline gap-s2 text-caps uppercase tracking-caps text-ink-muted">
-    <span>Not among this investigation's purposes</span>
-    <span class="h-px flex-1 bg-rule"></span>
-  </div>`;
-}
+/** Rows Resource Explorer can never fill in as things stand: no way to answer, or nothing here reads the answer. */
+const CANNOT_ANSWER = new Set(['no-surveyor', 'no_reader', 'unclassified']);
+/** Once every answer is back: rows with a whole answer, then a partial one, then those that looked and have none to
+ *  give, then the rest. */
+const answerRank = (st) => (['answered', 'automatic'].includes(st) ? 0
+  : ['partial', 'needs-lens'].includes(st) ? 1
+    : ['nothing', 'not_established'].includes(st) ? 2 : 3);
+let cannotAnswerOpen = false;
 
 function rowShell(entry, i) {
-  const last = i === state.questions.length - 1;
-  return `${purposeBreakHtml(i)}<div id="${rowKey(i)}" class="py-s3 ${last ? '' : 'border-b border-rule'}">
+  return `<div id="${rowKey(i)}" data-question-row="${i}" class="border-b border-rule py-s3">
     ${rowInner(entry, i, 'loading')}
   </div>`;
+}
+
+/** The checklist: the questions, and below them one closed line for those Resource Explorer can't answer yet (W2c D1).
+ *  A gap is known from the catalog, so it starts below the line; the rest move there when their answer says so. */
+export function questionListHtml() {
+  const cannot = (q) => ['gap', 'unknown'].includes(q.kind || 'unknown') && !contextRecorded(q);
+  const rows = (want) => state.questions.map((q, i) => (cannot(q) === want ? rowShell(q, i) : '')).join('');
+  return `<div data-questions-main>${rows(false)}</div>
+    <details data-questions-cannot ${cannotAnswerOpen ? 'open' : ''} class="mt-s3" hidden>
+      <summary data-questions-cannot-line class="cursor-pointer text-caveat text-ink-muted"></summary>
+      <div data-questions-cannot-rows>${rows(true)}</div>
+    </details>`;
+}
+
+/** Put each row on its side of the line, and say how many are below it. Once every answer is back, `sort` puts the
+ *  rows with something to read first; after that a row keeps its place, so a re-run doesn't move what is being read. */
+export function placeQuestionRows({ sort = false } = {}) {
+  const main = document.querySelector('[data-questions-main]');
+  const below = document.querySelector('[data-questions-cannot-rows]');
+  if (!main || !below) return;
+  const inOrder = (box) => [...box.children].sort((x, y) => Number(x.dataset.questionRow) - Number(y.dataset.questionRow));
+  const stateOf = (row) => {
+    const q = state.questions[Number(row.dataset.questionRow)];
+    const env = q && state.answers.get(q.question);
+    return !env || env === 'loading' || env.__error ? '' : effectiveRowState(q, env);
+  };
+  for (const row of [...main.children, ...below.children]) {
+    const st = stateOf(row);
+    if (!st) continue;
+    const box = CANNOT_ANSWER.has(st) ? below : main;
+    if (row.parentElement !== box) {
+      const next = [...box.children].find((r) => Number(r.dataset.questionRow) > Number(row.dataset.questionRow));
+      box.insertBefore(row, next || null);
+    }
+  }
+  if (sort) {
+    const rows = inOrder(main);
+    main.append(...[0, 1, 2, 3].flatMap((rank) => rows.filter((r) => answerRank(stateOf(r)) === rank)));
+  }
+  const n = below.children.length;
+  const fold = below.closest('[data-questions-cannot]');
+  fold.hidden = !n;
+  fold.querySelector('[data-questions-cannot-line]').textContent = n === 1
+    ? "1 question Resource Explorer can't answer yet" : `${n} questions Resource Explorer can't answer yet`;
 }
 
 /** One question row. The layout is fixed across states so a column of rows
@@ -10144,14 +10377,15 @@ export function rowInner(entry, i, env) {
       ${tag}
     </div>`;
 
-  return head + (st === 'loading' ? '' : whyHereHtml(entry, i)) + bodyLines(entry, i, st, env);
+  return head + (st === 'loading' ? '' : whyHereHtml(entry, i, behindAnswerHtml(entry, i, st, env))) + bodyLines(entry, i, st, env);
 }
 
 /** "Why is this question here": the chain Perspective + Purpose -> question -> the analyses that answer it,
  *  every line read from the catalog entry the row was drawn from (the server computes `derivation` in
  *  question_catalog_reader.get_questions). A line that the entry does not carry says "not reported", never
- *  a guess; "no analysis answers this" is a stated catalog fact, not an empty section. */
-export function whyHereHtml(entry, i) {
+ *  a guess; "no analysis answers this" is a stated catalog fact, not an empty section. `behind` is how this resource's
+ *  own answer was reached (behindAnswerHtml): the names of the analyses belong here, not beside the answer. */
+export function whyHereHtml(entry, i, behind = '') {
   const open = state.whyOpen.has(entry.question);
   const d = entry.derivation || {};
   const active = [...state.activePerspectives];
@@ -10176,14 +10410,12 @@ export function whyHereHtml(entry, i) {
     bits.push(line('Serves purpose:', 'not reported'));
   }
   const ids = d.analysis_ids || entry.analysis_ids || [];
-  const checks = d.checks || [];
   bits.push(ids.length
     ? line('Answered by:', ids.map(esc).join(', '))
-    : `<div class="text-state-warn">No analysis answers this yet${entry.answering_mechanism ? ` — ${esc(entry.answering_mechanism)}` : ''}</div>`);
-  if (checks.length) bits.push(line('Checks:', checks.map(esc).join(', ')));
+    : `<div class="text-state-warn">No analysis answers this yet</div>`);
   return `<details data-why="${i}" ${open ? 'open' : ''} class="ml-[22px] mt-[4px] text-provenance text-ink-muted">
     <summary class="cursor-pointer" title="Why this question is on this list, and what answers it">why is this here</summary>
-    <div data-why-body class="mt-[2px] space-y-[1px] border-l border-rule pl-s2">${bits.join('')}</div>
+    <div data-why-body class="mt-[2px] space-y-[1px] border-l border-rule pl-s2">${bits.join('')}${behind}</div>
   </details>`;
 }
 
@@ -10230,8 +10462,7 @@ function bodyLines(entry, i, st, env) {
 
   if (st === 'no-surveyor') {
     const why = (env && env.blocked_reason)
-      || entry.note
-      || 'No surveyor exists for this question. Nothing has run and nothing can.';
+      || 'Resource Explorer has no way to answer this yet.';
     return `<div class="ml-[22px] mt-[6px] text-answer text-ink">${tnum(esc(why))}</div>`;
   }
 
@@ -10240,13 +10471,12 @@ function bodyLines(entry, i, st, env) {
   // at all). DATABASE-DIRECT-FIELD-ROWS-IMPLEMENTED.md.
   if (st === 'no_reader') {
     const why = (env && env.blocked_reason)
-      || entry.note
-      || 'Answerable from a stored field, but no reader has been wired up for it yet.';
+      || 'Resource Explorer may already hold this, but does not show it here yet.';
     return `<div class="ml-[22px] mt-[6px] text-answer text-ink">${tnum(esc(why))}</div>`;
   }
 
   if (st === 'human') {
-    const why = entry.note || 'This is answered by someone stating it, not by a survey.';
+    const why = (env && env.blocked_reason) || 'This is answered by someone stating it, not by a survey.';
     const key = questionKey(entry.question);
     const held = (state.contextAnswers || {})[key];
     const declared = (entry.answering_mechanism || '');
@@ -10300,9 +10530,8 @@ function bodyLines(entry, i, st, env) {
            </div>`)}
       ${editorHtml}
       ${wanted
-        ? `<div class="ml-[22px] mt-[6px] text-provenance text-ink-muted">The catalog says
-             ${esc(declared)}, but no analysis is attached to this question, so
-             nothing was queried — the answer here is yours alone.</div>`
+        ? `<div class="ml-[22px] mt-[6px] text-provenance text-ink-muted">No
+             analysis is attached to this question, so nothing was looked up: the answer here is yours alone.</div>`
         : ''}`;
   }
 
@@ -10336,8 +10565,9 @@ function bodyLines(entry, i, st, env) {
   if (st === 'partial' && env && env.level_note) {
     html += `<div class="ml-[22px] mt-[5px] text-caveat text-accent-ink">${tnum(esc(env.level_note))}</div>`;
   }
-  if (lines.caveat) {
-    html += `<div class="ml-[22px] mt-[5px] text-caveat text-accent-ink">${tnum(esc(lines.caveat))}</div>`;
+  // In plain words here; the analyses' own notes, by name, are under "why is this here".
+  if (lines.plainCaveat) {
+    html += `<div data-plain-caveat class="ml-[22px] mt-[5px] text-caveat text-accent-ink">${tnum(esc(lines.plainCaveat))}</div>`;
   }
   return html + provenanceLine(entry, i, lines, st);
 }
@@ -10468,22 +10698,56 @@ function primaryQuestionLevel(entry) {
   return levels[0] || 'resource';
 }
 
+/** How this resource's answer was reached, for "why is this here": how it is known, a run time nobody recorded, the
+ *  analyses' own notes by name, and a line for each other analysis behind it, with its numbers and its re-run. The row
+ *  itself says the answer in plain words and shows none of these. */
+function behindAnswerHtml(entry, i, st, env) {
+  if (!env || env === 'loading' || env.__error || ['running', 'proposal'].includes(st) || !(env.facts || []).length) return '';
+  const lines = readEnvelope(entry, env, esc, tnum);
+  const out = [];
+  const say = (words) => out.push(`<div class="mt-[2px]">${words}</div>`);
+  // How it was known, when it was not a survey. A direct field and a survey result are different kinds of claim.
+  if (st === 'automatic' || st === 'nothing') {
+    const how = { direct: 'direct field', registry: 'from the registry', chart: 'chart' }[entry.kind];
+    if (how) say(`How it is known: ${how}`);
+  }
+  if (lines.runTimeUnrecorded) say('run time not recorded');
+  // A row with no answer already says why: only "not yet run" would be repeated (F23).
+  if (lines.caveat && st !== 'unrun') say(tnum(esc(lines.caveat)));
+  // When the row says "not yet run" as its answer, a step that never ran does not say it a second time.
+  const rowSaysNotYetRun = !lines.lastRun && !lines.asOf && !lines.runTimeUnrecorded;
+  // One line per library step the question names, beside the lead's (leg 3): its sentence, run time, numbers, re-run.
+  const stepRows = (lines.stepLines || []).map((s) => {
+    const rel = s.lastRun ? ago(s.lastRun) : '';
+    const blocked = s.runnable === false;
+    // WHEN, as the row's own line says it: a step that never ran already says so in its sentence ("not run yet"), so
+    // it is not said twice (F23); one that ran with no timestamp is a gap in the record, not "never run".
+    const when = s.lastRun ? `run ${rel ? `<span class="tnum">${esc(rel)}</span>` : esc(s.lastRun)}`
+      : (s.neverRun ? '' : 'run time not recorded');
+    const said = s.neverRun && rowSaysNotYetRun ? '' : s.sentence;
+    const cappedTitle = s.capped ? 'a lower bound: the read was cut off' : '';
+    return `<div data-step-line="${esc(s.id)}" class="mt-[2px]">${esc(s.id)}${
+      said ? ` · <span ${cappedTitle ? `data-capped="true" title="${esc(cappedTitle)}"` : ''}>${tnum(esc(said))}</span>` : ''}${
+      s.categories && s.known ? ` · <span data-categories-legend="${esc(s.categories)}">${esc(s.categories)}</span>` : ''}${when ? ` · ${when}` : ''}${
+      s.known ? ` · <button data-numbers-step="${i}" data-numbers-for="${esc(s.id)}" data-numbers-level="${esc(primaryQuestionLevel(entry))}"
+        class="cursor-pointer bg-transparent text-accent-ink underline">the numbers behind this ›</button>` : ''} · <button data-rerun-for="${esc(s.id)}" data-rerun-row="${i}" ${
+      blocked ? `disabled title="${esc(s.runnableReason)}"` : ''} class="${blocked ? 'cursor-not-allowed text-ink-muted' : 'cursor-pointer text-accent-ink'} bg-transparent underline">${
+      s.known ? 're-run' : 'run'}</button></div>`;
+  }).join('');
+  // One line per other analysis of RE's own whose numbers exist at this question's level (envelope.js numbersLines):
+  // its sentence and its own "the numbers behind this", opened in the same slot as the row's.
+  const numbersRows = (lines.numbersLines || []).map((n) => `<div data-numbers-line="${esc(n.id)}" class="mt-[2px]">${
+    esc(n.id)}${n.sentence ? ` · ${tnum(esc(n.sentence))}` : ''} · <button data-numbers-step="${i}" data-numbers-for="${esc(n.id)}"
+      data-numbers-level="${esc(primaryQuestionLevel(entry))}" class="cursor-pointer bg-transparent text-accent-ink underline">the numbers behind this ›</button></div>`).join('');
+  return out.join('') + stepRows + numbersRows;
+}
+
 function provenanceLine(entry, i, lines, st) {
   const bits = [];
-  const sources = lines.sources && lines.sources.length
-    ? lines.sources.join(', ')
-    : (entry.analysis_ids || []).join(', ');
-  // An unrun row's answer line is "Not yet run." (F23, W54): its source line names what would run it, not "not yet
-  // run" a second time.
-  const runnable = (lines.canRun && lines.canRun.length) ? lines.canRun.join(', ') : sources;
-  if (st === 'unrun' && runnable) bits.push(`run: ${esc(runnable)}`);
-  else if (sources) bits.push(esc(sources));
-  else if (entry.answering_mechanism) bits.push(esc(entry.answering_mechanism));
-
   // WHEN, said exactly as precisely as the record allows. Three different
   // statements, never folded together:
   //   a recorded timestamp        -> "run 19d ago"
-  //   measured, but no timestamp  -> "run time not recorded"
+  //   measured, but no timestamp  -> "run time not recorded", under "why is this here" (behindAnswerHtml)
   //   nothing measured            -> "not yet run"
   // The middle one is a gap in the record. Rendering it as "not yet run" —
   // which this row did until it was checked against the API — puts a tick
@@ -10494,22 +10758,10 @@ function provenanceLine(entry, i, lines, st) {
   } else if (lines.asOf) {
     // A zero-fetch derivation: no run time of its own, the as-of of the rows it read (envelope.js `asOf`).
     bits.push(`as of <span class="tnum">${esc(String(lines.asOf).slice(0, 16).replace('T', ' '))}</span>`);
-  } else if (lines.runTimeUnrecorded) {
-    bits.push('run time not recorded');
-  } else if (st !== 'running' && st !== 'unrun') {
+  } else if (!lines.runTimeUnrecorded && st !== 'running' && st !== 'unrun') {
     // An unrun row already says "Not yet run." as its answer line: not again here (F23, W54).
     bits.push('not yet run');
   }
-  // When the row says "not yet run" (here or as its answer), a step that never ran does not say it a second time.
-  const rowSaysNotYetRun = !lines.lastRun && !lines.asOf && !lines.runTimeUnrecorded && st !== 'running';
-
-  // How it was known, when it was not a survey. A direct field and a survey
-  // result are different kinds of claim and must not read alike.
-  if (st === 'automatic' || st === 'nothing') {
-    const how = { direct: 'direct field', registry: 'from the registry', chart: 'chart' }[entry.kind];
-    if (how) bits.push(how);
-  }
-
   const actions = [];
   if (st === 'answered' || st === 'automatic' || st === 'partial' || st === 'needs-lens' || st === 'nothing') {
     actions.push(`<button data-evidence="${i}" class="cursor-pointer bg-transparent text-accent-ink underline">evidence</button>`);
@@ -10559,31 +10811,8 @@ function provenanceLine(entry, i, lines, st) {
   }
 
   if (!bits.length && !actions.length) return '';
-  // One line per library step the question names, beside the lead's (leg 3): its sentence, run time, numbers, re-run.
-  const stepRows = (lines.stepLines || []).map((s) => {
-    const rel = s.lastRun ? ago(s.lastRun) : '';
-    const blocked = s.runnable === false;
-    // WHEN, as the row's own line says it: a step that never ran already says so in its sentence ("not run yet"), so
-    // it is not said twice (F23); one that ran with no timestamp is a gap in the record, not "never run".
-    const when = s.lastRun ? `run ${rel ? `<span class="tnum">${esc(rel)}</span>` : esc(s.lastRun)}`
-      : (s.neverRun ? '' : 'run time not recorded');
-    const said = s.neverRun && rowSaysNotYetRun ? '' : s.sentence;
-    const cappedTitle = s.capped ? 'a lower bound: the read was cut off' : '';
-    return `<div data-step-line="${esc(s.id)}" class="ml-[22px] mt-[5px] text-provenance text-ink-muted">${esc(s.id)}${
-      said ? ` · <span ${cappedTitle ? `data-capped="true" title="${esc(cappedTitle)}"` : ''}>${tnum(esc(said))}</span>` : ''}${
-      s.categories && s.known ? ` · <span data-categories-legend="${esc(s.categories)}">${esc(s.categories)}</span>` : ''}${when ? ` · ${when}` : ''}${
-      s.known ? ` · <button data-numbers-step="${i}" data-numbers-for="${esc(s.id)}" data-numbers-level="${esc(primaryQuestionLevel(entry))}"
-        class="cursor-pointer bg-transparent text-accent-ink underline">the numbers behind this ›</button>` : ''} · <button data-rerun-for="${esc(s.id)}" data-rerun-row="${i}" ${
-      blocked ? `disabled title="${esc(s.runnableReason)}"` : ''} class="${blocked ? 'cursor-not-allowed text-ink-muted' : 'cursor-pointer text-accent-ink'} bg-transparent underline">${
-      s.known ? 're-run' : 'run'}</button></div>`;
-  }).join('');
-  // One line per other analysis of RE's own whose numbers exist at this question's level (envelope.js numbersLines):
-  // its sentence and its own "the numbers behind this", opened in the same slot as the row's.
-  const numbersRows = (lines.numbersLines || []).map((n) => `<div data-numbers-line="${esc(n.id)}" class="ml-[22px] mt-[5px] text-provenance text-ink-muted">${
-    esc(n.id)}${n.sentence ? ` · ${tnum(esc(n.sentence))}` : ''} · <button data-numbers-step="${i}" data-numbers-for="${esc(n.id)}"
-      data-numbers-level="${esc(primaryQuestionLevel(entry))}" class="cursor-pointer bg-transparent text-accent-ink underline">the numbers behind this ›</button></div>`).join('');
   return `<div class="ml-[22px] mt-[7px] text-provenance text-ink-muted">${
-    [bits.join(' · '), actions.join(' · ')].filter(Boolean).join(' · ')}</div>${stepRows}${numbersRows}
+    [bits.join(' · '), actions.join(' · ')].filter(Boolean).join(' · ')}</div>
     <div id="qm-${i}" hidden></div>`;
 }
 
@@ -10605,7 +10834,7 @@ function updateAnsweredCount() {
     + ` · ${stageLabel()}`;
 }
 
-async function loadAnswer(entry, i, slug) {
+async function loadAnswer(entry, i, slug, { firstRead = false } = {}) {
   state.answers.set(entry.question, 'loading');
   let env;
   try {
@@ -10624,6 +10853,9 @@ async function loadAnswer(entry, i, slug) {
   if (slug !== state.selectedSlug) return;
   state.answers.set(entry.question, env);
   replaceRow(entry, i, env);
+  // Sorted once, when the last answer is in: rows that move while they are being read cannot be read.
+  const left = state.questions.filter((q) => state.answers.get(q.question) === 'loading' || !state.answers.has(q.question)).length;
+  placeQuestionRows({ sort: !left && firstRead });
   updateAnsweredCount();
   renderLegend();
 }
@@ -10952,7 +11184,7 @@ async function toggleMeasurementsInPlace(i, analysisId, btn, level) {
       ${rows.map((m) => `<tr class="border-b border-rule">
         <td class="py-[4px] pr-s3 text-ink">${typeof m.opens === 'string'
           // A row that opens a screen names a real thing (a table): its name is shown as stored, never respaced.
-          ? `<span class="font-mono">${esc(m.name)}</span>` : esc(String(m.name || '').replace(/_/g, ' '))}</td>
+          ? `<span class="font-mono">${esc(m.name)}</span>` : esc(measureLabel(m.name))}</td>
         <td class="tnum py-[4px] pr-s3 text-right text-ink">${m.value == null ? '<span class="text-ink-muted">not recorded</span>' : esc(fmtScalar(m.value, m.name))}</td>
         <td class="py-[4px] text-right text-provenance">${
           typeof m.opens === 'string'
@@ -10961,8 +11193,8 @@ async function toggleMeasurementsInPlace(i, analysisId, btn, level) {
                  class="cursor-pointer text-accent-ink underline">open ›</a>`
             : m.opens
             ? `<button data-numbers-open="${esc(m.opens.analysis_id || analysisId)}" data-numbers-metric="${esc(m.opens.metric || m.name)}"
-                 data-numbers-title="${esc(String(m.name || '').replace(/_/g, ' '))}"
-                 class="cursor-pointer bg-transparent text-accent-ink underline">the ${tnum(esc(String(m.value)))} ${esc(String(m.name || '').replace(/_/g, ' '))} ›</button>`
+                 data-numbers-title="${esc(measureLabel(m.name))}"
+                 class="cursor-pointer bg-transparent text-accent-ink underline">the ${tnum(esc(String(m.value)))} ${esc(measureLabel(m.name))} ›</button>`
             // A row read from an annotation carries its envelope's state words (the reader derives them from
             // the envelope, never from the value): the word, then why when it is not a measurement.
             : m.state_words ? `<span class="text-ink">${esc(m.state_words)}</span>${
@@ -11210,7 +11442,7 @@ async function rerun(entry, i, { background = false, skipPlanCheck = false, forc
  *  findings show their own summaries; anything else shows its shape and its
  *  size, which is enough to know whether to go and look at it properly. */
 export function measureHtml(key, v) {
-  const label = `<span class="text-chrome-muted">${esc(key.replace(/_/g, ' '))}</span>`;
+  const label = `<span class="text-chrome-muted">${esc(measureLabel(key))}</span>`;
   if (v === null || v === undefined || v === '') {
     // No value is "not measured", never blank and never zero: the survey could not establish it. (A sibling
     // `unmeasured_*_count` field, shown by this same loop, says how many things it left out.)
@@ -11318,8 +11550,8 @@ function rowAnswerParts(entry) {
   // regex over markup is how a stray `<` ends up in someone's issue.
   const said = [];
   for (const f of ((env && env.facts) || []).filter((x) => x.is_known)) {
-    if (f.headline) said.push(f.headline);
-    else if (prose(f)) said.push(f.value?.verdict ? `${cap(String(f.value.verdict))} — ${prose(f)}` : prose(f));
+    if (f.headline) said.push(plainWords(f.headline));
+    else if (prose(f)) said.push(f.value?.verdict ? `${cap(String(f.value.verdict))} — ${plainWords(prose(f))}` : plainWords(prose(f)));
     else if (scalarMeasures(f.value)) said.push(scalarMeasures(f.value));
   }
   const answer = said.length
@@ -11722,6 +11954,7 @@ async function start() {
     fetchEntries: activityWatchEntries(),
     openPanel: (opts) => openActivityPanel(opts),
   });
+  watchSelectedResource();
   await loadPane();
 }
 

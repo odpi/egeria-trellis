@@ -1,5 +1,5 @@
 """TR-37 (owner decision 2026-11-17, Architect ruling): RE's service account is RE_DAEMON_USER_ID /
-RE_DAEMON_USER_PASSWORD. The old EGERIA_USER_ID / EGERIA_USER_PASSWORD are read for one release (removed after 6.3).
+RE_DAEMON_USER_PASSWORD. The old EGERIA_USER_ID / EGERIA_USER_PASSWORD are still read, with a warning.
 
 Each case is run both ways a setting can arrive: the process environment and a `.env` file. No test puts a value in
 an assertion about a log line: the warnings name variables, never values.
@@ -68,7 +68,7 @@ def test_old_names_alone_still_work_and_say_so_once_by_name(way, monkeypatch, tm
     with caplog.at_level(logging.WARNING, logger=cfg_mod.__name__):
         first = cfg_mod.warn_daemon_env_once()
         second = cfg_mod.warn_daemon_env_once()
-    assert sum("deprecated names" in f for f in first) == 1 and second == [], "ONE deprecation warning, once"
+    assert sum("old names" in f for f in first) == 1 and second == [], "one warning about the old names, once"
     text = " ".join(r.getMessage() for r in caplog.records)
     for name in ("EGERIA_USER_ID", "RE_DAEMON_USER_ID", "EGERIA_USER_PASSWORD", "RE_DAEMON_USER_PASSWORD"):
         assert name in text

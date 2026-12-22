@@ -65,7 +65,7 @@ test('each profile has one line, with its units folded under it', async () => {
   const p = prof(host, 'alpha-sweep');
   assert.equal(p.tagName, 'DETAILS');
   assert.equal(p.open, false, 'folded');
-  assert.match(text(p.querySelector('summary')), /alpha-sweep 0\.2\.0 · 2 campaigns, 66 design points recognised · from the walk of 2026-12-01 · show 2/);
+  assert.match(text(p.querySelector('summary')), /alpha-sweep 0\.2\.0 · 2 campaigns, 66 design points recognised · from the file detail of 2026-12-01 · show 2/);
   const rows = [...p.querySelectorAll('li')].map(text);
   assert.deepEqual(rows, ['sweep-a · campaign · cid a', 'sweep-a/dp=1<b> · design point · n 1, p 12.5', 'and 66 more']);
   assert.equal(p.querySelector('li b'), null, 'names are escaped');

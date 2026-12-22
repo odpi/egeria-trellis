@@ -23,7 +23,7 @@ import json
 import logging
 from datetime import UTC, datetime
 
-from resource_explorer import repo_read_again
+from resource_explorer import project_moved, repo_read_again
 
 log = logging.getLogger(__name__)
 
@@ -196,7 +196,8 @@ def staleness(kind: str, *, surveyed_at=None, imported_at=None, source_modified_
         limit = limits.stale_days(fact, kind) if at is not None else None
         if limit and (now - at).days > limit:
             verb = "imported" if fact == IMPORT else "surveyed"
-            return stale(fact, f"{verb} {(now - at).days} days ago, more than {limit} days")
+            # The limit goes with it for the hover: "46 days ago, more than 30 days" said the same thing twice.
+            return {**stale(fact, f"{verb} {(now - at).days} days ago"), "limit_days": limit}
     return out
 
 
@@ -586,9 +587,9 @@ def _source_changed_problem(kind: str, slug: str, why: str) -> dict:
     said = next((p.strip() for p in why.split(" · ") if SOURCE_CHANGED_MARK in p), why)
     return {"line": f"Not read · {said}",
             "action": {"kind": "accept_source", "words": ACCEPT_SOURCE_WORDS, "entity_slug": slug,
-                       "confirm": f"{said}. Accept it as this file system's source from now on? Its walks and history "
+                       "confirm": f"{said}. Accept it as this file system's source from now on? Its file detail and history "
                                   "then continue from the new source. If this is the wrong share or disk, remount the "
-                                  "right one instead and walk again."}}
+                                  "right one instead and detail every file again."}}
 
 
 #: The stages a run happens on; a failure's link opens the one it ran on (Scouting when the row does not say).
@@ -873,10 +874,11 @@ def _filesystem(registry, slug: str) -> dict:
                     f"{'column looks' if patterned == 1 else 'columns look'} like {'it needs' if patterned == 1 else 'they need'} a new one")
             if not found:
                 kinds["words"] = "no known data class matched"
-            needs.append({"count": patterned, "words": said, "link": _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")})
+            needs.append({"count": patterned, "words": said, "press": "Look at the columns", "link": _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")})
         else:
-            needs.append(_need(patterned, "column may need a new data class", "columns may need a new data class",
-                               _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
+            needs.append({**_need(patterned, "column may need a new data class", "columns may need a new data class",
+                                  _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")),
+                          "press": "Look at the columns"})
     attach = _read("the reach check", lambda: needs_root_attach(registry, fs), "filesystem", slug)
     # T71-8a: Match's own input (data-file profiles) may be missing: then the button runs the missing step first.
     prereq = None
@@ -987,8 +989,11 @@ def _repo(registry, slug: str) -> dict:
     status = [_part("surveyed", when)] if when else ([] if surveyed else [_part("not surveyed yet")])
     if _attr(p, "last_indexed_at"):
         status.append(_part("made searchable", p.last_indexed_at))
+    moved = _read("whether the project points to another one", lambda: project_moved.notice(registry, p), "repo", slug)
     return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": [], "to_review": 0, "to_send": 0,
-            "guid": _attr(p, "egeria_asset_guid"), "description": _attr(p, "description"), "surveyed_at": when}
+            "guid": _attr(p, "egeria_asset_guid"), "description": _attr(p, "description"), "surveyed_at": when,
+            "moved": None if moved == COULD_NOT_READ else moved,
+            "unread": ["whether the project points to another one"] if moved == COULD_NOT_READ else []}
 
 
 def _open_data(registry, slug: str, store=None) -> dict:
@@ -1114,6 +1119,26 @@ def button(kind: str, *, surveyed: bool, to_review: int, to_send: int, published
     return out
 
 
+#: W2c H1: a card with something waiting is never "Up to date". What its button says when the only thing left is a need no
+#: other button answers: each need's own press, else OPEN_NEED_WORDS; the last run's failure has its own words.
+ATTEND = "attend"
+OPEN_NEED_WORDS = "Open it"
+READ_AGAIN_WORDS = "Open where it can be read again"
+
+
+def _attend(b: dict, needs: list[dict], problem: dict | None) -> dict:
+    """The up-to-date button of a card that is in Needs you, turned into the first waiting thing's own link."""
+    action = (problem or {}).get("action") or {}
+    if action.get("link"):
+        return {**b, "state": ATTEND, "words": action["words"], "link": action["link"], "enabled": not b["in_flight"],
+                "from_problem": True}
+    first = next((n for n in needs if n["counts"] and n.get("link")), None)
+    if first is None:
+        return b
+    words = first.get("press") or (READ_AGAIN_WORDS if first.get("could_not_read") else OPEN_NEED_WORDS)
+    return {**b, "state": ATTEND, "words": words, "link": dict(first["link"]), "enabled": not b["in_flight"]}
+
+
 def _disposition(registry, kind: str, slug: str) -> str | None:
     """The resource's current disposition (undecided when nobody has decided), None when it could not be read."""
     got = _read("the disposition", lambda: registry.get_disposition_for_entity(ENTITY_TYPE[kind], slug), kind, slug)
@@ -1183,11 +1208,11 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
                       "could_not_read": True, "link": _link(kind, slug)})
         waits = []
     needs += [{"count": None, "words": w["words"], "counts": True, "waits_for_you": True,
-               "link": _link(kind, slug, section="publish")} for w in waits if w["yours"]]
+               "press": "Open Publish", "link": _link(kind, slug, section="publish")} for w in waits if w["yours"]]
     needs += [{**n, "counts": True} for n in got["needs"]]
     if kind != "open_data":
         if got.get("description") is not None and not (got.get("description") or "").strip():
-            needs.append({"count": None, "words": "no description yet", "counts": True,
+            needs.append({"count": None, "words": "no description yet", "counts": True, "press": "Add a description",
                           "link": _link(kind, slug, section="description")})
     if published is False and got["surveyed"]:
         needs.append({"count": None, "counts": counts_unpublished, "not_published": True,
@@ -1229,10 +1254,19 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
             b.update(enabled=False, refused=True,
                      why="Whether you may start a survey could not be checked." if refused == COULD_NOT_READ else refused)
     parts = got["status"]
-    attention = failed_counts or any(n["counts"] for n in needs) or b["state"] in (REVIEW, PUBLISH)
+    # Decision (project owner, 2026-12-21): out-of-date results need you only for a resource taken on.
+    stale["counts"] = bool(stale["stale"] and counts_unpublished)
+    attention = failed_counts or stale["counts"] or any(n["counts"] for n in needs) or b["state"] in (REVIEW, PUBLISH)
     problem = _read("the last run", lambda: last_run_problem(registry, kind, slug, act, viewer_id=viewer_id), kind, slug)
     if problem == COULD_NOT_READ:       # the raw reason still shows, as before (last_run_failed)
         problem = None
+    if attention and b["state"] == UP_TO_DATE:
+        b = _attend(b, needs, problem)
+    elif (b["state"] in (SURVEY_AGAIN, REIMPORT) and not stale["counts"] and not failed_counts and not got["to_send"]
+          and any(n["counts"] for n in needs)):
+        # Listed for something other than its age: the press is that thing's, not Survey again (W2c H2). One with
+        # confirmed classes to send keeps Survey again: old results are never what is published.
+        b = _attend({k: v for k, v in b.items() if k not in ("run", "steps", "reads", "why", "refused", "lab")}, needs, problem)
     return {"kind": kind, "slug": slug, "numbers": got["numbers"][:3], "status": parts,
             "status_words": " · ".join(f"{x['words']} {_date(x['at'])}" if x["at"] else x["words"] for x in parts), "needs_you": needs[:3], "button": b,
             "in_flight": act["in_flight"], "in_flight_words": act["in_flight_words"],
@@ -1242,7 +1276,7 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
             "publish_waits": [w for w in waits if not w["yours"]],
             "published": published,
             "disposition": disposition, "taken_on": taken_on,
-            "needs_attention": attention,
+            "needs_attention": attention, **({"moved": got["moved"]} if got.get("moved") else {}),
             "not_published": published is False, "stale": stale, "change_check": checks["latest"],
             # Offered once there is something to compare with: a survey or an import.
             "can_check": since is not None, "could_not_read": unread_parts,

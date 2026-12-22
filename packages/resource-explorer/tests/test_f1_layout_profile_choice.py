@@ -94,8 +94,14 @@ def test_the_list_is_every_shipped_profile_with_its_facts():
 def test_a_profile_with_no_line_gets_a_derived_line_never_blank(monkeypatch):
     monkeypatch.setattr(lpc, "_words_table", lambda: {})
     by = {p["id"]: p for p in lpc.available_profiles()}
-    assert by["bids-dataset"]["words"] == "applies to any · checks conformance"
-    assert by["code-repo"]["words"] == "applies to code-repo · recognises only"
+    # W2b part 5 (G-6): the line does not repeat the mark the chooser draws from declares_conformance.
+    # With no line in the words file, a profile's own description is its line, else one derived from what it applies to.
+    from pyegeria.layout import load_profile
+
+    for pid, applies in (("bids-dataset", "any"), ("code-repo", "code-repo")):
+        own = load_profile(pid).description
+        assert by[pid]["words"] == (own or f"applies to {applies}")
+    assert by["bids-dataset"]["declares_conformance"] is True and by["code-repo"]["declares_conformance"] is False
 
 
 def test_every_known_profile_has_its_own_line_in_the_words_file():
@@ -222,13 +228,15 @@ def test_a_lab_file_system_is_unaffected_nothing_here_publishes(registry, monkey
 def test_the_step_read_allow_list_is_exactly_what_it_was():
     """Stage A added no read to what a step may ask for (the library declares that list; RE serves exactly it). RE layout L1
     adds exactly one: `layout_profile_dirs`, answered from config.py, not the registry. D2/D7 adds `filesystem_mount`: what
-    kind of mount a walk read, names only (library 0.8.0)."""
+    kind of mount a walk read, names only (library 0.8.0). Open data Part 3 adds `open_data_facts`: one dataset's stored
+    record, newest profile (scope facts, never rows) and open data results, with no portal call (library 0.9.0)."""
     from resource_explorer.surveyors.survey_step_host import STEP_ODS_METHODS
 
     assert STEP_ODS_METHODS == ("row_count_snapshots", "commit_proofs", "catalogue_scope_events", "resource_scope_events",
                                 "outbox_status_counts", "table_activity_snapshots", "table_keys", "filesystem_walk_runs", "filesystem_walk_files",
                                 "filesystem_hash_matches", "filesystem_own_reads", "filesystem_walk_not_walked",
-                                "filesystem_delta_logs", "schema_inventory", "layout_profile_dirs", "filesystem_mount")
+                                "filesystem_delta_logs", "schema_inventory", "layout_profile_dirs", "filesystem_mount",
+                                "open_data_facts")
 
 
 # ── stage B: listed on its page, kept out of every publishing surface ─────────────────────────────────────────
@@ -448,12 +456,35 @@ def test_a_missing_folder_says_so_in_words_and_lists_the_shipped_profiles(tmp_pa
     assert lpc.profiles_dir_state(str(tmp_path / "a-file"))["state"] == "not_a_folder"
 
 
-def test_the_get_route_says_the_folder_state(api, own_dir):
+@pytest.fixture
+def as_admin(monkeypatch):
+    """The caller is an admin (`admin_auth.is_admin_request`, which the route asks)."""
+    monkeypatch.setattr("resource_explorer.web.admin_auth.is_admin_request", lambda request, cfg: True)
+
+
+@pytest.mark.usefixtures("as_admin")
+def test_the_get_route_says_the_folder_state_with_its_path_to_an_admin(api, own_dir):
     client, _ = api
     body = client.get(f"/api/filesystems/{SLUG}/layout-profiles").json()
     assert body["profiles_dir"]["state"] == "ok" and str(own_dir) in body["profiles_dir"]["words"]
+    assert body["profiles_dir"]["path"] == str(own_dir)
 
 
+def test_the_get_route_never_names_the_host_path_to_anyone_else(api, own_dir):
+    """W2b part 5 (G-6): a person who is not an admin reads the folder's state in words, never its host path."""
+    _own(own_dir, "my-bids", MINE)
+    _own(own_dir, "half", "profile_id: half\nversion: 0.1.0\n")
+    client, _ = api
+    raw = client.get(f"/api/filesystems/{SLUG}/layout-profiles").text
+    body = json.loads(raw)
+    assert body["profiles_dir"]["state"] == "ok" and body["profiles_dir"]["path"] == ""
+    assert lpc.PROFILES_DIR_UNNAMED in body["profiles_dir"]["words"]
+    mine = {p["id"]: p for p in body["available"] if p["source"] == "user"}
+    assert set(mine) == {"my-bids", "half"} and all(p["path"] == "" for p in mine.values())
+    assert str(own_dir) not in raw and str(own_dir.resolve()) not in raw
+
+
+@pytest.mark.usefixtures("as_admin")
 def test_a_profile_of_ones_own_is_listed_as_yours_and_can_be_chosen(api, registry, own_dir):
     _own(own_dir, "my-bids", MINE)
     client, headers = api
@@ -476,6 +507,36 @@ def test_a_broken_profile_is_listed_with_its_reason_and_cannot_be_chosen(api, re
     assert detail["error"] == "unavailable_profile_ids" and detail["unknown"] == ["half"] and "missing" in detail["reasons"]["half"]
     assert "half" not in detail["available"] and any(u["id"] == "half" for u in detail["unavailable"])
     assert _events(registry) == [], "nothing is stored"
+    assert str(own_dir) not in r.text and str(own_dir.resolve()) not in r.text and "half.yaml" in detail["reasons"]["half"]
+
+
+def test_a_path_in_a_refusal_keeps_only_the_files_own_name(monkeypatch):
+    folders = {"/Users/me/Library/Application Support/re/profiles": lpc.PROFILES_DIR_UNNAMED,
+               "/Users/me/My Profiles": "trellis's profiles", "/opt/py/layout/profiles": "pyegeria's shipped profiles"}
+    monkeypatch.setattr(lpc, "known_folders", lambda state=None: folders)
+    assert lpc.without_folders("/Users/me/Library/Application Support/re/profiles/half.yaml: missing key") == \
+        "half.yaml: missing key"
+    assert lpc.without_folders("'a': /Users/me/My Profiles/a.yaml and /opt/py/layout/profiles/b.yaml") == \
+        "'a': a.yaml and b.yaml"
+    assert lpc.without_folders("no path here") == "no path here"
+
+
+def test_a_viewer_never_reads_a_shipped_or_trellis_folder_either(monkeypatch):
+    folders = {"/opt/py/layout/profiles": "pyegeria's shipped profiles", "/w/trellis layout/profiles": "trellis's profiles"}
+    monkeypatch.setattr(lpc, "known_folders", lambda state=None: folders)
+    rows = [{"id": "x", "path": "/opt/py/layout/profiles/x.yaml", "reason": "/w/trellis layout/profiles/x.yaml: bad",
+             "note": "", "shadowed_by": []}]
+    _, shown = lpc.for_viewer({"path": "", "words": ""}, rows, admin=False)
+    assert shown[0]["path"] == "" and shown[0]["reason"] == "trellis's profiles/x.yaml: bad"
+
+
+def test_the_known_folders_are_the_shipped_trellis_and_install_ones(tmp_path):
+    from pyegeria.layout import SHIPPED_DIR
+
+    got = lpc.known_folders({"path": str(tmp_path / "mine")})
+    assert got[str(SHIPPED_DIR).rstrip("/")] == "pyegeria's shipped profiles"
+    assert got[str(lpc.trellis_profiles_dir()).rstrip("/")] == "trellis's profiles"
+    assert got[str(tmp_path / "mine")] == lpc.PROFILES_DIR_UNNAMED
 
 
 def test_a_shipped_profile_that_fails_is_listed_with_its_reason_not_hidden(monkeypatch):
@@ -609,3 +670,11 @@ def test_a_chosen_shipped_profile_runs_through_the_host_when_a_profile_of_ones_o
     assert block["profile_id"] == "worktree-copies" and block["state"] != "unreadable", block
     assert block["default_configuration"] is True and block["overlays"] == [], "the shipped file, not the owner's"
     assert block["chain"] and all(link["shipped"] is True for link in block["chain"]), block["chain"]
+
+
+def test_a_profile_of_your_own_is_described_by_its_own_description_line():
+    from types import SimpleNamespace as P
+
+    mine = P(profile_id="delivery-folder", applies_to="any", description="Supplier deliveries: one folder per month.")
+    assert lpc.words_for(mine) == "Supplier deliveries: one folder per month."
+    assert lpc.words_for(P(profile_id="delivery-folder", applies_to="any", description="")) == "applies to any"

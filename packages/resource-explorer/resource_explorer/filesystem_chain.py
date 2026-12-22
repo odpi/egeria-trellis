@@ -109,12 +109,15 @@ def _run_check(slug: str, chain: dict | None) -> str:
 def _run_press(registry, target: dict, step: dict, chain: dict | None, by: str) -> str:
     """A walk or read press as a step: its own row (as the single queued press opens it), then `filesystem_press.run`."""
     from resource_explorer import filesystem_press as fp
+    from resource_explorer.filesystem_stage_surveys import EGERIA_SURVEY_PRESS
 
     step_target: dict = {"slug": target["slug"], "press": step["press"]}
     if step.get("content"):
         step_target["content"] = step["content"]
     if step.get("profile_id"):
         step_target["profile_id"] = step["profile_id"]
+    if step["press"] == "survey" and step.get("label") == EGERIA_SURVEY_PRESS:
+        step_target["egeria_survey"] = True      # the step submits Egeria's survey: its entry says so, not "Detail every file"
     if chain:
         step_target["chain"] = chain
     if target.get("presser"):
@@ -251,7 +254,7 @@ def _reuse(registry, target: dict, step: dict, chain: dict | None, by: str, not_
         store_price(registry, slug)
         _reused_row(registry, slug, what, f"{fw['words']} · {got['words']}", by, chain)
         return True, ""
-    _reused_row(registry, slug, what, f"{fw['words']} · no walk run", by, chain)
+    _reused_row(registry, slug, what, f"{fw['words']} · the files are not listed again", by, chain)
     return True, ""
 
 
@@ -287,7 +290,7 @@ def run_chain(target: dict, result_ref: str):
     failed: list[str] = []
     failed_stage = ""   # S8g B2: the stage of the first step that did not finish, where the card's link opens
     not_run = ""
-    not_re_led = "Egeria's Folder Survey leads: it walks for itself"
+    not_re_led = "Egeria's Folder Survey leads: it reads the folder for itself"
     if target["press"] == "stage-survey":
         from resource_explorer import file_reach
 

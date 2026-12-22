@@ -497,40 +497,46 @@ def profile_file(path: Path, ext: str, size: int | None = None, *, limit: int = 
 
 def _profile_bytes(data: bytes, ext: str, size: int, limit: int, out: dict) -> dict:
     """The non-Parquet reader over the bytes read (at most `limit` of a file of `size`)."""
-    import pandas as pd
-
     sampled = size > limit
     out["bytes_read"] = len(data)
     if sampled:
         data = _cut_at_line(data)
     ratio = (len(data) / size) if sampled and size else 1.0
     state = SAMPLED if sampled else MEASURED
-    if ext in _DELIMITED:
-        try:
-            df = pd.read_csv(io.BytesIO(data), sep=_DELIMITED[ext], low_memory=False)
-        except UnicodeDecodeError:
-            df = pd.read_csv(io.BytesIO(data), sep=_DELIMITED[ext], low_memory=False, encoding="latin-1")
-    elif ext in _LINES_JSON:
-        df = pd.read_json(io.BytesIO(data), lines=True)
-    elif ext == "json":
-        df = _json_frame(data, pd)
-        if df is None:
-            return {**out, "state": NOT_APPLICABLE, "error": "not tabular JSON (no list of records)"}
-    elif ext in ("xlsx", "xlsm", "xls", "ods"):
-        df = pd.read_excel(io.BytesIO(data))
-    elif ext in ("feather", "arrow"):
-        df = pd.read_feather(io.BytesIO(data))
-    elif ext == "avro":
-        import fastavro
-
-        df = pd.DataFrame(list(fastavro.reader(io.BytesIO(data))))
-    else:
-        return {**out, "state": NOT_APPLICABLE}
+    df = frame_from_bytes(data, ext)
+    if df is None:
+        return {**out, "state": NOT_APPLICABLE,
+                **({"error": "not tabular JSON (no list of records)"} if ext == "json" else {})}
     columns = columns_from_frame(df, sample_ratio=ratio, state=state)
     if ext in _DELIMITED or ext in ("xlsx", "xlsm", "xls", "ods"):
         columns = flag_header_suspects(df, columns)
     out.update(state=state, sample_ratio=ratio, columns=columns)
     return out
+
+
+def frame_from_bytes(data: bytes, ext: str):
+    """The data frame of a non-Parquet file's bytes, read as the profile reads it; None for a format not read here or
+    JSON that is not a list of records. Raises what the parser raises."""
+    import pandas as pd
+
+    if ext in _DELIMITED:
+        try:
+            return pd.read_csv(io.BytesIO(data), sep=_DELIMITED[ext], low_memory=False)
+        except UnicodeDecodeError:
+            return pd.read_csv(io.BytesIO(data), sep=_DELIMITED[ext], low_memory=False, encoding="latin-1")
+    if ext in _LINES_JSON:
+        return pd.read_json(io.BytesIO(data), lines=True)
+    if ext == "json":
+        return _json_frame(data, pd)
+    if ext in ("xlsx", "xlsm", "xls", "ods"):
+        return pd.read_excel(io.BytesIO(data))
+    if ext in ("feather", "arrow"):
+        return pd.read_feather(io.BytesIO(data))
+    if ext == "avro":
+        import fastavro
+
+        return pd.DataFrame(list(fastavro.reader(io.BytesIO(data))))
+    return None
 
 
 def _json_frame(data: bytes, pd):
@@ -1203,7 +1209,7 @@ def run_file_profiles(fs_entity, registry, *, port: CsvSurveyPort | None = None,
     slug = fs_entity.slug
     walk, files = walk_data_files(registry, slug)
     if walk is None:
-        raise NothingToProfile("no walk of this file system yet · run the folder survey first")
+        raise NothingToProfile("not listed yet · detail every file first")
     run_id = _now()
     claim_key = f"{STEP_KEY}:{registry._normalize_slug(slug)}"
     holder = f"{machine()}:{os.getpid()}:{run_id}"
@@ -1413,9 +1419,9 @@ def _mb(n: int) -> str:
 
 
 #: The price before any walk has listed the files.
-NO_WALK_WORDS = "no walk yet · run the folder survey first"
+NO_WALK_WORDS = "not listed yet · detail every file first"
 #: After an Egeria-led Folder Survey and no walk of RE's own: the survey ran, but it keeps counts, not a file list (W51).
-EGERIA_COUNTS_ONLY_WORDS = ("Egeria's survey reports counts, not files · Measure beside Egeria's survey to list them, "
+EGERIA_COUNTS_ONLY_WORDS = ("Egeria's survey reports counts, not files · detail every file to list them, "
                             "then profile")
 
 

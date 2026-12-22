@@ -41,7 +41,7 @@ const VIEW = (coverage) => ({ state: 'measured', reach: RE, leads: RE.surveyor, 
 const STEP = (id, label, kind = 'analysis') => ({ id, n: 0, label, kind, cost_words: 'reads every file', estimate: { words: 'not measured yet' } });
 const STAGE_SURVEYS = { rule: 'any survey can run at any stage', threshold_minutes: 10, stages: [
   { stage: 'scouting', label: 'Scouting', default: true, ask: false, estimate: { words: 'not measured yet' },
-    steps: [STEP('check', 'Check', 'check'), STEP('walk', 'Walk the folders (names, sizes and times only)', 'press')] },
+    steps: [STEP('check', 'Check', 'check'), STEP('walk', 'Detail every file (names, sizes and times only)', 'press')] },
   { stage: 'assessment', label: 'Assessment', default: false, ask: false, estimate: { words: 'not measured yet' },
     steps: [STEP('hashes', 'Content hashes', 'press'), STEP('suggest', 'Layout suggestions (from names)'), STEP('layout', 'Layout conformance'),
       STEP('permissions', 'Permissions'), STEP('duplicates', 'Duplicate files'), STEP('activity', 'File activity')] }] };
@@ -125,7 +125,7 @@ test('a caller who may not sees the cap and the reason, never the press', async 
   assert.equal(line(host).dataset.fsHashOverride, 'refused');
   assert.match(text(line(host)), new RegExp(`Going beyond the limits: ${why.replace(/[.?]/g, '\\$&')}`));
   assert.equal(host.querySelector('[data-fs-hash-override-act]'), null);
-  assert.match(text(host.querySelector('[data-fs-stage-step="hashes"] [data-fs-step-coverage]')), /capped: covers 5% of bytes/, 'the cap is said on the step');
+  assert.match(text(host.querySelector('[data-fs-stage-step="hashes"] [data-fs-step-result]')), /capped: covers 5% of bytes/, 'the cap is said on the step');
 });
 
 test('a pass running now shows its line and a Cancel that posts the cancel', async () => {

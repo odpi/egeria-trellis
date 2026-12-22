@@ -28,3 +28,14 @@ test('no stored login known: nothing is added', () => {
   const { text } = credentialLineText(CAP({ stored_login: '' }), '', 61, 3);
   assert.doesNotMatch(text, /stored login/);
 });
+
+test('a count the probe did not keep is "not recorded", never 0 of 0', () => {
+  const cap = CAP({ connected_as: 'surveyor' });
+  delete cap.schema_visible; delete cap.schema_total;
+  const a = credentialLineText(cap, '', 61, 61);
+  assert.match(a.text, /schemas it sees: not recorded, SELECT on 61 of 61 relations$/);
+  assert.equal(a.thin, false);
+  const b = credentialLineText(CAP(), '', undefined, undefined);
+  assert.match(b.text, /relations it can read: not recorded/);
+  assert.doesNotMatch(a.text + b.text, /0 of 0/);
+});

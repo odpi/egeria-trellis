@@ -136,6 +136,7 @@ def list_activity(
     intent: str | None = Query(None),
     operation: str | None = Query(None),
     status: str | None = Query(None),
+    status_not: str | None = Query(None),
     since: str | None = Query(None),
     limit: int = Query(200, ge=0, le=1000),
 ) -> list[dict]:
@@ -148,6 +149,7 @@ def list_activity(
         intent=intent,
         operation=operation,
         status=status,
+        status_not=status_not,
         since=since,
         limit=limit,
         keep=_viewer(registry).may_see_row,
@@ -366,6 +368,10 @@ def get_activity_entry(entry_id: str) -> dict:
     entry = _entry(_registry(), entry_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="Activity entry not found")
+    if entry.get("entity_type") == "database" and entry.get("status") not in ("ok", "success"):
+        from resource_explorer.credential_check import run_login_failure
+
+        entry = {**entry, "login_failure": run_login_failure(entry.get("detail"))}
     return entry
 
 

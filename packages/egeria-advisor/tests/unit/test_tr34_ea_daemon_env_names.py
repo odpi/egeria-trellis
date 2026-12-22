@@ -1,6 +1,6 @@
 """TR-34 (ruling RULING-RE-SERVICE-ACCOUNT-ENV-NAMES-2026-11-17 §4 + addendum): EA's service account is
 EA_DAEMON_USER_ID / EA_DAEMON_USER_PASSWORD.
-- The old EGERIA_USER / EGERIA_PASSWORD are read for one release, with a warning, and removed after 6.3; the new
+- The old EGERIA_USER / EGERIA_PASSWORD are still read in 6.4, with a warning; the new
   name wins.
 - The built-in "garygeeke"/"secret" default is gone: unset, the service paths refuse in words.
 - EA never lets pyegeria fill an identity from its own settings: a client with no token and no credential of its
@@ -54,10 +54,10 @@ def test_the_old_names_alone_still_work_with_one_warning_naming_both(clean, warn
     s = _settings()
     _settings()                                     # a second read warns no more
     assert (s.daemon_user_id, s.daemon_user_password) == ("egeriaadvisornpa", "old-secret")
-    said = [m for m in warnings if "deprecated" in m]
+    said = [m for m in warnings if "old name" in m]
     assert len(said) == 2
-    assert any("EGERIA_USER is deprecated" in m and "EA_DAEMON_USER_ID" in m for m in said)
-    assert any("EGERIA_PASSWORD is deprecated" in m and "EA_DAEMON_USER_PASSWORD" in m for m in said)
+    assert any("EGERIA_USER is an old name" in m and "EA_DAEMON_USER_ID" in m for m in said)
+    assert any("EGERIA_PASSWORD is an old name" in m and "EA_DAEMON_USER_PASSWORD" in m for m in said)
     assert not any("old-secret" in m or "egeriaadvisornpa" in m for m in said)        # names only
 
 
@@ -78,7 +78,7 @@ def test_the_old_name_in_the_env_file_is_seen(clean, tmp_path, monkeypatch):
     (tmp_path / ".env").write_text("EGERIA_USER=egeriaadvisornpa\n")
     monkeypatch.chdir(tmp_path)
     assert cfg.warn_old_daemon_names() == [
-        "EGERIA_USER is deprecated for EA's service account and is removed after 6.3: set EA_DAEMON_USER_ID "
+        "EGERIA_USER is an old name for EA's service account and will stop working in a later release: set EA_DAEMON_USER_ID "
         "instead (using EGERIA_USER for now)"]
 
 

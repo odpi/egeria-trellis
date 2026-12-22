@@ -15,7 +15,7 @@
  * problem — it lives in format.js, which nothing here or in app.js needs to
  * import back — so it is imported normally.
  */
-import { whenMs, houseTime } from '/static/trellis-ui/format.js';
+import { whenMs, houseTime, fmtBytesDecimal, plainWords, measureLabel } from '/static/trellis-ui/format.js';
 
 /** Fact states, from surveyors/result_status.py. */
 export const MEASURED = 'measured';
@@ -102,10 +102,16 @@ export function scalarMeasures(value, max = 6) {
       if (pairs.length >= max) break;
       continue;
     }
+    // A size reads as a size, and a long count with its thousands marked: "total size 40.7 GB", "files 31,071".
+    if (typeof v === 'number' && (/_bytes$/.test(k) || (Number.isInteger(v) && Math.abs(v) >= 1000 && !/(^|_)(year|port|id)$/.test(k)))) {
+      pairs.push(`${measureLabel(k)} ${/_bytes$/.test(k) ? fmtBytesDecimal(v) : v.toLocaleString('en-US')}`);
+      if (pairs.length >= max) break;
+      continue;
+    }
     // A stored time reads in the house format, never raw ISO with microseconds (quality-screens read, item 8).
     const shown = typeof v === 'boolean' ? (v ? 'yes' : 'no') : (houseTime(v) || String(v));
     if (shown.length > 60) continue;
-    pairs.push(`${k.replace(/_/g, ' ')} ${shown}`);
+    pairs.push(`${measureLabel(k)} ${shown}`);
     if (pairs.length >= max) break;
   }
   return pairs.join(' · ');
@@ -214,7 +220,7 @@ export function readEnvelope(entry, env, esc, tnum) {
   const facts = (env && env.facts) || [];
   const known = facts.filter((f) => f.is_known);
   const lines = {
-    answer: '', caveat: '', sources: [], lastRun: '', canRun: [],
+    answer: '', caveat: '', plainCaveat: '', sources: [], lastRun: '', canRun: [],
     // Analyses that measured something but have no written summary, so the
     // answer line above is raw measures. Named, because the fix is a
     // headline_reader on that analysis and nobody can act on "somewhere".
@@ -267,11 +273,11 @@ export function readEnvelope(entry, env, esc, tnum) {
     if (f.state === NOTHING_FOUND && !f.headline && !prose(f)) {
       // A measured zero. Said in words, because the bare number reads as
       // "we didn't look".
-      sentence = tnum(esc(`${f.analysis_id} ran and found nothing.`));
+      sentence = 'Resource Explorer looked, and found nothing.';
     } else if (f.headline) {
       // A library step's headline is already one line, "<state> · <what it measured>": cutting it at the first " · "
       // left the bare state word as the answer (F22). It shows whole, as its step line does.
-      sentence = answerHtml(f.library ? f.headline : firstSentence(f.headline), esc, tnum);
+      sentence = answerHtml(plainWords(f.library ? f.headline : firstSentence(f.headline)), esc, tnum);
     } else {
       const p = prose(f);
       if (p) {
@@ -281,7 +287,7 @@ export function readEnvelope(entry, env, esc, tnum) {
         // from a `verdict` field rather than from the first word of a
         // sentence.
         const verdict = f.value && f.value.verdict;
-        const pOne = firstSentence(p);
+        const pOne = plainWords(firstSentence(p));
         sentence = verdict
           ? `<strong class="font-semibold">${esc(cap(String(verdict)))}</strong> — ${tnum(esc(pOne))}`
           : tnum(esc(pOne));
@@ -383,15 +389,30 @@ export function readEnvelope(entry, env, esc, tnum) {
   if (hiddenUnwritten.length) {
     lines.caveat = `${lines.caveat} ${hiddenUnwritten.join(', ')} ${
       hiddenUnwritten.length === 1 ? 'has' : 'have'} no written summary and ${
-      hiddenUnwritten.length === 1 ? 'is' : 'are'} not shown here — see Survey & analyses.`.trim();
+      hiddenUnwritten.length === 1 ? 'is' : 'are'} not shown here — see the survey tab.`.trim();
   }
+
+  // The same limits in plain words, for the row itself: what a reader must know before using the answer, with no
+  // analysis named. `caveat` keeps every note in full, for "why is this here", the chat and "copy as evidence".
+  const has = (state) => facts.some((f) => f.state === state);
+  const plain = [];
+  // What the login could see is part of the answer, so that note is shown whole.
+  for (const f of facts) if (f.state === 'measured_within_credential_scope' && f.note) plain.push(f.note);
+  if (has(PARTIAL)) plain.push('This covers only part of what was asked.');
+  if (has(NOT_ESTABLISHED)) {
+    plain.push(known.some((f) => f.state !== NOT_ESTABLISHED) ? 'Part of this could not be established.'
+      : 'Resource Explorer looked, but could not establish an answer.');
+  }
+  if (known.length && unrun.length) plain.push('Part of this has not been run, so the answer is partial.');
+  if (known.some((f) => f.evidence_only)) plain.push('Offered as evidence for a judgement, not as the judgement.');
+  lines.plainCaveat = [...new Set(plain)].join(' ');
 
   // One line per Analytic Library step the question names, beside RE's own (leg 3): the lead's line is the answer above,
   // so only the others get one. Each carries its own run time and whether its Re-run would be accepted.
   lines.stepLines = facts.filter((f) => f.library && f.analysis_id !== primaryId).map((f) => ({
     id: f.analysis_id,
     sentence: f.is_known
-      ? (f.headline || (f.state || '').replace(/_/g, ' '))
+      ? (plainWords(f.headline) || (f.state || '').replace(/_/g, ' '))
       // A fact's note is already in the row's caveat, attributed to it, so the step line gives the state in words
       // and does not say the note a second time (Q-0073: "surveyed by runs that predate per-step recording", twice).
       : (f.state === NEVER_RUN ? 'not yet run' : ((f.state || '').replace(/_/g, ' ') || 'state not recorded')),
@@ -407,7 +428,7 @@ export function readEnvelope(entry, env, esc, tnum) {
   // (DESIGN-VALUE-PROFILE-SCREEN-2026-10-30 §5). Library steps already have theirs in stepLines.
   const buttonId = ((entry && entry.analysis_ids) || [])[0];
   lines.numbersLines = facts.filter((f) => f.is_known && !f.library && f.numbers_at_level && f.analysis_id !== buttonId)
-    .map((f) => ({ id: f.analysis_id, sentence: f.headline || '' }));
+    .map((f) => ({ id: f.analysis_id, sentence: plainWords(f.headline) }));
   // The Re-run on the row runs the question's first analysis: its own gate, the one the Survey & analyses list uses.
   const first = facts.find((f) => entry && entry.analysis_ids && f.analysis_id === entry.analysis_ids[0]);
   lines.rerun = first ? { runnable: first.runnable, reason: first.runnable_reason || '' } : { runnable: undefined, reason: '' };

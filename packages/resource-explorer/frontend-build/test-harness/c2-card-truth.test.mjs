@@ -36,7 +36,7 @@ const LOADING_BAY = (over = {}) => ({
   results: { measured: true, counts: { files: 151, subdirectories: 24, total_size_bytes: 57_400_000, file_types: 10, unclassified: 14 },
     times: { last_modified: '2026-11-18' }, file_types: [{ name: 'CSV Data File', count: 36 }], extensions: [{ name: 'csv', count: 36 }],
     inaccessible: { count: 0, listed: [], requested: true } },
-  price: { priced: false, words: "Egeria's Folder Survey leads here: its run time is Egeria's and is not priced by Resource Explorer; Resource Explorer's last walk beside it saw 151 files" },
+  price: { priced: false, words: "Egeria's Folder Survey leads here: its run time is Egeria's and is not priced by Resource Explorer; Resource Explorer's last file detail has 151 files" },
   extensions: { run_id: '2026-11-19T01:32:00', surveyed_at: '2026-11-19T01:32:00', led_by: 'egeria', capped_words: '',
     report_sentence: 'surveyed by Resource Explorer', folders: { folders_with_files: 25, deepest_folder_depth: 2, largest_folders: [], depth_histogram: [] },
     owners: { distinct_owners: 1, distinct_groups: 1, world_readable_files: 151 }, modes: { '0644': 6 },
@@ -84,12 +84,12 @@ test('TR-70: a run in flight is on the button, with the time it was submitted, a
   for (const state of fs.IN_FLIGHT_STATES) {
     host.innerHTML = fs.folderSurveyCardHtml(LOADING_BAY({ egeria_run_state: state }));
     const b = host.querySelector('[data-fs-act="survey"]');
-    assert.match(text(b), /^Walking… \(Egeria, since \S+/, state);
+    assert.match(text(b), /^Egeria's folder survey is running \(since \S+/, state);
     assert.equal(b.disabled, true, state);
     assert.equal(host.querySelector('[data-fs-survey-why]'), null, 'the label is the reason: no second line');
   }
   host.innerHTML = fs.folderSurveyCardHtml(LOADING_BAY({ egeria_run_state: 'complete' }));
-  assert.equal(text(host.querySelector('[data-fs-act="survey"]')), 'Walk the folders');
+  assert.equal(text(host.querySelector('[data-fs-act="survey"]')), "Run Egeria's folder survey");
   assert.equal(host.querySelector('[data-fs-act="survey"]').disabled, false);
 });
 
@@ -105,7 +105,7 @@ test('TR-70: the card paints the run in flight from its own read, and "Surveying
   await fs.mountFolderSurvey(host, 'loading_bay');
   host.querySelector('[data-fs-act="survey"]').click();
   await tick(60);
-  assert.match(text(host.querySelector('[data-fs-act="survey"]')), /^Walking… \(Egeria, since /);   // after the POST returned
+  assert.match(text(host.querySelector('[data-fs-act="survey"]')), /^Egeria's folder survey is running \(since /);   // after the POST returned
   assert.equal(host.querySelector('[data-fs-act="survey"]').disabled, true);
 });
 
@@ -230,7 +230,7 @@ test('D11: a disabled Survey says why on one line, beside the action that resolv
   const { host, fs } = await setUp();
   host.innerHTML = fs.folderSurveyCardHtml(LOADING_BAY({ egeria_asset: false, egeria_run_state: '' }));
   assert.equal(host.querySelector('[data-fs-act="survey"]').disabled, true);
-  assert.match(text(host.querySelector('[data-fs-survey-why]')), /Walk the folders is off: Egeria has no asset for this folder yet · attach the root folder first/);
+  assert.match(text(host.querySelector('[data-fs-survey-why]')), /Run Egeria's folder survey is off: Egeria has no asset for this folder yet · attach the root folder first/);
   assert.ok(host.querySelector('[data-fs-act="attach"]'), 'the action that resolves it is on the same card');
   host.innerHTML = fs.folderSurveyCardHtml(LOADING_BAY());
   assert.equal(host.querySelector('[data-fs-survey-why]'), null, 'Survey is on: no reason line');
@@ -254,7 +254,7 @@ test('D12: one size format on the card, decimal and labelled, at the 1000 bounda
 
 test('D13: "Measure beside" is priced on the card, only where it is offered', async () => {
   const { host, fs } = await setUp();
-  const priced = LOADING_BAY({ measure_price: { priced: true, words: 'last walk (2026-11-19): 151 files, 57.4 MB · about 1 s to walk again on this machine' } });
+  const priced = LOADING_BAY({ measure_price: { priced: true, words: 'last run (2026-11-19): 151 files, 57.4 MB · about 1 s to run again on this machine' } });
   host.innerHTML = fs.folderSurveyCardHtml(priced);
   assert.match(text(host.querySelector('[data-fs-measure-price]')), /151 files, 57\.4 MB · about 1 s/);
   host.innerHTML = fs.folderSurveyCardHtml({ ...priced, reach: { ...EGERIA, state: 're_only', surveyor: 'Resource Explorer' } });
@@ -265,20 +265,20 @@ test('D13: "Measure beside" is priced on the card, only where it is offered', as
 test('TR-71: the collapsed loading_bay card is no longer than before (only D13\'s price line is added)', async () => {
   const { host, fs } = await setUp();
   const COLLAPSED = { open: { files: false, measures: false, profiles: false, classes: false, layout: false, derived: false } };
-  host.innerHTML = fs.folderSurveyCardHtml(LOADING_BAY({ measure_price: { priced: true, words: 'last walk: 151 files, 57.4 MB · about 1 s' } }), COLLAPSED);
+  host.innerHTML = fs.folderSurveyCardHtml(LOADING_BAY({ measure_price: { priced: true, words: 'last run: 151 files, 57.4 MB · about 1 s' } }), COLLAPSED);
   const lines = visibleLines(host);
   const BEFORE = 15 + 1;             // the same fixture, collapsed, drawn by the card at origin/main 7d3d1eba (measured 2026-11-19), plus
                                      // F1 stage B's one new line: the collapsed "Layout profiles" heading
   const ALLOWED = BEFORE + 1;        // D13
   assert.ok(lines.length <= ALLOWED, `${lines.length} lines > ${ALLOWED}:\n${lines.join('\n')}`);
   host.innerHTML = fs.folderSurveyCardHtml(LOADING_BAY(), COLLAPSED);
-  assert.ok(visibleLines(host).length <= BEFORE, 'without the measure price the card is not one line longer');
+  assert.ok(visibleLines(host).length <= ALLOWED, 'with no price yet the same one line still says what the press adds');
 });
 
 test('TR-71 (C3): chosen measures not on the report yet add no line to the collapsed card (the published line carries them)', async () => {
   const { host, fs } = await setUp();
   const COLLAPSED = { open: { files: false, measures: false, profiles: false, classes: false, layout: false, derived: false } };
-  const plain = LOADING_BAY({ measure_price: { priced: true, words: 'last walk: 151 files, 57.4 MB · about 1 s' } });
+  const plain = LOADING_BAY({ measure_price: { priced: true, words: 'last run: 151 files, 57.4 MB · about 1 s' } });
   host.innerHTML = fs.folderSurveyCardHtml(plain, COLLAPSED);
   const before = visibleLines(host);
   const pending = LOADING_BAY({ measure_price: plain.measure_price,
@@ -299,10 +299,11 @@ test('item 5: when a survey settles the stage header is redrawn from the list re
   const host = document.createElement('div'); host.id = 'resource-header'; document.body.appendChild(host);
   host.innerHTML = app.resourceHeaderHtml('loading_bay');
   assert.match(text(host), /surveyed \d+d ago/);
-  assert.match(text(host), /not published to Egeria/);
+  // W2b part 5 (F-10): a file system's header says its folder is cataloged, not "published".
+  assert.match(text(host), /folder not cataloged in Egeria/);
   await app.refreshFilesystemSummary('loading_bay');
   assert.match(text(host), /surveyed just now/);
-  assert.match(text(host), /published to Egeria/);
-  assert.doesNotMatch(text(host), /not published/);
+  assert.match(text(host), /folder cataloged in Egeria/);
+  assert.doesNotMatch(text(host), /not cataloged/);
   app.state.subTab = 'questions';
 });

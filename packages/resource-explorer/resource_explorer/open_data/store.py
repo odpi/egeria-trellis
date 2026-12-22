@@ -144,9 +144,12 @@ class OpenDataStore:
                  imported_by, now(), work_list_slug, repo_slug))
 
     def datasets_in_work_list(self, work_list_slug: str) -> list[dict]:
+        """The datasets on a work list: those imported into it, and those RE already held that were added to it later (its members).
+        `open_data.work_list_slug` names only the list a dataset was FIRST imported into."""
         with self._conn() as conn:
-            rows = conn.execute("SELECT * FROM open_data WHERE work_list_slug = ? ORDER BY imported_at, slug",
-                                (work_list_slug,)).fetchall()
+            rows = conn.execute("SELECT * FROM open_data WHERE work_list_slug = ? OR slug IN"
+                                " (SELECT entity_slug FROM work_list_members WHERE work_list_slug = ? AND entity_type = 'open_data')"
+                                " ORDER BY imported_at, slug", (work_list_slug, work_list_slug)).fetchall()
         return [self._dataset(r) for r in rows]
 
     def update_scouted(self, slug: str, row: dict, retrieved_at: str) -> None:
