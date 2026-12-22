@@ -348,3 +348,29 @@ def test_the_newest_hash_pass_is_kept_however_many_lighter_walks_follow(world):
         registry.add_filesystem_walk_files("share", f"2027-01-0{i + 1}T00:00:00", [{**row, "hash_state": "hashing_off", "content_hash": ""}])
     runs = [r["run_id"] for r in registry.list_filesystem_walk_runs("share")]
     assert len(runs) == we.WALK_RUNS_KEPT + 1 and runs[-1] == kept
+
+
+@pytest.mark.parametrize("lighter_walk_after", [False, True])
+def test_a_capped_pass_stored_before_coverage_was_still_says_why_and_is_offered(world, monkeypatch, lighter_walk_after):
+    """A pass from before 2026-12-15 carries no coverage: the page said "0 files hashed", gave no reason and offered nothing."""
+    from resource_explorer import folder_survey_view as fsv
+
+    registry, client, headers, _root = world
+    _capped_walk(registry, client, headers)
+    whole = fsv.extensions_view(registry, "share")["hashing"]["coverage"]
+    assert whole["state"] == "capped"
+    listed = registry.list_filesystem_surveys
+
+    def as_stored_then(slug):
+        rows = listed(slug)
+        for r in rows:
+            ((r["survey_data"].get("walk_extensions") or {}).get("hashing") or {}).pop("coverage", None)
+        return rows
+
+    if lighter_walk_after:
+        client.post("/api/filesystems/share/folder-survey", headers=headers(CURATOR, "curator"), json={"queued": True})
+        _execute_one(registry)
+    monkeypatch.setattr(registry, "list_filesystem_surveys", as_stored_then)
+    got = fsv.extensions_view(registry, "share")["hashing"]
+    assert got["coverage"] == whole and ("from_walk" in got) is lighter_walk_after
+    assert client.get("/api/filesystems/share/hash-beyond-limits", headers=headers(CURATOR, "curator")).json()["offered"] is True

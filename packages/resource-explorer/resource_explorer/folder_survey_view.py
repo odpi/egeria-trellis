@@ -171,9 +171,11 @@ def _hashing(ext: dict, carriers: list[dict], registry, slug: str) -> dict | Non
     """The hashing summary to show: the newest walk's own when it hashed, else the newest earlier walk's that did and
     whose rows are still kept, with `from_walk` (that walk's time). A lighter walk never hides an earlier hash pass."""
     own = ext.get("hashing")
-    if own and not own.get("off"):
+    if own and own.get("coverage"):
         return own
     kept = registry.newest_filesystem_hash_pass(slug)
+    if own and not own.get("off"):
+        return _covered(own, registry, slug, kept if kept and kept["is_newest"] else None)
     if kept is None:
         return own
     for r in carriers:
@@ -182,8 +184,22 @@ def _hashing(ext: dict, carriers: list[dict], registry, slug: str) -> dict | Non
         run = found.get("run_id") or sd.get("surveyed_at") or r.get("surveyed_at") or ""
         h = found.get("hashing")
         if run == kept["run_id"] and h and not h.get("off"):
-            return {**h, "from_walk": run}
+            return {**_covered(h, registry, slug, kept), "from_walk": run}
     return own
+
+
+def _covered(hashing: dict, registry, slug: str, run: dict | None) -> dict:
+    """A hashing summary with its coverage. A pass stored before the coverage was (2026-12-15) has none, and the page would
+    then say "0 files hashed" with no reason and never offer to go beyond the limits: it is counted from the pass's rows."""
+    if hashing.get("coverage") or run is None:
+        return hashing
+    from resource_explorer.surveyors.filesystem import walk_extensions as we
+
+    hashed_files, hashed = registry.filesystem_walk_state_totals(slug, run["run_id"], we.HASHED)
+    return {**hashing, "coverage": we.coverage_of_totals(
+        files=int(run["files"]), total=int(run["bytes"]), hashed_files=hashed_files, hashed=hashed,
+        over_budget=int(run.get("over_budget") or 0),
+        unreadable=registry.filesystem_walk_state_totals(slug, run["run_id"], we.UNREADABLE)[0])}
 
 
 def extensions_view(registry, slug: str) -> dict | None:

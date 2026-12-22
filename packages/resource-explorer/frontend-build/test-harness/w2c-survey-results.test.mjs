@@ -113,6 +113,7 @@ for (const [id, name, view, state, words] of [
   ['hashes', 'every file was unreadable', HASHED({ hashed_files: 0, unreadable_files: 3, coverage: { state: 'full', files: 3, words: 'full: 3 unreadable' } }), 'cannot', /3 unreadable/],
   ['hashes', 'every file was unreadable, saved by an older version', HASHED({ hashed_files: 0, unreadable_files: 3 }), 'cannot'],
   ['hashes', 'there was no file', HASHED({ hashed_files: 0, coverage: { state: 'full', files: 0, words: 'full' } }), 'none'],
+  ['hashes', 'the time ran out before the first file', HASHED({ hashed_files: 0, over_budget_files: 9, coverage: { state: 'capped', files: 1200, files_hashed: 0, percent_bytes: '0%', words: 'x' } }), 'part', /^stopped at its limit · hashed 0 of 1,200 files, 0% of the bytes$/],
   ['hashes', 'some files were hashed', HASHED({ hashed_files: 2, unreadable_files: 1 }), 'found'],
   ['heads', 'the walk stopped at its limit', { narrative_heads: { at: '2026-12-14T15:23:00', files_read: 1000, folders: 9, stopped: true } }, 'part', /stopped at its read limit/],
 ]) {
@@ -126,6 +127,17 @@ for (const [id, name, view, state, words] of [
     assert.equal(HAS_RESULT.has('cannot') || HAS_RESULT.has('failed'), false);
   });
 }
+
+test('Duplicate files says to run Content hashes first when there is none to compare', async () => {
+  await dom();
+  const { stepResult } = await import('/static/next/fs-step-results.js');
+  const step = STEP('duplicates', 'Duplicate files', 'analysis', { analysis_id: 'fs_duplicates' });
+  const dup = (run, hashing) => ({ derived: { steps: [D('fs_duplicates', run, run ? [R('not_established', 'an older wording')] : [])] }, extensions: { hashing } });
+  assert.deepEqual(stepResult(dup('2026-12-14T15:23:00', { off: true }), step), { state: 'cannot', words: 'not compared yet · run Content hashes first', at: '2026-12-14T15:23:00' });
+  assert.equal(stepResult(dup('', { off: true }), step).words, 'not run · run Content hashes first');
+  assert.equal(stepResult(dup('2026-12-14T15:23:00', { hashed_files: 0 }), step).words, 'not compared yet · run Content hashes first');
+  assert.equal(stepResult(dup('2026-12-14T15:23:00', { hashed_files: 5 }), step).words, 'an older wording');
+});
 
 test('a step that found nothing and could not establish another measure says both', async () => {
   await dom();
