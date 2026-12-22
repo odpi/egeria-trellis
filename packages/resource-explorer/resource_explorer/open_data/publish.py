@@ -104,21 +104,27 @@ def origin_body(ds: dict) -> dict | None:
 
 def measured_scope(registry, slug: str) -> dict | None:
     """What the newest stored scope check (`od_scope`) found in the data: {"period": found or None, "at_least",
-    "bounds": the latitude and longitude limits or None, "measured_at"}; None when it has not run or found neither."""
+    "bounds": the latitude and longitude limits or None, "measured_at"}; None when it has not run, found neither, or
+    could not be read (`_measured`, which says which)."""
+    return _measured(registry, slug)[0]
+
+
+def _measured(registry, slug: str) -> tuple[dict | None, str]:
+    """(the measurement or None, "" or why the stored result could not be read)."""
     try:
         _, rows = registry.query_step_annotations(ENTITY_TYPE, slug, SCOPE_ANALYSIS)
-    except Exception:  # noqa: BLE001 -- no stored measurement is said as none, and the stated scope is published
-        return None
+    except Exception as exc:  # noqa: BLE001 -- said in the publish step, never read as "not measured"
+        return None, f"the stored scope result could not be read: {exc}"[:200]
     if not rows:
-        return None
+        return None, ""
     measures = ((rows[0].get("detail") or {}).get("additionalProperties") or {}).get("measures") or {}
     period = measures.get("period") or {}
     found = period.get("found") if isinstance(period.get("found"), dict) else None
     bounds = ((measures.get("place") or {}).get("found") or {}).get("bounds") or None
     if not found and not bounds:
-        return None
+        return None, ""
     return {"period": found, "at_least": bool(period.get("at_least")), "bounds": bounds,
-            "measured_at": str(rows[0].get("measured_at") or "")[:10]}
+            "measured_at": str(rows[0].get("measured_at") or "")[:10]}, ""
 
 
 _BOUND_KEYS = (("min_latitude", "minLatitude"), ("max_latitude", "maxLatitude"),
@@ -145,7 +151,7 @@ def scope_body(ds: dict, measured: dict | None = None) -> dict | None:
     if period:
         extra["period"] = period
         parts = re.split(r"\s+to\s+", period)
-        if not measured and len(parts) == 2 and all(_ISO.match(p.strip()) for p in parts):
+        if not (measured or {}).get("period") and len(parts) == 2 and all(_ISO.match(p.strip()) for p in parts):
             props["dataCoverageStartTime"], props["dataCoverageEndTime"] = (_iso(parts[0]), _iso(parts[1]))
     if measured:
         found, bounds, typed = measured.get("period"), measured.get("bounds") or {}, []
@@ -202,13 +208,21 @@ def publish_dataset(store: OpenDataStore, ds: dict, port: EgeriaPort, *, registr
     if not guid:
         guid = port.create_asset(asset_body(ds))
     step("asset", "reused" if reused else "created", f"{ASSET_TYPE} {qn}")
-    measured = measured_scope(registry, ds["slug"])
-    had_scope = reused and bool(port.read_back(guid).get("has_data_scope"))
+    measured, unread = _measured(registry, ds["slug"])
+    had_scope = port.read_back(guid).get("has_data_scope") if reused else False
     scope_words = (f"DataScope carries the coverage measured from the data ({measured.get('measured_at') or 'undated'}),"
                    " with what the portal states beside it" if measured
-                   else "DataScope carries the coverage as the portal stated it · not yet measured from the data")
+                   else f"DataScope carries the coverage as the portal stated it · {unread or 'not yet measured from the data'}")
     for name, builder, call in (("origin", origin_body, port.add_origin),
                                 ("scope", lambda d: scope_body(d, measured), port.update_scope if had_scope else port.add_scope)):
+        if name == "scope" and had_scope is None:
+            step(name, "failed", "could not tell whether the asset already carries a DataScope · nothing written")
+            continue
+        if name == "scope" and had_scope and not measured:
+            # Only a measurement replaces a DataScope already there: the stated scope never overwrites a measured one.
+            step(name, "not_written", "a DataScope is already on the asset and " + (unread or "no measurement is stored here")
+                 + " · left as it is")
+            continue
         body = builder(ds)
         if body is None:
             step(name, "not_written", "the publisher's name is not reported by this source" if name == "origin"
@@ -312,6 +326,12 @@ class PyegeriaPort:
         props = (got.get("properties") or {}) if isinstance(got, dict) else {}
         type_name = (header.get("type") or {}).get("typeName") or ""
         classes = sorted((c.get("classificationName") or "") for c in (header.get("classifications") or []))
+        from resource_explorer.catalogue_gateway import UnreadableClassification, classifications_named
+
+        try:     # Egeria answers DataScope in its own header field (elementHeader.dataScope), not in the list
+            has_scope: bool | None = bool(classifications_named({"elementHeader": header}, "DataScope"))
+        except UnreadableClassification:
+            has_scope = None
         extra = props.get("additionalProperties") or {}
         ok = header.get("guid") == guid and type_name == ASSET_TYPE
         return {"matched": ok, "why": "" if ok else f"Egeria answered with {header.get('guid') or 'no element'} / {type_name or 'no type'}",
@@ -319,4 +339,4 @@ class PyegeriaPort:
                 "classifications": classes, "licence_id": extra.get("licenceId", ""),
                 "origin": next((c.get("classificationProperties", {}).get("owner", "") for c in (header.get("classifications") or [])
                                 if c.get("classificationName") == "DigitalResourceOrigin"), ""),
-                "has_data_scope": "DataScope" in classes}
+                "has_data_scope": has_scope}

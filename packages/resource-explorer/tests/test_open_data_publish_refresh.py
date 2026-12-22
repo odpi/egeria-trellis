@@ -347,3 +347,57 @@ def test_a_datascope_already_on_the_asset_is_replaced_not_added_again(store, one
     assert update["class"] == "UpdateClassificationRequestBody" and update["mergeUpdate"] is False
     assert "scope" not in [c[0] for c in egeria.calls]
     assert next(s for s in proof["steps"] if s["step"] == "scope")["outcome"] == "updated"
+
+
+def _real_read_back(header):
+    """PyegeriaPort.read_back over an Egeria-shaped answer, with no Egeria: the asset client is a stand-in."""
+    port = object.__new__(publish.PyegeriaPort)
+    port._assets = type("Assets", (), {"get_asset_by_guid": lambda self, guid, body=None, output_format="": {
+        "elementHeader": {"guid": guid, "type": {"typeName": "DataSet"}, **header},
+        "properties": {"qualifiedName": "OpenData::x", "additionalProperties": {"licenceId": "cc-by"}}}})()
+    return port.read_back("g1")
+
+
+def test_the_real_read_back_finds_datascope_in_its_own_header_field():
+    scope = {"class": "ElementClassification", "classificationName": "DataScope",
+             "classificationProperties": {"dataCoverageStartTime": "2011-01-01T00:00:00Z"}}
+    assert _real_read_back({"dataScope": scope})["has_data_scope"] is True
+    assert _real_read_back({})["has_data_scope"] is False
+    assert _real_read_back({"dataScope": {"classificationName": "Retention"}})["has_data_scope"] is None
+
+
+def test_a_datascope_already_there_is_left_when_nothing_is_measured(store, one):
+    _, ds = one
+    egeria = FakeEgeria(held={f"OpenData::{ds['identifier']}": "guid-7"})
+    egeria.assets["guid-7"] = publish.asset_body(ds)
+    proof = publish.publish_dataset(store, ds, egeria)
+    step = next(s for s in proof["steps"] if s["step"] == "scope")
+    assert step["outcome"] == "not_written" and "no measurement is stored here · left as it is" in step["words"]
+    assert not [c for c in egeria.calls if c[0] in ("scope", "scope_update")]
+
+
+def test_a_read_back_that_cannot_tell_writes_no_scope_and_says_so(store, one):
+    import pandas as pd
+
+    _, ds = one
+    _measure(store, ds, pd.DataFrame({"year": [2020, 2021]}))
+    egeria = FakeEgeria(held={f"OpenData::{ds['identifier']}": "guid-7"})
+    egeria.assets["guid-7"] = publish.asset_body(ds)
+    egeria.read_back = lambda guid: {"matched": True, "has_data_scope": None}
+    step = next(s for s in publish.publish_dataset(store, ds, egeria)["steps"] if s["step"] == "scope")
+    assert step["outcome"] == "failed" and "could not tell whether the asset already carries a DataScope" in step["words"]
+
+
+def test_a_stored_result_that_cannot_be_read_is_said_not_read_as_unmeasured(store, one, monkeypatch):
+    _, ds = one
+    monkeypatch.setattr(store.registry, "query_step_annotations", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("locked")))
+    step = next(s for s in publish.publish_dataset(store, ds, FakeEgeria())["steps"] if s["step"] == "scope")
+    assert "the stored scope result could not be read: locked" in step["words"]
+
+
+def test_limits_measured_without_a_period_keep_the_stated_times():
+    ds = {"record": {"extras": [{"key": "temporal_start", "value": "2019-01-01"}, {"key": "temporal_end", "value": "2023-12-31"}]}}
+    body = publish.scope_body(ds, {"period": None, "bounds": {"min_latitude": 1.0, "max_latitude": 2.0}, "measured_at": "2026-12-21"})
+    props = body["properties"]
+    assert props["dataCoverageStartTime"].startswith("2019-01-01") and props["minLatitude"] == 1.0
+    assert props["additionalProperties"]["measuredBy"].endswith("the latitude and longitude limits")
