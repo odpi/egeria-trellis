@@ -99,7 +99,7 @@ def test_two_declared_measures_are_two_generic_rows_with_unit_as_of_confidence_a
     assert set(rows) == {"buckets", "rows_sampled"}
     b, r = rows["buckets"], rows["rows_sampled"]
     assert b["value"] == 2 and b["value_words"] == "2 buckets"            # `buckets[]`: the list, counted
-    assert r["value"] == 1200 and r["value_words"] == "1200 rows"
+    assert r["value"] == 1200 and r["value_words"] == "1,200 rows"
     for row in (b, r):
         assert row["analysis"] == "Example Step X"
         assert row["writes_as"]["words"] == pt.GENERIC_WORDS == "generic measure · no native type declared"

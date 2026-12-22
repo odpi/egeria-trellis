@@ -719,6 +719,8 @@ def _file_data_class_match_results(registry, slug: str) -> dict:
            "matching": file_class_match.matching(run.get("verdicts")) if read else None,
            "privacy_relevant": run.get("privacy_relevant", 0), "proposals": run.get("proposals", 0),
            "data_classes": (run.get("catalog") or {}).get("data_class_count", 0)}
+    if read:
+        out["matching_of"] = f"{out['matching'] or 0:,} of {out['columns']:,} columns match a data class"
     if not read:
         out["_not_measured"] = {"matching": (run.get("catalog") or {}).get("unavailable_reason")
                                 or "Egeria's data classes could not be read"}

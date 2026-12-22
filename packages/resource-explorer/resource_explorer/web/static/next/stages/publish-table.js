@@ -159,7 +159,19 @@ function requestActionHtml(r, signedIn, entityType) {
     <span class="block text-provenance text-ink-muted" data-request-action-feedback></span></span>`;
 }
 
-/** One row; the reason a row cannot publish sits under it, in words. */
+/** A measure's name in words: a field name ("total_size") reads "total size", and one that only repeats its analysis
+ *  ("fs_permissions" of File Permissions) is left out, since its unit says what it counts. The field name is on hover. */
+export function measureName(r) {
+  const plain = (s) => String(s || '').replace(/^(fs|db)_/, '');
+  return plain(r.measure) === plain(r.analysis_id) ? '' : plain(r.measure).replace(/_/g, ' ');
+}
+
+/** Rows with nothing to decide or to read here: nothing goes to Egeria, by this table or another way. They sit below the
+ *  table, closed (F14). A row with a choice already made, or a request to file, stays where it can be acted on. */
+export const nothingToDecide = (r) => !r.publishable && !r.elsewhere && !r.choice && !r.request_action;
+export const NOTHING_FOLD = (n) => `${n} ${n === 1 ? 'measure has' : 'measures have'} nothing to publish`;
+
+/** One row; the reason a row cannot publish sits under it, in words. The choice comes first: at any width it is in view. */
 export function rowHtml(r, signedIn, entityType = 'database') {
   const choiceCell = r.publishable
     ? `${selectorHtml(r, signedIn, entityType)}
@@ -167,19 +179,39 @@ export function rowHtml(r, signedIn, entityType = 'database') {
     : `<span class="text-provenance text-ink-muted" data-no-publish>${esc(KEPT_WORDS)}</span>${r.choice ? `
       <span class="block">${choiceLineHtml(r)}</span>` : ''}`;
   return `<tr class="border-b border-rule align-top" data-publish-row="${esc(r.locator)}">
+    <td class="py-[4px] pr-s2 text-left">${choiceCell}
+      ${!r.publishable && (r.why_not_short || r.why_not) ? `<span class="block max-w-[48ch] text-provenance text-ink-muted" data-why-not title="${esc(r.why_not || '')}">${esc(r.why_not_short || r.why_not)}</span>` : ''}
+      <span class="block text-provenance text-state-warn" data-choice-feedback></span>${requestActionHtml(r, signedIn, entityType)}</td>
     <td class="py-[4px] pr-s2 text-left">${esc(r.analysis)}${r.rows_band ? `<span class="block text-provenance text-ink-muted" data-rows-band>${esc(r.rows_band)}</span>` : ''}</td>
-    <td class="py-[4px] pr-s2 text-left">${esc(r.measure)} <span class="text-provenance text-ink-muted">· ${esc(r.unit)}</span></td>
+    <td class="py-[4px] pr-s2 text-left"><span title="${esc(r.measure)}">${measureName(r) ? `${esc(measureName(r))} <span class="text-provenance text-ink-muted">· ${esc(r.unit)}</span>` : esc(r.unit)}</span></td>
     <td class="py-[4px] pr-s2 text-left">${valueHtml(r)}</td>
     <td class="py-[4px] pr-s2 text-left tnum">${r.as_of ? `${esc(when(r.as_of))}<span class="block text-provenance text-ink-muted" data-as-of-label>as of</span>` : '<span class="text-ink-muted">no as-of</span>'}${
       measuredHtml(r)}</td>
     <td class="py-[4px] pr-s2 text-left">${esc((r.confidence && r.confidence.words) || '')}</td>
     <td class="py-[4px] pr-s2 text-left">${esc(r.scope || '—')}</td>
     <td class="py-[4px] pr-s2 text-left">${writesAsHtml(r)}</td>
-    <td class="py-[4px] pr-s2 text-left">${choiceCell}
-      ${!r.publishable && (r.why_not_short || r.why_not) ? `<span class="block max-w-[48ch] text-provenance text-ink-muted" data-why-not title="${esc(r.why_not || '')}">${esc(r.why_not_short || r.why_not)}</span>` : ''}
-      <span class="block text-provenance text-state-warn" data-choice-feedback></span>${requestActionHtml(r, signedIn, entityType)}</td>
     <td class="py-[4px] text-left">${stateHtml(r)}</td>
   </tr>`;
+}
+
+/** One table of rows. `id` keys the kept column widths: a new column order has a new id, or old widths would land on
+ *  other columns. */
+function gridHtml(rows, signedIn, entityType, id) {
+  return `<div class="min-w-0 max-w-full overflow-x-auto">
+      <table class="mt-s2 w-full border-collapse text-caveat" data-rc-id="${id}" data-publish-grid>
+        <thead><tr class="border-b border-rule-strong text-caps uppercase tracking-caps text-ink-muted">
+          <th class="py-[4px] pr-s2 text-left" style="width:30ch" data-pt-col="choice">Choice</th>
+          <th class="py-[4px] pr-s2 text-left">Analysis</th>
+          <th class="py-[4px] pr-s2 text-left">Measure</th>
+          <th class="py-[4px] pr-s2 text-left" style="width:18ch" data-pt-col="value">Value</th>
+          <th class="py-[4px] pr-s2 text-left">As of</th>
+          <th class="py-[4px] pr-s2 text-left">Confidence</th>
+          <th class="py-[4px] pr-s2 text-left">Scope</th>
+          <th class="py-[4px] pr-s2 text-left">Writes as</th>
+          <th class="py-[4px] text-left">State</th>
+        </tr></thead>
+        <tbody>${rows.map((r) => rowHtml(r, signedIn, entityType)).join('')}</tbody>
+      </table></div>`;
 }
 
 /** The whole table. `table` is the server's answer; null = not read. */
@@ -192,26 +224,16 @@ export function publishTableHtml(table, signedIn, entityType = 'database', slugW
     return `${head}<div class="text-caveat text-ink-muted" data-publish-table-state="empty">${esc(NO_ROWS_WORDS)}</div>`;
   }
   const n = Number(table.chosen || 0);
+  const shown = table.rows.filter((r) => !nothingToDecide(r));
+  const rest = table.rows.filter(nothingToDecide);
   return `${head}
     <div class="text-caveat text-ink-muted" data-publish-table-press>${esc(table.press || '')}
       · <span class="tnum" data-publish-table-chosen>${n}</span> chosen to publish
       ${entityType === 'database' ? '· <button type="button" data-publish-table-goto="curate_contents" class="cursor-pointer bg-transparent p-0 text-accent-ink underline">Contents ›</button>' : ''}
       ${signedIn ? '' : `· <span>${esc(SIGN_IN_WORDS)}</span>`}</div>
-    <div class="min-w-0 max-w-full overflow-x-auto" data-publish-table-state="read">
-      <table class="mt-s2 w-full border-collapse text-caveat" data-rc-id="publish-table" data-publish-grid>
-        <thead><tr class="border-b border-rule-strong text-caps uppercase tracking-caps text-ink-muted">
-          <th class="py-[4px] pr-s2 text-left">Analysis</th>
-          <th class="py-[4px] pr-s2 text-left">Measure</th>
-          <th class="py-[4px] pr-s2 text-left" style="width:18ch" data-pt-col="value">Value</th>
-          <th class="py-[4px] pr-s2 text-left">As of</th>
-          <th class="py-[4px] pr-s2 text-left">Confidence</th>
-          <th class="py-[4px] pr-s2 text-left">Scope</th>
-          <th class="py-[4px] pr-s2 text-left">Writes as</th>
-          <th class="py-[4px] pr-s2 text-left" style="width:30ch" data-pt-col="choice">Choice</th>
-          <th class="py-[4px] text-left">State</th>
-        </tr></thead>
-        <tbody>${table.rows.map((r) => rowHtml(r, signedIn, entityType)).join('')}</tbody>
-      </table></div>${entityType === 'filesystem' ? publishChosenHtml(n, signedIn, slugWords) : ''}`;
+    <div data-publish-table-state="read">${shown.length ? gridHtml(shown, signedIn, entityType, 'publish-table-choice-first') : ''}
+      ${rest.length ? `<details data-publish-nothing class="mt-s2"><summary class="cursor-pointer text-caveat text-ink-muted">${esc(NOTHING_FOLD(rest.length))}</summary>
+      ${gridHtml(rest, signedIn, entityType, 'publish-table-nothing')}</details>` : ''}</div>${entityType === 'filesystem' ? publishChosenHtml(n, signedIn, slugWords) : ''}`;
 }
 
 /** The ONE press under a file system's table: Publish chosen measures, and what the last press ended with. */
@@ -235,8 +257,7 @@ export async function renderPublishTable(el, slug, entityType = 'database') {
   el.innerHTML = publishTableHtml(table, signedIn, entityType, lastPress.get(slug) || '');
   // Every column resizes (colresize.js). Value and Choice START wide (an inline width, which a drag replaces), never a
   // min-width: a floor would stop a person narrowing them (review of #1252).
-  const grid = el.querySelector('table[data-publish-grid]');
-  if (grid) enhanceTable(grid);
+  el.querySelectorAll('table[data-publish-grid]').forEach((grid) => enhanceTable(grid));
   bindPublishChosen(el, slug);
   const go = el.querySelector('[data-publish-table-goto]');
   if (go) go.onclick = () => openCurate({ tab: go.dataset.publishTableGoto });

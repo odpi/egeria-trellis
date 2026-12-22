@@ -97,6 +97,7 @@ export const START_WORDS = {
   reachRefused: (sentence) => `The reach check says: ${sentence}. Nothing was surveyed.`,
   reachNotRun: (why) => `The reach check could not run (${why}). Nothing was surveyed.`,
   openSurveyStep: 'Open the Survey card in the workbench',
+  pressReads: 'what this reads',   // the cost of a press that runs other steps first, one press away
   notSurveyedYet: 'Not surveyed yet.',
   notSurveyed: (labels, canOverview) => `Not surveyed yet. ${canOverview ? 'Get a quick overview' : 'Survey it in the workbench'} to count ${labels}.`,
   // W2b part 1 (H-1, H-2): each resource says in one line why it needs you, with one press; the rest is behind "more".
@@ -678,11 +679,12 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
       ? `<button type="button" data-start-take-out ${helpAttr(LINE_HELP.takeOut)} class="max-w-full cursor-pointer whitespace-normal break-words text-left rounded-sm border border-accent bg-transparent px-2 py-[2px] text-caveat text-accent-ink">${esc(act.words)}</button>`
       : `<button type="button" data-start-accept-source ${helpAttr(LINE_HELP.acceptSource)} class="max-w-full cursor-pointer whitespace-normal break-words text-left rounded-sm border border-accent bg-transparent px-2 py-[2px] text-caveat text-accent-ink">${esc(act.words)}</button>`)
     : buttonHtml(card.button);
-  // K-3: a press that runs other steps first says what they cost beside it (the server's `reads`: "Detail every file reads
-  // names, sizes and times: about 12 minutes, as its last run here"), not only in the confirm it opens.
+  // K-3: a press that runs other steps first has what they cost beside it (the server's `reads`: "Detail every file reads
+  // names, sizes and times: about 12 minutes, as its last run here"), not only in the confirm it opens. One closed line:
+  // in full it made such a row three times as tall as its neighbours.
   const b0 = card.button || {};
   const cost = !actPrimary && b0.prerequisites && b0.reads && b0.enabled && !b0.busy && !b0.in_flight
-    ? `<div data-start-press-cost class="mt-[2px] text-provenance text-ink-muted">${esc(b0.reads)}</div>` : '';
+    ? `<details data-start-press-cost class="mt-[2px] text-provenance text-ink-muted"><summary class="cursor-pointer">${esc(START_WORDS.pressReads)}</summary><div data-start-press-reads>${esc(b0.reads)}</div></details>` : '';
   // W2c H6: the two other presses sit under it as small links, not in the fold.
   const small = (attr, help, words) => `<button type="button" ${attr} ${helpAttr(help)} class="cursor-pointer bg-transparent p-0 text-left text-provenance text-accent-ink underline">${esc(words)}</button>`;
   const links = (/data-start-instead/.test(primary) ? '' : small('data-start-open', LINE_HELP.open, START_WORDS.open))
