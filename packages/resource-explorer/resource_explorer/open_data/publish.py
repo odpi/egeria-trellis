@@ -5,14 +5,17 @@ publish is resumable because the asset is read first by its qualifiedName):
   1. the asset: a `DataSet` named `OpenData::<identifier>`, the publisher's identifier as the external identifier,
      the portals it was found on, the licence id (SPDX where the portal gives one) and the terms URL as properties;
   2. the DigitalResourceOrigin classification, naming the publisher (the portal is in the properties);
-  3. the DataScope classification, only when the portal STATES coverage; "coverage not reported by this source" is
-     recorded, never a made-up scope;
+  3. the DataScope classification: the coverage times and latitude and longitude limits RE MEASURED from the data (the
+     newest stored "What does this dataset really cover?" result), marked measured with its date, with what the portal
+     states beside it in the additional properties; with no measurement, only what the portal states; with neither,
+     "coverage not reported by this source" is recorded, never a made-up scope. A DataScope already on the asset is
+     updated, not added again;
   4. the licence: linked to Egeria's licence type for that id when Egeria holds one, else kept as the property and
      said so (no licence type is created here: creating a governance definition is its own approved step);
   5. the read-back by GUID: the type, the qualifiedName, the classifications and the licence property come back.
 
-Everything the publisher stated is marked `stated by the publisher`; what RE measured (the profile) is not published
-here. The Egeria calls go through a port: tests use a fake; `PyegeriaPort` is the real one and has NOT been run
+Everything the publisher stated is marked `stated by the publisher`; what RE measured is marked `measured by Resource
+Explorer` with the day it was measured. Nothing else of the profile is published here. The Egeria calls go through a port: tests use a fake; `PyegeriaPort` is the real one and has NOT been run
 against a live Egeria by the build. The first live publish is the check, on the project owner's word.
 """
 from __future__ import annotations
@@ -31,6 +34,8 @@ QN_PREFIX = "OpenData::"
 LICENSE_TYPE_QN_PREFIX = "LicenseType::"
 ASSET_TYPE = "DataSet"
 STATED = "stated by the publisher"
+MEASURED = "measured by Resource Explorer from the data"
+SCOPE_ANALYSIS = "od_scope"
 
 _ISO = re.compile(r"^\d{4}-\d{2}-\d{2}([T ][\d:.]+Z?)?$")
 
@@ -44,6 +49,7 @@ class EgeriaPort(Protocol):
     def create_asset(self, body: dict) -> str: ...
     def add_origin(self, guid: str, body: dict) -> None: ...
     def add_scope(self, guid: str, body: dict) -> None: ...
+    def update_scope(self, guid: str, body: dict) -> None: ...
     def link_license(self, license_type_guid: str, guid: str, body: dict) -> str: ...
     def read_back(self, guid: str) -> dict: ...
 
@@ -96,21 +102,74 @@ def origin_body(ds: dict) -> dict | None:
                            "organizationPropertyName": "name"}}
 
 
-def scope_body(ds: dict) -> dict | None:
-    """Only what the portal states. Times only when both ends are ISO dates; any other statement of the period or
-    place rides in the classification's additional properties, as the portal worded it."""
+def measured_scope(registry, slug: str) -> dict | None:
+    """What the newest stored scope check (`od_scope`) found in the data: {"period": found or None, "at_least",
+    "bounds": the latitude and longitude limits or None, "measured_at"}; None when it has not run, found neither, or
+    could not be read (`_measured`, which says which)."""
+    return _measured(registry, slug)[0]
+
+
+def _measured(registry, slug: str) -> tuple[dict | None, str]:
+    """(the measurement or None, "" or why the stored result could not be read)."""
+    try:
+        _, rows = registry.query_step_annotations(ENTITY_TYPE, slug, SCOPE_ANALYSIS)
+    except Exception as exc:  # noqa: BLE001 -- said in the publish step, never read as "not measured"
+        return None, f"the stored scope result could not be read: {exc}"[:200]
+    if not rows:
+        return None, ""
+    measures = ((rows[0].get("detail") or {}).get("additionalProperties") or {}).get("measures") or {}
+    period = measures.get("period") or {}
+    found = period.get("found") if isinstance(period.get("found"), dict) else None
+    bounds = ((measures.get("place") or {}).get("found") or {}).get("bounds") or None
+    if not found and not bounds:
+        return None, ""
+    return {"period": found, "at_least": bool(period.get("at_least")), "bounds": bounds,
+            "measured_at": str(rows[0].get("measured_at") or "")[:10]}, ""
+
+
+_BOUND_KEYS = (("min_latitude", "minLatitude"), ("max_latitude", "maxLatitude"),
+               ("min_longitude", "minLongitude"), ("max_longitude", "maxLongitude"))
+
+
+def scope_body(ds: dict, measured: dict | None = None) -> dict | None:
+    """The DataScope. What RE measured, when there is a measurement, fills the typed fields (coverage times, latitude
+    and longitude limits), marked measured with its date; what the portal states rides in the additional properties
+    beside it, as the portal worded it. With no measurement, the stated period fills the times only when both its ends
+    are ISO dates."""
+    from resource_explorer.open_data.scope import _end_of, _start_of
+
     cov = fit.coverage_of(ds.get("record") or {})
     period, place = _text(cov["period"]), _text(cov["places"])
-    if not period and not place:
+    if not period and not place and not measured:
         return None
-    props: dict = {"class": "DataScopeProperties", "additionalProperties": {"statedBy": STATED}}
+    extra: dict = {}
+    props: dict = {"class": "DataScopeProperties", "additionalProperties": extra}
+    if period or place:
+        extra["statedBy"] = STATED + ": " + " and ".join(k for k, v in (("period", period), ("place", place)) if v)
     if place:
-        props["additionalProperties"]["place"] = place
+        extra["place"] = place
     if period:
-        props["additionalProperties"]["period"] = period
+        extra["period"] = period
         parts = re.split(r"\s+to\s+", period)
-        if len(parts) == 2 and all(_ISO.match(p.strip()) for p in parts):
+        if not (measured or {}).get("period") and len(parts) == 2 and all(_ISO.match(p.strip()) for p in parts):
             props["dataCoverageStartTime"], props["dataCoverageEndTime"] = (_iso(parts[0]), _iso(parts[1]))
+    if measured:
+        found, bounds, typed = measured.get("period"), measured.get("bounds") or {}, []
+        if found:
+            props["dataCoverageStartTime"] = _start_of(str(found["earliest"])) + "T00:00:00Z"
+            props["dataCoverageEndTime"] = _end_of(str(found["latest"])) + "T23:59:59Z"
+            extra["measuredPeriod"] = (("at least " if measured.get("at_least") else "") + f"{found['earliest']} to "
+                                       f"{found['latest']}" + (f" by {found['grain']}" if found.get("grain") else "")
+                                       + f" (column {found['column']})")
+            if measured.get("at_least"):
+                extra["measuredReadInPart"] = "part of the data was read: it covers at least this period"
+            typed.append("the coverage times")
+        for ours, theirs in _BOUND_KEYS:
+            if bounds.get(ours) is not None:
+                props[theirs] = bounds[ours]
+        if bounds:
+            typed.append("the latitude and longitude limits")
+        extra["measuredBy"] = f"{MEASURED}, {measured.get('measured_at') or 'date not recorded'}: {' and '.join(typed)}"
     return {"class": "NewClassificationRequestBody", "properties": props}
 
 
@@ -149,16 +208,32 @@ def publish_dataset(store: OpenDataStore, ds: dict, port: EgeriaPort, *, registr
     if not guid:
         guid = port.create_asset(asset_body(ds))
     step("asset", "reused" if reused else "created", f"{ASSET_TYPE} {qn}")
-    for name, builder, call in (("origin", origin_body, port.add_origin), ("scope", scope_body, port.add_scope)):
+    measured, unread = _measured(registry, ds["slug"])
+    had_scope = port.read_back(guid).get("has_data_scope") if reused else False
+    scope_words = (f"DataScope carries the coverage measured from the data ({measured.get('measured_at') or 'undated'}),"
+                   " with what the portal states beside it" if measured
+                   else f"DataScope carries the coverage as the portal stated it · {unread or 'not yet measured from the data'}")
+    for name, builder, call in (("origin", origin_body, port.add_origin),
+                                ("scope", lambda d: scope_body(d, measured), port.update_scope if had_scope else port.add_scope)):
+        if name == "scope" and had_scope is None:
+            step(name, "failed", "could not tell whether the asset already carries a DataScope · nothing written")
+            continue
+        if name == "scope" and had_scope and not measured:
+            # Only a measurement replaces a DataScope already there: the stated scope never overwrites a measured one.
+            step(name, "not_written", "a DataScope is already on the asset and " + (unread or "no measurement is stored here")
+                 + " · left as it is")
+            continue
         body = builder(ds)
         if body is None:
             step(name, "not_written", "the publisher's name is not reported by this source" if name == "origin"
-                 else "coverage is not reported by this source · no scope written")
+                 else "coverage is not reported by this source and not measured from the data · no scope written")
             continue
+        if name == "scope" and had_scope:
+            body = {"class": "UpdateClassificationRequestBody", "mergeUpdate": False, "properties": body["properties"]}
         try:
             call(guid, body)
-            step(name, "written", {"origin": "DigitalResourceOrigin names the publisher",
-                                   "scope": "DataScope carries the coverage as the portal stated it"}[name])
+            step(name, "updated" if name == "scope" and had_scope else "written",
+                 {"origin": "DigitalResourceOrigin names the publisher", "scope": scope_words}[name])
         except Exception as exc:                 # said, and the publish is resumable
             step(name, "failed", f"{exc}"[:240])
     lic = licence_body(ds)
@@ -234,6 +309,9 @@ class PyegeriaPort:
     def add_scope(self, guid: str, body: dict) -> None:
         self._classify.add_data_scope(guid, body)
 
+    def update_scope(self, guid: str, body: dict) -> None:
+        self._classify.update_data_scope(guid, body)
+
     def link_license(self, license_type_guid: str, guid: str, body: dict) -> str:
         return self._classify.add_license_to_element(license_type_guid, guid, body)
 
@@ -248,6 +326,12 @@ class PyegeriaPort:
         props = (got.get("properties") or {}) if isinstance(got, dict) else {}
         type_name = (header.get("type") or {}).get("typeName") or ""
         classes = sorted((c.get("classificationName") or "") for c in (header.get("classifications") or []))
+        from resource_explorer.catalogue_gateway import UnreadableClassification, classifications_named
+
+        try:     # Egeria answers DataScope in its own header field (elementHeader.dataScope), not in the list
+            has_scope: bool | None = bool(classifications_named({"elementHeader": header}, "DataScope"))
+        except UnreadableClassification:
+            has_scope = None
         extra = props.get("additionalProperties") or {}
         ok = header.get("guid") == guid and type_name == ASSET_TYPE
         return {"matched": ok, "why": "" if ok else f"Egeria answered with {header.get('guid') or 'no element'} / {type_name or 'no type'}",
@@ -255,4 +339,4 @@ class PyegeriaPort:
                 "classifications": classes, "licence_id": extra.get("licenceId", ""),
                 "origin": next((c.get("classificationProperties", {}).get("owner", "") for c in (header.get("classifications") or [])
                                 if c.get("classificationName") == "DigitalResourceOrigin"), ""),
-                "has_data_scope": "DataScope" in classes}
+                "has_data_scope": has_scope}
