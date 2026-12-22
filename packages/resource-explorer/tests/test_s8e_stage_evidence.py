@@ -37,15 +37,15 @@ def _patterned_needs(card):
     return [n for n in card["needs_you"] if "a new one" in n["words"] or "new data class" in n["words"]]
 
 
-def test_patterned_columns_are_a_need_linked_to_the_data_class_review(reg):
+def test_patterned_columns_are_a_need_linked_to_their_list(reg):
     _match_run(reg, 4)
     card = ss.card(reg, "filesystem", "walked")
     need, = _patterned_needs(card)
     # W2b K-7: the count and the patterned columns are one statement, never "none found" beside "4 columns may need…".
     assert need["words"] == "no known data class matched; 4 columns look like they need a new one" and need["count"] == 4
     assert card["numbers"][2]["words"] == "no known data class matched"
-    assert need["link"] == {"type": "filesystem", "resource": "walked", "stage": "curate", "tab": "curate_structure",
-                            "section": "data-classes"}
+    assert need["link"] == {"type": "filesystem", "resource": "walked", "stage": "analysis", "tab": "survey",
+                            "section": "patterned-columns"}
 
 
 def test_one_patterned_column_is_said_in_the_singular(reg):

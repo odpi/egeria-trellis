@@ -10,6 +10,7 @@
  * profile that declares no conformance checks is "recognised only" (never conformant, never a score), and a result the
  * card cannot read says so instead of drawing nothing. */
 
+import { plainWords } from '/static/next/format.js';
 import { esc } from '/static/next/app.js';
 
 export const LAYOUT_STEP = 'fs_layout_conformance';
@@ -196,7 +197,7 @@ function blockHtml(b) {
 }
 
 /** The stored result: the state and its words, the frame (which walk, capped, reach) and each profile's block. */
-export function layoutResultHtml(step) {
+export function layoutResultHtml(step, said = '') {
   const W = LAYOUT_WORDS;
   if (!step) return '';
   if (!step.installed) return `<div data-fs-layout-result data-fs-layout-result-state="not_installed" class="mt-s2 text-provenance text-state-warn">${esc(step.missing_reason || '')}</div>`;
@@ -213,8 +214,9 @@ export function layoutResultHtml(step) {
   const frame = [walk ? `from the file detail of ${walk}` : '', v['Files Walked'] !== undefined && v['Files Walked'] !== '' ? `${num(Number(v['Files Walked']))} files detailed` : '',
     v['Walk Capped'] === 'yes' ? W.cappedNote : '', v['Reach Words'] || '', 'names and sizes only · no file opened · nothing published']
     .filter(Boolean).join(' · ');
-  const summaryLine = r.summary ? `<div data-fs-layout-summary class="ml-s3">${esc(r.summary)}</div>` : '';
-  const reason = absent && r.reason ? `<div class="ml-s3 text-ink-muted">${esc(r.reason)}</div>` : '';
+  const told = (x) => !!said && said.includes(plainWords(x));      // the step's closed line says it already
+  const summaryLine = r.summary && !told(r.summary) ? `<div data-fs-layout-summary class="ml-s3">${esc(r.summary)}</div>` : '';
+  const reason = absent && r.reason && !told(r.reason) ? `<div class="ml-s3 text-ink-muted">${esc(r.reason)}</div>` : '';
   const body = blocks === null
     ? `<div class="ml-s3 text-state-warn" data-fs-layout-unreadable>${esc(W.notRead)}</div>`
     : blocks.map(blockHtml).join('');
@@ -237,7 +239,7 @@ export function layoutBodyHtml(ui) {
   const { data, error, draft, signedIn, busy, step, walkKept } = ui;
   const basis = `<div class="text-provenance text-ink-muted">${esc(W.basis)}</div>`;
   if (!data) {
-    return `<div data-fs-layout>${basis}<div data-fs-layout-error class="mt-s2 text-provenance text-state-warn">${esc(W.readFailed(error || 'unreadable'))}</div>${layoutResultHtml(step)}${unitsHtml(ui.units, ui.unitsError)}${driftHtml(ui.drift, ui.driftError)}</div>`;
+    return `<div data-fs-layout>${basis}<div data-fs-layout-error class="mt-s2 text-provenance text-state-warn">${esc(W.readFailed(error || 'unreadable'))}</div>${layoutResultHtml(step, ui.said)}${unitsHtml(ui.units, ui.unitsError)}${driftHtml(ui.drift, ui.driftError)}</div>`;
   }
   const dirty = layoutDirty(data, draft);
   const saved = (data.chosen || []).length;
@@ -266,7 +268,7 @@ export function layoutBodyHtml(ui) {
     </div>
     <div data-fs-layout-why class="mt-[2px] text-provenance text-ink-muted">${esc(whyOf(signedIn, none ? '' : checkWhy))}</div>
     ${error ? `<div data-fs-layout-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}
-    ${none ? '' : `${layoutResultHtml(step)}
+    ${none ? '' : `${layoutResultHtml(step, ui.said)}
     ${unitsHtml(ui.units, ui.unitsError)}${driftHtml(ui.drift, ui.driftError)}
     ${layoutPublishHtml(ui)}`}<div data-fs-links-slot>${folderLinksHtml(ui)}</div>${none ? '' : layoutCompareHtml(ui)}</div>`;
 }
@@ -825,10 +827,10 @@ export function suggestionsHtml(ui) {
     const v = r.values || {};
     const parsed = parseSuggestions(r);
     const when = dayOf(v.asOf);
-    const frame = `<div class="text-provenance text-ink-muted" data-fs-suggest-frame>${esc([r.summary || '', when ? W.namesRead(when) : '',
+    const frame = `<div class="text-provenance text-ink-muted" data-fs-suggest-frame>${esc([ui.suggestHasRow && r.state !== 'measured' ? '' : plainWords(r.summary || ''), when ? W.namesRead(when) : '',
       v['Walk Capped'] === 'yes' ? LAYOUT_WORDS.cappedNote : ''].filter(Boolean).join(' · '))}</div>`;
     if (r.state === 'not_established' || r.state === 'not_applicable') {
-      body = `<div data-fs-suggest-state="${esc(r.state)}">${frame}${r.reason ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(r.reason)}</div>` : ''}</div>`;
+      body = `<div data-fs-suggest-state="${esc(r.state)}">${frame}${r.reason && !ui.suggestHasRow ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(r.reason)}</div>` : ''}</div>`;
     } else if (parsed === null) {
       body = `<div data-fs-suggest-state="unreadable">${frame}<div class="text-provenance text-state-warn">${esc(W.notRead)}</div></div>`;
     } else {

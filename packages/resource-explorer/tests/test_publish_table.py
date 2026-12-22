@@ -445,7 +445,8 @@ def test_answer2_a_schema_analysis_measure_publishes_natively_and_reads_back(reg
     declared["entries"] = [_entry(_declaration({"type": "SchemaAnalysisAnnotation"}))]
     row = _rows(registry)["rows_sampled"]
     assert row["writes_as"] == {"route": "native", "type": "SchemaAnalysisAnnotation",
-                                "words": "SchemaAnalysisAnnotation", "writable": True, "properties": {}, "why": ""}
+                                "words": "SchemaAnalysisAnnotation", "shown": "a schema analysis",
+                                "writable": True, "properties": {}, "why": ""}
     s, held = _surveyor(monkeypatch)
     _choose(registry)
     out, counts = _press(s, registry)

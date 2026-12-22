@@ -126,7 +126,7 @@ test('section 9: several definitions are counted, with the list one gesture away
   assert.deepEqual([...d.querySelectorAll('[title="step s1"]')].map((x) => x.textContent), ['A', 'B']);
 });
 
-test('section 9: the definition row says "3 steps · runs 5 analyses", the list one gesture away; no claim when the server did not say', async () => {
+test('section 9: the definition row says "3 steps · runs 7 analyses", every one its steps produce, the list one gesture away; no claim when the server did not say', async () => {
   const { document } = makeDomEnvironment();
   const app = await loadAppModule();
   const box = document.createElement('div');
@@ -137,9 +137,9 @@ test('section 9: the definition row says "3 steps · runs 5 analyses", the list 
     runs_analyses: { own: ['a', 'b', 'c', 'd', 'e'].map(a), also: [a('f'), a('g')] } });
   const t = box.textContent.replace(/\s+/g, ' ');
   assert.match(t, /3 steps/);
-  assert.match(t, /runs 5 analyses/);
+  assert.match(t, /runs 7 analyses/);
   assert.equal(box.querySelectorAll('[data-runs-analyses] ul')[0].querySelectorAll('li').length, 5);
-  assert.match(box.querySelector('[data-runs-analyses]').textContent, /also produces, from the same steps/);
+  assert.match(box.querySelector('[data-runs-analyses]').textContent, /for other stages, from the same steps/);
   box.innerHTML = app.surveyRowHtml({ display_name: SCAN, qualified_name: 'GovActionProcess::X', steps: [] });
   assert.equal(box.querySelector('[data-runs-analyses]'), null);
 });

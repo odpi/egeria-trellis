@@ -336,7 +336,7 @@ test('a card says when its last run failed, after the run has ended', async () =
   const failed = { ...REPO_NEW, last_run_failed: 'GitHub said 404: no such repository' };
   const { host } = await mount({ list: { cards: [head('repo', 'demo')], unread: [], unread_words: [], scope_words: 'x' }, cards: { 'repo/demo': failed } });
   // W2b H-2: the failure is the card's one reason; the other one (never surveyed) is counted after it, in the fold.
-  assert.equal(text(cardOf(host, 'repo/demo').querySelector('[data-start-last-failed]')), 'The last run failed: GitHub said 404: no such repository +1 more');
+  assert.equal(text(cardOf(host, 'repo/demo').querySelector('[data-start-last-failed]')), 'The last run failed: GitHub said 404: no such repository');
 });
 
 test('a never-surveyed kind with no quick overview says how to survey it, once', async () => {

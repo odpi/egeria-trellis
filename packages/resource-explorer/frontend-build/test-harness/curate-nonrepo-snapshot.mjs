@@ -9,7 +9,7 @@
  *  (one name per action; the measures go with "Publish chosen measures" under the table).
  *  Regenerated when Publish began to send what is saved on the page (2026-12-22): the only difference is the Publish band,
  *  whose button reads "Publish" again and which lists what goes with the press; and once more the same day, when that
- *  Publish became the page's only one: the words beside the button.
+ *  Publish became the page's only one: the words beside the button; and once more, for where the shared parts are (Describe).
  *  The stub server is fixed and time-free so the output does not drift. */
 import { makeDomEnvironment, ensureLoaderRegistered } from './dom-harness.mjs';
 

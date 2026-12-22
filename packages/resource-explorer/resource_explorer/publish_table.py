@@ -66,6 +66,10 @@ SHORT_ABSENCE_CHARS = 80
 NATIVE_WRITABLE = ("ResourceMeasureAnnotation", "SchemaAnalysisAnnotation", "ResourceProfileAnnotation",
                    "ResourcePhysicalStatusAnnotation")
 
+#: What the table SHOWS for a declared type, in plain words; the type's own name is on hover.
+NATIVE_SHOWN = {"ResourceMeasureAnnotation": "a measure", "SchemaAnalysisAnnotation": "a schema analysis",
+                "ResourceProfileAnnotation": "a profile", "ResourcePhysicalStatusAnnotation": "the resource's physical status"}
+
 #: The selection record's kind and choices (`registry.append_resource_scope_events`).
 CHOICE_KIND = "measure"
 PUBLISH, KEEP = "publish", "keep"
@@ -248,7 +252,8 @@ def writes_as(measure, confidence_form: str = "") -> dict:
         return {"route": "generic", "type": GENERIC_TYPE, "words": GENERIC_WORDS, "shown": GENERIC_SHOWN,
                 "writable": True, "why": ""}
     writable = ann.type in NATIVE_WRITABLE
-    return {"route": "native", "type": ann.type, "words": ann.type, "writable": writable,
+    return {"route": "native", "type": ann.type, "words": ann.type, "shown": NATIVE_SHOWN.get(ann.type, ann.type),
+            "writable": writable,
             "properties": dict(ann.properties or {}),
             "why": "" if writable else f"Resource Explorer does not write {ann.type} from a declaration yet"}
 
@@ -359,6 +364,8 @@ def _value_words(v, unit: str) -> str:
         return f"{'yes' if v else 'no'}"
     if isinstance(v, float):
         v = round(v, 4)
+    if isinstance(v, str) and unit and v.isdigit():
+        v = int(v)          # a count a step keeps as text: "19,201 files", never "19201 files"
     # A count reads with its separators, as every declared count does ("19,201", never "19201").
     return f"{v:,} {unit}".strip() if isinstance(v, (int, float)) else f"{v} {unit}".strip()
 

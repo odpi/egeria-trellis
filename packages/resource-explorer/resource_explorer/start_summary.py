@@ -857,9 +857,10 @@ def _filesystem(registry, slug: str) -> dict:
                 if to_send:
                     needs.append(_need(to_send, "confirmed data class to publish",
                                        "confirmed data classes to publish",
-                                       _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
+                                       _link("filesystem", slug, section="publish")))
     # S8e: columns with a pattern no data class has are a need: a person may make a new data class for them. The link is
-    # Curate's data-class review, which already counts them (curate-bands.js patternedLineHtml); no new place.
+    # their list, in the data-class match on Analysis: Curate's review only counts them.
+    patterned_link = _link("filesystem", slug, stage="analysis", tab="survey", section="patterned-columns")
     patterned = int((match[2] or {}).get("patterned") or 0) if match != COULD_NOT_READ and len(match) > 2 else 0
     if patterned:
         # W2b K-7: the count and the columns no data class has are one statement, never "none found" beside "4 columns
@@ -874,11 +875,10 @@ def _filesystem(registry, slug: str) -> dict:
                     f"{'column looks' if patterned == 1 else 'columns look'} like {'it needs' if patterned == 1 else 'they need'} a new one")
             if not found:
                 kinds["words"] = "no known data class matched"
-            needs.append({"count": patterned, "words": said, "press": "Look at the columns", "link": _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")})
+            needs.append({"count": patterned, "words": said, "press": "Look at the columns", "link": patterned_link})
         else:
             needs.append({**_need(patterned, "column may need a new data class", "columns may need a new data class",
-                                  _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")),
-                          "press": "Look at the columns"})
+                                  patterned_link), "press": "Look at the columns"})
     attach = _read("the reach check", lambda: needs_root_attach(registry, fs), "filesystem", slug)
     # T71-8a: Match's own input (data-file profiles) may be missing: then the button runs the missing step first.
     prereq = None
@@ -956,7 +956,7 @@ def _database(registry, slug: str) -> dict:
                                   if (sent.get(k) or {}).get("state") != db_review.SENT_VALIDATED)
                     if to_send:
                         needs.append(_need(to_send, "confirmed data class to publish", "confirmed data classes to publish",
-                                           _link("db", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
+                                           _link("db", slug, section="publish")))
     return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
             "to_send": to_send, "guid": _attr(db, "egeria_asset_guid"), "description": _attr(db, "description"),
             "surveyed_at": _attr(db, "last_surveyed_at"), "unread": unread,

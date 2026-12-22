@@ -100,7 +100,8 @@ const OF = {
     const cov = h.coverage || {};
     // Files were there and none was hashed (unreadable, too large, a secret-looking name): that is not "found nothing".
     const passed = cov.files || ['unreadable', 'over_limit', 'secret_named', 'symlink', 'multipart_etag'].some((k) => h[`${k}_files`]);
-    return { state: cov.state === 'capped' ? 'part' : h.hashed_files === 0 ? (passed ? 'cannot' : 'none') : 'found', at: h.from_walk || (v.extensions || {}).surveyed_at || '',
+    const none = (cov.files_hashed ?? h.hashed_files) === 0;
+    return { state: none ? (passed ? 'cannot' : 'none') : cov.state === 'capped' ? 'part' : 'found', at: h.from_walk || (v.extensions || {}).surveyed_at || '',
       words: cov.state === 'capped' && cov.files != null ? RESULT_WORDS.hashesStopped(n(cov.files_hashed || 0), n(cov.files), cov.percent_bytes)
         : cov.words || `${some(h.hashed_files || 0, 'file', 'files')} hashed` };
   },

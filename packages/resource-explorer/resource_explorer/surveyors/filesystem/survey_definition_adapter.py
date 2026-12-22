@@ -634,7 +634,33 @@ def _filesystem_inventory_headline(registry, slug: str) -> dict | None:
     at = str(value.get("surveyed_at") or "")[:16].replace("T", " ")
     if value.get("report_sentence") or at:
         bits.append(value.get("report_sentence") or f"the walk of {at}")
-    return {"label": " · ".join(bits), "status": "measured"}
+    head = {"label": " · ".join(bits), "status": "measured"}
+    data = _data_files_words(registry, slug, value)
+    if data:
+        head["by_question"] = {_DATA_FILES_QUESTION: data}
+    return head
+
+
+#: "Does this filesystem contain recognizable tabular or structured data files, and what do their schemas look like?"
+_DATA_FILES_QUESTION = "Q-0095"
+
+
+def _data_files_words(registry, slug: str, inventory: dict) -> str:
+    """How many data files there are, and how many have been profiled: "323 data files · 103 profiled, with 1,780
+    columns". "" when no count of data files is held (Egeria's survey does not count them apart) and none is profiled."""
+    prof = _file_profiles_results(registry, slug)
+    n = inventory.get("data_file_count")
+    n = prof.get("files") if n is None else n
+    if n is None:
+        return ""
+    if not n:
+        return "no data files found"
+    least = "at least " if inventory.get("capped") else ""
+    said = f"{least}{n:,} data file{'' if n == 1 else 's'}"
+    if "profiled" not in prof:
+        return f"{said} · none profiled yet, so their columns are not known"
+    cols = len(registry.list_filesystem_file_columns(slug, prof["run_at"]))
+    return f"{said} · {prof['profiled']:,} profiled" + (f", with {cols:,} column{'' if cols == 1 else 's'}" if cols else "")
 
 
 # ── C1 (2026-11-19): the questions answer from the runs that answer them ─────────────────────────────────────────────
@@ -829,18 +855,46 @@ def _survey_price_results(registry, slug: str) -> dict:
     priced = [(n, p["words"]) for n, p in parts if _is_priced(p) and p.get("words")]
     if not priced:
         return {}
-    return {"priced_steps": [n for n, _ in priced], "not_priced_steps": [n for n, p in parts if not _is_priced(p)],
-            "lines": {n: w for n, w in priced}}
+    out = {"priced_steps": [n for n, _ in priced], "not_priced_steps": [n for n, p in parts if not _is_priced(p)],
+           "lines": {n: w for n, w in priced}, **_survey_times(registry, slug)}
+    # The question asks what it would cost: with a step's time not held, this is part of the answer, and says which.
+    return out if out["timed_steps"] and not out["not_timed_steps"] else {**out, "_status": {"state": "partial"}}
+
+
+def _survey_times(registry, slug: str) -> dict:
+    """What every stage survey's steps took when they last ran here: {seconds, timed_steps, not_timed_steps}. Only this
+    file system's own runs; an estimate from others is not a time RE holds for it."""
+    from resource_explorer import filesystem_stage_surveys as fss
+
+    lead = fss.EGERIA_LEADS if _egeria_leads(registry, slug) else fss.RE_LEADS
+    seconds, timed, not_timed, seen = 0.0, [], [], set()
+    for stage in fss.STAGES:
+        for step in fss.steps_for(stage, lead):
+            if (key := fss.history_key(step)) in seen:
+                continue          # one run, listed on two stages
+            seen.add(key)
+            took = fss.own_seconds(registry, slug, step)
+            (not_timed if took is None else timed).append(step.short or step.label)
+            seconds += took or 0.0
+    return {"seconds": round(seconds, 1) if timed else None, "timed_steps": timed, "not_timed_steps": not_timed}
 
 
 def _survey_price_headline(registry, slug: str) -> dict | None:
     value = _survey_price_results(registry, slug)
     if not value:
         return None
-    label = "; ".join(f"{n}: {w}" for n, w in value["lines"].items())
+    from resource_explorer.filesystem_stage_surveys import _minutes_words
+
+    timed, not_timed = value["timed_steps"], value["not_timed_steps"]
+    time = "no step has been timed here yet"
+    if timed:
+        time = f"{_minutes_words(value['seconds'])} for the {len(timed)} step{'' if len(timed) == 1 else 's'} timed here"
+        if not_timed:
+            time += f"; not timed yet: {', '.join(not_timed)}"
+    label = f"{time}. " + "; ".join(f"{n}: {w}" for n, w in value["lines"].items())
     if value["not_priced_steps"]:
         label += f"; not priced: {', '.join(value['not_priced_steps'])}"
-    return {"label": label, "status": "measured"}
+    return {"label": label, "status": (value.get("_status") or {}).get("state") or "measured"}
 
 
 def _has_survey_price(registry, slug: str) -> bool:
