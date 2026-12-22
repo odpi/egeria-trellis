@@ -13,6 +13,12 @@ def _said(value):
     return "" if value in (None, "", "not_reported") else str(value)
 
 
+#: A UK statistical (GSS) code, a letter and 8 digits: its letter names the nation the place lies in.
+_GSS = re.compile(r"^([ENSW])\d{8}$")
+_NATIONS = {"E": "England", "N": "Northern Ireland", "S": "Scotland", "W": "Wales"}
+WHOLE_UK = "K02000001"          # the GSS code of the United Kingdom itself
+
+
 def _years(text):
     found = [int(y) for y in re.findall(r"(?<!\d)(\d{4})(?!\d)", str(text or ""))]
     return (min(found), max(found)) if found else None
@@ -33,6 +39,11 @@ def _scope(facts):
                        for code, p in by_code.items()} or dict.fromkeys(c.get("codes") or []))
     if not dists:
         why = "the data was not profiled"
+    elif not any(d.get("scope_facts") for d in dists):
+        # Every file was skipped or failed: say why in the profile's own words, once (over the cap, a format not read).
+        said = {d.get("words") or d.get("state") or "" for d in dists}
+        real = {w for w in said if "is not read here" not in w}       # a web page or other format is not the reason
+        why = "no data file was profiled: " + "; ".join(sorted(real or said))
     elif codes and not places:
         why = "the data has more place codes than are kept (over 50)"
     elif not codes:
@@ -62,22 +73,49 @@ def _judge(facts, need):
         if not d:
             said = _said(facts["record"]["stated"]["period"])
             unsure.append(f"the publisher states only '{said}', not a start and an end, and the data was not profiled"
-                          if said and basis == "stated" else "no period was found in the data or stated")
+                          if said and basis == "stated" else "no period was found in the data or stated"
+                          + (f" ({why})" if why.startswith("no data file") else ""))
         elif lo > hi:
             no.append(f"covers {d[0]} to {d[1]}{marked}, none of {n0} to {n1}")
         elif (lo, hi) != (n0, n1):
             part.append(f"covers {lo} to {hi} of {n0} to {n1}{marked}")
-    stated_places = _said(facts["record"]["stated"]["places"]) or "nothing"
-    for p in need["places"]:
-        own = places.get(p)
-        if why:
-            unsure.append(f"{p}: {why} (the publisher states: {stated_places})")
-        elif p not in places:
-            (no if whole else unsure).append(f"no rows for {p}" + ("" if whole else " in what was read; what was not read may hold some"))
-        elif need["period"] and own == "no date":
-            unsure.append(f"{p}: no date read in its rows")
-        elif need["period"] and own and (own[0] > need["period"][0] or own[1] < need["period"][1]):
-            part.append(f"{p} only {own[0]} to {own[1]}")
+    if need["places"] and why:
+        stated_places = _said(facts["record"]["stated"]["places"]) or "nothing"
+        if not why.startswith("no data file"):          # said once already, under the period, when no file was read
+            unsure.append(f"places: {why} (the publisher states: {stated_places})")
+        elif not need["period"] or period:              # the period check did not say it: the places must
+            unsure.append(f"places: {why}")
+    elif need["places"]:
+        met, missing = [], []
+        for p in need["places"]:
+            code = WHOLE_UK if p == "UK" and p not in places and WHOLE_UK in places else p
+            own = places.get(code)
+            in_uk = {c: places[c] for c in places if _GSS.match(str(c))} if p == "UK" and code not in places else {}
+            if in_uk:
+                nations = " and ".join(sorted({_NATIONS[str(c)[0]] for c in in_uk}))
+                years = [y for y in in_uk.values() if isinstance(y, tuple)]
+                span = (min(y[0] for y in years), max(y[1] for y in years)) if years else None
+                if need["period"] and not span:
+                    unsure.append(f"{p}: {nations} only, and no date read in its rows")
+                    continue
+                met.append(p)
+                short = need["period"] and span and (span[0] > need["period"][0] or span[1] < need["period"][1])
+                # never the whole UK from a nation's codes; its own years beside it, as for any place
+                part.append(f"{p}: {nations} only" + (f", {span[0]} to {span[1]}" if short else ""))
+            elif code not in places:
+                missing.append(p)
+            elif need["period"] and own == "no date":
+                unsure.append(f"{p}: no date read in its rows")
+            else:
+                met.append(p)
+                if need["period"] and own and (own[0] > need["period"][0] or own[1] < need["period"][1]):
+                    part.append(f"{p} only {own[0]} to {own[1]}")
+        where = "" if whole else " in what was read"
+        if missing and not met:
+            (no if whole else unsure).append(f"no rows for {', '.join(missing)}{where}"
+                                             + ("" if whole else "; what was not read may hold some"))
+        elif missing:
+            part.insert(0, f"has {', '.join(met)} of {', '.join(need['places'])}; no rows for {', '.join(missing)}{where}")
     verdict = "not usable" if no else "could not tell" if unsure else "usable in part" if part else "usable"
     return verdict, no, unsure, part, period, basis
 
