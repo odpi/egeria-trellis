@@ -17412,6 +17412,8 @@ class ProjectRegistry:
                 detail = {}
             if not isinstance(detail, dict):
                 detail = {}
+            if row["operation"] == "survey" and detail.get("not_run"):
+                continue        # refused before any step: no survey happened, so there is nothing to attribute
             if row["operation"] == "survey" and not (detail.get("steps") or []):
                 # A real survey happened; its row names no steps. That is "we
                 # cannot say which analyses ran", not "none did" -- UNLESS

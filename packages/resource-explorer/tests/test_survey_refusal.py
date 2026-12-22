@@ -162,6 +162,29 @@ def test_the_last_real_run_stays_the_last_run(registry, monkeypatch):
     assert "last_not_run" in last and "last_not_run" not in registry.get_survey_definition_last_activity("repo", "myproj")[REF]
 
 
+def test_a_refused_survey_is_not_counted_as_a_past_survey(registry, monkeypatch):
+    from resource_explorer.tier_resolution import tier_of_activity_row
+
+    _press(registry, monkeypatch)
+    assert registry.get_analysis_last_run("repo", "myproj") == {}, "analyses that never ran still say so"
+    assert tier_of_activity_row("survey", {"not_run": WORDS}).state == "not-a-run"
+    _log(registry, "ok")
+    assert registry.get_analysis_last_run("repo", "myproj")["__unattributed_surveys__"]["count"] == 1
+
+
+def test_a_refusal_neither_dates_the_home_card_nor_hides_the_failure_before_it(registry, monkeypatch):
+    from resource_explorer.start_summary import _activity
+
+    _press(registry, monkeypatch)
+    assert _activity(registry, "repo", "myproj")["last_activity_at"] is None
+    failed = _log(registry, "error", {"error": "the disk was full"})
+    before = _activity(registry, "repo", "myproj")
+    assert "the disk was full" in before["last_run_failed"]
+    for _ in range(12):
+        _press(registry, monkeypatch)
+    assert _activity(registry, "repo", "myproj") == before and failed
+
+
 def test_a_schedule_says_the_same_words_and_is_not_an_error(registry):
     registry.save_schedule("repo", "myproj", REF, "daily", True, target_kind="survey")
     with registry._conn() as conn:
