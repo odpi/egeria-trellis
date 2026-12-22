@@ -1,5 +1,6 @@
 """Coverage and cadence that a portal states in its own fields: opendata.nhs.scot's `nhs_coverage` sentence and
-`nhs_frequency`, open.canada.ca's `frequency`. A sentence is shown as written; only a clear "since YYYY" is read from it."""
+`nhs_frequency`, open.canada.ca's `frequency`. A sentence is shown as written; only a plain
+"Covers ... since YYYY" is read from it."""
 import pandas as pd
 import pytest
 
@@ -18,7 +19,16 @@ def _ds(**record):
     (CANCER, "since 2000"),
     ("Covers births in Scotland since 1997/98.", "since 1997"),
     ("Covers Primary Care Out of Hours activity since April 2014.", "since 2014"),
-    ("All deaths in Scotland since Financial Year 2016/17.", "since 2016"),
+    ("Covers all deaths in Scotland since Financial Year 2016/17.", "since 2016"),
+    ("All NHS Boards. Covers births in Scotland since 1997.", "since 1997"),
+    ("All deaths in Scotland since Financial Year 2016/17.", NOT_REPORTED),       # does not say it is what the data covers
+    ("Hospitals open in Scotland since 1948.", NOT_REPORTED),
+    ("Covers hospitals open since 1948.", NOT_REPORTED),
+    ("Covers all practices that closed since 2015.", NOT_REPORTED),
+    ("Covers patients registered in Fife since 2010.", NOT_REPORTED),
+    ("Covers all boards, using one system since 2015.", NOT_REPORTED),
+    ("Covers all NHS Boards. One system has been used since 2015.", NOT_REPORTED),
+    ("Covers births in Scotland since 1997 for some boards.", NOT_REPORTED),
     ("Covers all Emergency Department activity since week ending 22 February 2015", "since 2015"),
     ("Data covers all Health Boards in Scotland since quarter ending September 2015.", "since 2015"),
     ("Covers attendances since June 2007, and since January 2018 for demographics.", NOT_REPORTED),     # two starts
@@ -58,6 +68,13 @@ def test_the_stated_cadence_of_the_two_portals(record, cadence):
 def test_a_start_with_no_end_never_drops_a_later_request(record, want, status):
     """Read as the one year 2000, "since 2000" dropped a dataset from a request for 2019-2023."""
     assert fit.fit_row(_ds(**record), fit.DataRequest(period=want))["cells"]["period"]["status"] == status
+
+
+@pytest.mark.parametrize("text", ["Hospitals open in Scotland since 1948.", "Covers all practices that closed since 2015.",
+                                  "All boards use one system since 2015."])
+def test_a_since_that_dates_something_else_never_drops_a_dataset(text):
+    row = fit.fit_row(_ds(nhs_coverage=text), fit.DataRequest(period="1940-1945"))
+    assert row["cells"]["period"]["status"] == fit.COULD_NOT_CHECK and row["verdict"] != fit.DROPPED
 
 
 def test_an_end_with_no_start_drops_only_a_later_request():

@@ -65,10 +65,17 @@ def _extra(record: dict, *keys: str):
 
 
 _MONTH = r"(?:january|february|march|april|may|june|july|august|september|october|november|december)"
-_SINCE = re.compile(r"\bsince\s+(?:the\s+)?(?:(?:financial|calendar)\s+year\s+|(?:week|month|quarter)\s+ending\s+)?(?:\d{1,2}\s+)?"
-                    rf"(?:{_MONTH}\s+)?((?:1[89]|20)\d\d)(?!\d)", re.IGNORECASE)
-#: Words that make a "since YYYY" sentence about something other than what the data covers, or limit it.
-_NOT_A_START = re.compile(r"\b(?:not|no|except\w*|exclu\w*|chang\w*|revis\w*|updat\w*|method\w*|defin\w*|publish\w*)\b", re.IGNORECASE)
+#: The one shape read as a start: "Covers <what> since <when>.", the whole sentence, with nothing after the year. Any other
+#: sentence with a "since" in it may date something else, such as a method, a closure or an exclusion.
+_COVERS_SINCE = re.compile(r"(?:(?:the|this|these)\s+)?(?:(?:data\s?set|data|publication|resource)\s+)?covers?\s+(?P<what>[^,;:()]+?)\s+since\s+(?:the\s+)?"
+                           r"(?:(?:financial|calendar)\s+year\s+|(?:week|month|quarter)\s+ending\s+)?(?:\d{1,2}\s+)?"
+                           rf"(?:{_MONTH}\s+)?(?P<year>(?:1[89]|20)\d\d)(?:[/-]\d\d(?:\d\d)?)?\s*\.?", re.IGNORECASE)
+#: In <what>, words that let the date belong to the things covered and not to the data: "hospitals open since 1948",
+#: "practices that closed since 2015", "patients registered in Fife since 2010".
+_DATES_SOMETHING_ELSE = re.compile(
+    r"\b(?:not|no|never|except\w*|exclu\w*|chang\w*|revis\w*|updat\w*|method\w*|defin\w*|publish\w*|who|whom|whose|which|that|where|when|as|"
+    r"has|have|had|is|are|was|were|be|been|being|open|active|new|existing|alive|resident|live|current\w*)\b"
+    r"|\b\w+(?:ed|en|ing)(?=\s+(?:in|at|by|with|from|to|on|for|under|within|across|and|or)\b|\s*$)", re.IGNORECASE)
 
 
 def coverage_statement(record: dict) -> str | None:
@@ -80,14 +87,14 @@ def coverage_statement(record: dict) -> str | None:
 
 
 def _stated_since(record: dict) -> str | None:
-    """"since 2014" when the coverage sentence gives exactly one clear start; None when it gives none, more than one ("since 2007
-    ... and since 2018"), or the sentence around it says something else (a change, an exclusion)."""
+    """"since 2014" when the coverage text has one "since" and its sentence plainly says what the data covers and from when; None
+    otherwise. A start can rule a dataset out, so a doubtful sentence is shown as written and no year is taken from it."""
     text = coverage_statement(record) or ""
     if len(re.findall(r"\bsince\b", text, re.IGNORECASE)) != 1:
         return None
     sentence = next(s for s in re.split(r"(?<=[.;])\s+", text) if re.search(r"\bsince\b", s, re.IGNORECASE))
-    m = _SINCE.search(sentence)
-    return f"since {m.group(1)}" if m and not _NOT_A_START.search(sentence) else None
+    m = _COVERS_SINCE.fullmatch(sentence.strip())
+    return f"since {m['year']}" if m and not _DATES_SOMETHING_ELSE.search(m["what"]) else None
 
 
 _SPAN_KEYS = ("temporal_coverage", "time_period", "temporal")
