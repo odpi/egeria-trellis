@@ -627,7 +627,7 @@ def filesystem_results(registry, slug: str, analysis_ids: list[str]) -> dict[str
     The list ticked every run that ended without an error, so a step that ran and could not tell (duplicates with no
     hashes to compare) read as an answer beside a step list that said it had none. A derived step is read from the
     rows the step list reads (`walk_derived.derived_view`) by the same rule; any other from its fact. An analysis with
-    no result is left out. A read that fails is left out too: the row then shows its run alone."""
+    no result is left out. One whose result could not be read is "failed" ("could not be read"), never its run's tick."""
     from resource_explorer.facts import NEVER_RUN, FactLayer
     from resource_explorer.surveyors.filesystem import walk_derived
 
@@ -639,8 +639,9 @@ def filesystem_results(registry, slug: str, analysis_ids: list[str]) -> dict[str
             states = {r["state"] for r in s["results"]}
             first = next((st for st in ("measured", "nothing_found") if st in states), "")
             out[s["analysis_id"]] = {"state": _RESULT_STATE.get(first, "cannot"), "at": s["run"]}
-    except Exception:  # noqa: BLE001 - the list still renders, from the run records alone
+    except Exception:  # noqa: BLE001 - the list still renders, and each row says so
         log.warning("%s: the derived steps could not be read for the analyses list", slug, exc_info=True)
+        return {aid: {"state": "failed", "at": ""} for aid in analysis_ids}
     facts = FactLayer(registry, "filesystem")
     for aid in analysis_ids:
         if aid in out:
@@ -649,6 +650,7 @@ def filesystem_results(registry, slug: str, analysis_ids: list[str]) -> dict[str
             fact = facts.fact(slug, aid)
         except Exception:  # noqa: BLE001 - as above
             log.warning("%s: %s could not be read for the analyses list", slug, aid, exc_info=True)
+            out[aid] = {"state": "failed", "at": ""}
             continue
         if fact.state == NEVER_RUN:
             continue

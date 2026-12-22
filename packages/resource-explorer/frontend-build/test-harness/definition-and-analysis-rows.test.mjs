@@ -179,6 +179,8 @@ test('a file system row shows what the analysis found, not that its run ended', 
   assert.match(box.textContent, /read from what is already stored/);
   assert.match(box.textContent, /usually fast, not timed yet/);
   assert.doesNotMatch(box.textContent, /not yet run|declared/);
+  box.innerHTML = app.analysisIndexRowHtml(row({ last_run_at: '', result_state: 'failed' }));
+  assert.match(box.textContent, /\?[\s\S]*its result could not be read/);
 });
 
 test('a definition whose steps ran on their own says so; its names for builders are under "technical details"', async () => {

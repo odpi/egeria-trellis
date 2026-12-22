@@ -49,11 +49,24 @@ def test_a_stored_reach_check_is_a_result_with_its_date(reg, monkeypatch):
     assert rows["filesystem_inventory"]["result_state"] == ""
 
 
-def test_a_read_that_fails_leaves_the_list_standing(reg, monkeypatch):
+def test_a_read_that_fails_leaves_the_list_standing_and_says_so(reg, monkeypatch):
     def broken(*a):
         raise RuntimeError("no")
     monkeypatch.setattr(walk_derived, "derived_view", broken)
-    assert sp.build_analyses_index(reg, "share", entity_type="filesystem")["analyses"]
+    rows = sp.build_analyses_index(reg, "share", entity_type="filesystem")["analyses"]
+    assert rows and {r["result_state"] for r in rows} == {"failed"}
+
+
+def test_one_analysis_that_cannot_be_read_does_not_hide_the_others(reg, monkeypatch):
+    from resource_explorer.facts import FactLayer
+
+    _derived(monkeypatch, a=["measured"])
+
+    def broken(self, slug, aid, *a):
+        raise RuntimeError("no")
+    monkeypatch.setattr(FactLayer, "fact", broken)
+    got = sp.filesystem_results(reg, "share", ["a", "b"])
+    assert (got["a"]["state"], got["b"]["state"]) == ("found", "failed")
 
 
 def test_a_file_systems_survey_definitions_name_the_analyses_they_run():
