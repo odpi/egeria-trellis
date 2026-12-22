@@ -264,7 +264,7 @@ def import_rows(slug: str, req: ImportRequest, request: Request) -> dict:
     if req.investigation:
         _guard_investigation(request, req.investigation)
     if req.work_list_slug:
-        _guard_list(request, req.work_list_slug)
+        _guard_list(request, req.work_list_slug, f"No work list '{req.work_list_slug}'.")
     chosen = [service.Chosen(c.portal_slug or slug, c.dataset_id) for c in req.rows]
     name = req.work_list_name or service.default_work_list_name("", req.terms)
     try:
@@ -293,7 +293,7 @@ def import_from_repository(req: RepositoryImportRequest, request: Request) -> di
     if req.investigation:
         _guard_investigation(request, req.investigation)
     if req.work_list_slug:
-        _guard_list(request, req.work_list_slug)
+        _guard_list(request, req.work_list_slug, f"No work list '{req.work_list_slug}'.")
     try:
         return service.import_from_repository(
             _store(), repo_slug=req.repo_slug, descriptor_path=req.descriptor_path, transport=_transport(),
