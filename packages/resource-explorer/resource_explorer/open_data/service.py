@@ -344,6 +344,31 @@ def _add_investigation_member(registry, investigation: str, dataset_slug: str, r
     return True
 
 
+def _existing_list(registry, work_list_slug: str) -> set[str] | None:
+    """The datasets already on the named work list, or None when no list was named (the import makes a new one). Raises `NotFound`
+    for a list that is not there: asked BEFORE any portal is read, so a wrong name costs no call."""
+    from resource_explorer.work_lists import WorkLists
+
+    if not work_list_slug:
+        return None
+    wl = WorkLists(registry).get(work_list_slug)
+    if not wl:
+        raise NotFound(f"No work list '{work_list_slug}'.")
+    return {m["entity_slug"] for m in wl["members"] if m["entity_type"] == "open_data"}
+
+
+def _join_list(registry, work_list_slug: str, members: set[str], dataset_slug: str) -> str:
+    """Put a dataset RE already holds on the named list; the words for its row. One already there keeps its rationale."""
+    from resource_explorer.work_lists import WorkLists
+
+    if dataset_slug in members:
+        return "already on this work list"
+    WorkLists(registry).set_member(work_list_slug, dataset_slug, entity_type="open_data",
+                                   rationale="already in RE's catalog; chosen again for this work list")
+    members.add(dataset_slug)
+    return "added to this work list"
+
+
 def _investigation_outcome(registry, investigation: str, added: int) -> dict:
     """What the import says about the investigation: its name, how many members it added, and a note when it named one
     that does not exist (the datasets are then on the work list only). Rows say their own reason (`investigation`)."""
@@ -357,7 +382,10 @@ def import_datasets(store: OpenDataStore, chosen: list[Chosen], *, work_list_nam
                     egeria_lookup, imported_by: str = "", investigation: str = "",
                     work_list_slug: str = "", registry=None) -> dict:
     """Import the chosen rows as `open_data` registrations into a work list. Re-reads each dataset from its portal
-    (`describe`, one call each) so the stored record is the publisher's, retrieved now, not whatever a client sent."""
+    (`describe`, one call each) so the stored record is the publisher's, retrieved now, not whatever a client sent.
+
+    `work_list_slug` names an existing list to add to; without it a new list is made. A chosen dataset RE already holds is
+    not imported again, and joins the existing list (each such row says so in `work_list_words`)."""
     from resource_explorer.work_lists import WorkLists
 
     registry = registry or store.registry
@@ -368,6 +396,8 @@ def import_datasets(store: OpenDataStore, chosen: list[Chosen], *, work_list_nam
         raise OpenDataError("Nothing chosen.")
     if not work_list_name.strip() and not work_list_slug:
         raise OpenDataError("The work list needs a name.")
+    on_list = _existing_list(registry, work_list_slug)
+    joined_list = 0
 
     # 1. describe each, collapse equal identifiers to one dataset listing every portal
     datasets: dict[str, dict] = {}
@@ -412,6 +442,14 @@ def import_datasets(store: OpenDataStore, chosen: list[Chosen], *, work_list_nam
                 "check": m.as_dict(), "doi": row["doi"], "datacite": m.datacite_status or "no DOI reported"}
         if m.status == match_mod.ALREADY:
             row_out = {**base, "outcome": "already_in_catalog", "words": m.as_dict()["words"]}
+            if on_list is not None:
+                known = store.dataset_by_identifier(identifier)
+                if known:
+                    row_out["slug"] = known["slug"]
+                    row_out["work_list_words"] = _join_list(registry, work_list_slug, on_list, known["slug"])
+                    joined_list += int(row_out["work_list_words"].startswith("added"))
+                else:
+                    row_out["work_list_words"] = "not added to this work list: Egeria holds it and RE has no record of it to add"
             if investigation:                                    # TR-54 N1: never a silent drop
                 held = store.dataset_by_identifier(identifier)
                 if held:                                         # RE has a slug for it: it joins like an imported one
@@ -432,10 +470,7 @@ def import_datasets(store: OpenDataStore, chosen: list[Chosen], *, work_list_nam
     wl_slug = work_list_slug
     if to_import:
         wls = WorkLists(registry)
-        if wl_slug:
-            if not wls.get(wl_slug):
-                raise NotFound(f"No work list '{wl_slug}'.")
-        else:
+        if not wl_slug:
             wl_slug = wls.create(work_list_name.strip(), [], entity_type="open_data",
                                  investigation=investigation, created_by=imported_by)["slug"]
         for identifier, entry, m, base in to_import:
@@ -451,7 +486,8 @@ def import_datasets(store: OpenDataStore, chosen: list[Chosen], *, work_list_nam
             outcomes.append({**base, "outcome": "imported", "slug": slug,
                              **({"investigation": f"added to {investigation}"} if joined else {}),
                              "words": "imported" + (" · could not check Egeria" if m.status == match_mod.COULD_NOT_CHECK else "")})
-    return {"work_list": wl_slug if to_import else "", "cap": cap,
+    used = bool(to_import) or any("work_list_words" in o for o in outcomes)
+    return {"work_list": wl_slug if used else "", "cap": cap, "added_to_list": joined_list,
             "imported": sum(1 for o in outcomes if o["outcome"] == "imported"),
             "already_in_catalog": sum(1 for o in outcomes if o["outcome"] == "already_in_catalog"),
             "refused": sum(1 for o in outcomes if o["outcome"] == "refused"), "rows": outcomes,
@@ -536,6 +572,7 @@ def import_from_repository(store: OpenDataStore, *, repo_slug: str, descriptor_p
     project = registry.get(repo_slug)
     if project is None:
         raise NotFound(f"No repository '{repo_slug}' is registered.")
+    on_list = _existing_list(registry, work_list_slug)
     descriptors = repository_descriptors(registry, repo_slug)
     if not descriptors:
         raise OpenDataError(dd.NO_IDENTIFIER_SENTENCE)
@@ -555,8 +592,9 @@ def import_from_repository(store: OpenDataStore, *, repo_slug: str, descriptor_p
     identifier = ident["identifier"]
     held = store.dataset_by_identifier(identifier)
     if held:
-        return {"outcome": "already_imported", "identifier": identifier, "slug": held["slug"], "work_list": "",
-                "words": f"already imported as {held['slug']}"}
+        said = _join_list(registry, work_list_slug, on_list, held["slug"]) if on_list is not None else ""
+        return {"outcome": "already_imported", "identifier": identifier, "slug": held["slug"], "work_list": work_list_slug,
+                "words": f"already imported as {held['slug']}" + (f" · {said}" if said else "")}
 
     datacite, dc_status, dc_detail = None, "no DOI", ""
     doi = ident["identifier"] if ident["identifier_kind"] == dd.ID_DOI else NOT_REPORTED
@@ -581,10 +619,7 @@ def import_from_repository(store: OpenDataStore, *, repo_slug: str, descriptor_p
 
     wls = WorkLists(registry)
     wl_slug = work_list_slug
-    if wl_slug:
-        if not wls.get(wl_slug):
-            raise NotFound(f"No work list '{wl_slug}'.")
-    else:
+    if not wl_slug:
         wl_slug = wls.create(work_list_name.strip() or f"Datasets from {project.display_name or repo_slug}", [],
                              entity_type="open_data", investigation=investigation, created_by=imported_by)["slug"]
     slug = unique_slug(lambda x: store.get_dataset(x) is not None,
