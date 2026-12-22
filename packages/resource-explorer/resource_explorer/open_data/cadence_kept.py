@@ -4,7 +4,8 @@ Compares the stated cadence (`accrualPeriodicity` in the stored record) with the
 refresh history: each kept `external_change` look is one observation (when RE looked, and the modified date the portal then stated).
 Reads that stored history only: no portal call. Stores dataset facts only (no per-user data): the result is one shared row.
 
-- No cadence stated: `nothing_found`, never "not kept". A cadence that is not an interval (irregular, continuous): stated, not judged.
+- No cadence found in the record: `nothing_found`, never "not kept". A field that is named like a cadence and that this check does not
+  read (a portal's own `frequency`, say) is `not_measured`, "not read", with the field named: never "states none". A cadence that is not an interval (irregular, continuous): stated, not judged.
 - Fewer than two observations: `not_measured`, "not enough history (1 refresh)", never "kept".
 - Otherwise "late" when some LOOK saw a modified date older than the cadence allows (named in the words); else "kept". The allowance
   is half as much again as the cadence (a monthly dataset is late after 45 days), and at least a day: dates are read to the day.
@@ -16,7 +17,7 @@ from __future__ import annotations
 from datetime import date
 
 from resource_explorer.open_data import analyses
-from resource_explorer.open_data.cadence import parse_cadence, placeholder_of
+from resource_explorer.open_data.cadence import READ_FIELD, parse_cadence, placeholder_of, unread_cadence_fields
 
 ANALYSIS_ID = "od_cadence_kept"
 STEP_KEY = "external_change"          # the refresh look (open_data/refresh.py): one step_runs row per look
@@ -40,18 +41,26 @@ def _median(values: list[int]) -> float:
     return float(v[mid]) if len(v) % 2 else (v[mid - 1] + v[mid]) / 2
 
 
-def judge(cadence_raw, looks: list[dict]) -> analyses.OpenDataResult:
+def judge(cadence_raw, looks: list[dict], unread: list[tuple[str, str]] = ()) -> analyses.OpenDataResult:
     """Pure. `looks` are [{looked_at, modified}], any order; a look with no readable modified date is not an observation.
 
     Lateness is judged per LOOK: RE only sees a modified date when it looks, so two observed dates a look-interval apart say nothing
     about the publisher. A look that saw a modified date older than the cadence allows is the evidence of "late". When RE looked less
-    often than the cadence allows, "kept" says what it could not see."""
+    often than the cadence allows, "kept" says what it could not see. `unread` are the record's fields named like a cadence that RE does
+    not read (`cadence.unread_cadence_fields`): with no cadence read, they make the answer "not read", not "none found"."""
     cadence = parse_cadence(cadence_raw)
     if cadence is None:
         word = placeholder_of(cadence_raw)
+        if unread:
+            named = "; ".join(f"{name}: {value}" for name, value in unread)
+            return analyses.OpenDataResult(
+                state="not_measured", summary=f"update cadence not read: the publisher's record has {named}, which this check does not read",
+                explanation=(f"This check reads the cadence from the record's `{READ_FIELD}` field, as plain text. The record states something in "
+                             f"another field or form ({named}), so the cadence is unread, not unstated, and nothing was compared."),
+                measures={"cadence_checks": 0, "judged": False, **({"placeholder": word} if word else {})})
         return analyses.OpenDataResult(
-            state="nothing_found", summary="the portal states no update cadence for this dataset",
-            explanation=("The record states no cadence, so there is nothing to compare the modified dates with."
+            state="nothing_found", summary="no update cadence found in the publisher's record",
+            explanation=("No field of the record gives a cadence, so there is nothing to compare the modified dates with."
                          + (f" The cadence field says '{word}', which states none." if word else "")),
             measures={"cadence_checks": 0, "judged": False, **({"placeholder": word} if word else {})})
     if cadence.days is None:
@@ -109,8 +118,8 @@ def looks_of(registry, dataset: dict) -> list[dict]:
 
 def run(ctx: analyses.RunContext) -> analyses.OpenDataResult:
     record = ctx.dataset.get("record")
-    cadence = record.get("accrualPeriodicity") if isinstance(record, dict) else None
-    return judge(cadence, looks_of(ctx.registry, ctx.dataset))
+    cadence = record.get(READ_FIELD) if isinstance(record, dict) else None
+    return judge(cadence, looks_of(ctx.registry, ctx.dataset), unread_cadence_fields(record))
 
 
 RUNNER = analyses.Runner(ANALYSIS_ID, run, lambda dataset: 0)        # stored history only: no portal call
