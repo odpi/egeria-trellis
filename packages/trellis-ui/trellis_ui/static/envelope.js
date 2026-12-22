@@ -220,7 +220,7 @@ export function readEnvelope(entry, env, esc, tnum) {
   const facts = (env && env.facts) || [];
   const known = facts.filter((f) => f.is_known);
   const lines = {
-    answer: '', caveat: '', sources: [], lastRun: '', canRun: [],
+    answer: '', caveat: '', plainCaveat: '', sources: [], lastRun: '', canRun: [],
     // Analyses that measured something but have no written summary, so the
     // answer line above is raw measures. Named, because the fix is a
     // headline_reader on that analysis and nobody can act on "somewhere".
@@ -273,7 +273,7 @@ export function readEnvelope(entry, env, esc, tnum) {
     if (f.state === NOTHING_FOUND && !f.headline && !prose(f)) {
       // A measured zero. Said in words, because the bare number reads as
       // "we didn't look".
-      sentence = tnum(esc(`${f.analysis_id} ran and found nothing.`));
+      sentence = 'Resource Explorer looked, and found nothing.';
     } else if (f.headline) {
       // A library step's headline is already one line, "<state> · <what it measured>": cutting it at the first " · "
       // left the bare state word as the answer (F22). It shows whole, as its step line does.
@@ -391,6 +391,21 @@ export function readEnvelope(entry, env, esc, tnum) {
       hiddenUnwritten.length === 1 ? 'has' : 'have'} no written summary and ${
       hiddenUnwritten.length === 1 ? 'is' : 'are'} not shown here — see the survey tab.`.trim();
   }
+
+  // The same limits in plain words, for the row itself: what a reader must know before using the answer, with no
+  // analysis named. `caveat` keeps every note in full, for "why is this here", the chat and "copy as evidence".
+  const has = (state) => facts.some((f) => f.state === state);
+  const plain = [];
+  // What the login could see is part of the answer, so that note is shown whole.
+  for (const f of facts) if (f.state === 'measured_within_credential_scope' && f.note) plain.push(f.note);
+  if (has(PARTIAL)) plain.push('This covers only part of what was asked.');
+  if (has(NOT_ESTABLISHED)) {
+    plain.push(known.some((f) => f.state !== NOT_ESTABLISHED) ? 'Part of this could not be established.'
+      : 'Resource Explorer looked, but could not establish an answer.');
+  }
+  if (known.length && unrun.length) plain.push('Part of this has not been run, so the answer is partial.');
+  if (known.some((f) => f.evidence_only)) plain.push('Offered as evidence for a judgement, not as the judgement.');
+  lines.plainCaveat = [...new Set(plain)].join(' ');
 
   // One line per Analytic Library step the question names, beside RE's own (leg 3): the lead's line is the answer above,
   // so only the others get one. Each carries its own run time and whether its Re-run would be accepted.

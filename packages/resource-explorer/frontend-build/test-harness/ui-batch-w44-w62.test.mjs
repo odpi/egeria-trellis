@@ -12,10 +12,10 @@ async function load() {
 const fact = (id, over = {}) => ({ analysis_id: id, state: 'never_run', is_known: false, headline: '', value: {}, last_run_at: '',
   as_of: '', can_run: [id], note: '', runnable: true, runnable_reason: '', library: false, ...over });
 
-// W54 (ruling 2026-11-04, the owner's "Use Not yet run"): every unrun row answers "Not yet run." once; its source line
-// says what would run it ("run: <analysis>") and does not repeat "not yet run".
+// W54 (ruling 2026-11-04, the owner's "Use Not yet run"): every unrun row answers "Not yet run." once; "why is this
+// here" names what would run it, and the row does not repeat "not yet run".
 for (const [label, second] of [['all never ran', 'never_run'], ['one has no reader', 'no_reader']]) {
-  test(`W54 an unrun row (${label}) says "Not yet run." once and "run: <analysis>" on its source line`, async () => {
+  test(`W54 an unrun row (${label}) says "Not yet run." once and names what would run it under "why is this here"`, async () => {
     const app = await load();
     const entry = { question: 'What columns does it have?', id: 'Q-0010', kind: 'analysis', stage: 'Analysis',
       analysis_ids: ['postgres_column_profile', 'postgres_nested_columns'], answering_mechanism: 'Code Analysis' };
@@ -24,7 +24,7 @@ for (const [label, second] of [['all never ran', 'never_run'], ['one has no read
       facts: [fact('postgres_column_profile'), fact('postgres_nested_columns', { state: second })] };
     const said = text(app.rowInner(entry, 0, env));
     assert.match(said, /Not yet run\./);
-    assert.match(said, /run: postgres_column_profile, postgres_nested_columns/);
+    assert.match(said, /Answered by: postgres_column_profile, postgres_nested_columns/);
     assert.doesNotMatch(said, /Nothing has been measured/);
     assert.equal((said.match(/not yet run/gi) || []).length, 1, said);
   });

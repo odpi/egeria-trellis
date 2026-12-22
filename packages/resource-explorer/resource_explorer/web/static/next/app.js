@@ -777,6 +777,8 @@ export function rowState(entry, env) {
   // Apply this generally: any `direct`/`chart` row that is not answerable
   // shows `◌ no reader`, never `○ not run` -- not only the 11 named above.
   if (['direct', 'chart'].includes(kind)) return 'no_reader';
+  // `mixed`/`partial` with no analysis named: there is nothing to run, so "not run" would promise what no press can do.
+  if (env && ['mixed', 'partial'].includes(kind) && !(entry.analysis_ids || []).length && !(env.facts || []).length) return 'no_reader';
   return 'unrun';
 }
 
@@ -10221,9 +10223,11 @@ function purposeLegendHtml() {
 
 /** Rows Resource Explorer can never fill in as things stand: no way to answer, or nothing here reads the answer. */
 const CANNOT_ANSWER = new Set(['no-surveyor', 'no_reader', 'unclassified']);
-/** Once every answer is back: rows with an answer, then those that looked and have none to give, then the rest. */
-const answerRank = (st) => (['answered', 'automatic', 'partial', 'needs-lens'].includes(st) ? 0
-  : ['nothing', 'not_established'].includes(st) ? 1 : 2);
+/** Once every answer is back: rows with a whole answer, then a partial one, then those that looked and have none to
+ *  give, then the rest. */
+const answerRank = (st) => (['answered', 'automatic'].includes(st) ? 0
+  : ['partial', 'needs-lens'].includes(st) ? 1
+    : ['nothing', 'not_established'].includes(st) ? 2 : 3);
 let cannotAnswerOpen = false;
 
 function rowShell(entry, i) {
@@ -10267,7 +10271,7 @@ export function placeQuestionRows({ sort = false } = {}) {
   }
   if (sort) {
     const rows = inOrder(main);
-    main.append(...[0, 1, 2].flatMap((rank) => rows.filter((r) => answerRank(stateOf(r)) === rank)));
+    main.append(...[0, 1, 2, 3].flatMap((rank) => rows.filter((r) => answerRank(stateOf(r)) === rank)));
   }
   const n = below.children.length;
   const fold = below.closest('[data-questions-cannot]');
@@ -10357,14 +10361,15 @@ export function rowInner(entry, i, env) {
       ${tag}
     </div>`;
 
-  return head + (st === 'loading' ? '' : whyHereHtml(entry, i)) + bodyLines(entry, i, st, env);
+  return head + (st === 'loading' ? '' : whyHereHtml(entry, i, behindAnswerHtml(entry, i, st, env))) + bodyLines(entry, i, st, env);
 }
 
 /** "Why is this question here": the chain Perspective + Purpose -> question -> the analyses that answer it,
  *  every line read from the catalog entry the row was drawn from (the server computes `derivation` in
  *  question_catalog_reader.get_questions). A line that the entry does not carry says "not reported", never
- *  a guess; "no analysis answers this" is a stated catalog fact, not an empty section. */
-export function whyHereHtml(entry, i) {
+ *  a guess; "no analysis answers this" is a stated catalog fact, not an empty section. `behind` is how this resource's
+ *  own answer was reached (behindAnswerHtml): the names of the analyses belong here, not beside the answer. */
+export function whyHereHtml(entry, i, behind = '') {
   const open = state.whyOpen.has(entry.question);
   const d = entry.derivation || {};
   const active = [...state.activePerspectives];
@@ -10394,7 +10399,7 @@ export function whyHereHtml(entry, i) {
     : `<div class="text-state-warn">No analysis answers this yet</div>`);
   return `<details data-why="${i}" ${open ? 'open' : ''} class="ml-[22px] mt-[4px] text-provenance text-ink-muted">
     <summary class="cursor-pointer" title="Why this question is on this list, and what answers it">why is this here</summary>
-    <div data-why-body class="mt-[2px] space-y-[1px] border-l border-rule pl-s2">${bits.join('')}</div>
+    <div data-why-body class="mt-[2px] space-y-[1px] border-l border-rule pl-s2">${bits.join('')}${behind}</div>
   </details>`;
 }
 
@@ -10544,8 +10549,9 @@ function bodyLines(entry, i, st, env) {
   if (st === 'partial' && env && env.level_note) {
     html += `<div class="ml-[22px] mt-[5px] text-caveat text-accent-ink">${tnum(esc(env.level_note))}</div>`;
   }
-  if (lines.caveat) {
-    html += `<div class="ml-[22px] mt-[5px] text-caveat text-accent-ink">${tnum(esc(lines.caveat))}</div>`;
+  // In plain words here; the analyses' own notes, by name, are under "why is this here".
+  if (lines.plainCaveat) {
+    html += `<div data-plain-caveat class="ml-[22px] mt-[5px] text-caveat text-accent-ink">${tnum(esc(lines.plainCaveat))}</div>`;
   }
   return html + provenanceLine(entry, i, lines, st);
 }
@@ -10676,21 +10682,56 @@ function primaryQuestionLevel(entry) {
   return levels[0] || 'resource';
 }
 
+/** How this resource's answer was reached, for "why is this here": how it is known, a run time nobody recorded, the
+ *  analyses' own notes by name, and a line for each other analysis behind it, with its numbers and its re-run. The row
+ *  itself says the answer in plain words and shows none of these. */
+function behindAnswerHtml(entry, i, st, env) {
+  if (!env || env === 'loading' || env.__error || ['running', 'proposal'].includes(st) || !(env.facts || []).length) return '';
+  const lines = readEnvelope(entry, env, esc, tnum);
+  const out = [];
+  const say = (words) => out.push(`<div class="mt-[2px]">${words}</div>`);
+  // How it was known, when it was not a survey. A direct field and a survey result are different kinds of claim.
+  if (st === 'automatic' || st === 'nothing') {
+    const how = { direct: 'direct field', registry: 'from the registry', chart: 'chart' }[entry.kind];
+    if (how) say(`How it is known: ${how}`);
+  }
+  if (lines.runTimeUnrecorded) say('run time not recorded');
+  // A row with no answer already says why: only "not yet run" would be repeated (F23).
+  if (lines.caveat && st !== 'unrun') say(tnum(esc(lines.caveat)));
+  // When the row says "not yet run" as its answer, a step that never ran does not say it a second time.
+  const rowSaysNotYetRun = !lines.lastRun && !lines.asOf && !lines.runTimeUnrecorded;
+  // One line per library step the question names, beside the lead's (leg 3): its sentence, run time, numbers, re-run.
+  const stepRows = (lines.stepLines || []).map((s) => {
+    const rel = s.lastRun ? ago(s.lastRun) : '';
+    const blocked = s.runnable === false;
+    // WHEN, as the row's own line says it: a step that never ran already says so in its sentence ("not run yet"), so
+    // it is not said twice (F23); one that ran with no timestamp is a gap in the record, not "never run".
+    const when = s.lastRun ? `run ${rel ? `<span class="tnum">${esc(rel)}</span>` : esc(s.lastRun)}`
+      : (s.neverRun ? '' : 'run time not recorded');
+    const said = s.neverRun && rowSaysNotYetRun ? '' : s.sentence;
+    const cappedTitle = s.capped ? 'a lower bound: the read was cut off' : '';
+    return `<div data-step-line="${esc(s.id)}" class="mt-[2px]">${esc(s.id)}${
+      said ? ` · <span ${cappedTitle ? `data-capped="true" title="${esc(cappedTitle)}"` : ''}>${tnum(esc(said))}</span>` : ''}${
+      s.categories && s.known ? ` · <span data-categories-legend="${esc(s.categories)}">${esc(s.categories)}</span>` : ''}${when ? ` · ${when}` : ''}${
+      s.known ? ` · <button data-numbers-step="${i}" data-numbers-for="${esc(s.id)}" data-numbers-level="${esc(primaryQuestionLevel(entry))}"
+        class="cursor-pointer bg-transparent text-accent-ink underline">the numbers behind this ›</button>` : ''} · <button data-rerun-for="${esc(s.id)}" data-rerun-row="${i}" ${
+      blocked ? `disabled title="${esc(s.runnableReason)}"` : ''} class="${blocked ? 'cursor-not-allowed text-ink-muted' : 'cursor-pointer text-accent-ink'} bg-transparent underline">${
+      s.known ? 're-run' : 'run'}</button></div>`;
+  }).join('');
+  // One line per other analysis of RE's own whose numbers exist at this question's level (envelope.js numbersLines):
+  // its sentence and its own "the numbers behind this", opened in the same slot as the row's.
+  const numbersRows = (lines.numbersLines || []).map((n) => `<div data-numbers-line="${esc(n.id)}" class="mt-[2px]">${
+    esc(n.id)}${n.sentence ? ` · ${tnum(esc(n.sentence))}` : ''} · <button data-numbers-step="${i}" data-numbers-for="${esc(n.id)}"
+      data-numbers-level="${esc(primaryQuestionLevel(entry))}" class="cursor-pointer bg-transparent text-accent-ink underline">the numbers behind this ›</button></div>`).join('');
+  return out.join('') + stepRows + numbersRows;
+}
+
 function provenanceLine(entry, i, lines, st) {
   const bits = [];
-  const sources = lines.sources && lines.sources.length
-    ? lines.sources.join(', ')
-    : (entry.analysis_ids || []).join(', ');
-  // An unrun row's answer line is "Not yet run." (F23, W54): its source line names what would run it, not "not yet
-  // run" a second time.
-  const runnable = (lines.canRun && lines.canRun.length) ? lines.canRun.join(', ') : sources;
-  if (st === 'unrun' && runnable) bits.push(`run: ${esc(runnable)}`);
-  else if (sources) bits.push(esc(sources));
-
   // WHEN, said exactly as precisely as the record allows. Three different
   // statements, never folded together:
   //   a recorded timestamp        -> "run 19d ago"
-  //   measured, but no timestamp  -> "run time not recorded"
+  //   measured, but no timestamp  -> "run time not recorded", under "why is this here" (behindAnswerHtml)
   //   nothing measured            -> "not yet run"
   // The middle one is a gap in the record. Rendering it as "not yet run" —
   // which this row did until it was checked against the API — puts a tick
@@ -10701,22 +10742,10 @@ function provenanceLine(entry, i, lines, st) {
   } else if (lines.asOf) {
     // A zero-fetch derivation: no run time of its own, the as-of of the rows it read (envelope.js `asOf`).
     bits.push(`as of <span class="tnum">${esc(String(lines.asOf).slice(0, 16).replace('T', ' '))}</span>`);
-  } else if (lines.runTimeUnrecorded) {
-    bits.push('run time not recorded');
-  } else if (st !== 'running' && st !== 'unrun') {
+  } else if (!lines.runTimeUnrecorded && st !== 'running' && st !== 'unrun') {
     // An unrun row already says "Not yet run." as its answer line: not again here (F23, W54).
     bits.push('not yet run');
   }
-  // When the row says "not yet run" (here or as its answer), a step that never ran does not say it a second time.
-  const rowSaysNotYetRun = !lines.lastRun && !lines.asOf && !lines.runTimeUnrecorded && st !== 'running';
-
-  // How it was known, when it was not a survey. A direct field and a survey
-  // result are different kinds of claim and must not read alike.
-  if (st === 'automatic' || st === 'nothing') {
-    const how = { direct: 'direct field', registry: 'from the registry', chart: 'chart' }[entry.kind];
-    if (how) bits.push(how);
-  }
-
   const actions = [];
   if (st === 'answered' || st === 'automatic' || st === 'partial' || st === 'needs-lens' || st === 'nothing') {
     actions.push(`<button data-evidence="${i}" class="cursor-pointer bg-transparent text-accent-ink underline">evidence</button>`);
@@ -10766,31 +10795,8 @@ function provenanceLine(entry, i, lines, st) {
   }
 
   if (!bits.length && !actions.length) return '';
-  // One line per library step the question names, beside the lead's (leg 3): its sentence, run time, numbers, re-run.
-  const stepRows = (lines.stepLines || []).map((s) => {
-    const rel = s.lastRun ? ago(s.lastRun) : '';
-    const blocked = s.runnable === false;
-    // WHEN, as the row's own line says it: a step that never ran already says so in its sentence ("not run yet"), so
-    // it is not said twice (F23); one that ran with no timestamp is a gap in the record, not "never run".
-    const when = s.lastRun ? `run ${rel ? `<span class="tnum">${esc(rel)}</span>` : esc(s.lastRun)}`
-      : (s.neverRun ? '' : 'run time not recorded');
-    const said = s.neverRun && rowSaysNotYetRun ? '' : s.sentence;
-    const cappedTitle = s.capped ? 'a lower bound: the read was cut off' : '';
-    return `<div data-step-line="${esc(s.id)}" class="ml-[22px] mt-[5px] text-provenance text-ink-muted">${esc(s.id)}${
-      said ? ` · <span ${cappedTitle ? `data-capped="true" title="${esc(cappedTitle)}"` : ''}>${tnum(esc(said))}</span>` : ''}${
-      s.categories && s.known ? ` · <span data-categories-legend="${esc(s.categories)}">${esc(s.categories)}</span>` : ''}${when ? ` · ${when}` : ''}${
-      s.known ? ` · <button data-numbers-step="${i}" data-numbers-for="${esc(s.id)}" data-numbers-level="${esc(primaryQuestionLevel(entry))}"
-        class="cursor-pointer bg-transparent text-accent-ink underline">the numbers behind this ›</button>` : ''} · <button data-rerun-for="${esc(s.id)}" data-rerun-row="${i}" ${
-      blocked ? `disabled title="${esc(s.runnableReason)}"` : ''} class="${blocked ? 'cursor-not-allowed text-ink-muted' : 'cursor-pointer text-accent-ink'} bg-transparent underline">${
-      s.known ? 're-run' : 'run'}</button></div>`;
-  }).join('');
-  // One line per other analysis of RE's own whose numbers exist at this question's level (envelope.js numbersLines):
-  // its sentence and its own "the numbers behind this", opened in the same slot as the row's.
-  const numbersRows = (lines.numbersLines || []).map((n) => `<div data-numbers-line="${esc(n.id)}" class="ml-[22px] mt-[5px] text-provenance text-ink-muted">${
-    esc(n.id)}${n.sentence ? ` · ${tnum(esc(n.sentence))}` : ''} · <button data-numbers-step="${i}" data-numbers-for="${esc(n.id)}"
-      data-numbers-level="${esc(primaryQuestionLevel(entry))}" class="cursor-pointer bg-transparent text-accent-ink underline">the numbers behind this ›</button></div>`).join('');
   return `<div class="ml-[22px] mt-[7px] text-provenance text-ink-muted">${
-    [bits.join(' · '), actions.join(' · ')].filter(Boolean).join(' · ')}</div>${stepRows}${numbersRows}
+    [bits.join(' · '), actions.join(' · ')].filter(Boolean).join(' · ')}</div>
     <div id="qm-${i}" hidden></div>`;
 }
 
