@@ -521,12 +521,12 @@ async def list_candidates(
         # Brief section 9: which analyses each definition runs, read from the definition's own
         # `re_analysis_step` properties mapped through the adapter, never from a list kept by hand.
         from resource_explorer.surveyors.analysis_catalog_reader import get_analyses as _get_analyses
-        from resource_explorer.workflows.stage_page import analyses_run_by_definition
+        from resource_explorer.workflows.stage_page import analyses_run_by_definition, source_steps_of
 
         _catalog_entries = [a for a in _get_analyses(entity_type, include_egeria_live=False)
                             if a.get("action") != "publish"]
         _analysis_names = {a["id"]: a.get("name", "") or a["id"] for a in _catalog_entries}
-        _source_steps = adapter.analysis_source_steps() if adapter.analysis_source_steps else {}
+        _source_steps = source_steps_of(adapter, entity_type)
 
         class _DocStep:
             __slots__ = ("qualified_name", "display_name", "description", "executes_at", "re_analysis_step")
@@ -707,6 +707,17 @@ async def list_candidates(
                 cand["last_run_activity_id"] = best.get("last_run_activity_id", "")
                 cand["last_run_via"] = best["qualified_name"]
                 cand["last_run_engine_note"] = best.get("last_run_engine_note", "")
+
+        # A definition nobody ran as one survey, whose steps ran on their own (a file system's stage survey presses
+        # them one by one): "not yet run" beside their results was false. How many ran, and the newest, are said.
+        newest_run: dict[str, str] = {}
+        for step_key, ran_at in _reg._step_run_times(entity_type, slug):
+            newest_run.setdefault(step_key, ran_at)
+        for cand in detailed:
+            own_steps = step_sets.get(cand["qualified_name"])
+            ran = [newest_run[k] for k in own_steps or () if k in newest_run]
+            if ran and not cand.get("last_run_at"):
+                cand["steps_run"] = {"ran": len(ran), "of": len(own_steps), "newest": max(ran)}
 
         # Extends the registry's own repo-wide-publish fallback (see
         # get_survey_definition_last_activity's docstring) to candidates that

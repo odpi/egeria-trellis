@@ -99,6 +99,7 @@ import { coverageHtml } from '/static/next/stages/curate-coverage.js';
 // running-commit line need `state`.
 import { STAGE_TAB_ENTRIES, STAGE_TAB_IDS, isStageTabId, stageTabsOn, stageTabIds, surveyHoldsResults, tabThatHolds, JOINED_LABEL } from '/static/next/stages/stage-tabs.js';
 import { tabCountsHtml, commitLineHtml, bindCommitLine, paintTabSummaries } from '/static/next/stages/curate-tabs.js';
+import { RESULT_GLYPH } from '/static/next/fs-step-results.js';
 import { inventoryHeaderText, nodeSourceLine, credentialLineText } from '/static/next/stages/scope-sources.js';
 import { surveySourceWord, threeNumberLine, fkTarget } from '/static/next/stages/db-report.js';
 // Analysis (RULING-SUBRESOURCES-PLACEMENT.md, 2026-09-22) -- Sub-Resources'
@@ -573,12 +574,12 @@ export async function ensureResourceListLoaded(type) {
 const stageLabel = () =>
   STAGES.find((s) => s.id === state.stage)?.label || state.stage;
 
-/** How an analysis card's last run happened. A per-card Run → is a one-analysis survey: "via survey" was literally true
- *  and misleading, so it is named, with the survey row's short id (W56). */
+/** How an analysis card's last run happened. A per-card Run → is named as that, never "via survey" (W56); the run's short
+ *  id is on hover. */
 export function lastRunViaWords(row) {
   if (row.last_run_via === 'per_card') {
     const id = String(row.last_run_survey_id || '').slice(0, 8);
-    return `via Run → on this card (a one-analysis survey${id ? `, <span class="font-mono">${esc(id)}</span>` : ''})`;
+    return `<span${id ? ` title="run ${esc(id)}"` : ''}>run on its own from this card</span>`;
   }
   return `via ${esc(String(row.last_run_via).replace(/_/g, ' '))}`;
 }
@@ -5691,6 +5692,12 @@ export function runNeedsYou(c) {
 
 export function lastRunHtml(c) {
   const when = c.last_run_at || '';
+  const own = c.steps_run;
+  if (!when && own && own.ran) {
+    return `<span data-steps-run class="text-ink-muted" title="${esc(own.newest)}">not run as one survey · ${
+      own.ran === own.of ? (own.of === 1 ? 'its step has' : `all <span class="tnum">${own.of}</span> of its steps have`)
+        : `<span class="tnum">${own.ran}</span> of its <span class="tnum">${own.of}</span> steps ${own.ran === 1 ? 'has' : 'have'}`} run on their own, the newest ${esc(ago(own.newest))}</span>`;
+  }
   if (!when) return '<span class="text-ink-muted">not yet run</span>';
   const days = (Date.now() - Date.parse(when)) / 86400000;
   const stale = Number.isFinite(days) && days >= SURVEY_STALE_DAYS;
@@ -5856,7 +5863,7 @@ export function definitionRunsHtml(c) {
   const own = c.runs_analyses && Array.isArray(c.runs_analyses.own) ? c.runs_analyses.own : null;
   if (!own) return '';
   const also = c.runs_analyses.also || [];
-  const list = (xs) => xs.map((a) => `<li>${esc(a.name || a.analysis_id)} <span class="font-mono text-ink-muted">${esc(a.analysis_id)}</span></li>`).join('');
+  const list = (xs) => xs.map((a) => `<li><span title="${esc(a.analysis_id)}">${esc(a.name || a.analysis_id)}</span></li>`).join('');
   return ` · <details data-runs-analyses class="inline"><summary class="inline cursor-pointer underline">runs <span class="tnum">${own.length}</span> analys${own.length === 1 ? 'is' : 'es'}</summary>
     <ul class="ml-s3 list-disc text-provenance text-ink-muted">${list(own)}</ul>${also.length
       ? `<div class="text-provenance text-ink-muted">also produces, from the same steps:</div><ul class="ml-s3 list-disc text-provenance text-ink-muted">${list(also)}</ul>` : ''}</details>`;
@@ -5904,14 +5911,16 @@ export function surveyRowHtml(c) {
     body: `<div data-def-text class="min-w-0">
       ${c.description ? `<div class="text-caveat text-ink-muted">${esc(onePurpose(c.description))}</div>` : ''}
       ${c.no_catalog_question ? `<div data-def-no-question class="mt-[2px] text-provenance text-ink-muted"><span class="font-glyph" aria-hidden="true">${GLYPH_STATES.undecided_count.glyph}</span> ${esc(c.no_catalog_question)}</div>` : ''}
-      <div class="mt-[2px] text-provenance text-ink-muted">produces · ${
-        produces.length ? `<span class="font-mono">${produces.map((t) => esc(t)).join(', ')}</span>` : producesNoneWords(c)}</div>
       ${engineNoteHtml(c)}
       ${definitionRunBlockHtml(c)}
       ${coordinatedRunShown(c) ? '' : `<div class="tnum mt-[2px] text-caveat">${lastRunHtml(c)}</div>`}
     </div>`,
-    footer: `<span class="font-mono">${esc(c.qualified_name || '')}</span>${
-      c.description ? ` · <button type="button" data-defhist="${esc(c.qualified_name)}"
+    // Its name in Egeria and the types it writes are for whoever builds surveys: one closed line, not the card's text.
+    footer: `<details data-def-technical><summary class="cursor-pointer">technical details</summary>
+      <div class="mt-[2px]"><span class="font-mono">${esc(c.qualified_name || '')}</span></div>
+      <div class="mt-[2px]">produces · ${
+        produces.length ? `<span class="font-mono">${produces.map((t) => esc(t)).join(', ')}</span>` : producesNoneWords(c)}</div></details>${
+      c.description ? `<button type="button" data-defhist="${esc(c.qualified_name)}"
           class="cursor-pointer bg-transparent underline">definition history</button>` : ''}`,
   });
 }
@@ -6623,6 +6632,13 @@ function analysesIndexSort() {
  *  factGlyph, not re-derived: `success` -> measured, an explicit failure ->
  *  error, nothing recorded -> unrun. */
 export function analysisRowGlyph(row) {
+  // A file system's row shows what the analysis FOUND, with the stage survey's own symbol for it: a run that ended
+  // without an error and could not tell is not a tick. A run that failed still says so.
+  const failed = ['failure', 'error', 'failed'].includes(String(row.last_run_status || '').toLowerCase());
+  const found = !failed && RESULT_GLYPH[row.result_state];
+  if (found) {
+    return { glyph: found[0], said: found[1], tone: ['found', 'part'].includes(row.result_state) ? 'text-state-ok' : 'text-ink-muted' };
+  }
   if (!row.last_run_at) return factGlyph('unrun');
   const s = String(row.last_run_status || '').toLowerCase();
   if (s === 'success' || s === 'ok' || s === '') return factGlyph('measured');
@@ -6632,11 +6648,11 @@ export function analysisRowGlyph(row) {
 }
 
 /** The compact two-number price this row wants -- "0.2s · 80s publish" or
- *  "declared fast" -- not the fuller sentence priceLineHtml renders for the
+ *  "usually fast, not timed yet" -- not the fuller sentence priceLineHtml renders for the
  *  run-choice popover, which is too much copy for a list row. */
 function analysisRowPrice(cost) {
   if (!cost || cost.basis === 'unknown' || (cost.basis === 'measured' && !cost.runs)) return 'price not known';
-  if (cost.basis === 'declared') return `declared ${esc(declaredWord(cost) || cost.sentence || '')}`;
+  if (cost.basis === 'declared') return declaredWord(cost) ? `usually ${esc(declaredWord(cost))}, not timed yet` : esc(cost.sentence || '');
   const bits = [fmtSeconds(cost.steps_seconds != null ? cost.steps_seconds : cost.seconds)];
   if (cost.publish_seconds) bits.push(`${fmtSeconds(cost.publish_seconds)} publish`);
   return bits.join(' · ');
@@ -6661,15 +6677,15 @@ export function analysisCoverageHtml(row) {
   const names = (xs) => xs.map((d) => esc(d.display_name)).join(', ');
   const bits = [];
   if (runs.length === 1) {
-    bits.push(`in ${esc(runs[0].display_name)} · step <span class="font-mono">${esc(runs[0].step)}</span>`);
+    bits.push(`in <span title="step ${esc(runs[0].step)}">${esc(runs[0].display_name)}</span>`);
   } else if (runs.length > 1) {
     bits.push(`<details class="inline"><summary class="inline cursor-pointer underline">in <span class="tnum">${runs.length}</span> definitions</summary>
-      <span class="block">${runs.map((d) => `${esc(d.display_name)} · step <span class="font-mono">${esc(d.step)}</span>`).join('<br>')}</span></details>`);
+      <span class="block">${runs.map((d) => `<span title="step ${esc(d.step)}">${esc(d.display_name)}</span>`).join('<br>')}</span></details>`);
   } else if (notIn.length) {
     bits.push(`not part of ${names(notIn)} · runs on its own`);
   }
   if (also.length) {
-    bits.push(`also runs when ${names(also)} runs (<span class="font-mono">${[...new Set(also.map((d) => d.step))].map(esc).join(', ')}</span>)`);
+    bits.push(`<span title="step ${[...new Set(also.map((d) => d.step))].map(esc).join(', ')}">also runs when ${names(also)} runs</span>`);
   }
   return bits.length ? `<span data-analysis-coverage class="text-ink-muted">${bits.join(' · ')}</span>` : '';
 }
@@ -6714,7 +6730,7 @@ export function analysisIndexRowHtml(row) {
   const qn = (row.questions || []).length;
   const isSubRes = row.analysis_id === SUBRES_ANALYSIS_ID;
   return `<div data-analysis-row="${esc(row.analysis_id)}"${analysisNeedsYou(state.selectedSlug, row) ? ' data-needs-you' : ''} class="flex flex-wrap items-baseline gap-s2 border-b border-rule py-s2">
-    <span class="w-[16px] shrink-0 ${g.tone}">${g.glyph}</span>
+    <span class="w-[16px] shrink-0 ${g.tone}"${g.said ? ` title="${esc(g.said)}" aria-label="${esc(g.said)}"` : ''}>${g.glyph}</span>
     <div class="min-w-0 flex-1">
       <div class="flex flex-wrap items-baseline gap-s2">
         <span class="text-answer text-ink">${esc(row.name || row.analysis_id)}</span>
@@ -6727,7 +6743,7 @@ export function analysisIndexRowHtml(row) {
           ? `<button type="button" data-analysis-questions="${esc(row.analysis_id)}"
                class="cursor-pointer bg-transparent p-0 text-accent-ink underline">${qn} question${qn === 1 ? '' : 's'} ›</button>`
           : row.serves === 'chat-only' ? 'chat-only — no question asks' : 'nothing-yet — no question asks, no reader either'}
-        · ${row.last_run_at ? `<span class="tnum">${esc(ago(row.last_run_at))}</span>${row.last_run_via ? ` · ${lastRunViaWords(row)}` : ''}` : 'not yet run'}
+        · ${row.last_run_at ? `<span class="tnum">${esc(ago(row.last_run_at))}</span>${row.last_run_via ? ` · ${lastRunViaWords(row)}` : ''}` : row.result_state === 'failed' ? 'its result could not be read' : row.result_state ? 'read from what is already stored' : 'not yet run'}
         · ${analysisRowPrice(row.cost)}
         ${row.last_publish_proof ? `· ${publishProofHtml(row.last_publish_proof)}` : ''}
         ${analysisRanAsHtml(row)}
