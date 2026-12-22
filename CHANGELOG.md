@@ -76,6 +76,8 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
   set (#1325). A step over a list prices each member by its own kind (#1324).
 - **`trellis-layout`**, over pyegeria's layout recogniser (#1144, #1215), and **`trellis-llm`**, one way to reach a language
   model provider (#1129).
+- **Admin > Observe > Analytic steps** lists the steps that installed packages add, and names any that could not be loaded,
+  with the reason.
 
 #### Documentation
 - Configuration and user guides for Egeria Advisor (#1176); Resource Explorer's admin guide is now its configuration guide,
@@ -131,6 +133,8 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
   answer about code or commands read (#1121).
 - **Install guides**: commands that exist, and the steps a new user needs, including setting the database password before
   it is used (#1319).
+- **One analytic step package that doesn't load no longer stops the others.** It is left out and its steps read "not
+  available" with the reason; before, none of the installed packages' steps were loaded.
 
 ### Security
 

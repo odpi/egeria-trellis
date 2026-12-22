@@ -506,6 +506,7 @@ POST /api/admin/repair/repos/{slug}/collections/enable
 POST /api/admin/repair/repos/{slug}/github-url
 POST /api/admin/repair/repos/{slug}/memberships/repoint
 POST /api/admin/repair/repos/{slug}/rename
+GET /api/analyses/step-packages
 GET /api/api-reference/policy
 POST /api/bootstrap/dr-egeria/run
 POST /api/bootstrap/run

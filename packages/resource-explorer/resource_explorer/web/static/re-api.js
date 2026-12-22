@@ -2657,6 +2657,8 @@ export const refetchApiInstance = (slug) => post(`/api/api-reference/${encodeURI
 export const clearApiInstance = (slug) => del(`/api/api-reference/${encodeURIComponent(slug)}/instance`);
 /** Admin, read-only: the prefix map of what Egeria's platform container can read, each pair with its source and date. */
 export const getEgeriaMounts = () => get('/api/egeria/mounts');
+/** The installed analytic steps and each one left out, with why (Admin, read-only). */
+export const getStepPackages = () => get('/api/analyses/step-packages');
 export const getApiFetchPolicy = () => get('/api/api-reference/policy');
 
 /** The value profile's and quality checks' settings in force, each with what it means (Admin, read-only). */

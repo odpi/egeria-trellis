@@ -254,15 +254,12 @@ def _merge_step_questions(loaded: dict[str, list[QuestionCatalogEntry]]) -> None
     2026-10-29, "namespaced id in manifest"). Their ids are under the step's own prefix (`fs_permissions:Q1`), so no
     central allocation is needed and none can collide with the catalogue's `Q-0001` sequence. Nothing is written to
     configdata. A row already in a section with the same id is left as it is."""
-    try:
-        from trellis_analytics.discovery import discover
+    from resource_explorer.surveyors import step_packages
 
+    try:
         # `check=False`: the discovery's question check reads THIS catalogue's ids, which would ask it to load itself.
-        manifests = discover(check=False)
+        manifests = step_packages.load(check=False)      # a package that does not load is left out and named there
     except ImportError:
-        return
-    except Exception as exc:  # noqa: BLE001 -- a broken package must not take the catalogue down; discover names it
-        log.error("step-declared questions not merged: %s", exc)
         return
     for manifest in manifests.values():
         if getattr(manifest, "kind", "") != "step":

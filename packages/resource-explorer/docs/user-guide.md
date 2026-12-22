@@ -624,7 +624,7 @@ Where you meet it:
 
 - **Curate → By analysis** (for a database) shows **curation coverage**: how many of the database's schemas are published, not yet published, or blocked, with a **which** link that lists the names. The state word sits beside the counts. If the count could not be made, you see the state and the reason, not a table of zeros.
 - **The Egeria Portal** has a tile named **Resource Explorer - Curation Coverage** (`re_analytics.re_curation_coverage_tile`). It is not a Trellis library tile and trellis is not installed in the Portal. The tile asks Resource Explorer's API (port 8810 by default) for the coverage as the viewer, turns any failure into `not_established` with a reason, and its run form asks for a required `slug`. A live render of the tile is a follow-up.
-- **Other steps** an administrator installs show up as extra analyses on the resource, tagged with the stage they belong to.
+- **Other steps** an administrator installs show up as extra analyses on the resource, tagged with the stage they belong to. If a step's package can't be loaded, its analysis reads **not available** with the reason, and every other step still works. **Admin > Observe > Analytic steps** lists the steps that loaded and any that didn't.
 - **From Egeria**, once the owner has declared a step to Resource Explorer's engine (for example `ResourceExplorerSurvey::re-database-staleness`), starting it on a database in Egeria runs the step in Resource Explorer. The results appear as a survey report in Egeria and in the database's Understanding list, beside *Resource Explorer: derived checks*.
 
 **Not built yet in this section:** remote reach and Dashboards in RE; see section 10.
@@ -638,7 +638,7 @@ Opened from **Admin** in the header. The dialog reads: "System configuration —
 
 - **CONFIGURE**: **Annotation Types** (the registry of metadata annotation schemas and their mapping to Egeria's property classes, with **+ Register annotation type**), **Groups**, **Repository discovery sources**, **Question Catalog**, **API fetch addresses**, **Value profile settings** and **Egeria's mounts**.
 - **RECONCILE**: **Egeria Alignment**, **Egeria Links**, **Publish Queue** and **Repair**.
-- **OBSERVE**: **Prefect**, **Feedback** and **Logs**.
+- **OBSERVE**: **Prefect**, **Analytic steps**, **Feedback** and **Logs**.
 - **OPEN DATA**: **Data portals**, **Portal directories** and **Open data**. This is where a portal is registered; the walkthrough [Find a new data source](walkthrough-find-a-new-data-source.md) starts after that.
 
 **Groups** is headed "Resource Groups": "Group repos, databases and filesystems that belong together (e.g. one product's resources). Deleting a group never deletes what's in it — members return to Ungrouped." It has **+ NEW GROUP**, **SUGGESTED GROUPINGS** ("Nothing is grouped automatically; review and apply.") and **ASSIGN A RESOURCE TO A GROUP**. Each group with members is a Folio in Egeria (see Curate); deleting a group removes each member from the Folio at that member's next Publish, and the Folio itself stays in Egeria for the owner to delete by hand.
