@@ -15,7 +15,8 @@ export const RESULT_GLYPH = { found: ['✓', 'has a result'], part: ['✓', 'has
 export const HAS_RESULT = new Set(['found', 'part', 'old', 'none']);
 export const RESULT_WORDS = { notRun: 'not run', chooseLayout: 'not run · choose a layout first', noHeads: 'no README-type file found',
   noWords: 'ran', stopped: 'stopped at its read limit', stale: 'the files changed since', alsoUnknown: 'another measure could not be established',
-  noDataFiles: 'no data file to profile', sent: (x) => `${x} sent to Egeria, not answered yet`, noColumns: 'no column to match' };
+  noDataFiles: 'no data file to profile', hashesFirst: 'run Content hashes first', noneCompared: 'not compared yet',
+  hashesStopped: (h, of, pct) => `stopped at its limit · hashed ${h} of ${of} files, ${pct} of the bytes`, sent: (x) => `${x} sent to Egeria, not answered yet`, noColumns: 'no column to match' };
 
 /** A stored time as the page says it, in UTC like the server's own sentences: "2026-12-14 15:23 UTC". */
 export const storedTime = (iso) => { const t = String(iso || ''); return t.length >= 16 ? `${t.slice(0, 16).replace('T', ' ')} UTC` : t; };
@@ -28,10 +29,23 @@ const NOT_RUN = { state: 'not_run', words: RESULT_WORDS.notRun, at: '' };
 /** The stored result of one derived step, by its analysis id; null when the server names no such step. */
 export const derivedStepOf = (view, id) => ((view && view.derived && view.derived.steps) || []).find((s) => s.analysis_id === id) || null;
 
+/** Is there a content hash to compare? No view of the file detail is not "none": then nothing is claimed. */
+function hasHashes(view) {
+  const x = view && view.extensions;
+  if (!x) return true;
+  const h = x.hashing;
+  return !!(h && !h.off && h.hashed_files !== 0);
+}
+
 function derivedResult(view, step) {
   if (view.derived && view.derived.error) return { state: 'failed', words: view.derived.error, at: '' };
   const s = derivedStepOf(view, step.analysis_id);
   if (!s) return NOT_RUN;
+  if (step.analysis_id === 'fs_duplicates' && s.installed && !hasHashes(view)) {
+    // It compares the content hashes and there are none: say what to run, in the same words whatever the stored run said.
+    return s.run ? { state: 'cannot', words: `${RESULT_WORDS.noneCompared} · ${RESULT_WORDS.hashesFirst}`, at: s.run }
+      : { ...NOT_RUN, words: `${RESULT_WORDS.notRun} · ${RESULT_WORDS.hashesFirst}` };
+  }
   if (!s.installed) return { state: 'not_run', words: s.missing_reason || RESULT_WORDS.notRun, at: '' };
   if (!s.run) {
     const lp = view.layout_profiles;
@@ -87,7 +101,8 @@ const OF = {
     // Files were there and none was hashed (unreadable, too large, a secret-looking name): that is not "found nothing".
     const passed = cov.files || ['unreadable', 'over_limit', 'secret_named', 'symlink', 'multipart_etag'].some((k) => h[`${k}_files`]);
     return { state: cov.state === 'capped' ? 'part' : h.hashed_files === 0 ? (passed ? 'cannot' : 'none') : 'found', at: h.from_walk || (v.extensions || {}).surveyed_at || '',
-      words: cov.words || `${some(h.hashed_files || 0, 'file', 'files')} hashed` };
+      words: cov.state === 'capped' && cov.files != null ? RESULT_WORDS.hashesStopped(n(cov.files_hashed || 0), n(cov.files), cov.percent_bytes)
+        : cov.words || `${some(h.hashed_files || 0, 'file', 'files')} hashed` };
   },
   // A run that measured nothing is not a result: it found nothing to look at, or it could not look.
   profile: (v) => ran(v.file_profiles, ({ counts: c }) => {

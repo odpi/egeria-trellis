@@ -564,20 +564,26 @@ def hash_coverage(rows: list[dict], *, hash_limit: int) -> dict | None:
     hashed nor stopped by the budget. None when hashing was off (the result already says so)."""
     if hash_limit <= 0:
         return None
-    total = sum(int(r.get("size_bytes") or 0) for r in rows)
-    hashed_rows = [r for r in rows if r.get("hash_state") == HASHED]
-    hashed = sum(int(r.get("size_bytes") or 0) for r in hashed_rows)
-    over_budget = sum(1 for r in rows if r.get("hash_state") == OVER_BUDGET)
+    hashed = [r for r in rows if r.get("hash_state") == HASHED]
+    return coverage_of_totals(
+        files=len(rows), total=sum(int(r.get("size_bytes") or 0) for r in rows), hashed_files=len(hashed),
+        hashed=sum(int(r.get("size_bytes") or 0) for r in hashed),
+        over_budget=sum(1 for r in rows if r.get("hash_state") == OVER_BUDGET),
+        unreadable=sum(1 for r in rows if r.get("hash_state") == UNREADABLE))
+
+
+def coverage_of_totals(*, files: int, total: int, hashed_files: int, hashed: int, over_budget: int, unreadable: int) -> dict:
+    """`hash_coverage` from a pass's totals, for a caller that has them without its rows (folder_survey_view: a pass stored
+    before the coverage was)."""
     pct = _percent_words(hashed, total)
     if over_budget:
         return {"state": "capped", "percent_bytes": pct, "bytes_hashed": hashed, "bytes_total": total,
-                "files_hashed": len(hashed_rows), "files": len(rows),
-                "words": f"capped: covers {pct} of bytes · hashed {len(hashed_rows):,} of {len(rows):,} files"}
-    unreadable = sum(1 for r in rows if r.get("hash_state") == UNREADABLE)
+                "files_hashed": hashed_files, "files": files,
+                "words": f"capped: covers {pct} of bytes · hashed {hashed_files:,} of {files:,} files"}
     every = (f"every file under the limit that could be read was hashed, {unreadable:,} unreadable" if unreadable
              else "every file under the limit was hashed")
     return {"state": "full", "percent_bytes": pct, "bytes_hashed": hashed, "bytes_total": total,
-            "files_hashed": len(hashed_rows), "files": len(rows),
+            "files_hashed": hashed_files, "files": files,
             "words": f"full: {every} · covers {pct} of bytes"}
 
 
