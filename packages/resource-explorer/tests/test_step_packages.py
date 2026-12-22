@@ -197,3 +197,16 @@ def test_admin_sees_what_was_left_out_and_nobody_else_does(install, reg, monkeyp
     assert [g["entry_point"] for g in body["left_out"]] == ["probe_bad"]
     assert "probe_good" in {s["step"] for s in body["steps"]}
     assert SECRET not in str(body)
+
+
+def test_a_check_that_cannot_be_made_does_not_stop_the_good_steps(install, monkeypatch, caplog):
+    install("probe_bad", BROKEN_IMPORT)
+    install("probe_good")
+
+    def broken(found):
+        raise KeyError("the purposes list")
+
+    monkeypatch.setattr("trellis_analytics.discovery.check_purposes", broken)
+    with caplog.at_level(logging.WARNING):
+        assert "probe_good" in step_packages.load()
+    assert "purposes and questions not checked: KeyError" in caplog.text

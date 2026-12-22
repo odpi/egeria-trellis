@@ -103,6 +103,19 @@ def sentence(entry: LeftOut) -> str:
     return f"'{entry.entry_point}' is not available: {package} could not be loaded: {entry.why}"
 
 
+def _check(found: dict) -> str:
+    """The library's own warnings about the loaded steps' purposes and questions; what went wrong when they could not be
+    made, else "". They only warn: they never decide what loads."""
+    from trellis_analytics import discovery
+
+    try:
+        discovery.check_purposes(found)
+        discovery.check_questions(found)
+    except Exception as exc:  # noqa: BLE001 - handed back to the caller, which says it
+        return type(exc).__name__
+    return ""
+
+
 def load(*, check: bool = True) -> dict:
     """name -> manifest for every installed package that loads. `check` is `discover`'s own."""
     from trellis_analytics import discovery
@@ -122,12 +135,8 @@ def load(*, check: bool = True) -> dict:
             dist = getattr(ep, "dist", None)
             gone.append(LeftOut(ep.name, dist.name if dist else "", dist.version if dist else "", reason(exc)))
     _remember(tuple(gone))
-    if check:
-        try:
-            discovery.check_purposes(found)
-            discovery.check_questions(found)
-        except Exception as exc:  # noqa: BLE001 - these only warn; they never decide what loads
-            log.warning("step purposes and questions not checked: %s", type(exc).__name__)
+    if check and (why := _check(found)):
+        log.warning("step purposes and questions not checked: %s", why)
     return found
 
 
