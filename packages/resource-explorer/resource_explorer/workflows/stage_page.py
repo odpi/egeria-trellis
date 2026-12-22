@@ -18,7 +18,10 @@ thin adapters, and these are unit-testable without the app.
 """
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
+
+log = logging.getLogger(__name__)
 
 # ── measurements (point 10) ─────────────────────────────────────────────────
 #
@@ -604,6 +607,57 @@ def analyses_run_by_definition(definition: dict, entries: list[dict], source_ste
     return {"own": own, "also": also}
 
 
+def source_steps_of(adapter, entity_type: str) -> dict:
+    """analysis id -> the step keys that produce it: what the adapter declares, else the map its run records are read
+    with (`registry._analysis_step_map`). A file system declares none, so its surveys read "runs 0 analyses"."""
+    if adapter.analysis_source_steps:
+        return adapter.analysis_source_steps()
+    from resource_explorer.registry import _analysis_step_map
+
+    return _analysis_step_map(entity_type)
+
+
+#: A fact's state -> the state the stage survey's step list gives the same result (`fs-step-results.js` RESULT_GLYPH).
+_RESULT_STATE = {"measured": "found", "partial": "part", "nothing_found": "none"}
+
+
+def filesystem_results(registry, slug: str, analysis_ids: list[str]) -> dict[str, dict]:
+    """{analysis id: {"state", "at"}}: what each analysis of a file system last FOUND, for the analyses list.
+
+    The list ticked every run that ended without an error, so a step that ran and could not tell (duplicates with no
+    hashes to compare) read as an answer beside a step list that said it had none. A derived step is read from the
+    rows the step list reads (`walk_derived.derived_view`) by the same rule; any other from its fact. An analysis with
+    no result is left out. A read that fails is left out too: the row then shows its run alone."""
+    from resource_explorer.facts import NEVER_RUN, FactLayer
+    from resource_explorer.surveyors.filesystem import walk_derived
+
+    out: dict[str, dict] = {}
+    try:
+        for s in walk_derived.derived_view(registry, slug)["steps"]:
+            if not s["run"]:
+                continue
+            states = {r["state"] for r in s["results"]}
+            first = next((st for st in ("measured", "nothing_found") if st in states), "")
+            out[s["analysis_id"]] = {"state": _RESULT_STATE.get(first, "cannot"), "at": s["run"]}
+    except Exception:  # noqa: BLE001 - the list still renders, from the run records alone
+        log.warning("%s: the derived steps could not be read for the analyses list", slug, exc_info=True)
+    facts = FactLayer(registry, "filesystem")
+    for aid in analysis_ids:
+        if aid in out:
+            continue
+        try:
+            fact = facts.fact(slug, aid)
+        except Exception:  # noqa: BLE001 - as above
+            log.warning("%s: %s could not be read for the analyses list", slug, aid, exc_info=True)
+            continue
+        if fact.state == NEVER_RUN:
+            continue
+        value = fact.value or {}
+        out[aid] = {"state": _RESULT_STATE.get(fact.state, "cannot"),
+                    "at": str(fact.last_run_at or value.get("checked_at") or value.get("run_at") or "")}
+    return out
+
+
 def _credential_use(entity_type: str, analysis_id: str) -> str:
     """Which credential a run of this analysis uses, as the run route really does it.
 
@@ -675,7 +729,7 @@ def build_analyses_index(registry, slug: str, entity_type: str = "repo", *,
 
     kinds_provider = adapter.analysis_kinds
     kinds_map = kinds_provider() if kinds_provider else {}
-    source_steps = adapter.analysis_source_steps() if adapter.analysis_source_steps else {}
+    source_steps = source_steps_of(adapter, entity_type)
     defs = definitions if definitions is not None else documented_definition_steps(entity_type)
 
     # "read": answers questions from a step's stored run and has its own press on the survey card, so a card here would
@@ -683,6 +737,7 @@ def build_analyses_index(registry, slug: str, entity_type: str = "repo", *,
     entries = [a for a in get_analyses(entity_type, include_egeria_live=False)
                if a.get("action") not in ("publish", "read")]
     questions = get_questions(entity_type)
+    found = filesystem_results(registry, slug, [e["id"] for e in entries]) if entity_type == "filesystem" else {}
 
     rows: list[dict] = []
     never_run = 0
@@ -710,7 +765,10 @@ def build_analyses_index(registry, slug: str, entity_type: str = "repo", *,
             serves = "nothing-yet"
 
         run_info = _last_run_info(registry, slug, aid, entity_type=entity_type)
-        if not run_info["last_run_at"]:
+        result = found.get(aid) or {}
+        if not run_info["last_run_at"] and result.get("at"):
+            run_info = {**run_info, "last_run_at": result["at"]}     # read from a stored check or walk, not a run
+        if not run_info["last_run_at"] and not result:
             never_run += 1
         if serves != "question":
             no_question += 1
@@ -730,6 +788,8 @@ def build_analyses_index(registry, slug: str, entity_type: str = "repo", *,
             "last_run_at": run_info["last_run_at"],
             "last_run_status": run_info["last_run_status"],
             "last_run_via": run_info["last_run_via"],
+            # File systems: what it last found, in the stage survey's own words for it ("" = not known here).
+            "result_state": result.get("state", ""),
             "last_run_survey_id": run_info.get("last_run_survey_id", ""),
             "last_run_ran_as": run_info.get("ran_as"),
             "last_run_login_failure": run_info.get("login_failure"),
