@@ -372,7 +372,9 @@ def _open_read_only(database_url: str):
     if database_url.startswith("postgresql"):
         import psycopg2
 
-        conn = psycopg2.connect(database_url)
+        from resource_explorer.surveyors.database.connection import CONNECTION_NAME
+
+        conn = psycopg2.connect(database_url, fallback_application_name=CONNECTION_NAME)
         conn.set_session(readonly=True, autocommit=False)
         return conn, True
     import sqlite3

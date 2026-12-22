@@ -502,6 +502,12 @@ class DatabaseConnection(ABC):
         return NO_CONTAINMENT
 
 
+#: The name RE's connections show in PostgreSQL's own views (`pg_stat_activity`) and logs: the product and nothing
+#: else, so no user, host or path travels in it. Passed as libpq's `fallback_application_name`, so a name set by the
+#: person who runs RE (`PGAPPNAME`, or `application_name` in a connection URL) is the one used.
+CONNECTION_NAME = "Egeria Resource Explorer"
+
+
 class PostgreSQLConnection(DatabaseConnection):
     """PostgreSQL-specific connection implementation."""
 
@@ -541,6 +547,7 @@ class PostgreSQLConnection(DatabaseConnection):
             database=self.database,
             user=self.user,
             password=self.password,
+            fallback_application_name=CONNECTION_NAME,
             **kwargs,
         )
         return self._conn
