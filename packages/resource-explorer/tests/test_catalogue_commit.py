@@ -1194,7 +1194,7 @@ def _sender(monkeypatch, answer):
 
 
 def test_the_press_sends_the_saved_items_as_the_presser_before_the_zone(world, fake, monkeypatch):
-    seen = _sender(monkeypatch, {"findable": {"queued": 2, "to_send": 0, "failed": []}, "feedback": {"queued": 1}})
+    seen = _sender(monkeypatch, {"findable": {"queued": 2, "sent": 2, "to_send": 0, "failed": []}, "feedback": {"queued": 1}})
     choose(world, "sales", "catalogue")
     _, rec = press(world, fake)
     assert seen == [("database", "db", fake.db_guid, ME)]

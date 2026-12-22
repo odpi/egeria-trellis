@@ -582,7 +582,7 @@ test('Brief F: a refusal pops up "not permitted" with no Retry; feedback refused
 
 test('Brief F: the steps of a press are in the data, behind "details ▸" only, closed by default', async () => {
   const { document } = await setUp('repo', { project: { status: 'personal', word: 'personal exploration', name: '' },
-    pressAnswer: { ok: true, report_guid: 'rep-guid-0001', sent: { findable: { queued: 1 }, feedback: { queued: 2, refused: '', not_permitted: [] } } } });
+    pressAnswer: { ok: true, report_guid: 'rep-guid-0001', sent: { findable: { queued: 2, sent: 1 }, feedback: { queued: 2, refused: '', not_permitted: [] } } } });
   await openCurate(document);
   assert.equal(q(document, '[data-publish-details]'), null, 'nothing before a press');
   q(document, '[data-publish-go]').click();
@@ -590,7 +590,7 @@ test('Brief F: the steps of a press are in the data, behind "details ▸" only, 
   const d = q(document, '[data-publish-details]');
   assert.ok(d && d.tagName === 'DETAILS' && !d.open);
   assert.match(d.querySelector('summary').textContent, /details ▸/);
-  assert.match(d.textContent, /tags and group · 1 queued/);
+  assert.match(d.textContent, /tags and group · 1 sent/);
   assert.match(d.textContent, /your feedback · 2 sent/);
 });
 

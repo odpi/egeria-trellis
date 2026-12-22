@@ -95,6 +95,36 @@ def test_a_note_egeria_refuses_is_named_and_the_rest_and_the_zone_still_go(world
     assert cc.P_DATABASE in {p["proof"] for p in world["registry"].list_catalogue_commit_proofs("db")}
 
 
+def _tag_only(world):  # noqa: F811
+    world["registry"].add_resource_tag("database", "db", "sales")
+    commit.choose(world, "sales", "catalogue")
+    return commit.FakeEgeria(commit.SOURCE)
+
+
+def test_a_tag_still_in_the_queue_is_never_said_to_be_sent(world, egeria, as_me, monkeypatch):  # noqa: F811
+    fake, works = _tag_only(world), ob._default_clients
+    monkeypatch.setattr(ob, "_default_clients", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no Egeria client")))
+    for press in ("first", "again, with nothing new to queue"):
+        _, rec = commit.press(world, fake, refresh=False)
+        s = commit.step(rec, "saved_items")
+        assert (s["state"], s["detail"]) == (single_publish.PARTLY_SENT,
+                                             "tag sales: not sent yet · Resource Explorer will try again"), press
+    assert not egeria.tag_links
+    monkeypatch.setattr(ob, "_default_clients", works)
+    ob.drain_outbox(world["registry"], run_id=ce.run_id_for("database", "db"))
+    _, rec = commit.press(world, fake, refresh=False)
+    assert commit.step(rec, "saved_items")["detail"] == "nothing saved to send" and len(egeria.tag_links) == 1
+
+
+def test_a_tag_waiting_for_its_access_check_says_so(world, egeria, as_me, monkeypatch):  # noqa: F811
+    fake = _tag_only(world)
+    why = f"{ob.ACCESS_WAIT_WORDS}: Egeria did not answer"
+    monkeypatch.setattr(ob, "_curation_refusal", lambda *a, **k: (_ for _ in ()).throw(ob.OutboxAccessUnreadable(why)))
+    _, rec = commit.press(world, fake, refresh=False)
+    s = commit.step(rec, "saved_items")
+    assert (s["state"], s["detail"]) == (single_publish.PARTLY_SENT, f"tag sales: not sent yet · {why}")
+
+
 @pytest.mark.usefixtures("_zone_access_open")
 def test_a_file_systems_publish_sends_them_once_and_scoutings_press_sends_none(fs, egeria, monkeypatch):  # noqa: F811
     real = single_publish.send_with_publish
