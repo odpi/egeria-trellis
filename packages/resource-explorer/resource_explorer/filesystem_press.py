@@ -36,7 +36,7 @@ RUN_KIND = "filesystem_press_run"
 WHAT = {"discovery-contents": "Kinds of content and layouts", "survey": "Detail every file", "measure": "Detail every file", "read-narratives": "Read narrative files",
         "profile": "Profile data files", "match-classes": "Match data classes", "fingerprints": "Publish fingerprints",
         "layout-publish": "Publish layout to Egeria", "layout-compare": "Compare layout with Egeria",
-        "stage-survey": "Stage survey", "derive": "Derive", "with-prerequisites": "Steps"}
+        "publish": "Publish", "stage-survey": "Stage survey", "derive": "Derive", "with-prerequisites": "Steps"}
 #: The presses that are a chain of steps run in turn by ONE queued run (T71-1 server chain runs, filesystem_chain.py):
 #: a stage's survey and Derive. The page only follows the run's rows; leaving the page stops nothing.
 #: T71-8a: "with-prerequisites" is a press with its missing prerequisites first (step_prerequisites), which stops at the
@@ -44,7 +44,7 @@ WHAT = {"discovery-contents": "Kinds of content and layouts", "survey": "Detail 
 CHAIN_PRESSES = frozenset({"stage-survey", "derive", "with-prerequisites"})
 #: The presses that need the person's own Egeria session while they run. "layout-compare" is not one: it reads only what
 #: Resource Explorer holds and walks the folder (layout_compare_run), and calls no Egeria.
-NEEDS_SESSION = frozenset({"profile", "match-classes", "fingerprints", "layout-publish"})
+NEEDS_SESSION = frozenset({"profile", "match-classes", "fingerprints", "layout-publish", "publish"})
 #: A walk press's content work, said in its label: the walk that reads heads (Discovery) or hashes (Assessment).
 CONTENT_WORDS = {"heads": "narrative heads", "hashes": "content hashes"}
 
@@ -165,7 +165,8 @@ def _open_activity(registry, slug: str, press: str, by: str, target: dict | None
     entry_id = str(uuid.uuid4())
     what = label(target or {"press": press})
     registry.write_activity(ActivityEntry(
-        id=entry_id, ts=_now(), operation="discover", intent="discovery", entity_type="filesystem", entity_slug=slug,
+        id=entry_id, ts=_now(), operation="publish" if press == "publish" else "discover",
+        intent="enrichment" if press == "publish" else "discovery", entity_type="filesystem", entity_slug=slug,
         entity_name=fs.display_name if fs else slug, entity_location="", status="running",
         summary=f"{what} · by {by or 'an unnamed caller'} · queued",
         detail=json.dumps({"press": what, "press_id": press, "by": by, "stage": "queued", "queued_at": _now_iso(),
@@ -198,12 +199,13 @@ def enqueue(registry, slug: str, press: str, *, publish: bool = False, content: 
     A chain (CHAIN_PRESSES: a stage's survey, Derive) is ALWAYS queued, never None: it must outlive the page. Where one of
     its steps needs the person's session it is held as for a single press when this process can; where it cannot, the
     chain is queued without it and that step says so when its turn comes (filesystem_chain), the rest still running. A
-    second press of the SAME chain while it is in flight answers that run (`status: "running"`, its activity id) rather
+    second press of the SAME chain (or of Publish) while it is in flight answers that run (`status: "running"`, its activity id) rather
     than starting another; anything else in flight on the file system is the 409, as for any press."""
     from fastapi import HTTPException
 
     from resource_explorer import presser_hold, run_queue
     from resource_explorer.a2a_auth import current_caller
+    from resource_explorer.workflows.curate import CURATOR_ROLES
 
     if press not in WHAT:
         raise ValueError(f"unknown file system press {press!r}")
@@ -237,6 +239,9 @@ def enqueue(registry, slug: str, press: str, *, publish: bool = False, content: 
         if held:
             target["presser"] = by
             target["held_by"] = held_by
+            role = (getattr(caller, "role", "") or "").lower()
+            if role in CURATOR_ROLES:
+                target["role"] = role        # seen at the press, for the checks the run makes as this person
         elif not is_chain:
             return None
         else:
@@ -258,9 +263,9 @@ def enqueue(registry, slug: str, press: str, *, publish: bool = False, content: 
             presser_hold.release(run_id)
         existing = out["existing"]
         t = existing.get("target_decoded") or {}
-        if (is_chain and t.get("slug") == slug and t.get("press") == press
+        if ((is_chain or press == "publish") and t.get("slug") == slug and t.get("press") == press
                 and (t.get("stage") or "") == (target.get("stage") or "") and existing.get("result_ref")):
-            # The same chain is already going: the press shows that run, never a second one.
+            # The same chain, or Publish, is already going: the press shows that run, never a second one.
             return {"status": "running", "slug": slug, "press": press, "activity_id": existing["result_ref"],
                     "run_id": existing.get("id") or "", "words": in_flight_words(existing, slug, press)}
         raise HTTPException(status_code=409, detail=in_flight_words(existing, slug, press))
@@ -275,7 +280,7 @@ def _route_function(press: str):
             "read-narratives": r.run_filesystem_narrative_docs, "profile": r.run_filesystem_file_profiles,
             "match-classes": r.run_filesystem_class_match, "fingerprints": r.publish_filesystem_fingerprints,
             "layout-publish": r.queued_layout_publish, "layout-compare": r.queued_layout_compare,
-            "discovery-contents": r.run_filesystem_discovery_contents}[press]
+            "discovery-contents": r.run_filesystem_discovery_contents, "publish": r.attach_root_folder}[press]
 
 
 def _request_for(press: str, target: dict):
@@ -290,6 +295,8 @@ def _request_for(press: str, target: dict):
         return r.LayoutPublishBody(profile_id=target.get("profile_id") or "", mode=target.get("mode") or "advisory")
     if press == "layout-compare":
         return r.LayoutCompareBody(profile_id=target.get("profile_id") or "")
+    if press == "publish":
+        return r.AttachRootRequest(send_saved_items=True)
     return None
 
 
@@ -308,12 +315,12 @@ def say_progress(words: str) -> None:
 
 
 def _close(registry, entry_id: str, what: str, by: str, status: str, words: str, publish: bool, press: str,
-           chain: dict | None = None, content: str = "") -> None:
+           chain: dict | None = None, content: str = "", sent: dict | None = None) -> None:
     # `content` (heads, hashes) is kept so the row names its step, and so its stage (stage_of_run, S8g B2).
     registry.update_activity_status(
         entry_id, status, summary=f"{what} · by {by or 'an unnamed caller'} · {words}",
         detail=json.dumps({"press": what, "press_id": press, "by": by, "stage": "finished", "finished_at": _now_iso(),
-                           **({"content": content} if content else {}),
+                           **({"content": content} if content else {}), **(sent or {}),
                            **({"chain": chain} if chain else {}), **({"error": words} if status != "ok" else {})}))
 
 
@@ -356,7 +363,8 @@ def run(target: dict, result_ref: str):
         with pressed:
             # The session-needing presses run INSIDE the person's held session; a run claimed where it is not held
             # raises PresserSignInExpired before anything is sent (the existing sign-in-expired words).
-            with (presser_hold.publishing_as_presser() if press in NEEDS_SESSION else nullcontext()):
+            with (presser_hold.publishing_as_presser() if press in NEEDS_SESSION else nullcontext(),
+                  presser_hold.with_portal_role(target.get("role") or "")):
                 inner = getattr(fn, "__wrapped__", fn)
                 req = _request_for(press, target)
                 started = time.monotonic()
@@ -402,5 +410,8 @@ def run(target: dict, result_ref: str):
     except Exception:  # noqa: BLE001 -- the words are best effort, as in the route's own decorator
         said = "done"
     status, words = said if isinstance(said, tuple) else ("ok", said)
-    _close(registry, result_ref, what, by, status, words, publish, press, chain, target.get("content") or "")
+    # What a Publish sent and what did not go: the page reads it from this row, whoever is looking when it ends.
+    sent = {k: result[k] for k in ("sent_state", "sent_words", "sent_failures")
+            if press == "publish" and isinstance(result, dict) and k in result}
+    _close(registry, result_ref, what, by, status, words, publish, press, chain, target.get("content") or "", sent)
     return RunOutcome(state="succeeded" if status == "ok" else "failed", error="" if status == "ok" else str(words))

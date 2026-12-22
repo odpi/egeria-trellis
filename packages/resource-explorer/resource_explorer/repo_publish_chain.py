@@ -31,7 +31,6 @@ running and never said as finished.
 """
 from __future__ import annotations
 
-import dataclasses
 import json
 import logging
 import uuid
@@ -128,16 +127,10 @@ def _as_person(target: dict, run_id: str):
     the press. Raises PresserSignInExpired BEFORE the block when the session is not there: nothing runs, and never as
     the service account."""
     from resource_explorer import presser_hold
-    from resource_explorer.a2a_auth import current_caller
 
-    with presser_hold.pressed_run(run_id, target.get("presser") or ""), presser_hold.publishing_as_presser():
-        role = target.get("role")
-        reset = current_caller.set(dataclasses.replace(current_caller.get(), role=role)) if role else None
-        try:
-            yield
-        finally:
-            if reset is not None:
-                current_caller.reset(reset)
+    with (presser_hold.pressed_run(run_id, target.get("presser") or ""), presser_hold.publishing_as_presser(),
+          presser_hold.with_portal_role(target.get("role") or "")):
+        yield
 
 
 def _say(registry, result_ref: str, by: str, status: str, tail: str, detail: dict) -> None:

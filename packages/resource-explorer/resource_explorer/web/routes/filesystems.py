@@ -1024,7 +1024,10 @@ def _publish_the_rest(registry, slug: str, root_guid: str, who: str) -> dict:
         failed.extend(single_publish.failures(res))
         return single_publish.outcome(res)
 
+    from resource_explorer.filesystem_press import say_progress
+
     for what, send in (("survey report", measures), ("data classes", classes), ("saved items", saved)):
+        say_progress(f"sending the {what}")
         said = len(failed)
         try:
             state, words = send()
@@ -1051,6 +1054,8 @@ class AttachRootRequest(BaseModel):
     #: Only Curate's Publish asks for this: the survey report with its measures, the confirmed data classes and the items
     #: saved on the page go too. Scouting's press and the survey card's attach the folder and nothing else.
     send_saved_items: bool = False
+    #: Curate's Publish as one queued run that outlives the page. Ignored without `send_saved_items`.
+    queued: bool = False
 
 
 @router.post("/{slug}/attach-root")
@@ -1063,7 +1068,10 @@ def attach_root_folder(slug: str, req: AttachRootRequest | None = None) -> dict:
     and group, documentation sources and the person's own rating and notes (`_publish_the_rest`). Without it nothing else
     is sent. A part that does not go never stops the others or fails the attach: it is in the answer's `sent_failures`. The
     survey-driven publish above (`/publish`) is unchanged. A press with a GUID already held reads that element back and
-    creates nothing. The proof row records the GUID Egeria's read-back returned and when."""
+    creates nothing. The proof row records the GUID Egeria's read-back returned and when.
+
+    `queued` (Curate's Publish) answers at once with the run's activity id; a second press while it is going answers that
+    run. Where the person's session cannot be held here it runs inside the request, as before."""
     registry = ProjectRegistry()
     fs_entity = registry.get_filesystem(slug)
     if not fs_entity:
@@ -1072,6 +1080,12 @@ def attach_root_folder(slug: str, req: AttachRootRequest | None = None) -> dict:
     from resource_explorer.web.routes.curate import require_resource_write
     require_resource_write(registry, "filesystem", slug, "publish")
     _refuse_lab(fs_entity, "attach root folder")
+    if req is not None and req.queued and req.send_saved_items:
+        from resource_explorer import filesystem_press
+
+        queued = filesystem_press.enqueue(registry, slug, "publish")   # None = cannot hold the session here
+        if queued is not None:
+            return queued
 
     try:
         from resource_explorer.egeria_clients import Caller

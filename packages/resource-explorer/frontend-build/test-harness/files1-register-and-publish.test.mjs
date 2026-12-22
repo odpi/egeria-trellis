@@ -23,7 +23,7 @@ const ROUTE_MODEL_KEYS = ['canonical_mount_point', 'description', 'display_name'
 
 function makeBackend({
   existing = [], mountState = 'readable', registerError = null, rootStates = [{ state: 'not_attached' }],
-  attach = null,
+  attach = null, activity = null,
 } = {}) {
   const calls = [];
   const rows = [...existing];
@@ -55,6 +55,7 @@ function makeBackend({
       if (attach) return attach(err, ok);
       return ok({ state: 'attached' });
     }
+    if (activity && u.startsWith('/api/activity/')) return ok(u.includes('?') ? activity.running || [] : activity.entries.length > 1 ? activity.entries.shift() : activity.entries[0]);
     if (u.startsWith('/api/projects/groups')) return ok([{ slug: 'g1', display_name: 'Group one' }]);
     if (u.includes('/egeria-surveys')) return ok([]);
     return ok(u.includes('/projects/') || u.includes('/databases/') || u.includes('/filesystems/') ? [] : {});
@@ -305,4 +306,49 @@ test('a failed publish is a pop-up and a cue that stays on the band', async () =
   assert.match(text(host.querySelector('[data-publish-feedback]')), /not published/);
   assert.equal(host.querySelector('[data-fs-publish-go]').disabled, false, 'the press can be retried');
   assert.match(text(host.querySelector('[data-fs-root]')), /root folder not attached/, 'nothing claims it is attached');
+});
+
+const ROW = (status, summary, detail) => ({ id: 'pub-1', status, summary, detail: JSON.stringify({ press: 'Publish', press_id: 'publish', ...detail }) });
+const DONE = ROW('ok', 'Publish · by dan · created', { stage: 'finished', sent_state: 'partly sent', sent_words: 'data classes: 1 published · tag sales: not permitted',
+  sent_failures: [{ what: 'tag sales', word: 'not permitted · no grant' }] });
+const GOING = ROW('running', 'Publish · by dan · sending the data classes', { stage: 'started' });
+
+test('a queued Publish shows how far it is, then what its own row says was sent', async () => {
+  const { host, document, calls } = await publishBand({
+    rootStates: [{ state: 'not_attached' }, { state: 'attached', guid: 'g', read_back_at: '2026-10-20T14:05:09' }],
+    attach: (err, ok) => ok({ status: 'started', press: 'publish', activity_id: 'pub-1' }), activity: { entries: [GOING, DONE] },
+  });
+  host.querySelector('[data-fs-publish-go]').click();
+  await tick(80);
+  assert.deepEqual(calls.find((c) => c.method === 'POST' && c.url.endsWith('/attach-root')).body, { send_saved_items: true, queued: true });
+  const fb = host.querySelector('[data-publish-feedback]');
+  assert.match(text(fb), /Publish · sending the data classes/);
+  assert.match(fb.title, /you can leave this page/);
+  assert.equal(host.querySelector('[data-fs-publish-go]').disabled, true);
+  await tick(1200);
+  assert.match(text(fb), /root folder confirmed.*data classes: 1 published/s);
+  assert.match(text(document.querySelector('[data-publish-failure]')), /tag sales/);
+  assert.equal(host.querySelector('[data-fs-publish-go]').disabled, false);
+});
+
+test('coming back to a Publish still going shows it and starts nothing', async () => {
+  const activity = { running: [GOING], entries: [GOING] };
+  const { host, calls } = await publishBand({ activity });
+  assert.match(text(host.querySelector('[data-publish-feedback]')), /Publish · sending the data classes/);
+  assert.equal(host.querySelector('[data-fs-publish-go]').disabled, true);
+  host.querySelector('[data-fs-publish-go]').click();
+  await tick(40);
+  assert.ok(!calls.some((c) => c.method === 'POST'), 'nothing was pressed again');
+  activity.entries = [DONE];                 // it ends, and the page says so
+  await tick(1200);
+  assert.equal(host.querySelector('[data-fs-publish-go]').disabled, false);
+});
+
+test('a queued Publish that fails says why, and can be pressed again', async () => {
+  const { host } = await publishBand({ attach: (err, ok) => ok({ status: 'started', activity_id: 'pub-1' }),
+    activity: { entries: [ROW('error', 'Publish · by dan · refused', { stage: 'finished', error: 'Egeria is unreachable' })] } });
+  host.querySelector('[data-fs-publish-go]').click();
+  await tick(80);
+  assert.match(text(host.querySelector('[data-publish-feedback]')), /not published · Egeria is unreachable/);
+  assert.equal(host.querySelector('[data-fs-publish-go]').disabled, false);
 });
