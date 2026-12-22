@@ -103,7 +103,7 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
   role is read at sign-in, so people who are signed in must sign in again.
 - **Repositories published by 6.3 are not converted.** A repository is now a source control library in Egeria instead of a
   plain asset. Publish your repositories again after you upgrade. **If you are moving from 6.3, ask us on the
-  [Egeria Slack](https://lfaifoundation.slack.com/join/shared_invite/zt-o65errpw-gMTbwNr7FnNbVXNVFkmyNA%E2%80%8B#/shared-invite/email)
+  [Egeria Slack](https://lfaifoundation.slack.com/join/shared_invite/zt-o65errpw-gMTbwNr7FnNbVXNVFkmyNA#/shared-invite/email)
   first** and we will help.
 - **Reinstall any Analytic Library steps you added yourself**, including the example steps if you installed them outside
   this workspace. The 6.3 versions don't accept the library this release uses (0.9).
