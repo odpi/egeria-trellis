@@ -16,6 +16,7 @@ def _said(value):
 #: A UK statistical (GSS) code, a letter and 8 digits: its letter names the nation the place lies in.
 _GSS = re.compile(r"^([ENSW])\d{8}$")
 _NATIONS = {"E": "England", "N": "Northern Ireland", "S": "Scotland", "W": "Wales"}
+WHOLE_UK = "K02000001"          # the GSS code of the United Kingdom itself
 
 
 def _years(text):
@@ -82,17 +83,26 @@ def _judge(facts, need):
         stated_places = _said(facts["record"]["stated"]["places"]) or "nothing"
         if not why.startswith("no data file"):          # said once already, under the period, when no file was read
             unsure.append(f"places: {why} (the publisher states: {stated_places})")
-        elif not need["period"]:
+        elif not need["period"] or period:              # the period check did not say it: the places must
             unsure.append(f"places: {why}")
     elif need["places"]:
         met, missing = [], []
         for p in need["places"]:
-            own = places.get(p)
-            nations = sorted({_NATIONS[m.group(1)] for c in places if (m := _GSS.match(str(c)))}) if p == "UK" else []
-            if p not in places and nations:
+            code = WHOLE_UK if p == "UK" and p not in places and WHOLE_UK in places else p
+            own = places.get(code)
+            in_uk = {c: places[c] for c in places if _GSS.match(str(c))} if p == "UK" and code not in places else {}
+            if in_uk:
+                nations = " and ".join(sorted({_NATIONS[str(c)[0]] for c in in_uk}))
+                years = [y for y in in_uk.values() if isinstance(y, tuple)]
+                span = (min(y[0] for y in years), max(y[1] for y in years)) if years else None
+                if need["period"] and not span:
+                    unsure.append(f"{p}: {nations} only, and no date read in its rows")
+                    continue
                 met.append(p)
-                part.append(f"{p}: {' and '.join(nations)} only")      # never the whole UK from a nation's codes
-            elif p not in places:
+                short = need["period"] and span and (span[0] > need["period"][0] or span[1] < need["period"][1])
+                # never the whole UK from a nation's codes; its own years beside it, as for any place
+                part.append(f"{p}: {nations} only" + (f", {span[0]} to {span[1]}" if short else ""))
+            elif code not in places:
                 missing.append(p)
             elif need["period"] and own == "no date":
                 unsure.append(f"{p}: no date read in its rows")

@@ -124,3 +124,29 @@ def test_a_scottish_code_is_read_as_lying_in_the_uk_and_never_as_the_whole_uk():
     only_uk = _run({"scot": _scotland(read="whole")}, {**NEED, "need_places": "UK"})["scot"]
     assert only_uk["value"]["Verdict"] == "usable in part" and only_uk["value"]["In Part"] == "UK: Scotland only"
     assert _run({"scot": _scotland(read="whole")}, {**NEED, "need_places": "NL"})["scot"]["value"]["Verdict"] == "not usable"
+
+
+def test_no_file_profiled_with_a_stated_period_still_checks_the_places():
+    facts = _facts(stated_period="2011 to 2023")
+    facts["profile"] = {"distributions": [{"name": "Dataset", "state": "over_cap",
+                                           "words": "not profiled · over the cap (longer than the 50.0 MB cap)"}]}
+    r = _run({"x": facts}, NEED)["x"]
+    assert r["value"]["Verdict"] == "could not tell" and "places: no data file was profiled" in r["reason"]
+
+
+def test_a_nation_keeps_its_own_years_and_the_whole_uk_code_is_the_uk():
+    early = _scotland(read="whole")
+    early["profile"]["distributions"][0]["scope_facts"]["columns"][1]["periods"]["by_code"]["S92000003"] = {
+        "earliest": "2000", "latest": "2005"}
+    r = _run({"s": early}, {**NEED, "need_period": "2018-2022", "need_places": "UK"})["s"]
+    assert "UK: Scotland only, 2000 to 2005" in r["value"]["In Part"]
+    nodate = _scotland(read="whole")
+    nodate["profile"]["distributions"][0]["scope_facts"]["columns"] = [
+        {"kind": "date", "earliest": "2000", "latest": "2024", "dated": 1},
+        {"kind": "place_code", "codes": ["S92000003"], "periods": {"column": "Year", "by_code": {"S92000003": {"earliest": None}}}}]
+    r = _run({"s": nodate}, {**NEED, "need_period": "2018-2022", "need_places": "UK"})["s"]
+    assert r["value"]["Verdict"] == "could not tell" and "UK: Scotland only, and no date read in its rows" in r["reason"]
+    uk = _scotland(read="whole")
+    uk["profile"]["distributions"][0]["scope_facts"]["columns"][1] = {
+        "kind": "place_code", "codes": ["K02000001"], "periods": {"column": "Year", "by_code": {"K02000001": {"earliest": "2000", "latest": "2024"}}}}
+    assert _run({"u": uk}, {**NEED, "need_period": "2018-2022", "need_places": "UK"})["u"]["value"]["Verdict"] == "usable"
