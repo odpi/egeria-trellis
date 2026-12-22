@@ -556,6 +556,93 @@ class TestDiscoveredDatabases:
         assert rows[SERVER_SURVEY_QN]["discovered"] == []
 
 
+class TestDatabasesWithoutResult(TestDiscoveredDatabases):
+    def _ask(self, registry, list_server):
+        self._complete_server_survey(registry, RegPort())
+        return cas.databases_without_result(registry, registry.get_database("adventureworks"), "rep-s", list_server=list_server)
+
+    def test_registered_databases_are_named_and_the_others_only_counted(self, registry):
+        registry.register_database(DatabaseEntity(
+            slug="orders", display_name="Orders", db_type="postgresql", host="localhost", port=5432, database_name="orders",
+            egeria_host="host.docker.internal"))
+        got = self._ask(registry, lambda *_: ["adventureworks", "sibling", "unknown_db", "orders", "archive"])
+        assert got["compared_with"] == "server" and got["not_read"] == "" and got["compared"] == 5 and got["read_at"]
+        assert got["missing"] == ["orders"] and got["unregistered_missing"] == 1
+        assert "archive" not in json.dumps(got) and "unknown_db" not in json.dumps(got)      # no unregistered name leaves here
+
+    def test_a_list_that_cannot_be_read_falls_back_to_the_registered_ones_and_says_so(self, registry):
+        registry.register_database(DatabaseEntity(
+            slug="orders", display_name="Orders", db_type="postgresql", host="localhost", port=5432, database_name="orders",
+            egeria_host="host.docker.internal"))
+
+        def refuse(*_):
+            raise RuntimeError("could not connect")
+        got = self._ask(registry, refuse)
+        assert got["compared_with"] == "registered" and got["not_read"] == "could not connect"
+        assert got["missing"] == ["orders"] and got["unregistered_missing"] == 0
+
+    def test_the_list_is_read_with_the_stored_login_and_the_password_is_never_in_the_reason(self, registry, monkeypatch):
+        from contextlib import contextmanager
+        asked = []
+
+        @contextmanager
+        def connection(host, port, user, password, db_type, connect_timeout=None):
+            asked.append((host, port, user, password, connect_timeout))
+            if len(asked) == 2:
+                raise OSError(f"refused for {password}")
+
+            class Conn:
+                def list_databases(self):
+                    return [{"name": "a", "can_connect": False, "allows_connections": True},
+                            {"name": "closed", "can_connect": True, "allows_connections": False}]
+            yield Conn()
+        monkeypatch.setattr("resource_explorer.surveyors.database.connection.server_connection", connection)
+        entity = registry.get_database("adventureworks")
+        assert cas.read_server_databases(registry, entity) == ["a"]        # kept though this login may not open it
+        assert asked[0] == ("localhost", 5432, "dwolfson", PASSWORD, cas.SERVER_LIST_TIMEOUT_S)
+        with pytest.raises(RuntimeError) as err:
+            cas.read_server_databases(registry, entity)
+        assert "refused for" in str(err.value) and PASSWORD not in str(err.value)
+
+    def test_a_server_registration_for_another_address_is_not_used(self, registry):
+        from resource_explorer.registry import DatabaseServer
+        entity = registry.get_database("adventureworks")
+        for slug, port in (("here", 5432), ("elsewhere", 6000)):
+            registry.register_server(DatabaseServer(slug=slug, display_name=slug, host="localhost", port=port,
+                                                    db_user="srv", db_password="x"))
+        entity.server_slug = "here"
+        assert cas._server_login(registry, entity) == ("srv", "x")
+        entity.server_slug = "elsewhere"
+        assert cas._server_login(registry, entity)[0] == "dwolfson"
+
+    def test_the_route_answers_a_completed_server_survey_only_and_needs_someone_signed_in(self, registry, monkeypatch):
+        from fastapi.testclient import TestClient
+        from resource_explorer.web.app import app
+        self._complete_server_survey(registry, RegPort())
+        monkeypatch.setattr("resource_explorer.registry.ProjectRegistry.__init__",
+                            lambda self, db_path=None: setattr(self, "__dict__", registry.__dict__) or None)
+        reads = []
+        monkeypatch.setattr(cas, "databases_without_result", lambda *a, **k: reads.append(a[2]) or {"missing": []})
+        url = "/api/native-surveys/database/adventureworks/reports/{}/databases-without-result"
+        who = {"user": None}
+
+        def signed_in(request=None, *, words=""):
+            from fastapi import HTTPException
+            if not who["user"]:
+                raise HTTPException(401, words)
+            return who["user"]
+        monkeypatch.setattr("resource_explorer.web.visibility.signed_in_user_id", signed_in)
+        client = TestClient(app)
+        assert client.get(url.format("rep-s")).status_code == 401 and not reads
+        who["user"] = "dana"
+        assert client.get(url.format("rep-s")).json() == {"applies": True, "missing": []} and reads == ["rep-s"]
+        assert client.get(url.format("another")).json() == {"applies": False}
+        assert client.get("/api/native-surveys/database/adventureworks/reports/rep-s").json()["server_survey"] is True
+        with registry._conn() as conn:          # a stored annotation is lost: the report is not whole, so nothing is compared
+            conn.execute("DELETE FROM native_survey_annotations WHERE annotation_guid = 'a2'")
+        assert client.get(url.format("rep-s")).json() == {"applies": False} and reads == ["rep-s"]
+
+
 # ── the sweep and the poll leave a finished registration alone ───────────────
 
 class TestSweep:

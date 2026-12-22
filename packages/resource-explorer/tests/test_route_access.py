@@ -183,6 +183,7 @@ GET /api/investigations/classifications
 GET /api/investigations/purposes
 GET /api/investigations/purposes/free-text
 GET /api/logs/
+GET /api/native-surveys/database/{slug}/reports/{report_guid}/databases-without-result
 GET /api/native-surveys/{entity_type}/{slug}
 POST /api/native-surveys/{entity_type}/{slug}/check
 POST /api/native-surveys/{entity_type}/{slug}/refresh

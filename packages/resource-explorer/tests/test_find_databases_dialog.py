@@ -74,6 +74,13 @@ def test_list_databases_does_not_filter_in_sql_and_guards_the_size_read():
     assert "CASE WHEN has_database_privilege" in q
 
 
+def test_a_database_that_refuses_every_connection_is_listed_with_its_mark():
+    conn, seen = _conn_returning([{**ROWS[0], "allows_connections": False}, ROWS[1]])
+    out = {d["name"]: d for d in conn.list_databases()}
+    assert "d.datallowconn" in seen["query"]
+    assert out["coco_pharma"]["allows_connections"] is False and out["region_east"]["allows_connections"] is None
+
+
 def test_unread_size_and_owner_are_none_not_zero_or_blank():
     conn, _ = _conn_returning(ROWS)
     out = {d["name"]: d for d in conn.list_databases()}
