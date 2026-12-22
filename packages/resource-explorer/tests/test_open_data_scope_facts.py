@@ -150,3 +150,45 @@ def test_day_and_month_with_dashes_or_dots_are_read_whatever_the_column_is_named
 def test_dashes_or_dots_that_cannot_be_told_apart_are_said():
     f = _one(pd.DataFrame({"x": ["03.04.2020", "05.06.2020"]}), "x")
     assert f["kind"] == "date_unread" and "dates with dots whose day and month cannot be told apart" in f["why"]
+
+
+def _sdmx(uk_to=2018):
+    """An SDMX-CSV-shaped frame as Eurostat's leukaemia deaths by region: geo codes, TIME_PERIOD years, OBS_VALUE."""
+    rows = [(g, y) for g in ("NL", "RO") for y in range(2011, 2024)] + [("UK", y) for y in range(2011, uk_to + 1)]
+    df = pd.DataFrame(rows, columns=["geo", "TIME_PERIOD"])
+    df["OBS_VALUE"] = 1.0
+    return df
+
+
+def test_sdmx_years_in_a_column_named_as_a_date_are_read_as_years():
+    f = _one(_sdmx(), "TIME_PERIOD")
+    assert (f["kind"], f["earliest"], f["latest"], f["grain"]) == ("date", "2011", "2023", "year")
+    assert "named as a date" in f["basis"]
+
+
+def test_geo_is_a_place_code_column_when_its_values_look_like_codes_and_not_otherwise():
+    assert _one(_sdmx(), "geo")["codes"] == ["NL", "RO", "UK"]
+    wkt = pd.DataFrame({"geo": ["POINT (5.1 52.0)", "POINT (26.1 44.4)"]})
+    assert not [c for c in sf.of_frame(wkt)["columns"] if c["column_name"] == "geo"]
+
+
+def test_each_place_keeps_its_own_period_in_the_main_date_column():
+    p = _one(_sdmx(), "geo")["periods"]
+    assert p["column"] == "TIME_PERIOD"
+    assert p["by_code"]["NL"] == {"earliest": "2011", "latest": "2023", "rows": 13}
+    assert p["by_code"]["UK"] == {"earliest": "2011", "latest": "2018", "rows": 8}
+
+
+def test_a_place_with_no_date_in_its_rows_says_so_and_more_than_the_cap_keeps_no_periods():
+    df = pd.DataFrame({"admin1": ["North", "North", "South"], "month": ["2020-01-01", "2020-02-01", None]})
+    by = _one(df, "admin1")["periods"]["by_code"]
+    assert by["South"] == {"earliest": None, "latest": None, "rows": 1, "words": "no date read in this place's rows"}
+    many = pd.DataFrame({"admin1": [f"R{i}" for i in range(60)], "month": ["2020-01-01"] * 60})
+    assert "periods" not in _one(many, "admin1")
+
+
+def test_a_place_is_read_in_the_day_and_month_order_the_whole_column_settled():
+    north = [f"{d:02d}/03/2021" for d in range(1, 29)]
+    df = pd.DataFrame({"admin1": ["North"] * 28 + ["South"] * 2, "date": [*north, "02/04/2021", "05/06/2021"]})
+    by = _one(df, "admin1")["periods"]["by_code"]
+    assert by["South"] == {"earliest": "2021-04-02", "latest": "2021-06-05", "rows": 2}
