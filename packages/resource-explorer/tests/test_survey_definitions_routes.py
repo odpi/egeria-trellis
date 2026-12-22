@@ -386,7 +386,8 @@ class TestRunSurveyDefinition:
     test had, plus the new background-completion behavior."""
 
     def test_starts_a_background_run_and_returns_immediately(self, client, registry):
-        with patch("resource_explorer.web.routes.survey_definitions._run_survey_definition_background"):
+        with patch("resource_explorer.web.routes.survey_definitions._run_survey_definition_background"), \
+             patch("resource_explorer.credential_check.check_run_credential"):       # the login is tested first; accepted here
             resp = client.post(
                 "/api/survey-definitions/database/mydb/run",
                 json={"survey_definition_ref": "GovActionProcess::Test", "db_user": "u", "db_pwd": "p"},

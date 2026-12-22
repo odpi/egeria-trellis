@@ -21,6 +21,14 @@ FAKE_PW = "override-password-not-real"
 STORED_PW = "stored-password-not-real"
 
 
+@pytest.fixture(autouse=True)
+def login_tests(monkeypatch):
+    """The login typed for a run is tested before it starts; here it is accepted, and each test of it is recorded."""
+    tested = []
+    monkeypatch.setattr("resource_explorer.credential_check.check_run_credential", lambda db, user, pw: tested.append((db.slug, user)))
+    return tested
+
+
 @pytest.fixture
 def registry(tmp_path):
     r = ProjectRegistry(db_path=str(tmp_path / "t.db"))

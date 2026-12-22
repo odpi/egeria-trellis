@@ -879,6 +879,16 @@ def _start_override_run(registry, entity_type: str, slug: str,
             status_code=400,
             detail="A credential for this run needs both a user and a password; the password alone is not enough.",
         )
+    # Tested before anything starts, like a login that is to be saved.
+    from resource_explorer.credential_check import CredentialCheckError, check_run_credential
+
+    database = registry.get_database(slug, allow_unreadable=True) if entity_type == "database" else None
+    try:
+        if database is not None:
+            check_run_credential(database, body.db_user, body.db_pwd)
+    except CredentialCheckError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
     ran_as = {"user": body.db_user, "scope": OVERRIDE_SCOPE}
     activity_id = log_survey(
         registry, entity_type=entity_type, entity_slug=slug, entity_name=slug,
@@ -1160,7 +1170,7 @@ async def run_survey_definition_route(entity_type: str, slug: str,
         existing = await asyncio.to_thread(_find_in_flight, registry, entity_type, slug, body.survey_definition_ref)
         if existing:
             return _in_flight_409(RunAlreadyInFlight(existing, in_flight_words(existing, slug)), entity_type)
-        return _start_override_run(registry, entity_type, slug, body)
+        return await asyncio.to_thread(_start_override_run, registry, entity_type, slug, body)
 
     try:
         return await asyncio.to_thread(enqueue_definition_run, registry, entity_type, slug, _params(body),

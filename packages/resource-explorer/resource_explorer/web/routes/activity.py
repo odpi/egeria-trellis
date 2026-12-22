@@ -368,6 +368,10 @@ def get_activity_entry(entry_id: str) -> dict:
     entry = _entry(_registry(), entry_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="Activity entry not found")
+    if entry.get("entity_type") == "database" and entry.get("status") not in ("ok", "success"):
+        from resource_explorer.credential_check import run_login_failure
+
+        entry = {**entry, "login_failure": run_login_failure(entry.get("detail"))}
     return entry
 
 

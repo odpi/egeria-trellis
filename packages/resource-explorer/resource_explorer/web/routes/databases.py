@@ -755,7 +755,7 @@ async def run_single_database_analysis(slug: str, analysis_id: str,
     await authorize_resource_write(registry, "database", slug, write="start_action")     # the file systems' start rule
 
     if body is not None and body.db_pwd:
-        return _start_override_analysis(registry, db, slug, analysis_id, body)
+        return await asyncio.to_thread(_start_override_analysis, registry, db, slug, analysis_id, body)
 
     # Validation stays synchronous — an unknown/unmapped analysis_id, or
     # missing credentials, must be a 400 here, not a queued row that fails a
@@ -852,6 +852,14 @@ def _start_override_analysis(registry, db, slug: str, analysis_id: str,
                    "for this run would be used for nothing; run it without one.")
     if not database_analysis_has_runner(analysis_id):
         raise HTTPException(status_code=400, detail=f"Analysis '{analysis_id}' has no local survey step(s) mapped.")
+
+    # Tested before anything starts, like a login that is to be saved.
+    from resource_explorer.credential_check import CredentialCheckError, check_run_credential
+
+    try:
+        check_run_credential(db, body.db_user, body.db_pwd)
+    except CredentialCheckError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
 
     ran_as = {"user": body.db_user, "scope": OVERRIDE_SCOPE}
     activity_id = log_analysis_run(

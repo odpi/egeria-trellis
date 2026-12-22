@@ -52,6 +52,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Iterator, Protocol
 
+from resource_explorer.credential_check import login_failure
 from resource_explorer.mixed_process import KIND_MIXED_PROCESS, KIND_RE_DEFINITION
 from resource_explorer.registry import NATIVE_SURVEY_STEP_PREFIX
 from resource_explorer.surveyors.technology_type_processes import (
@@ -1802,6 +1803,7 @@ def _derive_mixed_state(run: dict | None, *, now: datetime | None = None) -> dic
                              "label": declared_step.label if declared_step else (s.get("request_type") or ""),
                              "kind": "refused" if mixed_process.is_refused_step(s) else "failed",
                              "reason": _refusal_reason(s.get("message") or ""),
+                             "login_failure": login_failure(s.get("message")),
                              "credential": bool(mixed_process.is_refused_step(s)
                                                 and CREDENTIAL_GAP.search(s.get("message") or ""))})
         return out_list
@@ -1962,8 +1964,17 @@ def _step_range(numbers: list[int]) -> str:
 
 
 def _fixable(problems: list[dict]) -> dict | None:
-    """The refusal the person can fix, for the run line: which steps were not run, the first clause of why, and what
-    to change. None when no refusal is a credential gap (a failure is never offered as fixable)."""
+    """What the person can fix, for the run line: which steps, the first clause of why, and what to change. A step the
+    database refused the login for comes first, whether the step was refused or failed; then a refusal that is a
+    credential gap. None for any other failure."""
+    refused_login = [p for p in problems if p.get("login_failure")]
+    if refused_login:
+        first = refused_login[0]["login_failure"]
+        same = [p for p in refused_login if p["login_failure"] == first]
+        ended = "not run" if all(p.get("kind") == "refused" for p in same) else "failed"
+        return {"kind": "login", "user": first["user"], "steps": [p["step"] for p in same], "reason": first["words"],
+                "words": f"{_step_range([p['step'] for p in same])} {ended} · {first['words']}",
+                "action": "use another login"}
     gap = [p for p in problems if p.get("credential")]
     if not gap:
         return None
