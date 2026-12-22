@@ -4375,7 +4375,7 @@ open_data_analyses:
     description: >
       Says whether a dataset is kept to the update cadence its publisher states (accrualPeriodicity), by comparing it with the modified
       dates RE observed over the dataset's refresh history. One refresh is "not enough history (1 refresh)", never "kept"; no cadence
-      stated is nothing found; a cadence that is not an interval (irregular, continuous) is stated and not judged. It reads the stored
+      found in the record is nothing found; a cadence in a field this check does not read is "not read", with the field named; a cadence that is not an interval (irregular, continuous) is stated and not judged. It reads the stored
       history: no portal call.
     resource_types: ["open_data"]
     intent: scouting
