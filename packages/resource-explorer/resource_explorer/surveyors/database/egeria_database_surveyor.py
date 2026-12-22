@@ -2287,7 +2287,7 @@ class EgeriaDatabaseSurveyor:
         def note(key: str, state: str, **extra) -> None:
             row = {"key": key, "state": state, "at": at, **extra}
             results.append(row)
-            held[key] = {k: v for k, v in row.items() if k != "key"}
+            held[key] = db_review.still_held(held.get(key), {k: v for k, v in row.items() if k != "key"})
 
         with guard_linkage(registry, "database", db_entity.slug, name, db_entity.egeria_asset_guid or ""):
             expert = self._metadata_expert_client()
@@ -2323,7 +2323,7 @@ class EgeriaDatabaseSurveyor:
                     continue
                 if not col_guid:
                     note(key, db_review.NOT_SENT, why="Egeria does not list the column yet",
-                         waiting=True, action="assign")
+                         waiting=True, column_gone=True, action="assign")
                     continue
                 try:
                     state, detail = dva.class_state(expert, cls_guid)
