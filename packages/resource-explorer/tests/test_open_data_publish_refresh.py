@@ -70,6 +70,9 @@ class FakeEgeria:
     def add_scope(self, guid, body):
         self.calls.append(("scope", body["properties"]))
 
+    def update_scope(self, guid, body):
+        self.calls.append(("scope_update", body))
+
     def link_license(self, license_type_guid, guid, body):
         self.calls.append(("license", body["properties"]["licenseId"]))
         return "rel-guid"
@@ -262,3 +265,85 @@ def test_the_routes_publish_refresh_and_read_the_proof(store, one, monkeypatch):
     assert c.post(f"/api/open-data/datasets/{ds['slug']}/publish").json()["guid"] == "guid-1"
     assert c.get(f"/api/open-data/datasets/{ds['slug']}/publish").json()["proof"]["guid"] == "guid-1"
     assert c.post("/api/open-data/datasets/nope/publish").status_code == 404
+
+
+# ── the measured scope (what "What does this dataset really cover?" found) ─────────────────────────────────────────
+
+def _measure(store, ds, df, ratio=1.0):
+    """Store a real od_scope result for `ds` from a profile of `df`, as a run would."""
+    from resource_explorer.open_data import analyses, scope, scope_facts
+    from resource_explorer.open_data import profile as prof_mod
+
+    prof = {"ran_at": "2026-12-21T00:00:00Z", "distributions": [
+        {"name": "data.csv", "state": prof_mod.PROFILED, "words": "profiled",
+         "scope_facts": scope_facts.of_frame(df, sample_ratio=ratio)}]}
+    result = scope.judge(ds, prof)
+    record = analyses.annotation_record("od_scope", ds, result, "2026-12-21T10:00:00")
+    store.registry.record_step_annotations("open_data", ds["slug"], "od_scope", run="r1",
+                                           measured_at="2026-12-21T10:00:00", annotations=[record])
+
+
+def test_a_measured_scope_fills_datascope_and_keeps_the_stated_beside_it(store, one):
+    import pandas as pd
+
+    _, ds = one
+    store.update_scouted(ds["slug"], service.portal_adapter(store.get_portal(ds["portal_slug"]), Portal()).describe(NAME), "t")
+    ds = store.get_dataset(ds["slug"])
+    _measure(store, ds, pd.DataFrame({"year": list(range(2011, 2024)), "lat": [55.0 + i / 10 for i in range(13)],
+                                      "lon": [-4.0 - i / 10 for i in range(13)]}))
+    egeria = FakeEgeria()
+    proof = publish.publish_dataset(store, ds, egeria)
+    scope = next(c[1] for c in egeria.calls if c[0] == "scope")
+    assert scope["dataCoverageStartTime"] == "2011-01-01T00:00:00Z" and scope["dataCoverageEndTime"] == "2023-12-31T23:59:59Z"
+    assert (scope["minLatitude"], scope["maxLatitude"]) == (55.0, 56.2) and scope["maxLongitude"] == -4.0
+    extra = scope["additionalProperties"]
+    assert extra["measuredBy"].startswith("measured by Resource Explorer from the data, 2026-12-21")
+    assert extra["measuredPeriod"] == "2011 to 2023 by year (column year)"
+    assert extra["period"].startswith("2019-01-01") and extra["statedBy"] == "stated by the publisher: period and place"
+    step = next(s for s in proof["steps"] if s["step"] == "scope")
+    assert step["outcome"] == "written" and "measured from the data (2026-12-21)" in step["words"]
+
+
+def test_a_scope_measured_from_part_of_the_data_says_at_least(store, one):
+    import pandas as pd
+
+    _, ds = one
+    _measure(store, ds, pd.DataFrame({"year": list(range(2011, 2019))}), ratio=0.1)
+    body = publish.scope_body(ds, publish.measured_scope(store.registry, ds["slug"]))
+    extra = body["properties"]["additionalProperties"]
+    assert extra["measuredPeriod"].startswith("at least 2011 to 2018") and "covers at least" in extra["measuredReadInPart"]
+    assert "minLatitude" not in body["properties"]
+
+
+def test_a_measured_scope_is_published_even_when_the_portal_states_none(store, one):
+    import pandas as pd
+
+    _, ds = one
+    ds = dict(ds, record={k: v for k, v in ds["record"].items() if k != "extras"})
+    _measure(store, ds, pd.DataFrame({"year": [2020, 2021]}))
+    body = publish.scope_body(ds, publish.measured_scope(store.registry, ds["slug"]))
+    assert body["properties"]["dataCoverageEndTime"] == "2021-12-31T23:59:59Z"
+    assert "statedBy" not in body["properties"]["additionalProperties"]
+
+
+def test_no_measurement_keeps_the_stated_scope_and_says_it_is_not_measured(store, one):
+    _, ds = one
+    store.update_scouted(ds["slug"], service.portal_adapter(store.get_portal(ds["portal_slug"]), Portal()).describe(NAME), "t")
+    ds = store.get_dataset(ds["slug"])
+    assert publish.measured_scope(store.registry, ds["slug"]) is None
+    proof = publish.publish_dataset(store, ds, FakeEgeria())
+    assert "not yet measured from the data" in next(s for s in proof["steps"] if s["step"] == "scope")["words"]
+
+
+def test_a_datascope_already_on_the_asset_is_replaced_not_added_again(store, one):
+    import pandas as pd
+
+    _, ds = one
+    _measure(store, ds, pd.DataFrame({"year": [2020, 2021]}))
+    egeria = FakeEgeria(held={f"OpenData::{ds['identifier']}": "guid-7"})
+    egeria.assets["guid-7"] = publish.asset_body(ds)
+    proof = publish.publish_dataset(store, ds, egeria)
+    update = next(c[1] for c in egeria.calls if c[0] == "scope_update")
+    assert update["class"] == "UpdateClassificationRequestBody" and update["mergeUpdate"] is False
+    assert "scope" not in [c[0] for c in egeria.calls]
+    assert next(s for s in proof["steps"] if s["step"] == "scope")["outcome"] == "updated"
