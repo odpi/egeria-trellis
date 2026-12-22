@@ -732,6 +732,7 @@ def build_analyses_index(registry, slug: str, entity_type: str = "repo", *,
             "last_run_via": run_info["last_run_via"],
             "last_run_survey_id": run_info.get("last_run_survey_id", ""),
             "last_run_ran_as": run_info.get("ran_as"),
+            "last_run_login_failure": run_info.get("login_failure"),
             "last_run_not_retried": run_info.get("not_retried", ""),
             # The last run's publish word, from its proof rows: queued for publish / published · read back /
             # publish failed. None when that run published nothing through the outbox.

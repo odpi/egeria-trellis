@@ -60,6 +60,14 @@ STARTER = "dan"
 
 
 @pytest.fixture(autouse=True)
+def login_tests(monkeypatch):
+    """The login typed for a run is tested before it starts; here it is accepted, and each test of it is recorded."""
+    tested = []
+    monkeypatch.setattr("resource_explorer.credential_check.check_run_credential", lambda db, user, pw: tested.append((db.slug, user)))
+    return tested
+
+
+@pytest.fixture(autouse=True)
 def _empty_holder(monkeypatch):
     """A fresh holder per test, on a clock the test can move."""
     from resource_explorer import run_credential_holder as h

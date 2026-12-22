@@ -210,6 +210,7 @@ import {
   pollActivity, followedHere,
   getActivityEntry,
   activityFailure,
+  changeDatabaseCredentials,
   failureText,
   planPrerequisites,
   runPrerequisites,
@@ -6587,6 +6588,7 @@ export async function loadSurveyPane() {
         : '<p class="max-w-[70ch] text-ink-muted">No step-level error detail was recorded for this run.</p>'}`;
   }));
   bindSurveyRowActions(el, all, slug);
+  bindLaunchLogin(slug);
 
   renderSurveyTiles(slug, null);       // the last survey is known now; the analyses tiles join when their read lands
   renderAnalysesIndexSection(slug, stage);
@@ -6695,7 +6697,16 @@ export function analysisRanAsHtml(row) {
     row.last_run_not_retried ? ` · ${esc(row.last_run_not_retried)}` : ''}</span>`;
 }
 
+/** The database refused the login on this row's last run: who and why (the server's words, from the stored run), with
+ *  the way to another login. '' for any other end. */
+export function loginFailureHtml(failure, attr) {
+  if (!failure || !failure.words) return '';
+  return `<span data-login-failure role="alert" class="w-full text-provenance text-state-warn">Failed — ${esc(failure.words)} ·
+    <button type="button" ${attr} class="cursor-pointer bg-transparent p-0 text-accent-ink underline">use another login…</button></span>`;
+}
+
 export function analysisIndexRowHtml(row) {
+  const login = loginFailureHtml(row.last_run_login_failure, `data-analysis-login="${esc(row.analysis_id)}"`);
   const failed = state.analysisRunFailures.get(`${state.selectedSlug}|${row.analysis_id}`);
   const g = analysisRowGlyph(row);
   const qn = (row.questions || []).length;
@@ -6735,8 +6746,8 @@ export function analysisIndexRowHtml(row) {
       >with options…</button>` : ''}
     <span data-analysis-run-error="${esc(row.analysis_id)}"
       class="hidden w-full text-provenance text-state-warn"></span>
-    ${failed ? `<span data-analysis-run-failed="${esc(row.analysis_id)}" role="alert"
-      class="w-full text-provenance text-state-warn">${esc(failed)}</span>` : ''}
+    ${login || !failed ? login : `<span data-analysis-run-failed="${esc(row.analysis_id)}" role="alert"
+      class="w-full text-provenance text-state-warn">${esc(failed)}</span>`}
   </div>
   ${isSubRes ? '<div id="subres-panel" class="hidden mb-s3 border-b border-rule pb-s3"></div>' : ''}`;
 }
@@ -7016,6 +7027,14 @@ async function renderAnalysesIndexSection(slug, stage) {
       if (runBtn) startRun(runBtn, row.analysis_id, credential);
     });
   }));
+  // The last run's login was refused: another one, for one run or to keep.
+  host.querySelectorAll('[data-analysis-login]').forEach((b) => b.addEventListener('click', () => {
+    const row = rows.find((r) => r.analysis_id === b.dataset.analysisLogin);
+    const runBtn = row && host.querySelector(`[data-analysis-run="${CSS.escape(row.analysis_id)}"]`);
+    if (!runBtn) return;
+    const again = (credential = null) => startRun(runBtn, row.analysis_id, credential);
+    openAnalysisOverrideDialog(row, slug, again, { failure: row.last_run_login_failure.words, onSaved: () => again() });
+  }));
 }
 
 /** "Re-run…" on a database analysis row (brief section 8, optional slice, owner-approved): the same
@@ -7024,7 +7043,8 @@ async function renderAnalysesIndexSection(slug, stage) {
  *  the analysis in its own process: not queued, not stored, not retried. */
 /** `opts.subtitle` replaces the lead line (the coordinated run's, where Egeria runs the definition and RE's own steps
  *  use the credential); `opts.notes` adds one line each under it (the steps Egeria runs itself). Without them the
- *  definition card's copy is unchanged. */
+ *  definition card's copy is unchanged. `opts.failure` is why the dialog is open (a refused login), and `opts.onSaved`
+ *  offers the second choice, saving the login for this database: tested first, and nothing is saved if it is refused. */
 export function openAnalysisOverrideDialog(row, slug, onGo, opts = {}) {
   const el = openDialog(row.name || row.analysis_id, `${slug} · run once with another credential`);
   const body = el.querySelector('#wl-detail-body');
@@ -7034,6 +7054,7 @@ export function openAnalysisOverrideDialog(row, slug, onGo, opts = {}) {
       instead of the one saved for this database. It is not queued and not retried, and nothing is stored.</p>`;
   const notes = (opts.notes || []).map((n) => `<p class="max-w-[70ch] text-caveat text-ink-muted" data-run-override-note>${esc(n)}</p>`).join('');
   body.innerHTML = `
+    ${opts.failure ? `<p class="max-w-[70ch] text-state-warn" data-run-override-failure>The last run ${esc(opts.failure)}.</p>` : ''}
     ${lead}${notes}
     <div class="mt-s2 flex flex-wrap items-center gap-s2">
       <input data-run-override-user type="text" autocomplete="off" placeholder="user"
@@ -7050,6 +7071,9 @@ export function openAnalysisOverrideDialog(row, slug, onGo, opts = {}) {
     <div class="mt-s3 flex gap-s3 border-t border-rule pt-s2">
       <button type="button" data-act="go"
         class="cursor-pointer rounded-sm border border-accent px-2 py-[2px] text-accent-ink">Run once</button>
+      ${opts.onSaved ? `<button type="button" data-act="save"
+        title="Tests this login, then saves it for this database in place of the stored one. If the database refuses it, nothing is saved."
+        class="cursor-pointer rounded-sm border border-rule-strong px-2 py-[2px] text-ink">Save for this database, then run</button>` : ''}
       <button type="button" data-act="close"
         class="cursor-pointer bg-transparent text-ink-muted underline">Cancel</button>
     </div>`;
@@ -7060,21 +7084,49 @@ export function openAnalysisOverrideDialog(row, slug, onGo, opts = {}) {
     body.querySelector('[data-run-override-password]').value = mem.password;
     body.querySelector('[data-run-override-remember]').checked = true;
   }
-  body.querySelector('[data-act="go"]').addEventListener('click', (ev) => {
-    const go = ev.currentTarget;
-    if (go.disabled) return;                       // a pressed control ignores a second press
+  const typed = () => {
     const user = body.querySelector('[data-run-override-user]').value.trim();
     const password = body.querySelector('[data-run-override-password]').value;
     if (!user || !password) {
       body.querySelector('[data-run-override-error]').textContent =
         'A credential for this run needs both a user and a password.';
-      return;
+      return null;
     }
-    setRemembered(slug, { user, password }, body.querySelector('[data-run-override-remember]').checked);
+    return { user, password };
+  };
+  const go = body.querySelector('[data-act="go"]');
+  const save = body.querySelector('[data-act="save"]');
+  go.addEventListener('click', () => {
+    if (go.disabled) return;                       // a pressed control ignores a second press
+    const credential = typed();
+    if (!credential) return;
+    setRemembered(slug, credential, body.querySelector('[data-run-override-remember]').checked);
     go.disabled = true;
     go.textContent = 'Starting…';
     closeCellDetail();
-    onGo({ user, password });
+    onGo(credential);
+  });
+  save?.addEventListener('click', async () => {
+    if (save.disabled) return;
+    const credential = typed();
+    if (!credential) return;
+    const label = save.textContent;
+    const error = body.querySelector('[data-run-override-error]');
+    error.textContent = '';
+    save.disabled = go.disabled = true;
+    save.textContent = 'Testing, then saving…';
+    try {
+      const saved = await changeDatabaseCredentials(slug, credential);
+      setRemembered(slug, null, false);            // the stored login is the one to use now
+      const p = (state.databases || []).find((x) => x.slug === slug);
+      if (p) Object.assign(p, { db_user: saved.db_user || credential.user, credential_changed_at: saved.credential_changed_at || p.credential_changed_at, credential_status: 'ok' });
+      closeCellDetail();
+      opts.onSaved(saved);
+    } catch (err) {
+      error.textContent = err.status === 401 ? 'Not saved: sign in to change a credential.' : (err.message || 'Not saved.');
+      save.disabled = go.disabled = false;
+      save.textContent = label;
+    }
   });
   return el;
 }
@@ -7247,6 +7299,18 @@ function setLaunchNote(slug, html) {
   state.launchNote = { slug, html };
   const note = $('survey-note');
   if (note) note.innerHTML = html;
+  bindLaunchLogin(slug);
+}
+
+/** "use another login…" on a launch note whose run was refused the login: the same dialog, for the same definition. */
+function bindLaunchLogin(slug) {
+  const b = $('survey-note')?.querySelector('[data-launch-login]');
+  const again = state.launchNote && state.launchNote.slug === slug && state.launchNote.login;
+  if (!b || !again) return;
+  b.addEventListener('click', () => openAnalysisOverrideDialog(
+    { name: again.ref, analysis_id: again.ref }, slug,
+    (credential) => launchSurvey(slug, again.ref, { credential, forceCustom: again.forceCustom }),
+    { failure: again.words, onSaved: () => launchSurvey(slug, again.ref, { forceCustom: again.forceCustom }) }));
 }
 
 /** The first sentence of a run's first failure, or '' when it recorded none.
@@ -7343,12 +7407,17 @@ export async function launchSurvey(slug, ref, { credential = null, forceCustom =
         const failed = activityFailure(finishedEntry) || (steps.some((s) => s.status === 'error' || s.status === 'failed')
           ? { reason: '' } : null);
         const sentence = failed ? firstFailureSentence(finishedEntry) : '';
-        if (sentence) {
+        const refused = failed && finishedEntry.login_failure;
+        if (refused) {
+          html += `<div data-launch-failure class="mt-s1"><span class="text-state-warn" aria-hidden="true">${GLYPH_STATES.error.glyph}</span>
+            ${loginFailureHtml(refused, 'data-launch-login')}</div>`;
+        } else if (sentence) {
           html += `<div data-launch-failure class="mt-s1 text-state-warn"><span aria-hidden="true">${GLYPH_STATES.error.glyph}</span>
             failed · ${esc(sentence)}${/authenticat|FATAL|password|credential/i.test(sentence)
               ? ' <span class="text-ink-muted">Use different credentials for this run, or change the stored credential.</span>' : ''}</div>`;
         }
         setLaunchNote(slug, html);
+        if (refused) { state.launchNote.login = { ref, forceCustom, words: refused.words }; bindLaunchLogin(slug); }
       }
       _launchOwned.delete(res.activity_id);
       if (slug === state.selectedSlug && state.subTab === 'survey') {

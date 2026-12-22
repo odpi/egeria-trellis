@@ -12,11 +12,65 @@ supplied password.
 """
 from __future__ import annotations
 
+import json
+import re
+
 CONNECT_TIMEOUT_SECONDS = 5
+
+#: What PostgreSQL says when it refuses the LOGIN, and why in words. libpq gives no error code for a failed connection,
+#: so its known sentences are read. A FATAL that is not one of these ("too many connections", "database ... does not
+#: exist", "is starting up") is not about the login and is never called one.
+_LOGIN_REFUSALS = (
+    (re.compile(r'authentication failed for user "(?P<user>[^"]*)"', re.IGNORECASE), "the user or password was not accepted"),
+    (re.compile(r"no password supplied", re.IGNORECASE), "no password was given"),
+    (re.compile(r'FATAL:\s+role "(?P<user>[^"]*)" (?:does not exist|is not permitted to log in)', re.IGNORECASE),
+     "this user cannot log in to the database"),
+    (re.compile(r'FATAL:\s+permission denied for database', re.IGNORECASE), "this user may not connect to this database"),
+    (re.compile(r'(?:no pg_hba\.conf entry|pg_hba\.conf rejects connection) for .*?user "(?P<user>[^"]*)"', re.IGNORECASE | re.DOTALL),
+     "the server does not accept this user from this address"),
+)
+
+
+def login_failure(text, user: str = "") -> dict | None:
+    """{"user", "words"} when `text` is a database refusing the login, else None. `user` is used when the text names none."""
+    text = text if isinstance(text, str) else ""
+    for pattern, why in _LOGIN_REFUSALS:
+        m = pattern.search(text)
+        if m:
+            who = m.groupdict().get("user") or user or ""
+            return {"user": who, "words": f"could not log in{f' as {who}' if who else ''}: {why}"}
+    return None
+
+
+def run_login_failure(detail) -> dict | None:
+    """The login refusal a run's stored detail records (its own error, its errors, or a failed step's), or None. Read from the
+    stored words, so a run made before this check existed says it too."""
+    if isinstance(detail, str):
+        try:
+            detail = json.loads(detail)
+        except ValueError:
+            return None
+    if not isinstance(detail, dict):
+        return None
+    ran_as = detail.get("ran_as")
+    user = str(ran_as.get("user") or "") if isinstance(ran_as, dict) else ""
+    texts = [detail.get("error"), *(detail["errors"] if isinstance(detail.get("errors"), list) else [])]
+    for step in detail["steps"] if isinstance(detail.get("steps"), list) else []:
+        if isinstance(step, dict) and step.get("status") not in ("ok", "skipped_by_design"):
+            texts += [step.get("detail"), step.get("error")]
+    return next((f for f in (login_failure(t, user) for t in texts) if f), None)
+
+
+def _refusal_kind(msg: str) -> str:
+    """'credential' (the server refused the login), 'server' (it answered and refused for another reason) or 'unreachable'."""
+    if login_failure(msg) or "authentication" in msg.lower():
+        return "credential"
+    return "server" if "FATAL" in msg else "unreachable"
 
 
 class CredentialCheckError(Exception):
-    """The supplied credential was not saved. `kind` is 'credential' or
+    """The supplied credential was not saved. `kind` is 'credential', 'server'
+    (the server answered, and refused for a reason that is not the login) or
     'unreachable'; `str(exc)` is safe to show (password scrubbed)."""
 
     def __init__(self, kind: str, message: str) -> None:
@@ -52,16 +106,27 @@ def check_database_credential(db, user: str, password: str) -> None:
             return
     except Exception as exc:  # driver errors; classified below
         msg = " ".join(scrub(str(exc), password).split())
-        # The server answered and refused: libpq reports those as FATAL.
-        if "FATAL" in msg or "authentication" in msg.lower():
+        kind = _refusal_kind(msg)
+        if kind == "credential":
             raise CredentialCheckError(
-                "credential",
-                f"Credential not saved: the server at {where} refused this credential ({msg})",
+                kind, f"Credential not saved: the server at {where} refused this credential ({msg})",
+            ) from None
+        if kind == "server":
+            raise CredentialCheckError(
+                kind, f"Credential not saved: the server at {where} answered but did not accept the connection ({msg})",
             ) from None
         raise CredentialCheckError(
             "unreachable",
             f"Credential not saved: could not reach {where} ({msg})",
         ) from None
+
+
+def check_run_credential(db, user: str, password: str) -> None:
+    """`check_database_credential` for a login typed for one run: the same test, in words about the run."""
+    try:
+        check_database_credential(db, user, password)
+    except CredentialCheckError as exc:
+        raise CredentialCheckError(exc.kind, str(exc).replace("Credential not saved", "Not started", 1)) from None
 
 
 def probe_database_connection(db_type: str, host: str, port: int, database_name: str,
@@ -99,8 +164,12 @@ def probe_database_connection(db_type: str, host: str, port: int, database_name:
             f"Connected to {where} as {who} · {n} table(s) readable with this credential.", password)}
     except Exception as exc:  # driver errors; classified below
         msg = " ".join(scrub(str(exc), password).split())
-        if "FATAL" in msg or "authentication" in msg.lower():
+        kind = _refusal_kind(msg)
+        if kind == "credential":
             return {"status": "error", "sentence":
                     f"Not registered: the server at {host}:{port} refused this credential ({msg})"}
+        if kind == "server":
+            return {"status": "error", "sentence":
+                    f"Not registered: the server at {host}:{port} answered but did not accept the connection ({msg})"}
         return {"status": "error", "sentence":
                 f"Not registered: could not reach {host}:{port} ({msg})"}

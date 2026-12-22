@@ -137,6 +137,14 @@ async def run_native_survey(entity_type: str, slug: str, body: RunRequest, reque
     from resource_explorer.web.routes.curate import authorize_resource_write
     await authorize_resource_write(registry, entity_type, slug, write="start_action")    # Brief Z2
     _refuse_lab(registry, entity_type, slug, "Egeria survey")
+    if run_credential is not None and entity_type == "database":
+        # Tested before Egeria hears of the run, like a login that is to be saved.
+        from resource_explorer.credential_check import CredentialCheckError, check_run_credential
+
+        try:
+            await asyncio.to_thread(check_run_credential, registry.get_database(slug, allow_unreadable=True), *run_credential)
+        except CredentialCheckError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
 
     def _do() -> dict:
         if entity_type == "filesystem" and body.process_qualified_name == nsr.FOLDER_SURVEY_QN:

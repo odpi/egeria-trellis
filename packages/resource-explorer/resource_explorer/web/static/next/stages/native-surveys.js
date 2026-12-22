@@ -1034,6 +1034,16 @@ export function bindCoordinateControls(el, slug, { after = null } = {}) {
   });
 }
 
+/** The one "with options…" button of the card `from` sits in: the nearest ancestor (up to `root`) holding any. Null when
+ *  that ancestor holds several, so a press can never start another definition. */
+function optionsButtonNear(from, root) {
+  for (let el = from.parentElement; el; el = el === root ? null : el.parentElement) {
+    const found = el.querySelectorAll('[data-coordinate-egeria-options]');
+    if (found.length) return found.length === 1 ? found[0] : null;
+  }
+  return null;
+}
+
 /** The controls a run line carries, wherever the line is drawn (the list of Egeria's own surveys or a definition card):
  *  the report links, "why" on a partial run's refused steps, the credential link of a fixable refusal and "check now".
  *  Each button binds once. `checkNow` is the caller's one read-and-repaint. */
@@ -1065,6 +1075,13 @@ export function bindRunLineControls(root, slug, { checkNow = null } = {}) {
     openCredentialForm(slot, p, {
       onSaved: () => { slot.innerHTML = '<span class="text-ink" data-native-credential-saved>credential saved · re-run to use it</span>'; },
     });
+    // Or for one run: the "with options…" dialog of the definition this line belongs to, when the card offers one.
+    const options = optionsButtonNear(anchor, root);
+    if (options) {
+      slot.insertAdjacentHTML('beforeend', `<div class="mt-s1 text-caveat text-ink-muted">or <button type="button" data-native-login-once
+        class="cursor-pointer bg-transparent p-0 text-accent-ink underline">use another login for one run…</button></div>`);
+      slot.querySelector('[data-native-login-once]').addEventListener('click', () => options.click());
+    }
   }));
   // Cancel on a definition's coordinated run (§2.4): press -> confirm -> the request. The line then repaints from the
   // server's rows only ("cancelling…" from the press's proof row, ⊘ cancelled from Egeria's read-back); a refusal is

@@ -17,6 +17,7 @@ from pathlib import Path
 from collections.abc import Callable, Collection
 from typing import Any, ClassVar, NamedTuple
 from sqlalchemy import create_engine
+from resource_explorer.credential_check import run_login_failure
 from resource_explorer.survey_time import now_utc_iso
 
 log = logging.getLogger(__name__)
@@ -17455,6 +17456,9 @@ class ProjectRegistry:
                         # Who a credential-override run (brief section 8) ran as, and the
                         # row's own statement that it is not retried; None for every other run.
                         "ran_as": detail.get("ran_as") or None,
+                        # The database refused the login: who, and why in words. None for any other end.
+                        "login_failure": (run_login_failure(detail)
+                                          if entity_type == "database" and row["status"] == "error" else None),
                         "not_retried": detail.get("not_retried") or "",
                     }
                     if proofs.get(row["publish_run_id"] or ""):
