@@ -13,6 +13,11 @@ def _said(value):
     return "" if value in (None, "", "not_reported") else str(value)
 
 
+#: A UK statistical (GSS) code, a letter and 8 digits: its letter names the nation the place lies in.
+_GSS = re.compile(r"^([ENSW])\d{8}$")
+_NATIONS = {"E": "England", "N": "Northern Ireland", "S": "Scotland", "W": "Wales"}
+
+
 def _years(text):
     found = [int(y) for y in re.findall(r"(?<!\d)(\d{4})(?!\d)", str(text or ""))]
     return (min(found), max(found)) if found else None
@@ -33,6 +38,11 @@ def _scope(facts):
                        for code, p in by_code.items()} or dict.fromkeys(c.get("codes") or []))
     if not dists:
         why = "the data was not profiled"
+    elif not any(d.get("scope_facts") for d in dists):
+        # Every file was skipped or failed: say why in the profile's own words, once (over the cap, a format not read).
+        said = {d.get("words") or d.get("state") or "" for d in dists}
+        real = {w for w in said if "is not read here" not in w}       # a web page or other format is not the reason
+        why = "no data file was profiled: " + "; ".join(sorted(real or said))
     elif codes and not places:
         why = "the data has more place codes than are kept (over 50)"
     elif not codes:
@@ -62,22 +72,40 @@ def _judge(facts, need):
         if not d:
             said = _said(facts["record"]["stated"]["period"])
             unsure.append(f"the publisher states only '{said}', not a start and an end, and the data was not profiled"
-                          if said and basis == "stated" else "no period was found in the data or stated")
+                          if said and basis == "stated" else "no period was found in the data or stated"
+                          + (f" ({why})" if why.startswith("no data file") else ""))
         elif lo > hi:
             no.append(f"covers {d[0]} to {d[1]}{marked}, none of {n0} to {n1}")
         elif (lo, hi) != (n0, n1):
             part.append(f"covers {lo} to {hi} of {n0} to {n1}{marked}")
-    stated_places = _said(facts["record"]["stated"]["places"]) or "nothing"
-    for p in need["places"]:
-        own = places.get(p)
-        if why:
-            unsure.append(f"{p}: {why} (the publisher states: {stated_places})")
-        elif p not in places:
-            (no if whole else unsure).append(f"no rows for {p}" + ("" if whole else " in what was read; what was not read may hold some"))
-        elif need["period"] and own == "no date":
-            unsure.append(f"{p}: no date read in its rows")
-        elif need["period"] and own and (own[0] > need["period"][0] or own[1] < need["period"][1]):
-            part.append(f"{p} only {own[0]} to {own[1]}")
+    if need["places"] and why:
+        stated_places = _said(facts["record"]["stated"]["places"]) or "nothing"
+        if not why.startswith("no data file"):          # said once already, under the period, when no file was read
+            unsure.append(f"places: {why} (the publisher states: {stated_places})")
+        elif not need["period"]:
+            unsure.append(f"places: {why}")
+    elif need["places"]:
+        met, missing = [], []
+        for p in need["places"]:
+            own = places.get(p)
+            nations = sorted({_NATIONS[m.group(1)] for c in places if (m := _GSS.match(str(c)))}) if p == "UK" else []
+            if p not in places and nations:
+                met.append(p)
+                part.append(f"{p}: {' and '.join(nations)} only")      # never the whole UK from a nation's codes
+            elif p not in places:
+                missing.append(p)
+            elif need["period"] and own == "no date":
+                unsure.append(f"{p}: no date read in its rows")
+            else:
+                met.append(p)
+                if need["period"] and own and (own[0] > need["period"][0] or own[1] < need["period"][1]):
+                    part.append(f"{p} only {own[0]} to {own[1]}")
+        where = "" if whole else " in what was read"
+        if missing and not met:
+            (no if whole else unsure).append(f"no rows for {', '.join(missing)}{where}"
+                                             + ("" if whole else "; what was not read may hold some"))
+        elif missing:
+            part.insert(0, f"has {', '.join(met)} of {', '.join(need['places'])}; no rows for {', '.join(missing)}{where}")
     verdict = "not usable" if no else "could not tell" if unsure else "usable in part" if part else "usable"
     return verdict, no, unsure, part, period, basis
 

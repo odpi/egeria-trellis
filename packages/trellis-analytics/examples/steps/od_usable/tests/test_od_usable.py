@@ -61,11 +61,16 @@ def test_one_stated_date_is_not_read_as_a_span():
     assert "the publisher states only '2000', not a start and an end" in r["reason"]
 
 
-def test_a_place_missing_from_a_part_read_is_could_not_tell_and_from_a_whole_read_is_not_usable():
+def test_some_of_the_places_is_usable_in_part_naming_which_and_none_of_them_says_so():
     part = _run({"e": _facts(read="part", uk=None)}, NEED)["e"]
-    assert part["value"]["Verdict"] == "could not tell" and "what was not read may hold some" in part["reason"]
+    assert part["value"]["Verdict"] == "usable in part"
+    assert part["value"]["In Part"].startswith("has NL of NL, UK; no rows for UK in what was read")
     whole = _run({"e": _facts(uk=None)}, NEED)["e"]
-    assert whole["value"]["Verdict"] == "not usable" and "no rows for UK" in whole["summary"]
+    assert whole["value"]["In Part"] == "has NL of NL, UK; no rows for UK"
+    none = _run({"e": _facts()}, {**NEED, "need_places": "CA,US"})["e"]
+    assert none["value"]["Verdict"] == "not usable" and "no rows for CA, US" in none["summary"]
+    unsure = _run({"e": _facts(read="part")}, {**NEED, "need_places": "CA"})["e"]
+    assert unsure["value"]["Verdict"] == "could not tell" and "no rows for CA in what was read" in unsure["reason"]
 
 
 def test_a_place_with_no_date_in_its_rows_is_could_not_tell():
@@ -81,3 +86,41 @@ def test_why_place_codes_are_unknown_is_said_and_no_raw_token_is_shown():
     r = _run({"s": facts}, NEED)["s"]
     assert "the data was not profiled (the publisher states: nothing)" in r["reason"]
     assert "not_reported" not in r["reason"] and "2011 to 2023 (stated)" in r["value"]["Period"]
+
+
+def test_eurostat_against_coco_names_the_places_it_has_and_the_uk_cut_off():
+    r = _run({"eurostat": _facts()}, {**NEED, "need_period": "2018-2022", "need_places": "UK,NL,RO,CA"})["eurostat"]
+    assert r["value"]["Verdict"] == "usable in part"
+    assert r["summary"] == ("usable in part: has UK, NL, RO of UK, NL, RO, CA; no rows for CA; UK only 2011 to 2018")
+
+
+def test_a_dataset_with_no_file_profiled_says_so_once_with_the_profiles_words():
+    facts = _facts()
+    facts["profile"] = {"distributions": [
+        {"name": "Dataset", "state": "over_cap", "words": "not profiled · over the cap (longer than the 50.0 MB cap)"},
+        {"name": "Dataset", "state": "format_not_read", "words": "not profiled · format xml is not read here"}]}
+    facts["record"]["stated"]["period"] = "not_reported"
+    r = _run({"canada": facts}, {**NEED, "need_places": "UK,NL,RO,CA"})["canada"]
+    assert r["value"]["Verdict"] == "could not tell"
+    assert r["reason"].count("no data file was profiled") == 1 and "over the cap" in r["reason"]
+    assert "no place code column" not in r["reason"]
+
+
+def _scotland(read="part"):
+    cols = [{"kind": "date", "earliest": "2000", "latest": "2024", "dated": 100},
+            {"kind": "place_code", "codes": ["S92000003"],
+             "periods": {"column": "Year", "by_code": {"S92000003": {"earliest": "2000", "latest": "2024"}}}},
+            {"kind": "place_code", "codes": ["North of Scotland", "West of Scotland"],
+             "periods": {"column": "Year", "by_code": {"North of Scotland": {"earliest": "2000", "latest": "2024"},
+                                                       "West of Scotland": {"earliest": "2000", "latest": "2024"}}}}]
+    return {"found": True, "record": {"licence": {"commercial": True}, "stated": {"period": "not_reported", "places": "not_reported"}},
+            "profile": {"distributions": [{"scope_facts": {"columns": cols, "read": read}}]}}
+
+
+def test_a_scottish_code_is_read_as_lying_in_the_uk_and_never_as_the_whole_uk():
+    r = _run({"scot": _scotland()}, {**NEED, "need_period": "2018-2022", "need_places": "UK,NL,RO,CA"})["scot"]
+    assert r["value"]["Verdict"] == "usable in part"
+    assert r["value"]["In Part"] == "has UK of UK, NL, RO, CA; no rows for NL, RO, CA in what was read; UK: Scotland only"
+    only_uk = _run({"scot": _scotland(read="whole")}, {**NEED, "need_places": "UK"})["scot"]
+    assert only_uk["value"]["Verdict"] == "usable in part" and only_uk["value"]["In Part"] == "UK: Scotland only"
+    assert _run({"scot": _scotland(read="whole")}, {**NEED, "need_places": "NL"})["scot"]["value"]["Verdict"] == "not usable"
