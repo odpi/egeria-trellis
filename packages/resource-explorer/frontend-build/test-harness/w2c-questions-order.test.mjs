@@ -67,3 +67,47 @@ test('stored sizes, counts and times read as a person writes them', async () => 
   assert.equal(scalarMeasures({ entry_count: 31071, total_size_bytes: 40670512103 }), 'files and folders 31,071 · total size 40.7 GB');
   assert.equal(measureLabel('table_count'), 'table count');
 });
+
+test('a partial answer comes after every whole one, whatever the list order', async () => {
+  const { app, names } = await setup();
+  app.state.answers.set('Gap?', { answerable: false, facts: [] });
+  app.state.answers.set('Held?', known('it is a data lake'));
+  app.state.answers.set('Unrun?', { ...known('24 tables'), level_mismatch: true });
+  app.state.answers.set('Empty?', known('a'));
+  app.state.answers.set('Size?', known('b'));
+  app.placeQuestionRows({ sort: true });
+  assert.deepEqual(names('[data-questions-main]'), ['Held?', 'Empty?', 'Size?', 'Unrun?']);
+});
+
+test('a question with no analysis to run is one Resource Explorer cannot answer, never "not run"', async () => {
+  const { app } = await setup();
+  for (const kind of ['mixed', 'partial']) {
+    const none = { question: 'Overlaps?', kind, analysis_ids: [] };
+    assert.equal(app.rowState(none, { answerable: false, facts: [], blocked_reason: 'Not compared yet.' }), 'no_reader');
+    assert.equal(app.rowState({ ...none, analysis_ids: ['a'] }, { answerable: false, facts: [{ analysis_id: 'a', state: 'never_run' }] }), 'unrun');
+    assert.equal(app.rowState(none, { ...known('two overlap') }), 'answered');
+  }
+});
+
+test('the row speaks plainly; analysis names, notes and other steps are under "why is this here"', async () => {
+  const { app } = await setup();
+  const q = { question: 'Layout?', kind: 'analysis', analysis_ids: ['fs_layout_suggest', 'fs_layout_signals'] };
+  const html = app.rowInner(q, 0, { answerable: true, facts: [
+    { analysis_id: 'fs_layout_suggest', is_known: true, state: 'nothing_found', note: 'This analysis ran and found nothing.', last_run_at: '2026-12-19T10:00:00Z' },
+    { analysis_id: 'fs_layout_signals', library: true, is_known: false, state: 'never_run' }] });
+  const box = document.createElement('div');
+  box.innerHTML = html;
+  const why = box.querySelector('[data-why]');
+  assert.match(why.textContent, /fs_layout_suggest/);
+  assert.match(why.textContent, /This analysis ran and found nothing/);
+  assert.ok(why.querySelector('[data-step-line="fs_layout_signals"] [data-rerun-for]'), 'the other step keeps its own run');
+  why.remove();
+  assert.doesNotMatch(box.textContent, /fs_|direct field|not recorded|not yet run/);
+  assert.match(box.textContent, /Resource Explorer looked, and found nothing\./);
+  assert.match(box.textContent, /Part of this has not been run, so the answer is partial\./);
+
+  box.innerHTML = app.rowInner({ question: 'Held?', kind: 'direct' }, 1, known('it is a data lake'));
+  assert.match(box.querySelector('[data-why]').textContent, /direct field.*run time not recorded/);
+  box.querySelector('[data-why]').remove();
+  assert.doesNotMatch(box.textContent, /direct field|not recorded/);
+});
