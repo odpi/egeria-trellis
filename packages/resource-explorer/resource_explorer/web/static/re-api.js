@@ -1529,6 +1529,12 @@ export const cancelProcessRun = (slug, instanceGuid, { entityType } = {}) =>
 export const getNativeSurveyReport = (slug, reportGuid, { entityType } = {}) =>
   get(`${nativePath(slug, requireKind('getNativeSurveyReport', entityType))}/reports/${encodeURIComponent(reportGuid)}`);
 
+/** The databases on this server that a completed server survey has no result for (it signs in to the server to read
+ *  its list): {applies, compared_with: 'server'|'registered', not_read, missing: [registered names],
+ *  unregistered_missing: a number, never names, read_at}. */
+export const getDatabasesWithoutResult = (slug, reportGuid) =>
+  get(`${nativePath(slug, 'database')}/reports/${encodeURIComponent(reportGuid)}/databases-without-result`);
+
 /** Every authored Survey Definition, catalog-wide -- step_count/fetch_steps
  *  live here, not on a candidates row: the candidates route asks "which
  *  suit THIS resource" (Egeria-backed, per repo); this asks "what surveys

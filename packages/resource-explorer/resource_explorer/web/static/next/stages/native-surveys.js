@@ -27,7 +27,7 @@ import { ago, localTime, storedCopyWords } from '/static/next/format.js';
 import { stateEntry } from '/static/next/glyphs.js';
 import {
   getNativeSurveys, runNativeSurvey, refreshNativeSurveys, getNativeSurveyReport,
-  registerWithEgeria, checkNativeSurveyPointers, cancelNativeAction, cancelProcessRun,
+  registerWithEgeria, checkNativeSurveyPointers, cancelNativeAction, cancelProcessRun, getDatabasesWithoutResult,
 } from '/static/re-api.js';
 import { state, esc, apiEntityType, openAnalysisOverrideDialog } from '/static/next/app.js';
 import { openCredentialForm } from '/static/next/credential-change.js';
@@ -298,7 +298,10 @@ function statusLineHtml(row) {
  *  Egeria has no asset for is "found, not yet published", with the one control. */
 export function discoveredDatabasesHtml(row) {
   const found = row.discovered || [];
-  if (!found.length) return '';
+  const run = row.run || {};
+  // A completed server survey also says which databases it has no result for (filled by `fillWithoutResult`).
+  const without = row.discovered && run.state === 'complete' && run.report_guid ? withoutResultSlotHtml(run.report_guid) : '';
+  if (!found.length) return without;
   return `<div class="mt-s2" data-native-discovered>
     <div class="text-caps uppercase tracking-caps text-ink-muted">Databases Egeria found on this server</div>
     ${found.map((d) => `<div class="flex flex-wrap items-baseline gap-s2 py-[2px]">
@@ -310,7 +313,58 @@ export function discoveredDatabasesHtml(row) {
         class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[2px] text-caveat text-accent-ink"
         >${esc(d.control)}</button>` : ''}
     </div>`).join('')}
-  </div>`;
+  </div>${without}`;
+}
+
+const withoutResultSlotHtml = (reportGuid) => `<div class="mt-s2 text-provenance text-ink-muted" data-native-without-result="${esc(reportGuid)}"
+    aria-live="polite">checking for databases with no result…</div>`;
+
+/** The databases a completed server survey has no result for. Never empty: with none missing it says so, and when the
+ *  server's list could not be read it says that and what it compared with instead. */
+export function withoutResultHtml(res) {
+  const missing = res.missing || [];
+  const others = Number(res.unregistered_missing) || 0;        // a number only: the server never sends their names
+  const whole = res.compared_with === 'server';
+  const at = esc(localTime(res.read_at));
+  const unread = whole ? '' : `<div class="text-state-warn" data-native-list-not-read>? couldn't check whether any database is missing ·
+    the server's list could not be read${res.not_read ? `: ${esc(res.not_read)}` : ''}</div>`;
+  if (!missing.length && !others) {
+    return whole
+      ? `<div data-native-none-missing>every database on the server's list has a result · list read ${at}</div>`
+      : `${unread}<div>the <span class="tnum">${Number(res.compared) || 0}</span> registered here each have a result</div>`;
+  }
+  return `${unread}<div class="text-caps uppercase tracking-caps text-ink-muted">Databases with no result in this survey</div>
+    ${missing.map((d) => `<div class="flex flex-wrap items-baseline gap-s2 py-[2px]" data-native-missing-db>
+      <span class="font-mono text-ink">${esc(d)}</span>
+      <span>no result</span></div>`).join('')}
+    ${others ? `<div data-native-missing-others><span class="tnum">${others}</span> ${missing.length ? 'more ' : ''}not registered here</div>` : ''}
+    <div class="max-w-[70ch]">Egeria did not report why. A database may have been left out on purpose, or created since the survey.
+      Compared with ${whole ? `the server's list, read ${at}` : 'the databases registered here only'}.</div>`;
+}
+
+// One read per report for a few minutes: the rows repaint often, and each read signs in to the server.
+const WITHOUT_RESULT_KEEP_MS = 5 * 60 * 1000;
+const _withoutResult = new Map();
+function readWithoutResult(slug, reportGuid) {
+  const key = `${slug}|${reportGuid}`;
+  const held = _withoutResult.get(key);
+  if (held && Date.now() - held.at < WITHOUT_RESULT_KEEP_MS) return held.read;
+  const read = getDatabasesWithoutResult(slug, reportGuid);
+  _withoutResult.set(key, { at: Date.now(), read });
+  read.catch(() => _withoutResult.delete(key));          // a failed read is asked again next time
+  return read;
+}
+
+export function fillWithoutResult(root, slug) {
+  return Promise.all([...root.querySelectorAll('[data-native-without-result]')].map(async (slot) => {
+    try {
+      const res = await readWithoutResult(slug, slot.dataset.nativeWithoutResult);
+      if (res.applies) slot.innerHTML = withoutResultHtml(res);
+      else slot.remove();
+    } catch (err) {
+      slot.innerHTML = `<span class="text-state-warn">? couldn't check whether any database is missing · ${esc(err.message)}</span>`;
+    }
+  }));
 }
 
 /** Egeria's own sentence is in the status above, unchanged. When it reads as a connection problem the
@@ -714,6 +768,7 @@ export function bindNativeSurveys(root, slug, initialRows, { pollMs = POLL_MS, o
     if (alive()) paint(res.surveys);
   };
   const bindRows = () => {
+    fillWithoutResult(host, slug);
     host.querySelectorAll('[data-native-run]').forEach((b) => b.addEventListener('click', async () => {
       const qn = b.dataset.nativeRun;
       b.disabled = true;
@@ -893,8 +948,10 @@ export async function openReport(slug, reportGuid) {
   body.innerHTML = `
     <div class="mb-s2 text-caps uppercase tracking-caps text-ink-muted">${esc(copy.head)}</div>
     ${copy.resetLine ? `<div class="mb-s2 text-provenance text-state-warn" data-stored-copy-reset>${esc(copy.resetLine)}</div>` : ''}
+    ${rep.server_survey ? withoutResultSlotHtml(reportGuid) : ''}
     ${reportViewerHtml(rep)}`;
   bindReportViewer(body, rep);
+  fillWithoutResult(body, slug);
 }
 
 /* ── "coordinated by Egeria" (engine host case 3) ──────────────────────────
