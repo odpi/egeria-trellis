@@ -23,7 +23,16 @@ const FILES = [
   ['node_modules/pele/dist/pele.global.js', 'pele.min.js'],
 ];
 
-fs.mkdirSync(OUT_DIR, { recursive: true });
+// Licence texts for libraries whose dist file doesn't carry its own.
+const LICENSES = [
+  ['node_modules/svg-pan-zoom/LICENSE', 'svg-pan-zoom-LICENSE'],
+];
+
+fs.mkdirSync(path.join(OUT_DIR, 'licenses'), { recursive: true });
+for (const [src, destName] of LICENSES) {
+  fs.copyFileSync(path.join(__dirname, src), path.join(OUT_DIR, 'licenses', destName));
+  console.log(`${src} -> vendor/licenses/${destName}`);
+}
 
 for (const [src, destName] of FILES) {
   const srcPath = path.join(__dirname, src);

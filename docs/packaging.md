@@ -29,6 +29,7 @@ plan's process roles, and what was measured building and running them.
 CI (`.github/workflows/images.yml`) pushes multi-arch builds to `ghcr.io/<owner>/trellis-resource-explorer`
 and `ghcr.io/<owner>/trellis-egeria-advisor` on push to `main` and on `v*` tags; PRs build both
 platforms without pushing, as a compile/build check.
+A release tag needs three parts: `v6.4.0` publishes both images as `6.4.0`. A tag such as `v6.4` publishes no version.
 
 ## What's in the image
 

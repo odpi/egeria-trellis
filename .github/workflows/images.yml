@@ -90,6 +90,7 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image }}
+          # semver needs a three-part tag: v6.4.0 gives 6.4.0; v6.4 or v6.3-tech-preview gives no version.
           tags: |
             type=ref,event=branch
             type=ref,event=pr
@@ -109,5 +110,7 @@ jobs:
           # RE matches a Prefect worker to its own code by this (docker/Dockerfile.resource-explorer); EA ignores it.
           build-args: |
             TRELLIS_RE_SHA=${{ github.sha }}
-          cache-from: type=gha,scope=${{ matrix.app }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+          # A tag builds without the shared cache: an entry that expires during a build fails it, which is how the 6.3
+          # tag ended up with no Egeria Advisor image.
+          cache-from: ${{ !startsWith(github.ref, 'refs/tags/') && format('type=gha,scope={0}', matrix.app) || '' }}
+          cache-to: ${{ !startsWith(github.ref, 'refs/tags/') && format('type=gha,mode=max,scope={0}', matrix.app) || '' }}
