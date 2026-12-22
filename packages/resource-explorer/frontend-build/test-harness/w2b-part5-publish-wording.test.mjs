@@ -65,7 +65,10 @@ test('K-2/K-3: the walk a chain adds is named as the workbench names it, and its
   const press = cardOf(host, 'filesystem/chain').querySelector('[data-start-press]');
   assert.match(text(press.querySelector('button')), /^Detail every file, then Profile data files/);
   assert.doesNotMatch(text(press), /Measure beside/);
-  assert.equal(text(press.querySelector('[data-start-press-cost]')), COST);
+  const cost = press.querySelector('[data-start-press-cost]');
+  assert.equal(text(cost.querySelector('summary')), 'what this reads');
+  assert.equal(cost.open, false, 'the cost is one press away, not a paragraph on the row');
+  assert.equal(text(cost.querySelector('[data-start-press-reads]')), COST);
   assert.equal(press.querySelectorAll('button').length, 1, 'the cost is words, not a second press');
   assert.equal(cardOf(host, 'filesystem/plain').querySelector('[data-start-press-cost]'), null, 'a press that runs nothing first has no cost line');
 });

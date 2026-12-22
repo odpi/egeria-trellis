@@ -83,7 +83,7 @@ test('a row per declared measure, every column from the declaration', async () =
   const { document } = await open({ table: TABLE() });
   assert.equal(document.querySelectorAll('[data-publish-row]').length, 3);
   const r = flat(rowEl(document, 'example_step_x/rows_sampled'));
-  for (const words of ['Example Step X', 'rows_sampled', '· rows', '1200 rows', '2026-10-27 08:30', 'estimated · one row in ten, sampled',
+  for (const words of ['Example Step X', 'rows sampled', '· rows', '1200 rows', '2026-10-27 08:30', 'estimated · one row in ten, sampled',
     'resource', GENERIC, 'not chosen · stays in RE', 'local · not published']) {
     assert.ok(r.includes(words), `the row says "${words}": ${r}`);
   }
@@ -349,4 +349,23 @@ test("W2b part 5 (F-10): a generic row writes as Egeria's general measure, in wo
   assert.ok(/Egeria(&apos;|&#39;|')s general measure · Egeria has no type of its own for this/.test(html), html);
   assert.ok(!html.includes('no native type declared'));
   assert.ok(html.includes('data-publish-choice="publish"'));
+});
+
+test('the choice is the first column, measure names are words, and rows with nothing to publish are folded', async () => {
+  const pt = await import('/static/next/stages/publish-table.js');
+  assert.equal(pt.measureName({ measure: 'fs_permissions', analysis_id: 'fs_permissions' }), '');
+  assert.equal(pt.measureName({ measure: 'total_size', analysis_id: 'filesystem_inventory' }), 'total size');
+  const gone = row({ locator: 'survey_price/survey_price', analysis_id: 'survey_price', measure: 'survey_price', unit: 'steps priced',
+    publishable: false, why_not: 'a list stays in Resource Explorer', choice: null });
+  const elsewhere = row({ locator: 'a/b', publishable: false, choice: null, elsewhere: { route: 'egeria', words: 'already in Egeria' } });
+  const asks = row({ locator: 'a/c', publishable: false, choice: null, request_action: { step: 's', finding: 'f', run_id: 'r' } });
+  const box = document.createElement('div');
+  box.innerHTML = pt.publishTableHtml({ rows: [gone, row(), elsewhere, asks], chosen: 0 }, true, 'filesystem');
+  assert.equal(flat(box.querySelector('th')), 'Choice');
+  assert.ok(box.querySelector('[data-publish-row] td').querySelector('[data-publish-choice]'), 'the press is in the first cell');
+  const fold = box.querySelector('[data-publish-nothing]');
+  assert.equal(fold.open, false);
+  assert.equal(flat(fold.querySelector('summary')), '1 measure has nothing to publish');
+  assert.deepEqual([...fold.querySelectorAll('[data-publish-row]')].map((r) => r.dataset.publishRow), ['survey_price/survey_price']);
+  assert.equal(box.querySelectorAll('[data-publish-row]').length, 4, 'every row is still there');
 });

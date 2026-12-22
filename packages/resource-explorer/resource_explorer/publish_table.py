@@ -361,7 +361,24 @@ def _value_words(v, unit: str) -> str:
         return f"{'yes' if v else 'no'}"
     if isinstance(v, float):
         v = round(v, 4)
-    return f"{v} {unit}".strip()
+    # A count reads with its separators, as every declared count does ("19,201", never "19201").
+    return f"{v:,} {unit}".strip() if isinstance(v, (int, float)) else f"{v} {unit}".strip()
+
+
+#: Measures whose stored value needs its result's own words, a code ("re_only") or a count that says nothing without its
+#: whole ("0 columns"): (analysis, measure) -> the field of the same result that says it.
+_SAID_BY = {("resource_reachability", "reach"): "sentence",
+            ("file_data_class_match", "file_data_class_match"): "matching_of"}
+
+
+def _shown_words(entry_id: str, measure: str, v, unit: str, source) -> str:
+    """A value as the table says it. The value itself (what a publish sends) is not changed."""
+    said = source.get(_SAID_BY.get((entry_id, measure), "")) if isinstance(source, dict) else ""
+    if said:
+        return str(said)
+    if isinstance(v, (list, tuple)):
+        return f"{len(v):,} {unit}".strip()          # "4 steps priced", never "a list"
+    return _value_words(v, unit) if _scalar(v) else f"a {type(v).__name__}"
 
 
 def current_choices(registry, entity_type: str, slug: str) -> dict[str, dict]:
@@ -597,7 +614,7 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                              f"Not measured: {why_none}." if why_none else dec.absence.sentence(absence) + reason)
                     row.update(value=None, value_words="—", absence=absence, absence_words=words)
                 else:
-                    row.update(value=v, value_words=_value_words(v, unit) if _scalar(v) else f"a {type(v).__name__}")
+                    row.update(value=v, value_words=_shown_words(entry.id, m.name, v, unit, source))
                     if w["route"] == "native" and w.get("properties"):
                         # The declared property map's other fields, read from the same result: the annotation writes
                         # them where the map says (`annotation_for`). A field the result does not hold is not sent.
