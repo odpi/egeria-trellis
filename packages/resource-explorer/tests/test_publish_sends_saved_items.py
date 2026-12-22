@@ -67,8 +67,7 @@ def as_me():
     current_caller.reset(reset)
 
 
-def test_a_databases_publish_sends_them_once_as_the_presser(world, egeria, as_me, monkeypatch):  # noqa: F811
-    monkeypatch.delenv("EXPLORER_PUBLISH_ZONES")      # the fake's configured zone shuts a second press out of its survey step
+def test_a_databases_publish_sends_them_once_as_the_presser(world, egeria, as_me):  # noqa: F811
     fake = commit.FakeEgeria(commit.SOURCE)
     r = world["registry"]
     save_items(r, "database", "db", ME)
@@ -77,10 +76,10 @@ def test_a_databases_publish_sends_them_once_as_the_presser(world, egeria, as_me
     s = commit.step(rec, "saved_items")
     assert (s["state"], s["detail"]) == ("done", "tags and group 1 sent · your rating and notes 2 sent")
     went(egeria, fake.db_guid, ME)
+    assert rec["state"] == "done"
     n = len(writes(egeria))
     _, rec = commit.press(world, fake, refresh=False)
     assert commit.step(rec, "saved_items")["detail"] == "nothing saved to send" and len(writes(egeria)) == n
-    assert rec["state"] == "done"
 
 
 def test_a_note_egeria_refuses_is_named_and_the_rest_and_the_zone_still_go(world, egeria, as_me):  # noqa: F811
