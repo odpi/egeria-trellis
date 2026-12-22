@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass, field
 
 from resource_explorer.open_data.absence import NOT_REPORTED
+from resource_explorer.open_data.cadence import PORTAL_FIELDS, placeholder_of, stated_cadence
 
 FITS, DOES_NOT_FIT, COULD_NOT_CHECK, NOT_STATED = "fits", "does_not_fit", "could_not_check", "not_stated"
 PASSES, DROPPED, OPEN = "passes", "dropped", "open"       # row verdicts: OPEN = nothing rules it out, not all cells fit
@@ -63,15 +64,61 @@ def _extra(record: dict, *keys: str):
     return None
 
 
+_MONTH = r"(?:january|february|march|april|may|june|july|august|september|october|november|december)"
+_SINCE = re.compile(r"\bsince\s+(?:the\s+)?(?:(?:financial|calendar)\s+year\s+|(?:week|month|quarter)\s+ending\s+)?(?:\d{1,2}\s+)?"
+                    rf"(?:{_MONTH}\s+)?((?:1[89]|20)\d\d)(?!\d)", re.IGNORECASE)
+#: Words that make a "since YYYY" sentence about something other than what the data covers, or limit it.
+_NOT_A_START = re.compile(r"\b(?:not|no|except\w*|exclu\w*|chang\w*|revis\w*|updat\w*|method\w*|defin\w*|publish\w*)\b", re.IGNORECASE)
+
+
+def coverage_statement(record: dict) -> str | None:
+    """What a portal says the data covers, as a free sentence in its own field (`nhs_coverage`, opendata.nhs.scot). It may name a
+    place, a period, a population or none of them, so it is shown as written and never reported as a place."""
+    value = record.get("nhs_coverage") if isinstance(record, dict) else None
+    text = " ".join(value.split()) if isinstance(value, str) else ""
+    return text if text and text != NOT_REPORTED and not placeholder_of(text) else None
+
+
+def _stated_since(record: dict) -> str | None:
+    """"since 2014" when the coverage sentence gives exactly one clear start; None when it gives none, more than one ("since 2007
+    ... and since 2018"), or the sentence around it says something else (a change, an exclusion)."""
+    text = coverage_statement(record) or ""
+    if len(re.findall(r"\bsince\b", text, re.IGNORECASE)) != 1:
+        return None
+    sentence = next(s for s in re.split(r"(?<=[.;])\s+", text) if re.search(r"\bsince\b", s, re.IGNORECASE))
+    m = _SINCE.search(sentence)
+    return f"since {m.group(1)}" if m and not _NOT_A_START.search(sentence) else None
+
+
+_SPAN_KEYS = ("temporal_coverage", "time_period", "temporal")
+_START_KEYS = ("temporal_start", "temporal_coverage_start", "temporal_coverage_from", "time_period_start")
+_END_KEYS = ("temporal_end", "temporal_coverage_end", "temporal_coverage_to", "time_period_end")
+
+
+def coverage_side(record: dict) -> str:
+    """"start" or "end" when the record states only that side of its period (CKAN's temporal_start with no end, a sentence's "since
+    2000"), so its one date is not read as a whole year; "" otherwise. `coverage_of` gives the one date alone."""
+    record = record if isinstance(record, dict) else {}
+    if _extra(record, *_SPAN_KEYS):
+        return ""
+    start, end = _extra(record, *_START_KEYS), _extra(record, *_END_KEYS)
+    if not start and not end:
+        return "start" if _stated_since(record) else ""
+    return "start" if start and not end else "end" if end and not start else ""
+
+
 def coverage_of(record: dict) -> dict:
     """Coverage and cadence AS THE PORTAL STATES THEM in the publisher's record; `NOT_REPORTED` for each it does not."""
     record = record if isinstance(record, dict) else {}
-    start = _extra(record, "temporal_start", "temporal_coverage_start", "temporal_coverage_from", "time_period_start")
-    end = _extra(record, "temporal_end", "temporal_coverage_end", "temporal_coverage_to", "time_period_end")
-    span = _extra(record, "temporal_coverage", "time_period", "temporal")
-    period = f"{start} to {end}" if start and end else (span or start or end or NOT_REPORTED)
+    start = _extra(record, *_START_KEYS)
+    end = _extra(record, *_END_KEYS)
+    span = _extra(record, *_SPAN_KEYS)
+    period = f"{start} to {end}" if start and end else (span or start or end or _stated_since(record) or NOT_REPORTED)
     place = _extra(record, "spatial_coverage", "geographic_coverage", "spatial_text", "spatial", "geographic_location")
     cadence = _extra(record, "update_frequency", "frequency", "accrual_periodicity")
+    if not cadence:
+        own = stated_cadence(record, PORTAL_FIELDS)
+        cadence = own if own and not placeholder_of(own) else None
     tags = [t.get("name") or t.get("display_name") for t in record.get("tags") or [] if isinstance(t, dict)]
     return {"period": period, "places": place or NOT_REPORTED, "cadence": cadence or NOT_REPORTED,
             "tags": [t for t in tags if t] or NOT_REPORTED}
@@ -124,7 +171,7 @@ def _size_cell(ds: dict, req: DataRequest) -> dict:
     return _cell(FITS if int(size) <= req.max_size_bytes else DOES_NOT_FIT, f"{int(size)} bytes against a ceiling of {req.max_size_bytes}")
 
 
-def _period_cell(cov: dict, req: DataRequest) -> dict:
+def _period_cell(cov: dict, req: DataRequest, side: str = "") -> dict:
     if not req.period:
         return _cell(NOT_STATED, "period not stated")
     want = _years(req.period)
@@ -135,13 +182,25 @@ def _period_cell(cov: dict, req: DataRequest) -> dict:
     have = _years(cov["period"])
     if have is None:
         return _cell(COULD_NOT_CHECK, f"the portal's coverage '{cov['period']}' names no year to compare")
+    if side:        # one date only: it can rule the dataset out, but the side that is not stated cannot be checked
+        if side == "start" and want[1] < have[0]:
+            return _cell(DOES_NOT_FIT, f"starts in {have[0]}, after {want[0]}-{want[1]}")
+        if side == "end" and want[0] > have[1]:
+            return _cell(DOES_NOT_FIT, f"ends in {have[1]}, before {want[0]}-{want[1]}")
+        return _cell(COULD_NOT_CHECK, f"starts in {have[0]}; the portal states no end" if side == "start"
+                     else f"ends in {have[1]}; the portal states no start")
     return _cell(FITS, f"covers {have[0]}-{have[1]}") if have[0] <= want[1] and have[1] >= want[0] else _cell(
         DOES_NOT_FIT, f"covers {have[0]}-{have[1]}, outside {want[0]}-{want[1]}")
 
 
-def _place_cell(cov: dict, req: DataRequest) -> dict:
+def _place_cell(cov: dict, req: DataRequest, statement: str | None = None) -> dict:
     if not req.places:
         return _cell(NOT_STATED, "place not stated")
+    if cov["places"] == NOT_REPORTED and statement:       # a sentence: it can name the place, but its silence rules nothing out
+        named = [p for p in req.places if re.search(rf"\b{re.escape(p)}\b", statement, re.IGNORECASE)]
+        if named and not re.search(r"\b(?:not|except\w*|exclu\w*|outside)\b", statement, re.IGNORECASE):
+            return _cell(FITS, f"the portal's coverage sentence names {', '.join(named)}")
+        return _cell(COULD_NOT_CHECK, "the portal states its coverage as a sentence, which does not settle the place")
     if cov["places"] == NOT_REPORTED:
         return _cell(COULD_NOT_CHECK, "the portal states no coverage place")
     text = str(cov["places"]).lower()
@@ -155,7 +214,8 @@ def _place_cell(cov: dict, req: DataRequest) -> dict:
 def fit_row(ds: dict, req: DataRequest) -> dict:
     cov = coverage_of(ds.get("record") or {})
     cells = {"license": _license_cell(ds, req), "format": _format_cell(ds, req), "size": _size_cell(ds, req),
-             "period": _period_cell(cov, req), "place": _place_cell(cov, req)}
+             "period": _period_cell(cov, req, coverage_side(ds.get("record"))),
+             "place": _place_cell(cov, req, coverage_statement(ds.get("record")))}
     statuses = {c["status"] for c in cells.values()}
     verdict = DROPPED if DOES_NOT_FIT in statuses else PASSES if statuses == {FITS} else OPEN
     return {"slug": ds["slug"], "title": ds["title"], "identifier": ds["identifier"], "coverage": cov, "cells": cells, "verdict": verdict}

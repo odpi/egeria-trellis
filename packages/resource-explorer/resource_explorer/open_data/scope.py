@@ -76,19 +76,6 @@ def _choose(columns: list[dict]) -> dict | None:
                                       _name_suggests_date(c["column_name"]), c["column_name"]))
 
 
-def _one_side(record: dict) -> str:
-    """"start" or "end" when the record states only that side of its period (CKAN's temporal_start with no end: "since
-    2000"), so its one date is not read as a whole year; "" otherwise. `coverage_of` gives the one date alone."""
-    from resource_explorer.open_data.fit import _extra
-
-    record = record if isinstance(record, dict) else {}
-    if _extra(record, "temporal_coverage", "time_period", "temporal"):
-        return ""
-    start = _extra(record, "temporal_start", "temporal_coverage_start", "temporal_coverage_from", "time_period_start")
-    end = _extra(record, "temporal_end", "temporal_coverage_end", "temporal_coverage_to", "time_period_end")
-    return "start" if start and not end else "end" if end and not start else ""
-
-
 def _one_side_verdict(side: str, stated: tuple[str, str], found: dict) -> dict:
     said = stated[0]
     f_start, f_end = _start_of(str(found["earliest"])), _end_of(str(found["latest"]))
@@ -151,19 +138,20 @@ def _falls_short(s_start: str, s_end: str, f_start: str, f_end: str, grain: str)
 def judge(dataset: dict, prof: dict | None) -> analyses.OpenDataResult:
     """The stored result of one dataset from its record and its newest stored profile. Pure."""
     from resource_explorer.open_data import profile
-    from resource_explorer.open_data.fit import coverage_of
+    from resource_explorer.open_data.fit import coverage_of, coverage_side, coverage_statement
 
     stated = coverage_of(dataset.get("record") or {})
     stated_period = stated["period"] if stated["period"] != NOT_REPORTED else None
-    side = _one_side(dataset.get("record"))
-    if stated_period and side:
+    side = coverage_side(dataset.get("record"))
+    if stated_period and side and not stated_period.startswith("since "):
         stated_period = f"from {stated_period}" if side == "start" else f"to {stated_period}"
     stated_place = stated["places"] if stated["places"] != NOT_REPORTED else None
+    statement = None if stated_place else coverage_statement(dataset.get("record"))      # a sentence, never called a place
     if prof is None:
         return analyses.OpenDataResult(
             state="not_measured", summary="not measured: Open Data Profile has not run on this dataset",
             explanation="The scope is read from the dataset's profile; run Open Data Profile first.",
-            measures={"stated": {"period": stated_period, "places": stated_place}})
+            measures={"stated": {"period": stated_period, "places": stated_place, **({"coverage": statement} if statement else {})}})
     dists = prof.get("distributions") or []
     read = [d for d in dists if d.get("state") == profile.PROFILED]
     not_read = [{"name": d.get("name"), "words": d.get("words")} for d in dists if d.get("state") != profile.PROFILED]
@@ -190,7 +178,7 @@ def judge(dataset: dict, prof: dict | None) -> analyses.OpenDataResult:
     period = {"stated": stated_period, "found": found_period, "at_least": at_least and found_period is not None,
               **_period_verdict(_stated_bounds(stated_period) if stated_period else None, found_period,
                                 at_least=at_least, grain=(found_period or {}).get("grain", ""), read_any=bool(read),
-                                why_not=why_not, unread=unread, one_side=_one_side(dataset.get("record")))}
+                                why_not=why_not, unread=unread, one_side=side)}
     other_dates = [{"column": c["column_name"], "distribution": c["distribution"], "earliest": c.get("earliest"),
                     "latest": c.get("latest"), "grain": c.get("grain")} for c in dates if c is not chosen]
 
@@ -206,7 +194,8 @@ def judge(dataset: dict, prof: dict | None) -> analyses.OpenDataResult:
     found_place = {"bounds": box, "codes": codes,
                    "out_of_range": sum(c.get("out_of_range", 0) for c in columns if c.get("kind") in ("latitude", "longitude"))}
     if box or codes:
-        place_verdict = ({"verdict": NOTHING_STATED, "words": "the record states no place"} if not stated_place
+        place_verdict = ({"verdict": COULD_NOT_TELL, "words": "the record states its coverage as a sentence; set beside what was found, not compared"}
+                         if statement else {"verdict": NOTHING_STATED, "words": "the record states no place"} if not stated_place
                          else {"verdict": COULD_NOT_TELL,
                                "words": "the record states the place in words; set beside what was found, not compared"})
     elif not read:
@@ -215,7 +204,8 @@ def judge(dataset: dict, prof: dict | None) -> analyses.OpenDataResult:
         place_verdict = {"verdict": COULD_NOT_TELL, "words": "no place column in what was read; what was not read may hold one"}
     else:
         place_verdict = {"verdict": NOTHING_FOUND, "words": "no latitude, longitude or place code column in the data"}
-    place = {"stated": stated_place, "found": found_place if (box or codes) else None, **place_verdict}
+    place = {"stated": stated_place, "found": found_place if (box or codes) else None,
+             **({"coverage": statement} if statement else {}), **place_verdict}
 
     measures = {"period": period, "other_date_columns": other_dates, "place": place, "placeholders": placeholders,
                 "unread_date_columns": [{"column": u["column_name"], "distribution": u["distribution"], "why": u["why"]}
@@ -254,6 +244,8 @@ def _summary(period: dict, place: dict, placeholders: dict) -> str:
     else:
         words = "no period found"
     words += f" · stated: {period['stated'] or 'nothing stated'}"
+    if place.get("coverage"):
+        words += f" · stated coverage: “{place['coverage'] if len(place['coverage']) <= 160 else place['coverage'][:159] + '…'}”"
     words += f" · period: {period['verdict'].replace('_', ' ')}"
     if place.get("found") and place["found"].get("bounds"):
         b = place["found"]["bounds"]

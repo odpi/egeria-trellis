@@ -233,15 +233,15 @@ def _set_record(reg, slug, **fields):
 
 
 def test_a_run_on_a_cadence_in_a_field_not_read_says_not_read_and_names_it(reg, store, dataset):
-    _set_record(reg, dataset["slug"], frequency="P1Y")
+    _set_record(reg, dataset["slug"], update_frequency="P1Y")
     _look(reg, dataset["slug"], "2026-10-02", "2026-10-01")
     row = _run(reg, dataset)
     assert row["result_state"] == "not_measured"
-    assert row["summary"] == "update cadence not read: the publisher's record has frequency: P1Y, which this check does not read"
+    assert row["summary"] == "update cadence not read: the publisher's record has update_frequency: P1Y, which this check does not read"
 
     from resource_explorer.open_data.dataset_questions import build
     q = next(r for r in build(store.get_dataset(dataset["slug"]), registry=reg)["questions"] if r["id"] == "Q-0114")
-    assert q["state"] == "not_established" and "frequency: P1Y" in q["answer"]      # never "nothing found", never answered
+    assert q["state"] == "not_established" and "update_frequency: P1Y" in q["answer"]      # never "nothing found", never answered
 
 
 def test_a_cadence_in_the_field_that_is_read_is_judged_whatever_else_the_record_holds(reg, store, dataset):
@@ -252,7 +252,8 @@ def test_a_cadence_in_the_field_that_is_read_is_judged_whatever_else_the_record_
 
 
 @pytest.mark.parametrize("record,found", [
-    ({"nhs_frequency": "Annual"}, [("nhs_frequency", "Annual")]),
+    ({"nhs_frequency": "Annual"}, []), ({"frequency": "P1Y"}, []),         # two portals' own fields, which are read
+    ({"frequency": {"en": "yearly"}}, [("frequency", "a structured value")]),
     ({"extras": [{"key": "update_frequency", "value": "monthly"}, {"key": "theme", "value": "x"}]}, [("update_frequency", "monthly")]),
     ({"dct:accrualPeriodicity": {"@id": "http://purl.org/cld/freq/monthly"}},
      [("dct:accrualPeriodicity", "http://purl.org/cld/freq/monthly")]),
@@ -271,10 +272,42 @@ def test_the_unread_cadence_fields_are_found_by_name_and_empty_ones_do_not_count
     assert unread_cadence_fields(record) == found
 
 
+@pytest.mark.parametrize("field,value,days", [
+    ("frequency", "P1Y", 365), ("frequency", "P1M", 30), ("nhs_frequency", "Annual", 365), ("nhs_frequency", "Quarterly", 91),
+    ("nhs_frequency", "Biennial", 730)])
+def test_a_portals_own_cadence_field_is_read_and_judged(reg, store, dataset, field, value, days):
+    _set_record(reg, dataset["slug"], **{field: value})
+    for looked in ("2026-09-02", "2026-10-02"):
+        _look(reg, dataset["slug"], looked, "2026-09-01")
+    m = _run(reg, dataset)["detail"]["additionalProperties"]["measures"]
+    assert m["verdict"] == "kept" and m["cadence"] == value and m["allowed_days"] == days * 1.5
+
+
+@pytest.mark.parametrize("field,value,words", [
+    ("frequency", "as_needed", "not judged: the stated cadence 'as_needed' is not an interval"),
+    ("frequency", "not_planned", "not judged: the stated cadence 'not_planned' is not an interval"),
+    ("nhs_frequency", "Weekly, Monthly (Ethnicity)",
+     "not judged: this check cannot read the stated cadence 'Weekly, Monthly (Ethnicity)' as one interval")])
+def test_a_portals_cadence_that_is_not_one_interval_is_shown_and_not_judged(reg, store, dataset, field, value, words):
+    _set_record(reg, dataset["slug"], **{field: value})
+    row = _run(reg, dataset)
+    assert row["result_state"] == "measured" and row["summary"] == words
+
+
+def test_the_stated_cadence_is_the_first_real_one_and_a_placeholder_states_none():
+    from resource_explorer.open_data.cadence import stated_cadence
+    from resource_explorer.open_data.cadence_kept import judge
+
+    assert stated_cadence({"accrualPeriodicity": "P1M", "frequency": "P1Y"}) == "P1M"
+    assert stated_cadence({"accrualPeriodicity": "unknown", "frequency": "P1Y"}) == "P1Y"
+    assert stated_cadence({"frequency": "unknown"}) == "unknown" and judge("unknown", []).state == "nothing_found"
+    assert stated_cadence({"frequency": ["P1Y"]}) is None and stated_cadence(None) is None
+
+
 def test_a_long_value_is_cut_for_the_sentence():
     from resource_explorer.open_data.cadence import unread_cadence_fields
 
-    assert len(unread_cadence_fields({"frequency": "x" * 500})[0][1]) == 80
+    assert len(unread_cadence_fields({"update_frequency": "x" * 500})[0][1]) == 80
 
 
 def test_other_datasets_refreshes_are_not_read(reg, store, dataset):
