@@ -158,3 +158,38 @@ def test_a_set_step_gets_no_card_in_the_analysis_catalog(monkeypatch):
     spec.loader.exec_module(gen)
     monkeypatch.setattr("trellis_analytics.discovery.discover", lambda: {"set_probe": _manifest()})
     assert gen._step_manifests("database") == []
+
+
+def _open_data_manifest() -> StepManifest:
+    return StepManifest(name="od_set_probe", function="tests.set_step_fixture.run", source="ods", version="1",
+                        resource_types=["open_data", "filesystem"], subject="set", display_name="Open Data Set Probe")
+
+
+def _dataset(registry, slug: str, title: str) -> None:
+    from resource_explorer.open_data.store import OpenDataStore
+
+    OpenDataStore(registry).add_dataset(
+        slug=slug, row={"identifier": slug, "identifier_kind": "portal_id", "title": title, "publisher": "P",
+                        "licence_id": "cc-by", "licence": {"attribution": True, "share_alike": False, "commercial": True},
+                        "modified": "2026-01-01", "formats": ["CSV"], "size": None, "record": {}},
+        portals=["demo"], retrieved_at="2026-01-01T00:00:00Z", imported_by="t", work_list_slug=SET, datacite=None)
+
+
+def test_an_open_data_member_is_priced_as_a_dataset_never_as_a_database(registry):
+    _dataset(registry, "leuk-scot", "Annual Cancer Incidence")
+    price = host.set_price(registry, _open_data_manifest(), [("open_data", "leuk-scot"), ("open_data", "gone")])
+    first, second = price["rows"]
+    assert first["words"] == "1 dataset · no portal call · reads what RE stored" and first["can_run"] is True
+    assert first["display_name"] == "Annual Cancer Incidence"
+    assert second["words"] == "cannot run · no such dataset · 'gone'" and second["can_run"] is False
+    assert price["priced"] == 1 and price["skipped"] == 1
+    assert price["total"]["words"] == "no portal call · each member reads what RE stored"
+    assert "database" not in str(price["rows"])
+
+
+def test_another_kind_with_no_price_says_so_in_its_own_words(registry):
+    price = host.set_price(registry, _open_data_manifest(), [("filesystem", "fs1")])
+    row = price["rows"][0]
+    assert row["words"] == "not priced · RE prices a set run from a database's stored inventory, and this is a file system"
+    assert "no such database" not in row["words"] and price["total"]["seconds"] is None
+    assert price["total"]["words"] == "1 of 1 members not priced · no total"
