@@ -93,6 +93,68 @@ def test_a_confirmed_match_waits_for_its_column_then_goes_once_and_is_withdrawn_
     assert db.egeria_says(dva.EMAIL_KEY) == "deprecated in Egeria"
 
 
+@pytest.mark.parametrize("trouble", ["report not found", "report look-up fails", "column look-up fails", "column gone",
+                                     "class look-up fails", "write fails"])
+def test_a_match_in_egeria_can_still_be_withdrawn_after_a_publish_that_could_not_send_it(database, monkeypatch, trouble):
+    from resource_explorer.surveyors.database import data_value_assignment
+    from resource_explorer.surveyors.database.egeria_database_surveyor import EgeriaDatabaseSurveyorError
+
+    db = database
+    db.columns.update(dva.COLUMN_GUIDS)
+    db.verdict(dva.EMAIL_KEY, "confirm")
+    db.press()
+    assert db.egeria_says(dva.EMAIL_KEY) == "assigned in Egeria (validated)"
+    find = db.surveyor._find_element_guid
+
+    def troubled(qn):
+        report = qn.startswith("SurveyReport::")
+        if (report and trouble == "report not found") or (not report and trouble == "column gone"):
+            return ""
+        if (report and trouble == "report look-up fails") or (not report and trouble == "column look-up fails"):
+            raise EgeriaDatabaseSurveyorError("timed out")
+        return find(qn)
+
+    def fails(exc):
+        return lambda *a, **k: (_ for _ in ()).throw(exc("timed out"))
+    with monkeypatch.context() as m:
+        m.setattr(db.surveyor, "_find_element_guid", troubled)
+        if trouble == "class look-up fails":
+            m.setattr(data_value_assignment, "class_state", fails(data_value_assignment.CouldNotCheck))
+        if trouble == "write fails":
+            m.setattr(data_value_assignment, "assign", fails(data_value_assignment.AssignmentFailed))
+        for _ in range(2):
+            _, rec = db.press()
+        assert commit.step(rec, "data_values")["state"] != "done", "this Publish still says what it could not send"
+    kept = trouble not in ("column gone", "write fails")
+    assert (db.egeria_says(dva.EMAIL_KEY) == "assigned in Egeria (validated)") is kept
+    db.verdict(dva.EMAIL_KEY, "reject")
+    assert db_review.waiting(db.registry, "db") == 1 and db_review.has_work(db.registry, "db")
+    assert db.egeria_says(dva.EMAIL_KEY) == "withdrawn in Egeria on the next Publish"
+    _, rec = db.press()
+    assert commit.step(rec, "data_values")["detail"] == "1 withdrawn"
+    assert [r["props"]["assignmentStatus"] for r in db.expert.rels.values()] == ["DEPRECATED"]
+
+
+def test_a_failed_withdrawal_is_not_forgotten_when_the_match_is_confirmed_again_and_cannot_be_sent(database, monkeypatch):
+    db = database
+    db.columns.update(dva.COLUMN_GUIDS)
+    db.verdict(dva.EMAIL_KEY, "confirm")
+    db.press()
+    db.verdict(dva.EMAIL_KEY, "reject")
+    db.expert.update_mode = "ignore"
+    db.press()
+    assert db.egeria_says(dva.EMAIL_KEY).startswith("deprecate failed:")
+    db.expert.update_mode = "merge"
+    db.verdict(dva.EMAIL_KEY, "confirm")
+    find = db.surveyor._find_element_guid
+    with monkeypatch.context() as m:
+        m.setattr(db.surveyor, "_find_element_guid", lambda qn: "" if qn.startswith("SurveyReport::") else find(qn))
+        db.press()
+    db.verdict(dva.EMAIL_KEY, "reject")
+    _, rec = db.press()
+    assert commit.step(rec, "data_values")["detail"] == "1 withdrawn"
+
+
 def test_matches_found_before_the_database_was_in_egeria_say_so_before_and_after_the_press(world, monkeypatch, egeria, as_me):  # noqa: F811
     db = Database(world, monkeypatch, run_published=False)
     db.columns.update(dva.COLUMN_GUIDS)
@@ -326,7 +388,7 @@ def parts(fs, monkeypatch, _zone_access_open):  # noqa: F811
     calls: list = []
     answers = {"measures": {"published": True, "landed_words": "7 of 7 annotations in Egeria",
                             "declared_measures": {"words": "2 measures read back"}},
-               "classes": {"added": 1, "not_sent": []}, "saved": {"findable": {"queued": 1}},
+               "classes": {"added": 1, "not_sent": []}, "saved": {"findable": {"queued": 1, "sent": 1}},
                "run": {"survey_data": {"surveyed_by": "x"}}, "confirmed": [{"key": "k"}]}
 
     def part(name, answer=None):
