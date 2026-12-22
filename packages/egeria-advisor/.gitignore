@@ -180,6 +180,9 @@ __marimo__/
 
 # Data and cache
 data/
+# Written by the ingestion pipeline. Only the list of hey_egeria commands is kept here.
+/cache/*
+!/cache/cli_commands.json
 mlruns/
 *.db
 *.sqlite
