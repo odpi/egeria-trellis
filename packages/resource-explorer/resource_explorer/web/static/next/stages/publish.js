@@ -634,7 +634,7 @@ export const FS_PUBLISH_WORDS = {
   // own rating and notes). The measures go with "Publish chosen measures" (the table above, and the Survey card).
   button: 'Publish',
   buttonAttached: 'Publish again',
-  idle: 'attaches the root folder and sends what is saved here',
+  idle: 'attaches the root folder and sends the saved items listed here; chosen measures have their own button',
   signIn: 'sign in to publish — it needs an author',
   confirmed: 'root folder confirmed',
 };

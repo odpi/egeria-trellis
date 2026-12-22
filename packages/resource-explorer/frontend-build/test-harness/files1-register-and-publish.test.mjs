@@ -246,7 +246,7 @@ const GOES = { findable: [{ kind: 'tag', name: 'sales', label: 'Sales', state: '
 
 test('the file system Publish lists what will go before the press, from the server', async () => {
   const { host } = await publishBand({ rootStates: [{ state: 'not_attached', goes_out: GOES }] });
-  assert.match(text(host), /attaches the root folder and sends what is saved here/);
+  assert.match(text(host), /attaches the root folder and sends the saved items listed here; chosen measures have their own button/);
   const list = text(host.querySelector('[data-publish-goes-out]'));
   assert.match(list, /tag Sales .*saved · will publish/);
   assert.match(list, /your note .*saved · will publish/);
