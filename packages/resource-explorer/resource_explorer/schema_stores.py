@@ -177,8 +177,10 @@ def require_ready(url: str | None = None, *, registry: ProjectRegistry | None = 
 
 def _pg_connect(cfg):
     import psycopg2
+
+    from resource_explorer.surveyors.database.connection import CONNECTION_NAME
     return psycopg2.connect(host=cfg.host, port=cfg.port, dbname=cfg.dbname, user=cfg.db_user, password=cfg.password,
-                            connect_timeout=cfg.connect_timeout_seconds)
+                            connect_timeout=cfg.connect_timeout_seconds, fallback_application_name=CONNECTION_NAME)
 
 
 def apply_all(url: str | None = None) -> dict[str, int]:
