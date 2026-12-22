@@ -22,8 +22,9 @@ Your Resource Explorer server needs to reach `raw.githubusercontent.com` and `ec
 | Years stated for the whole table | 2011 to 2023 |
 | Years in the file on 2026-12-22 | Netherlands and Romania 2011 to 2023; United Kingdom 2011 to 2018 |
 
-The years for the United Kingdom stop early. That difference is the point of the example: the stated coverage is wider
-than what the file holds.
+The years for the United Kingdom stop early, and that is the point of the example. After **Open Data Profile** and the scope
+check have run, Resource Explorer shows "places with a shorter period: UK (2011 to 2018)". It does not yet read the stated years
+from this kind of feed, so beside them it says "nothing stated", although `data.json` does state 2011 to 2023.
 
 ## License
 
