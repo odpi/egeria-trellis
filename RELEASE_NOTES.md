@@ -83,8 +83,8 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 
 - **The clinical trials workbook runs once on each Egeria.** If you run it a second time, the hospitals' deliveries are
   refused. To run it again, start from a new Egeria.
-- **The Unity Catalog notebook stops at "Provision the catalog".** Egeria refuses to link the new catalog to its server,
-  so the steps after it can't be run.
+- **The Unity Catalog notebook stops at "Provision a new catalog".** Egeria refuses to link the new catalog to its
+  server, so the steps after it can't be run.
 - **Data lake files can be catalogued twice** after you run the clinical trials workbook. The files themselves are not
   changed.
 - **Directory Layouts lists at most 100 violations for a folder** by default. The count is the true total, and the page

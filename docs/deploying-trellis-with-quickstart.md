@@ -24,9 +24,8 @@ three ways they are run, what each needs, and how to check that it works:
 | **Mac developer** (§3) | containers (Docker Desktop) | native, `uv run` from a trellis checkout | host-native, Metal | M-series laptop |
 | **Linux developer** (§4) | containers (native Docker Engine) | native, `uv run` from a trellis checkout | host-native, CUDA or ROCm | workstation or laptop with a GPU |
 
-The same document is kept in both repositories:
-`egeria-workspaces/compose-configs/optional-associated-runtimes/trellis/DEPLOYING-TRELLIS.md` and
-`trellis/docs/deploying-trellis-with-quickstart.md`. Change both.
+This is the only full copy of the guide. In egeria-workspaces, the `README.md` in
+`compose-configs/optional-associated-runtimes/trellis/` has the short version for running in containers.
 
 ---
 
@@ -141,8 +140,9 @@ ghcr.io/odpi/trellis-egeria-advisor:6.4.0
 ```
 
 or build them on the box from the trellis checkout (`make images`, about six minutes with a warm
-cache; tags `trellis/resource-explorer:local` and `trellis/egeria-advisor:local`). The compose file
-names the tags it expects; edit `image:` or add a small overlay to switch between the two.
+cache; tags `trellis/resource-explorer:local` and `trellis/egeria-advisor:local`). `TRELLIS_RE_IMAGE` and
+`TRELLIS_EA_IMAGE` in `.env` choose the images: `.env.example` names the published ones, and without them Compose uses
+the ones you built.
 
 ### 2.2 Environment
 
@@ -509,6 +509,7 @@ in the shared Postgres.
 | EA start shows `No response from MCP server` | The pyegeria MCP server failed at import; the usual cause is an mcp package below 2.0 (pyegeria declares too loose a floor). Trellis pins `mcp>=2.0`; re-run `uv sync`. |
 | Reports fail with `User ... is not recognized` in the platform log | The view server cannot read the user directory. Check `/deployments/secrets` inside `quickstart-egeria-main` has the `.omsecrets` files; if it is empty, restart that container (a Docker Desktop bind mount went stale after the host directory was rewritten). |
 | Surveys stop with GitHub 403 / rate limit | No `GITHUB_TOKEN`; unauthenticated GitHub allows 60 calls an hour. |
+| RE lists a database as `credential unreadable` after a container is recreated | `TRELLIS_DB_CREDENTIAL_KEY` was unset, so the key came from the container's host name, which changes. Set it in `.env` (`openssl rand -hex 32`), recreate `trellis-re-web` and `trellis-re-worker`, then enter each stored database password again once. |
 | `docker compose` cannot find `egeria_network` | Create it once: `docker network create egeria_network`. |
 | Stack "disappeared", or `docker inspect` says `no such object` for a container that is running | The active context flipped to `desktop-linux` and you are addressing the wrong engine. Desktop may have started itself. `docker context show` to confirm, `docker context use default` to fix, and `export DOCKER_CONTEXT=default` for anything scripted. |
 | A Portal tile shows as reachable but the link is dead in the browser | `advisor_check_urls()` / `resource_explorer_check_urls()` probe a `host.docker.internal` fallback as well as the configured URL, so the server-side check passes whenever the app is up on the box. It says nothing about whether a *browser* can reach the URL you configured. Test the configured URL itself, from where the browser actually runs. |
