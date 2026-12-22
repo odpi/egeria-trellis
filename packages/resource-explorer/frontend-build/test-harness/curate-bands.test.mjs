@@ -310,7 +310,9 @@ test('submitting a rating POSTs {rating, category, message}; list comes from the
   assert.ok(c);
   assert.deepEqual(c.body, { rating: 4, category: 'quality', message: 'Solid.' });
   assert.match(q(document, '[data-curate-ratings-headline]').textContent, /4 · ★★★★★ 2 · ★★★★ 1 · ★★ 1/);
-  assert.match(q(document, '[data-curate-ratings-status]').textContent, /saved · will publish/);
+  // a database may still need a scope, so the save line promises nothing: the entry's own cue says what happens to it
+  assert.match(q(document, '[data-curate-ratings-status]').textContent, /saved/i);
+  assert.doesNotMatch(q(document, '[data-curate-ratings-status]').textContent, /will publish/);
 });
 
 test('a message is required: no POST without one', async () => {

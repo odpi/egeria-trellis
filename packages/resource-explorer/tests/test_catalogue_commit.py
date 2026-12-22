@@ -1138,3 +1138,98 @@ def test_the_survey_step_names_the_report_the_measures_went_into_and_says_its_ow
     assert "RE's measures are in report fb6d96f4" in words
     assert "separate from RE's survey report" in words and "fills when Egeria's survey finishes" in words
     assert "RE's measures are in report" not in _submitted_words("2026-10-29T10:00:00", ["sales"], [], "abcdef01")
+
+
+# ── moved from the retired database publish: what it protected, at the scoped commit ─────────────
+
+
+def test_the_report_comes_from_the_measured_survey_not_a_newer_empty_row(world, fake, monkeypatch):
+    _measured(world)
+    world["registry"].record_database_survey("db", 0, 0, 0, {"schema_info": {}}, source="egeria-published",
+                                             surveyed_at="2026-10-05T00:00:00")
+    got = []
+    monkeypatch.setattr(fake, "publish_local_report", lambda db, user, pwd, measured, **k: got.append(
+        (user, pwd, measured)) or {"report_guid": "r1", "annotation_count": 3, "annotations_in_egeria": 3})
+    choose(world, "sales", "catalogue")
+    press(world, fake)
+    [(user, pwd, m)] = got
+    assert (m["schema_count"], m["table_count"], m["column_count"]) == (2, 5, 9)
+    assert m["surveyed_at"] == "2026-10-03T18:07:08"
+    assert (user, pwd) == (entity(world).db_user, entity(world).db_password), "only the stored login is used"
+
+
+def test_with_nothing_measured_no_report_is_published_and_the_step_says_so(world, fake):
+    world["registry"].record_database_survey("db", 0, 0, 0, {"schema_info": {}}, source="egeria-published",
+                                             surveyed_at="2026-10-05T00:00:00")
+    choose(world, "sales", "catalogue")
+    _, rec = press(world, fake)
+    assert not fake.ops("publish_local_report")
+    assert step(rec, "survey_report")["state"] == "skipped" and "no measured survey" in step(rec, "survey_report")["detail"]
+
+
+def test_a_started_survey_has_one_run_row_and_a_failed_start_claims_no_run(world, fake, monkeypatch):
+    choose(world, "sales", "catalogue")
+    _, rec = press(world, fake)
+    runs = world["registry"].list_native_survey_runs("database", "db")
+    assert step(rec, "survey")["state"] == "submitted" and len(runs) == 1
+    assert runs[0]["engine_action_guid"] and runs[0]["submitted_by"] == ME
+
+
+# ── what is saved on the page goes with the press ───────────────────────────────────────────────
+
+
+def _sender(monkeypatch, answer):
+    from resource_explorer import single_publish
+
+    seen = []
+
+    def send(reg, kind, slug, guid, presser, **k):
+        seen.append((kind, slug, guid, presser))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(single_publish, "send_with_publish", send)
+    return seen
+
+
+def test_the_press_sends_the_saved_items_as_the_presser_before_the_zone(world, fake, monkeypatch):
+    seen = _sender(monkeypatch, {"findable": {"queued": 2, "to_send": 0, "failed": []}, "feedback": {"queued": 1}})
+    choose(world, "sales", "catalogue")
+    _, rec = press(world, fake)
+    assert seen == [("database", "db", fake.db_guid, ME)]
+    names = [s["name"] for s in rec["steps"]]
+    assert names.index("saved_items") < names.index("zone_membership")
+    s = step(rec, "saved_items")
+    assert (s["state"], s["detail"]) == ("done", "tags and group 2 sent · your rating and notes 1 sent")
+
+
+@pytest.mark.parametrize("answer,words", [
+    ({"findable": {"queued": 1, "failed": [{"kind": "tag", "name": "sales", "word": "not permitted · no grant"}]}},
+     "tag sales: not permitted · no grant"),
+    (RuntimeError("engine down"), "not sent · RuntimeError: engine down")])
+def test_an_item_that_does_not_go_fails_neither_the_publish_nor_the_zone_write(world, fake, monkeypatch, answer, words):
+    _sender(monkeypatch, answer)
+    choose(world, "sales", "catalogue")
+    _, rec = press(world, fake)
+    s = step(rec, "saved_items")
+    assert s["state"] == "partly sent" and words in s["detail"]
+    assert rec["state"] == "done" and step(rec, "zone_membership")["state"] == "done" and fake.ops("set_zone_membership")
+
+
+def test_without_a_database_element_nothing_saved_is_sent(world, fake, monkeypatch):
+    seen = _sender(monkeypatch, {})
+    monkeypatch.setattr(fake, "publish_database", lambda *a, **k: (_ for _ in ()).throw(gw.GatewayError("500 down")))
+    choose(world, "sales", "catalogue")
+    _, rec = press(world, fake)
+    assert not seen and step(rec, "saved_items")["state"] == "skipped"
+
+
+def test_saved_items_say_they_wait_until_a_scope_is_chosen(client, world, fake):
+    reg = world["registry"]
+    reg.add_doc_source("database", "db", "https://example.org/guide", label="Guide", added_by=ME)
+    read = lambda: client.get("/api/catalogue-scope/db/saved-items", headers=as_user(ME)).json()["goes_out"]  # noqa: E731
+    assert [d["word"] for d in read()["doc_sources"]] == ["saved · waits until a scope is chosen"]
+    choose(world, "sales", "catalogue")
+    assert [d["word"] for d in read()["doc_sources"]] == ["saved · will publish"]
+    assert client.get("/api/catalogue-scope/db/saved-items").status_code == 401

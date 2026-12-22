@@ -83,6 +83,10 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 
 ### Changed
 
+- **Publish on a database or file system also sends what is saved on its page**: tags and group, documentation sources, and
+  your own rating and notes. The page lists them before the press, and says afterwards what went and what didn't.
+- **`POST /api/databases/{slug}/publish` is retired** and answers 410. Use `POST /api/catalogue-scope/{slug}/commit`, which
+  publishes with the database's stored login.
 - **pyegeria 6.3.16 or later is required** (#1147, #1150, #1161, #1185, #1215, #1280, #1288, #1295, #1298).
 - **Roles in Resource Explorer come from Egeria.** Members of the security groups `ResourceExplorerAdmins` and
   `ResourceExplorerCurators` are admins and curators; everyone else is a user (#1271, #1274).

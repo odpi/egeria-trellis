@@ -434,7 +434,7 @@ A file system is registered with a **host** and a **container path** (remote mec
 - **DERIVED FROM THE WALK**: **File Activity**, **File System Change**, **Duplicate Files**, **File System Layout Signals** and **File Permissions**, each marked "derived" with a date and its result ("● measured · …", "○ nothing found · …", "◌ not established · not measured · …") or "not run yet". The library step ids behind them, `fs_activity`, `fs_change_rates`, `fs_duplicates` and `fs_permissions`, are the audit's; the screen shows the names. They run through RE's Files host. Four database steps are Egeria-dispatched; the start-up line counts only those four (ruled 2026-10-28).
 - **EGERIA'S OWN SURVEYS**: **Survey Folder** and **Catalog and Survey**, each with what Egeria says about it and **Run again in Egeria →**.
 
-How a file system's root folder is published from Curate was not opened on 2026-10-28 (not re-verified).
+On a file system, **Publish** attaches its root folder in Egeria and sends what is saved on the page: tags, group, documentation sources, and your own rating and notes. On a database, **Publish** on Contents sends the same things with the schemas you included; until you choose a scope, they wait. Both pages list what will go first. An item that can't be sent is named, and the rest still go.
 
 #### The file-system survey definitions
 

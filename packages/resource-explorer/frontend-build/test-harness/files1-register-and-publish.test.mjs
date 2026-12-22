@@ -241,11 +241,32 @@ test('"confirmed" never comes from the press: a 200 whose re-read is still not a
   assert.match(text(host.querySelector('[data-fs-root]')), /different element/);
 });
 
-test('the Publish words promise the root folder only, not tags, group or feedback', async () => {
-  const { host } = await publishBand({});
-  const words = text(host);
-  assert.match(words, /attaches the root folder only/);
-  assert.doesNotMatch(words, /tags|group|feedback/i);
+const GOES = { findable: [{ kind: 'tag', name: 'sales', label: 'Sales', state: 'not_sent', word: 'saved · will publish' }],
+  feedback: [{ kind: 'note', id: 'n1', state: 'saved', word: 'saved · will publish' }], doc_sources: [], verdicts: null, waiting_for_others: 2, count: 2 };
+
+test('the file system Publish lists what will go before the press, from the server', async () => {
+  const { host } = await publishBand({ rootStates: [{ state: 'not_attached', goes_out: GOES }] });
+  assert.match(text(host), /attaches the root folder and sends what is saved here/);
+  const list = text(host.querySelector('[data-publish-goes-out]'));
+  assert.match(list, /tag Sales .*saved · will publish/);
+  assert.match(list, /your note .*saved · will publish/);
+  assert.match(list, /2 from others · waiting for them/);
+});
+
+test('after the press: the folder is confirmed, and an item that did not go is named beside it and in the pop-up', async () => {
+  const at = `${new Date().toISOString().slice(0, 10)}T14:05:09`;
+  const { host, document } = await publishBand({
+    rootStates: [{ state: 'not_attached', goes_out: GOES }, { state: 'attached', guid: 'g', read_back_at: at, goes_out: GOES }],
+    attach: (err, ok) => ok({ state: 'attached', sent_state: 'partly sent', sent_words: 'tag sales: not permitted · no grant · your rating and notes 1 sent',
+      sent_failures: [{ what: 'tag sales', word: 'not permitted · no grant' }] }),
+  });
+  host.querySelector('[data-fs-publish-go]').click();
+  await tick(80);
+  const f = text(host.querySelector('[data-publish-feedback]'));
+  assert.match(f, /root folder confirmed/);
+  assert.match(f, /tag sales: not permitted · no grant · your rating and notes 1 sent/);
+  assert.match(text(document.querySelector('[data-publish-failure]')), /tag sales · .*not permitted · no grant/);
+  assert.equal(document.querySelector('[data-publish-failure-retry]'), null, 'a refusal is not offered a retry');
 });
 
 test('a GUID held without a read-back proof reads "GUID held · not read back yet", never "not attached", and reports are listed', async () => {

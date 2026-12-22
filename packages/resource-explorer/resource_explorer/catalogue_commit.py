@@ -275,7 +275,7 @@ STATE_PROOFS = (P_ATTACH_REQUESTED, P_TARGET, P_ELEMENTS, P_REMOVED, P_ARCHIVED,
 #: `zone_membership` is LAST among the writes (and absent unless zones are configured): a zone
 #: written earlier locks the identity out of the element for every step that follows.
 STEPS_DB = ("publish_elements", "owner", "schema_targets", "leave_outs", "survey_report",
-            "survey", "refresh", "zone_membership", "read_back")
+            "survey", "refresh", "saved_items", "zone_membership", "read_back")
 
 KIND_ATTACH = "catalogue_schema_attach"
 KIND_LEAVE_OUT = "catalogue_schema_leave_out"
@@ -3405,6 +3405,23 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
                 why = ("the connector's status could not be read before and after, so a move cannot be shown"
                        if not (t0 and t1) else "the connector's last refresh time did not move on the status read")
                 cur.set_step(curation_id, "refresh", "requested", f"refresh requested · {why}")
+
+    # 5b ── what is saved on the page: tags and group, documentation sources, the presser's own rating and notes. Before
+    # the zone, which could keep the presser out. An item that did not go is said on its own step: it never fails the
+    # publish, and the zone step below does not wait on it.
+    if not db_guid:
+        cur.set_step(curation_id, "saved_items", "skipped", "no database element: nothing to send them to")
+    else:
+        from resource_explorer import single_publish
+
+        cur.set_step(curation_id, "saved_items", "running")
+        try:
+            state, words = single_publish.outcome(
+                single_publish.send_with_publish(registry, "database", slug, db_guid, author))
+        except Exception as exc:  # noqa: BLE001 - the publish itself is done; this step says what happened
+            log.warning("catalog commit %s: the saved items were not sent: %s", curation_id, exc)
+            state, words = single_publish.PARTLY_SENT, f"not sent · {type(exc).__name__}: {exc}"[:300]
+        cur.set_step(curation_id, "saved_items", state, words)
 
     # 6 ── the zone, LAST of the writes, and only when the deployment configured one
     from resource_explorer.egeria_identity import configured_publish_zones, zone_lockout_refusal

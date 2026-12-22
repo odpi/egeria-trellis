@@ -630,11 +630,11 @@ export const FS_PUBLISH_WORDS = {
   attached: 'root folder attached',
   held: 'root folder: GUID held · not read back yet',
   notConfirmed: 'root folder not confirmed',
-  // C3: one name per action. This button attaches the root folder and does nothing else; the measures go with
-  // "Publish chosen measures" (the table above, and the Survey card).
-  button: 'Attach root folder',
-  buttonAttached: 'Root folder attached · confirm',
-  idle: 'attaches the root folder only',
+  // The page's Publish: the root folder, then what is saved on the page (tags and group, documentation sources, your
+  // own rating and notes). The measures go with "Publish chosen measures" (the table above, and the Survey card).
+  button: 'Publish',
+  buttonAttached: 'Publish again',
+  idle: 'attaches the root folder and sends what is saved here',
   signIn: 'sign in to publish — it needs an author',
   confirmed: 'root folder confirmed',
 };
@@ -694,13 +694,14 @@ export function fsSummaryWords(v) {
     || FS_PUBLISH_WORDS.notAttached;
 }
 
-/** The file system's Publish band: ONE control, which at this step attaches the root folder only. The state on
+/** The file system's Publish band: ONE control, which attaches the root folder and sends what is listed. The state on
  *  screen is the server's re-derived view of the proof row; "confirmed" appears only when the re-read says
  *  `attached` (a read-back of the folder by GUID matched). Never throws into the pane. */
 export async function renderPublishFilesystem(el, slug) {
   const signedIn = !!whoAmI();
   let lastFailure = '';
   el.innerHTML = `${head}<div class="text-caveat" data-publish-status data-fs-root-host>${FS_PUBLISH_WORDS.reading}</div>
+    <div class="text-caveat" data-fs-goes-out></div>
     <div class="mt-s2 flex flex-wrap items-baseline gap-s3">
       ${button(`data-fs-publish-go title="${esc(FS_PUBLISH_WORDS.idle)}"`, FS_PUBLISH_WORDS.button, { disabled: !signedIn })}
       <span data-publish-feedback class="text-provenance text-ink-muted" title="${esc(FS_PUBLISH_WORDS.idle)}">${esc(signedIn ? FS_PUBLISH_WORDS.idle : FS_PUBLISH_WORDS.signIn)}</span></div>
@@ -713,6 +714,7 @@ export async function renderPublishFilesystem(el, slug) {
   const draw = (v) => {
     go.textContent = v && v.state === 'attached' ? FS_PUBLISH_WORDS.buttonAttached : FS_PUBLISH_WORDS.button;
     host.innerHTML = fsRootStateHtml(v);
+    el.querySelector('[data-fs-goes-out]').innerHTML = v ? goesOutHtml(v) : '';
     setTabSummary('curate_describe', 'state', fsSummaryWords(v));
     liftPress(el, '[data-fs-publish-go]');
     bindCopy(host);
@@ -739,8 +741,9 @@ export async function renderPublishFilesystem(el, slug) {
     go.textContent = `${idle} …`;
     feedback.innerHTML = cue('running', PUBLISH_RUNNING_WORDS);
     let failed = '';
+    let out = null;
     try {
-      await attachFilesystemRoot(slug);
+      out = await attachFilesystemRoot(slug, { sendSavedItems: true });
     } catch (err) {
       failed = err.status === 403 ? `not permitted · ${err.message}` : `not published · ${err.message}`;
     }
@@ -755,7 +758,10 @@ export async function renderPublishFilesystem(el, slug) {
       showPublishFailure(el.ownerDocument, [{ what: 'root folder', word: failed }], () => go.click());
       feedback.innerHTML = cue(/^not permitted/.test(failed) ? 'no_access' : 'error', failed);
     } else if (v && v.state === 'attached') {
-      feedback.innerHTML = cue('measured', `${FS_PUBLISH_WORDS.confirmed}${readBackWhen(v.read_back_at) ? ` · read back ${readBackWhen(v.read_back_at)}` : ''}`);
+      const notSent = (out && out.sent_failures) || [];
+      feedback.innerHTML = cue('measured', `${FS_PUBLISH_WORDS.confirmed}${readBackWhen(v.read_back_at) ? ` · read back ${readBackWhen(v.read_back_at)}` : ''}`)
+        + (out && out.sent_words ? ` <span data-fs-sent>${cue(notSent.length ? 'partial' : 'measured', out.sent_words)}</span>` : '');
+      if (notSent.length) showPublishFailure(el.ownerDocument, notSent, () => go.click());
     } else {
       feedback.innerHTML = cue('partial', 'not confirmed', (v && v.why) || '');
     }

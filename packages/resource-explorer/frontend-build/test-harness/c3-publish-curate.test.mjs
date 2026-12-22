@@ -55,12 +55,12 @@ const RE_VIEW = (over = {}) => EGERIA_VIEW({ reach: RE, leads: RE.surveyor, surv
 
 // ── one name per action ─────────────────────────────────────────────────────────────────────────────────────────
 
-test("Curate's root-folder button is 'Attach root folder', then 'Root folder attached · confirm', and calls attach-root only", async () => {
+test("Curate's file system button is 'Publish', then 'Publish again', and asks attach-root for the saved items too", async () => {
   const calls = [];
   let root = { state: 'not_attached' };
   const { host } = await setUp(async (url, o = {}) => {
     const u = String(url); const m = (o.method || 'GET').toUpperCase();
-    calls.push(`${m} ${u}`);
+    calls.push(`${m} ${u}${o.body ? ` ${o.body}` : ''}`);
     if (m === 'GET' && /root-folder$/.test(u)) return ok(root);
     if (m === 'POST' && /attach-root$/.test(u)) { root = { state: 'attached', guid: 'g-1', read_back_at: '2026-11-19T10:00:00' }; return ok(root); }
     return ok([]);
@@ -68,12 +68,12 @@ test("Curate's root-folder button is 'Attach root folder', then 'Root folder att
   const publish = await import('/static/next/stages/publish.js');
   await publish.renderPublishFilesystem(host, 'loading_bay');
   const b = host.querySelector('[data-fs-publish-go]');
-  assert.equal(text(b), 'Attach root folder');
+  assert.equal(text(b), 'Publish');
   b.click();
   await tick(80);
-  assert.equal(text(host.querySelector('[data-fs-publish-go]')), 'Root folder attached · confirm');
+  assert.equal(text(host.querySelector('[data-fs-publish-go]')), 'Publish again');
   const writes = calls.filter((c) => !c.startsWith('GET'));
-  assert.deepEqual(writes, ['POST /api/filesystems/loading_bay/attach-root']);
+  assert.deepEqual(writes, ['POST /api/filesystems/loading_bay/attach-root {"send_saved_items":true}']);
 });
 
 const TABLE = (chosen) => ({ entity_type: 'filesystem', slug: 'loading_bay', chosen, press: 'chosen measures go inside the survey report',

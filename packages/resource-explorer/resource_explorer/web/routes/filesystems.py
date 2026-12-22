@@ -956,23 +956,34 @@ def _root_folder_view(registry: ProjectRegistry, slug: str) -> dict:
 
 @router.get("/{slug}/root-folder")
 def get_root_folder(slug: str) -> dict:
-    """Whether this file system's root folder is attached in Egeria, from the proof row (see `_root_folder_view`)."""
+    """Whether this file system's root folder is attached in Egeria, from the proof row (see `_root_folder_view`), and
+    what the signed-in person's Publish sends with it (`goes_out`; None when signed out)."""
     registry = ProjectRegistry()
     if not registry.filesystem_exists(slug):
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
-    return _root_folder_view(registry, slug)
+    from resource_explorer.egeria_identity import caller_user_id
+    from resource_explorer.single_publish import goes_out
+
+    viewer = caller_user_id()
+    return {**_root_folder_view(registry, slug),
+            "goes_out": goes_out(registry, "filesystem", slug, viewer) if viewer else None}
+
+
+class AttachRootRequest(BaseModel):
+    #: Only Curate's Publish asks for this. Scouting's press and the survey card's attach the folder and nothing else.
+    send_saved_items: bool = False
 
 
 @router.post("/{slug}/attach-root")
 @_logged_press("Attach root folder", publish=True, outcome=lambda r: "created the root folder in Egeria" if r.get("created") else "root folder already in Egeria · read back")
-def attach_root_folder(slug: str) -> dict:
+def attach_root_folder(slug: str, req: AttachRootRequest | None = None) -> dict:
     """Attach the file system's ROOT FOLDER as an Egeria asset, as the signed-in person, and read it back by GUID.
 
-    This is the page's one Publish for a file system at this step. It attaches the root folder ONLY (see
-    `EgeriaFileSystemSurveyor.attach_root_folder`): no tags, group, documentation sources or feedback go with it
-    (`single_publish.send_with_publish` is not called); the survey-driven publish above (`/publish`) is unchanged
-    and still sends data files, the SurveyReport and annotations. A press with a GUID already held reads that
-    element back and creates nothing. The proof row records the GUID Egeria's read-back returned and when."""
+    With `send_saved_items` (Curate's Publish) the tags and group, documentation sources and the person's own rating
+    and notes go too, once the read-back confirmed the folder (`single_publish.send_with_publish`). Without it nothing
+    else is sent. An item that does not go never fails the attach: it is in the answer's `sent_failures`. The
+    survey-driven publish above (`/publish`) is unchanged. A press with a GUID already held reads that element back and
+    creates nothing. The proof row records the GUID Egeria's read-back returned and when."""
     registry = ProjectRegistry()
     fs_entity = registry.get_filesystem(slug)
     if not fs_entity:
@@ -1010,7 +1021,21 @@ def attach_root_folder(slug: str) -> dict:
             except Exception as exc:  # noqa: BLE001
                 log.warning("Reachability probe after attaching %s failed", slug, exc_info=True)
                 reach_error = f"{type(exc).__name__}: {str(exc)[:200]}"
-        return {**_root_folder_view(registry, slug), "created": out["created"],
+        sent: dict = {}
+        if req is not None and req.send_saved_items:
+            from resource_explorer import single_publish
+
+            try:
+                res = (single_publish.send_with_publish(registry, "filesystem", slug, out["guid"], who)
+                       if out["matched"] else {"skipped": "the root folder was not confirmed, so nothing else was sent"})
+                state, words = single_publish.outcome(res)
+                sent = {"sent_state": state, "sent_words": words, "sent_failures": single_publish.failures(res)}
+            except Exception as exc:  # noqa: BLE001 - the attach itself is done
+                log.warning("The saved items of %s were not sent", slug, exc_info=True)
+                word = f"not sent · {type(exc).__name__}: {exc}"[:300]
+                sent = {"sent_state": single_publish.PARTLY_SENT, "sent_words": word,
+                        "sent_failures": [{"what": "saved items", "word": word}]}
+        return {**_root_folder_view(registry, slug), **sent, "created": out["created"],
                 "qualified_name": out.get("qualified_name", ""), "type_name": out.get("type_name", ""),
                 "reach": reach, "reach_error": reach_error}
     except PermissionError:

@@ -142,6 +142,8 @@ GET /api/egeria/{slug}/egeria-surveys/{report_guid}/annotations
 GET /api/egeria/{slug}/file-type-measurements
 GET /api/egeria/{slug}/file-types
 POST /api/egeria/{slug}/file-types/commit
+POST /api/databases/{slug}/publish
+GET /api/catalogue-scope/{slug}/saved-items
 POST /api/egeria/{slug}/materialize-annotations
 GET /api/egeria/{slug}/publish-state
 GET /api/egeria/{slug}/survey-report
@@ -393,7 +395,6 @@ POST /api/databases/{slug}/chain
 PATCH /api/databases/{slug}/credentials
 PATCH /api/databases/{slug}/description
 PATCH /api/databases/{slug}/egeria-host
-POST /api/databases/{slug}/publish
 POST /api/databases/{slug}/review/send-data-classes
 PUT /api/databases/{slug}/review/verdict
 DELETE /api/db-servers/{slug}

@@ -61,6 +61,8 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 - A repository that has moved, or points to another one, says so and offers to add it.
 - Surveys record which branch or tag they read.
 - You can confirm or reject the kinds of data found in a database's columns, and send the confirmed ones to Egeria.
+- **Publish** on a database or file system also sends what you saved on its page: tags, group, documentation sources, and
+  your own rating and notes. The page lists what will go first, then says what went and what didn't.
 
 ## Privacy and permissions
 
@@ -106,6 +108,8 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 - **Expect fewer data-class matches.** A column name alone, or a value such as any date, no longer counts as a match.
 - **Sign in before you run a survey definition from the command line**: `resource-explorer login`. Scripts that don't will
   stop with exit code 2.
+- **`POST /api/databases/{slug}/publish` is retired** and answers 410. Scripts should choose what to include, then use
+  `POST /api/catalogue-scope/{slug}/commit`. It publishes with the database's stored login; a different login can't be given.
 - **Publish a layout again after you change its profile.** The changed layout is a new one in Egeria.
 - **`RE_FS_DATA_CLASS_PUBLISH` is no longer read.** Data classes for files go to Egeria only when someone presses **Send**.
 - **Phoenix is no longer installed with Trellis.** If you use it, run it as its own program:
