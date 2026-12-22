@@ -281,6 +281,26 @@ def test_a_match_run_that_ends_during_the_publish_waits_for_the_next_one(before_
     assert commit.step(rec, "data_values")["state"] == "done" and len(sources(db)) == 1
 
 
+@pytest.mark.parametrize("trouble", ["newer run", "not read back", "report failed"])
+def test_a_match_in_egeria_stays_known_when_a_later_publish_cannot_send_it_again(before_first, monkeypatch, trouble):
+    db = before_first
+    db.columns.update(dva.COLUMN_GUIDS)
+    db.press()
+    with monkeypatch.context() as m:
+        if trouble == "newer run":
+            db.after_report = lambda: db.registry.write_detail_rows("database_column_matches", "db", "2026-12-20T09:00:00", rows=dva.ROWS)
+        elif trouble == "not read back":
+            db.read = False
+        else:
+            m.setattr(db.fake, "publish_local_report", lambda *a, **k: (_ for _ in ()).throw(commit.gw.GatewayError("500 down")))
+        db.press()
+    db.after_report, db.read = lambda: None, True
+    assert db.egeria_says(dva.EMAIL_KEY) == "assigned in Egeria (validated)"
+    db.verdict(dva.EMAIL_KEY, "reject")
+    _, rec = db.press()
+    assert commit.step(rec, "data_values")["detail"] == "1 withdrawn"
+
+
 def test_the_match_runs_own_report_stays_the_source_when_egeria_has_it(before_first, monkeypatch):
     db = before_first
     find = db.surveyor._find_element_guid
