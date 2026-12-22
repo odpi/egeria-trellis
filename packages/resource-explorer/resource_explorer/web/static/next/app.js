@@ -5690,20 +5690,16 @@ export function runNeedsYou(c) {
   return status !== 'ok' && !!status && status !== 'recorded' && status !== 'cancelled';
 }
 
-export function lastRunHtml(c) {
-  return `${ranHtml(c)}${notRunHtml(c)}`;
-}
-
 /** The newest press started no step, because Resource Explorer does not run this survey: a decision, not a fault.
  *  Beside the last run that did happen, if any. The words are the server's, whole, on the row. */
-function notRunHtml(c) {
+export function notRunHtml(c) {
   const r = c.last_not_run;
   if (!r || !r.words) return '';
   return `<div data-not-run class="mt-[2px] max-w-[70ch] text-ink-muted" title="${esc(r.at || '')}"><span
     aria-hidden="true">⊘</span> ${esc(r.words)}</div>`;
 }
 
-function ranHtml(c) {
+export function lastRunHtml(c) {
   const when = c.last_run_at || '';
   const own = c.steps_run;
   if (!when && own && own.ran) {
@@ -5926,7 +5922,7 @@ export function surveyRowHtml(c) {
       ${c.no_catalog_question ? `<div data-def-no-question class="mt-[2px] text-provenance text-ink-muted"><span class="font-glyph" aria-hidden="true">${GLYPH_STATES.undecided_count.glyph}</span> ${esc(c.no_catalog_question)}</div>` : ''}
       ${engineNoteHtml(c)}
       ${definitionRunBlockHtml(c)}
-      ${coordinatedRunShown(c) ? '' : `<div class="tnum mt-[2px] text-caveat">${lastRunHtml(c)}</div>`}
+      ${coordinatedRunShown(c) ? '' : `<div class="tnum mt-[2px] text-caveat">${lastRunHtml(c)}${notRunHtml(c)}</div>`}
     </div>`,
     // Its name in Egeria and the types it writes are for whoever builds surveys: one closed line, not the card's text.
     footer: `<details data-def-technical><summary class="cursor-pointer">technical details</summary>

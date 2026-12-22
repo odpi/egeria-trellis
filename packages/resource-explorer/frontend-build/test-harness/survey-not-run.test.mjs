@@ -7,10 +7,14 @@ import { makeDomEnvironment, loadAppModule } from './dom-harness.mjs';
 const WHEN = new Date(Date.now() - 2 * 86400000).toISOString();
 const NOT_RUN = { at: new Date().toISOString(), words: 'Not run: several links <b>lead</b> into one step.' };
 
-async function app() { makeDomEnvironment(); return loadAppModule(); }
+async function app() {
+  makeDomEnvironment();
+  const m = await loadAppModule();
+  return { ...m, line: (c) => m.lastRunHtml(c) + m.notRunHtml(c) };      // as the row draws them
+}
 
 test('never run, then refused: not yet run, and why', async () => {
-  const out = (await app()).lastRunHtml({ last_not_run: NOT_RUN });
+  const out = (await app()).line({ last_not_run: NOT_RUN });
   assert.match(out, /not yet run/);
   assert.match(out, /data-not-run/);
   assert.ok(out.includes('⊘') && out.includes('several links &lt;b&gt;lead'), out);
@@ -18,12 +22,12 @@ test('never run, then refused: not yet run, and why', async () => {
 });
 
 test('an earlier real run keeps its tick beside the refusal', async () => {
-  const out = (await app()).lastRunHtml({ last_run_at: WHEN, last_run_status: 'ok', last_not_run: NOT_RUN });
+  const out = (await app()).line({ last_run_at: WHEN, last_run_status: 'ok', last_not_run: NOT_RUN });
   assert.ok(out.includes('✓') && /ran /.test(out) && out.includes('data-not-run'), out);
 });
 
 test('no refusal: nothing is added', async () => {
-  assert.ok(!(await app()).lastRunHtml({ last_run_at: WHEN, last_run_status: 'ok' }).includes('data-not-run'));
+  assert.ok(!(await app()).line({ last_run_at: WHEN, last_run_status: 'ok' }).includes('data-not-run'));
 });
 
 test('the launch note reads the words from the persisted entry only', async () => {
