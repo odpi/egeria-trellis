@@ -31,6 +31,7 @@ import {
 } from '/static/re-api.js';
 import { mountArchitecturePublish } from '/static/next/stages/architecture-publish.js';
 import { commitStateLineHtml } from '/static/next/stages/curate-scope.js';
+import { matchAgainHtml } from '/static/next/stages/match-again.js';
 import { setTabSummary } from '/static/next/stages/curate-tabs.js';
 import { holdPress, onePublishOn, runAfterReport, sequenceRunning, startOnePublish, followOnePublish,
   findRunningOnePublish } from '/static/next/stages/one-publish.js';
@@ -438,6 +439,14 @@ export function goesOutHtml(s) {
   (g.doc_sources || []).forEach((d) => parts.push(goesItem(`data-goes-out="doc:${esc(d.id ?? d.url)}"`, `doc ${d.label}`, 'saved', d.word)));
   (g.feedback || []).forEach((i) => parts.push(goesItem(`data-goes-out="${esc(i.kind)}:${esc(i.id)}"`,
     i.kind === 'rating' ? 'your rating' : 'your note', i.state, i.word)));
+  if (g.data_values && g.data_values.count) {
+    const n = g.data_values.count;
+    parts.push(goesItem('data-goes-out="data_values"', `${n} data-class match${n === 1 ? '' : 'es'}`, 'saved', g.data_values.word));
+  }
+  if (g.match_again) {
+    const n = g.match_again.count;
+    parts.push(goesItem('data-goes-out="match_again"', `${n} data-class match${n === 1 ? '' : 'es'}`, 'saved', g.match_again.words), matchAgainHtml(g.match_again.words));
+  }
   // A database's stored column-profile verdicts ride in the report (DESIGN-PUBLISHING-COLUMN-VERDICTS.md §1).
   if (g.verdicts && g.verdicts.state === 'stored') {
     parts.push(goesItem('data-goes-out="verdicts"', 'data-class verdicts', 'saved', g.verdicts.word));
@@ -630,11 +639,11 @@ export const FS_PUBLISH_WORDS = {
   attached: 'root folder attached',
   held: 'root folder: GUID held · not read back yet',
   notConfirmed: 'root folder not confirmed',
-  // The page's Publish: the root folder, then what is saved on the page (tags and group, documentation sources, your
-  // own rating and notes). The measures go with "Publish chosen measures" (the table above, and the Survey card).
+  // The page's one Publish: the root folder, the survey report with its chosen measures, the confirmed data classes,
+  // then what is saved on the page (tags and group, documentation sources, your own rating and notes).
   button: 'Publish',
   buttonAttached: 'Publish again',
-  idle: 'attaches the root folder and sends the saved items listed here; chosen measures have their own button',
+  idle: 'attaches the root folder, then sends the survey report with the measures you chose, and everything listed here',
   signIn: 'sign in to publish — it needs an author',
   confirmed: 'root folder confirmed',
 };

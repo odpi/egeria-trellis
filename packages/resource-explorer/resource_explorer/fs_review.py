@@ -39,7 +39,7 @@ VERDICTS = (CONFIRM, REJECT)
 #: What the band says about the verdict whose proposal a later run did not make again.
 GONE_WORDS = "no longer proposed"
 #: One line under the band: where a confirmed proposal goes (TR-71: this is the only explanation).
-STAYS_WORDS = "Confirmed descriptions stay in Resource Explorer; confirmed data classes go to Egeria only when you press Send."
+STAYS_WORDS = "Confirmed descriptions stay in Resource Explorer; confirmed data classes go to Egeria with the page's next Publish, on Describe."
 
 
 class ReviewRefused(ValueError):
@@ -208,3 +208,14 @@ def confirmed_classes(registry, slug: str) -> tuple[str, list[dict]]:
     verdicts = current_verdicts(registry, slug, (KIND_CLASS,))[KIND_CLASS]
     return run, [{**p, "verdict": _verdict_view(verdicts[p["key"]])} for p in items
                  if (verdicts.get(p["key"]) or {}).get("choice") == CONFIRM]
+
+
+def waiting(registry, slug: str) -> int:
+    """How many confirmed data-class matches the newest publish does not say Egeria holds."""
+    run, confirmed = confirmed_classes(registry, slug)
+    if not confirmed:
+        return 0
+    rows = registry.query_step_runs(slug=slug, step_key="file_data_class_match_publish", entity_type="filesystem", limit=1)
+    newest = rows[0] if rows else {}
+    held = {a["key"] for a in (newest.get("metrics") or {}).get("annotations") or [] if a.get("guid") or a.get("why")}
+    return sum(1 for c in confirmed if newest.get("surveyed_at") != run or c["key"] not in held)

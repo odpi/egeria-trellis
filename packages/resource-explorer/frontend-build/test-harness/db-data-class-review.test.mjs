@@ -1,7 +1,7 @@
 /** Behaviour: DVA (UI choice B, the project owner 2026-12-01; writes "when send is pressed").
  *
  *  A database's data-class matches as their own section ("Data-class matches on columns") just before the Curate
- *  Structure tab's glossary section, Confirm | Reject per match, and one "Send confirmed data classes". Not under the
+ *  Structure tab's glossary section, Confirm | Reject per match, and no press of its own to Egeria. Not under the
  *  glossary's sentence, which is about glossary terms (the Architect's F1). Real curate-bands.js and re-api.js against a jsdom DOM; only fetch is stubbed, by
  *  a stateful server so every state drawn is a re-read of what the "server" holds (the Architect: never from the click).
  *
@@ -9,10 +9,10 @@
  *  - the counts line counts every row once: confirmed, rejected or to review (the Architect's F2);
  *  - a verdict PUTs {kind, key, verdict}, then re-reads the review; the row shows the server's words. A server that
  *    drops the write leaves the row unpressed (known-negative);
- *  - a verdict never calls Send; Send is the only POST, offered only while the server says there is something to send;
- *  - a reject after a sent confirm reads "will be deprecated on Send" (the server's words), and after Send the row
+ *  - a verdict never POSTs, and the section has no button that does: the database's one Publish sends the confirmed ones;
+ *  - a reject after a sent confirm reads "withdrawn in Egeria on the next Publish" (the server's words), and after a Publish the row
  *    reads the server's new state;
- *  - signed out, the verdict buttons are disabled and there is no Send;
+ *  - signed out, the verdict buttons are disabled;
  *  - a review that cannot be read says so.
  */
 import assert from 'node:assert/strict';
@@ -27,7 +27,7 @@ const err = (status, detail) => ({ ok: false, status, statusText: detail, json: 
 
 const EMAIL = 'sales.customers.email › DataClass::Email';
 const PHONE = 'sales.customers.phone › DataClass::Phone';
-const STAYS = 'Confirming or rejecting records your verdict in Resource Explorer; data classes go to Egeria only when you press Send.';
+const STAYS = `Confirming or rejecting records your verdict in Resource Explorer; data classes go to Egeria with the database's next Publish, on Contents.`;
 
 function item(key, over = {}) {
   const [path, cls] = key.split(' › ');
@@ -35,20 +35,20 @@ function item(key, over = {}) {
     confidence: 97, evidence: 'value_pattern', privacy_relevant: false, listed: true, verdict: null, egeria: '', ...over };
 }
 
-/** The server: the review it holds, the verdicts it was sent, what Send does to it. */
+/** The server: the review it holds, the verdicts it was sent, what a Publish does to it (`publish`). */
 function makeServer({ items = [], gone = [], dropWrites = false, readFails = false } = {}) {
   const s = { calls: [], items, gone, sent: {}, dropWrites, readFails };
   const review = () => {
     const its = s.items.map((it) => {
       const v = it.verdict && it.verdict.verdict;
       const held = s.sent[it.key];
-      const egeria = v === 'confirm' ? (held === 'validated' ? 'assigned in Egeria (validated)' : 'will be assigned on Send')
-        : v === 'reject' ? (held === 'validated' ? 'will be deprecated on Send' : held === 'deprecated' ? 'deprecated in Egeria' : '') : '';
+      const egeria = v === 'confirm' ? (held === 'validated' ? 'assigned in Egeria (validated)' : 'goes with the next Publish')
+        : v === 'reject' ? (held === 'validated' ? 'withdrawn in Egeria on the next Publish' : held === 'deprecated' ? 'deprecated in Egeria' : '') : '';
       return { ...it, egeria };
     });
     const confirmed = its.filter((i) => i.verdict && i.verdict.verdict === 'confirm').length;
     const rejected = its.filter((i) => i.verdict && i.verdict.verdict === 'reject').length;
-    const toSend = its.filter((i) => /on Send$/.test(i.egeria)).length;
+    const toSend = its.filter((i) => /next Publish$/.test(i.egeria)).length;
     return { run: '2026-11-30T10:00:00', items: its, gone: s.gone, proposed: its.length, confirmed, rejected,
       to_review: its.length - confirmed - rejected, to_send: toSend, stays: STAYS };
   };
@@ -63,18 +63,13 @@ function makeServer({ items = [], gone = [], dropWrites = false, readFails = fal
       if (!s.dropWrites) it.verdict = { verdict: body.verdict, by: 'dan', at: '2026-12-01T10:00:00', run: '' };
       return ok({ kind: 'db_data_class', item: it });
     }
-    if (method === 'POST' && u.endsWith('/api/databases/shop/review/send-data-classes')) {
-      let made = 0; let gone = 0;
-      for (const it of s.items) {
-        const v = it.verdict && it.verdict.verdict;
-        if (v === 'confirm' && s.sent[it.key] !== 'validated') { s.sent[it.key] = 'validated'; made += 1; }
-        if (v === 'reject' && s.sent[it.key] === 'validated') { s.sent[it.key] = 'deprecated'; gone += 1; }
-      }
-      const words = [made ? `${made} assigned` : '', gone ? `${gone} deprecated` : ''].filter(Boolean).join(' · ') || 'nothing new to send';
-      return ok({ words, created: made, deprecated: gone });
-    }
     return ok([]);
   };
+  s.publish = () => s.items.forEach((it) => {
+    const v = it.verdict && it.verdict.verdict;
+    if (v === 'confirm') s.sent[it.key] = 'validated';
+    if (v === 'reject' && s.sent[it.key] === 'validated') s.sent[it.key] = 'deprecated';
+  });
   return s;
 }
 
@@ -130,7 +125,6 @@ test('the list is its own titled section just before the glossary section, never
   assert.equal(text(list.querySelector('[data-db-review-stays]')), STAYS);
   assert.equal(text(row(section, EMAIL).querySelector('span')), 'sales.customers.email matches Email · privacy-relevant');
   assert.deepEqual([...row(section, EMAIL).querySelectorAll('[data-db-review-verdict]')].map((b) => text(b)), ['Confirm', 'Reject']);
-  assert.equal(q(section, '[data-db-send-classes]'), null, 'nothing to send yet');
   assert.deepEqual(server.calls.map((c) => c.method), ['GET']);
 });
 
@@ -146,9 +140,8 @@ test('Confirm PUTs the verdict, re-reads, and draws the server\'s words; no Eger
   const r = row(section, EMAIL);
   assert.equal(r.querySelector('[data-db-review-verdict="confirm"]').getAttribute('aria-pressed'), 'true');
   assert.equal(text(r.querySelector('[data-db-review-verdict-words]')), 'confirmed by dan 2026-12-01');
-  assert.equal(text(r.querySelector('[data-db-review-egeria]')), 'will be assigned on Send');
+  assert.equal(text(r.querySelector('[data-db-review-egeria]')), 'goes with the next Publish');
   assert.equal(text(q(section, '[data-db-review-line]')), '2 proposed · 1 confirmed · 0 rejected · 1 to review');
-  assert.ok(q(section, '[data-db-send-classes]'), 'Send is offered now');
 });
 
 test('known-negative: a server that drops the verdict leaves the row unpressed', async () => {
@@ -159,37 +152,41 @@ test('known-negative: a server that drops the verdict leaves the row unpressed',
   const r = row(section, EMAIL);
   assert.equal(r.querySelector('[data-db-review-verdict="confirm"]').getAttribute('aria-pressed'), 'false');
   assert.equal(text(r.querySelector('[data-db-review-egeria]')), '');
-  assert.equal(q(section, '[data-db-send-classes]'), null);
 });
 
-test('Send is the one POST; then a reject reads "will be deprecated on Send" until the next Send deprecates it', async () => {
+test('the section has no press to Egeria; each row re-reads what Egeria holds when a Publish ends', async () => {
   const { section, bands, server } = await setUp({ items: [item(EMAIL)] });
   await bands.renderDatabaseReview(section, 'shop');
   await tick();
+  const saved = [];
+  section.ownerDocument.addEventListener('re:saved-items', (ev) => saved.push(ev.detail.slug));
+  const ended = async () => {
+    server.publish();
+    const W = section.ownerDocument.defaultView;
+    section.ownerDocument.dispatchEvent(new W.CustomEvent('re:published', { detail: { slug: 'shop' } }));
+    await tick();
+  };
+  const says = () => text(row(section, EMAIL).querySelector('[data-db-review-egeria]'));
   await press(row(section, EMAIL).querySelector('[data-db-review-verdict="confirm"]'));
-  await press(q(section, '[data-db-send-classes]'));
-  assert.equal(server.calls.filter((c) => c.method === 'POST').length, 1);
-  assert.equal(text(q(section, '[data-db-send-feedback]')), '1 assigned');
-  assert.equal(text(row(section, EMAIL).querySelector('[data-db-review-egeria]')), 'assigned in Egeria (validated)');
-  assert.equal(q(section, '[data-db-send-classes]'), null, 'nothing left to send');
-
+  assert.equal(says(), 'goes with the next Publish');
+  assert.deepEqual(saved, ['shop'], 'the commit panel is told to list it');
+  assert.doesNotMatch(section.parentElement.innerHTML, /send-classes|Send confirmed/);
+  await ended();
+  assert.equal(says(), 'assigned in Egeria (validated)');
   await press(row(section, EMAIL).querySelector('[data-db-review-verdict="reject"]'));
-  assert.equal(server.calls.filter((c) => c.method === 'POST').length, 1, 'the reject sent nothing');
-  assert.equal(text(q(section, '[data-db-review-line]')), '1 proposed · 0 confirmed · 1 rejected · 0 to review');
-  assert.equal(text(row(section, EMAIL).querySelector('[data-db-review-egeria]')), 'will be deprecated on Send');
-  await press(q(section, '[data-db-send-classes]'));
-  assert.equal(text(q(section, '[data-db-send-feedback]')), '1 deprecated');
-  assert.equal(text(row(section, EMAIL).querySelector('[data-db-review-egeria]')), 'deprecated in Egeria');
+  assert.equal(says(), 'withdrawn in Egeria on the next Publish');
+  await ended();
+  assert.equal(says(), 'deprecated in Egeria');
+  assert.equal(server.calls.filter((c) => c.method === 'POST').length, 0, 'nothing here writes to Egeria');
 });
 
-test('signed out: the verdicts are disabled with the reason, and there is no Send', async () => {
+test('signed out: the verdicts are disabled with the reason', async () => {
   const { section, bands } = await setUp({ items: [item(EMAIL, { verdict: { verdict: 'confirm', by: 'erin', at: '2026-11-30T09:00:00' } })] }, null);
   await bands.renderDatabaseReview(section, 'shop');
   await tick();
   const b = row(section, EMAIL).querySelector('[data-db-review-verdict="reject"]');
   assert.equal(b.disabled, true);
   assert.match(b.getAttribute('title'), /^sign in to give a verdict/);
-  assert.equal(q(section, '[data-db-send-classes]'), null);
   // the Reviewer's note 3 on #1237 (owner's word 2026-12-13): signed out, the disabled presses hide until hover or
   // focus like the signed-in ones; no disabled opacity overrides opacity-0
   for (const c of ['opacity-0', 'group-hover/dbrow:opacity-100', 'group-focus-within/dbrow:opacity-100', '[@media(hover:none)]:opacity-100']) {

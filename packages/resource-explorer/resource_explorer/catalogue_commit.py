@@ -274,8 +274,9 @@ STATE_PROOFS = (P_ATTACH_REQUESTED, P_TARGET, P_ELEMENTS, P_REMOVED, P_ARCHIVED,
 #: The curation record's steps, in the manifest's order.
 #: `zone_membership` is LAST among the writes (and absent unless zones are configured): a zone
 #: written earlier locks the identity out of the element for every step that follows.
+#: `data_values` follows `refresh`, so a column the cataloger has just listed takes its confirmed match in the same press.
 STEPS_DB = ("publish_elements", "owner", "schema_targets", "leave_outs", "survey_report",
-            "survey", "refresh", "saved_items", "zone_membership", "read_back")
+            "survey", "refresh", "data_values", "saved_items", "zone_membership", "read_back")
 
 KIND_ATTACH = "catalogue_schema_attach"
 KIND_LEAVE_OUT = "catalogue_schema_leave_out"
@@ -1582,7 +1583,16 @@ def build_preview(registry, slug: str, view: dict, gateway: CatalogueGateway | N
         blockers.append(f"the database is {reinclude_words(db_check['sibling'].date)} · confirm Re-include")
     elif db_check is not None and db_check["state"] in ("changed", "cannot_check"):
         blockers.append(f"the database: {db_check['text']}")
-    something = bool(attach or [r for r in leave if r["form"] in (SOFT_DELETE, ARCHIVE)])
+    # A match confirmed or withdrawn since the last Publish is reason enough to press, once the database is in Egeria.
+    from resource_explorer import db_review
+
+    values = db_review.waiting(registry, slug)
+    if values:
+        lines.append({"id": "data_values", "mechanism": 0, "count": values, "text": (
+            f"{values} data-class match{'es' if values != 1 else ''} you confirmed or withdrew go{'es' if values == 1 else ''} "
+            "to Egeria; one whose column Egeria doesn't list yet waits for the next Publish")})
+    something = bool(attach or [r for r in leave if r["form"] in (SOFT_DELETE, ARCHIVE)]
+                     or (values and db_entity is not None and db_entity.egeria_asset_guid))
     all_refused = bool(not something and not_permitted)
     # Round 2 (LOW 7): what ELSE holds this commit, each as a short word with its reason on demand, so a refusal
     # never hides another blocker (a name collision, a leave-out the archive-cascade block keeps).
@@ -1624,7 +1634,9 @@ def build_preview(registry, slug: str, view: dict, gateway: CatalogueGateway | N
         "access_checked": checked,
         "leave_out": leave,
         "collisions": collisions,
-        "survey": {"schemas": ok_names, "not_scopable": comma_names, "line": SURVEY_LINE},
+        "survey": {"schemas": ok_names, "not_scopable": comma_names, "line": SURVEY_LINE,
+                   # When this is set the press leaves Egeria's survey out unless it is asked to run it again.
+                   "finished_at": finished_survey(registry, slug, ok_names).get("at", "")},
         "manifest": {"lines": lines, "not_committed": not_committed, "schema_targets": len(attach), "new_targets": n_new,
                      "survey_schemas": ok_names, "zones": zones, "zones_written": bool(zones), "owner": owner,
                      "not_permitted": [{"schema": r["schema"], "write": r["write"], "reason": r["reason"]}
@@ -2541,6 +2553,42 @@ def settle_survey(registry, gateway: CatalogueGateway, slug: str) -> str:
     return "submitted"
 
 
+def finished_survey(registry, slug: str, names: list[str]) -> dict:
+    """The newest Egeria survey limited to exactly `names`, when RE's own rows show it FINISHED with its annotations:
+    `{"at", "engine_action"}`. `{}` for anything else: none was started, it failed, it is still open, it holds no
+    annotations, or it ran before Egeria was reset or against another database element. Reads no Egeria.
+
+    **Decision (project owner, 2026-12-22):** a repeat Publish does not start Egeria's survey again when the chosen
+    schemas are the same and that survey is known to have finished; a tick box starts it anyway."""
+    rows = _by_node(registry.list_catalogue_commit_proofs(slug)).get(("database", "", ""), [])
+    same = [r for r in rows if r["proof"] == P_SURVEY
+            and sorted(r["detail"].get("includeSchemaNames") or []) == sorted(names)]
+    started, element = _latest(same, (P_SURVEY,)), _latest(rows, (P_DATABASE,))
+    if not names or started is None or element is None:
+        return {}
+    at = started["detail"].get("submitted_at") or started["read_at"]
+    if published_state(at, egeria_reset_at(registry, slug)) != "published":
+        return {}
+    surveyed = _latest([r for r in rows if r.get("curation_id") == started.get("curation_id")], (P_DATABASE,))
+    if surveyed is None or surveyed["element_guid"] != element["element_guid"]:
+        return {}
+    action = started["detail"].get("engine_action") or started["element_guid"]
+    done = any(r["proof"] == P_SURVEY_RESULT and r["detail"].get("engine_action") == action
+               and r["detail"].get("outcome") == "annotated" for r in rows)
+    return {"at": at, "engine_action": action} if done else {}
+
+
+def _survey_to_skip(registry, gateway: CatalogueGateway, slug: str, names: list[str]) -> dict:
+    """`finished_survey`, once the newest survey's end has been read from Egeria. A read that fails means the survey is
+    run: only one known to have finished is skipped."""
+    try:
+        settle_survey(registry, gateway, slug)
+        return finished_survey(registry, slug, names)
+    except Exception as exc:  # noqa: BLE001 - not known to have finished
+        log.warning("catalog commit: how the last survey of %s ended could not be read, so it is run: %s", slug, exc)
+        return {}
+
+
 # ── the commit itself ────────────────────────────────────────────────────────
 
 def run_with_loop(fn: Callable[..., Any], *args, **kwargs):
@@ -2563,7 +2611,7 @@ def make_gateway(db_entity, identity=None) -> CatalogueGateway:
     return PyegeriaCatalogueGateway(db_entity, identity=identity)
 
 
-def start_commit(registry, slug: str, author: str, *, refresh_now: bool = False,
+def start_commit(registry, slug: str, author: str, *, refresh_now: bool = False, survey_again: bool = False,
                  gateway: CatalogueGateway | None = None, confirm_reinclude: list[dict] | None = None) -> dict:
     """Validate the press against a fresh preview and queue the run.
 
@@ -2619,6 +2667,7 @@ def start_commit(registry, slug: str, author: str, *, refresh_now: bool = False,
         "survey_schemas": preview["survey"]["schemas"],
         "survey_not_scopable": preview["survey"]["not_scopable"],
         "refresh_now": bool(refresh_now),
+        "survey_again": bool(survey_again),
         # S19: the confirmed re-includes, each naming the archived GUID the run re-checks before it creates.
         "reinclude": [{"node": r["node"], "name": r["name"], "archived_guid": r["archived_guid"],
                        "archived_on": r["archived_on"]} for r in preview.get("reinclude") or []],
@@ -3349,6 +3398,9 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
         cur.set_step(curation_id, "survey", "skipped",
                      "no schema the survey can be limited to" + (f" (a comma in: {', '.join(bad)})" if bad else "")
                      + ": not started, because an empty list would survey every schema")
+    elif not sel.get("survey_again") and (finished := _survey_to_skip(registry, gateway, slug, names)):
+        cur.set_step(curation_id, "survey", "skipped",
+                     f"Egeria's survey of these schemas, started {_stamp(finished['at'])}, has finished: not run again")
     else:
         try:
             guid, process_qn = gateway.initiate_survey(db_guid, {"includeSchemaNames": ",".join(names)})
@@ -3405,6 +3457,24 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
                 why = ("the connector's status could not be read before and after, so a move cannot be shown"
                        if not (t0 and t1) else "the connector's last refresh time did not move on the status read")
                 cur.set_step(curation_id, "refresh", "requested", f"refresh requested · {why}")
+
+    # 5a ── the data-class matches a person confirmed, or rejected after they were published. A match whose column Egeria
+    # does not list yet waits for the next Publish. Like the saved items, one that did not go never fails the publish.
+    from resource_explorer import db_review
+
+    if not db_guid:
+        cur.set_step(curation_id, "data_values", "skipped", "no database element: nothing to assign them to")
+    elif not db_review.has_work(registry, slug):
+        cur.set_step(curation_id, "data_values", "skipped", "no confirmed data-class match to publish")
+    else:
+        cur.set_step(curation_id, "data_values", "running")
+        try:
+            state, words = db_review.step_outcome(
+                gateway.publish_data_values(registry.get_database(slug, allow_unreadable=True), registry=registry))
+        except Exception as exc:  # noqa: BLE001 - the publish itself is done; this step says what happened
+            log.warning("catalog commit %s: the confirmed data-class matches were not published: %s", curation_id, exc)
+            state, words = "partly sent", f"not published · {type(exc).__name__}: {exc}"[:300]
+        cur.set_step(curation_id, "data_values", state, words)
 
     # 5b ── what is saved on the page: tags and group, documentation sources, the presser's own rating and notes. Before
     # the zone, which could keep the presser out. An item that did not go is said on its own step: it never fails the

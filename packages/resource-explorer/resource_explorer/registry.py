@@ -18346,7 +18346,7 @@ class ProjectRegistry:
         "measure": ("publish", "keep"),
         "fs_folder_description": ("confirm", "reject"),
         "fs_data_class": ("confirm", "reject"),
-        # DVA: a person's verdict on a database column's data-class match (db_review.py). Sent to Egeria only on Send.
+        # DVA: a person's verdict on a database column's data-class match (db_review.py). Sent to Egeria only on Publish.
         "db_data_class": ("confirm", "reject"),
         # F1 step 2: the layout profiles a file system's owner chose (layout_profile_choice.py); one row per profile.
         "fs_layout_profile": ("chosen",),

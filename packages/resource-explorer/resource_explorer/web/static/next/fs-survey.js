@@ -29,7 +29,7 @@
 import { esc, state } from '/static/next/app.js';
 import { shortGuid } from '/static/next/guid-label.js';
 import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystemReach, runWalkExtensions,
-  runFileProfiles, readFileProfilesFromEgeria, publishFileProfiles, publishChosenMeasures, runFilesystemAnalysis, runNarrativeDocs, runClassMatch,
+  runFileProfiles, readFileProfilesFromEgeria, publishFileProfiles, runFilesystemAnalysis, runNarrativeDocs, runClassMatch,
   pollActivity, activityFailure, failureText, getFilesystemLayoutProfiles, getFilesystemLayoutDrift, getFilesystemLayoutUnits, putFilesystemLayoutProfiles,
   getFilesystemFolderLinks, getFilesystemFolderLinksPlan, linkFilesystemFolders,
   getFilesystemLayoutPublish, publishFilesystemLayout, withdrawFilesystemLayout, getFilesystemLayoutCompare, compareFilesystemLayout,
@@ -90,8 +90,8 @@ export const FOLDER_SURVEY_WORDS = {
   attaching: 'Attaching…',
   attachHelp: "Creates the root folder's asset in Egeria as you; Egeria's Folder Survey acts on that asset.",
   pressNoAssetHelp: 'Off: Egeria has no asset for this folder yet, so its Folder Survey has nothing to act on. Attach the root folder to Egeria first, then run it.',
-  publish: 'Publish this survey to Egeria',
-  publishHelp: 'Sends the stored survey to Egeria as a survey report. Reads nothing new; the line under Files says what landed.',
+  publish: 'Publish on Curate ›',
+  publishHelp: "Opens Curate, where this file system's one Publish sends the stored survey and the measures you chose.",
   publishing: 'Publishing…',
   led: (who) => `led by ${who}`,
   noLead: 'no one can be named to lead yet',
@@ -110,10 +110,8 @@ export const FOLDER_SURVEY_WORDS = {
   measureBeside: 'Detail every file',
   measureBesideHelp: "Reads what Egeria's survey does not keep: a row for each file, owners and README heads; no content hash. Stores them here; publishes nothing.",
   measuringBeside: 'Detailing every file…',
-  publishMeasures: 'Publish these measures to Egeria',
   // C3: chosen on Curate, not on the report yet: said on the published line, never as a list (the table has the rows).
   measuresPending: (n) => `${n} chosen measure${n === 1 ? '' : 's'} not on the report yet`,
-  publishMeasuresHelp: 'Sends the stored measures to Egeria as a survey report. Reads nothing new.',
   measuresHeading: 'File detail',
   measuresBy: (date, led) => `measured by Resource Explorer${date ? ` · ${date}` : ''}${led === 'egeria' ? " · beside Egeria's Folder Survey" : ''}`,
   noMeasures: 'not measured yet',
@@ -874,9 +872,9 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
     view && view.stored_key && ['type-key', typeKeyPressHtml(view.stored_key, !!busy)],
     needsAsset && ['attach', btn('attach', busy === 'attach' ? W.attaching : W.attach, !busy && sendOn('attach'), W.attachHelp)],
     ['survey', btn('survey', surveyLabel, surveyOn, surveyHelp)],
-    needsPublish && ['publish', btn('publish', busy === 'publish' ? W.publishing : pendingRe ? W.publishMeasures : W.publish, !busy && sendOn('publish'), W.publishHelp)],
+    needsPublish && ['publish', btn('publish', W.publish, !busy && sendOn('publish'), W.publishHelp)],
     besideEgeria && ['measure', btn('measure', busy === 'measure' ? W.measuringBeside : W.measureBeside, !busy, W.measureBesideHelp)],
-    needsPublishMeasures && ['publish-measures', btn('publish-measures', busy === 'publish-measures' ? W.publishing : W.publishMeasures, !busy && sendOn('publish-measures'), W.publishMeasuresHelp)],
+    needsPublishMeasures && ['publish-measures', btn('publish-measures', W.publish, !busy && sendOn('publish-measures'), W.publishHelp)],
     fp && fp.price && fp.price.walk && ['profile', btn('profile', busy === 'profile' ? W.profiling : W.profilePress, !busy, W.profilePressHelp)],
     fpRun && fpRun.counts && fpRun.counts.submitted && ['read-egeria', btn('read-egeria', busy === 'read-egeria' ? W.reading : W.readEgeria, !busy, W.readEgeriaHelp)],
     fpRun && !(fpRun.publish && fpRun.publish.complete) && fpRun.counts && fpRun.counts.by_re && ['publish-profiles', btn('publish-profiles', busy === 'publish-profiles' ? W.publishing : W.publishProfiles, !busy && sendOn('publish-profiles'), W.publishProfilesHelp)],
@@ -1317,6 +1315,12 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
     return out;
   };
   const press = async (act, el = null) => {
+    if (act === 'publish' || act === 'publish-measures') {
+      // Nothing is sent from this card: the file system's one Publish is on Curate.
+      const { openCurate } = await import('/static/next/app.js');
+      openCurate({ tab: 'curate_describe' });
+      return;
+    }
     error = '';
     layoutError = '';
     layoutPublishError = '';
@@ -1334,11 +1338,6 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       }
       else if (act === 'attach') await attachFilesystemRoot(slug);
       else if (act === 'survey') await queueIt(act, { publish: false });
-      else if (act === 'publish' || act === 'publish-measures') {
-        // ONE function sends the chosen measures: the same call Curate's "Publish chosen measures" makes.
-        const out = await publishChosenMeasures(slug, view && view.reach && view.reach.surveyor);
-        publishNote = out && out.nothing_new ? (out.words || '') : '';
-      }
       else if (act === 'measure') await queueIt(act, { publish: false });
       else if (act === 'profile') await queueIt(act);
       else if (act === 'read-egeria') {

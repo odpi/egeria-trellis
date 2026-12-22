@@ -191,10 +191,12 @@ export function startRequested(search) {
 }
 
 /** Where each "needs you" section is in Curate: the first of these the pane draws on the tab the link opened. Data
- *  classes are on Structure (T71-6 S1): a database's review section, or a file system's review lists and Send. */
+ *  classes are on Structure (T71-6 S1): a database's review section, or a file system's review lists. */
 export const SECTION_SELECTORS = {
-  'data-classes': '[data-db-review], [data-review-list], [data-fs-send-classes], [data-db-send-classes], [data-db-review-feedback]',
+  'data-classes': '[data-db-review], [data-review-list], [data-db-review-feedback]',
   description: '[data-curate-describe-head]',
+  // The database's data-class match, in the analyses list on Analysis: where it is run again.
+  'match-run': '[data-analysis-run="data_class_match"]',
   // An open dataset's page has its own publish block (open-data-kind.js), with no Curate publish status.
   publish: '[data-publish-status], [data-od-publish]',
   // T71-8b: a failed run opens where it ran: a file system's survey card on that stage.

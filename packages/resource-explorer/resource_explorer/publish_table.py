@@ -82,10 +82,9 @@ P_MEASURE_NOT_READ_BACK = "measure_not_read_back"
 #: What the table says about where the press is.
 PRESS_WORDS = "chosen measures go with the page's one Publish: the commit on Contents"
 #: Where a file system's chosen measures go: Resource Explorer's own file-system survey report (the owner's answer 3),
-#: sent by the folder-survey and walk-extensions Publish (`web/routes/filesystems._publish_walk`), not the root-folder
-#: Publish, which attaches the root folder only.
-FS_PRESS_WORDS = ("chosen measures go inside Resource Explorer's own file-system survey report: Publish chosen "
-                  "measures sends them, each read back by name")
+#: sent by the page's one Publish (`web/routes/filesystems._publish_the_rest`).
+FS_PRESS_WORDS = ("chosen measures go inside Resource Explorer's own file-system survey report, with the page's one "
+                  "Publish, each read back by name")
 #: Any other kind has no survey report to carry measures.
 NOT_FOR_KIND_WORDS = "this kind of resource has no survey report of Resource Explorer's own to carry measures"
 #: A measure the step ran for and could not establish: said as such, never as a zero.
@@ -94,13 +93,12 @@ PRESS_KINDS = ("database", "filesystem")
 KIND_WORDS = {"database": "database", "filesystem": "file system", "repo": "repository"}
 #: A choice of Publish lasts across surveys (the owner's answer 4): every commit sends the measure until Keep in RE is chosen.
 STANDING_WORDS = "sent by every commit until Keep in RE"
-#: A file system has no commit (C3): a chosen row is sent by "Publish chosen measures", the one publish the Survey card's
-#: button and Curate's button both call.
-FS_STANDING_WORDS = "sent by Publish chosen measures until Keep in RE"
+#: A file system has no commit (C3): a chosen row is sent by the page's one Publish.
+FS_STANDING_WORDS = "sent by every Publish until Keep in RE"
 
 
 def standing_words(entity_type: str) -> str:
-    """Where a chosen row goes, per kind: the database's commit, a file system's Publish chosen measures."""
+    """Where a chosen row goes, per kind: the database's commit, a file system's one Publish."""
     return FS_STANDING_WORDS if entity_type == "filesystem" else STANDING_WORDS
 
 #: Measures RE's own survey report already writes under annotations of its own (the owner's answer 1): the survey's database

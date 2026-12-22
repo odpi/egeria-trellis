@@ -236,18 +236,6 @@ test('Measure beside Egeria is offered only where Egeria leads, posts, and repai
   assert.equal(host.querySelector('[data-fs-act="measure"]'), null, 'where Resource Explorer leads, the walk already measures these');
 });
 
-test('publishing the beside-Egeria measures posts and the re-read says what landed', async () => {
-  const beside = (over) => VIEW(REACH.egeria, EXT({ led_by: 'egeria', ...over }), { state: 'none' });
-  const { host, calls, fs } = await setUp([beside({}), beside({ published: true, report_guid: 'abcdef12345',
-    publish: { published: true, landed_words: '8 of 8 annotations in Egeria', not_published_why: '' } })]);
-  await fs.mountFolderSurvey(host, 'lake');
-  host.querySelector('[data-fs-act="publish-measures"]').click();
-  await tick(80);
-  assert.ok(calls.some((c) => c.method === 'POST' && /\/lake\/walk-extensions\/publish$/.test(c.url)));
-  assert.match(text(host.querySelector('[data-fs-measures-published]')), /published · 8 of 8 annotations in Egeria/);
-  assert.equal(host.querySelector('[data-fs-act="publish-measures"]'), null);
-});
-
 test('S8g A follow-up: the folders read as one pair, the server\'s words, the same as the Publish table', async () => {
   const { host, fs } = await setUp();
   const pair = { total: 350, with_files: 309, no_file: 41,

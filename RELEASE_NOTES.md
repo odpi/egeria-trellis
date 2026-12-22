@@ -60,9 +60,11 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 
 - A repository that has moved, or points to another one, says so and offers to add it.
 - Surveys record which branch or tag they read.
-- You can confirm or reject the kinds of data found in a database's columns, and send the confirmed ones to Egeria.
-- **Publish** on a database or file system also sends what you saved on its page: tags, group, documentation sources, and
-  your own rating and notes. The page lists what will go first, then says what went and what didn't.
+- You can confirm or reject the kinds of data found in a database's columns. The confirmed ones go to Egeria
+  with the database's next Publish.
+- A database and a file system each have **one Publish**. It sends everything you chose, confirmed or saved on the page:
+  measures, data-class matches, tags, group, documentation sources, and your own rating and notes. The page lists what
+  will go first, then says what went and what didn't.
 
 ## Privacy and permissions
 
@@ -113,7 +115,8 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 - **`POST /api/databases/{slug}/publish` is retired** and answers 410. Scripts should choose what to include, then use
   `POST /api/catalogue-scope/{slug}/commit`. It publishes with the database's stored login; a different login can't be given.
 - **Publish a layout again after you change its profile.** The changed layout is a new one in Egeria.
-- **`RE_FS_DATA_CLASS_PUBLISH` is no longer read.** Data classes for files go to Egeria only when someone presses **Send**.
+- **`RE_FS_DATA_CLASS_PUBLISH` is no longer read.** The data classes you confirm for files go to
+  Egeria with the file system's **Publish**.
 - **Phoenix is no longer installed with Trellis.** If you use it, run it as its own program:
   `uvx --from arize-phoenix==23.2.0 phoenix serve`. It keeps the traces you have and upgrades them when it first starts, so
   copy `~/.phoenix` first if you might want to go back.

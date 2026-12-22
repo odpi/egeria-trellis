@@ -310,10 +310,6 @@ export const attachFilesystemRoot = (slug, { sendSavedItems = false } = {}) =>
 export const getFilesystemStoredKey = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/stored-key`);
 /** Type the key in again: tried first, stored only if it works. The key goes in the body and nowhere else. */
 export const putFilesystemStoredKey = (slug, key) => put(`/api/filesystems/${encodeURIComponent(slug)}/stored-key`, key);
-/** Files step 2: who can read the path, and so who leads the folder survey. `GET` reads the stored probe rows (no
- *  Egeria call); `POST` runs the probe now. Both answer `{ state: egeria | re_only | undecided | not_checked,
- *  sentence, checked_date, surveyor, why, decided }`. */
-export const getFilesystemReach = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/reach`);
 /** Check again. `chain` ({stage, n, m}) when it runs as a step of a stage survey: its activity entry then names the step. */
 export const checkFilesystemReach = (slug, chain = null) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/reach`, chain ? { chain } : undefined);
@@ -322,39 +318,21 @@ export const getFolderSurvey = (slug) => get(`/api/filesystems/${encodeURICompon
 /** Run the folder survey: the probe runs first and decides who leads. `{ publish }` publishes Resource Explorer's walk. */
 export const runFolderSurvey = (slug, body = {}) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/folder-survey`, { publish: false, ...body });
-/** Publish the newest stored Resource Explorer walk as its own SurveyReport (nothing is walked again). */
-export const publishFolderSurvey = (slug) =>
-  post(`/api/filesystems/${encodeURIComponent(slug)}/folder-survey/publish`);
 
 /** Files build step 1: Resource Explorer's measures BESIDE an Egeria-led folder survey (per-folder bulk and depth, owner and
  *  mode, hashes, narratives; per-file rows kept per run). 409 where Resource Explorer leads: its walk already measures them. */
 export const runWalkExtensions = (slug, body = {}) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/walk-extensions`, { publish: false, ...body });
-/** Publish the newest stored beside-Egeria extensions run (nothing is walked again). */
-export const publishWalkExtensions = (slug) =>
-  post(`/api/filesystems/${encodeURIComponent(slug)}/walk-extensions/publish`);
-/** C3: THE publish of a file system's chosen measures. The Survey card's Publish and Curate's "Publish chosen measures"
- *  both call this and nothing else, so neither has logic of its own. Who leads decides which stored run is sent: Egeria's
- *  Folder Survey leads, so the measures beside it; Resource Explorer leads, so its own walk. The answer is the publish's
- *  own (`published`, `report_guid`, `nothing_new`, `words`). */
-export const publishChosenMeasures = (slug, leader) =>
-  (leader === "Egeria's Folder Survey" ? publishWalkExtensions(slug) : publishFolderSurvey(slug));
 /** Curate's review of a file system's proposals (folder descriptions, data-class matches) with each signed verdict. */
 export const getFilesystemReview = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/review`);
 /** One signed verdict (`confirm` | `reject`) on one proposal; answers the section it is in. */
 export const putFilesystemReviewVerdict = (slug, kind, key, verdict) =>
   put(`/api/filesystems/${encodeURIComponent(slug)}/review/verdict`, { kind, key, verdict });
-/** Publish confirmed data-class matches to Egeria; answers `{ sent, added, nothing_new, words }`. */
-export const publishFilesystemDataClasses = (slug) =>
-  post(`/api/filesystems/${encodeURIComponent(slug)}/review/publish-data-classes`);
 /** DVA: a database's data-class matches with each signed verdict and what Egeria holds for it. RE's own rows. */
 export const getDatabaseReview = (slug) => get(`/api/databases/${encodeURIComponent(slug)}/review`);
 /** One signed verdict (`confirm` | `reject`) on one database data-class match. Nothing goes to Egeria. */
 export const putDatabaseReviewVerdict = (slug, key, verdict) =>
   put(`/api/databases/${encodeURIComponent(slug)}/review/verdict`, { kind: 'db_data_class', key, verdict });
-/** Send: confirmed matches become VALIDATED DataValueAssignments, sent-then-rejected ones DEPRECATED. */
-export const sendDatabaseDataClasses = (slug) =>
-  post(`/api/databases/${encodeURIComponent(slug)}/review/send-data-classes`);
 /** TR-87: a person's "Request action" on one file-system finding of one step run; its own endpoint, never the publish
  *  choice's. Answers `{ nothing_new, annotation_guid, report_guid, words }`. */
 export const requestFilesystemFindingAction = (slug, step, finding, run_id) =>
@@ -496,10 +474,10 @@ export const redeclareCatalogueScope = (slug) => post(scopeUrl(slug, '/redeclare
 export const getCatalogueCommitPreview = (slug) => get(scopeUrl(slug, '/commit-preview'));
 /** What this person's Publish sends besides the catalog. RE's own rows: no Egeria read. */
 export const getCatalogueSavedItems = (slug) => get(scopeUrl(slug, '/saved-items'));
-export const postCatalogueCommit = (slug, refreshNow = false, confirmReinclude = []) =>
-  post(scopeUrl(slug, '/commit'), confirmReinclude.length
-    ? { refresh_now: !!refreshNow, confirm_reinclude: confirmReinclude }   // S19: names each archived GUID confirmed
-    : { refresh_now: !!refreshNow });
+export const postCatalogueCommit = (slug, refreshNow = false, confirmReinclude = [], surveyAgain = false) =>
+  post(scopeUrl(slug, '/commit'), { refresh_now: !!refreshNow,
+    ...(surveyAgain ? { survey_again: true } : {}),
+    ...(confirmReinclude.length ? { confirm_reinclude: confirmReinclude } : {}) });   // S19: names each archived GUID confirmed
 export const getCatalogueCommitRecord = (slug, id) =>
   get(scopeUrl(slug, `/commits/${encodeURIComponent(id)}`));
 /** The newest commit for the database, read from the registry (a reload and a second tab see the same). Read-only. */
