@@ -391,8 +391,9 @@ export const queueFilesystemPress = (slug, press, body = {}) => post(
   { ...body, queued: true });
 /** T71-1: one stage's survey as ONE queued server run (its steps in turn in the worker; leaving the page stops nothing).
  *  Answers `{ status: 'started' | 'running', activity_id, run_id }`: 'running' is the same survey already going. */
-export const runFilesystemStageSurvey = (slug, stage, step = '') =>
-  post(`/api/filesystems/${encodeURIComponent(slug)}/stage-survey`, step ? { stage, step } : { stage });
+export const runFilesystemStageSurvey = (slug, stage, step = '', { attachFirst = false } = {}) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/stage-survey`,
+    { stage, ...(step ? { step } : {}), ...(attachFirst ? { attach_first: true } : {}) });
 /** T71-1: Derive as ONE queued server run (every installed derived step in turn). Answers as the stage survey. */
 export const runFilesystemDerive = (slug) => post(`/api/filesystems/${encodeURIComponent(slug)}/derive`);
 /** T71-8a: a press with its missing prerequisites first, as ONE queued run that stops at the first step that does not

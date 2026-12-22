@@ -100,7 +100,7 @@ export async function followChain(entryId, { onLine = () => {}, intervalMs = 100
   if (unclaimed) return { entry, failed: [QUEUE_WORDS.unclaimed], unclaimed: true };
   const d = detailOf(entry);
   const status = String((entry && entry.status) || '').toLowerCase();
-  if (d.stage === 'finished' && Array.isArray(d.failed)) return { entry, failed: d.failed, stepsRun: d.steps_run };
+  if (d.stage === 'finished' && Array.isArray(d.failed)) return { entry, failed: d.failed, stepsRun: d.steps_run, stopped: !!d.stopped };
   if (status && !['ok', 'success', 'succeeded', 'done'].includes(status)) return { entry, failed: [pressLineOf(entry)] };
   return { entry, failed: [] };
 }

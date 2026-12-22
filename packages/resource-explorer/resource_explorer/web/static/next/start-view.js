@@ -952,7 +952,8 @@ async function matchClasses(kind, slug, steps, onLine, { prerequisites = false, 
   return { failed };
 }
 
-/** The combined press's first half: attach the root folder (attach-root, which also runs the reach probe). Returns ''
+/** The combined press's first half where the server cannot keep the person's session for a queued run (elsewhere the run
+ *  does this itself, filesystem_chain): attach the root folder (attach-root, which also runs the reach probe). Returns ''
  *  when the overview may follow, else the words the card shows in its place: the root folder was not confirmed, or
  *  nobody can read the path, or the probe could not run. Never retried here. */
 export async function attachThenMayOverview(slug, onLine) {
@@ -967,10 +968,6 @@ export async function attachThenMayOverview(slug, onLine) {
 }
 
 async function fileSystemOverview(slug, onLine, { attachFirst = false, confirmed = false } = {}) {
-  if (attachFirst) {
-    const stop = await attachThenMayOverview(slug, onLine);
-    if (stop) return { failed: [stop], stopped: true, link: { type: 'filesystem', resource: slug, stage: 'scouting' } };
-  }
   const view = await getFolderSurvey(slug);
   const p = stagePlanOf(view && view.stage_surveys, 'scouting');
   if (!p) throw new Error('this file system has no Scouting survey to run');
@@ -978,6 +975,17 @@ async function fileSystemOverview(slug, onLine, { attachFirst = false, confirmed
     const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.askTitle(p.label),
       message: askMessage(p, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
     if (!ok) return { cancelled: true, failed: [] };
+  }
+  if (attachFirst) {
+    const link = { type: 'filesystem', resource: slug, stage: 'scouting' };
+    onLine(START_WORDS.attaching);
+    const run = await runFilesystemStageSurvey(slug, 'scouting', '', { attachFirst: true });
+    if (run && run.activity_id) {
+      const out = await runStageSurvey(p, { start: async () => run, onLine });
+      return out.stopped ? { ...out, link } : out;
+    }
+    const stop = await attachThenMayOverview(slug, onLine);
+    if (stop) return { failed: [stop], stopped: true, link };
   }
   return runStageSurvey(p, fileSystemIo(slug, onLine));
 }

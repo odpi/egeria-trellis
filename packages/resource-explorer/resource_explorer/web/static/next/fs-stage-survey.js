@@ -252,7 +252,7 @@ export async function runStageSurvey(p, io) {
   const m = ((p && p.steps) || []).length;
   const out = await io.start();
   if (!out || !out.activity_id) throw new Error('the survey could not be started');
-  const { failed, stepsRun } = await followChain(out.activity_id, { onLine: io.onLine });
+  const { failed, stepsRun, stopped } = await followChain(out.activity_id, { onLine: io.onLine });
   io.onLine(stepsRun === undefined && failed.length ? failed[0] : STAGE_SURVEY_WORDS.done(stepsRun ?? m, failed));
-  return { failed };
+  return stopped ? { failed, stopped } : { failed };
 }

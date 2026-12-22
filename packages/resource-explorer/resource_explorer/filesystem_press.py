@@ -91,7 +91,7 @@ def _reads_narratives(t: dict) -> bool:
 
 def _needs_session(t: dict) -> bool:
     """Whether a press (or a chain, by one of its steps) needs the person's own Egeria session while it runs."""
-    if t.get("press") in NEEDS_SESSION:
+    if t.get("press") in NEEDS_SESSION or t.get("attach_first"):
         return True
     return any((s or {}).get("press") in NEEDS_SESSION for s in (t.get("steps") or []))
 
@@ -242,8 +242,8 @@ def enqueue(registry, slug: str, press: str, *, publish: bool = False, content: 
             role = (getattr(caller, "role", "") or "").lower()
             if role in CURATOR_ROLES:
                 target["role"] = role        # seen at the press, for the checks the run makes as this person
-        elif not is_chain:
-            return None
+        elif not is_chain or target.get("attach_first"):
+            return None                          # an attach cannot be left out of the run: the page does it first instead
         else:
             target["session"] = "not held"          # its session steps say so when their turn comes
 

@@ -2513,6 +2513,8 @@ class StageSurveyBody(BaseModel):
     stage: str
     #: W2b part 3: one of the stage's own steps (its plan id, e.g. "duplicates") to run on its own; "" runs them all.
     step: str = ""
+    #: The quick overview of a file system not in Egeria yet: attach its root folder first, in the same run (Scouting only).
+    attach_first: bool = False
 
 
 def _queue_chain(slug: str, press: str, steps: list[dict], extra: dict | None = None) -> dict:
@@ -2521,14 +2523,19 @@ def _queue_chain(slug: str, press: str, steps: list[dict], extra: dict | None = 
     registry = ProjectRegistry()
     if not steps:
         raise HTTPException(status_code=409, detail="There is nothing to run: none of its steps can run on this file system yet.")
-    return filesystem_press.enqueue(registry, slug, press, extra={**(extra or {}), "steps": steps})
+    out = filesystem_press.enqueue(registry, slug, press, extra={**(extra or {}), "steps": steps})
+    return out if out is not None else {"status": "not_queued"}
 
 
 @router.post("/{slug}/stage-survey")
 def run_filesystem_stage_survey(slug: str, body: StageSurveyBody) -> dict:
     """One stage's survey as ONE queued run: its steps (as the card shows them now) run in turn in the worker, each with
     its own activity row, so leaving the page stops nothing (filesystem_chain). Answers `{status: "started", activity_id,
-    run_id}`; the page follows that row. The same survey already going answers that run (`status: "running"`)."""
+    run_id}`; the page follows that row. The same survey already going answers that run (`status: "running"`).
+
+    `attach_first`: the root folder is attached in the same run, before the steps, and nothing is surveyed when it is not
+    confirmed or nobody can read the path. `{status: "not_queued"}` when the person's session cannot be kept for a run
+    here: the page then attaches and starts the survey itself."""
     from resource_explorer.filesystem_chain import steps_of_stage
     from resource_explorer.filesystem_stage_surveys import STAGES
     from resource_explorer.web.routes.curate import require_resource_write
@@ -2540,6 +2547,12 @@ def run_filesystem_stage_survey(slug: str, body: StageSurveyBody) -> dict:
     if body.stage not in STAGES:
         raise HTTPException(status_code=422, detail=f"stage must be one of: {', '.join(STAGES)}; not {body.stage!r}")
     steps = steps_of_stage(registry, slug, body.stage)
+    if body.attach_first:
+        if body.stage != "scouting" or body.step:
+            raise HTTPException(status_code=422, detail="attach_first goes with the whole scouting survey only")
+        require_resource_write(registry, "filesystem", slug, "publish")
+        _refuse_lab(registry.get_filesystem(slug), "attach root folder")
+        return _queue_chain(slug, "stage-survey", steps, {"stage": body.stage, "attach_first": True})
     if body.step:
         # W2b part 3: a stage's step has its own Run press. Only a step the stage shows now (by who leads) can run.
         one = [s for s in steps if s["id"] == body.step]
