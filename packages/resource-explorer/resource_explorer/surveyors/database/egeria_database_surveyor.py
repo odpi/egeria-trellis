@@ -121,6 +121,33 @@ def _build_secrets_collection_body(collection_name: str, db_user: str, db_pwd: s
     }
 
 
+def _match_evidence(verdicts: dict, start: int, pub: dict, report_name: str) -> dict:
+    """What a Publish's own survey report holds of the stored data-class matches: {batch, source, sent, held}, each match
+    as [column path, class GUID]. `held` is None when the report could not be read back. `error` when no report went."""
+    out = {"batch": verdicts.get("batch") or "", "source": report_name, "sent": [], "held": None}
+    if not pub.get("report_guid"):
+        return {**out, "error": pub.get("report_error") or "no report was written"}
+    classes = verdicts.get("class_guids") or []
+    at = {start + i: [path, cls] for i, (path, cls) in enumerate(zip(verdicts["column_paths"], classes)) if cls}
+    out["sent"] = list(at.values())
+    guids = pub.get("read_back_guids")
+    if guids is not None:
+        out["held"] = [match for i, match in at.items() if guids.get(i)]
+    return out
+
+
+def _evidence_for(evidence: dict, path: str, class_guid: str) -> tuple[str, str]:
+    """(the report to name for this match, "") or ("", why this Publish's report cannot stand for it)."""
+    match = [path, class_guid]
+    if match not in evidence["sent"]:
+        return "", "this Publish's survey report leaves it out: its column is not in the survey that was sent"
+    if evidence["held"] is None:
+        return "", "couldn't check whether this Publish's survey report holds it"
+    if match not in evidence["held"]:
+        return "", "it did not reach Egeria in this Publish's survey report"
+    return evidence["source"], ""
+
+
 class EgeriaDatabaseSurveyor:
     """Trigger and retrieve PostgreSQL surveys using Egeria's native capabilities.
     
@@ -1413,6 +1440,8 @@ class EgeriaDatabaseSurveyor:
         if db_guid and report_guid and report_reused and verdicts.get("state") == "sent" and verdicts.get("batch"):
             verdicts["superseded"] = self._retire_superseded_verdicts(report_guid, verdicts["batch"])
 
+        match_evidence = _match_evidence(verdicts, verdict_start, pub, qualified_name) if db_guid else None
+
         # Each chosen measure with what the report read found for it: its GUID, or "" (sent, not read back).
         declared_out = []
         if declared["annotations"]:
@@ -1465,7 +1494,9 @@ class EgeriaDatabaseSurveyor:
             "survey_submissions": result.get("survey_submissions", []),
             # What the stored column-profile verdicts contributed: never counts alone, always the batch and
             # whether one was stored at all (`state`: sent / none_stored / not_read).
-            "verdicts": {k: v for k, v in verdicts.items() if k not in ("annotations", "column_paths")},
+            "verdicts": {k: v for k, v in verdicts.items() if k not in ("annotations", "column_paths", "class_guids")},
+            # Which data-class matches this report was READ BACK holding (`publish_confirmed_data_classes`' evidence).
+            "match_evidence": match_evidence,
             # Curate's publish table: what was chosen and sent, each with its read-back (`state`: not_asked /
             # none_chosen / sent / not_read).
             "declared_measures": {"state": declared["state"], "sent": declared_out,
@@ -2250,7 +2281,7 @@ class EgeriaDatabaseSurveyor:
 
         return self._clients().of(DataDesigner)
 
-    def publish_confirmed_data_classes(self, db_entity: DatabaseEntity, registry) -> dict:
+    def publish_confirmed_data_classes(self, db_entity: DatabaseEntity, registry, *, evidence: dict | None = None) -> dict:
         """DVA, the `data_values` step of the database's Publish: make each confirmed data-class match a VALIDATED `DataValueAssignment` from the column's
         `RelationalColumn` to the `DataClass`, and set each sent match that was later rejected DEPRECATED. C9 (the
         Architect's CONVENTIONS-EGERIA-MODELLING addendum): a steward-confirmed match on an element with a schema
@@ -2259,8 +2290,9 @@ class EgeriaDatabaseSurveyor:
         The only Egeria write of the review:
         `db_review.save_verdict` never calls Egeria. Per confirmed match, in order: the column's GUID by the JDBC
         cataloguer's qualifiedName (`<schema QN>::<table>::<column>`); the class re-read for its contentStatus (only
-        an Active class is assigned: a DRAFT waits); the match run's SurveyReport (the `source`; a run whose report is
-        not in Egeria is not sent); then `data_value_assignment.assign`, which reads the column's assignments first,
+        an Active class is assigned: a DRAFT waits); the SurveyReport that holds the match (the `source`): the match run's
+        own when Egeria has it, else the one this Publish just sent (`evidence`, `_match_evidence`), and only for a match
+        read back from it, of the same batch (project owner, 2026-12-22); then `data_value_assignment.assign`, which reads the column's assignments first,
         writes at most once and reads back every property. A read that fails writes nothing ("couldn't check"); a
         read-back that does not match is a failure, never retried.
 
@@ -2297,18 +2329,33 @@ class EgeriaDatabaseSurveyor:
             if to_validate:
                 try:
                     if not (report_qn and self._find_element_guid(report_qn)):
-                        report_why = f"the survey that found this match is not in Egeria: {db_review.MATCH_AGAIN}"
-                        match_again = {"match_again": True}
+                        # Known not to be there: only now may this Publish's own report stand for it.
+                        report_qn = ""
+                        if evidence is None:
+                            report_why = f"the survey that found this match is not in Egeria: {db_review.MATCH_AGAIN}"
+                            match_again = {"match_again": True}
+                        elif evidence.get("error"):
+                            report_why = ("the survey that found this match is not in Egeria, and this Publish's survey "
+                                          f"report did not arrive: {str(evidence['error'])[:200]}")
                 except EgeriaDatabaseSurveyorError as exc:
                     report_why = f"couldn't check the match run's SurveyReport: {str(exc)[:200]}"
             server = server_name_for(db_entity)
             column_guids: dict[str, str | None] = {}
+            newer = bool(evidence and evidence.get("batch") and evidence["batch"] != run)
             for item in to_validate:
                 key, cls_guid = item["key"], item["data_class_guid"]
+                if newer:
+                    note(key, db_review.NOT_SENT, why=db_review.NEWER_RUN_WORDS, waiting=True, newer_run=True, action="assign")
+                    continue
                 if report_why:
                     note(key, db_review.NOT_SENT, why=report_why, action="assign", **match_again)
                     continue
-                path = item["path"]
+                path, source = item["path"], report_qn
+                if not source:
+                    source, why = _evidence_for(evidence, path, cls_guid)
+                    if why:
+                        note(key, db_review.NOT_SENT, why=why, action="assign")
+                        continue
                 if path not in column_guids:
                     qn = (f"{schema_qualified_name(server, db_entity.database_name, item['schema'])}"
                           f"::{item['table']}::{item['column']}")
@@ -2340,7 +2387,7 @@ class EgeriaDatabaseSurveyor:
                     continue
                 verdict = item.get("verdict") or {}
                 props = dva.link_properties(confidence=item.get("confidence") or 0, evidence=item.get("evidence") or "",
-                                            steward=str(verdict.get("by") or ""), source=report_qn)
+                                            steward=str(verdict.get("by") or ""), source=source)
                 try:
                     done = dva.assign(designer, expert, column_guid=col_guid, class_guid=cls_guid, properties=props)
                 except dva.CouldNotCheck as exc:
@@ -2371,7 +2418,7 @@ class EgeriaDatabaseSurveyor:
         def count(state: str) -> int:
             return sum(1 for r in results if r["state"] == state)
 
-        proof = {"run": run, "source": report_qn, "at": at, "results": results, "assignments": held,
+        proof = {"run": run, "source": report_qn or (evidence or {}).get("source") or "", "at": at, "results": results, "assignments": held,
                  "validated": count(db_review.SENT_VALIDATED),
                  "created": sum(1 for r in results if r.get("outcome") == dva.ASSIGNED),
                  "updated": sum(1 for r in results if r.get("outcome") in (dva.UPDATED, dva.DEPRECATED_NOW)),

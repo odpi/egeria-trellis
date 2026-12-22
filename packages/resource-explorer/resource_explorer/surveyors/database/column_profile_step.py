@@ -951,11 +951,13 @@ def verdict_annotations_from_rows(rows: Sequence[dict], *, batch_surveyed_at: st
     - RFAs: `draft_available=False`, because this path creates no DRAFT element, so a proposal travels as
       its fallback RFA (owner, 2026-10-20: send RFAs, for parity).
 
-    Returns {annotations, column_paths (parallel to annotations, "" for none), sent_columns,
+    Returns {annotations, column_paths (parallel to annotations, "" for none), class_guids (parallel: the data class
+    a match annotation names, "" for every other annotation), sent_columns,
     dropped_vanished, batch}.
     """
     annotations: list = []
     paths: list[str] = []
+    classes: list[str] = []
     sent: set[str] = set()
     dropped: set[str] = set()
     for row in rows or []:
@@ -981,8 +983,10 @@ def verdict_annotations_from_rows(rows: Sequence[dict], *, batch_surveyed_at: st
             ann.json_properties = {**(ann.json_properties or {}), "measuredAt": batch_surveyed_at}
             annotations.append(ann)
             paths.append(path)
+            found = ann.candidate_data_class_names if isinstance(ann, DataClassAnnotation) else []
+            classes.append(found[0] if found else "")
         sent.add(path)
-    return {"annotations": annotations, "column_paths": paths, "sent_columns": len(sent),
+    return {"annotations": annotations, "column_paths": paths, "class_guids": classes, "sent_columns": len(sent),
             "dropped_vanished": len(dropped), "batch": batch_surveyed_at}
 
 

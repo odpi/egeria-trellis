@@ -3336,6 +3336,7 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
     # 3 ── RE's own survey report and annotations (no native survey started here)
     measured = registry.latest_measured_database_survey(slug)
     rep_guid = ""   # the report RE's measures went into, named on the survey step below
+    evidence = None  # what that report was read back holding of the data-class matches; None when none was sent
     if not db_guid:
         cur.set_step(curation_id, "survey_report", "skipped", "no database element")
     elif measured is None:
@@ -3344,6 +3345,7 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
         try:
             res = gateway.publish_local_report(db, db.db_user, db.db_password, measured, registry=registry, submitted_by=author)
             rep_guid = res.get("report_element_guid", res.get("report_guid", "")) or ""
+            evidence = res.get("match_evidence") or {"error": "what it holds was not returned"}
             failed_text = str(res.get("report_error") or res.get("annotation_error")
                               or fresh_report_shortfall(res) or "")
             if rep_guid and not failed_text:
@@ -3380,6 +3382,7 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
                 _add_step_note(cur, curation_id, "survey_report",
                                "declared measures not sent · the publish table could not be read")
         except Exception as exc:
+            evidence = {"error": str(exc)}
             _fail_step(cur, curation_id, "survey_report", exc)
 
     # 4 ── Egeria's survey, limited to the chosen schemas by request parameter.
@@ -3470,7 +3473,8 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
         cur.set_step(curation_id, "data_values", "running")
         try:
             state, words = db_review.step_outcome(
-                gateway.publish_data_values(registry.get_database(slug, allow_unreadable=True), registry=registry))
+                gateway.publish_data_values(registry.get_database(slug, allow_unreadable=True), registry=registry,
+                                            evidence=evidence))
         except Exception as exc:  # noqa: BLE001 - the publish itself is done; this step says what happened
             log.warning("catalog commit %s: the confirmed data-class matches were not published: %s", curation_id, exc)
             state, words = "partly sent", f"not published · {type(exc).__name__}: {exc}"[:300]

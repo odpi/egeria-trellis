@@ -40,8 +40,11 @@ SENT_VALIDATED, SENT_DEPRECATED, NOT_SENT, SEND_FAILED = "validated", "deprecate
 #: A confirmed match whose column Egeria's cataloger has not listed yet: not a failure, it goes with a later Publish.
 WAITING_WORDS = "waiting for Egeria to list the columns · goes with the next Publish"
 
-#: A confirmed match cannot go while the survey that found it is not in Egeria: that survey is the evidence the
-#: assignment names. A match run before the database was in Egeria is this case. The page puts a link beside these words.
+#: A newer match run ended while a Publish was going: its matches were not in the report that Publish sent.
+NEWER_RUN_WORDS = "a newer data-class match finished during the last Publish · goes with the next Publish"
+#: The assignment names the survey report that holds the match as its evidence: the match run's own, or the one a Publish
+#: sends. With neither (the run's is not in Egeria, and Resource Explorer has no survey of its own to send) the match has
+#: to be run again. The page puts a link beside these words.
 MATCH_AGAIN = "run the data-class match again, then Publish"
 NOT_READY_WORDS = f"not sent yet · the survey that found this match is not in Egeria · {MATCH_AGAIN}"
 NOT_READY_NO_DB = ("not sent with the first Publish · once the database is in Egeria, " + MATCH_AGAIN)
@@ -124,13 +127,14 @@ def sent_state(registry, slug: str) -> dict[str, dict]:
 
 def not_ready(registry, slug: str, run: str) -> str:
     """Why the matches of batch `run` cannot go with the next Publish, or '' when they can: its survey was published
-    (RE's own record), or it is the survey the next Publish sends. RE's rows only; the Publish itself asks Egeria."""
+    (RE's own record), or the next Publish sends a survey report of RE's own, which carries them. RE's rows only; the
+    Publish itself asks Egeria."""
     if not run:
         return ""
     rows = registry.query_step_runs(slug=slug, step_key="egeria_publish", surveyed_at=run, entity_type="database", limit=1)
     if rows and (rows[0].get("metrics") or {}).get("report_guid"):
         return ""
-    if ((registry.latest_measured_database_survey(slug) or {}).get("surveyed_at") or "") == run:
+    if registry.latest_measured_database_survey(slug) is not None:
         return ""
     db = registry.get_database(slug, allow_unreadable=True)
     return NOT_READY_WORDS if db is not None and db.egeria_asset_guid else NOT_READY_NO_DB
@@ -147,7 +151,7 @@ def egeria_words(verdict: dict | None, sent: dict | None, blocked: str = "") -> 
         if blocked:
             return blocked
         if state == NOT_SENT and not sent.get("match_again"):     # that reason ended with the newer match run
-            return (WAITING_WORDS if sent.get("waiting")
+            return (NEWER_RUN_WORDS if sent.get("newer_run") else WAITING_WORDS if sent.get("waiting")
                     else f"not published: {sent.get('why') or 'no reason recorded'}")
         if state == SEND_FAILED:
             return f"publish failed: {sent.get('why') or 'no reason recorded'} · tried again on the next Publish"
@@ -294,6 +298,6 @@ def step_outcome(proof: dict) -> tuple[str, str]:
     if n := sum(1 for r in rows if r["state"] == SENT_DEPRECATED):
         words.append(f"{n} withdrawn")
     if later:
-        words.append(f"{len(later)} {WAITING_WORDS}")
+        words.append(f"{len(later)} {NEWER_RUN_WORDS if later[0].get('newer_run') else WAITING_WORDS}")
     went = len(rows) - len(later) - len(bad)
     return (PARTLY_SENT if bad else "done" if went else "skipped"), " · ".join(words) or "nothing to publish"

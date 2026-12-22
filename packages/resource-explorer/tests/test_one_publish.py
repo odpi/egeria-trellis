@@ -40,9 +40,9 @@ class Database:
         monkeypatch.setattr(dva, "REPORT_QN", dva.REPORT_QN.replace("::shop::", "::db::"))
         self.surveyor = dva._surveyor(monkeypatch, self.expert, self.designer, columns=self.columns)
 
-        def send(db, *, registry=None):
+        def send(db, *, registry=None, evidence=None):
             db.egeria_asset_guid = db.egeria_asset_guid or self.fake.db_guid
-            return self.surveyor.publish_confirmed_data_classes(db, registry)
+            return self.surveyor.publish_confirmed_data_classes(db, registry, evidence=evidence)
 
         self.fake.publish_data_values = send
         self.registry.write_detail_rows("database_column_matches", "db", dva.BATCH, rows=dva.ROWS)
@@ -119,6 +119,129 @@ def test_matches_found_before_the_database_was_in_egeria_say_so_before_and_after
     assert db_review.waiting(db.registry, "db") == 1 and db_review.match_again(db.registry, "db") is None
     _, rec = db.press()
     assert commit.step(rec, "data_values")["state"] == "done" and len(db.designer.links) == 1
+
+
+REPORT = "SurveyReport::PostgreSQL::db::this-publish"
+
+
+@pytest.fixture
+def before_first(world, monkeypatch, egeria, as_me):  # noqa: F811
+    """Matches found and confirmed before the database was in Egeria: their own run has no report there. Resource Explorer
+    has a survey of its own, whose report each Publish sends with the stored matches in it."""
+    from resource_explorer.surveyors.database import egeria_database_surveyor as eds
+    from resource_explorer.surveyors.database.column_profile_step import verdict_annotations_from_rows
+
+    db = Database(world, monkeypatch, run_published=False)
+    commit._measured(world)
+    find = db.surveyor._find_element_guid
+    monkeypatch.setattr(db.surveyor, "_find_element_guid", lambda qn: "" if qn.startswith("SurveyReport::") else find(qn))
+    db.lost, db.inventory, db.read, db.after_report = set(), None, True, lambda: None
+    real = db.fake.publish_local_report
+
+    def report(*a, **k):
+        res = real(*a, **k)
+        rows = db.registry.query_detail_rows("database_column_matches", "db")
+        built = verdict_annotations_from_rows(rows, batch_surveyed_at=rows[0]["surveyed_at"], inventory=db.inventory)
+        held = {i: f"ann-{i}" for i, path in enumerate(built["column_paths"]) if path not in db.lost}
+        res["match_evidence"] = eds._match_evidence(built, 0, {"report_guid": "r", "read_back_guids": held if db.read else None}, REPORT)
+        db.after_report()
+        return res
+
+    monkeypatch.setattr(db.fake, "publish_local_report", report)
+    db.verdict(dva.EMAIL_KEY, "confirm")
+    return db
+
+
+def sources(db):
+    return [str(link) for link in db.designer.links]
+
+
+def test_matches_confirmed_before_the_first_publish_go_with_it_and_name_its_report(before_first):
+    db = before_first
+    db.columns.update(dva.COLUMN_GUIDS)
+    assert db_review.match_again(db.registry, "db") is None and db.egeria_says(dva.EMAIL_KEY) == "goes with the next Publish"
+    _, rec = db.press()
+    assert commit.step(rec, "data_values")["state"] == "done", commit.step(rec, "data_values")
+    assert len(sources(db)) == 1 and REPORT in sources(db)[0]
+    db.press()
+    assert len(sources(db)) == 1, "a second press writes nothing new"
+
+
+def test_columns_that_come_late_go_with_the_next_publish_though_egerias_survey_is_not_repeated(before_first):
+    db = before_first
+    _, rec = db.press()
+    assert commit.step(rec, "data_values")["detail"] == f"1 {db_review.WAITING_WORDS}" and sources(db) == []
+    db.columns.update(dva.COLUMN_GUIDS)
+    _, rec = db.press(refresh_now=True)
+    assert commit.step(rec, "survey")["state"] == "skipped" and surveys(db) == 1
+    assert commit.step(rec, "refresh")["detail"] != commit.step(rec, "survey")["detail"]
+    assert len(db.fake.ops("publish_local_report")) == 2, "RE's own report is sent and read again"
+    assert commit.step(rec, "data_values")["state"] == "done" and REPORT in sources(db)[0]
+
+
+@pytest.mark.parametrize("case,words", [
+    ("lost", "did not reach Egeria in this Publish's survey report"),
+    ("dropped", "its column is not in the survey that was sent"),
+    ("unread", "couldn't check whether this Publish's survey report holds it")])
+def test_a_match_the_report_was_not_read_back_holding_is_not_sent(before_first, case, words):
+    db = before_first
+    db.columns.update(dva.COLUMN_GUIDS)
+    path = dva.EMAIL_KEY.split(db_review.SEP)[0]
+    if case == "lost":
+        db.lost = {path}
+    elif case == "dropped":
+        db.inventory = {"sales.customers.phone"}
+    else:
+        db.read = False
+    _, rec = db.press()
+    s = commit.step(rec, "data_values")
+    assert s["state"] == single_publish.PARTLY_SENT and words in s["detail"] and sources(db) == []
+
+
+def test_a_report_that_fails_is_never_named(before_first, monkeypatch):
+    db = before_first
+    db.columns.update(dva.COLUMN_GUIDS)
+    monkeypatch.setattr(db.fake, "publish_local_report", lambda *a, **k: (_ for _ in ()).throw(commit.gw.GatewayError("500 down")))
+    _, rec = db.press()
+    s = commit.step(rec, "data_values")
+    assert "survey report did not arrive" in s["detail"] and "500 down" in s["detail"] and sources(db) == []
+
+
+def test_a_match_run_that_ends_during_the_publish_waits_for_the_next_one(before_first):
+    db = before_first
+    db.columns.update(dva.COLUMN_GUIDS)
+    db.after_report = lambda: db.registry.write_detail_rows("database_column_matches", "db", "2026-12-20T09:00:00", rows=dva.ROWS)
+    _, rec = db.press()
+    assert commit.step(rec, "data_values")["detail"] == f"1 {db_review.NEWER_RUN_WORDS}" and sources(db) == []
+    assert db.egeria_says(dva.EMAIL_KEY) == db_review.NEWER_RUN_WORDS
+    db.after_report = lambda: None
+    _, rec = db.press()
+    assert commit.step(rec, "data_values")["state"] == "done" and len(sources(db)) == 1
+
+
+def test_the_match_runs_own_report_stays_the_source_when_egeria_has_it(before_first, monkeypatch):
+    db = before_first
+    find = db.surveyor._find_element_guid
+    monkeypatch.setattr(db.surveyor, "_find_element_guid", lambda qn: "own" if qn == dva.REPORT_QN else find(qn))
+    db.columns.update(dva.COLUMN_GUIDS)
+    db.press()
+    assert dva.REPORT_QN in sources(db)[0] and REPORT not in sources(db)[0]
+
+
+def test_when_the_match_runs_own_report_cannot_be_looked_up_nothing_is_sent(before_first, monkeypatch):
+    from resource_explorer.surveyors.database.egeria_database_surveyor import EgeriaDatabaseSurveyorError
+
+    db = before_first
+    db.columns.update(dva.COLUMN_GUIDS)
+    find = db.surveyor._find_element_guid
+
+    def broken(qn):
+        if qn == dva.REPORT_QN:
+            raise EgeriaDatabaseSurveyorError("timed out")
+        return find(qn)
+    monkeypatch.setattr(db.surveyor, "_find_element_guid", broken)
+    _, rec = db.press()
+    assert "couldn't check the match run's SurveyReport" in commit.step(rec, "data_values")["detail"] and sources(db) == []
 
 
 def test_a_match_that_cannot_go_is_named_and_the_rest_of_the_publish_still_goes(database):

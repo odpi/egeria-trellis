@@ -138,7 +138,8 @@ def test_publish_local_survey_sends_the_verdicts_and_links_them_to_committed_col
     def fake_publish(self, body, qualified_name, annotations, slug, surveyed_at, **_):
         sent["annotations"] = list(annotations)
         return {"report_guid": "report-1", "report_error": "", "annotation_error": "", "reused": False,
-                "annotations_in_egeria": len(annotations)}
+                "annotations_in_egeria": len(annotations),
+                "read_back_guids": {i: f"g{i}" for i, a in enumerate(annotations) if "country" not in (a.item_key or "")}}
 
     # The committed schema's columns exist in Egeria (the cataloguer's names, confirmed live 2026-10-20) except
     # `avatar`, whose column element is absent; every published annotation resolves to a GUID.
@@ -169,6 +170,10 @@ def test_publish_local_survey_sends_the_verdicts_and_links_them_to_committed_col
     verdict_types = {a.annotation_type_name for a in sent["annotations"]}
     assert {"DataClassMatch", "ColumnValueSample"} <= verdict_types
     assert out["verdicts"]["state"] == "sent" and out["verdicts"]["batch"] == "2026-10-19T08:00:00"
+    # The matches the report was read back holding, by column and class: `country` was sent and not found.
+    got = out["match_evidence"]
+    assert (got["batch"], got["source"]) == ("2026-10-19T08:00:00", "SurveyReport::PostgreSQL::coco_ods::2026-10-20T01:00:00")
+    assert all(cls for _, cls in got["sent"]) and [m for m in got["sent"] if m[0].endswith(".email")] == got["held"]
     links_by_column = {far for (_, _, _, far) in links}
     assert links_by_column == {"col-email", "col-country"}
     assert all(t == "AssociatedAnnotation" and end == 2 for (t, _, end, _) in links)
