@@ -401,3 +401,11 @@ def test_limits_measured_without_a_period_keep_the_stated_times():
     props = body["properties"]
     assert props["dataCoverageStartTime"].startswith("2019-01-01") and props["minLatitude"] == 1.0
     assert props["additionalProperties"]["measuredBy"].endswith("the latitude and longitude limits")
+
+
+def test_the_real_read_back_reads_the_origin_from_its_own_header_field():
+    origin = {"class": "ElementClassification", "classificationName": "DigitalResourceOrigin",
+              "classificationProperties": {"organization": "Public Health Scotland", "organizationPropertyName": "name"}}
+    assert _real_read_back({"digitalResourceOrigin": origin})["origin"] == "Public Health Scotland"
+    assert _real_read_back({})["origin"] == ""
+    assert _real_read_back({"digitalResourceOrigin": {"classificationName": "Retention"}})["origin"] == ""

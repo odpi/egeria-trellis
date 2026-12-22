@@ -328,6 +328,12 @@ class PyegeriaPort:
         classes = sorted((c.get("classificationName") or "") for c in (header.get("classifications") or []))
         from resource_explorer.catalogue_gateway import UnreadableClassification, classifications_named
 
+        try:     # Egeria answers DigitalResourceOrigin in its own header field (elementHeader.digitalResourceOrigin)
+            found = classifications_named({"elementHeader": header}, "DigitalResourceOrigin")
+            props_of = (found[0].get("classificationProperties") or {}) if found else {}
+            origin = str(props_of.get("organization") or props_of.get("owner") or "")
+        except UnreadableClassification:
+            origin = ""
         try:     # Egeria answers DataScope in its own header field (elementHeader.dataScope), not in the list
             has_scope: bool | None = bool(classifications_named({"elementHeader": header}, "DataScope"))
         except UnreadableClassification:
@@ -337,6 +343,5 @@ class PyegeriaPort:
         return {"matched": ok, "why": "" if ok else f"Egeria answered with {header.get('guid') or 'no element'} / {type_name or 'no type'}",
                 "type_name": type_name, "qualified_name": props.get("qualifiedName", ""),
                 "classifications": classes, "licence_id": extra.get("licenceId", ""),
-                "origin": next((c.get("classificationProperties", {}).get("owner", "") for c in (header.get("classifications") or [])
-                                if c.get("classificationName") == "DigitalResourceOrigin"), ""),
+                "origin": origin,
                 "has_data_scope": has_scope}
