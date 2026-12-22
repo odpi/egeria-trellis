@@ -527,6 +527,10 @@ def library_steps_line() -> str:
         parts.append(f"{host}: {names} ({gone})")
     parts.append(f"set steps: {', '.join(installed_set_steps()) or 'none installed'} "
                  f"({SET_STEPS_NOT_CHECKED})")
+    from resource_explorer.surveyors import step_packages
+
+    if gone := step_packages.left_out():
+        parts.append("left out: " + "; ".join(f"{g['entry_point']} ({g['why']})" for g in gone))
     return "library steps \u00b7 " + " \u00b7 ".join(parts)
 
 

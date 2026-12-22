@@ -45,6 +45,7 @@ BUILT_TAB_IDS = [
     "admin-discovery-sources",
     "admin-api-fetch",
     "admin-egeria-mounts",
+    "admin-step-packages",
     # architect, 2026-10-24: the value profile's settings (the written-live share among them) readable by a person
     "admin-quality-settings",
 ]

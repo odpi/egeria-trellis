@@ -368,6 +368,10 @@ def run_set_step_route(slug: str, step: str) -> dict:
     manifest = next((m for n, m in {k: v for t, _ in members for k, v in discover_set_steps(t).items()}.items()
                      if n == step), None)
     if manifest is None:
+        from resource_explorer.surveyors import step_packages
+
+        if broken := step_packages.unavailable_reason(step):
+            raise HTTPException(status_code=409, detail=broken)
         raise HTTPException(status_code=404, detail=f"no set step {step!r} is installed for this list's members")
     reader = EgeriaAccessReader()      # one run: controls and accounts read once
     members, refused = per_member(members, lambda m: start_refusal(wls.registry, m[0], m[1], reader=reader))
