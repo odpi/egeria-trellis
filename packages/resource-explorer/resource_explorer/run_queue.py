@@ -141,7 +141,7 @@ def requested_by() -> str:
 
 @dataclass(frozen=True)
 class RunOutcome:
-    state: str  # "succeeded" | "failed"
+    state: str  # "succeeded" | "failed" | "cancelled" (a survey that was not run: no step was started)
     error: str = ""
     #: "applying as <user> from <source> · written as <x>": the identity the run held when it wrote (intent,
     #: `presser_hold.applying_as_line`), then who Egeria says wrote, from a read-back (proof,
@@ -312,6 +312,8 @@ def _handle_survey_definition_run(target: dict, result_ref: str) -> RunOutcome:
         result = execute_and_record_definition(
             target["entity_type"], target["slug"], params, result_ref,
         )
+    if result.not_run:
+        return RunOutcome(state="cancelled", error=result.summary)
     return RunOutcome(
         state="succeeded" if result.status == "ok" else "failed",
         error="; ".join(result.errors) if result.errors else "",

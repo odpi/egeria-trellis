@@ -246,6 +246,10 @@ async function renderSchedules() {
         ? `<button type="button" data-sched-error="${esc(key)}" data-activity-id="${esc(s.last_run_activity_id || '')}"
              aria-expanded="false" title="Why did the last run fail?"
              class="cursor-pointer border-0 bg-transparent p-0 text-caveat text-state-warn underline decoration-dotted">⚠ error — why?</button>`
+        : s.last_run_status === 'cancelled'
+          ? `<button type="button" data-sched-error="${esc(key)}" data-activity-id="${esc(s.last_run_activity_id || '')}"
+             aria-expanded="false" title="What happened to the last run?"
+             class="cursor-pointer border-0 bg-transparent p-0 text-caveat text-ink-muted underline decoration-dotted">⊘ nothing ran — why?</button>`
         : '<span class="text-state-ok">✓ ok</span>';
     const kind = s.target_kind === 'survey' ? ' <span class="text-provenance text-ink-muted">· survey</span>' : '';
     return `<tr class="border-b border-rule" data-sched-row="${esc(key)}">

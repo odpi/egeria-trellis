@@ -106,6 +106,9 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 - **Reinstall any Analytic Library steps you added yourself**, including the example steps if you installed them outside
   this workspace. The 6.3 versions don't accept the library this release uses (0.9).
 - **Expect fewer data-class matches.** A column name alone, or a value such as any date, no longer counts as a match.
+- **A survey you wrote may now be refused.** If several links with guards lead into the same step, Resource Explorer no
+  longer runs the survey, and tells you which step and guards. It would not have followed those guards the way Egeria does.
+  Give that step one incoming link, or use `Any` for all of them. The surveys that come with Resource Explorer are not affected.
 - **Sign in before you run a survey definition from the command line**: `resource-explorer login`. Scripts that don't will
   stop with exit code 2.
 - **Publish a layout again after you change its profile.** The changed layout is a new one in Egeria.

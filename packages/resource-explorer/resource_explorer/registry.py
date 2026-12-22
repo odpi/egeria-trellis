@@ -17157,6 +17157,12 @@ class ProjectRegistry:
                     repo_wide_publish_at = row["ts"]
                 continue
             entry = result.setdefault(ref, {})
+            if row["operation"] == "survey" and detail.get("not_run"):
+                # Resource Explorer does not run this survey: no step was started, so this is not its last run. The
+                # words are kept while no later run exists.
+                if "last_run_at" not in entry:
+                    entry.setdefault("last_not_run", {"at": row["ts"], "words": str(detail["not_run"])})
+                continue
             if row["operation"] == "survey" and "last_run_at" not in entry:
                 entry["last_run_at"] = row["ts"]
                 entry["last_run_status"] = row["status"]
@@ -17247,7 +17253,7 @@ class ProjectRegistry:
             if not isinstance(detail, dict):
                 continue
             ref = detail.get("survey_definition_ref") or detail.get("process_qualified_name")
-            if not ref:
+            if not ref or detail.get("not_run"):
                 continue
             out.append({"ref": ref, "when": row["ts"], "status": row["status"], "activity_id": row["id"],
                         "started_by": detail.get("started_by") or "", "by": detail.get("started_by_person") or ""})

@@ -82,6 +82,8 @@ class SurveyDefinitionRunParams:
 @dataclass
 class SurveyDefinitionRunResult:
     status: str  # "ok" | "error" | "cancelled"
+    #: Resource Explorer does not run this survey: no step was started (`survey_refusal`). `status` is "cancelled".
+    not_run: bool = False
     summary: str = ""
     errors: list[str] = field(default_factory=list)
     cancelled_count: int = 0
@@ -208,6 +210,7 @@ def execute_and_record_definition(entity_type: str, slug: str,
     from resource_explorer.registry import ProjectRegistry
     from resource_explorer.surveyors.survey_definition_executor import (
         SurveyDefinitionExecutorError,
+        SurveyDefinitionNotRun,
     )
     from resource_explorer.surveyors.survey_definition_reader import (
         SurveyDefinitionReaderError,
@@ -237,6 +240,13 @@ def execute_and_record_definition(entity_type: str, slug: str,
 
     try:
         result = run_definition(entity_type, slug, params)
+    except SurveyDefinitionNotRun as exc:
+        msg = _say(str(exc))
+        registry.update_activity_status(
+            activity_id, "cancelled", summary=msg,
+            detail=_detail({"not_run": msg, "errors": [], "survey_definition_ref": ref}),
+        )
+        return SurveyDefinitionRunResult(status="cancelled", summary=msg, not_run=True)
     except (SurveyDefinitionExecutorError, SurveyDefinitionReaderError) as exc:
         msg = _say(str(exc))
         registry.update_activity_status(

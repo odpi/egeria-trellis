@@ -102,6 +102,9 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 - **Plain wording throughout**, one name for each kind of resource, and questions in a reader's words (#1153, #1208,
   #1241, #1244, #1314).
 - **Commands that run a survey definition need you to sign in** (`resource-explorer login`) (#1129).
+- **Resource Explorer does not run a survey in which several links with guards lead into one step.** It says so before the
+  first step, naming the step and its guards, and offers Egeria's own run where there is one. One link into a step, with
+  any guard, runs as before.
 - **The inventory export format is now version 2** and includes open datasets. Version 1 backups can still be verified (#1129).
 - **Sending confirmed data classes for files is a button on Curate.** The `RE_FS_DATA_CLASS_PUBLISH` setting is gone (#1123, #1177).
 - **Old service-account setting names are still read in 6.4**, with a warning; they will stop in a later release (#1319).

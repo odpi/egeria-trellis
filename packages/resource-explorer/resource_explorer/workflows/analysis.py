@@ -1668,9 +1668,11 @@ def _latest_survey_record(registry, entity_type: str, slug: str) -> dict | None:
     row's own recorded list, else from the step_runs snapshot that ended at it; None when neither names any (the
     survey is on record, its steps are not)."""
     with registry._conn() as conn:
+        # A survey that was not run (`survey_refusal`) started no step, so it is not the latest survey.
         row = conn.execute(
             "SELECT ts, detail FROM activity_log WHERE entity_type = ? AND entity_slug = ? "
-            "AND operation = 'survey' ORDER BY ts DESC LIMIT 1", (entity_type, slug)).fetchone()
+            "AND operation = 'survey' AND COALESCE(detail, '') NOT LIKE ? ORDER BY ts DESC LIMIT 1",
+            (entity_type, slug, '{"not_run": %')).fetchone()
     if row is None:
         return None
     try:

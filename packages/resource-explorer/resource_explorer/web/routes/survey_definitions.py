@@ -613,6 +613,8 @@ async def list_candidates(
                 # already writes. Rendered on the row itself (app.js), not as
                 # a transient note that a pane reload wipes out.
                 "last_run_engine_note": last_activity.get("last_run_engine_note", ""),
+                # {at, words} when the newest press was not run at all (`survey_refusal`); None otherwise.
+                "last_not_run": last_activity.get("last_not_run"),
                 "last_published_at": last_activity.get("last_published_at", ""),
                 **publish_fields(_reg, slug, last_activity.get("last_published_at", ""), _reset_at),
                 # 'candidate' = a real per-Survey-Definition publish (the ☁
