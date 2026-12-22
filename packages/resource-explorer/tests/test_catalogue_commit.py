@@ -196,6 +196,21 @@ def test_no_owner_on_context_is_named_not_blocking(world, fake):
     assert any("Not carried: owner" in ln["text"] for ln in out["preview"]["manifest"]["lines"])
 
 
+@pytest.mark.parametrize("fact,words", [
+    ({"value": "erin", "author": "erin", "interim": True}, "owner, interim on Context"),
+    ({"value": "erin"}, "owner, not signed on Context"),
+    ({"value": "  ", "author": "erin"}, "owner, not declared on Context")])
+def test_only_a_signed_owner_is_written_and_the_plan_says_what_is_held(world, fake, fact, words):
+    world["registry"].save_context("database", "db", {"enrichment": {"owner": fact}})
+    choose(world, "sales", "catalogue")
+    out, rec = press(world, fake, refresh=False)
+    assert not fake.ops("set_owner") and fake.owners.get(fake.db_guid) != "erin"
+    assert step(rec, "owner")["state"] == "skipped" and step(rec, "owner")["detail"] == f"not carried: {words}"
+    assert out["preview"]["manifest"]["owner"] == ""
+    assert any(f"Not carried: {words}." in ln["text"] for ln in out["preview"]["manifest"]["lines"])
+    assert not [p for p in world["registry"].list_catalogue_commit_proofs("db") if p["proof"] == cc.P_OWNER]
+
+
 def test_survey_is_limited_by_request_parameter_and_names_the_chosen_schemas(world, fake):
     choose(world, "sales", "catalogue")
     choose(world, "archive", "catalogue")
