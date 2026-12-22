@@ -75,7 +75,7 @@ def asset_body(ds: dict) -> dict:
         "licenceId": _text(ds.get("licence_id")), "licenceTermsUrl": _licence_terms_url(ds),
         "modifiedOnPortal": _text(ds.get("modified")), "formats": ", ".join(ds.get("formats") or []) if isinstance(ds.get("formats"), list) else "",
         "retrievedAt": _text(ds.get("retrieved_at")), "coveragePeriod": _text(cov["period"]),
-        "coveragePlace": _text(cov["places"]), "updateCadence": _text(cov["cadence"]),
+        "coveragePlace": _text(cov["places"]), "updateCadence": _text(cov["cadence"]), "coverageStatement": _text(fit.coverage_statement(ds.get("record") or {})),
         "statedBy": f"{STATED}: every property above except retrievedAt", "surveyor": "Resource Explorer",
     }
     return {
