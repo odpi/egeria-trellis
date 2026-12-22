@@ -40,6 +40,7 @@ members = [
     "trellis-step-fs-layout-suggest",
     "trellis-step-fs-permissions",
     "trellis-step-hub-tables",
+    "trellis-step-od-usable",
     "trellis-step-schema-comparison",
     "trellis-step-statistics-freshness",
     "trellis-studio",
@@ -9492,6 +9493,16 @@ dependencies = [
 requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.4,<0.10" }]
 
 [[package]]
+name = "trellis-step-od-usable"
+source = { editable = "packages/trellis-analytics/examples/steps/od_usable" }
+dependencies = [
+    { name = "egeria-trellis-analytics" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "egeria-trellis-analytics", specifier = ">=0.9,<0.10" }]
+
+[[package]]
 name = "trellis-step-schema-comparison"
 source = { editable = "packages/trellis-analytics/examples/steps/schema_comparison" }
 dependencies = [
@@ -9611,6 +9622,7 @@ dev = [
     { name = "trellis-step-fs-layout-suggest" },
     { name = "trellis-step-fs-permissions" },
     { name = "trellis-step-hub-tables" },
+    { name = "trellis-step-od-usable" },
     { name = "trellis-step-schema-comparison" },
     { name = "trellis-step-statistics-freshness" },
     { name = "trellis-studio", extra = ["dev"] },
@@ -9644,6 +9656,7 @@ dev = [
     { name = "trellis-step-fs-layout-suggest", editable = "packages/trellis-analytics/examples/steps/fs_layout_suggest" },
     { name = "trellis-step-fs-permissions", editable = "packages/trellis-analytics/examples/steps/fs_permissions" },
     { name = "trellis-step-hub-tables", editable = "packages/trellis-analytics/examples/steps/hub_tables" },
+    { name = "trellis-step-od-usable", editable = "packages/trellis-analytics/examples/steps/od_usable" },
     { name = "trellis-step-schema-comparison", editable = "packages/trellis-analytics/examples/steps/schema_comparison" },
     { name = "trellis-step-statistics-freshness", editable = "packages/trellis-analytics/examples/steps/statistics_freshness" },
     { name = "trellis-studio", extras = ["dev"], editable = "packages/studio" },

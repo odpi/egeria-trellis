@@ -42,6 +42,7 @@ trellis-step-fs-layout-suggest = { workspace = true }
 trellis-step-fs-layout-signals = { workspace = true }
 trellis-step-fs-permissions = { workspace = true }
 trellis-step-hub-tables = { workspace = true }
+trellis-step-od-usable = { workspace = true }
 trellis-step-schema-comparison = { workspace = true }
 trellis-step-statistics-freshness = { workspace = true }
 
@@ -76,6 +77,7 @@ dev = [
     "trellis-step-fs-layout-signals",
     "trellis-step-fs-permissions",
     "trellis-step-hub-tables",
+    "trellis-step-od-usable",
     "trellis-step-schema-comparison",
     "trellis-step-statistics-freshness",
 ]
