@@ -92,6 +92,14 @@ def stored_verdicts_summary(registry, slug: str) -> dict:
             "word": f"{columns} columns · measured {batch[5:10]} · will publish"}
 
 
+def _waiting_word(item: dict) -> str:
+    """A tag or group change still in the queue: why, when access could not be re-checked, else what happens next."""
+    from resource_explorer.egeria_outbox import ACCESS_WAIT_WORDS
+
+    why = str(item.get("reason") or "")
+    return f"not sent yet · {why if why.startswith(ACCESS_WAIT_WORDS) else 'Resource Explorer will try again'}"
+
+
 def send_with_publish(registry, entity_type: str, slug: str, asset_guid: str, presser: str, *,
                       doc_sources: bool = True) -> dict:
     """Everything after the resource's own publish, as the presser (the request's Caller). Best-effort per part:
@@ -116,11 +124,16 @@ def send_with_publish(registry, entity_type: str, slug: str, asset_guid: str, pr
         res = ce.sync_curation(registry, entity_type, slug, asset_guid=asset_guid, check_access=False,
                                per_item_access=True, by=presser)
         queued = set(res.get("queued") or [])
-        failed = [{"kind": i["kind"], "name": i["name"], "word": i["word"]} for i in res.get("items") or []
-                  if i.get("row_id") in queued and i.get("state") in (ce.FAILED, ce.RETRYING)]
+        items = res.get("items") or []
+        # Sent is what the re-read plan says is in Egeria (or taken out of it), never what was queued. A change still
+        # waiting is said whichever press queued it: otherwise the next press would say there was nothing to send.
+        landed = sum(1 for i in items if i.get("row_id") in queued and i.get("state") in (ce.IN_EGERIA, ce.UNLINKED))
+        failed = [{"kind": i["kind"], "name": i["name"], "word": _waiting_word(i) if i["state"] == ce.PENDING else i["word"]}
+                  for i in items if i.get("state") in (ce.PENDING, ce.RETRYING)
+                  or (i.get("row_id") in queued and i.get("state") == ce.FAILED)]
         failed += [{"kind": n["kind"], "name": n["name"], "word": f"not permitted · {n['reason']}"}
                    for n in res.get("not_permitted") or []]
-        out["findable"] = {"queued": len(queued), "to_send": res.get("to_send", 0), "failed": failed}
+        out["findable"] = {"queued": len(queued), "sent": landed, "to_send": res.get("to_send", 0), "failed": failed}
     except Exception as exc:  # noqa: BLE001
         log.warning("Publish: tags/group for %s %s failed: %s", entity_type, slug, exc)
         out["findable"] = {"error": f"{type(exc).__name__}: {exc}"}
@@ -183,8 +196,7 @@ def outcome(sent: dict) -> tuple[str, str]:
     if sent.get("skipped"):
         return "skipped", sent["skipped"]
     f, d, m = (sent.get(k) or {} for k in ("findable", "doc_sources", "feedback"))
-    went = [(f.get("queued", 0) - sum(1 for i in f.get("failed") or [] if not i["word"].startswith("not permitted · ")),
-             "tags and group"), (d.get("published", 0), "documentation sources"),
+    went = [(f.get("sent", 0), "tags and group"), (d.get("published", 0), "documentation sources"),
             (m.get("queued", 0) - len(m.get("failed") or []), "your rating and notes")]
     words = [f"{what} {n} sent" for n, what in went if n > 0]
     bad = failures(sent)
