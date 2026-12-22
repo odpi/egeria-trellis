@@ -1,0 +1,30 @@
+{
+  "@type": "dcat:Catalog",
+  "conformsTo": "https://project-open-data.cio.gov/v1.1/schema",
+  "dataset": [
+    {
+      "@type": "dcat:Dataset",
+      "identifier": "eurostat-hlth_cd_asdr2-leukaemia-nl-ro-uk",
+      "title": "Leukaemia deaths, standardised rate: Netherlands, Romania and United Kingdom (Eurostat hlth_cd_asdr2, filtered)",
+      "description": "Eurostat's causes of death by NUTS 2 region of residence (hlth_cd_asdr2), filtered to leukaemia (ICD-10 C91-C95), both sexes, all ages, standardised rate, for the Netherlands, Romania and the United Kingdom. This record was written for the Resource Explorer tutorial. It is not a Eurostat record. The download comes from Eurostat.",
+      "keyword": ["leukaemia", "causes of death", "Eurostat"],
+      "publisher": {"@type": "org:Organization", "name": "Eurostat"},
+      "license": "https://ec.europa.eu/eurostat/help/copyright-notice",
+      "rights": "Reuse is authorised provided the source is acknowledged. Eurostat's notice does not allow commercial reuse of data for countries outside the EU, EFTA and the EU acceding and candidate countries. Read the notice before using the United Kingdom rows commercially.",
+      "temporal": "2011-01-01/2023-12-31",
+      "spatial": "Netherlands, Romania, United Kingdom",
+      "accrualPeriodicity": "R/P1Y",
+      "modified": "2026-06-08",
+      "landingPage": "https://ec.europa.eu/eurostat/databrowser/product/view/hlth_cd_asdr2",
+      "distribution": [
+        {
+          "@type": "dcat:Distribution",
+          "title": "Leukaemia deaths, NL, RO and UK (SDMX-CSV)",
+          "format": "CSV",
+          "mediaType": "text/csv",
+          "downloadURL": "https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/data/hlth_cd_asdr2/A.RT.T.TOTAL.C91-C95.NL+RO+UK?format=SDMX-CSV"
+        }
+      ]
+    }
+  ]
+}
