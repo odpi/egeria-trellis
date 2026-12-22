@@ -125,9 +125,12 @@ export const NO_OWNER_WORDS = 'no owner recorded';
 /** Whether a card's head names an owner. */
 export const hasOwner = (head) => !!(head && (head.owner || (head.owner_words && head.owner_words !== NO_OWNER_WORDS)));
 
-/** H-1/H-2: why a card needs you, as plain lines, most important first (the brief's fixed order: failed > stale > not
- *  matched > not published > no description; lines that could not be read, a review and a publish waiting for you sit
- *  after the failure, as they did). Each {kind, words}. A card in flight has none: its running line says what is
+/** The reason each button of its own answers; every other button answers the needs line the server marks `for_button`. */
+const BUTTON_REASON = { overview: 'not_surveyed', survey_again: 'stale', reimport: 'stale', match: 'not_matched' };
+
+/** H-1/H-2: why a card needs you, as plain lines. A failure is first; then the reason the card's button answers, so the
+ *  two never say different things; then the brief's fixed order: could not be read > stale > a review or a publish
+ *  waiting > not matched > not published > no description. Each {kind, words}. A card in flight has none: its running line says what is
  *  happening. A card never surveyed says so. Empty: nothing needs you (up to date). */
 export function cardReasons(card) {
   if (!card || card.error || card.in_flight) return [];
@@ -136,7 +139,7 @@ export function cardReasons(card) {
   if (card.last_run_failed) {
     out.push({ kind: 'failed', words: (card.last_run_problem && card.last_run_problem.line) || START_WORDS.lastFailed(card.last_run_failed) });
   }
-  const ofNeed = (n) => ({ words: n.words, link: n.link || null, counts: n.counts !== false });
+  const ofNeed = (n) => ({ words: n.words, link: n.link || null, counts: n.counts !== false, ...(n.for_button ? { lead: true } : {}) });
   for (const n of needs) if (n.could_not_read) out.push({ kind: 'unread', ...ofNeed(n) });
   const b = card.button || {};
   if (b.state === 'overview') out.push({ kind: 'not_surveyed', words: 'not surveyed yet' });
@@ -147,16 +150,14 @@ export function cardReasons(card) {
   // W2b H-6: a match older than the newest survey is said as that, never as "none found" or "up to date".
   const older = (card.numbers || []).some((n) => n.state === 'match_older');
   const unmatched = older || b.state === 'match' || (card.numbers || []).some((n) => n.state === 'not_matched');
-  // When the card's button is Match, this is why it is offered, so it is the reason said beside it: after a failure or a
-  // part that could not be read, before the rest.
-  const at = b.state === 'match' ? out.findIndex((r) => r.kind !== 'failed' && r.kind !== 'unread') : -1;
-  if (unmatched) out.splice(at < 0 ? out.length : at, 0, { kind: 'not_matched', words: older ? 'not matched since the last survey' : 'data classes not matched yet',
+  if (unmatched) out.push({ kind: 'not_matched', words: older ? 'not matched since the last survey' : 'data classes not matched yet',
     counts: b.state === 'match' || !('counts' in st) });
   for (const n of needs) if (n.not_published) out.push({ kind: 'not_published', ...ofNeed(n) });
   for (const n of needs) if (n.words === 'no description yet') out.push({ kind: 'no_description', ...ofNeed(n) });
   // W2c H2: what the card is listed for comes first. Out of date (or not published) on a resource nobody has taken on is
   // said after it, not as the reason.
-  return [...out.filter((r) => r.counts !== false), ...out.filter((r) => r.counts === false)];
+  const rank = (r) => (r.kind === 'failed' ? 0 : r.lead || r.kind === BUTTON_REASON[b.state] ? 1 : r.counts !== false ? 2 : 3);
+  return out.map((r) => [rank(r), r]).sort((x, y) => x[0] - y[0]).map(([, r]) => r);
 }
 
 /** The one reason line: the first reason. The rest are in the fold, whose words count them. */

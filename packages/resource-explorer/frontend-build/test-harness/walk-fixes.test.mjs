@@ -45,6 +45,22 @@ test('a card whose button is Match gives that as its reason, after a failure', a
   assert.deepEqual(sv.cardReasons({ ...card, last_run_failed: 'x' }).map((r) => r.kind), ['failed', 'not_matched', 'stale']);
 });
 
+test('for every button, the first reason is the one that button answers; only a failure comes before it', async () => {
+  const { sv } = await start();
+  const n = (words, more = {}) => ({ words, counts: true, link: null, ...more });
+  const needs = (mine) => [n('x could not be read', { could_not_read: true }), n('2 to review'), n('1 to publish'),
+    n('not published yet', { not_published: true }), n('no description yet')].map((x) => (x.words === mine ? { ...x, for_button: true } : x));
+  const FIRST = { overview: 'not surveyed yet', survey_again: 'stale: old', reimport: 'stale: old', match: 'data classes not matched yet',
+    review: '2 to review', publish: '1 to publish', attend: 'no description yet', could_not_read: 'x could not be read' };
+  for (const [state, words] of Object.entries(FIRST)) {
+    for (const counts of [true, false]) {
+      const card = { button: { state }, stale: { stale: true, why: 'old', counts }, numbers: [{ state: 'not_matched' }], needs_you: needs(words) };
+      assert.equal(sv.cardReasons(card)[0].words, words, `${state}, its age ${counts ? 'counts' : 'does not count'}`);
+      assert.deepEqual(sv.cardReasons({ ...card, last_run_failed: 'x' }).slice(0, 2).map((r) => r.words)[1], words, `${state} after a failure`);
+    }
+  }
+});
+
 test('the fold says how many more reasons it holds, once', async () => {
   const { document, sv } = await start();
   const el = document.createElement('div');
