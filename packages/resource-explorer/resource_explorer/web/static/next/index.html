@@ -84,17 +84,26 @@
   .no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
   .no-scrollbar::-webkit-scrollbar { display: none; }
 
+  /* Tables wider than the page: the sideways scroll bar is always drawn, so a cut-off last column reads as "more to
+     the right" (macOS hides it until something moves). */
+  [data-scope-tree]::-webkit-scrollbar, [data-scope-manifest-host]::-webkit-scrollbar, [data-od-results]::-webkit-scrollbar { height: 9px; }
+  [data-scope-tree]::-webkit-scrollbar-thumb, [data-scope-manifest-host]::-webkit-scrollbar-thumb, [data-od-results]::-webkit-scrollbar-thumb {
+    background: rgb(var(--c-rule-strong, 142 138 138)); border-radius: 5px;
+  }
+
   /* De-emphasis is glyph, weight and border style — never fading text
      toward the ground. Nothing in this file sets opacity on text, and this
      comment is here so the next person adding a "dim" role reads it first. */
 
   /* Hover is an accent tint, everywhere something is interactive. A tint
      rather than a colour change, so the element's own state (held, selected,
-     current) still reads underneath it. A button with a fill of its own keeps
-     it, and gets a ring instead (the tint would leave its words barely
-     readable); a disabled button does not answer the pointer at all. */
-  #app-grid button:hover:not(:disabled):not(.bg-accent), #intent-nav button:hover:not(:disabled), #perspective-row button:hover:not(:disabled) {
-    background-color: rgb(var(--c-accent, 182 130 53) / 0.12);
+     current) still reads underneath it. It is drawn OVER the button's own fill
+     and never replaces it, so the words on any filled button stay readable
+     and no fill has to be listed here. An accent-filled button gets a ring too,
+     because an accent tint does not show on it; a disabled button does not
+     answer the pointer at all. */
+  #app-grid button:hover:not(:disabled), #intent-nav button:hover:not(:disabled), #perspective-row button:hover:not(:disabled) {
+    background-image: linear-gradient(rgb(var(--c-accent, 182 130 53) / 0.12), rgb(var(--c-accent, 182 130 53) / 0.12));
   }
   #app-grid button.bg-accent:hover:not(:disabled) { box-shadow: 0 0 0 2px rgb(var(--c-accent, 182 130 53) / 0.4); }
 
