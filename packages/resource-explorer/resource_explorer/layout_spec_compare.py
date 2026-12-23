@@ -47,8 +47,8 @@ def _above(path: str) -> list[str]:
     return out
 
 
-def _explains(item: dict, finding: dict, patterns: dict, present: set) -> bool:
-    from resource_explorer.layout_compare import _accepted_everywhere
+def _explains(item: dict, finding: dict, patterns: dict, present: set, required_folders: dict) -> bool:
+    from resource_explorer.layout_compare import _accepted_everywhere, _name_matches
 
     what, path = str(item.get("item") or ""), _nfc(finding["path"])
     rule, status = finding.get("rule_id") or "", finding.get("status") or ""
@@ -63,11 +63,17 @@ def _explains(item: dict, finding: dict, patterns: dict, present: set) -> bool:
     if item.get("files") and item.get("folders"):
         return status == "unexpected" and _accepted_everywhere(path, item)
     if what.endswith(_CONTENTS):
-        # Only what such a folder requires is checked, so an item missing right in it is not explained.
+        # Only what such a folder requires is checked, so an item missing right in it is not explained, nor is anything
+        # in a folder it requires: Egeria looks inside that one.
         pattern = what.removesuffix(_CONTENTS)
-        inside = above[1:] if status == "missing" else above
-        return any(folder == "" if pattern == names.TOP_FOLDER else _matches(patterns, pattern, folder)
-                   for folder in inside)
+        top = pattern == names.TOP_FOLDER
+        key = names.TOP_FOLDER if top else f"{getattr(patterns.get(pattern), 'pattern', '')}/"
+        for folder in above[1:] if status == "missing" else above:
+            if folder != "" if top else not _matches(patterns, pattern, folder):
+                continue
+            child, _, deeper = path.removeprefix(f"{folder}/" if folder else "").partition("/")
+            return not (deeper and any(_name_matches(p, child) for p in required_folders.get(key, ())))
+        return False
     # "<pattern id> (<tokens>)": the pattern itself was left out, with everything below it.
     pattern = what.partition(" (")[0]
     return pattern in patterns and any(_matches(patterns, pattern, folder) for folder in [path, *above])
@@ -78,10 +84,11 @@ def _matches(patterns: dict, pattern_id: str, folder: str) -> bool:
     return bool(folder) and pattern is not None and pattern.match(folder) is not None
 
 
-def explained_by(finding: dict, not_carried: list[dict], patterns: dict, present: set) -> dict | None:
+def explained_by(finding: dict, not_carried: list[dict], patterns: dict, present: set,
+                 required_folders: dict | None = None) -> dict | None:
     """The not-carried item that explains this finding of Resource Explorer's own, or None. `patterns`: the profile's path
-    patterns by id; `present`: every path in the folder."""
-    return next((n for n in not_carried if _explains(n, finding, patterns, present)), None)
+    patterns by id; `present`: every path in the folder; `required_folders`: `Prepared.required_folders`."""
+    return next((n for n in not_carried if _explains(n, finding, patterns, present, required_folders or {})), None)
 
 
 def _partners(violation: dict, findings: list[dict]) -> list[int]:
@@ -131,19 +138,21 @@ def _own_row(finding: dict) -> dict:
 
 
 def group(violations: list[dict], check: layout_full_check.FullCheck, entries: list[str], *, not_carried: list[dict],
-          patterns: dict, profile_id: str, capped: bool) -> dict:
+          patterns: dict, profile_id: str, capped: bool, required_folders: dict | None = None) -> dict:
     """The groups: agree, disagreement, egeria_only, known_gap, and not_listed when Egeria's list was cut short."""
     from resource_explorer.layout_compare import pair_key
 
     present = {_nfc(e.removesuffix("\tsymlink")) for e in entries}
     agree, differ, only, paired = [], [], [], set()
     for violation in {pair_key(v): v for v in violations}.values():
+        if violation.get(names.VIOLATION_TYPE) in CONTENT_KINDS:
+            # Never paired: a finding of Resource Explorer's on the same file is about its name or place.
+            only.append({**_egeria_row(violation, [], profile_id), "only": "egeria", "why": CONTENT})
+            continue
         places = _partners(violation, check.findings)
         paired.update(places)
         row = _egeria_row(violation, [check.findings[i] for i in places], profile_id)
-        if violation.get(names.VIOLATION_TYPE) in CONTENT_KINDS:
-            only.append({**row, "resource_explorer": None, "only": "egeria", "why": CONTENT})
-        elif places:
+        if places:
             agree.append(row)
         elif check.why_not(violation) == layout_full_check.HIDDEN:
             only.append({**row, "only": "egeria", "why": layout_full_check.HIDDEN})
@@ -153,7 +162,7 @@ def group(violations: list[dict], check: layout_full_check.FullCheck, entries: l
     for i, finding in enumerate(check.findings):
         if i in paired:
             continue
-        item = explained_by(finding, not_carried, patterns, present)
+        item = explained_by(finding, not_carried, patterns, present, required_folders)
         if item is None:
             left.append(_own_row(finding))
             continue
@@ -184,13 +193,13 @@ def looked_note(egeria, entries: list[str]) -> str:
 
 
 def result(egeria, check: layout_full_check.FullCheck, here, *, not_carried: list[dict], patterns: dict,
-           profile_id: str) -> dict:
+           profile_id: str, required_folders: dict | None = None) -> dict:
     """The comparison of a specification survey, in the same form as `layout_compare.compare`'s."""
     from resource_explorer import layout_compare as lc
 
     capped = egeria.list_complete is False
     rows = group(egeria.findings, check, here.entries, not_carried=not_carried, patterns=patterns, profile_id=profile_id,
-                 capped=capped)
+                 capped=capped, required_folders=required_folders)
     rows["known_gap"], caught = lc.caught_elsewhere(rows["known_gap"], egeria.nested_rules)
     out = {"state": lc.COMPARED, "compared": True, "layout_model": "specification", "report_guid": egeria.report_guid,
            "surveyed_at": egeria.report_at, "enforcement_mode": egeria.enforcement_mode,

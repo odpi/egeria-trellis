@@ -131,7 +131,7 @@ def gather_and_compare(registry, slug: str, profile_id: str, *, walker=lc.walk, 
             template_now=prep.template, re_kept_findings=kept, re_check=re_check,
             not_carried=prep.not_carried, hints_for=hints_for or hints_for_profile(profile_id), walker=walk_and_keep,
             full_check=full_check_for_profile(profile_id), specification_not_carried=prep.specification_not_carried(),
-            patterns=patterns_of_profile(profile_id), profile_id=profile_id)
+            patterns=patterns_of_profile(profile_id), profile_id=profile_id, required_folders=prep.required_folders())
     row["re_fingerprint"] = walked.get("fingerprint", "")
     row.update(state=result["state"], compared_at=_now_iso(), counts=result.get("counts") or {}, result=result)
     registry.record_layout_comparison(slug, profile_id, {**row, "counts_json": row["counts"],

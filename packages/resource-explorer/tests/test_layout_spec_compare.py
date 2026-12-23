@@ -141,9 +141,10 @@ def violation(kind, path, pattern="", rule="made-up:R") -> dict:
     return {"violationType": kind, "offendingPath": path, "expectedPattern": pattern, "ruleId": rule}
 
 
-def group(violations=(), findings=(), entries=(), *, not_carried=(), patterns=None, seen=(), capped=False) -> dict:
+def group(violations=(), findings=(), entries=(), *, not_carried=(), patterns=None, seen=(), capped=False,
+          required_folders=None) -> dict:
     return sc.group(list(violations), check_of(findings, seen), list(entries), not_carried=list(not_carried),
-                    patterns=patterns or {}, profile_id="made-up", capped=capped)
+                    patterns=patterns or {}, profile_id="made-up", capped=capped, required_folders=required_folders)
 
 
 @pytest.mark.parametrize("kind", ["UNEXPECTED_DIRECTORY", "UNEXPECTED_FILE", "MISNAMED", "TOO_MANY"])
@@ -171,6 +172,13 @@ def test_findings_about_what_is_inside_a_file_are_only_egerias(kind):
     assert [r["why"] for r in out["egeria_only"]] == ["content"] and not out["disagreement"]
 
 
+def test_a_finding_on_the_same_file_as_a_content_one_is_still_shown():
+    out = group([violation(sc.CONTENT_KINDS[0], "a/x.json", "Name")], [own("a/x.json", "misnamed", "NG-a")],
+                seen=["a", "a/x.json"])
+    assert [r["why"] for r in out["egeria_only"]] == ["content"]
+    assert [(r["offendingPath"], r["only"]) for r in out["disagreement"]] == [("a/x.json", "resource_explorer")]
+
+
 def test_hidden_is_only_egerias_and_allowed_is_a_difference():
     out = group([violation("UNEXPECTED_FILE", "a/x"), violation("UNEXPECTED_FILE", "build/y")], seen=["a", "a/x"])
     assert [(r["offendingPath"], r["why"]) for r in out["egeria_only"]] == [("build/y", "hidden")]
@@ -185,8 +193,8 @@ def test_the_layout_a_rule_came_from_is_named_only_when_it_is_another():
 
 # ── which item explains a finding ─────────────────────────────────────────────────────────────────────────────────────
 class Pattern:
-    def __init__(self, *paths):
-        self.paths = paths
+    def __init__(self, *paths, pattern=""):
+        self.paths, self.pattern = paths, pattern
 
     def match(self, path):
         return {} if path in self.paths else None
@@ -218,6 +226,33 @@ def test_a_folder_whose_contents_are_not_judged_explains_what_is_in_it_but_not_w
     out = group(findings=findings, not_carried=[item], patterns=patterns)
     assert [g["path"] for g in out["known_gap"]] == ["t/deep/needed", "t/stray"]
     assert [r["offendingPath"] for r in out["disagreement"]] == ["t/needed", "u/stray"]
+
+
+@pytest.mark.parametrize("item, pattern, folder_key, top", [("PG-t contents", Pattern("t", pattern="t"), "t/", "t/"),
+                                                             (". contents", None, ".", "")])
+def test_what_is_in_a_required_folder_is_checked_so_it_is_not_explained(item, pattern, folder_key, top):
+    findings = [own(f"{top}data/needed"), own(f"{top}other/needed")]
+    out = group(findings=findings, not_carried=[{"item": item, "what": "w"}], patterns={"PG-t": pattern} if pattern else {},
+                required_folders={folder_key: ["data"]})
+    assert [r["offendingPath"] for r in out["disagreement"]] == [f"{top}data/needed"]
+    assert [g["path"] for g in out["known_gap"]] == [f"{top}other/needed"]
+
+
+def test_the_required_folders_are_read_from_the_specification():
+    from types import SimpleNamespace as Made
+
+    from resource_explorer import layout_publish as lp
+
+    made = Made(segments=[{"key": "t/data/", "segmentType": "directory", "namePattern": "data"},
+                          {"key": "t/a.txt", "segmentType": "file", "namePattern": "a.txt"},
+                          {"key": "t/other/", "segmentType": "directory", "namePattern": "other"}],
+                rules=[{"kind": "required", "folder": "t/", "segment": "t/data/"},
+                       {"kind": "required", "folder": "t/", "segment": "t/a.txt"},
+                       {"kind": "allowed", "folder": "t/", "segment": "t/other/"}])
+    prep = lp.Prepared.__new__(lp.Prepared)
+    prep.specification, prep.bases = made, []
+    assert prep.required_folders() == {"t/": ["data"]}
+    assert lp.prepare("cae-sweep").required_folders(), "a shipped specification's own rules have the form read here"
 
 
 def test_a_pattern_left_out_explains_everything_below_it():

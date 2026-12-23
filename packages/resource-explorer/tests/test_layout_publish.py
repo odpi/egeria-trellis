@@ -762,3 +762,15 @@ def test_when_the_model_is_not_known_the_specifications_list_is_given(cae):
     assert lp.profile_state(cae, folder_guid="", gateway=None, record=None)["not_carried"] == want
     out = lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=unsure)
     assert out.state == lp.PARTLY and out.not_carried == want and unsure.writes == []
+
+
+def test_the_lists_of_the_layouts_a_profile_extends_are_given_too_and_each_item_once(cae):
+    import dataclasses
+    from types import SimpleNamespace as Made
+
+    shared = {"gap": 5, "item": "RQ-both", "what": "a reason"}
+    own = Made(publishable=True, not_judged=[], not_carried=[shared])
+    base = Made(publishable=True, not_judged=["runs/"], not_carried=[
+        shared, {"gap": 5, "item": "RQ-base", "what": "a reason"}, {"gap": 9, "item": "PG-run contents", "what": "a reason"}])
+    prep = dataclasses.replace(cae, specification=own, bases=[("base-study", base)])
+    assert lp.will_not_check(prep, True) == [f"runs/: {lp.NOT_INSIDE_WORDS}", "RQ-both: a reason", "RQ-base: a reason"]
