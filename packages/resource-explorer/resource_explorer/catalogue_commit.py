@@ -1575,13 +1575,13 @@ def build_preview(registry, slug: str, view: dict, gateway: CatalogueGateway | N
     except Exception as exc:  # noqa: BLE001 -- unread, said as unread, never as "none chosen"
         log.warning("commit preview: the publish table of %s could not be read: %s", slug, exc)
         lines.append({"id": "declared_measures", "mechanism": 0,
-                      "text": "the declared measures you chose could not be read; the press will try again"})
+                      "text": "the declared measures could not be read; the press will try again"})
     lap("declared_measures")
     if declared_n:
         word = "measure" if declared_n == 1 else "measures"
         lines.append({"id": "declared_measures", "mechanism": 0, "count": declared_n, "text": (
-            f"{declared_n} declared {word} you chose on Describe go inside RE's survey report, each read back by name"
-            if own else f"{declared_n} declared {word} you chose on Describe are not sent: RE has no survey report "
+            f"{declared_n} declared {word} not kept in Resource Explorer on Describe go inside RE's survey report, each read back by name"
+            if own else f"{declared_n} declared {word} not kept in Resource Explorer on Describe are not sent: RE has no survey report "
                         "of its own to carry them · run a survey first")})
 
     # S19: the database itself is archived and unconfirmed (or a confirmation went stale, or it could not be checked):

@@ -482,6 +482,12 @@ As of, Confidence, Scope, Writes as, Choice and State. The As of column names bo
   until Keep in RE`, and `changed since published · … · the next commit sends the new value`.
 - **File systems** now publish too (2026-10-29), as described next.
 
+**Results go to Egeria unless held back.** **Decision (project owner, 2026-12-23):** a measure that can be published
+goes with the next Publish unless someone chose Keep in RE for it. Three kinds of row start as Keep in RE and go only when
+chosen: the first and last dates that Coverage Signals finds in the data, and every measure of an installed analysis package
+(`publish_table.default_choice`). A choice someone made before this rule stands. The older text below says "chosen
+measures" for the rows that go.
+
 **File systems publish their chosen measures (2026-10-29).** The owner ruled on 2026-10-28 that a file system's
 measures wait for a survey report of RE's own for file systems; the Files steps built it (#905), and the wait is lifted.
 

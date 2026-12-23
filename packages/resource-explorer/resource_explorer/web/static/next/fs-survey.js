@@ -91,7 +91,7 @@ export const FOLDER_SURVEY_WORDS = {
   attachHelp: "Creates the root folder's asset in Egeria as you; Egeria's Folder Survey acts on that asset.",
   pressNoAssetHelp: 'Off: Egeria has no asset for this folder yet, so its Folder Survey has nothing to act on. Attach the root folder to Egeria first, then run it.',
   publish: 'Publish on Curate ›',
-  publishHelp: "Opens Curate, where this file system's one Publish sends the stored survey and the measures you chose.",
+  publishHelp: "Opens Curate, where this file system's one Publish sends the stored survey and every result you have not kept here.",
   publishing: 'Publishing…',
   led: (who) => `led by ${who}`,
   noLead: 'no one can be named to lead yet',
@@ -110,8 +110,8 @@ export const FOLDER_SURVEY_WORDS = {
   measureBeside: 'Detail every file',
   measureBesideHelp: "Reads what Egeria's survey does not keep: a row for each file, owners and README heads; no content hash. Stores them here; publishes nothing.",
   measuringBeside: 'Detailing every file…',
-  // C3: chosen on Curate, not on the report yet: said on the published line, never as a list (the table has the rows).
-  measuresPending: (n) => `${n} chosen measure${n === 1 ? '' : 's'} not on the report yet`,
+  // C3: goes with the next Publish (Curate's table), not on the report yet: said on the published line, never as a list (the table has the rows).
+  measuresPending: (n) => `${n} result${n === 1 ? '' : 's'} not on the report yet`,
   measuresHeading: 'File detail',
   measuresBy: (date, led) => `measured by Resource Explorer${date ? ` · ${date}` : ''}${led === 'egeria' ? " · beside Egeria's Folder Survey" : ''}`,
   noMeasures: 'not measured yet',

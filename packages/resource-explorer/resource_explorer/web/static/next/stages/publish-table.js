@@ -59,26 +59,31 @@ const cue = (stateKey, word, title = '') => {
 
 const when = (iso) => String(iso || '').slice(0, 16).replace('T', ' ');
 
-/** Publish | Keep in RE, the pressed half marked. Publish is disabled when the row cannot publish (the reason is its
+/** Goes to Egeria | Keep in RE, the one in force marked (the person's own choice, else the default). They read as a
+ *  choice, a filled or an empty circle and a word, never as a button that publishes: nothing is sent from this table. Publish is disabled when the row cannot publish (the reason is its
  *  title and the line under the row); both are disabled for someone not signed in. */
 function selectorHtml(r, signedIn, entityType = 'database') {
-  const chosen = (r.choice && r.choice.choice) || '';
+  const chosen = (r.choice || r.default || {}).choice || '';
   // The pressed half and the other are two literal class strings (no class interpolation, for the coverage check).
   const half = (choice, label, disabled, title) => `<button type="button" data-publish-choice="${choice}"
     aria-pressed="${chosen === choice ? 'true' : 'false'}" title="${esc(title)}"
     class="${chosen === choice
-    ? 'cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[2px] text-caveat text-accent-ink disabled:cursor-default disabled:opacity-60'
-    : 'cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink hover:border-accent disabled:cursor-default disabled:opacity-60'}"${disabled ? ' disabled' : ''}>${label}</button>`;
+    ? 'cursor-pointer bg-transparent p-0 text-caveat text-ink disabled:cursor-default'
+    : 'cursor-pointer bg-transparent p-0 text-caveat text-ink-muted hover:text-accent-ink disabled:cursor-default'}"${disabled ? ' disabled' : ''}><span class="font-glyph" aria-hidden="true">${chosen === choice ? '●' : '○'}</span> ${label}</button>`;
   const press = entityType === 'filesystem' ? 'the page\'s one Publish' : 'Publish on Contents';
-  const pubTitle = r.publishable ? `Publish ${r.measure} with ${press}` : r.why_not;
-  return `<span class="inline-flex gap-s1" role="group" aria-label="Publish or keep ${esc(r.measure)}">
-    ${half('publish', 'Publish', !signedIn || !r.publishable, signedIn ? pubTitle : SIGN_IN_WORDS)}
+  const pubTitle = r.publishable ? `Send ${r.measure} with ${press}` : r.why_not;
+  return `<span class="inline-flex flex-wrap gap-s2" role="group" aria-label="Send or keep ${esc(r.measure)}">
+    ${half('publish', 'Goes to Egeria', !signedIn || !r.publishable, signedIn ? pubTitle : SIGN_IN_WORDS)}
     ${half('keep', 'Keep in RE', !signedIn, signedIn ? 'Keep this measure in Resource Explorer only' : SIGN_IN_WORDS)}</span>`;
 }
 
-/** Who chose, when; or "not chosen · stays in RE". */
+/** Who chose, when; or what happens to a row nobody chose for, and why when it stays. */
 function choiceLineHtml(r) {
-  if (!r.choice) return '<span class="text-provenance text-ink-muted" data-choice-line>not chosen · stays in RE</span>';
+  if (!r.choice) {
+    const d = r.default || {};
+    const words = r.goes ? 'will publish' : `stays in RE${d.why ? ` · ${d.why}` : ''} · choose Goes to Egeria to send it`;
+    return `<span class="text-provenance text-ink-muted" data-choice-line>${esc(words)}</span>`;
+  }
   const word = r.choice.choice === 'publish' ? 'will publish' : 'kept in RE';
   const standing = r.choice.standing ? ` · <span data-choice-standing>${esc(r.choice.standing)}</span>` : '';
   return `<span class="text-provenance text-ink-muted" data-choice-line>${esc(word)} · ${esc(r.choice.by)} · ${esc(when(r.choice.at))}${standing}</span>`;
@@ -214,7 +219,7 @@ export function publishTableHtml(table, signedIn, entityType = 'database') {
   const rest = table.rows.filter(nothingToDecide);
   return `${head}
     <div class="text-caveat text-ink-muted" data-publish-table-press>${esc(table.press || '')}
-      · <span class="tnum" data-publish-table-chosen>${n}</span> chosen to publish
+      · <span class="tnum" data-publish-table-chosen>${n}</span> will publish
       ${entityType === 'database' ? '· <button type="button" data-publish-table-goto="curate_contents" class="cursor-pointer bg-transparent p-0 text-accent-ink underline">Contents ›</button>' : ''}
       ${signedIn ? '' : `· <span>${esc(SIGN_IN_WORDS)}</span>`}</div>
     <div data-publish-table-state="read">${shown.length ? gridHtml(shown, signedIn, entityType, 'publish-table-choice-first') : ''}
@@ -264,7 +269,7 @@ function bindRow(el, tr, slug, entityType, table, signedIn) {
       const saved = await setPublishChoice(entityType, slug, row.analysis_id, row.measure, b.dataset.publishChoice);
       if (!el.isConnected) return;
       Object.assign(row, saved);
-      table.chosen = table.rows.filter((r) => r.publishable && r.choice && r.choice.choice === 'publish').length;
+      table.chosen = table.rows.filter((r) => r.goes).length;
       const fresh = el.ownerDocument.createElement('tbody');
       fresh.innerHTML = rowHtml(row, signedIn, entityType);
       const next = fresh.firstElementChild;

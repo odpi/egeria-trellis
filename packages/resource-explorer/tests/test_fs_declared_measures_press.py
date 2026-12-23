@@ -67,8 +67,9 @@ def test_a_measure_the_report_read_does_not_show_is_sent_not_read_back(api, regi
 
 
 @pytest.mark.usefixtures("signed_in_caller")
-def test_nothing_chosen_sends_and_records_nothing(api, registry, tmp_path, monkeypatch):
+def test_with_everything_kept_nothing_is_sent_or_recorded(api, registry, tmp_path, monkeypatch):
     client, headers = api
+    monkeypatch.setattr(pt, "default_choice", lambda entry, measure: (pt.KEEP, ""))
     _re_led_walk(client, headers, registry, tmp_path)
     _fake_surveyor(monkeypatch, landed=None)
     body = client.post("/api/filesystems/walkme/folder-survey/publish", headers=headers).json()

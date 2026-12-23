@@ -77,6 +77,22 @@ CHOICE_KIND = "measure"
 PUBLISH, KEEP = "publish", "keep"
 CHOICES = (PUBLISH, KEEP)
 
+#: Results go to Egeria unless held back (project owner, 2026-12-23): a row nobody chose for is sent, except these.
+#: These two are dates found in the data itself, not counts or names of it.
+HELD_BACK = {(a, m): "a date from the data itself" for a, m in
+             (("coverage_signals", "coverage_start"), ("coverage_signals", "coverage_end"))}
+HELD_PACKAGE_WORDS = "from an installed analysis package"
+
+
+def default_choice(entry, measure: str) -> tuple[str, str]:
+    """(PUBLISH or KEEP, why it is kept) for a row nobody chose for."""
+    if (entry.id, measure) in HELD_BACK:
+        return KEEP, HELD_BACK[entry.id, measure]
+    if getattr(entry, "provided_by", None):          # the one condition that keeps installed packages' results in RE
+        return KEEP, HELD_PACKAGE_WORDS
+    return PUBLISH, ""
+
+
 #: Proof rows (`catalogue_commit_proofs`, node_kind `measure`, schema_name = analysis id, table_name = measure).
 NODE_MEASURE = "measure"
 #: A file system's measure proofs. `catalogue_commit_proofs` is keyed by slug alone, so a file system's rows carry their
@@ -86,10 +102,10 @@ P_MEASURE_READ_BACK = "measure_read_back"
 P_MEASURE_NOT_READ_BACK = "measure_not_read_back"
 
 #: What the table says about where the press is.
-PRESS_WORDS = "chosen measures go with the page's one Publish: the commit on Contents"
+PRESS_WORDS = "results go to Egeria unless you keep them here, with the page's one Publish: the commit on Contents"
 #: Where a file system's chosen measures go: Resource Explorer's own file-system survey report (the owner's answer 3),
 #: sent by the page's one Publish (`web/routes/filesystems._publish_the_rest`).
-FS_PRESS_WORDS = ("chosen measures go inside Resource Explorer's own file-system survey report, with the page's one "
+FS_PRESS_WORDS = ("results go to Egeria unless you keep them here, inside Resource Explorer's own file-system survey report, with the page's one "
                   "Publish, each read back by name")
 #: Any other kind has no survey report to carry measures.
 NOT_FOR_KIND_WORDS = "this kind of resource has no survey report of Resource Explorer's own to carry measures"
@@ -410,23 +426,15 @@ def published_states(registry, slug: str, entity_type: str = "database") -> dict
 
 
 def pending_for_report(registry, slug: str, report_guid: str) -> list[str]:
-    """The locators of a file system's chosen measures that the walk's report (`report_guid`) does not yet hold: chosen
-    Publish, publishable now, and without a read-back proof against THAT report. "" for no report: nothing is pending
-    on a walk that was never published (its own Publish says so). The cheap read (the choices and the proofs) comes
-    first; the table is built only when something might be pending."""
+    """The locators of a file system's measures that go (`chosen_rows`) and that the walk's report (`report_guid`) does
+    not yet hold: without a read-back proof against THAT report. "" for no report: nothing is pending on a walk that was
+    never published (its own Publish says so). Read for a card, so it never asks Egeria."""
     if not report_guid:
         return []
-    chosen = [loc for loc, ev in current_choices(registry, "filesystem", slug).items() if ev.get("choice") == PUBLISH]
-    if not chosen:
-        return []
     proofs = published_states(registry, slug, "filesystem")
-    maybe = [loc for loc in chosen
-             if not (proofs.get(loc) and proofs[loc].get("proof") == P_MEASURE_READ_BACK
-                     and proofs[loc].get("target_guid") == report_guid)]
-    if not maybe:
-        return []
-    live = {r["locator"] for r in chosen_rows(registry, "filesystem", slug)}
-    return [loc for loc in maybe if loc in live]
+    held = {loc for loc, p in proofs.items()
+            if p.get("proof") == P_MEASURE_READ_BACK and p.get("target_guid") == report_guid}
+    return [r["locator"] for r in chosen_rows(registry, "filesystem", slug, ask=False) if r["locator"] not in held]
 
 
 def _published_word(proof: dict | None, value, as_of) -> dict:
@@ -529,9 +537,10 @@ def read_back_from_egeria(value: dict, held=None) -> dict | None:
             "words": f"surveyed by {who} · already in Egeria via its own survey report {guid[:8]}"}
 
 
-def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: list | None = None) -> dict:
+def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: list | None = None,
+               ask: bool = True) -> dict:
     """The table for one resource. Read-only. Egeria is asked one thing: whether it still holds a report that a row's
-    number was read from or sent in (`report_held`). `entries` overrides the catalogue (tests,
+    number was read from or sent in (`report_held`); `ask=False` does not ask, and such a row claims nothing. `entries` overrides the catalogue (tests,
     and a step declared but not yet in the generated catalogue)."""
     from resource_explorer import read_memo
     from resource_explorer.declared_context import (
@@ -551,7 +560,7 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
 
     def report_now(guid: str, at: str) -> str:
         if (guid, at) not in asked:
-            asked[guid, at] = report_held.held(registry, entity_type, slug, guid, at)
+            asked[guid, at] = report_held.held(registry, entity_type, slug, guid, at) if ask else report_held.UNREAD
         return asked[guid, at]
 
     rows = []
@@ -716,6 +725,10 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                                  if ch and ch.get("choice") else None)
                 if row["choice"] and row["choice"]["choice"] == PUBLISH:
                     row["choice"]["standing"] = standing_words(entity_type)
+                default, why_kept = default_choice(entry, m.name)
+                row["default"] = {"choice": default, "why": why_kept}
+                #: What the next Publish does with this row: the person's own choice, else the default.
+                row["goes"] = row["publishable"] and (row["choice"] or row["default"])["choice"] == PUBLISH
                 row["published"] = _published_word(proofs.get(loc), row.get("value"), as_of)
                 if entity_type == "filesystem":
                     # TR-87: its own write, apart from the Publish / Keep choice above: a row that reads "Keep in RE
@@ -723,21 +736,20 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                     from resource_explorer.fs_findings import offer_for
 
                     row["request_action"] = offer_for(registry, slug, step, m.name)
-                if (row["published"]["state"] == "changed" and row["publishable"]
-                        and (row["choice"] or {}).get("choice") == PUBLISH):
+                if row["published"]["state"] == "changed" and row["goes"]:
                     row["published"]["words"] += " · the next commit sends the new value"
                 rows.append(row)
-    chosen = [r for r in rows if r["publishable"] and (r["choice"] or {}).get("choice") == PUBLISH]
+    chosen = [r for r in rows if r["goes"]]
     return {"entity_type": entity_type, "slug": slug, "rows": rows, "chosen": len(chosen),
             "press": (PRESS_WORDS if entity_type == "database"
                       else FS_PRESS_WORDS if entity_type == "filesystem" else NOT_FOR_KIND_WORDS)}
 
 
 def chosen_rows(registry, entity_type: str, slug: str, **kw) -> list[dict]:
-    """The rows the next press sends: publishable and chosen Publish. ONE source for the table's count and the
+    """The rows the next press sends: publishable and not kept in RE. ONE source for the table's count and the
     press (`annotations_for`), so what the table says goes out is what goes out."""
     return [r for r in build_rows(registry, entity_type, slug, **kw)["rows"]
-            if r["publishable"] and (r["choice"] or {}).get("choice") == PUBLISH]
+            if r["goes"]]
 
 
 # ── the choice ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -765,6 +777,14 @@ def save_choice(registry, entity_type: str, slug: str, *, analysis_id: str, meas
 
 
 # ── the press ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+def _sent_words(row: dict) -> str:
+    """The value in an annotation's summary. A reach check's own sentence names the folder's path on this machine, so
+    Egeria gets the state in plain words; the sentence stays on Resource Explorer's page."""
+    if row["analysis_id"] == "resource_reachability":
+        return str(row["value"]).replace("_", " ")
+    return row["value_words"]
+
 
 def annotation_for(row: dict):
     """The annotation a chosen row writes as. Every route says the same things about itself (`declaredRoute`, the
@@ -804,7 +824,7 @@ def annotation_for(row: dict):
     if row.get("coverage"):
         extra[COVERAGE_PROPERTY] = row["coverage"]
     common = {
-        "summary": (f"{row['analysis']} · {row['measure']}: {row['value_words']}"
+        "summary": (f"{row['analysis']} · {row['measure']}: {_sent_words(row)}"
                     f"{' · ' + row['coverage'] if row.get('coverage') else ''} · as of {row['as_of']}"),
         "analysis_step": row["analysis_id"], "annotation_type_name": row["measure"].replace("_", " ").title(),
         "explanation": f"Declared measure '{row['measure']}' of {row['analysis']}, published from Curate's table "
