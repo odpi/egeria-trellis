@@ -290,3 +290,25 @@ def test_a_kept_re_check_gives_the_count_and_its_run(api, registry, tree, layout
     body = client.post(f"{BASE}/layout-compare", headers=headers, json={"profile_id": PROFILE}).json()
     assert body["counts"]["known_gap"] == 1 and body["result"]["known_gap"][0]["gap"] == 13
     assert body["result"]["re_check"] == {"state": lc.RE_CHECKED, "run_id": run, "words": ""}
+
+
+@pytest.mark.usefixtures("signed_in_caller", "reach_egeria")
+def test_a_specification_survey_is_compared_with_the_full_check_and_kept(api, registry, tree, no_egeria, monkeypatch):
+    client, headers, _ = api
+    _choose_and_publish(registry)
+    prep = lp.prepare(PROFILE)
+    row = conformance_row(CASE, layout_qn="")
+    props = row["detail"]["json_properties"]
+    props.pop("layoutStandard", None)
+    props.update(layoutSpecification=prep.specification_qn, uncheckedCount=0)
+    Stored(monkeypatch, registry, {REPORT: [row, fingerprint_row(lc.walk(str(tree)).fingerprint)]}, REPORT)
+    r = client.post(f"{BASE}/layout-compare", headers=headers, json={"profile_id": PROFILE})
+    assert r.status_code == 200, r.text
+    (kept,) = client.get(f"{BASE}/layout-compare").json()["profiles"]
+    result = kept["result"]
+    assert kept["state"] == lc.COMPARED and result["layout_model"] == "specification"
+    assert result["layout_specification"] == prep.specification_qn and result["counts"]["agree"] == 3
+    # Egeria's saved result is of the older layout, which has no conditional requirement: the specification has these two,
+    # so nothing in its own list explains them away.
+    assert [(d["only"], d["resource_explorer"]["rule_id"]) for d in result["disagreement"]] == [
+        ("resource_explorer", "RQ-dp-kpis"), ("resource_explorer", "RQ-dp-deck")]

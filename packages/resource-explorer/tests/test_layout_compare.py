@@ -778,16 +778,16 @@ def test_a_template_survey_reads_as_the_template_model():
     assert eg.layout_model == "template" and eg.unchecked_count is None
 
 
-def test_a_specification_survey_is_shown_alone_never_compared_and_says_why(tmp_path):
+def test_a_specification_survey_with_no_fingerprint_is_shown_alone_and_says_why(tmp_path):
     def walker(root):
-        raise AssertionError("Resource Explorer's own check must not run against a specification")
+        raise AssertionError("with no fingerprint there is nothing to compare the folder with")
 
     eg = lc.read_egeria(spec_report(), report_guid="r-spec", report_at="2026-12-19T22:00:00Z")
     re_qn = "TrellisRE::DirectorySchemaType::cae-sweep::0.3.0::abcd1234"
     out = lc.compare(published=True, reach="both", egeria=eg, has_survey=True, root=str(tmp_path),
                      layout_qualified_name=re_qn, walker=walker)
     assert out["state"] == lc.SPECIFICATION and out["compared"] is False
-    assert "not compared" in out["words"] and "older layout model" in out["words"]
+    assert "Not comparable" in out["words"] and out["reason_state"] == lc.NO_FINGERPRINT
     assert "agree" not in out and "disagreement" not in out
     assert out["by_violation_type"]["MISNAMED"] == 2 and out["by_violation_type"]["MISSING_CONTENT_FIELD"] == 1
     assert set(out["by_violation_type"]) == set(lc.names.SPECIFICATION_VIOLATION_TYPES)   # all eight, 0 = none found

@@ -424,10 +424,11 @@ export const COMPARE_WORDS = {
   signIn: 'sign in to compare',
   asOf: (when, report) => `as of ${when || 'a time not recorded'}${report ? ` · Egeria's survey of ${report}` : ''} · a past result, not the folder now`,
   egeriaOnly: { incomplete: 'Only Egeria reports this: the published layout is incomplete',
-    hidden: 'Only Egeria reports this: this layout tells Resource Explorer to leave it out' },
+    hidden: 'Only Egeria reports this: this layout tells Resource Explorer to leave it out',
+    content: "Only Egeria reports this: Resource Explorer doesn't look inside files here" },
   agree: 'Agree', knownGap: 'Known gap', disagreement: 'Disagreement',
   show: (n) => `show ${num(n)}`,
-  egeriaScore: (s) => `Egeria's score ${s.score == null ? '–' : num(s.score)} (${num(s.checked)} checked, ${num(s.violations)} violations)`,
+  egeriaScore: (s) => `Egeria's score ${s.score == null ? '–' : num(s.score)} (${num(s.checked)} checked, ${s.unchecked == null ? '' : `${num(s.unchecked)} not checked, `}${num(s.violations)} violations)`,
   reScore: (s) => `Resource Explorer's parity score ${s.score == null ? '–' : num(s.score)} (${num(s.checked)} checked, ${num(s.violations)} violations)`,
   /** RE's own check (its profile's own rules), which neither score above is: said beside them so the two screens'
    *  numbers are not read as one. Only from a kept run that checked this profile; never a zero filled in. */
@@ -449,7 +450,7 @@ export const COMPARE_WORDS = {
   prereqAsk: (why) => `${why}. Egeria's folder survey runs first, then Resource Explorer waits for its report (usually a few `
     + 'minutes) and compares. Egeria writes a new survey report; Compare writes nothing to Egeria.',
   prereqYes: 'Survey, then compare',
-  /** Egeria's 0583 model: its findings on their own. "Conforms" is said only of a survey that checked a layout and found
+  /** Egeria's 0583 model, when it could not be compared: its findings on their own. "Conforms" is said only of a survey that checked a layout and found
    *  nothing; "no layout" (nothing bound, or no layout check) has its own words and is never a score. */
   specConforms: (s) => `Egeria: conforms · no violations in ${num(s.checked)} checks`
     + (s.unchecked ? ` (${num(s.unchecked)} not checked)` : ''),
@@ -515,7 +516,7 @@ function egeriaOnlyHtml(r) {
   const full = r.full_check || {};
   if (full.state === 'not_run') return `<div class="text-state-warn" data-fs-compare-full-not-run>${esc(full.words || '')}</div>`;
   return Object.entries(COMPARE_WORDS.egeriaOnly).map(([why, label]) => {
-    const rows = (r.egeria_only || []).filter((x) => (x.why === 'hidden' ? 'hidden' : 'incomplete') === why).map(({ only, ...x }) => x);
+    const rows = (r.egeria_only || []).filter((x) => (x.why in COMPARE_WORDS.egeriaOnly ? x.why : 'incomplete') === why).map(({ only, ...x }) => x);
     return rows.length ? compareListHtml(`egeria_only_${why}`, label, rows) : '';
   }).join('');
 }
@@ -564,7 +565,9 @@ function compareRowHtml(p, { signedIn, busy }) {
     ? `<div class="text-state-warn" data-fs-compare-scores-not-here>${esc(W.scoresNotHere)}</div>` : '';
   const scoreLines = `<div class="ml-s3 text-provenance" data-fs-compare-scores>${notHere}
       <div data-fs-compare-score="egeria">${esc(W.egeriaScore(scores.egeria || {}))}${formula(scores.egeria)}</div>
-      <div data-fs-compare-score="resource_explorer">${esc(W.reScore(scores.resource_explorer_parity || {}))}${formula(scores.resource_explorer_parity)}</div>${ownCheck}</div>`;
+      ${scores.resource_explorer_parity ? `<div data-fs-compare-score="resource_explorer">${esc(W.reScore(scores.resource_explorer_parity))}${formula(scores.resource_explorer_parity)}</div>` : ''}${ownCheck}
+      ${r.looked_note ? `<div class="text-state-warn" data-fs-compare-note="looked_note">${esc(r.looked_note)}</div>` : ''}
+      ${r.layout_specification ? `<div class="text-ink-muted" data-fs-compare-spec-layout>${esc(W.specLayout(r.layout_specification))}</div>` : ''}</div>`;
   const notes = ['layout_note', 'count_note', 'cross_check_note'].filter((k) => r[k])
     .map((k) => `<div class="ml-s3 text-provenance text-state-warn" data-fs-compare-note="${k}">${esc(r[k])}</div>`).join('');
   const lists = `<div class="ml-s3 text-provenance" data-fs-compare-lists>
@@ -572,8 +575,8 @@ function compareRowHtml(p, { signedIn, busy }) {
   return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}${asOf}${lists}${scoreLines}${notes}${controls}</div>`;
 }
 
-/** A survey of Egeria's folder layout specification (0583): Egeria's findings alone, never paired with Resource Explorer's
- *  own check (which is of the older layout model, as the words say). Every kind is listed with its count, 0 included,
+/** A survey of Egeria's folder layout specification (0583) that could not be compared: Egeria's findings alone, and the
+ *  words say why. Every kind is listed with its count, 0 included,
  *  since such a survey checks each one. */
 function specificationRowHtml(p, r, head, asOf, controls) {
   const W = COMPARE_WORDS;
@@ -594,7 +597,8 @@ function specificationRowHtml(p, r, head, asOf, controls) {
       ${capped ? `<div class="text-state-warn" data-fs-compare-listed-of>${esc(W.listedOf(findings.length, total))}</div>` : ''}
       ${byType && total != null ? `<details data-fs-compare-spec-types><summary class="cursor-pointer"><span class="text-ink">${esc(capped ? W.specByTypeOf(findings.length) : W.specByType)}</span></summary><ul class="ml-s3 list-none">${byType}</ul></details>` : ''}
       ${findings.length || total === 0 ? compareListHtml('egeria_findings', W.specFindings, rows) : ''}
-      <div class="text-ink-muted" data-fs-compare-words>${esc(r.words || '')}</div></div>${controls}</div>`;
+      <div class="text-ink-muted" data-fs-compare-words>${esc(r.words || '')}</div>
+      ${COMPARE_SURVEY_STATES.has(r.reason_state) ? `<div class="text-ink-muted" data-fs-compare-run-survey>${esc(W.runSurvey)}</div>` : ''}</div>${controls}</div>`;
 }
 
 /** The "Compare with Egeria" part of the layout section: one row per chosen profile, from the STORED comparison (as of

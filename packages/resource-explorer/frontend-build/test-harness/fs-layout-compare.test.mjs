@@ -290,7 +290,7 @@ test('nothing is drawn for caught findings when there are none', async () => {
 });
 
 // ── Egeria's folder layout specification (0583): its findings alone, "conforms" apart from "no layout" ───────────────
-const SPEC_WORDS = "Egeria's findings on their own: Egeria checked this folder against its folder layout specification, and Resource Explorer's own layout check is of the older layout model, so the two are not compared";
+const SPEC_WORDS = "Egeria's findings on their own: Egeria checked this folder against its folder layout specification. Not comparable: the folder has changed since Egeria's survey (2026-12-20): run Egeria's folder survey again";
 const KINDS = ['MISSING_REQUIRED', 'UNEXPECTED_FILE', 'UNEXPECTED_DIRECTORY', 'TOO_MANY', 'MISNAMED', 'MISSING_CONTENT_FIELD',
   'INVALID_CONTENT_VALUE', 'UNREADABLE_CONTENT'];
 const specRow = (findings) => ({ profile_id: 'alpha-sweep', stored: true, profile_version: '1.0', state: 'specification',
@@ -320,7 +320,7 @@ test('a specification survey with violations: Egeria alone, every kind counted, 
   assert.deepEqual(listed, ['campaign=x/run-7.dat · MISNAMED · rule alpha-sweep:names',
     'campaign=x/params.json · MISSING_CONTENT_FIELD · rule alpha-sweep:fields']);
   assert.equal(text(a.querySelector('[data-fs-compare-words]')), SPEC_WORDS);
-  assert.doesNotMatch(text(a), /Agree|Disagreement|parity score/, 'nothing is paired with the older-model check');
+  assert.doesNotMatch(text(a), /Agree|Disagreement|parity score/, 'nothing was compared');
   assert.deepEqual(writes(), []);
 });
 
@@ -416,4 +416,45 @@ test('accepted, the survey, the wait and Compare are ONE run of the prerequisite
   assert.match(posts[0].u, /\/api\/filesystems\/lab\/with-prerequisites$/);
   assert.deepEqual(posts[0].body, { press: 'layout-compare', profile_id: 'alpha-sweep' });
   assert.equal(posts.filter((c) => /\/layout-compare$/.test(c.u)).length, 0, 'never Compare on its own');
+});
+
+// A specification survey compared with Resource Explorer's full check: the same groups, Egeria's checked and not checked.
+const SPEC_COMPARED = (over = {}) => {
+  const result = { state: 'compared', compared: true, layout_model: 'specification', report_guid: 'rep-3',
+    layout_specification: 'DataFolderLayoutSpecification::alpha-sweep::1.0',
+    counts: { agree: 1, disagreement: 2, egeria_only: 2, known_gap: 1, caught_elsewhere: 0 }, full_check: { state: 'ran', words: '' },
+    agree: [{ finding_id: 'a1', violationType: 'MISNAMED', offendingPath: 'run-7', note: 'a rule of base-study' }],
+    disagreement: [{ finding_id: 'd1', violationType: 'UNEXPECTED_FILE', offendingPath: 'x.txt', only: 'egeria' },
+      { finding_id: 'd2', offendingPath: 'run-8/out.csv', kind: 'missing', only: 'resource_explorer', note: 'rule RQ-out' }],
+    egeria_only: [{ finding_id: 'e1', violationType: 'UNEXPECTED_FILE', offendingPath: 'build/y', only: 'egeria', why: 'hidden' },
+      { finding_id: 'e2', violationType: 'MISSING_CONTENT_FIELD', offendingPath: 'p.json', only: 'egeria', why: 'content' }],
+    known_gap: [{ finding_id: 'g1', path: 'run-9/deck', kind: 'missing', status: 'missing', gap: null, note: 'rule RQ-deck · Egeria will not check RQ-deck: a reason' }],
+    caught_elsewhere: [], looked_note: 'Egeria looked at 4 of 2,770 entries.',
+    scores: { egeria: { score: 100, checked: 4, unchecked: 0, violations: 3, formula: "Egeria's own score" } }, ...over };
+  return { ...STORED, state: 'compared', counts: result.counts, result };
+};
+
+test('a compared specification survey: both sides, what Egeria checked and did not, and how little it looked at', async () => {
+  const { host } = await setUp(CMP([SPEC_COMPARED()]));
+  const a = row(host, 'alpha-sweep');
+  assert.equal(a.dataset.fsCompareState, 'compared');
+  const list = (k) => [...a.querySelectorAll(`[data-fs-compare-list="${k}"] li`)].map(text);
+  assert.deepEqual(list('agree'), ['run-7 · MISNAMED · a rule of base-study']);
+  assert.deepEqual(list('disagreement'), ['x.txt · UNEXPECTED_FILE · Egeria only', 'run-8/out.csv · missing · Resource Explorer only · rule RQ-out']);
+  assert.deepEqual(list('egeria_only_hidden'), ['build/y · UNEXPECTED_FILE']);
+  assert.deepEqual(list('egeria_only_content'), ['p.json · MISSING_CONTENT_FIELD']);
+  assert.deepEqual(list('known_gap'), ['run-9/deck · missing · rule RQ-deck · Egeria will not check RQ-deck: a reason']);
+  assert.match(text(a.querySelector('[data-fs-compare-score="egeria"]')), /^Egeria's score 100 \(4 checked, 0 not checked, 3 violations\)/);
+  assert.equal(a.querySelector('[data-fs-compare-score="resource_explorer"]'), null, 'there is no parity score to give');
+  assert.match(text(a.querySelector('[data-fs-compare-scores] [data-fs-compare-note="looked_note"]')), /4 of 2,770/, 'beside the score');
+  assert.doesNotMatch(text(a), /undefined|null|NaN/);
+});
+
+test('a specification survey of a changed folder says to survey again; one whose full check failed does not', async () => {
+  const changed = specRow([]);
+  changed.result.reason_state = 'changed';
+  let { host } = await setUp(CMP([changed]));
+  assert.match(text(row(host, 'alpha-sweep').querySelector('[data-fs-compare-run-survey]')), /^Run Egeria's folder survey/);
+  ({ host } = await setUp(CMP([specRow([])])));
+  assert.equal(row(host, 'alpha-sweep').querySelector('[data-fs-compare-run-survey]'), null);
 });

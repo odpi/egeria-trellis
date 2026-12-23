@@ -229,3 +229,17 @@ def test_on_0583_will_write_names_the_specification_for_a_profile_both_models_ca
     assert row["will_write"]["layout"] == f"DataFolderLayoutSpecification::cae-sweep::{version}"
     assert row["will_write"]["rules"]["advisory"] == lp.specification_rule_qualified_name("cae-sweep", version, "advisory", [])
     assert egeria.writes == []
+
+
+@pytest.mark.usefixtures("signed_in_caller")
+def test_a_row_that_could_not_be_read_still_gives_the_specifications_list(api, registry, egeria, monkeypatch):
+    client, _ = api
+    _choose(registry, "cae-sweep")
+
+    def down(identity=None):
+        raise RuntimeError("no answer")
+
+    monkeypatch.setattr(lp, "egeria_gateway", down)
+    (row,) = client.get(f"{BASE}/layout-publish").json()["profiles"]
+    assert row["state"] == lp.UNREADABLE
+    assert row["not_carried"] == lp.will_not_check(lp.prepare("cae-sweep", profile_zones=[]), None)
