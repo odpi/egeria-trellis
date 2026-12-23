@@ -267,6 +267,23 @@ def test_the_routes_publish_refresh_and_read_the_proof(store, one, monkeypatch):
     assert c.post("/api/open-data/datasets/nope/publish").status_code == 404
 
 
+def test_the_portal_link_needs_an_address_someone_set(monkeypatch):
+    from types import SimpleNamespace
+
+    from resource_explorer import config
+    from resource_explorer.web.routes import open_data as routes
+
+    def with_portal(fields_set):
+        egeria = SimpleNamespace(portal_url="https://portal.example/", model_fields_set=fields_set)
+        monkeypatch.setattr(config, "get_config", lambda: SimpleNamespace(egeria=egeria))
+
+    with_portal({"portal_url"})
+    assert routes._portal_url({"guid": "guid-1"}) == "https://portal.example/tech-catalog?guid=guid-1"
+    assert routes._portal_url(None) == "" and routes._portal_url({"guid": ""}) == ""
+    with_portal(set())
+    assert routes._portal_url({"guid": "guid-1"}) == "", "the default address is this machine's own"
+
+
 # ── the measured scope (what "What does this dataset really cover?" found) ─────────────────────────────────────────
 
 def _measure(store, ds, df, ratio=1.0):

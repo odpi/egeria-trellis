@@ -148,21 +148,23 @@ Publish only datasets you want kept in the catalog.
 
 1. Open the dataset page.
 2. In **Publish to Egeria**, read the price line, then click **Publish this dataset**.
-3. Read the result. Each step is a line:
+3. Read the result. It is one line, for example "Published to Egeria. Publisher and coverage recorded; license kept as
+   text." If your Portal's address is set up, **Open in the Portal** is beside it.
+4. Open **Details** to see each step, with the names and GUID that Egeria uses:
    - **asset**: created, or reused if it was already there
-   - **origin**: the publisher is recorded
-   - **scope**: the coverage is recorded, only if the portal stated it
-   - **licence**: linked to Egeria's license entry, or kept as a property if Egeria has none for that id
+   - **publisher**: recorded, if the portal gave one
+   - **coverage**: recorded, if the portal stated it or Resource Explorer measured it
+   - **license**: linked to Egeria's license entry, or kept as text if Egeria has none for that id
 
-**Published · read back by GUID** means Egeria answered with the same element when asked for it by its GUID. If it
-says **Published in part**, one or more steps failed. The step lines say which. Press **Publish this dataset**
+**Published to Egeria** means Egeria also answered with the same element when asked for it again. If it says
+**Published to Egeria in part**, one or more steps failed, and the line says which. Press **Publish this dataset**
 again: it picks up where it stopped and does not create a second copy.
 
 **What can go wrong**
 - **"Not permitted".** Egeria's zones do not let you create elements. Ask an administrator.
 - **The dataset is in a creator-only investigation.** Publishing is refused before anything is written.
   Creator-only investigations cannot publish this kind yet.
-- **Origin or scope says "not written".** The portal gave no publisher or no coverage. Nothing was invented.
+- **"No publisher" or "no coverage given by the source".** The portal gave none. Nothing was invented.
 
 ## 8. Look again later  [portal]
 
