@@ -39,6 +39,7 @@ import { holdPress, onePublishOn, runAfterReport, sequenceRunning, startOnePubli
 import {
   state, esc, $, ensureRailShowing, copyAsEvidence, openCurrentInvestigationStage, openCurate,
 } from '/static/next/app.js';
+import { detailsLink } from '/static/next/details-link.js';
 
 /** The sentence a first press shows when no Egeria project answers (brief PI-006). */
 export const NO_PROJECT_SENTENCE =
@@ -100,7 +101,7 @@ function bindCopy(root) {
 }
 
 /** The full Egeria sentence, one gesture away. */
-const detailsHtml = (full) => `<details class="inline"><summary class="inline cursor-pointer text-ink-muted underline">details</summary>
+const detailsHtml = (full) => `<details class="inline">${detailsLink()}
     <span class="block max-w-[70ch] whitespace-pre-wrap text-provenance text-ink-muted" data-egeria-sentence>${esc(full)}</span></details>`;
 
 /** A sentence from Egeria: the first sentence shown, the rest one gesture away. */
@@ -160,7 +161,7 @@ const annotationRowHtml = (a) => `<li class="py-[2px] text-caveat" data-annotati
   ${a.confidence != null ? `<span class="tnum text-provenance text-ink-muted">· confidence ${esc(a.confidence)}</span>` : ''}
   ${a.analysis_step ? `<span class="text-provenance text-ink-muted">· ${esc(a.analysis_step)}</span>` : ''}
   ${a.content_status === 'DRAFT' ? '<span class="text-provenance text-ink-muted">· draft proposal</span>' : ''}
-  ${a.explanation ? `<details class="inline"><summary class="inline cursor-pointer text-ink-muted underline">why</summary>
+  ${a.explanation ? `<details class="inline">${detailsLink('why')}
     <span class="block max-w-[70ch] whitespace-pre-wrap text-provenance text-ink-muted">${esc(a.explanation)}</span></details>` : ''}
 </li>`;
 

@@ -110,6 +110,34 @@ def test_text_pair_is_at_least_4_5(blocks, look, fg, bg):
     assert r >= 4.5, f"{look}: {fg} on {bg} is {r:.2f}:1, text needs 4.5:1"
 
 
+#: (words, fill) of a chosen and an unchosen button. The accent tint is drawn over the fill on hover (index.html).
+HOVER_PAIRS = [("paper", "ink"), ("ink", "paper"), ("ink-muted", "paper"), ("accent-ink", "paper"), ("chrome-ink", "chrome")]
+
+
+@pytest.mark.parametrize("look", LOOKS)
+@pytest.mark.parametrize("fg,bg", HOVER_PAIRS)
+def test_a_hovered_button_keeps_its_words_readable(blocks, look, fg, bg):
+    page = (Path(__file__).resolve().parents[1] / "resource_explorer" / "web" / "static" / "next" / "index.html").read_text()
+    alpha = float(re.search(r"background-image: linear-gradient\(rgb\(var\(--c-accent[^)]*\) / ([\d.]+)\)", page).group(1))
+    accent, fill = blocks[look]["accent"], blocks[look][bg]
+    hovered = tuple(round(alpha * a + (1 - alpha) * f) for a, f in zip(accent, fill))
+    r = ratio(blocks[look][fg], hovered)
+    assert r >= 4.5, f"{look}: {fg} on a hovered {bg} button is {r:.2f}:1, text needs 4.5:1"
+
+
+def test_each_look_says_its_own_colour_scheme():
+    """Paper took Dark's from the bare `:root`: solid dark tick boxes and a white calendar button on light panels."""
+    css = re.sub(r"/\*.*?\*/", "", THEMES.read_text(), flags=re.S)
+    said = {}
+    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        scheme = re.search(r"color-scheme:\s*(\w+)", body)
+        look = re.search(r'data-look="(\w+)"\]\s*$', selector.strip())
+        if scheme and look:
+            said[look.group(1)] = scheme.group(1)
+    assert said == {"dark": "dark", "light": "light", "paper": "light"}
+    assert re.search(r'data-look="paper"\] :is\([^)]*\.bg-chrome\b[^)]*\) \{ color-scheme: dark; \}', css), "Paper's dark frame"
+
+
 @pytest.mark.parametrize("look", LOOKS)
 @pytest.mark.parametrize("fg,bg,applies", OUTLINE_PAIRS)
 def test_outline_pair_is_at_least_3(blocks, look, fg, bg, applies):

@@ -192,13 +192,15 @@ test('a refused Re-include can be pressed again', async () => {
   p.s.accept(); await wait(60);
 });
 
-test('hovering never repaints a filled or a disabled button', () => {
+test('hovering draws over a button and never replaces its fill; a disabled button does not answer', () => {
   const css = readFileSync(new URL('../../resource_explorer/web/static/next/index.html', import.meta.url), 'utf8');
-  const rule = /(#app-grid button:hover[^{]*)\{\s*background-color/.exec(css);
+  const rule = /(#app-grid button:hover[^{]*)\{([^}]*)\}/.exec(css);
   assert.ok(rule, 'the hover rule');
+  assert.match(rule[2], /background-image:/);
+  assert.doesNotMatch(rule[2], /background(-color)?:/, 'the fill under the words is left alone');
   const sel = rule[1].replace(/:hover/g, '').trim();
   const { document } = makeDomEnvironment();
-  document.body.innerHTML = '<div id="app-grid"><button id="plain">a</button><button id="fill" class="bg-accent">b</button><button id="off" disabled>c</button></div>';
+  document.body.innerHTML = '<div id="app-grid"><button id="plain">a</button><button id="fill" class="bg-accent">b</button><button id="ink" class="bg-ink">d</button><button id="off" disabled>c</button></div>';
   const hit = (id) => document.getElementById(id).matches(sel);
-  assert.deepEqual([hit('plain'), hit('fill'), hit('off')], [true, false, false]);
+  assert.deepEqual([hit('plain'), hit('fill'), hit('ink'), hit('off')], [true, true, true, false]);
 });

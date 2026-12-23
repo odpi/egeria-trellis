@@ -2074,7 +2074,8 @@ export function openDialog(title, sub, { wide = false } = {}) {
   // A wide dialog opens at 960px (or the window, if narrower) and a person can drag its corner wider, up to the
   // window, or narrower: every pane's width is resizable. Anything wider than it scrolls inside the panel, never
   // out over the backdrop (2026-11-09: the open-data import result ran under the Ask rail).
-  const wideStyle = wide ? ' style="width:min(960px,100%);max-width:100%;min-width:min(28rem,100%);resize:horizontal;overflow:auto"' : '';
+  // A number opens it at that many pixels (the open-data search, whose table has ten columns).
+  const wideStyle = wide ? ` style="width:min(${typeof wide === 'number' ? wide : 960}px,100%);max-width:100%;min-width:min(28rem,100%);resize:horizontal;overflow:auto"` : '';
   el.innerHTML = `
     <div class="mt-[6vh] w-full ${wide ? 'max-w-[960px]' : 'max-w-[640px]'} rounded bg-paper p-s4 shadow-lg"${wideStyle}
       role="dialog" aria-modal="true" aria-label="${esc(title)}">

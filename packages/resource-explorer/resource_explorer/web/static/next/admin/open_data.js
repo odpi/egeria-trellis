@@ -269,7 +269,7 @@ export function drawCandidates(pane, out, slug, res, terms, requestName, investi
   out.innerHTML = `
     <p class="mb-s2 text-provenance text-ink-muted tnum">${res.words ? esc(res.words) : `${rows.length} row${rows.length === 1 ? '' : 's'} of ${show(res.total)}`} · ${res.calls_made} call${res.calls_made === 1 ? '' : 's'} made
       ${res.licence_dropped ? ` · ${res.licence_dropped} dropped on license` : ''}</p>
-    ${rows.length ? `<table class="w-full min-w-[56rem] table-fixed text-left" data-rc-id="od-candidates">
+    ${rows.length ? `<table class="w-full min-w-[56rem] table-fixed text-left [overflow-wrap:anywhere]" data-rc-id="od-candidates">
       <thead><tr class="border-b border-rule text-caps uppercase tracking-caps text-ink-muted">
         <th class="w-[2rem] pb-s2 pr-s3 font-normal"></th><th class="w-[14rem] pb-s2 pr-s3 font-normal">Title</th><th class="pb-s2 pr-s3 font-normal">Publisher</th><th class="pb-s2 pr-s3 font-normal">License</th>
         <th class="pb-s2 pr-s3 font-normal">Flags</th><th class="pb-s2 pr-s3 font-normal">Modified</th><th class="pb-s2 pr-s3 font-normal">Formats</th><th class="pb-s2 pr-s3 font-normal">Size</th>

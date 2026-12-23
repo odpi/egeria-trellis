@@ -62,7 +62,7 @@ export async function fetchOpenData() {
 
 /** ＋ Find open data: pick a registered portal, then the same search pane the Admin screen used. */
 export async function openFindOpenDataDialog({ investigation = '', lens = null, requestName = '' } = {}) {
-  const dialog = openDialog('Find open data', 'search a data portal, then import chosen rows into a work list', { wide: true });
+  const dialog = openDialog('Find open data', 'search a data portal, then import chosen rows into a work list', { wide: 1320 });
   const body = dialog.querySelector('#wl-detail-body');
   const showFind = async () => {
     let portals = [];

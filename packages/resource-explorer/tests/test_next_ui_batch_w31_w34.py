@@ -52,7 +52,7 @@ def test_w33_the_cost_note_keeps_a_readable_width_and_all_its_words():
 
 def test_w34_only_the_results_pane_scrolls_sideways():
     assert '<div data-od-results class="overflow-x-auto"></div>' in OD
-    assert '<table class="w-full min-w-[56rem] table-fixed text-left" data-rc-id="od-candidates">' in OD
+    assert '<table class="w-full min-w-[56rem] table-fixed text-left [overflow-wrap:anywhere]" data-rc-id="od-candidates">' in OD
     # the dialog is a flex item: min-w-0 lets it shrink below the table's min width, so the overlay does not scroll
     assert '<div class="mt-[3vh] w-full min-w-0 max-w-[920px]' in ADMIN
     assert ".min-w-0{" in CSS

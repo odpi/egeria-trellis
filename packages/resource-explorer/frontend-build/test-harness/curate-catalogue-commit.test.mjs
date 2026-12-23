@@ -382,6 +382,27 @@ test('the old constant markers are gone from the source', () => {
 
 /* ── pressing Catalogue ────────────────────────────────────────────────── */
 
+test('the refresh box starts unticked when Egeria has every chosen schema, and a redraw keeps the person\'s own tick', async () => {
+  const { document, window } = await setUp(baseView(), previewFor({ refresh_needed: false }));
+  const box = document.querySelector('[data-scope-refresh-now]');
+  assert.equal(box.checked, false);
+  assert.equal(flat(document.querySelector('[data-scope-refresh-help]')), 'not needed: Egeria already has these schemas. Tick it if you have added tables.');
+  box.checked = true;
+  box.dispatchEvent(new window.Event('change', { bubbles: true }));
+  const scope = await import('/static/next/stages/curate-scope.js');
+  await scope.renderCatalogueScope(document.querySelector('[data-scope-commit]').parentElement, 'adventureworks'); await wait(80);
+  const redrawn = document.querySelector('[data-scope-refresh-now]');
+  assert.notEqual(redrawn, box, 'the panel was drawn again');
+  assert.equal(redrawn.checked, true);
+});
+
+test('the refresh box is ticked when a schema is new or the server does not say', async () => {
+  for (const over of [{ refresh_needed: true }, {}]) {
+    const { document } = await setUp(baseView(), previewFor(over));
+    assert.equal(document.querySelector('[data-scope-refresh-now]').checked, true);
+  }
+});
+
 test('pressing Catalog posts the refresh choice, shows the record\'s steps as they land, then re-reads the tree from the rows', async () => {
   const advance = (s) => {
     s.view = committedView();      // the server's rows now hold the proof

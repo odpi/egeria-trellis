@@ -606,8 +606,20 @@ def publish_state(slug: str) -> dict:
 
     if not _store().get_dataset(slug):
         raise HTTPException(status_code=404, detail=f"No open data '{slug}'.")
-    return {"price": publish.publish_price(1), "proof": publish.latest_proof(_store().registry, slug),
-            "words": "" if publish.latest_proof(_store().registry, slug) else "Not published to Egeria yet"}
+    proof = publish.latest_proof(_store().registry, slug)
+    return {"price": publish.publish_price(1), "proof": proof, "portal_url": _portal_url(proof),
+            "words": "" if proof else "Not published to Egeria yet"}
+
+
+def _portal_url(proof: dict | None) -> str:
+    """The published asset's page in the Portal; "" when it has no GUID, or when nobody set EGERIA_PORTAL_URL: its default is
+    this machine's own address, a dead link for anyone on another one."""
+    from resource_explorer.config import get_config
+
+    egeria = get_config().egeria
+    if not (proof or {}).get("guid") or "portal_url" not in egeria.model_fields_set:
+        return ""
+    return f"{egeria.portal_url.rstrip('/')}/tech-catalog?guid={proof['guid']}"
 
 
 @router.post("/datasets/{slug}/publish")
@@ -621,7 +633,8 @@ def publish_run(slug: str, request: Request) -> dict:
     if not ds:
         raise HTTPException(status_code=404, detail=f"No open data '{slug}'.")
     try:
-        return publish.publish_dataset(_store(), ds, _egeria_port())
+        proof = publish.publish_dataset(_store(), ds, _egeria_port())
+        return {**proof, "portal_url": _portal_url(proof)}
     except publish.PublishRefused as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 

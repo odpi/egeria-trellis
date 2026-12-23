@@ -22,6 +22,7 @@ import { stateEntry } from '/static/next/glyphs.js';
 import { shortGuid } from '/static/next/guid-label.js';
 import { getPublishTable, setPublishChoice, requestFilesystemFindingAction } from '/static/re-api.js';
 import { state, esc, openCurate } from '/static/next/app.js';
+import { detailsLink } from '/static/next/details-link.js';
 import { fmtBytes } from '/static/next/stages/native-report.js';
 import { enhanceTable } from '/static/trellis-ui/colresize.js';
 
@@ -90,7 +91,7 @@ function valueHtml(r) {
     const line = r.absence_short || full;
     return `<span class="text-ink-muted" data-absence="${esc(r.absence || '')}">—</span>
       <span class="block max-w-[40ch] text-provenance text-ink-muted" data-absence-line>${esc(line)}</span>${full && full !== line
-    ? `<details class="max-w-[40ch] text-provenance text-ink-muted" data-absence-why><summary class="cursor-pointer">${esc(WHY_WORD)}</summary><span class="block">${esc(full)}</span></details>` : ''}`;
+    ? `<details class="max-w-[40ch] text-provenance text-ink-muted" data-absence-why>${detailsLink(WHY_WORD)}<span class="block">${esc(full)}</span></details>` : ''}`;
   }
   // A size in bytes reads as every other size in RE does (native-report's fmtBytes), not as a raw count.
   const words = r.unit === 'bytes' && typeof r.value === 'number' ? fmtBytes(r.value) : r.value_words;

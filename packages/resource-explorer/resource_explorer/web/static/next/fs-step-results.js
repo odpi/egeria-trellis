@@ -13,7 +13,9 @@ export const RESULT_GLYPH = { found: ['✓', 'has a result'], part: ['✓', 'has
   old: ['✓', 'has a result, from before the files changed'], none: ['–', 'ran and found nothing'], cannot: ['–', 'ran and could not tell'], not_run: ['○', 'not run'], failed: ['?', 'could not be read'] };
 /** The states that count as a result: an answer, "nothing found" included. */
 export const HAS_RESULT = new Set(['found', 'part', 'old', 'none']);
-export const RESULT_WORDS = { notRun: 'not run', chooseLayout: 'not run · choose a layout first', noHeads: 'no README-type file found',
+export const RESULT_WORDS = { notRun: 'not run', chooseLayout: 'not run · choose a layout first',
+  ownCheckNotRun: "Resource Explorer's own check has not run · Compare with Egeria is under Layout profiles",
+  comparedBelow: "Resource Explorer's own check has not run · Compare with Egeria has a result, under Layout profiles", noHeads: 'no README-type file found',
   noWords: 'ran', stopped: 'stopped at its read limit', stale: 'the files changed since', alsoUnknown: 'another measure could not be established',
   noDataFiles: 'no data file to profile', hashesFirst: 'run Content hashes first', noneCompared: 'not compared yet',
   hashesStopped: (h, of, pct) => `stopped at its limit · hashed ${h} of ${of} files, ${pct} of the bytes`, sent: (x) => `${x} sent to Egeria, not answered yet`, noColumns: 'no column to match' };
@@ -49,7 +51,11 @@ function derivedResult(view, step) {
   if (!s.installed) return { state: 'not_run', words: s.missing_reason || RESULT_WORDS.notRun, at: '' };
   if (!s.run) {
     const lp = view.layout_profiles;
-    return step.analysis_id === 'fs_layout_conformance' && lp && !(lp.chosen || []).length ? { ...NOT_RUN, words: RESULT_WORDS.chooseLayout } : NOT_RUN;
+    if (step.analysis_id !== 'fs_layout_conformance' || !lp) return NOT_RUN;
+    if (!(lp.chosen || []).length) return { ...NOT_RUN, words: RESULT_WORDS.chooseLayout };
+    // Compare with Egeria is a check of its own, under Layout profiles: this row is Resource Explorer's, and says which it is.
+    const compared = ((view.layout_compare || {}).profiles || []).some((p) => p.stored);
+    return { ...NOT_RUN, words: compared ? RESULT_WORDS.comparedBelow : RESULT_WORDS.ownCheckNotRun };
   }
   const rs = s.results || [];
   const pick = ['measured', 'nothing_found', 'not_established', 'not_applicable'].map((st) => rs.find((r) => r.state === st)).find(Boolean) || rs[0];

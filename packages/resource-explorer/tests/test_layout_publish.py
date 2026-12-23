@@ -406,6 +406,12 @@ def test_publishing_again_finishes_a_layout_that_is_only_missing_entries(cae):
     assert (out.parts["segments"]["found"], out.parts["segments"]["created"]) == (10, cae.segment_count() - 10)
 
 
+def test_a_rule_egeria_will_not_check_says_what_it_asks_for(cae):
+    lines = {w.split(":")[0]: w for w in cae.not_carried_words()}
+    assert lines["RQ-point-dated-fvschemes"].endswith(" · an OpenFOAM case holds system/fvSchemes")
+    assert lines["RQ-dp-deck"].endswith(" · a single-attempt design point holds its input deck input_deck.inp")
+
+
 def test_a_folder_egeria_does_not_look_inside_is_named_by_its_path(cae):
     import dataclasses
 
