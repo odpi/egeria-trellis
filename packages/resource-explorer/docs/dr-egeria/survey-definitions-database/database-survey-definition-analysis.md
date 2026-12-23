@@ -198,6 +198,31 @@ true
 
 ___
 
+## Create Governance Action Process Step
+### Display Name
+Database Analysis Survey — Glossary Term Suggestions
+
+### Qualified Name
+GovActionProcessStep::DatabaseAnalysisSurvey::glossary_term_suggestions
+
+### Description
+Suggests glossary terms for the stored columns, from Egeria's glossary. Reads nothing from the database.
+
+### Produced Guards
+survey-completed, survey-invalid, survey-failed, Any
+
+### Ignore Multiple Triggers
+true
+
+### Additional Properties
+| Parameter Name | Parameter Value |
+|---|---|
+| executes_at | resource-explorer |
+| supported_technology_type | PostgreSQL Database |
+| re_analysis_step | glossary_term_suggestions |
+
+___
+
 ## Create Governance Action Process
 ### Display Name
 Database Analysis Survey
@@ -206,7 +231,7 @@ Database Analysis Survey
 GovActionProcess::DatabaseAnalysisSurvey
 
 ### Description
-Every catalog-intent: analysis Postgres database analysis: value sampling and data-class/reference-data matching (postgres_column_profile), nested JSON/JSONB/XML column profiling (postgres_nested_columns), the derived-from-stored-rows analyses (db_derived: schema_conventions, db_change_rates, schema_diff, grant_change), and the operations bundle's analysis-tier member (db_external_dependencies, via postgres_operations — see that step's own note in this CSV for why it is chained into more than one Survey Definition), and the installed library steps change_rates, database_staleness, hub_tables and statistics_freshness.
+Every catalog-intent: analysis Postgres database analysis: value sampling and data-class/reference-data matching (postgres_column_profile), nested JSON/JSONB/XML column profiling (postgres_nested_columns), the derived-from-stored-rows analyses (db_derived: schema_conventions, db_change_rates, schema_diff, grant_change), and the operations bundle's analysis-tier member (db_external_dependencies, via postgres_operations — see that step's own note in this CSV for why it is chained into more than one Survey Definition), and the installed library steps change_rates, database_staleness, hub_tables and statistics_freshness. Last, glossary_term_suggestions compares the columns with Egeria's glossary terms; each suggestion waits for a person to confirm it.
 
 ### Additional Properties
 | Parameter Name | Parameter Value |
@@ -303,6 +328,18 @@ GovActionProcessStep::DatabaseAnalysisSurvey::hub_tables
 
 ### Next Governance Action Process Step
 GovActionProcessStep::DatabaseAnalysisSurvey::statistics_freshness
+
+### Guard
+Any
+
+___
+
+## Link Next Process Step
+### Governance Action Process Step
+GovActionProcessStep::DatabaseAnalysisSurvey::statistics_freshness
+
+### Next Governance Action Process Step
+GovActionProcessStep::DatabaseAnalysisSurvey::glossary_term_suggestions
 
 ### Guard
 Any
@@ -426,6 +463,21 @@ re-statistics-freshness
 
 ### Description
 Egeria dispatches GovActionProcessStep::DatabaseAnalysisSurvey::statistics_freshness to Resource Explorer's engine, which claims it and runs RE step statistics_freshness.
+
+___
+
+## Link Action to Action Executor
+### Governance Action Type
+GovActionProcessStep::DatabaseAnalysisSurvey::glossary_term_suggestions
+
+### Governance Engine
+ResourceExplorerSurvey
+
+### Request Type
+re-glossary-term-suggestions
+
+### Description
+Egeria dispatches GovActionProcessStep::DatabaseAnalysisSurvey::glossary_term_suggestions to Resource Explorer's engine, which claims it and runs RE step glossary_term_suggestions.
 
 ___
 

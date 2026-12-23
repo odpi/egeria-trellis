@@ -3,7 +3,7 @@ GENERATED from the database step registry by packages/resource-explorer/scripts/
 Do not hand-edit; regenerate. Design: docs/design-notes/SLICE-ENGINE-HOST-CASE3-RE-DEFINITIONS-DISPATCHED-BY-EGERIA.md
 (C1, decision 1: one SurveyActionService per step key, never per definition).
 
-Declares 9 database step(s) as services of Resource Explorer's engine, so the GovernanceActionExecutor
+Declares 10 database step(s) as services of Resource Explorer's engine, so the GovernanceActionExecutor
 each Survey Definition step carries (C2, dr_egeria_survey_publisher) names a request type the engine advertises. Each:
 one SurveyActionService, one SupportedGovernanceService {requestType: re-<step key>} (both in
 database-steps.pyegeria-steps.json, run first by `resource-explorer dr-egeria run`, find-or-create), then
@@ -382,6 +382,52 @@ re-propose-quality-checks
 
 ### Description
 Egeria dispatches ResourceExplorerSurvey::re-propose-quality-checks to Resource Explorer's engine, which claims it and runs RE step propose_quality_checks.
+
+___
+
+## Create Governance Action Type
+### Display Name
+Resource Explorer Survey — glossary_term_suggestions
+
+### Qualified Name
+ResourceExplorerSurvey::re-glossary-term-suggestions
+
+### Description
+Suggests glossary terms for the stored columns, from Egeria's glossary. Reads nothing from the database.
+
+### Produced Guards
+survey-completed, survey-invalid, survey-failed, Any
+
+### Content Status
+ACTIVE
+
+### Additional Properties
+| Parameter Name | Parameter Value |
+|---|---|
+| executes_at | resource-explorer |
+| re_analysis_step | glossary_term_suggestions |
+| engine_host | resource-explorer-worker |
+| request_type | re-glossary-term-suggestions |
+| entity_type | database |
+| fetch_cost | api |
+| compute_cost | low |
+| requires_capability | undeclared |
+| engine_host_dispatch | runs |
+
+___
+
+## Link Action to Action Executor
+### Governance Action Type
+ResourceExplorerSurvey::re-glossary-term-suggestions
+
+### Governance Engine
+ResourceExplorerSurvey
+
+### Request Type
+re-glossary-term-suggestions
+
+### Description
+Egeria dispatches ResourceExplorerSurvey::re-glossary-term-suggestions to Resource Explorer's engine, which claims it and runs RE step glossary_term_suggestions.
 
 ___
 

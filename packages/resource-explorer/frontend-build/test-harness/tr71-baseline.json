@@ -34,7 +34,7 @@
   },
   {
    "stage": "profiled",
-   "controls": 12,
+   "controls": 13,
    "presses_offered": [
     "check",
     "survey",
@@ -42,14 +42,15 @@
     "profile",
     "publish-profiles",
     "derive",
-    "match-classes"
+    "match-classes",
+    "suggest-terms"
    ],
    "numbers": 28,
    "next_press": "match-classes"
   },
   {
    "stage": "classes matched",
-   "controls": 13,
+   "controls": 14,
    "presses_offered": [
     "check",
     "survey",
@@ -57,14 +58,15 @@
     "profile",
     "publish-profiles",
     "derive",
-    "match-classes"
+    "match-classes",
+    "suggest-terms"
    ],
    "numbers": 33,
    "next_press": "derive"
   },
   {
    "stage": "derived results shown",
-   "controls": 13,
+   "controls": 14,
    "presses_offered": [
     "check",
     "survey",
@@ -72,7 +74,8 @@
     "profile",
     "publish-profiles",
     "derive",
-    "match-classes"
+    "match-classes",
+    "suggest-terms"
    ],
    "numbers": 36,
    "next_press": null

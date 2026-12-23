@@ -265,7 +265,7 @@ FS_STAGES = {
     "survey_price": "discovery", "fs_layout_conformance": "assessment", "fs_layout_suggest": "assessment", "fs_permissions": "assessment",
     "fs_duplicates": "assessment", "fs_activity": "assessment", "file_profiles": "analysis",
     "file_data_class_match": "analysis", "narrative_docs": "analysis", "fs_layout_signals": "analysis",
-    "fs_change_rates": "analysis",
+    "fs_change_rates": "analysis", "semantic_suggestions": "analysis",
 }
 
 

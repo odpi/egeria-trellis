@@ -48,6 +48,7 @@ import {
   getFilesystemReview, putFilesystemReviewVerdict,
   getDatabaseReview, putDatabaseReviewVerdict,
 } from '/static/re-api.js';
+import { renderGlossaryReview } from '/static/next/stages/glossary-review.js';
 import { mountQualityChecks } from '/static/next/stages/quality-checks.js';
 import { setTabSummary } from '/static/next/stages/curate-tabs.js';
 import {
@@ -80,9 +81,8 @@ const bandHead = (title, extra = '') => `<div class="mb-s1 flex flex-wrap items-
 const DB_WORK_SECTIONS = [
   {
     id: 'glossary',
-    title: 'Glossary terms on tables and columns',
-    // T71-6 wording (e): what a person can do, without the analysis's internal id.
-    waits: 'No proposals yet: each column needs a data class (Match data classes, on Resource Explorer Home), there must be a glossary to match against, and the tables must be published first (on Contents).',
+    title: 'Glossary terms on columns',
+    waits: 'Reading the suggested glossary terms…',
   },
   {
     id: 'schema-match',
@@ -105,7 +105,7 @@ export function databaseScopeHtml() {
 export function databaseStructureHtml() {
   return DB_WORK_SECTIONS.map((s) => `<div data-curate-work="${s.id}" class="mb-s2">
     <div class="text-answer text-ink">${esc(s.title)}</div>
-    <div class="text-caveat text-ink-muted">${esc(s.waits)}</div>${s.id === 'glossary' ? rulesBlockShellHtml() : ''}</div>`).join('')
+    <div class="text-caveat text-ink-muted"${s.id === 'glossary' ? ' data-glossary-review' : ''}>${esc(s.waits)}</div>${s.id === 'glossary' ? rulesBlockShellHtml() : ''}</div>`).join('')
     + `<div data-curate-work="quality-checks" class="mb-s2">
     <div class="text-answer text-ink">Quality checks</div>
     <div data-curate-quality class="mt-s1 min-w-0 max-w-full text-caveat text-ink-muted">Reading the proposed checks…</div></div>`
@@ -297,7 +297,14 @@ export async function renderFilesystemReview(el, slug) {
   const signedIn = !!whoAmI();
   let review = null;
   // Announced after every read and every verdict, so the Structure tab's label follows the review it shows.
-  const announce = (failed = false) => el.ownerDocument.dispatchEvent(new CustomEvent('re:fs-review', { detail: { slug, review: failed ? null : review, failed } }));
+  // The label counts the glossary terms still to review with them; terms that could not be read add nothing.
+  let termsToReview = 0;
+  const announce = (failed = false) => el.ownerDocument.dispatchEvent(new CustomEvent('re:fs-review', { detail: {
+    slug, review: failed || !review ? null : { ...review, to_review: review.to_review + termsToReview }, failed } }));
+  const terms = el.ownerDocument.createElement('div');
+  terms.dataset.curateWork = 'glossary';
+  terms.className = 'mt-s2 text-caveat';
+  terms.innerHTML = '<div class="text-caps uppercase tracking-caps text-ink-muted">Glossary terms on columns</div><div data-glossary-review class="text-caveat text-ink-muted">Reading the suggested glossary terms…</div>';
   try { review = await getFilesystemReview(slug); } catch (err) {
     if (!stale(el, slug)) {
       el.innerHTML = `<div data-curate-work="filesystem" class="text-caveat text-state-warn">The proposals could not be read: ${esc(err.message || 'unreadable')}</div>`;
@@ -337,6 +344,7 @@ export async function renderFilesystemReview(el, slug) {
   });
   const draw = (open) => {
     el.innerHTML = filesystemReviewHtml(review, shownBy, signedIn, open);
+    el.append(terms);
     const details = el.querySelector('[data-fs-review-details]');
     el.querySelectorAll('[data-review-more]').forEach((b) => b.addEventListener('click', () => { shownBy[b.dataset.reviewMore].n += REVIEW_PAGE; draw(true); }));
     el.querySelectorAll('[data-review-more-gone]').forEach((b) => b.addEventListener('click', () => { shownBy[b.dataset.reviewMoreGone].g += REVIEW_PAGE; draw(true); }));
@@ -349,6 +357,8 @@ export async function renderFilesystemReview(el, slug) {
     return details;
   };
   draw(false);
+  await renderGlossaryReview(terms.querySelector('[data-glossary-review]'), 'filesystem', slug,
+    { onCount: (n) => { termsToReview = n || 0; announce(); } });
 }
 
 /* ── DVA: a database's data-class matches, Confirm | Reject ─────────────

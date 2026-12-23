@@ -172,6 +172,13 @@ def _run_file_data_class_match(fs_entity, registry, **_) -> dict:
             "words": _run_words(file_class_match.view, registry, fs_entity.slug)}
 
 
+def _run_glossary_term_suggestions(fs_entity, registry, **_) -> dict:
+    """Suggest glossary terms for the profiled columns: the same press as the glossary-terms Run route."""
+    from resource_explorer import glossary_terms
+
+    return {"step": glossary_terms.STEP_KEY, **glossary_terms.run("filesystem", fs_entity, registry)}
+
+
 def _get_filesystem_entity(registry, slug: str):
     return registry.get_filesystem(slug)
 
@@ -368,6 +375,7 @@ _ADAPTER = ResourceTypeAdapter(
         "file_profiles": _run_file_profiles,
         "narrative_docs": _run_narrative_docs,
         "file_data_class_match": _run_file_data_class_match,
+        "glossary_term_suggestions": _run_glossary_term_suggestions,
     },
     get_entity=_get_filesystem_entity,
     publish=_publish,
@@ -403,6 +411,13 @@ _ADAPTER = ResourceTypeAdapter(
             "description": (
                 "Matches every column of the newest profile run against the data classes Egeria holds, and the file names "
                 "against the personal-data words. Every match is a proposal; nothing is published or created in Egeria."
+            ),
+            "annotation_types": [],
+        },
+        "glossary_term_suggestions": {
+            "description": (
+                "Compares the profiled columns' names and matched data classes with the glossary terms Egeria holds. "
+                "Every suggestion waits for a person to confirm it in Curate; nothing is published or created in Egeria."
             ),
             "annotation_types": [],
         },
@@ -458,6 +473,7 @@ FILESYSTEM_ANALYSIS_STEP_MAP: dict[str, list[str]] = {
     "file_profiles": ["file_profiles"],
     "narrative_docs": ["narrative_docs"],
     "file_data_class_match": ["file_data_class_match"],
+    "semantic_suggestions": ["glossary_term_suggestions"],
 }
 
 
@@ -765,6 +781,18 @@ def _file_data_class_match_headline(registry, slug: str) -> dict | None:
     return {"label": label, "status": "measured"}
 
 
+def _glossary_terms_results(registry, slug: str) -> dict:
+    from resource_explorer import glossary_terms
+
+    return glossary_terms.results(registry, "filesystem", slug)
+
+
+def _glossary_terms_headline(registry, slug: str) -> dict | None:
+    from resource_explorer import glossary_terms
+
+    return glossary_terms.headline(registry, "filesystem", slug)
+
+
 def _reach_fork(registry, slug: str):
     """The fork state the newest stored probe row proves (never a probe), or None when nothing was ever probed."""
     from resource_explorer import file_reach
@@ -906,6 +934,7 @@ FILESYSTEM_ANALYSIS_RESULTS_MAP: dict[str, tuple] = {
     "file_profiles": (_file_profiles_results, None),
     "narrative_docs": (_narrative_docs_results, None),
     "file_data_class_match": (_file_data_class_match_results, None),
+    "semantic_suggestions": (_glossary_terms_results, None),
     "resource_reachability": (_resource_reachability_results, None),
     "survey_price": (_survey_price_results, None),
     "narrative_heads": (_narrative_heads_results, None),
@@ -918,6 +947,7 @@ FILESYSTEM_ANALYSIS_HEADLINE_MAP: dict = {
     "file_profiles": _file_profiles_headline,
     "narrative_docs": _narrative_docs_headline,
     "file_data_class_match": _file_data_class_match_headline,
+    "semantic_suggestions": _glossary_terms_headline,
     "resource_reachability": _resource_reachability_headline,
     "survey_price": _survey_price_headline,
     "narrative_heads": _narrative_heads_headline,
@@ -951,6 +981,8 @@ FILESYSTEM_ANALYSIS_KINDS: dict[str, AnalysisKind] = {
         live_read=_nothing_to_read)),
     "file_data_class_match": AnalysisKind("file_data_class_match", ["file_data_class_match"], results=AnalysisKindResults(
         _file_data_class_match_results, None, render="metrics", headline_reader=_file_data_class_match_headline)),
+    "semantic_suggestions": AnalysisKind("semantic_suggestions", ["glossary_term_suggestions"], results=AnalysisKindResults(
+        _glossary_terms_results, None, render="metrics", headline_reader=_glossary_terms_headline)),
     "resource_reachability": AnalysisKind("resource_reachability", [], results=AnalysisKindResults(
         _resource_reachability_results, None, render="metrics", headline_reader=_resource_reachability_headline,
         live_read=_has_reach_row)),

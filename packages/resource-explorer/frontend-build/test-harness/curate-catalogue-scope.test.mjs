@@ -190,14 +190,14 @@ const calls = (server, method, frag) => server.calls.filter((c) => c.method === 
 
 /* ── the section, its header, the element ──────────────────────────────── */
 
-test('the scope is on Contents; the two waiting sections, the quality checks and the dependencies line are on Structure', async () => {
+test('the scope is on Contents; the glossary terms, the waiting section, the quality checks and the dependencies line are on Structure', async () => {
   const { document } = await setUp(baseView());
   const contents = document.querySelector('[data-curate-tab-panel="contents"]');
   const structure = document.querySelector('[data-curate-tab-panel="structure"]');
   assert.deepEqual([...contents.querySelectorAll('[data-curate-work]')].map((e) => e.dataset.curateWork), ['scope']);
   assert.deepEqual([...structure.querySelectorAll('[data-curate-work]')].map((e) => e.dataset.curateWork), ['glossary', 'schema-match', 'quality-checks', 'dependencies']);
   assert.match(flat(contents.querySelector('[data-curate-work="scope"]')), /^What gets published/);
-  assert.match(flat(structure.querySelector('[data-curate-work="glossary"]')), /and the tables must be published first \(on Contents\)/);   // T71-6 wording (e)
+  assert.match(flat(structure.querySelector('[data-curate-work="glossary"]')), /^Glossary terms on columns/);
   assert.match(flat(structure.querySelector('[data-curate-work="schema-match"]')), /and the tables to be published first \(on Contents\)/);
   assert.equal(document.querySelectorAll('#curate-host table').length, 0, 'never a <table>');
 });

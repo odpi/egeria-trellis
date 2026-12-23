@@ -687,7 +687,7 @@ def test_the_shipped_unbuilt_analyses_are_planned_rows(registry, declared):
     from resource_explorer.surveyors.analysis_catalog_reader import _load
 
     unbuilt = [e for e in _load()["database"] if e.declaration and not e.declaration.built]
-    assert {e.id for e in unbuilt} >= {"doc_source_ingestion", "doc_evidence_check", "semantic_suggestions"}
+    assert {e.id for e in unbuilt} >= {"doc_source_ingestion", "doc_evidence_check"}
     declared["entries"] = unbuilt
     rows = pt.build_rows(registry, "database", SLUG)["rows"]
     assert rows and all(r["absence"] == "not_built" and not r["publishable"] for r in rows)

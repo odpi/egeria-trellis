@@ -84,7 +84,7 @@ class SurveyTypesCsvError(ValueError):
 def _runnable_steps() -> set[str]:
     """Every analysis that has a runnable step (the adapter's built-in steps plus the installed library steps).
     `resource_reachability` and `survey_price` are stored states, not steps."""
-    return set(_ADAPTER.re_analysis_steps) & set(FILESYSTEM_ANALYSIS_STEP_MAP)
+    return set(_ADAPTER.re_analysis_steps) & {k for keys in FILESYSTEM_ANALYSIS_STEP_MAP.values() for k in keys}
 
 
 def load_specs_from_csv(csv_path: Path = SPECS_CSV) -> list[SurveyDefSpec]:
@@ -170,6 +170,7 @@ SPEC_ANALYSIS_SCOPE: dict[str, set[str]] = {
     "FilesystemScoutingSurvey": {"filesystem_inventory", "fs_layout_signals", "fs_change_rates"},
     "FilesystemAnalysisSurvey": {
         "file_profiles", "narrative_docs", "file_data_class_match", "fs_activity", "fs_duplicates", "fs_permissions",
+        "semantic_suggestions",
     },
 }
 

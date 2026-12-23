@@ -837,7 +837,7 @@ const STEP_LABEL = {
   publish_elements: 'Publish elements', zone_membership: 'Zone membership',
   owner: 'Set owner', schema_targets: 'Attach schemas', leave_outs: 'Leave outs',
   survey_report: 'Survey report', survey: 'Egeria survey', refresh: 'Refresh cataloger',
-  data_values: 'Data-class matches', saved_items: 'Saved items', read_back: 'Read back',
+  data_values: 'Data-class matches', glossary_terms: 'Glossary terms', saved_items: 'Saved items', read_back: 'Read back',
 };
 /** `single_publish.PARTLY_SENT`: the publish worked and an item saved on the page did not go. It leads with its words. */
 export const PARTLY_SENT = 'partly sent';

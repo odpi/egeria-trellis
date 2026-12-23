@@ -60,6 +60,12 @@
     },
     {
       "command": "Create Survey Action Service",
+      "qualified_name": "SurveyActionService::ResourceExplorerSurvey::glossary_term_suggestions",
+      "display_name": "Resource Explorer Survey Service — glossary_term_suggestions",
+      "description": "Suggests glossary terms for the stored columns, from Egeria's glossary. Reads nothing from the database."
+    },
+    {
+      "command": "Create Survey Action Service",
       "qualified_name": "SurveyActionService::ResourceExplorerSurvey::run_quality_checks",
       "display_name": "Resource Explorer Survey Service — run_quality_checks",
       "description": "The accepted quality checks, run with the vendored Postgres SQL against the database."
@@ -119,6 +125,13 @@
       "governance_service": "SurveyActionService::ResourceExplorerSurvey::propose_quality_checks",
       "request_type": "re-propose-quality-checks",
       "service_request_type": "re-propose-quality-checks"
+    },
+    {
+      "command": "Link Supported Governance Service",
+      "governance_engine": "ResourceExplorerSurvey",
+      "governance_service": "SurveyActionService::ResourceExplorerSurvey::glossary_term_suggestions",
+      "request_type": "re-glossary-term-suggestions",
+      "service_request_type": "re-glossary-term-suggestions"
     },
     {
       "command": "Link Supported Governance Service",

@@ -61,13 +61,13 @@ def test_render_curate_checks_entity_type_before_any_repo_only_call():
 
 def test_non_repo_curate_body_is_the_kinds_band_two_not_a_bare_404():
     """CURATE-UI-DATABASES: the old 'isn't available' body is replaced by the
-    kind's own band 2 (database: two sections that say what they wait for;
+    kind's own band 2 (database: its sections, each saying what it waits for;
     file system: one sentence). The honest-about-what-is-unbuilt standard stays."""
     src = CURATE_JS.read_text()
     fn = _fn(src, "nonRepoCurateHtml")
     assert "databaseWorkHtml" in fn and "filesystemWorkHtml" in fn
     bands = (CURATE_JS.parent / "curate-bands.js").read_text()
-    assert "each column needs a data class (Match data classes, on Resource Explorer Home)" in bands
+    assert "Reading the suggested glossary terms…" in bands and "renderGlossaryReview(" in bands
     assert "(data_class_match)" not in bands, "no internal analysis id in a sentence a person reads"
     assert "needs the logical schemas Egeria knows to be read" in bands
     assert "Nothing to review for file systems yet. Tags, group, ratings and notes are on Describe." in bands

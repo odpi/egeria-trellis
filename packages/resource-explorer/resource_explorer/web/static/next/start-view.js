@@ -203,6 +203,7 @@ export function startRequested(search) {
  *  classes are on Structure (T71-6 S1): a database's review section, or a file system's review lists. */
 export const SECTION_SELECTORS = {
   'data-classes': '[data-db-review], [data-review-list], [data-db-review-feedback]',
+  'glossary-terms': '[data-glossary-review]',
   description: '[data-curate-describe-head]',
   // The database's data-class match, in the analyses list on Analysis: where it is run again.
   'match-run': '[data-analysis-run="data_class_match"]',

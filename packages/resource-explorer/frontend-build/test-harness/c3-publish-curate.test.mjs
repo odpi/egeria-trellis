@@ -182,11 +182,12 @@ async function reviewBand(review, { onVerdict } = {}) {
 
 test('the collapsed band is one line, "N proposals to review · M confirmed"', async () => {
   const { host } = await reviewBand(REVIEW());
-  assert.deepEqual(visibleLines(host), ['45 proposals to review · 3 confirmed']);
+  const own = (h) => visibleLines(h).filter((l) => l !== 'Glossary terms on columns');      // its own section, read apart
+  assert.deepEqual(own(host), ['45 proposals to review · 3 confirmed']);
   const one = REVIEW();
   one.to_review = 1; one.confirmed = 3;
   const { host: h2 } = await reviewBand(one);
-  assert.deepEqual(visibleLines(h2), ['1 proposal to review · 3 confirmed']);
+  assert.deepEqual(own(h2), ['1 proposal to review · 3 confirmed']);
 });
 
 test('with nothing proposed and no verdict held, the band keeps its old sentence', async () => {
@@ -254,7 +255,7 @@ test('TR-107 S3 P3: a verdict patches its one row and the counts, and does not r
   host.querySelector('[data-review-item="a.csv::email::DataClass::Email"] [data-review-verdict="confirm"]').click();
   await tick(60);
   assert.equal(calls.filter((c) => c.m === 'PUT').length, 1);
-  assert.equal(calls.filter((c) => c.m === 'GET').length, 1, 'no second read of the review');
+  assert.equal(calls.filter((c) => c.m === 'GET' && /\/review$/.test(c.u)).length, 1, 'no second read of the review');
   // the band, both lists and every other row are the same nodes: nothing was redrawn
   assert.equal(host.querySelector('[data-fs-review]'), band);
   assert.equal(host.querySelector('[data-review-list="folders"]'), folderList);

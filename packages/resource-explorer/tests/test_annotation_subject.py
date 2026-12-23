@@ -128,7 +128,7 @@ def test_the_kinds_of_the_types():
     measures = {t for t, k in SUBJECT_KINDS.items() if k == MEASURE}
     findings = {t for t, k in SUBJECT_KINDS.items() if k == FINDING}
     assert AnnotationType.RESOURCE_MEASURE in measures and AnnotationType.RESOURCE_PROFILE in measures
-    assert {AnnotationType.DATA_CLASS, AnnotationType.CLASSIFICATION, AnnotationType.REQUEST_FOR_ACTION,
+    assert {AnnotationType.DATA_CLASS, AnnotationType.SEMANTIC, AnnotationType.CLASSIFICATION, AnnotationType.REQUEST_FOR_ACTION,
             AnnotationType.QUALITY_SCORE, AnnotationType.RELATIONSHIP} == findings
     assert set(SUBJECT_KINDS.values()) == {MEASURE, FINDING}, "no type is an event by default"
 

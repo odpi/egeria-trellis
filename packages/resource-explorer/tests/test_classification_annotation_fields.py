@@ -40,6 +40,7 @@ from resource_explorer.surveyors.survey_report import (
     ResourceProfileAnnotation,
     ResourceProfileLogAnnotation,
     SchemaAnalysisAnnotation,
+    SemanticAnnotation,
 )
 from tests.egeria_annotation_beans import ACCEPTED_FIELDS, SOURCE, accepted_fields, egeria_keeps
 
@@ -54,6 +55,7 @@ FULL = {
         **_COMMON, candidate_classifications=["oltp", "warehouse"], additional_properties={"resultState": "m"}),
     AnnotationType.QUALITY_SCORE: QualityScoreAnnotation(**_COMMON, quality_scores={"completeness": 0.9}),
     AnnotationType.DATA_CLASS: DataClassAnnotation(**_COMMON, candidate_data_class_names=["email"]),
+    AnnotationType.SEMANTIC: SemanticAnnotation(**_COMMON, candidate_glossary_term_guids=["g"]),
     AnnotationType.REQUEST_FOR_ACTION: RequestForActionAnnotation(
         **_COMMON, action_requested="review", action_target_name="t"),
     AnnotationType.SCHEMA_ANALYSIS: SchemaAnalysisAnnotation(**_COMMON, schema_name="public", schema_type="rel"),

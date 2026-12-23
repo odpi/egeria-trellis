@@ -32,6 +32,7 @@ class AnnotationType(str, Enum):
     CLASSIFICATION = "ClassificationAnnotation"
     SCHEMA_ANALYSIS = "SchemaAnalysisAnnotation"
     DATA_CLASS = "DataClassAnnotation"
+    SEMANTIC = "SemanticAnnotation"
     QUALITY_SCORE = "QualityScoreAnnotation"
     RELATIONSHIP = "RelationshipAnnotation"
     REQUEST_FOR_ACTION = "RequestForActionAnnotation"
@@ -257,6 +258,13 @@ class DataClassAnnotation(Annotation):
     """Dependency classification — package name, version, ecosystem."""
     annotation_type: AnnotationType = field(default=AnnotationType.DATA_CLASS, init=False)
     candidate_data_class_names: list[str] = field(default_factory=list)
+
+
+@dataclass
+class SemanticAnnotation(Annotation):
+    """A column's glossary term, for a column that is no element of Egeria's own (a file's)."""
+    annotation_type: AnnotationType = field(default=AnnotationType.SEMANTIC, init=False)
+    candidate_glossary_term_guids: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -559,6 +567,14 @@ ANNOTATION_TYPES_REGISTRY = [
         "properties": ["candidate_data_class_names (list[str])"],
         "egeria_type": "DataClassAnnotationProperties",
         "python_class": "DataClassAnnotation",
+    },
+    {
+        "type": "SemanticAnnotation",
+        "display_name": "Glossary Term",
+        "description": "Represents a glossary term a person confirmed for a column of a file.",
+        "properties": ["candidate_glossary_term_guids (list[str])"],
+        "egeria_type": "SemanticAnnotationProperties",
+        "python_class": "SemanticAnnotation",
     },
     {
         "type": "QualityScoreAnnotation",

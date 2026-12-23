@@ -64,8 +64,9 @@ def goes_out(registry, entity_type: str, slug: str, viewer: str) -> dict:
              "word": WILL_PUBLISH} for d in unpublished_doc_sources(registry, entity_type, slug)]
     waiting = sum(1 for i in fplan["ratings"] + fplan["notes"] if i.state == fe.WAITING)
     values = [{"count": _data_values_waiting(registry, entity_type, slug), "word": WILL_PUBLISH}]
-    findable, mine, docs, values = (with_waiting_words(registry, entity_type, slug, x)
-                                    for x in (findable, mine, docs, values))
+    terms = [{"count": _terms_waiting(registry, entity_type, slug), "word": WILL_PUBLISH}]
+    findable, mine, docs, values, terms = (with_waiting_words(registry, entity_type, slug, x)
+                                           for x in (findable, mine, docs, values, terms))
     return {"viewer": viewer, "in_egeria": bool(curation["element_guid"]),
             "findable": findable, "feedback": mine, "doc_sources": docs,
             "waiting_for_others": waiting,
@@ -73,9 +74,11 @@ def goes_out(registry, entity_type: str, slug: str, viewer: str) -> dict:
             "verdicts": stored_verdicts_summary(registry, slug) if entity_type == "database" else None,
             # Data-class matches confirmed (or, on a database, withdrawn) since the last Publish.
             "data_values": values[0],
+            # Glossary terms confirmed (or, on a database, withdrawn) since the last Publish.
+            "glossary_terms": terms[0],
             # Confirmed matches that do not go with it, and what to do first ({count, words}, or None).
             "match_again": _match_again(registry, entity_type, slug),
-            "count": len(findable) + len(mine) + len(docs) + values[0]["count"]}
+            "count": len(findable) + len(mine) + len(docs) + values[0]["count"] + terms[0]["count"]}
 
 
 def _data_values_waiting(registry, entity_type: str, slug: str) -> int:
@@ -83,6 +86,12 @@ def _data_values_waiting(registry, entity_type: str, slug: str) -> int:
 
     review = {"database": db_review, "filesystem": fs_review}.get(entity_type)
     return review.waiting(registry, slug) if review else 0
+
+
+def _terms_waiting(registry, entity_type: str, slug: str) -> int:
+    from resource_explorer import glossary_terms
+
+    return glossary_terms.waiting(registry, entity_type, slug) if entity_type in glossary_terms.KINDS else 0
 
 
 def _match_again(registry, entity_type: str, slug: str) -> dict | None:

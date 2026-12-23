@@ -117,6 +117,7 @@ DATABASE_SURVEYOR_STEP_MAP: dict[str, list[str]] = {
 DATABASE_REGISTRY_STEP_ANALYSES: dict[str, tuple[str, ...]] = {
     "value_profile": ("postgres_value_profile",),
     "quality_checks": ("propose_quality_checks", "run_quality_checks"),
+    "semantic_suggestions": ("glossary_term_suggestions",),
 }
 
 

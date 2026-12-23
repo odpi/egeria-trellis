@@ -197,7 +197,7 @@ class TestFilterByIntent:
     #: so a future addition is a deliberate edit here, not a silent pass —
     #: same shape as DISCOVERY_FETCHES_ANYWAY above.
     ENRICHMENT_HUMAN_INPUT_ANALYSES = {
-        "preliminary_fit", "doc_source_ingestion", "doc_evidence_check", "semantic_suggestions",
+        "preliminary_fit", "doc_source_ingestion", "doc_evidence_check",
     }
 
     def test_enrichment_and_automate_have_no_entries_by_design(self):

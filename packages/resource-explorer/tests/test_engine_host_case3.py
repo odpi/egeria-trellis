@@ -1033,7 +1033,7 @@ NOT_IN_ANY_DEFINITION = {
 }
 
 
-def test_the_database_analysis_survey_declares_eight_steps_and_leaves_sql_analysis_out():
+def test_the_database_analysis_survey_declares_nine_steps_and_leaves_sql_analysis_out():
     import csv
 
     path = Path(__file__).resolve().parent.parent / "docs" / "dr-egeria" / "database_survey_types.csv"
@@ -1041,7 +1041,7 @@ def test_the_database_analysis_survey_declares_eight_steps_and_leaves_sql_analys
     assert [(r["step_order"], r["step_key"]) for r in rows] == [
         ("1", "postgres_column_profile"), ("2", "postgres_nested_columns"), ("3", "db_derived"),
         ("4", "postgres_operations"), ("5", "change_rates"), ("6", "database_staleness"), ("7", "hub_tables"),
-        ("8", "statistics_freshness")]
+        ("8", "statistics_freshness"), ("9", "glossary_term_suggestions")]
     assert not any("sql_analysis" in r["description"] for r in rows)
     assert not any(k in {r["step_key"] for r in rows} for k in NOT_IN_ANY_DEFINITION)
 
@@ -1077,7 +1077,7 @@ def _four_step_definition(monkeypatch):
 
 
 def test_a_finished_run_is_not_running_again_because_the_definition_grew(reg, egeria, no_connection, monkeypatch):
-    """Submit under a 4-step definition, finish its 4 steps, then declare 8: the next read says partial and the
+    """Submit under a 4-step definition, finish its 4 steps, then declare 9: the next read says partial and the
     control is free. Rows stored before the step list was kept read from their own steps only."""
     from resource_explorer import mixed_process
     from resource_explorer import native_survey_run as nsr
@@ -1091,7 +1091,7 @@ def test_a_finished_run_is_not_running_again_because_the_definition_grew(reg, eg
             submitted_by="dan", started_as="process", started_by="egeria", started_in="re",
             declared_extra=mixed_process.expected_steps_record(ANALYSIS))
     full = mixed_process.definition_process(ANALYSIS)
-    assert len(full.steps) == 8
+    assert len(full.steps) == 9
     four = _steps("refused", "refused", "ok", "ok", complete=False)
     reg.merge_native_survey_declared(INSTANCE, {"process_run": {"words": "w", "steps": four}})
     reg.record_native_survey_readback(INSTANCE, read_at="2026-10-15T09:05:00", status="COMPLETED", message="w")
@@ -1150,12 +1150,12 @@ def test_the_run_line_ends_where_the_run_was_graded_not_at_the_grown_definition(
 
     monkeypatch.setenv("RE_ENGINE_HOST_ENABLED", "true")
     full = mixed_process.definition_process(ANALYSIS)
-    assert len(full.steps) == 8
+    assert len(full.steps) == 9
     with monkeypatch.context() as m:
         _four_step_definition(m)
         nsr, run = _nsr_line(reg, mixed_process.expected_steps_record(ANALYSIS))
     assert len(json.loads(run["declared"])["expected_steps"]) == 4
-    # the 4 steps finish; the definition is now 8; the NEXT read
+    # the 4 steps finish; the definition is now 9; the NEXT read
     nsr.refresh_mixed_run(reg, _ViewsPort(_views(4)), run, entity_type="database", slug="coco_pharma")
     [row] = reg.list_native_survey_runs("database", "coco_pharma", ANALYSIS)
     # what the read WROTE (the writer walks the stored list), apart from what the reader trims
@@ -1167,7 +1167,7 @@ def test_the_run_line_ends_where_the_run_was_graded_not_at_the_grown_definition(
         assert "step 4 " in line and "step 5" not in line
     assert derived["state"] == "complete"
 
-    # a still-running stored-8 run keeps its "not started yet"
+    # a still-running stored-9 run keeps its "not started yet"
     reg.merge_native_survey_declared(INSTANCE, {"expected_steps": [s.request_type for s in full.steps]})
     [row8] = reg.list_native_survey_runs("database", "coco_pharma", ANALYSIS)
     nsr.refresh_mixed_run(reg, _ViewsPort(_views(4)), row8, entity_type="database", slug="coco_pharma")

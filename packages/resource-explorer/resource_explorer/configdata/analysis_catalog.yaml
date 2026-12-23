@@ -2727,16 +2727,13 @@ database_analyses:
       scope: resource
 
   - id: semantic_suggestions
-    name: "Semantic Suggestions"
+    name: "Glossary Term Suggestions"
     description: >
-      Not built. Placeholder registration only (ENRICHMENT-E1-CONTEXT-TAB).
-      Suggests glossary-term matches once a person has confirmed at least
-      one term for this resource. Unlocked by a confirmed glossary term — a
-      human input, not a survey read.
+      Suggests which glossary terms the columns probably mean, by comparing column names, table names and matched data classes with the terms Egeria holds. Each suggestion gives its reasons and waits for a person to confirm it in Curate; Publish sends only what was confirmed.
     resource_types: ["database"]
-    intent: enrichment
-    requires_input: confirmed_glossary_term
-    perspectives: ["Data Expert", "Steward"]
+    intent: analysis
+    cost_class: '1+E'
+    perspectives: ["Steward", "Consumer", "Data Expert"]
     annotation_types: []
     source: local
     run_time: fast
@@ -2748,35 +2745,32 @@ database_analyses:
       candidate: false
       native_process_ref: null
     declaration:
-      built: false
       result_kind: proposal
       proposal:
-        candidate_field: term
+        candidate_field: suggestions
         decided_by: curator
       measures:
       - name: terms_suggested
-        unit: glossary terms
-        as_of: run.surveyed_at
-        value_field: suggestions[]
+        unit: suggested glossary terms
+        as_of: run_at
+        value_field: suggested
       absence:
-        not_measured: 'Not built: semantic suggestions have no runner yet, so no term has been suggested.'
+        not_measured: 'Not run yet, or the glossary terms in Egeria could not be read.'
         not_permitted: 'Not permitted: the glossary could not be read with the access supplied.'
-        not_applicable: 'Not applicable: no glossary term has been confirmed for this resource yet, and suggestions
-          start from one.'
-        nothing_found: 'Measured: no further glossary term matches this resource.'
+        not_applicable: 'Not applicable: there is no column to compare yet.'
+        nothing_found: 'Measured: no term matches these columns.'
       extents:
       - name: suggestions
-        fields: [term, basis, confidence]
+        fields: [column, term, why]
         rows: 10
-        order: by confidence, highest first
-        truncation: '{shown} of {total} suggested terms shown, by confidence'
+        order: by column
+        truncation: '{shown} of {total} suggested terms shown, by column'
         token_cost: 280
         citation: '{analysis} · {scope} · as of {as_of}'
       confidence:
         form: inferred
-        basis: suggestions.basis
-        method: 'the glossary term a person already confirmed'
-        score: suggestions.confidence
+        basis: suggestions.why
+        method: 'the same or nearly the same name, or a data class that belongs to the term'
         calibrated: false
       scope: resource
 
@@ -3613,6 +3607,53 @@ filesystem_analyses:
         citation: '{analysis} · {scope} · as of {as_of}'
       confidence:
         form: measured
+      scope: resource
+
+  - id: semantic_suggestions
+    name: "Glossary Term Suggestions"
+    description: >
+      Suggests which glossary terms the columns probably mean, by comparing the column names of the profiled files and their matched data classes with the terms Egeria holds. Each suggestion gives its reasons and waits for a person to confirm it in Curate; Publish sends only what was confirmed.
+    resource_types: ["filesystem"]
+    intent: analysis
+    cost_class: '1+E'
+    perspectives: ["Steward", "Consumer", "Data Expert"]
+    annotation_types: []
+    source: local
+    run_time: fast
+    action: read
+    target_shape: whole_resource_only
+    recommended: false
+    egeria_registration:
+      candidate: false
+      native_process_ref: null
+    declaration:
+      result_kind: proposal
+      proposal:
+        candidate_field: suggestions
+        decided_by: curator
+      measures:
+      - name: terms_suggested
+        unit: suggested glossary terms
+        as_of: run_at
+        value_field: suggested
+      absence:
+        not_measured: 'Not run yet, or the glossary terms in Egeria could not be read.'
+        not_permitted: 'Not permitted: the glossary could not be read with the access supplied.'
+        not_applicable: 'Not applicable: there is no column to compare yet.'
+        nothing_found: 'Measured: no term matches these columns.'
+      extents:
+      - name: suggestions
+        fields: [column, term, why]
+        rows: 10
+        order: by column
+        truncation: '{shown} of {total} suggested terms shown, by column'
+        token_cost: 280
+        citation: '{analysis} · {scope} · as of {as_of}'
+      confidence:
+        form: inferred
+        basis: suggestions.why
+        method: 'the same or nearly the same name, or a data class that belongs to the term'
+        calibrated: false
       scope: resource
 
   - id: survey_price

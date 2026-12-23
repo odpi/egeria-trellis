@@ -407,14 +407,14 @@ class TestSlice17DbDerivedRunnabilityFromCatalog:
     #: DIFFERENT case from the slice-17 bug this class guards: that bug was
     #: an id that WAS runnable (a real db_derived reader + run-route entry)
     #: reading as not-runnable because one hand-maintained map lagged
-    #: another. These three genuinely have no implementation anywhere, so
+    #: another. These two genuinely have no implementation anywhere, so
     #: `runnable_and_reason` reporting "not runnable" is the TRUTH, not a
     #: recurrence of the bug — named here, the same way
     #: `DISCOVERY_FETCHES_ANYWAY` names its own exceptions, so a future
     #: genuinely-unmapped id still fails this guard rather than silently
     #: joining this set.
     ENRICHMENT_STUBS_WITH_NO_RUNNER_YET = {
-        "doc_source_ingestion", "doc_evidence_check", "semantic_suggestions",
+        "doc_source_ingestion", "doc_evidence_check",
     }
 
     def test_every_local_survey_database_id_has_a_re_step_map_entry(self):

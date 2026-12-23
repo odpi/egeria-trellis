@@ -228,12 +228,12 @@ class TestAnOrphanAnalysisWarns:
         said: list[str] = []
         gen.generate(rows, warnings=said)
         orphans = {w.split()[1] for w in said if "named by no question" in w}
-        # semantic_suggestions: a GAP note may not name a registered id, so Q-0087 cannot name it. The four
+        # The four
         # library steps are no longer orphans: their declarations name the questions they answer.
         # fs_layout_conformance (F1 step 2) names no question yet: the question catalog is the owner's, so it is a known
         # orphan until the owner registers one for it.
         # narrative_heads and fs_layout_suggest answer Q-0105 and Q-0104 (project owner, 2026-12-21).
-        assert orphans == {"semantic_suggestions", "fs_layout_conformance"}, orphans
+        assert orphans == {"fs_layout_conformance"}, orphans
 
 
 # ---------------------------------------------------------------- rule 5: retired and merged rows

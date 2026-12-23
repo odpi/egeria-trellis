@@ -451,6 +451,10 @@ export function goesOutHtml(s) {
     const n = g.data_values.count;
     parts.push(goesItem('data-goes-out="data_values"', `${n} data-class match${n === 1 ? '' : 'es'}`, 'saved', g.data_values.word));
   }
+  if (g.glossary_terms && g.glossary_terms.count) {
+    const n = g.glossary_terms.count;
+    parts.push(goesItem('data-goes-out="glossary_terms"', `${n} glossary term${n === 1 ? '' : 's'}`, 'saved', g.glossary_terms.word));
+  }
   if (g.match_again) {
     const n = g.match_again.count;
     parts.push(goesItem('data-goes-out="match_again"', `${n} data-class match${n === 1 ? '' : 'es'}`, 'saved', g.match_again.words), matchAgainHtml(g.match_again.words));

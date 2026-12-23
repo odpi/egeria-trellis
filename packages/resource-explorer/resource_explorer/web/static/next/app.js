@@ -6149,7 +6149,6 @@ export function requiresInputInWords(requiresInput) {
     lens: 'a declared lens',
     documentation_source: 'a declared, reachable documentation source',
     ingested_documentation: 'ingested documentation',
-    confirmed_glossary_term: 'a confirmed glossary term',
   };
   return WORDS[requiresInput] || (requiresInput ? requiresInput.replace(/_/g, ' ') : 'an unnamed human input');
 }
@@ -6350,9 +6349,9 @@ async function loadEnrichmentAnalysesMapPane() {
       await loadEnrichmentAnalysesMapPane();
     } catch (err) {
       b.disabled = false;
-      // A stub id (doc_source_ingestion, doc_evidence_check,
-      // semantic_suggestions) has no runner behind it yet — see
-      // analysis_catalog.yaml's own comment on those three entries. This is
+      // A stub id (doc_source_ingestion, doc_evidence_check) has no
+      // runner behind it yet — see analysis_catalog.yaml's own comment
+      // on those two entries. This is
       // the honest degradation for that expected case, not a bug.
       b.textContent = `not built yet: ${err.message}`;
       setTimeout(() => { b.textContent = label; b.disabled = false; }, 4000);

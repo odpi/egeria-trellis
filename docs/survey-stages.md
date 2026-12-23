@@ -73,6 +73,7 @@ This page is generated from the analysis catalog. Do not edit it by hand.
 | analysis | Data Class Match | Which columns conform to a known Egeria Data Class (PII and otherwise), with what confidence — and which look like a class we do not have yet. | not declared | medium |
 | analysis | Database Staleness | Rows changed per table since the last survey: compares the latest two row-count snapshots Resource Explorer stored for the database. | not declared | fast |
 | analysis | External Dependencies | What this database depends on outside itself: extensions, foreign data wrappers/servers/tables, logical replication publications/subscriptions (design §5.4). | not declared | fast |
+| analysis | Glossary Term Suggestions | Suggests which glossary terms the columns probably mean, by comparing column names, table names and matched data classes with the terms Egeria holds. | stored + Egeria | fast |
 | analysis | Grant Change | New grants (especially to PUBLIC) or revoked grants since the previous survey, differenced across the two most recent snapshots of `database_grants`. | not declared | fast |
 | analysis | Hub Tables | Foreign-key degree in and out per table, from the keys Resource Explorer stored, and the tables it proposes as hubs (referenced by at least hub_min_referencing other tables, a declared parameter; a count from partly captured keys is a lower bound, reported as at least N). | not declared | fast |
 | analysis | Nested Column Profile | What is inside the JSON/JSONB/XML columns — keys, nesting, types, and consistency across rows. | not declared | medium |
@@ -87,7 +88,6 @@ This page is generated from the analysis catalog. Do not edit it by hand.
 | enrichment | Documentation Evidence Check | Not built. | not declared | fast |
 | enrichment | Documentation Source Ingestion | Not built. | not declared | fast |
 | enrichment | Preliminary Fit | Could this be in scope for what I am looking for — worth the full pass? The Discovery gate of design §16.3: a zero-fetch comparison of the three free estimates (subject_signals, coverage_signals, grain_determination's time grain) against a supplied data requirement. | not declared | fast |
-| enrichment | Semantic Suggestions | Not built. | not declared | fast |
 | curate | Egeria Native DB Survey | Trigger Egeria's native PostgreSQL survey for deep annotation of schema, data quality, and lineage. | not declared | in the background |
 
 ## File systems
@@ -107,6 +107,7 @@ This page is generated from the analysis catalog. Do not edit it by hand.
 | analysis | Data-File Profiles | The newest run of the data-file profile step: how many data files were profiled, by Egeria and by Resource Explorer, and how many were not read and why. | content + Egeria | minutes |
 | analysis | File System Change | Files added, removed and modified, and the growth in bytes, between the latest two walks Resource Explorer kept for a file system, over their interval. | stored | fast |
 | analysis | File System Layout Signals | Whether the file system holds a recognisable structure (a project, a dataset layout, an archive, backups) from the names on Resource Explorer's newest walk: project manifests and .git directories, dated and partition folders, dictionary and schema files, archive and backup names. | stored | fast |
+| analysis | Glossary Term Suggestions | Suggests which glossary terms the columns probably mean, by comparing the column names of the profiled files and their matched data classes with the terms Egeria holds. | stored + Egeria | fast |
 | analysis | Narrative Documents | The newest full read of the narrative files: the README, codebook and data-dictionary files read in full, their sections and passages in the search index. | content | minutes |
 
 ## Open data
