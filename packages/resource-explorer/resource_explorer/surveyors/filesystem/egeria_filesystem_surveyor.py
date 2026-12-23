@@ -127,7 +127,7 @@ def _term_annotation(c: dict, data_file: str, run_id: str):
     said = f"column {c['column']} means the glossary term {c['term']}"
     return SemanticAnnotation(
         summary=said if data_file else f"{c['file']}: {said}", analysis_step="glossary_term_suggestions", annotation_type_name="GlossaryTermMatch",
-        confidence=100, check_name="glossary_term", item_key=_term_item(c, data_file or c["file"]), label="confirmed",
+        confidence=None, check_name="glossary_term", item_key=_term_item(c, data_file or c["file"]), label="confirmed",
         candidate_glossary_term_guids=[c["term_guid"]], described_element_guid=data_file,
         explanation=f"Confirmed on {at}. Suggested by Resource Explorer's run {run_id}: {'; '.join(c['reasons'])}.",
         json_properties={"column": c["column"], "glossaryTerm": c["term"], "reasons": list(c["reasons"]), "confirmedAt": at,

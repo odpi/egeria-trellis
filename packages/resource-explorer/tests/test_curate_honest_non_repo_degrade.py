@@ -70,7 +70,7 @@ def test_non_repo_curate_body_is_the_kinds_band_two_not_a_bare_404():
     assert "Reading the suggested glossary terms…" in bands and "renderGlossaryReview(" in bands
     assert "(data_class_match)" not in bands, "no internal analysis id in a sentence a person reads"
     assert "needs the logical schemas Egeria knows to be read" in bands
-    assert "Nothing to review for file systems yet. Tags, group, ratings and notes are on Describe." in bands
+    assert "No folder descriptions or data classes to review yet. Tags, group, ratings and notes are on Describe." in bands
 
 
 def test_a_database_slug_never_reaches_getcurateplan():

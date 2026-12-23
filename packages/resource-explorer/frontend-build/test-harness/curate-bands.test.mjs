@@ -403,7 +403,7 @@ test('a file system gets the one honest sentence, the glossary terms and the sha
   const { document } = await setUp('filesystem');
   await openCurate(document);
   assert.match(band(document, 'kind').textContent,
-    /Nothing to review for file systems yet\. Tags, group, ratings and notes are on Describe\./);
+    /No folder descriptions or data classes to review yet\. Tags, group, ratings and notes are on Describe\./);
   assert.match(band(document, 'kind').textContent, /Glossary terms on columns/);
   assert.doesNotMatch(band(document, 'kind').textContent, /Logical schema match/);
   assert.ok(band(document, 'findable').querySelector('[data-curate-tag-input]'));
@@ -413,7 +413,7 @@ test('a file system gets the one honest sentence, the glossary terms and the sha
 test('a database does not get the file-share sentence', async () => {
   const { document } = await setUp('db');
   await openCurate(document);
-  assert.doesNotMatch(host(document).textContent, /Nothing to review for file systems/);
+  assert.doesNotMatch(host(document).textContent, /No folder descriptions or data classes to review/);
 });
 
 test('a repository keeps its plan view across its tabs, with the bands around it', async () => {

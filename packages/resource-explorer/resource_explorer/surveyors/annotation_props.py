@@ -514,7 +514,7 @@ def build_annotation_props(ann, qualified_name: str) -> dict:
         ANNOTATION_SUBJECT_KEY: annotation_subject(ann, qualified_name),
         "summary": ann.summary,
         "analysisStep": ann.analysis_step,
-        "confidence": ann.confidence,
+        **({} if ann.confidence is None else {"confidence": ann.confidence}),
         **measurement_fields(ann, qualified_name),
     }
     if ann.explanation:

@@ -76,6 +76,33 @@ def test_a_read_that_stops_is_never_an_empty_glossary(pages, available, partial,
     assert bool(got["reason"]) is (partial or not available)
 
 
+def test_a_page_egeria_emptied_by_filtering_is_not_the_end():
+    got = gt.read_terms(Manager([], [], [element("Email")]))
+    assert [t["name"] for t in got["terms"]] == ["Email"] and not got["partial"]
+
+
+def test_too_many_emptied_pages_in_a_row_are_a_part_read_or_no_read(monkeypatch):
+    monkeypatch.setattr(gt, "MAX_FILTERED_RUN", 2)
+    got = gt.read_terms(Manager([element("Email")], [], [], [], [element("Phone")]))
+    assert (got["available"], got["partial"], len(got["terms"])) == (True, True, 1) and "3 pages in a row" in got["reason"]
+    assert gt.read_terms(Manager([], [], []))["available"] is False
+
+
+def test_pyegerias_own_client_tells_an_emptied_page_from_the_end(monkeypatch):
+    """The real client over stubbed HTTP answers: its record tells the two apart, whatever the call returns."""
+    import httpx
+    from pyegeria import GlossaryManager
+
+    pages = [{"elements": []}, {"elements": [element("Email")]}, {}]
+
+    async def answer(self, method, url, *a, **k):
+        said = pages.pop(0) if "glossar" in url else {}                     # the constructor asks the platform who it is
+        return httpx.Response(200, json=said, request=httpx.Request(method, url, json={}))
+    monkeypatch.setattr(GlossaryManager, "_async_make_request", answer)
+    got = gt.read_terms(GlossaryManager("view", "https://egeria.invalid", user_id="pat", user_pwd="x"))
+    assert [t["name"] for t in got["terms"]] == ["Email"] and not got["partial"] and pages == []
+
+
 def test_a_glossary_longer_than_the_limit_is_checked_in_part(monkeypatch):
     monkeypatch.setattr(gt, "MAX_PAGES", 1)
     got = gt.read_terms(Manager([element("Email")], [element("Phone")]))
@@ -188,6 +215,28 @@ def test_a_verdict_is_signed_counted_and_kept_when_the_term_is_no_longer_suggest
         say(db, EMAIL, "confirm")
 
 
+@pytest.mark.parametrize("later, words", [({"available": False, "reason": "down"}, "Couldn't check: down"),
+                                          ({"partial": True, "reason": "down"}, "Checked against part of the glossary: down")])
+def test_a_later_run_that_could_not_check_everything_takes_nothing_away(db, monkeypatch, later, words):
+    suggest(db, *TERMS)
+    say(db, EMAIL, "confirm")
+    with monkeypatch.context() as m:
+        m.setattr(gt, "_now", lambda: "2099-01-01T00:00:00")
+        suggest(db, **later)
+    r = gt.build_review(db, "database", SLUG)
+    assert r["words"].startswith(f"{words} · showing the terms suggested on ") and r["words"].endswith("2 terms suggested")
+    assert len(r["items"]) == 2 and r["gone"] == [] and gt.waiting(db, "database", SLUG) == 1
+    assert Egeria(db, monkeypatch).press() == ("done", "1 glossary term in Egeria")
+
+
+def test_with_no_whole_read_yet_the_part_that_was_read_is_reviewed_and_said(db, monkeypatch):
+    suggest(db, term("Email"), partial=True, reason="down")
+    monkeypatch.setattr(gt, "_now", lambda: "2099-01-01T00:00:00")
+    suggest(db, available=False, reason="off")
+    r = gt.build_review(db, "database", SLUG)
+    assert len(r["items"]) == 1 and r["words"].startswith("Couldn't check: off · showing") and "part of the glossary" in r["words"]
+
+
 def test_a_column_egeria_already_links_to_the_term_has_nothing_to_decide(db):
     qn = suggest(db, term("Email"))["suggestions"][0]["column_qn"]
     suggest(db, term("Email", columns=[qn]))
@@ -215,7 +264,8 @@ class Expert(dva.FakeExpert):
 
     def update_related_elements_properties(self, guid, body):
         self.calls.append(("update", guid, copy.deepcopy(body)))
-        self.rels[guid]["props"][sa.STATUS] = body["properties"]["propertyValueMap"][sa.STATUS]["symbolicName"]
+        for k, v in body["properties"]["propertyValueMap"].items():
+            self.rels[guid]["props"][k] = v.get("symbolicName") or v.get("primitiveValue")
 
 
 class Classifier:
@@ -273,8 +323,10 @@ def test_a_later_reject_withdraws_the_link_and_a_new_confirm_restores_it(db, ege
     (rel,) = egeria.expert.rels.values()
     assert rel["props"][sa.STATUS] == "DEPRECATED" and rel["props"]["steward"] == ME
     assert row(db, EMAIL)["egeria"] == "Link withdrawn" and not gt.has_work(db, "database", SLUG)
-    say(db, EMAIL, "confirm")
+    assert set(egeria.expert.writes()[-1][2]["properties"]["propertyValueMap"]) == {sa.STATUS}, "a withdrawal changes the status only"
+    gt.save_verdict(db, "database", SLUG, key=EMAIL, verdict="confirm", author="sam.example")
     assert egeria.press()[0] == "done" and rel["props"][sa.STATUS] == "VALIDATED" and len(egeria.classifier.links) == 1
+    assert rel["props"]["steward"] == "sam.example", "the person who confirmed it this time"
 
 
 def test_a_link_that_is_gone_is_nothing_to_withdraw(db, egeria):
@@ -282,6 +334,28 @@ def test_a_link_that_is_gone_is_nothing_to_withdraw(db, egeria):
     egeria.expert.rels.clear()
     say(db, EMAIL, "reject")
     assert egeria.press() == ("done", "1 glossary term withdrawn") and egeria.expert.writes() == []
+
+
+def test_a_column_whose_entry_is_gone_has_nothing_to_withdraw(db, egeria):
+    egeria.press()
+    say(db, EMAIL, "reject")
+    egeria.expert.list_fails = True                      # and the column itself is not found
+    egeria.expert.classes["col-email"] = None
+    assert egeria.press()[0] == "done" and not gt.has_work(db, "database", SLUG) and egeria.expert.writes() == []
+
+
+@pytest.mark.parametrize("status", ["DEPRECATED", "OBSOLETE"])
+def test_rejecting_a_link_a_person_already_deprecated_does_not_make_it_ours_to_restore(db, egeria, status):
+    egeria.press()
+    rel = next(iter(egeria.expert.rels.values()))
+    rel["props"][sa.STATUS] = status
+    say(db, EMAIL, "reject")
+    egeria.press()
+    row = next(i for i in gt.build_review(db, "database", SLUG)["items"] if i["key"] == EMAIL)
+    assert row["egeria"] == "The link was already deprecated in Egeria" and not gt.has_work(db, "database", SLUG)
+    say(db, EMAIL, "confirm")
+    egeria.press()
+    assert rel["props"][sa.STATUS] == status and egeria.expert.writes() == []
 
 
 @pytest.mark.parametrize("status, words", [("VALIDATED", "Already linked in Egeria by someone else"), ("PROPOSED", "Already linked in Egeria by someone else"),
@@ -355,6 +429,7 @@ def test_a_withdrawal_that_failed_is_said_and_tried_again(db, egeria):
     egeria.press()
     say(db, EMAIL, "reject")
     egeria.expert.list_fails = True
+    egeria.expert.classes["col-email"] = {"type": "RelationalColumn", "contentStatus": ""}
     assert egeria.press()[0] == "partly sent" and "could not be withdrawn" in row(db, EMAIL)["egeria"]
     egeria.expert.list_fails = False
     assert egeria.press() == ("done", "1 glossary term withdrawn")
@@ -397,7 +472,7 @@ def test_a_file_columns_term_is_an_annotation_on_the_files_entry(files):
     p = ann["body"]["properties"]
     assert p["class"] == "SemanticAnnotationProperties" and p["candidateGlossaryTermGUIDs"] == ["g-email"]
     said = json.dumps(ann["body"])
-    assert "people.csv" not in said and "/x/walkme" not in said and ME not in said and "Confirmed on" in p["explanation"]
+    assert "people.csv" not in said and "/x/walkme" not in said and ME not in said and "Confirmed on" in p["explanation"] and "confidence" not in p
     assert files.links == [(ann["guid"], "df-people")]
     assert files.words() == "Recorded on the file's entry in Egeria"
     assert gt.waiting(files.reg, "filesystem", "walkme") == 0

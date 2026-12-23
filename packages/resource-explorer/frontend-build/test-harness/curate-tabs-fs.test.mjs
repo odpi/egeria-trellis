@@ -137,7 +137,7 @@ test('Structure count, state 3: loaded and empty says "none to review"', async (
   assert.equal(summary.querySelector('button'), null, 'a zero count is words, not a link to an empty section');
   const rest = panels(document).structure.cloneNode(true);
   rest.querySelector('[data-curate-tab-summary]').remove();
-  assert.match(norm(rest), /^Nothing to review for file systems yet\./, 'Structure is a short tab when nothing is proposed');
+  assert.match(norm(rest), /^No folder descriptions or data classes to review yet\./, 'Structure is a short tab when nothing is proposed');
 });
 
 test('Structure count, state 4: a failed read says "not read", never none and never reading', async () => {

@@ -29,6 +29,10 @@ SEP = " › "
 #: Resource Explorer's own glossaries (docs/dr-egeria/foundations): its questions and funnel stages, not business terms.
 OWN_GLOSSARIES = frozenset({"User Questions", "Funnel Stages"})
 PAGE_SIZE, MAX_PAGES, MAX_KEPT = 100, 100, 1000
+#: Pages in a row that Egeria's filtering emptied, read past before the rest counts as not read.
+MAX_FILTERED_RUN = 10
+#: How many runs back a whole read of the glossary is looked for.
+RUNS_READ = 50
 
 # What the last run can say, each kept apart from the others
 NOT_RUN, NO_COLUMNS, UNREAD, NO_TERMS, NO_MATCH, FOUND = "not_run", "no_columns", "unread", "no_terms", "no_match", "found"
@@ -99,20 +103,33 @@ def _manager():
 def read_terms(manager=None) -> dict:
     """`{available, partial, reason, terms}`: every term that can be suggested, read as the signed-in person. Never raises: a
     read that failed says why, and one that stopped part way is `partial`."""
+    from pyegeria.core._server_client import recording_list_requests
+
     terms: list[dict] = []
-    seen = 0
+    seen = emptied = 0
+    stopped = ""
     try:
         manager = manager or _manager()
         for page in range(MAX_PAGES):
-            answer = manager.find_glossary_terms(search_string="*", output_format="JSON", graph_query_depth=1,
-                                                 start_from=page * PAGE_SIZE, page_size=PAGE_SIZE)
+            with recording_list_requests() as sent:
+                answer = manager.find_glossary_terms(search_string="*", output_format="JSON", graph_query_depth=1,
+                                                     start_from=page * PAGE_SIZE, page_size=PAGE_SIZE)
+            # Egeria pages first and filters after: an empty list is a page with nothing this person may see, not the end.
+            # pyegeria can answer both with "No elements found", so what Egeria sent is read from its record.
+            if answer == [] or sent.get("page") == "empty":
+                emptied += 1
+                if emptied > MAX_FILTERED_RUN:
+                    stopped = f"{emptied} pages in a row held no term you may see, so the rest was not read"
+                    break
+                continue
+            emptied = 0
             if isinstance(answer, str) or not answer:
                 return {"available": True, "partial": False, "reason": "", "terms": terms}
             if not isinstance(answer, list):
                 raise TypeError("the answer was not a list of terms")
             seen += len(answer)
             terms += [t for t in map(_term, answer) if usable(t)]
-        reason = f"only the first {seen:,} terms were read"
+        reason = stopped or f"only the first {seen:,} terms were read"
     except Exception as exc:
         log.warning("Egeria's glossary terms could not be read", exc_info=True)
         reason = _short(exc)
@@ -183,6 +200,13 @@ def _runs(registry, entity_type: str, slug: str, step_key: str, limit: int) -> l
 def newest_run(registry, entity_type: str, slug: str) -> dict:
     rows = _runs(registry, entity_type, slug, STEP_KEY, 20)
     return next((m for r in rows if (m := r.get("metrics") or {}).get("ran_at") and "suggestions" in m), {})
+
+
+def review_run(registry, entity_type: str, slug: str) -> dict:
+    """The run the review and Publish work from: the newest that read the whole glossary, so a later run that could not check
+    takes nothing away. With none, the newest that read part of it."""
+    runs = [m for r in _runs(registry, entity_type, slug, STEP_KEY, RUNS_READ) if (m := r.get("metrics") or {}).get("ran_at") and "suggestions" in m]
+    return next((m for m in runs if m["available"] and not m["partial"]), next((m for m in runs if m["available"]), runs[0] if runs else {}))
 
 
 def run_state(m: dict) -> str:
@@ -257,7 +281,7 @@ def row_words(choice: str, proof: dict | None, already: bool = False) -> str:
     if choice == REJECT:
         if state == FAILED and link:
             return f"The link could not be withdrawn: {why} · tried again on the next Publish"
-        said = [] if not link else ["Link withdrawn" if link.get("withdrawn") else "The link is withdrawn on the next Publish" if link.get("mine")
+        said = [] if not link else ["The link was already deprecated in Egeria" if link.get("elsewhere") else "Link withdrawn" if link.get("withdrawn") else "The link is withdrawn on the next Publish" if link.get("mine")
                                     else "Someone else linked it in Egeria, so it is left alone"]
         return ". ".join(said + (["The earlier note stays in Egeria"] if note else []))
     if choice == CONFIRM:
@@ -297,13 +321,17 @@ def _counts(items: list[dict]) -> dict:
 
 def build_review(registry, entity_type: str, slug: str) -> dict:
     """The newest run's suggestions with each one's verdict and Egeria words. RE's own rows: no Egeria call."""
-    m, held, proof = newest_run(registry, entity_type, slug), verdicts(registry, entity_type, slug), proof_of(registry, entity_type, slug)
+    m, held, proof = review_run(registry, entity_type, slug), verdicts(registry, entity_type, slug), proof_of(registry, entity_type, slug)
+    latest = newest_run(registry, entity_type, slug)
+    words = run_words(latest)
+    if latest and latest["ran_at"] != m["ran_at"]:
+        words += f" · showing the terms suggested on {m['ran_at'][:10]}: {run_words(m)}"
     items = _items(m, held, proof)
     here = {i["key"] for i in items}
     gone = [{"key": k, "path": k.rpartition(SEP)[0], "term": k.rpartition(SEP)[2], "words": GONE_WORDS, "verdict": _verdict_view(ev),
              "egeria": "" if ev["choice"] == CONFIRM and not proof.get(k) else row_words(ev["choice"], proof.get(k))}
             for k, ev in held.items() if k not in here]
-    return {"kind": KINDS[entity_type], "state": run_state(m), "words": run_words(m), "run": m.get("ran_at") or "", "items": items,
+    return {"kind": KINDS[entity_type], "state": run_state(latest), "words": words, "run": m.get("ran_at") or "", "items": items,
             "gone": gone, "stays": STAYS_WORDS, **_counts(items)}
 
 
@@ -311,7 +339,7 @@ def save_verdict(registry, entity_type: str, slug: str, *, key: str, verdict: st
     """Record one signed verdict, in Resource Explorer only."""
     if verdict not in (CONFIRM, REJECT):
         raise ReviewRefused("a verdict is confirm or reject")
-    m = newest_run(registry, entity_type, slug)
+    m = review_run(registry, entity_type, slug)
     before = next((i for i in _items(m, verdicts(registry, entity_type, slug), proof_of(registry, entity_type, slug)) if i["key"] == key), None)
     if before is None:
         raise ReviewRefused(f"'{key}' is not suggested now")
@@ -327,7 +355,7 @@ def save_verdict(registry, entity_type: str, slug: str, *, key: str, verdict: st
 
 def send_plan(registry, entity_type: str, slug: str) -> tuple[list[dict], list[dict]]:
     """(the confirmed suggestions, the rejected ones whose link Resource Explorer made and has not withdrawn)."""
-    m, held, proof = newest_run(registry, entity_type, slug), verdicts(registry, entity_type, slug), proof_of(registry, entity_type, slug)
+    m, held, proof = review_run(registry, entity_type, slug), verdicts(registry, entity_type, slug), proof_of(registry, entity_type, slug)
     confirmed = [{**s, "verdict": _verdict_view(held[s["key"]])} for s in m.get("suggestions") or []
                  if (held.get(s["key"]) or {}).get("choice") == CONFIRM]
     withdraw = []
@@ -402,7 +430,7 @@ def publish_database(surveyor, db, registry) -> dict:
             if why := _term_refused(expert, c["term_guid"]):
                 proof.note(c["key"], NOT_SENT, why=why)
                 continue
-            _link(proof, surveyor, expert, c, column, f"{semantic_assignment.SOURCE} · {newest_run(registry, 'database', db.slug)['ran_at']}")
+            _link(proof, surveyor, expert, c, column, f"{semantic_assignment.SOURCE} · {review_run(registry, 'database', db.slug)['ran_at']}")
         for w in withdraw:
             _withdraw(proof, expert, w)
     return proof.save()
@@ -415,7 +443,7 @@ def _link(proof: _Proof, surveyor, expert, c: dict, column_guid: str, source: st
     try:
         done = semantic_assignment.link(surveyor._clients().of(ClassificationExplorer), expert, column_guid=column_guid,
                                         term_guid=c["term_guid"], properties=props,
-                                        withdrawn_here=bool((_place(proof.terms.get(c["key"]), LINK) or {}).get("withdrawn")))
+                                        withdrawn_here=_withdrawn_here(_place(proof.terms.get(c["key"]), LINK)))
     except semantic_assignment.CouldNotCheck as exc:
         proof.note(c["key"], NOT_SENT, why=f"couldn't check: {exc}")
     except semantic_assignment.AssignmentFailed as exc:
@@ -429,13 +457,19 @@ def _link(proof: _Proof, surveyor, expert, c: dict, column_guid: str, source: st
                                               "mine": done["mine"]}], outcome=done["outcome"])
 
 
+def _withdrawn_here(place: dict | None) -> bool:
+    """Whether Resource Explorer withdrew this link itself. One a person deprecated first is theirs to restore."""
+    return bool(place and place.get("withdrawn") and not place.get("elsewhere"))
+
+
 def _withdraw(proof: _Proof, expert, w: dict) -> None:
     try:
         done = semantic_assignment.withdraw(expert, column_guid=w["column_guid"], term_guid=w["term_guid"])
     except (semantic_assignment.CouldNotCheck, semantic_assignment.AssignmentFailed) as exc:
         proof.note(w["key"], FAILED, why=str(exc)[:400])
         return
-    places = [({**p, "withdrawn": True} if p["kind"] == LINK else p) for p in proof.terms[w["key"]]["places"]]
+    done_here = {"withdrawn": True, **({"elsewhere": True} if done["outcome"] == semantic_assignment.ALREADY_WITHDRAWN else {})}
+    places = [({**p, **done_here} if p["kind"] == LINK else p) for p in proof.terms[w["key"]]["places"]]
     proof.note(w["key"], WITHDRAWN, places, outcome=done["outcome"])
 
 
@@ -454,7 +488,7 @@ def publish_files(surveyor, fs, registry) -> dict:
         else:
             todo.append(c)
     if todo:
-        report = surveyor.publish_confirmed_terms(fs, newest_run(registry, "filesystem", fs.slug)["ran_at"], todo, registry)
+        report = surveyor.publish_confirmed_terms(fs, review_run(registry, "filesystem", fs.slug)["ran_at"], todo, registry)
         for bad in report["not_sent"]:
             proof.note(bad["key"], NOT_SENT, why=bad["why"])
         for a in report["annotations"]:

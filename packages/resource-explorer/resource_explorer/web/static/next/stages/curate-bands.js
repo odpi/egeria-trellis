@@ -181,7 +181,7 @@ export async function renderRulesBlock(slot) {
 }
 
 export const FILESYSTEM_WORK_SENTENCE =
-  'Nothing to review for file systems yet. Tags, group, ratings and notes are on Describe.';
+  'No folder descriptions or data classes to review yet. Tags, group, ratings and notes are on Describe.';
 
 export function filesystemWorkHtml() {
   return `<div data-curate-work="filesystem" class="text-caveat text-ink-muted">${esc(FILESYSTEM_WORK_SENTENCE)}</div>`;

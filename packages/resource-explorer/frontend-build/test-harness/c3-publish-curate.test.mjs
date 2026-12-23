@@ -193,7 +193,7 @@ test('the collapsed band is one line, "N proposals to review · M confirmed"', a
 test('with nothing proposed and no verdict held, the band keeps its old sentence', async () => {
   const empty = { folders: { items: [], gone: [] }, classes: { items: [], gone: [] }, to_review: 0, confirmed: 0 };
   const { host } = await reviewBand(empty);
-  assert.match(text(host), /^Nothing to review for file systems yet\./);
+  assert.match(text(host), /^No folder descriptions or data classes to review yet\./);
 });
 
 test('open, a list shows 20 and pages by "more"; a data-class match names the file, column and class', async () => {

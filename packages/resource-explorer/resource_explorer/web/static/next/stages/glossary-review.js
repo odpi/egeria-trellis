@@ -17,7 +17,7 @@ function rowHtml(it, canSign) {
       canSign ? '' : ' disabled title="sign in to give a verdict — it needs an author"'}
     class="cursor-pointer rounded-sm border ${on ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink'} bg-transparent px-2 py-[1px] text-caveat disabled:cursor-default disabled:border-rule disabled:text-ink-muted">${label}</button>`;
   };
-  return `<div class="py-[2px] text-caveat" data-glossary-item="${esc(it.key)}">
+  return `<div class="py-s1 text-caveat" data-glossary-item="${esc(it.key)}">
     <div class="flex flex-wrap items-baseline gap-x-s2"><span class="min-w-0 text-ink">${esc(it.path)} <span class="text-ink-muted">means</span> ${esc(it.term)}${
       it.glossary ? ` <span class="text-ink-muted">· ${esc(it.glossary)}</span>` : ''}</span>${it.already ? '' : half('confirm', 'Confirm') + half('reject', 'Reject')}
     <span class="text-provenance text-ink-muted">${esc(verdictWords(it.verdict))}</span>

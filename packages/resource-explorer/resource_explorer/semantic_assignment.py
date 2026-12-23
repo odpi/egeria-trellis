@@ -60,15 +60,19 @@ def _read_back(expert, rel: str, *, column_guid: str, term_guid: str, expected: 
     return got
 
 
-def _set_status(expert, rel: str, status: str, *, column_guid: str, term_guid: str) -> None:
+def _set_status(expert, rel: str, status: str, *, column_guid: str, term_guid: str, words: dict[str, str] | None = None) -> None:
+    """Set the status, and with `words` also who confirmed it, which run and why. Every other property stays as it was."""
     before = _read_back(expert, rel, column_guid=column_guid, term_guid=term_guid, expected={})
+    words = words or {}
     body = {"class": "UpdatePropertiesRequestBody", "properties": {"class": "ElementProperties", "propertyValueMap": {
-        STATUS: {"class": "EnumTypePropertyValue", "typeName": STATUS_ENUM_TYPE, "symbolicName": status}}}}
+        STATUS: {"class": "EnumTypePropertyValue", "typeName": STATUS_ENUM_TYPE, "symbolicName": status},
+        **{k: {"class": "PrimitiveTypePropertyValue", "typeName": "string", "primitiveTypeCategory": "OM_PRIMITIVE_TYPE_STRING",
+               "primitiveValue": v} for k, v in words.items()}}}}
     try:
         expert.update_related_elements_properties(rel, body)
     except Exception as exc:
         raise AssignmentFailed(f"Egeria refused the update: {_one_line(exc)}") from exc
-    _read_back(expert, rel, column_guid=column_guid, term_guid=term_guid, expected={**before.properties, STATUS: status})
+    _read_back(expert, rel, column_guid=column_guid, term_guid=term_guid, expected={**before.properties, **words, STATUS: status})
 
 
 def _guid(entry: dict) -> str:
@@ -76,6 +80,16 @@ def _guid(entry: dict) -> str:
     if not rel:
         raise CouldNotCheck("an existing link carries no GUID")
     return rel
+
+
+def _is_gone(expert, guid: str) -> bool:
+    """Whether Egeria says there is no such element. A read that fails says nothing, so it is False."""
+    from resource_explorer.egeria_absence import lookup_exception_is_absent
+
+    try:
+        return isinstance(expert.get_metadata_element_by_guid(guid), str)
+    except Exception as exc:  # noqa: BLE001 -- only a real "not found" counts
+        return lookup_exception_is_absent(exc)
 
 
 def _split(found: list[dict], own_sources: tuple[str, ...]) -> tuple[list[tuple[dict, dict]], list[tuple[dict, dict]]]:
@@ -101,7 +115,9 @@ def link(classifier, expert, *, column_guid: str, term_guid: str, properties: di
             return {"outcome": KEPT, "relationship_guid": rel, "mine": True}
         if mine[0][1].get(STATUS) in (DEPRECATED, "OBSOLETE") and not withdrawn_here:
             return {"outcome": OTHERS_DEPRECATED, "relationship_guid": rel, "mine": True}
-        _set_status(expert, rel, VALIDATED, column_guid=column_guid, term_guid=term_guid)
+        # Confirmed again, perhaps by someone else: the link names them, with the run and the reason they saw.
+        _set_status(expert, rel, VALIDATED, column_guid=column_guid, term_guid=term_guid,
+                    words={k: str(properties[k]) for k in ("steward", "source", "notes")})
         return {"outcome": VALIDATED_AGAIN, "relationship_guid": rel, "mine": True}
     if others:
         return {"outcome": OTHERS_DEPRECATED, "relationship_guid": _guid(others[0][0]), "mine": False}
@@ -121,11 +137,17 @@ def link(classifier, expert, *, column_guid: str, term_guid: str, properties: di
 
 def withdraw(expert, *, column_guid: str, term_guid: str, own_sources: tuple[str, ...] = (SOURCE,)) -> dict:
     """Set the link Resource Explorer made to DEPRECATED, and read it back. With none of its own, nothing is written."""
-    mine, _ = _split(existing(expert, column_guid, term_guid), own_sources)
+    try:
+        found = existing(expert, column_guid, term_guid)
+    except CouldNotCheck:
+        if not _is_gone(expert, column_guid):
+            raise
+        found = []                                       # the column's entry is gone, and its links with it
+    mine, _ = _split(found, own_sources)
     if not mine:
         return {"outcome": NOTHING_TO_WITHDRAW, "relationship_guid": "", "mine": False}
     rel = _guid(mine[0][0])
-    if mine[0][1].get(STATUS) == DEPRECATED:
+    if mine[0][1].get(STATUS) in (DEPRECATED, "OBSOLETE"):
         return {"outcome": ALREADY_WITHDRAWN, "relationship_guid": rel, "mine": True}
     _set_status(expert, rel, DEPRECATED, column_guid=column_guid, term_guid=term_guid)
     return {"outcome": WITHDRAWN, "relationship_guid": rel, "mine": True}

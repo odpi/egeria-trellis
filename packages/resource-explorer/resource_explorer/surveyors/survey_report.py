@@ -81,7 +81,7 @@ class Annotation:
     #: registry. Set it only where one step emits several distinguishable kinds
     #: of result and the derived, per-step name would blur them together.
     annotation_type_name: str = ""
-    confidence: int = 100                   # 0–100
+    confidence: int | None = 100            # 0–100; None: a person decided, so there is no number to give
     expression: str = ""                    # relationship detail to the asset
     explanation: str = ""
     json_properties: dict[str, Any] = field(default_factory=dict)
