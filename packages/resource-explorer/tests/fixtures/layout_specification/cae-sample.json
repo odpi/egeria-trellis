@@ -1,0 +1,250 @@
+{
+ "case": "cae-sample",
+ "note": "the sample campaign, with five planted faults",
+ "egeria_commit": "605a45297d",
+ "pyegeria_commit": "4548b01ea9",
+ "profile": "cae-sweep",
+ "version": "0.3.0",
+ "files_are_empty": true,
+ "content_checked": false,
+ "entries": 92,
+ "egeria": {
+  "score": 94,
+  "checked": 86,
+  "unchecked": 0,
+  "violations": [
+   {
+    "violationType": "UNEXPECTED_DIRECTORY",
+    "offendingPath": "campaign=2026-11-faulty/copy_of_dp003",
+    "expectedPattern": "baseline/ | dp={n:[0-9]{3}}_pressure={p:[0-9]+(\\.[0-9]+)?}_cup={c:[0-9]+(\\.[0-9]+)?}_fric={f:[0-9]+(\\.[0-9]+)?}/",
+    "ruleId": "cae-sweep:AO-campaign"
+   },
+   {
+    "violationType": "UNEXPECTED_FILE",
+    "offendingPath": "campaign=2026-11-faulty/dp=003_pressure=150.0_cup=0.80_fric=0.10/debug_scratch.tmp",
+    "expectedPattern": "_dp_manifest.json | history_force.csv | input_deck.inp | kpis.json | probes.parquet | results.frd | solve.log",
+    "ruleId": "cae-sweep:AO-dp"
+   },
+   {
+    "violationType": "MISSING_REQUIRED",
+    "offendingPath": "campaign=2026-11-faulty/dp=004_pressure=160.0_cup=0.80_fric=0.10",
+    "expectedPattern": "kpis.json",
+    "ruleId": "cae-sweep:RQ-dp-kpis"
+   },
+   {
+    "violationType": "MISSING_REQUIRED",
+    "offendingPath": "campaign=2026-11-faulty/dp=005_pressure=170.0_cup=0.80_fric=0.10",
+    "expectedPattern": "input_deck.inp",
+    "ruleId": "cae-sweep:RQ-dp-deck"
+   },
+   {
+    "violationType": "UNEXPECTED_DIRECTORY",
+    "offendingPath": "campaign=2026-11-faulty/dp_006_pressure180",
+    "expectedPattern": "baseline/ | dp={n:[0-9]{3}}_pressure={p:[0-9]+(\\.[0-9]+)?}_cup={c:[0-9]+(\\.[0-9]+)?}_fric={f:[0-9]+(\\.[0-9]+)?}/",
+    "ruleId": "cae-sweep:AO-campaign"
+   }
+  ]
+ },
+ "not_carried": [
+  {
+   "gap": 5,
+   "item": "RQ-point-dated-controldict",
+   "what": "a check Egeria's layouts do not have"
+  },
+  {
+   "gap": 5,
+   "item": "RQ-point-dated-fvschemes",
+   "what": "a check Egeria's layouts do not have"
+  },
+  {
+   "gap": 5,
+   "item": "RQ-point-dated-fvsolution",
+   "what": "a check Egeria's layouts do not have"
+  },
+  {
+   "gap": 5,
+   "item": "RQ-point-root-controldict",
+   "what": "a check Egeria's layouts do not have"
+  },
+  {
+   "gap": 5,
+   "item": "RQ-point-root-fvschemes",
+   "what": "a check Egeria's layouts do not have"
+  },
+  {
+   "gap": 5,
+   "item": "RQ-point-root-fvsolution",
+   "what": "a check Egeria's layouts do not have"
+  },
+  {
+   "gap": 5,
+   "item": "RQ-attempt-dated-controldict",
+   "what": "a check Egeria's layouts do not have"
+  },
+  {
+   "gap": 5,
+   "item": "RQ-attempt-dated-fvschemes",
+   "what": "a check Egeria's layouts do not have"
+  },
+  {
+   "gap": 5,
+   "item": "RQ-attempt-dated-fvsolution",
+   "what": "a check Egeria's layouts do not have"
+  },
+  {
+   "gap": 5,
+   "item": "RQ-attempt-root-controldict",
+   "what": "a check Egeria's layouts do not have"
+  },
+  {
+   "gap": 5,
+   "item": "RQ-attempt-root-fvschemes",
+   "what": "a check Egeria's layouts do not have"
+  },
+  {
+   "gap": 5,
+   "item": "RQ-attempt-root-fvsolution",
+   "what": "a check Egeria's layouts do not have"
+  },
+  {
+   "gap": 10,
+   "item": "a folder that holds only hidden files",
+   "what": "files the profile hides, which Egeria may report"
+  },
+  {
+   "gap": 10,
+   "item": "hide rule R-gen-build-output",
+   "what": "files the profile hides, which Egeria may report"
+  },
+  {
+   "gap": 10,
+   "item": "hide rule R-gen-build-output-no-source",
+   "what": "files the profile hides, which Egeria may report"
+  },
+  {
+   "gap": 10,
+   "item": "hide rule R-gen-build-output-gradle-layout",
+   "what": "files the profile hides, which Egeria may report"
+  },
+  {
+   "gap": 10,
+   "item": "hide rule R-gen-build-output-maven-layout",
+   "what": "files the profile hides, which Egeria may report"
+  },
+  {
+   "gap": 10,
+   "item": "hide rule R-gen-build-output-orphaned",
+   "what": "files the profile hides, which Egeria may report"
+  },
+  {
+   "gap": 10,
+   "item": "hide rule R-secret-private-in-cert-dir",
+   "what": "files the profile hides, which Egeria may report"
+  },
+  {
+   "gap": 10,
+   "item": "hide rule R-vend-nested-repo",
+   "what": "files the profile hides, which Egeria may report"
+  },
+  {
+   "gap": 10,
+   "item": "hide rule R-gen-distribution-hub",
+   "what": "files the profile hides, which Egeria may report"
+  },
+  {
+   "gap": 5,
+   "item": "RQ-attempt-dated-constant",
+   "what": "a check Egeria's layouts do not have"
+  },
+  {
+   "gap": 5,
+   "item": "RQ-point-dated-constant",
+   "what": "a check Egeria's layouts do not have"
+  },
+  {
+   "gap": 5,
+   "item": "RQ-attempt-root-constant",
+   "what": "a check Egeria's layouts do not have"
+  },
+  {
+   "gap": 5,
+   "item": "RQ-point-root-constant",
+   "what": "a check Egeria's layouts do not have"
+  }
+ ],
+ "files": [
+  "campaign=2026-11-clean/_campaign_manifest.json",
+  "campaign=2026-11-clean/_directory_schema.json",
+  "campaign=2026-11-clean/baseline/materials/api_excipient_v2.yaml",
+  "campaign=2026-11-clean/baseline/tablet_die_coarse.msh",
+  "campaign=2026-11-clean/baseline/tablet_die_idealized.step",
+  "campaign=2026-11-clean/baseline/tablet_die_nominal.step",
+  "campaign=2026-11-clean/dp=001_pressure=125.0_cup=0.80_fric=0.10/_dp_manifest.json",
+  "campaign=2026-11-clean/dp=001_pressure=125.0_cup=0.80_fric=0.10/history_force.csv",
+  "campaign=2026-11-clean/dp=001_pressure=125.0_cup=0.80_fric=0.10/input_deck.inp",
+  "campaign=2026-11-clean/dp=001_pressure=125.0_cup=0.80_fric=0.10/kpis.json",
+  "campaign=2026-11-clean/dp=001_pressure=125.0_cup=0.80_fric=0.10/probes.parquet",
+  "campaign=2026-11-clean/dp=001_pressure=125.0_cup=0.80_fric=0.10/results.frd",
+  "campaign=2026-11-clean/dp=001_pressure=125.0_cup=0.80_fric=0.10/solve.log",
+  "campaign=2026-11-clean/dp=002_pressure=150.0_cup=0.80_fric=0.10/_dp_manifest.json",
+  "campaign=2026-11-clean/dp=002_pressure=150.0_cup=0.80_fric=0.10/attempt=01/attempt_status.json",
+  "campaign=2026-11-clean/dp=002_pressure=150.0_cup=0.80_fric=0.10/attempt=01/input_deck.inp",
+  "campaign=2026-11-clean/dp=002_pressure=150.0_cup=0.80_fric=0.10/attempt=01/results.frd",
+  "campaign=2026-11-clean/dp=002_pressure=150.0_cup=0.80_fric=0.10/attempt=01/solve.log",
+  "campaign=2026-11-clean/dp=002_pressure=150.0_cup=0.80_fric=0.10/attempt=02/attempt_status.json",
+  "campaign=2026-11-clean/dp=002_pressure=150.0_cup=0.80_fric=0.10/attempt=02/history_force.csv",
+  "campaign=2026-11-clean/dp=002_pressure=150.0_cup=0.80_fric=0.10/attempt=02/input_deck.inp",
+  "campaign=2026-11-clean/dp=002_pressure=150.0_cup=0.80_fric=0.10/attempt=02/kpis.json",
+  "campaign=2026-11-clean/dp=002_pressure=150.0_cup=0.80_fric=0.10/attempt=02/probes.parquet",
+  "campaign=2026-11-clean/dp=002_pressure=150.0_cup=0.80_fric=0.10/attempt=02/results.frd",
+  "campaign=2026-11-clean/dp=002_pressure=150.0_cup=0.80_fric=0.10/attempt=02/solve.log",
+  "campaign=2026-11-clean/dp=003_pressure=175.0_cup=0.80_fric=0.10/_dp_manifest.json",
+  "campaign=2026-11-clean/dp=003_pressure=175.0_cup=0.80_fric=0.10/attempt=01/attempt_status.json",
+  "campaign=2026-11-clean/dp=003_pressure=175.0_cup=0.80_fric=0.10/attempt=01/input_deck.inp",
+  "campaign=2026-11-clean/dp=003_pressure=175.0_cup=0.80_fric=0.10/attempt=01/solve.log",
+  "campaign=2026-11-clean/dp=003_pressure=175.0_cup=0.80_fric=0.10/attempt=02/attempt_status.json",
+  "campaign=2026-11-clean/dp=003_pressure=175.0_cup=0.80_fric=0.10/attempt=02/input_deck.inp",
+  "campaign=2026-11-clean/dp=003_pressure=175.0_cup=0.80_fric=0.10/attempt=02/solve.log",
+  "campaign=2026-11-faulty/_campaign_manifest.json",
+  "campaign=2026-11-faulty/_directory_schema.json",
+  "campaign=2026-11-faulty/baseline/materials/api_excipient_v2.yaml",
+  "campaign=2026-11-faulty/baseline/tablet_die_coarse.msh",
+  "campaign=2026-11-faulty/baseline/tablet_die_idealized.step",
+  "campaign=2026-11-faulty/baseline/tablet_die_nominal.step",
+  "campaign=2026-11-faulty/copy_of_dp003/notes.txt",
+  "campaign=2026-11-faulty/dp=001_pressure=125.0_cup=0.80_fric=0.10/_dp_manifest.json",
+  "campaign=2026-11-faulty/dp=001_pressure=125.0_cup=0.80_fric=0.10/history_force.csv",
+  "campaign=2026-11-faulty/dp=001_pressure=125.0_cup=0.80_fric=0.10/input_deck.inp",
+  "campaign=2026-11-faulty/dp=001_pressure=125.0_cup=0.80_fric=0.10/kpis.json",
+  "campaign=2026-11-faulty/dp=001_pressure=125.0_cup=0.80_fric=0.10/probes.parquet",
+  "campaign=2026-11-faulty/dp=001_pressure=125.0_cup=0.80_fric=0.10/results.frd",
+  "campaign=2026-11-faulty/dp=001_pressure=125.0_cup=0.80_fric=0.10/solve.log",
+  "campaign=2026-11-faulty/dp=003_pressure=150.0_cup=0.80_fric=0.10/_dp_manifest.json",
+  "campaign=2026-11-faulty/dp=003_pressure=150.0_cup=0.80_fric=0.10/debug_scratch.tmp",
+  "campaign=2026-11-faulty/dp=003_pressure=150.0_cup=0.80_fric=0.10/history_force.csv",
+  "campaign=2026-11-faulty/dp=003_pressure=150.0_cup=0.80_fric=0.10/input_deck.inp",
+  "campaign=2026-11-faulty/dp=003_pressure=150.0_cup=0.80_fric=0.10/kpis.json",
+  "campaign=2026-11-faulty/dp=003_pressure=150.0_cup=0.80_fric=0.10/probes.parquet",
+  "campaign=2026-11-faulty/dp=003_pressure=150.0_cup=0.80_fric=0.10/results.frd",
+  "campaign=2026-11-faulty/dp=003_pressure=150.0_cup=0.80_fric=0.10/solve.log",
+  "campaign=2026-11-faulty/dp=004_pressure=160.0_cup=0.80_fric=0.10/_dp_manifest.json",
+  "campaign=2026-11-faulty/dp=004_pressure=160.0_cup=0.80_fric=0.10/history_force.csv",
+  "campaign=2026-11-faulty/dp=004_pressure=160.0_cup=0.80_fric=0.10/input_deck.inp",
+  "campaign=2026-11-faulty/dp=004_pressure=160.0_cup=0.80_fric=0.10/probes.parquet",
+  "campaign=2026-11-faulty/dp=004_pressure=160.0_cup=0.80_fric=0.10/results.frd",
+  "campaign=2026-11-faulty/dp=004_pressure=160.0_cup=0.80_fric=0.10/solve.log",
+  "campaign=2026-11-faulty/dp=005_pressure=170.0_cup=0.80_fric=0.10/_dp_manifest.json",
+  "campaign=2026-11-faulty/dp=005_pressure=170.0_cup=0.80_fric=0.10/history_force.csv",
+  "campaign=2026-11-faulty/dp=005_pressure=170.0_cup=0.80_fric=0.10/kpis.json",
+  "campaign=2026-11-faulty/dp=005_pressure=170.0_cup=0.80_fric=0.10/probes.parquet",
+  "campaign=2026-11-faulty/dp=005_pressure=170.0_cup=0.80_fric=0.10/results.frd",
+  "campaign=2026-11-faulty/dp=005_pressure=170.0_cup=0.80_fric=0.10/solve.log",
+  "campaign=2026-11-faulty/dp_006_pressure180/_dp_manifest.json",
+  "campaign=2026-11-faulty/dp_006_pressure180/history_force.csv",
+  "campaign=2026-11-faulty/dp_006_pressure180/input_deck.inp",
+  "campaign=2026-11-faulty/dp_006_pressure180/kpis.json",
+  "campaign=2026-11-faulty/dp_006_pressure180/probes.parquet",
+  "campaign=2026-11-faulty/dp_006_pressure180/results.frd",
+  "campaign=2026-11-faulty/dp_006_pressure180/solve.log"
+ ]
+}

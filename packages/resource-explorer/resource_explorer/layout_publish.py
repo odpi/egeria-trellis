@@ -179,6 +179,11 @@ class Prepared:
         is used is the Egeria's: `publish` asks it, and refuses in the profile's own words where it cannot be said."""
         return self.state == PUBLISHABLE or self.specification_publishable
 
+    def specification_not_carried(self) -> list[dict]:
+        """What the specification, and those of the profiles it extends, cannot say ({"gap", "item", "what"})."""
+        return [n for t in [self.specification, *(base for _, base in self.bases)] if t is not None
+                for n in t.not_carried]
+
     def not_carried_words(self) -> list[str]:
         """What Egeria will not check, one plain sentence each. A folder it does not look inside is named by its path,
         not by its path pattern's id."""
@@ -418,7 +423,7 @@ def publish(prep: Prepared, *, mode: str, folder_guid: str, folder_zones: list[s
     try:
         if model is None:
             return Outcome(prep.profile_id, PARTLY, f"Not published: {UNKNOWN_MODEL_WORDS}. In Egeria now: nothing.",
-                           mode=mode, not_carried=prep.not_carried_words())
+                           mode=mode, not_carried=will_not_check(prep, None))
         if model:
             return _publish_specification(prep, mode, folder_guid, list(folder_zones or []), gateway,
                                           progress or (lambda words: None))
@@ -482,6 +487,14 @@ def _publish(prep: Prepared, mode: str, folder_guid: str, folder_zones: list[str
 #: have the new one, where the survey would ignore it.
 UNKNOWN_MODEL_WORDS = ("Egeria could not be asked whether it has folder layout specifications, so RE cannot tell "
                        "which way to publish; nothing was sent. Try again when Egeria answers")
+
+
+def will_not_check(prep: Prepared, model: bool | None) -> list[str]:
+    """What Egeria will not check, in the form this Egeria would be sent: the specification's own list, unless Egeria
+    has answered that it has no folder layout specifications (`model` False) or the profile cannot be one."""
+    if model is False or not prep.specification_publishable:
+        return prep.not_carried_words()
+    return _specification_gap_words(prep)
 
 
 def _publish_specification(prep: Prepared, mode: str, folder_guid: str, folder_zones: list[str], gateway,
@@ -823,7 +836,13 @@ def withdraw(profile_id: str, *, folder_guid: str, gateway: LayoutGateway) -> di
 def profile_state(prep: Prepared, *, folder_guid: str, gateway: LayoutGateway | None, record: dict | None) -> dict:
     """What the card shows for one chosen profile. `record`: RE's latest press of it ({choice, author, changed_at})
     or None. Reads Egeria only to say what is there; writes nothing."""
-    base = {"profile_id": prep.profile_id, "version": prep.version, "not_carried": prep.not_carried_words(),
+    model = None                   # whether this Egeria has folder layout specifications; None: not known
+    if gateway is not None and folder_guid and prep.can_publish:
+        try:
+            model = gateway.has_specification()
+        except LayoutGatewayError:
+            model = None
+    base = {"profile_id": prep.profile_id, "version": prep.version, "not_carried": will_not_check(prep, model),
             "segments": prep.segment_count(), "profile_zones": prep.profile_zones, "source": prep.source}
     if not prep.can_publish:
         return {**base, "state": NOT_PUBLISHABLE, "kind": prep.state, "words": prep.reason}
@@ -832,10 +851,6 @@ def profile_state(prep: Prepared, *, folder_guid: str, gateway: LayoutGateway | 
     if prep.state != PUBLISHABLE:
         # Only a folder layout specification can say this profile: on an Egeria without 0583 it stays not publishable,
         # in the profile's own words. An Egeria that cannot say which model it has is left to the press, which says so.
-        try:
-            model = gateway.has_specification()
-        except LayoutGatewayError:
-            model = None
         if model is False:
             return {**base, "state": NOT_PUBLISHABLE, "kind": prep.state, "words": prep.reason}
     try:

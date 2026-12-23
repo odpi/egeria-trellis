@@ -55,6 +55,7 @@ class FullCheck:
     missing: dict = field(default_factory=dict)           # folder -> the next name on the way to each missing path
     misnamed: dict = field(default_factory=dict)          # folder -> the misnamed entries in it, lower case
     seen: set = field(default_factory=set)                # every path the profile does not hide, and the folders above it
+    findings: list = field(default_factory=list)          # the findings themselves: path, status, rule_id, finding_id, reason
 
     def has(self, finding: dict) -> bool:
         path = _nfc(finding.get(names.OFFENDING_PATH) or "")
@@ -114,6 +115,9 @@ def run(profile, entries: list[str]) -> FullCheck:
             raise NotRun(str(exc)[:200]) from exc
     for f in findings:
         path = _nfc(f["path"])
+        if path.rpartition("/")[2] == PLACEHOLDER:
+            continue                                      # the file this check put there, not one of the folder's
+        out.findings.append({"path": path, **{k: str(f.get(k) or "") for k in ("status", "rule_id", "finding_id", "reason")}})
         if f["status"] == "missing":
             for p in _above(path):
                 folder, _, name = p.rpartition("/")

@@ -1984,7 +1984,7 @@ def get_filesystem_layout_publish(slug: str) -> dict:
     for p in preps:
         if read_error and p.can_publish:
             row = {"profile_id": p.profile_id, "version": p.version, "state": lp.UNREADABLE, "words": read_error,
-                   "not_carried": p.not_carried_words(), "segments": p.segment_count()}
+                   "not_carried": lp.will_not_check(p, spec_model), "segments": p.segment_count()}
         else:
             row = lp.profile_state(p, folder_guid=folder_guid, gateway=gateway, record=records.get(p.profile_id))
         if p.can_publish and row.get("state") != lp.NOT_PUBLISHABLE:

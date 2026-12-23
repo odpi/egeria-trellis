@@ -726,3 +726,39 @@ def test_a_profile_neither_model_can_say_is_not_publishable_on_the_card_without_
     eg.fail["has_specification"] = AssertionError("asked Egeria")
     assert not p.can_publish
     assert lp.profile_state(p, folder_guid=FOLDER, gateway=eg, record=None)["state"] == lp.NOT_PUBLISHABLE
+
+
+# ── "Egeria will not check": the list of the form this Egeria would be sent ──────────────────────────────────────────
+
+def _named(row: dict) -> set[str]:
+    return {w.split(":")[0] for w in row["not_carried"]}
+
+
+def test_with_the_specification_model_the_card_gives_the_specifications_own_list(cae):
+    row = lp.profile_state(cae, folder_guid=FOLDER, gateway=_spec_egeria(), record=None)
+    assert "RQ-point-dated-controldict" in _named(row)
+    assert not {"RQ-dp-deck", "RQ-dp-kpis"} & _named(row), "Egeria does check these two under a specification"
+    out = lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=_spec_egeria())
+    assert row["not_carried"] == out.not_carried, "the card says before the press what the press says after it"
+
+
+def test_an_egeria_without_the_model_is_given_the_older_layouts_list(cae):
+    row = lp.profile_state(cae, folder_guid=FOLDER, gateway=FakeEgeria(), record=None)
+    assert {"RQ-dp-deck", "RQ-dp-kpis"} <= _named(row) and row["not_carried"] == cae.not_carried_words()
+
+
+def test_a_profile_only_a_specification_can_say_has_a_list_too():
+    bids = lp.prepare("bids-dataset", profile_zones=[])
+    assert not bids.not_carried_words(), "the older layout refuses this profile, so its own list is empty"
+    assert lp.profile_state(bids, folder_guid=FOLDER, gateway=_spec_egeria(), record=None)["not_carried"]
+
+
+def test_when_the_model_is_not_known_the_specifications_list_is_given(cae):
+    unsure = FakeEgeria()
+    unsure.fail["has_specification"] = lp.LayoutGatewayError("no answer")
+    want = lp.will_not_check(cae, True)
+    assert want != cae.not_carried_words()
+    assert lp.profile_state(cae, folder_guid=FOLDER, gateway=unsure, record=None)["not_carried"] == want
+    assert lp.profile_state(cae, folder_guid="", gateway=None, record=None)["not_carried"] == want
+    out = lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=unsure)
+    assert out.state == lp.PARTLY and out.not_carried == want and unsure.writes == []
