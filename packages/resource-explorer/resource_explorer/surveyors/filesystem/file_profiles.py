@@ -755,9 +755,11 @@ def pyegeria_port_class():
                 raise FileSystemNameUnknown(f"its root folder could not be read back: {read.get('why') or 'no match'}")
             canonical = (fs_entity.canonical_mount_point or fs_entity.local_mount_point).rstrip("/")
             s3 = Surveyor._s3(fs_entity)
-            if s3 and read.get("qualified_name") == Surveyor.s3_folder_qualified_name(s3):
-                return fs_entity.slug      # an S3 folder's name carries no file system name: the one its data files are given
             name = file_system_name_from_root(read.get("qualified_name", ""), canonical)
+            if s3 and not name:
+                # Read back by the GUID RE holds, so it is this root. Its name (the S3 template's, or the one lineage gives a whole
+                # bucket) carries no file system name: RE's own is the one its data files are given.
+                return fs_entity.slug
             if not name:
                 raise FileSystemNameUnknown(
                     f"its root folder's qualifiedName {read.get('qualified_name', '')!r:.120} does not name it")

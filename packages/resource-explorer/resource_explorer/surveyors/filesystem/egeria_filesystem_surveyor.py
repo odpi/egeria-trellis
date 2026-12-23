@@ -81,6 +81,11 @@ def _published_count(made):
     return sum(1 for g in made if g) if isinstance(made, list) else None
 
 
+#: Said once, when the folder is made beside an entry lineage had already made for it.
+LISTED_BY_LINEAGE_WORDS = ("Lineage already listed this folder in Egeria as {what}. Resource Explorer added a folder entry with the "
+                           "same names. A steward can decide what to do with the two.")
+
+
 class EgeriaFileSystemSurveyor:
     """Catalog filesystems and files in Egeria and publish survey reports."""
 
@@ -222,12 +227,24 @@ class EgeriaFileSystemSurveyor:
         return found
 
     def _root_folder_name(self, fs_entity: FileSystemEntity, guid: str) -> str:
-        """The qualifiedName of the root folder RE holds. A bucket may have either name, so Egeria is asked."""
+        """The qualifiedName of the root folder RE holds. A bucket's entry may have any of three names (its template's, the one
+        given before that template, or lineage's own), so Egeria is asked; a name that could not be read is refused, not guessed."""
         s3 = self._s3(fs_entity)
         if s3:
-            return self._read_back_by_guid(guid)["qualified_name"] or self.s3_folder_qualified_name(s3)
+            read = self._read_back_by_guid(guid)
+            if not read["qualified_name"]:
+                raise EgeriaFileSystemSurveyorError(f"The name of {s3.location} in Egeria could not be read ({read['why']}). Nothing was sent.")
+            return read["qualified_name"]
         return self.root_folder_qualified_name(
             fs_entity.slug, (fs_entity.canonical_mount_point or fs_entity.local_mount_point or "").rstrip("/"))
+
+    def _listed_by_lineage(self, s3) -> str:
+        """The type of an entry that is not a folder and holds this folder's two names, or "". Egeria's lineage cataloguer uses
+        its folder template only for a name that ends with "/", and OpenLineage takes that slash off, so a folder under a bucket
+        is listed as a DataFile. That entry is never changed. A look-up that fails raises: nothing is created."""
+        guid = self._find_element_guid(s3.resource_name, type_name="Asset", property_name="resourceName",
+                                       where={"namespacePath": s3.namespace})
+        return (self._read_back_by_guid(guid)["type_name"] or "Asset") if guid else ""
 
     def _create_s3_folder(self, fs_entity: FileSystemEntity, s3) -> str:
         return self._automated_curation.create_element_from_generic_template(
@@ -268,7 +285,11 @@ class EgeriaFileSystemSurveyor:
         if fs_guid:
             log.info(f"Reusing the folder already in Egeria for {canonical_mount}: {fs_guid}")
         created = False
+        self._attach_note = ""
         if not fs_guid:
+            listed = self._listed_by_lineage(s3) if s3 else ""
+            if listed:
+                self._attach_note = LISTED_BY_LINEAGE_WORDS.format(what={"DataFile": "a file", "Asset": "another kind of entry"}.get(listed, f"a {listed}"))
             try:
                 fs_guid = self._create_s3_folder(fs_entity, s3) if s3 else self._automated_curation.create_folder_element_from_template(
                     canonical_mount, fs_name, fs_entity.slug,
@@ -324,7 +345,7 @@ class EgeriaFileSystemSurveyor:
             if registry and guid:
                 registry.set_filesystem_egeria_guid(fs_entity.slug, guid)
             read = self._read_back_by_guid(guid, expect_type=self.ROOT_FOLDER_TYPES)
-        return {"guid": guid, "created": created, **read}
+        return {"guid": guid, "created": created, "note": self._attach_note if created else "", **read}
 
     def _read_back_by_guid(self, guid: str, expect_type: str | tuple[str, ...] | None = None) -> dict:
         """Read one element back from Egeria BY GUID. `matched` only when the answer's own header names that GUID

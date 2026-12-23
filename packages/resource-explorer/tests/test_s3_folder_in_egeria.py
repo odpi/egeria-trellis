@@ -88,6 +88,75 @@ def test_an_entry_already_there_is_used_and_none_is_added(by_name, found):
     s._automated_curation.create_element_from_generic_template.assert_not_called()
 
 
+LINEAGE_FILE = _element(OLD, "DataFile", resourceName="warehouse/sales", namespacePath="s3://acme",
+                        qualifiedName="DataFile::s3://acme::warehouse/sales")
+LINEAGE_FILE["type"]["superTypeNames"] = ["DataAsset", "Asset"]
+
+
+def _with_lineage_file(entry=LINEAGE_FILE):
+    """Egeria as its lineage cataloguer leaves it for a folder under a bucket: a DataFile, seen only by a look-up of any asset."""
+    s = _surveyor()
+    s._metadata_expert.find_metadata_elements_with_string.side_effect = lambda *a, **k: (
+        [entry] if k["search_string"] == "warehouse/sales" and k["metadata_element_type"] == "Asset" else MISS)
+    s._asset_maker.get_asset_by_guid.side_effect = lambda guid, **k: {
+        "elementHeader": {"guid": guid, "type": {"typeName": entry["type"]["typeName"] if guid == OLD else "DataFolder"}},
+        "properties": {"qualifiedName": f"held::{guid}"}}
+    return s
+
+
+@pytest.mark.parametrize("kind, what", [("DataFile", "as a file."), ("Topic", "as a Topic.")])
+def test_a_folder_lineage_listed_as_a_file_gets_a_folder_entry_and_says_so_once(kind, what):
+    s, reg = _with_lineage_file({**LINEAGE_FILE, "type": {**LINEAGE_FILE["type"], "typeName": kind}}), Registry()
+    out = s.attach_root_folder(_fs(), registry=reg)
+    assert (out["guid"], out["created"], out["type_name"]) == (NEW, True, "DataFolder")
+    assert what in out["note"] and "A steward can decide" in out["note"]
+    for client in (s._asset_maker, s._metadata_expert):                  # the other entry is read, and nothing else
+        assert not [c for c in client.mock_calls if c[0].startswith(("update", "delete", "archive", "link", "create"))]
+    assert s.attach_root_folder(_fs(guid=NEW), registry=reg)["note"] == ""
+
+
+def test_a_folder_with_no_other_entry_says_nothing():
+    assert _surveyor().attach_root_folder(_fs(), registry=Registry())["note"] == ""
+
+
+def test_nothing_is_made_when_the_look_for_another_entry_fails():
+    s = _surveyor()
+
+    def search(*a, **k):
+        if k["metadata_element_type"] == "Asset":
+            raise RuntimeError("Egeria is down")
+        return MISS
+    s._metadata_expert.find_metadata_elements_with_string.side_effect = search
+    with pytest.raises(EgeriaFileSystemSurveyorError):
+        s.attach_root_folder(_fs(), registry=Registry())
+    s._automated_curation.create_element_from_generic_template.assert_not_called()
+
+
+def test_the_folder_made_first_is_found_whatever_lineage_adds_later():
+    s = _with_lineage_file()
+    mine = "Amazon S3 Folder::s3://acme::warehouse/sales"
+    s._metadata_expert.get_metadata_element_by_unique_name.side_effect = lambda name, **k: _element(NEW) if name == mine else MISS
+    out = s.attach_root_folder(_fs(), registry=Registry())
+    assert (out["guid"], out["created"], out["note"]) == (NEW, False, "")
+
+
+@pytest.mark.parametrize("qualified_name, name", [
+    ("DataFolder::s3://acme::/", "lake"),                       # a whole bucket, as lineage makes it
+    ("Amazon S3 Folder::s3://acme::/", "lake"), ("FileFolder::first-name:s3://acme", "first-name")])   # ours, and one attached before
+def test_a_whole_buckets_data_files_have_a_file_system_name(qualified_name, name):
+    from resource_explorer.surveyors.filesystem.file_profiles import pyegeria_port_class
+
+    surveyor = SimpleNamespace(_read_back_by_guid=lambda guid, **k: {"matched": True, "qualified_name": qualified_name})
+    port = SimpleNamespace(_enter=lambda: None, _surveyor_for=lambda fs: surveyor)
+    assert pyegeria_port_class().egeria_file_system_name(port, _fs(prefix="", guid=OLD)) == name
+
+
+def test_a_whole_bucket_lineage_made_is_used():
+    entry = _element(OLD, resourceName="/", namespacePath="s3://acme", qualifiedName="DataFolder::s3://acme::/")
+    out = _surveyor(found={"/": [entry]}).attach_root_folder(_fs(prefix=""), registry=Registry())
+    assert (out["guid"], out["created"], out["note"]) == (OLD, False, "")
+
+
 def test_a_bucket_attached_before_keeps_its_entry():
     s = _surveyor(type_name="FileFolder")
     out = s.attach_root_folder(_fs(guid=OLD), registry=Registry())
@@ -136,4 +205,7 @@ def test_an_egeria_without_the_template_says_what_it_needs_and_makes_nothing():
 def test_a_request_names_the_entry_egeria_holds():
     s = _surveyor()
     assert s._root_folder_name(_fs(), OLD) == f"held::{OLD}"
+    s._asset_maker.get_asset_by_guid.side_effect = RuntimeError("Egeria is down")
+    with pytest.raises(EgeriaFileSystemSurveyorError, match="could not be read"):
+        s._root_folder_name(_fs(), OLD)                          # never a guessed name
     assert EgeriaFileSystemSurveyor.s3_folder_qualified_name(S3Settings(bucket="acme")) == "Amazon S3 Folder::s3://acme::/"
