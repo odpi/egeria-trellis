@@ -85,7 +85,7 @@ export function showActivityToast(doc, fresh, { onView, ttlMs = 12000 } = {}) {
   el.className = 'fixed bottom-s4 right-s4 z-50 flex max-w-[420px] items-baseline gap-s2 rounded-sm border '
     + 'border-rule-strong bg-paper px-s3 py-s2 text-caveat text-ink shadow-lg';
   const more = fresh.length > 1 ? ` (+${fresh.length - 1} more)` : '';
-  const summary = String(top.summary || top.operation || 'Activity').slice(0, 140);
+  const summary = String(top.summary || top.operation || 'Activity');
   el.innerHTML = `<span class="${failed ? 'text-state-warn' : 'text-state-ok'}" aria-hidden="true">${failed ? '✗' : '✓'}</span>
     <span data-toast-text></span>
     <button type="button" data-toast-view class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[1px] text-caveat text-accent-ink">View</button>

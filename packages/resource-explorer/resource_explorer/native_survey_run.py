@@ -1454,7 +1454,8 @@ def native_survey_rows(registry, entity_type: str, slug: str, technology_type: s
             "name_taken": taken_here,
             "registered_again": again_here,
             "credentials": creds,
-            "credentials_note": UNCONFIRMED_CREDENTIALS if creds == NOT_CONFIGURED else "",
+            # A survey whose report was read back signed in to the database: nothing is left to confirm.
+            "credentials_note": UNCONFIRMED_CREDENTIALS if creds == NOT_CONFIGURED and not stored else "",
             "in_flight": derived["state"] in IN_FLIGHT_STATES and not derived.get("read_gave_up"),
             "cancellable": bool(latest) and cancel_offered(latest),
             "run": derived,

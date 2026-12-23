@@ -277,7 +277,7 @@ def execute_curation(registry: ProjectRegistry, curation_id: str) -> dict:
     if not bodies and _retention_skipped(ctx.get("enrichment") or {}):
         cur.set_step(curation_id, "classifications", "skipped", f"skipped: Retention · {NO_RETENTION_BASIS}")
     elif not bodies:
-        cur.set_step(curation_id, "classifications", "skipped", "no sensitivity, criticality or retention set on the Enrichment pane")
+        cur.set_step(curation_id, "classifications", "skipped", "no sensitivity, criticality or retention set on the Enrichment pane", not_needed=True)
     elif not asset_guid:
         cur.set_step(curation_id, "classifications", "failed", "no asset to classify — the publish step did not produce one")
     else:
@@ -311,7 +311,7 @@ def execute_curation(registry: ProjectRegistry, curation_id: str) -> dict:
     # ── 3. what it holds ───────────────────────────────────────────────
     locators = list(sel.get("sub_resources") or [])
     if not locators:
-        cur.set_step(curation_id, "sub_resources", "skipped", "none selected")
+        cur.set_step(curation_id, "sub_resources", "skipped", "none selected", not_needed=True)
     elif not asset_guid:
         cur.set_step(curation_id, "sub_resources", "failed", "no parent asset — the publish step did not produce one")
     else:
@@ -344,5 +344,6 @@ def execute_curation(registry: ProjectRegistry, curation_id: str) -> dict:
 
     # ── 4. what it is made of ──────────────────────────────────────────
     cur.set_step(curation_id, "components", "skipped",
-                 "accepted components materialize at the moment they are accepted (Architecture verdicts); nothing to do at commit")
+                 "accepted components materialize at the moment they are accepted (Architecture verdicts); nothing to do at commit",
+                 not_needed=True)
     return cur.finish(curation_id)
