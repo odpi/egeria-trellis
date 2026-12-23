@@ -66,6 +66,23 @@ def test_places_are_compared_as_whole_names_and_an_unknown_pair_is_never_a_misma
     assert (row["verdict"] == fit.DROPPED) == (status == fit.DOES_NOT_FIT)
 
 
+@pytest.mark.parametrize("need,stated,status", [
+    ("England", "Scotland, UK", fit.DOES_NOT_FIT), ("Scotland", "Scotland, UK", fit.FITS), ("UK", "Scotland, UK", "fits_in_part"),
+    ("France", "Scotland, UK", fit.DOES_NOT_FIT), ("England", "Scotland, UK; England", fit.FITS),
+    ("Scotland", "London, United Kingdom", fit.COULD_NOT_CHECK), ("UK", "London, United Kingdom", fit.COULD_NOT_CHECK),
+    ("London", "London, United Kingdom", fit.FITS), ("Scotland", "United Kingdom, London", fit.COULD_NOT_CHECK),
+    ("England", "UK, Scotland", fit.COULD_NOT_CHECK), ("Wales", "Leeds, England, UK", fit.COULD_NOT_CHECK),
+    ("Canada", "San Francisco, CA", fit.COULD_NOT_CHECK), ("Germany", "Wilmington, DE", fit.COULD_NOT_CHECK),
+    ("India", "Peru, IN", fit.COULD_NOT_CHECK), ("Wales", "England, Scotland, UK", fit.COULD_NOT_CHECK),
+    ("Germany", "FR, DE", fit.FITS), ("UK", "Netherlands, Romania, United Kingdom", fit.FITS),
+    ("UK", "France, United Kingdom", fit.FITS), ("UK", "London; United Kingdom", fit.FITS),
+])
+def test_a_larger_place_beside_a_smaller_one_says_where_it_is_and_never_widens_it(need, stated, status):
+    row = _place(stated, need)
+    assert row["cells"]["place"]["status"] == status, row["cells"]["place"]
+    assert (row["verdict"] == fit.DROPPED) == (status == fit.DOES_NOT_FIT)
+
+
 def test_part_of_a_place_or_some_of_the_places_is_in_part_and_keeps_the_row():
     row = _place("Scotland", "UK")
     assert row["cells"]["place"] == {"status": "fits_in_part", "words": "in part, Scotland only (states Scotland)"} and row["verdict"] == fit.OPEN
@@ -233,7 +250,7 @@ def test_the_librarys_copy_of_the_reader_is_the_same_file_and_its_reader_uses_it
 # ── O4: already in the catalog? ───────────────────────────────────────────────
 
 IRI = "https://data.example/dataset/1"
-ROW = {"identifier_kind": "dcat_identifier", "record": {"@id": IRI, "dct:identifier": ["one", "two"]}}
+ROW = {"identifier_kind": "dcat_identifier", "record": {"@id": IRI, "dct:identifier": ["urn:x:one", "two"]}}
 
 
 class NoStore:
@@ -257,7 +274,7 @@ def test_what_publish_writes_is_what_the_match_looks_for():
     assert publish.qualified_name({"identifier": "one"}) == match_mod.catalog_names("one", ROW)[0]
 
 
-@pytest.mark.parametrize("name,asked", [("OpenData::one", 1), (f"DCATDataset::{IRI}", 2), ("DCATDataset::one", 3)])
+@pytest.mark.parametrize("name,asked", [("OpenData::one", 1), (f"DCATDataset::{IRI}", 2), ("DCATDataset::urn:x:one", 3)])
 def test_a_dataset_is_found_under_each_name_it_can_have_and_the_first_one_ends_it(name, asked):
     got, names = _match({name: "g-1"})
     assert got.status == match_mod.ALREADY and got.where == "Egeria g-1" and len(names) == asked
@@ -269,6 +286,13 @@ def test_the_names_of_other_rows():
     assert match_mod.catalog_names("10.1/x", doi) == ["OpenData::10.1/x", "DCATDataset::https://doi.org/10.1/x"]
 
 
+def test_an_identifier_another_publisher_could_also_use_is_not_looked_for():
+    asked = lambda i: match_mod.catalog_names("x", {"identifier_kind": "dcat_identifier", "record": {"identifier": i}})[1:]  # noqa: E731
+    assert [asked(i) for i in ("1", "population-2023", "ab:", "10.1")] == [[], [], [], []]
+    for i in ("https://data.example/1", "urn:x:1", "10.5281/zenodo.1", "0f8fad5b-d9cb-469f-a165-70867728950e"):
+        assert asked(i) == [f"DCATDataset::{i}"]
+
+
 def test_a_miss_says_what_was_looked_for_and_not_that_the_catalog_lacks_it():
     got, names = _match({})
     assert got.status == match_mod.NOT_HELD and got.words == "not found under the names Resource Explorer looks for"
@@ -278,7 +302,7 @@ def test_a_miss_says_what_was_looked_for_and_not_that_the_catalog_lacks_it():
 def test_one_failed_lookup_is_could_not_check_unless_another_name_is_found():
     got, _ = _match({f"DCATDataset::{IRI}": TimeoutError("slow")})
     assert got.status == match_mod.COULD_NOT_CHECK and "TimeoutError" in got.detail and IRI in got.detail
-    got, _ = _match({"OpenData::one": TimeoutError("slow"), "DCATDataset::one": "g-1"})
+    got, _ = _match({"OpenData::one": TimeoutError("slow"), "DCATDataset::urn:x:one": "g-1"})
     assert got.status == match_mod.ALREADY
 
 

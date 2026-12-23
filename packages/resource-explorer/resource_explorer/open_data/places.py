@@ -119,14 +119,20 @@ def known(text: str, *, any_case: bool = False) -> str | None:
     return next((p for p in (_NAMES.get(text.casefold()), _NAMES.get(_plain(text).casefold()), _CODES.get(code)) if p), None)
 
 
-def _split(text: str) -> list[str]:
-    """The whole names in a statement. A listed name that holds a comma or an "and" is one name."""
+def _runs(text: str) -> list[list[str]]:
+    """The whole names in a statement, in runs: names in one run have only commas between them, so one may say where another is
+    ("Scotland, UK"). A listed name that holds a comma or an "and" is one name."""
     if known(text):
-        return [_plain(text)]
-    out = []
-    for part in re.split(r"\s*[,;|\n]\s*", text):
-        out += [part] if known(part) else re.split(r"\s+and\s+|\s*&\s*", part)
-    return [p for p in (re.sub(r"^and\s+", "", _plain(p), flags=re.IGNORECASE) for p in out) if p]
+        return [[_plain(text)]]
+    runs: list[list[str]] = []
+    for piece in re.split(r"\s*[;|\n]\s*", text):
+        runs.append([])
+        for part in re.split(r"\s*,\s*", piece):
+            first, *more = [part] if known(part) else re.split(r"\s+and\s+|\s*&\s*", part)
+            runs[-1].append(first)
+            runs += [[m] for m in more]
+    clean = [[p for p in (re.sub(r"^and\s+", "", _plain(n), flags=re.IGNORECASE) for n in run) if p] for run in runs]
+    return [run for run in clean if run]
 
 
 def _members(place: str) -> set[str]:
@@ -138,21 +144,49 @@ def _and(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
+def _read(run: list[str], places: list[str | None]) -> tuple[list[str], list[str]]:
+    """The listed places a run surely covers, and those it may only mention to say where another place is."""
+    sure, doubtful = [], []
+    for i, place in enumerate(places):
+        if not place:
+            continue
+        inside = [j for j, p in enumerate(places) if p and _members(p) < _members(place)]
+        if inside == [i - 1]:                            # "Scotland, UK": the UK only says where Scotland is
+            continue
+        after_unlisted = i > 0 and places[i - 1] is None                                       # "London, United Kingdom"
+        only_listed = None in places and sum(p is not None for p in places) == 1               # "United Kingdom, London"
+        state_code = i > 0 and re.fullmatch("[A-Z]{2}", run[i]) and not re.fullmatch("[A-Z]{2}", run[i - 1])     # "Peru, IN"
+        (doubtful if inside or after_unlisted or only_listed or state_code else sure).append(place)
+    return sure, doubtful
+
+
 def compare(need: str, stated: str) -> tuple[str, str]:
-    """(SAME, ""), (PART, "Scotland only"), (DIFFERENT, "") or (UNKNOWN, ""): one needed place against a statement of places."""
+    """(SAME, ""), (PART, "Scotland only"), (DIFFERENT, "") or (UNKNOWN, ""): one needed place against a statement of places.
+
+    A larger place written beside a smaller one never widens it: "Scotland, UK" is Scotland, and "London, United Kingdom" does
+    not settle whether the United Kingdom is covered."""
     if EXCEPT.search(stated):
         return UNKNOWN, ""
-    names = _split(stated)
-    if _plain(need).casefold() in {n.casefold() for n in [*names, _plain(stated)]}:
+    want, asked = known(need, any_case=True), _plain(need).casefold()
+    runs = _runs(stated)
+    if not want:
+        return (SAME if asked in {n.casefold() for n in [*sum(runs, []), _plain(stated)]} else UNKNOWN), ""
+    sure, doubtful, unlisted = [], [], False
+    for run in runs:
+        places = [known(n) or (want if n.casefold() == asked else None) for n in run]
+        unlisted = unlisted or None in places
+        covered, maybe = _read(run, places)
+        sure += covered
+        doubtful += maybe
+    wanted = _members(want)
+    have = set().union(*map(_members, sure))
+    if wanted <= have:
         return SAME, ""
-    want = known(need, any_case=True)
-    places = [known(n) for n in names]
-    have = set().union(*(_members(p) for p in places if p))
-    if want and _members(want) <= have:
-        return SAME, ""
-    if want and _members(want) & have:
-        return PART, _and([p for p in dict.fromkeys(places) if p and _members(p) & _members(want)]) + " only"
-    return (DIFFERENT if want and places and None not in places else UNKNOWN), ""
+    if wanted & set().union(*map(_members, doubtful)) - have:
+        return UNKNOWN, ""
+    if wanted & have:
+        return PART, _and([p for p in dict.fromkeys(sure) if _members(p) & wanted]) + " only"
+    return (DIFFERENT if runs and not unlisted else UNKNOWN), ""
 
 
 def named_in(need: str, sentence: str) -> bool:

@@ -14,6 +14,7 @@ not found, because an element catalogued under another name would not be seen.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 
 log = logging.getLogger(__name__)
@@ -31,18 +32,23 @@ DCAT_QN_PREFIX = "DCATDataset::"
 #: After this many reads in a row that failed, the rest of the import is not asked: Egeria is not answering.
 MAX_FAILURES_IN_A_ROW = 3
 
+#: An identifier only one dataset can have: a web address, URN or DOI, or a UUID. "1" can be another publisher's dataset, and a
+#: wrong "already in the catalog" would skip the import, so a name made from one like that is not looked for.
+_UNIQUE = re.compile(r"[a-z][a-z0-9+.-]*:\S+|10\.\d{4,9}/\S+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+
 
 def catalog_names(identifier: str, row: dict | None = None) -> list[str]:
     """The qualifiedNames an Egeria element for this dataset would have, most likely first: the one Resource Explorer's Publish
-    writes, then those of Egeria's DCAT import, by the record's IRI and by its first identifier. `row` is the adapter's row."""
+    writes, then those of Egeria's DCAT import, by the record's IRI and by its first identifier when
+    only one dataset can have it. `row` is the adapter's row."""
     from resource_explorer.open_data.dcat_ap import first_identifier
     from resource_explorer.open_data.publish import QN_PREFIX
 
     row = row or {}
     record = row.get("record") if isinstance(row.get("record"), dict) else {}
     iri = next((i for i in (record.get("@id"), record.get("id")) if isinstance(i, str) and ":" in i and not i.startswith("_:")), None)
-    keys = [iri,
-            first_identifier(record) or (identifier if row.get("identifier_kind") != "portal_id" else None)]
+    first = first_identifier(record) or (identifier if row.get("identifier_kind") != "portal_id" else None)
+    keys = [iri, first if first and _UNIQUE.fullmatch(first) else None]
     return list(dict.fromkeys([f"{QN_PREFIX}{identifier}", *(f"{DCAT_QN_PREFIX}{k}" for k in keys if k)]))
 
 
