@@ -85,6 +85,9 @@ def declared(monkeypatch):
                                                last_run_at="2026-10-27T08:31:00")}}
     monkeypatch.setattr(pt, "_entries", lambda entity_type: world["entries"])
     monkeypatch.setattr("resource_explorer.facts.FactLayer", lambda registry, resource_type: FakeLayer(world["facts"]))
+    # These tests follow ONE row from its choice to its proof, so the others stay out of the report. What happens to a row
+    # nobody chose for is tests/test_publish_by_default.py.
+    monkeypatch.setattr(pt, "default_choice", lambda entry, measure: (pt.KEEP, ""))
     return world
 
 

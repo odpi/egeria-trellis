@@ -294,6 +294,8 @@ def test_the_report_line_follows_what_egeria_holds(fs_installed, registry, tmp_p
     surveyor.publish_step_annotations(registry.get_filesystem(fs.slug), sd, registry)
 
     monkeypatch.setattr(report_held, "_ask", lambda guid: True)
+    assert goes()["sends"] is True and goes()["word"].endswith(" results will be added"), "the table's rows were not in that report"
+    monkeypatch.setattr("resource_explorer.publish_table.pending_for_report", lambda *a: [])
     assert goes() == {"exists": True, "sends": False, "state": "there", "word": "published · nothing new to send"}
 
     report_held.forget()

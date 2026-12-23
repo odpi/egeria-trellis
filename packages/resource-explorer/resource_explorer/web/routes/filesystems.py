@@ -1009,7 +1009,7 @@ def _survey_goes(registry, slug: str, *, beside_egeria: bool) -> dict:
         return {**goes, "word": "will publish again · Egeria no longer holds it"}
     if walk["measures_pending"]:
         n = walk["measures_pending"]
-        return {**goes, "word": f"published · {n} chosen measure{'' if n == 1 else 's'} will be added"}
+        return {**goes, "word": f"published · {n} result{'' if n == 1 else 's'} will be added"}
     if held == report_held.UNREAD:
         return {"exists": True, "sends": False, "state": held, "word": "published · couldn't check that Egeria still holds it"}
     return {"exists": True, "sends": False, "state": held, "word": "published · nothing new to send"}

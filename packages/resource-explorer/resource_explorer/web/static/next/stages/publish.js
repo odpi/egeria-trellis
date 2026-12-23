@@ -652,7 +652,7 @@ export const FS_PUBLISH_WORDS = {
   // then what is saved on the page (tags and group, documentation sources, your own rating and notes).
   button: 'Publish',
   buttonAttached: 'Publish again',
-  idle: 'attaches the root folder, then sends the survey report with the measures you chose, and everything listed here',
+  idle: 'attaches the root folder, then sends the survey report with every result you have not kept here, and everything listed here',
   signIn: 'sign in to publish — it needs an author',
   confirmed: 'root folder confirmed',
   leave: 'you can leave this page: the publish goes on, and Activity shows it',
