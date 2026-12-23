@@ -438,7 +438,7 @@ A file system is registered with a **host** and a **container path** (remote mec
 
 - **A file system's Publish** attaches the root folder, then sends the survey report with the measures you chose, the data-class matches you confirmed, and what is saved on the page: tags, group, documentation sources, and your own rating and notes. **Publish on Curate ›**, on the folder survey, takes you there.
 - **A database's Publish** sends the schemas you included, the data-class matches you confirmed, and the same saved items. Until you choose a scope, they wait. A match you reject after it was sent is withdrawn.
-- **A confirmed match needs its column in Egeria.** On a first Publish, Egeria may not have listed the columns yet. The match then says it is waiting, and goes with the next Publish. If you ran the match before the database was in Egeria, the page and the Publish result say to run it again first, with a link to it. Your confirmed and rejected choices are kept.
+- **A confirmed match needs its column in Egeria.** On a first Publish, Egeria may not have listed the columns yet. The match then says it is waiting, and goes with the next Publish. Matches you confirmed before the database was in Egeria go too: Publish sends Resource Explorer's survey report, which holds them, and that report is their evidence. Only when Resource Explorer has no survey of the database does the page say to run the match again first, with a link to it. Your confirmed and rejected choices are kept.
 - **Publishing a database again doesn't repeat Egeria's survey** when the schemas are the same and the last one is known to have finished. Tick **Run Egeria's survey again** to run it anyway.
 
 #### The file-system survey definitions
