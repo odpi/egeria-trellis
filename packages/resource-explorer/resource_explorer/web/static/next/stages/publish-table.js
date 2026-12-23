@@ -107,9 +107,10 @@ function writesAsHtml(r) {
 }
 
 function stateHtml(r) {
-  // Already in Egeria another way: that route is the row's state, whatever this table has sent before.
+  // Another report carries it: that route is the row's state, whatever this table has sent before. Only a report that Egeria
+  // holds now gets the tick; one that could not be checked says so.
   if (r.elsewhere) {
-    return `<span data-published="elsewhere" data-elsewhere="${esc(r.elsewhere.route)}">${cue('measured', r.elsewhere.words)}</span>`;
+    return `<span data-published="elsewhere" data-elsewhere="${esc(r.elsewhere.route)}">${cue({ unread: 'partial', carried: 'stored' }[r.elsewhere.state] || 'measured', r.elsewhere.words)}</span>`;
   }
   const p = r.published || { state: 'local', words: 'local · not published' };
   return `<span data-published="${esc(p.state)}">${cue(PUBLISHED_CUE[p.state] || 'unrun', p.words, p.why || '')}</span>`;

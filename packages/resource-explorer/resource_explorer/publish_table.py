@@ -46,6 +46,8 @@ import logging
 import re
 from datetime import UTC, datetime
 
+from resource_explorer import report_held
+
 log = logging.getLogger(__name__)
 
 #: The row's "writes as" when a measure declares no annotation (owner's answer 1, verbatim from the design note).
@@ -111,6 +113,8 @@ def standing_words(entity_type: str) -> str:
 #: publishes whatever this table says. A fixed fact of RE's own survey, not of any analysis a person adds.
 IN_SURVEY_REPORT = frozenset({("schema_inventory", "relations"), ("schema_inventory", "columns"),
                               ("row_count_snapshot", "total_size"), ("sql_analysis", "views")})
+#: A row whose number another report carries by design, said without claiming that Egeria holds one now.
+CARRIED = "carried"
 #: The engine host's guard for a step that ran and published its report (`step_outcome.SURVEY_GUARDS`).
 _ENGINE_COMPLETED = "survey-completed"
 #: The fact states that carry a value (facts.Fact.is_known).
@@ -471,42 +475,63 @@ def engine_host_reports(registry, slug: str) -> dict[str, dict]:
     return out
 
 
-def published_elsewhere(entry, measure: str, engine_reports: dict[str, dict]) -> dict | None:
-    """How this measure is already in Egeria without the table (the owner's answer 1), or None. Three routes: an analysis Egeria
-    itself runs (its own survey report), a measure RE's survey report writes under its own annotation, and a step
-    the engine host ran and published for Egeria."""
+def _not_checked(route: str, what: str, guid: str) -> dict:
+    return {"route": route, "state": report_held.UNREAD, "report_guid": guid,
+            "words": f"couldn't check whether Egeria still holds {what} {guid[:8]}"}
+
+
+def published_elsewhere(entry, measure: str, engine_reports: dict[str, dict], held=None) -> dict | None:
+    """How this measure reaches Egeria without the table (the owner's answer 1), or None. Three routes: an analysis
+    Egeria itself runs (its own survey report), a measure RE's survey report writes under its own annotation, and a step
+    the engine host ran and published for Egeria.
+
+    Only the third names a report, so only it can say "already in Egeria", and only when `held(guid, at)` says Egeria holds
+    that report now. A report that is gone is None: the row is offered again. The first two say what carries the number,
+    which is true whether or not it has been sent."""
     if getattr(entry, "source", "") == "egeria":
-        return {"route": "egeria_survey", "words": "already in Egeria via Egeria's own survey report"}
+        return {"route": "egeria_survey", "state": CARRIED, "words": "Egeria's own survey report carries this"}
     if (entry.id, measure) in IN_SURVEY_REPORT:
-        return {"route": "survey_report",
-                "words": "already in Egeria via Resource Explorer's survey report (the commit on Contents)"}
+        return {"route": "survey_report", "state": CARRIED,
+                "words": "Resource Explorer's survey report carries this with every commit on Contents"}
     step = (getattr(entry, "provided_by", None) or {}).get("step") or entry.id
     ran = engine_reports.get(step)
     if ran:
+        now = held(ran["report_guid"], ran.get("at", "")) if held else report_held.UNREAD
+        if now == report_held.GONE:
+            return None
+        if now != report_held.THERE:
+            return _not_checked("engine_host", "the engine host's report", ran["report_guid"])
         when = str(ran.get("at") or "")[:16].replace("T", " ")
         # F16 (2026-10-29): the record this reads is the engine host's own run row (`runs`, kind `engine_action`, whose
         # outcome holds the report it published), not a step run; the words name it so it can be found.
         which = f" · engine action run {ran['run_id']}" if ran.get("run_id") else ""
-        return {"route": "engine_host", "words": f"already in Egeria via the engine host · report {when}{which}".rstrip(),
+        return {"route": "engine_host", "state": report_held.THERE,
+                "words": f"already in Egeria via the engine host · report {when}{which}".rstrip(),
                 "report_guid": ran["report_guid"], "at": ran.get("at", ""), "run_id": ran.get("run_id", "")}
     return None
 
 
-def read_back_from_egeria(value: dict) -> dict | None:
+def read_back_from_egeria(value: dict, held=None) -> dict | None:
     """A result RE read back from Egeria's own survey report (`detail.source` "egeria", e.g. an Egeria-led Folder
-    Survey's counts): the number is already in Egeria, so it is never written a second time (the owner's answer 1)."""
+    Survey's counts): the number is in Egeria, so it is never written a second time (the owner's answer 1), for as long as
+    Egeria holds that report. None when it no longer does: the row is offered."""
     detail = (value or {}).get("detail") if isinstance(value, dict) else None
     if not isinstance(detail, dict) or detail.get("source") != "egeria":
         return None
     who = detail.get("surveyor") or "Egeria's own survey"
     guid = str(detail.get("report_guid") or "")
-    return {"route": "egeria_survey", "report_guid": guid,
-            "words": f"surveyed by {who} · already in Egeria via its own survey report"
-                     + (f" {guid[:8]}" if guid else "")}
+    now = held(guid, str(value.get("surveyed_at") or "")) if held else report_held.UNREAD
+    if now == report_held.GONE:
+        return None
+    if now != report_held.THERE:
+        return _not_checked("egeria_survey", "its own survey report", guid)
+    return {"route": "egeria_survey", "state": report_held.THERE, "report_guid": guid,
+            "words": f"surveyed by {who} · already in Egeria via its own survey report {guid[:8]}"}
 
 
 def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: list | None = None) -> dict:
-    """The table for one resource. Read-only: nothing here calls Egeria. `entries` overrides the catalogue (tests,
+    """The table for one resource. Read-only. Egeria is asked one thing: whether it still holds a report that a row's
+    number was read from or sent in (`report_held`). `entries` overrides the catalogue (tests,
     and a step declared but not yet in the generated catalogue)."""
     from resource_explorer import read_memo
     from resource_explorer.declared_context import (
@@ -522,6 +547,13 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
     choices = current_choices(registry, entity_type, slug)
     proofs = published_states(registry, slug, entity_type) if entity_type in PRESS_KINDS else {}
     engine_reports = engine_host_reports(registry, slug) if entity_type == "database" else {}
+    asked: dict[tuple[str, str], str] = {}
+
+    def report_now(guid: str, at: str) -> str:
+        if (guid, at) not in asked:
+            asked[guid, at] = report_held.held(registry, entity_type, slug, guid, at)
+        return asked[guid, at]
+
     rows = []
     with read_memo.scope():
         for entry in entries:
@@ -642,13 +674,14 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                         stopped = source.get("capped_words") if isinstance(source, dict) else ""
                         if stopped:
                             row.update(value_words=f"{row['value_words']} · {stopped}")
-                elsewhere = published_elsewhere(entry, m.name, engine_reports) or read_back_from_egeria(raw)
+                elsewhere = published_elsewhere(entry, m.name, engine_reports, report_now) or read_back_from_egeria(raw, report_now)
                 row["elsewhere"] = elsewhere
                 why = ""
                 if entity_type not in PRESS_KINDS:
                     why = NOT_FOR_KIND_WORDS
                 elif elsewhere:
-                    why = f"{elsewhere['words']}; publishing it here would write the same number twice"
+                    why = (elsewhere["words"] if elsewhere["state"] == report_held.UNREAD else
+                           f"{elsewhere['words']}; publishing it here would write the same number twice")
                 elif not dec.built:
                     why = f"nothing to publish · {NOT_BUILT_WORDS}"
                 elif row.get("absence") == "not_measured" and v is _MISSING and known:

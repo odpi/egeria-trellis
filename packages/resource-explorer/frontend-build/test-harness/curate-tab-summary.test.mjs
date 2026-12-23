@@ -47,7 +47,7 @@ test('every tab of every kind opens on exactly one summary line, with at most th
 });
 
 test('Describe leads with the publish state and its one press (S2); what Findable and What people say hold is on their folded lines', async () => {
-  const want = { repository: /^in Egeria/, database: /\S/, file_system: /^root folder/ };
+  const want = { repository: /^in Egeria/, database: /\S/, file_system: /^not in Egeria yet · Publish adds it$/ };
   const press = { repository: '[data-publish-go]', database: null, file_system: '[data-fs-publish-go]' };
   for (const kind of Object.keys(KINDS)) {
     const { document } = await onTab(kind, 'curate_describe');
@@ -62,7 +62,8 @@ test('Describe leads with the publish state and its one press (S2); what Findabl
       assert.ok(p, `${kind}: the press is on the line`);
       assert.equal(p.dataset.summaryPress, press[kind]);
       const own = panelOf(document, 'curate_describe').querySelector(`[data-curate-band="publish"] ${press[kind]}`);
-      assert.ok(own && own.hidden, `${kind}: the band's own press is still there, hidden (one press on screen)`);
+      // A file system's press is also beside its messages at the end of the page: two places, one handler.
+      assert.ok(own && own.hidden === (kind !== 'file_system'), `${kind}: the band's own press is ${kind === 'file_system' ? 'shown too' : 'there, hidden (one press on screen)'}`);
       assert.equal(norm(p), norm(own), `${kind}: the same words`);
     } else {
       assert.equal(p, null, `${kind}: a database's press is the commit on Contents, not here`);

@@ -162,6 +162,15 @@ test('a measure already in Egeria another way names that route as its state and 
   assert.ok(flat(r.querySelector('[data-why-not]')).endsWith('would write the same number twice'));
 });
 
+test('only a report Egeria holds now gets the tick', async () => {
+  for (const [state, cueKey] of [['there', 'measured'], ['unread', 'partial'], ['carried', 'stored']]) {
+    const t = TABLE();
+    t.rows[0] = row({ publishable: false, elsewhere: { route: 'engine_host', state, words: 'words' }, why_not: 'words' });
+    const { document } = await open({ table: t });
+    assert.equal(rowEl(document, 'example_step_x/rows_sampled').querySelector('[data-published] [data-cue]').dataset.cue, cueKey, state);
+  }
+});
+
 test('a Publish choice says it stands: sent by every commit until Keep in RE', async () => {
   const t = TABLE();
   t.rows[0] = row({ choice: { choice: 'publish', by: 'me', at: '2026-10-27T10:15:00', standing: 'sent by every commit until Keep in RE' } });

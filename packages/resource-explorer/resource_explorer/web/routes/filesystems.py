@@ -402,6 +402,7 @@ def _header_survey_words(registry, fs, is_published: bool, note: str) -> tuple[s
     from resource_explorer.folder_survey_view import _when, newest_egeria_report
 
     last = fs.last_surveyed_at or ""
+    is_published, note = _folder_cataloged(registry, fs, is_published, note)
     try:
         rep = newest_egeria_report(registry, fs.slug)
     except Exception:  # noqa: BLE001 -- the header keeps what the registry row says
@@ -415,6 +416,20 @@ def _header_survey_words(registry, fs, is_published: bool, note: str) -> tuple[s
     if rep["published"]:
         is_published, note = True, ""
     return last, is_published, note
+
+
+def _folder_cataloged(registry, fs, is_published: bool, note: str) -> tuple[bool, str]:
+    """Whether the heading says the folder is in Egeria. The newest read-back of the folder itself (the Publish section's
+    own source) wins over the cached GUID, unless a later check of that GUID found it stale."""
+    from resource_explorer.catalogue_commit import _ts
+
+    proof = registry.latest_filesystem_root_proof(fs.slug)
+    if not proof or proof.get("proof") != registry.FS_ROOT_ATTACHED:
+        return is_published, note
+    linkage = registry.get_egeria_linkage("filesystem", fs.slug) or {}
+    if linkage.get("status") == "stale" and _ts(linkage.get("last_checked_at")) > _ts(proof.get("read_at")):
+        return is_published, note
+    return True, ""
 
 
 def _remote_summary(fs) -> dict:
@@ -969,8 +984,35 @@ def get_root_folder(slug: str) -> dict:
     viewer = caller_user_id()
     beside = file_reach.fork_for(registry, fs).surveyor == file_reach.SURVEYOR_EGERIA
     return {**_root_folder_view(registry, slug),
-            "survey": {"exists": _stored_measures(registry, slug, beside_egeria=beside) is not None},
+            "survey": _survey_goes(registry, slug, beside_egeria=beside),
             "goes_out": goes_out(registry, "filesystem", slug, viewer) if viewer else None}
+
+
+def _survey_goes(registry, slug: str, *, beside_egeria: bool) -> dict:
+    """What the next Publish does with the stored survey's report: {exists, sends, state, word}. `sends` False only for a
+    report read back in Egeria with no chosen measure waiting, which Egeria still holds or could not be asked about."""
+    from resource_explorer import report_held
+    from resource_explorer.folder_survey_view import published_walk
+
+    if _stored_measures(registry, slug, beside_egeria=beside_egeria) is None:
+        return {"exists": False}
+    goes = {"exists": True, "sends": True, "state": "saved", "word": "will publish"}
+    try:
+        walk = published_walk(registry, slug, beside_egeria=beside_egeria)
+    except Exception:  # noqa: BLE001 -- the press itself reads it again; the line keeps what it always said
+        log.warning("%s: could not read whether the survey's report is published", slug, exc_info=True)
+        return goes
+    if not walk or not walk["report_guid"] or not walk["published"]:
+        return goes
+    held = report_held.held(registry, "filesystem", slug, walk["report_guid"], walk["at"])
+    if held == report_held.GONE:
+        return {**goes, "word": "will publish again · Egeria no longer holds it"}
+    if walk["measures_pending"]:
+        n = walk["measures_pending"]
+        return {**goes, "word": f"published · {n} chosen measure{'' if n == 1 else 's'} will be added"}
+    if held == report_held.UNREAD:
+        return {"exists": True, "sends": False, "state": held, "word": "published · couldn't check that Egeria still holds it"}
+    return {"exists": True, "sends": False, "state": held, "word": "published · nothing new to send"}
 
 
 def _stored_measures(registry, slug: str, *, beside_egeria: bool) -> dict | None:

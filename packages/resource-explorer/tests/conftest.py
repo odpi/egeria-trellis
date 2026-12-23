@@ -599,6 +599,15 @@ def identity_context_restored_after_each_test():
 
 
 @pytest.fixture(autouse=True)
+def report_held_answers_start_empty():
+    """`report_held` keeps Egeria's last answer about a report for some seconds: never across tests."""
+    mod = sys.modules.get("resource_explorer.report_held")
+    if mod is not None:
+        mod.forget()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def survey_run_rate_window_starts_empty():
     """TR-1's per-user run-POST backstop (`survey_definitions._run_posts`) is process memory. Without this, the
     eleventh run POST of a whole test session would be refused 429 in whichever test sent it."""
