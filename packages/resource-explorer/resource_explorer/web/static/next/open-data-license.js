@@ -77,7 +77,7 @@ export function mountLicenseOffer(host, slug, offer, onProof) {
       buttons.forEach((b) => { b.disabled = false; });
     }
   };
-  box.querySelectorAll('[data-od-license-use]').forEach((b) => b.addEventListener('click', () => send({ use: b.dataset.odLicenseUse })));
+  box.querySelectorAll('[data-od-license-use]').forEach((b) => b.addEventListener('click', () => send({ use: b.dataset.odLicenseUse, compared_name: offer.compared_name })));
   q('no').addEventListener('click', () => box.remove());
   q('yes').addEventListener('click', () => {
     const name = q('name').value.trim();

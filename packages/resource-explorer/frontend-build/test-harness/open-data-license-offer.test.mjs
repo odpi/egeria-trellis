@@ -6,7 +6,7 @@ import { ensureLoaderRegistered, makeDomEnvironment } from './dom-harness.mjs';
 ensureLoaderRegistered();
 const { document, window } = makeDomEnvironment();
 const OFFER = { question_name: 'cc-by-4.0', name: '', needs_name: true, address: 'https://a.test/by', address_from: 'stated',
-  address_words: 'stated by the publisher', terms: '<b>credit us</b>', near: [], near_words: '', qualified_name: 'q' };
+  address_words: 'stated by the publisher', terms: '<b>credit us</b>', near: [], near_words: '', qualified_name: 'q', compared_name: 'CC BY' };
 const settle = () => new Promise((r) => setTimeout(r, 10));
 
 async function mount(offer, answer) {
@@ -62,7 +62,7 @@ test('a similar license type can be used instead', async () => {
   const m = await mount({ ...OFFER, near }, { linked: true, words: 'ok', proof: { guid: 'g' } });
   assert.match(m.q('near').textContent, /a similar name · it has no address/);
   m.q('use').click(); await settle();
-  assert.deepEqual(m.sent[0].body, { use: 'jac' });
+  assert.deepEqual(m.sent[0].body, { use: 'jac', compared_name: 'CC BY' });
 });
 
 test('one that appeared since is shown, and what was typed is kept', async () => {

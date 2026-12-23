@@ -658,6 +658,7 @@ class LicenseTypeRequest(BaseModel):
     name: str = ""
     address: str = ""
     use: str = ""
+    compared_name: str = ""          # the offer's own, sent back with `use`
     seen: list[str] = Field(default_factory=list)
 
 
@@ -678,7 +679,7 @@ def add_license_type(slug: str, body: LicenseTypeRequest, request: Request) -> d
     try:
         publish.refuse_private(store.registry, ds)          # it may have become private since it was published
         port = _egeria_port()
-        step = (licence_types.use_existing(ds, port, body.use) if body.use
+        step = (licence_types.use_existing(ds, port, body.use, body.compared_name) if body.use
                 else licence_types.add(ds, port, name=body.name, address=body.address, seen=body.seen))
     except licence_types.LicenceTypeRefused as exc:
         if exc.offer:

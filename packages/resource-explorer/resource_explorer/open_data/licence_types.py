@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from urllib.parse import urlsplit
 
 from resource_explorer.open_data.absence import NOT_REPORTED
@@ -132,15 +133,28 @@ def find(port, ds: dict) -> str:
 
 
 def _norm(text: str) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+    """Words only, in any script: letters, digits and the marks that belong to them; everything else separates."""
+    text = unicodedata.normalize("NFKC", text or "").casefold()
+    return " ".join("".join(c if unicodedata.category(c)[0] in "LNM" else " " for c in text).split())
+
+
+#: What makes one license of a family a different license, short or spelled out. Compared as a set: a name that says one
+#: of these and a name that does not are never the same license.
+_VARIANTS = {"share alike": r"sa|share ?alike", "non-commercial": r"nc|non ?commercial",
+             "no derivatives": r"nd|no ?deriv(?:s|ative|atives)?"}
+
+
+def _variants(normed: str) -> set[str]:
+    return {k for k, words in _VARIANTS.items() if re.search(rf"(?:^| )(?:{words})(?: |$)", normed)}
 
 
 def _names_it(name: str, wanted: str) -> bool:
-    """Does `name` say `wanted` as whole words? "CC BY" is not read out of "CC BY-SA": a variant is another license."""
+    """Is `name` the license `wanted` names: the same words, or `wanted` said in it as whole words, and the same variant?
+    "CC BY" is not read out of "CC BY-SA", nor "Attribution" out of "Attribution-ShareAlike"."""
     have, want = _norm(name), _norm(wanted)
-    if len(want) < 3 or not have:
+    if not have or not want or _variants(have) != _variants(want):
         return False
-    return re.search(rf"(?:^| ){re.escape(want)}(?! (?:sa|nc|nd)\b)(?: |$)", have) is not None
+    return have == want or (len(want) >= 3 and f" {want} " in f" {have} ")
 
 
 def near_matches(ds: dict, held: list[dict], name: str = "") -> list[dict]:
@@ -161,7 +175,7 @@ def near_matches(ds: dict, held: list[dict], name: str = "") -> list[dict]:
             if why:
                 break
         title = t.get("display_name") or ""
-        if not why and any(w and (_norm(title) == _norm(w) or _names_it(title, w)) for w in (known, name)):
+        if not why and any(_names_it(title, w) for w in (known, name)):
             why = "a similar name"
         if why:
             out.append({"guid": t["guid"], "name": title or t.get("qualified_name", ""),
@@ -206,7 +220,7 @@ def offer(ds: dict, port, typed: str = "") -> dict | None:
     held, unread = _held(port)
     return {"question_name": name or _said(ds.get("licence_id")) or address, "name": name, "needs_name": not name,
             "address": address, "address_from": source, "address_words": ADDRESS_WORDS[source],
-            "terms": stated_terms(ds), "near": near_matches(ds, held, typed or name), "near_words": unread,
+            "terms": stated_terms(ds), "near": near_matches(ds, held, typed or name), "near_words": unread, "compared_name": typed or name,
             "qualified_name": qualified_names(ds)[0]}
 
 
@@ -286,14 +300,15 @@ def add(ds: dict, port, *, name: str, address: str = "", seen: list[str] | None 
     return _link(ds, port, guid, asset_guid, True, name)
 
 
-def use_existing(ds: dict, port, guid: str) -> dict:
-    """Link the dataset to a held license type the person picked. Only one that is still a near match is accepted."""
+def use_existing(ds: dict, port, guid: str, compared_name: str = "") -> dict:
+    """Link the dataset to a held license type the person picked. Only one that is still a near match is accepted, compared
+    with the name the offer was made with (`compared_name`): it may be one the person typed."""
     if not names_a_licence(ds):
         raise LicenceTypeRefused("the source states no license that can be identified, so there is nothing to link", 422)
     held, unread = _held(port)
     if unread:
         raise LicenceTypeRefused(f"{unread} · nothing was linked", 502)
-    pick = next((n for n in near_matches(ds, held, _stated_name(ds)) if n["guid"] == guid), None)
+    pick = next((n for n in near_matches(ds, held, compared_name or _stated_name(ds)) if n["guid"] == guid), None)
     if pick is None:
         raise LicenceTypeRefused("that license type is no longer a match in Egeria · publish again to see what is there")
     return _link(ds, port, guid, _asset(port, ds), False, pick["name"])

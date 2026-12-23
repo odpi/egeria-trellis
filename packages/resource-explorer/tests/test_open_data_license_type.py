@@ -196,6 +196,43 @@ def test_use_this_one_links_the_picked_type_and_only_a_real_match():
     assert [x[0] for x in egeria.links] == ["jac-guid"] and egeria.created == []
 
 
+def test_a_match_found_from_the_typed_name_can_be_used(store, one, client):
+    c, egeria = client
+    ds = _ds("https://a.test/terms")                                    # address only: the source gives no name
+    theirs = {"guid": "g", "qualified_name": "q", "display_name": "City Data License", "url": ""}
+    egeria.types.append(theirs)
+    _published(egeria, ds)
+    assert lt.offer(ds, egeria)["near"] == []
+    with pytest.raises(lt.LicenceTypeRefused) as exc:
+        lt.add(ds, egeria, name="City Data License")
+    again = exc.value.offer
+    assert [n["guid"] for n in again["near"]] == ["g"] and again["compared_name"] == "City Data License"
+    assert lt.use_existing(ds, egeria, "g", again["compared_name"])["outcome"] == "linked"
+    # and over the route, which carries it
+    url = f"/api/open-data/datasets/{one[1]['slug']}"
+    c.post(f"{url}/publish")
+    assert c.post(f"{url}/license-type", json={"use": "g"}).status_code == 409
+    assert c.post(f"{url}/license-type", json={"use": "g", "compared_name": "City Data License"}).json()["linked"] is True
+
+
+ATTRIBUTION = "Creative Commons Attribution"
+
+
+@pytest.mark.parametrize("name, wanted, same", [
+    (f"{ATTRIBUTION} 4.0 International", ATTRIBUTION, True),
+    (f"{ATTRIBUTION} Share-Alike 4.0", ATTRIBUTION, False), (f"{ATTRIBUTION}-ShareAlike 4.0", ATTRIBUTION, False),
+    (f"{ATTRIBUTION} NonCommercial", ATTRIBUTION, False), (f"{ATTRIBUTION} Non-Commercial 4.0", ATTRIBUTION, False),
+    (f"{ATTRIBUTION}-NoDerivatives 4.0", ATTRIBUTION, False), (f"{ATTRIBUTION} No Derivs", ATTRIBUTION, False),
+    (f"{ATTRIBUTION}-NonCommercial-ShareAlike 4.0", f"{ATTRIBUTION}-NonCommercial", False),
+    (f"{ATTRIBUTION}-ShareAlike 4.0 (CC BY-SA 4.0)", "cc-by-sa-4.0", True), ("CC BY-NC 4.0", "cc-by-4.0", False),
+    ("Άδεια Ανοικτών Δεδομένων", "Лицензия открытых данных", False), ("Лицензия открытых данных", "лицензия ОТКРЫТЫХ данных", True),
+    ("政府標準利用規約", "オープンライセンス", False), ("政府標準利用規約", "政府標準利用規約", True),
+    ("हिंदी", "हदा", False), ("Licence Ouverte / Étalab", "licence ouverte étalab", True),
+    ("***", "---", False), ("", "", False), ("Submit", "MIT", False)])
+def test_a_similar_name_is_the_same_license_in_any_script_and_never_a_variant(name, wanted, same):
+    assert lt._names_it(name, wanted) is same
+
+
 @pytest.mark.parametrize("kw, words", [({"name": " "}, "readable name"), ({"name": BY4}, "readable name"), ({"name": "x" * 201}, "longer"),
                                        ({"name": "ok", "address": "javascript:alert(1)"}, "http")])
 def test_a_bad_form_writes_nothing(kw, words):
