@@ -379,8 +379,7 @@ def run_chain(target: dict, result_ref: str):
                 why = _run_analysis(registry, slug, step, chain)
             elif step.get("kind") == "await-egeria":
                 why = _await_egeria(registry, slug, step)
-                if not why:
-                    sent.clear()
+                sent.clear()   # the wait has read it back, or its own words say how it ended
             elif step.get("kind") == "press" and step.get("press") in fp.WHAT and step["press"] not in fp.CHAIN_PRESSES:
                 why = _run_press(registry, target, step, chain, by, sent)
             else:

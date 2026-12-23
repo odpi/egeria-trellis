@@ -193,9 +193,28 @@ def test_the_steps_after_a_sent_survey_wait_for_it_and_run(world, monkeypatch, e
     assert waited == ["one"], "the wait ran"
     if ended:
         assert ran == [] and outcome.state == "failed" and "not run, because Wait for Egeria's survey report" in row["summary"]
+        assert ended in row["summary"]
+        assert fc.EGERIA_SENT_WORDS not in row["summary"], "the wait has said how it ended: no report is still to come"
     else:
         assert ran == ["fs_layout_suggest"] and outcome.state == "succeeded"
         assert row["status"] == "ok" and row["summary"].endswith("3 steps run"), "its report was read back: nothing is owed"
+
+
+def test_a_wait_that_breaks_leaves_the_sent_survey_said(world, monkeypatch):
+    """How Egeria's survey ended is not known then, so the summary still says that it was sent."""
+    from resource_explorer import filesystem_chain as fc
+
+    registry, _, _ = world
+    _egeria_surveys(monkeypatch)
+
+    def broken(registry, slug, step):
+        raise ConnectionError("no answer")
+
+    monkeypatch.setattr(fc, "_await_egeria", broken)
+    steps = [SURVEY, {"id": "await-egeria", "label": "Wait for Egeria's survey report", "kind": "await-egeria"}]
+    outcome, row = _queue_steps(registry, {"slug": "one", "press": "with-prerequisites", "stop_on_fail": True, "steps": steps})
+    assert outcome.state == "failed" and "ConnectionError" in row["summary"]
+    assert fc.EGERIA_SENT_WORDS in row["summary"]
 
 
 def test_a_failed_step_is_recorded_and_the_rest_still_run(world, monkeypatch):
