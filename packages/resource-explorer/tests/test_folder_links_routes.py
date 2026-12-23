@@ -54,7 +54,7 @@ def egeria(monkeypatch):
     monkeypatch.setattr(fl, "egeria_gateway", lambda: eg)
     monkeypatch.setattr(fl, "same_store", lambda outer, inner, mounts=None: (True, ""))
     monkeypatch.setattr("resource_explorer.web.routes.filesystems._layout_folder_zones", lambda guid, reader=None: ["z"])
-    monkeypatch.setattr("resource_explorer.web.routes.filesystems._layout_publish_blocked", lambda registry, fs: "")
+    monkeypatch.setattr("resource_explorer.web.routes.filesystems._folder_links_blocked", lambda registry, fs: "")
     return eg
 
 
