@@ -179,18 +179,22 @@ def measure_of(measure: str, profile_id: str) -> str:
 
 
 def _paths_only_in_history(registry, slug: str, loc: str) -> bool:
-    """Some layout's result in Egeria listed paths once, and each such result was read back since as a summary."""
+    """Some layout's current result in Egeria listed paths once, and each such result was read back since as a summary. Only
+    the result each layout's newest proof names counts: one removed for good and made again has a new GUID and no such past."""
     from resource_explorer import publish_table as pt
 
-    had_paths, now = set(), {}
+    had_paths, now, current = set(), {}, {}
     for p in registry.list_catalogue_commit_proofs(slug):          # oldest first
+        layout = pt.locator(p["schema_name"], p["table_name"])
         if (p.get("node_kind") != pt.node_kind("filesystem") or p.get("proof") != pt.P_MEASURE_READ_BACK
-                or not pt.locator(p["schema_name"], p["table_name"]).startswith(f"{loc}#")):
+                or not layout.startswith(f"{loc}#")):
             continue
         level = (p.get("detail") or {}).get("detail_level")
         now[p["element_guid"]] = level
+        current[layout] = p["element_guid"]
         if level == record.PATHS:
             had_paths.add(p["element_guid"])
+    had_paths &= set(current.values())
     return bool(had_paths) and all(now[g] == record.SUMMARY for g in had_paths)
 
 

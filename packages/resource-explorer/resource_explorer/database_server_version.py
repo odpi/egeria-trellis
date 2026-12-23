@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 NOT_RECORDED = "not recorded"
 #: "PostgreSQL 16.4 (Debian 16.4-1.pgdg120+1) on aarch64-unknown-linux-gnu, compiled by gcc ..., 64-bit"
 _VERSION = re.compile(r"^\s*(?P<engine>[A-Za-z][A-Za-z .+_-]*?)\s+v?(?P<version>\d[\w.]*)")
-_NUMBER = re.compile(r"^v?\d+(?:\.\d+)*(?:[a-z]+\d*)?$")
+_NUMBER = re.compile(r"^[vV]?\d+(?:\.\d+)*(?:[a-z]+\d*)?$")
 
 
 def parse_version(text: str) -> dict:

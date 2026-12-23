@@ -267,6 +267,7 @@ class FakeEgeria:
     def __init__(self):
         self.held: dict[str, dict] = {}
         self.updates = 0
+        self.made = 0
 
     def create_annotation(self, body, **_k):
         props = body["properties"]
@@ -274,7 +275,8 @@ class FakeEgeria:
             if (there["annotationType"], there["annotationSubject"]) == (props["annotationType"], props["annotationSubject"]):
                 self.held[guid] = {**there, **{k: v for k, v in props.items() if k != "qualifiedName"}}
                 return guid
-        guid = f"a{len(self.held)}"
+        guid = f"a{self.made}"                 # as in Egeria, a GUID is never used twice
+        self.made += 1
         self.held[guid] = dict(props)
         return guid
 
@@ -282,6 +284,10 @@ class FakeEgeria:
         assert body["mergeUpdate"] is True and "qualifiedName" not in body["properties"]
         self.updates += 1
         self.held[guid] = {**self.held[guid], **body["properties"]}
+
+    def layout_guid(self):
+        (guid,) = [g for g, p in self.held.items() if p["annotationType"] == record.ANNOTATION_TYPE_NAME]
+        return guid
 
     def layouts(self):
         return [p for p in self.held.values() if p["annotationType"] == record.ANNOTATION_TYPE_NAME]
@@ -347,6 +353,22 @@ def test_paths_then_summary_for_the_same_walk_leaves_one_result_with_no_path(wor
     assert world.choose("paths")["choice_note"] == layout_result.ONE_RESULT_WORDS, "the current result lists them again"
     assert "copy_of_dp" in json.dumps(eg.layouts()) and len(eg.layouts()) == 1
     assert world.choose("keep")["choice_note"] == layout_result.KEEP_AFTER_WORDS
+
+
+def test_after_a_permanent_removal_the_new_result_has_no_paths_in_its_history(world, publisher):
+    """The guide's order: Summary, the result removed for good, Publish."""
+    eg, press = publisher
+    world.choose("paths")
+    press()
+    world.choose("publish")
+    press()
+    assert world.choose("publish")["choice_note"] == layout_result.PATHS_IN_HISTORY_WORDS
+    old = eg.layout_guid()
+    del eg.held[old]
+    press()
+    new = eg.layout_guid()
+    assert new != old and "copy_of_dp" not in json.dumps(eg.layouts())
+    assert world.choose("publish")["choice_note"] == layout_result.ONE_RESULT_WORDS
 
 
 def test_a_new_layout_version_with_the_same_score_waits_to_be_published(world, publisher, monkeypatch):

@@ -87,7 +87,7 @@ class _Maker:
             self.held = body["properties"]["versionIdentifier"]
 
 
-@pytest.mark.parametrize("held", ["not recorded", "", None, "15.8", "18beta1"])
+@pytest.mark.parametrize("held", ["not recorded", "", None, "15.8", "18beta1", "v15.8", "V1.0"])
 def test_the_version_goes_on_the_servers_entry(held):
     maker = _Maker(held)
     assert dsv.record_on_server(maker, SERVER, "16.4") == "server version 16.4 recorded"
