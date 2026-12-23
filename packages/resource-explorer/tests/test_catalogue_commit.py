@@ -192,7 +192,7 @@ def test_owner_refused_by_eg_source_says_so_not_success(world, fake):
 def test_no_owner_on_context_is_named_not_blocking(world, fake):
     choose(world, "sales", "catalogue")
     out, rec = press(world, fake, refresh=False)
-    assert step(rec, "owner")["state"] == "skipped" and "not declared on Context" in step(rec, "owner")["detail"]
+    assert step(rec, "owner")["state"] == "skipped" and step(rec, "owner")["detail"] == "no owner entered for this database yet"
     assert any("Not carried: owner" in ln["text"] for ln in out["preview"]["manifest"]["lines"])
 
 
@@ -205,7 +205,7 @@ def test_only_a_signed_owner_is_written_and_the_plan_says_what_is_held(world, fa
     choose(world, "sales", "catalogue")
     out, rec = press(world, fake, refresh=False)
     assert not fake.ops("set_owner") and fake.owners.get(fake.db_guid) != "erin"
-    assert step(rec, "owner")["state"] == "skipped" and step(rec, "owner")["detail"] == f"not carried: {words}"
+    assert step(rec, "owner")["state"] == "skipped" and step(rec, "owner")["detail"] == cc.OWNER_STEP_WORDS[words]
     assert out["preview"]["manifest"]["owner"] == ""
     assert any(f"Not carried: {words}." in ln["text"] for ln in out["preview"]["manifest"]["lines"])
     assert not [p for p in world["registry"].list_catalogue_commit_proofs("db") if p["proof"] == cc.P_OWNER]

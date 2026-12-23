@@ -30,7 +30,8 @@ import {
 } from '/static/re-api.js';
 import { inPageConfirm, inPageNotice } from '/static/next/confirm-dialog.js';
 import { shortGuid } from '/static/next/guid-label.js';
-import { state, esc } from '/static/next/app.js';
+import { state, esc, openContext } from '/static/next/app.js';
+import { detailsLink } from '/static/next/details-link.js';
 import { contentsChosen, contentsUndecided } from '/static/next/stages/curate-counts.js';
 import { setCommitLine, commitLineFromRecord } from '/static/next/stages/curate-tabs.js';
 import { glyphSpan, stateEntry } from '/static/next/glyphs.js';
@@ -145,7 +146,7 @@ function previewFor(slug) {
 }
 
 /** Forget which schemas were expanded or ticked (another database, or a fresh pane). */
-export function resetScopeUi() { pressing = null; pressFailed = null; livePanel = null; pv = { slug: '', seq: 0, run: null, next: null, settle: false }; commitUi = null; resumed = null; resumeFor = null; if (pageWatchStop) { pageWatchStop(); pageWatchStop = null; } savedNotes.clear(); pendingRows.clear(); flashRows.clear(); bulkBusy = false; openSchemas.clear(); selected.clear(); selectedTables.clear(); filterText = ''; openFor = ''; sectionOpen = null; commitUi = null; }
+export function resetScopeUi() { refreshChoice = null; pressing = null; pressFailed = null; livePanel = null; pv = { slug: '', seq: 0, run: null, next: null, settle: false }; commitUi = null; resumed = null; resumeFor = null; if (pageWatchStop) { pageWatchStop(); pageWatchStop = null; } savedNotes.clear(); pendingRows.clear(); flashRows.clear(); bulkBusy = false; openSchemas.clear(); selected.clear(); selectedTables.clear(); filterText = ''; openFor = ''; sectionOpen = null; commitUi = null; }
 
 /** Whether the commit panel may read Egeria now. The tabbed pane sets this to "Contents is showing"; the default
  *  (always) is the pane as it has always been. */
@@ -323,7 +324,7 @@ function proposalControls(node, me) {
 
 /** The sentence one gesture away: a disclosure (touch) and the cell's title (hover). */
 const moreHtml = (sentence) => (sentence
-  ? ` <details data-scope-details class="inline text-provenance text-ink-muted"><summary class="inline cursor-pointer">details</summary> ${esc(sentence)}</details>` : '');
+  ? ` <details data-scope-details class="inline text-provenance text-ink-muted">${detailsLink()} ${esc(sentence)}</details>` : '');
 const tagHtml = (kind, text) => `<span data-scope-tag="${kind}" class="border border-rule-strong px-[4px] text-provenance text-ink">${esc(text)}</span>`;
 const who = (by) => (by && by === whoAmI() ? 'you' : by);
 
@@ -343,7 +344,7 @@ function blockedMarkHtml(node, commit) {
   if (node.kind !== 'schema' || node.effective !== 'leave_out') return '';
   const st = ((commit || {}).schemas || {})[node.name];
   if (!st || !CATALOGED.includes(st.state)) return '';
-  return `<div data-scope-blocked class="text-provenance font-semibold text-ink" title="${esc(ISSUE_117_TITLE)}"><span aria-hidden="true">⛔</span> kept · not sent <details data-scope-details class="inline text-provenance text-ink-muted font-normal"><summary class="inline cursor-pointer">why</summary> ${esc(ISSUE_117_TITLE)}</details></div>`;
+  return `<div data-scope-blocked class="text-provenance font-semibold text-ink" title="${esc(ISSUE_117_TITLE)}"><span aria-hidden="true">⛔</span> kept · not sent <details data-scope-details class="inline text-provenance text-ink-muted font-normal">${detailsLink('why')} ${esc(ISSUE_117_TITLE)}</details></div>`;
 }
 
 /** "saved · you · just now" in the cell that was pressed, for a few seconds; the full sentence rides
@@ -779,7 +780,7 @@ export function scopeSectionHtml(view, me, status = '', open = scopeStartsOpen(v
     ${me ? '' : `<div data-scope-signed-out class="mb-s1 text-caveat text-ink-muted">You can read the scope as it stands. ${esc(signInReason)}.</div>`}
     ${nsLine}
     ${depthLineHtml(view, me)}
-    <div data-scope-tree-header class="mb-s1 text-provenance text-ink-muted">${element} · ${esc(treeSourceText(view))}</div>
+    <div data-scope-tree-header class="mb-s1 text-provenance text-ink-muted">${element} · ${esc(treeSourceText(view))} · times are UTC</div>
     <div data-scope-activity-rule class="mb-s1 text-provenance text-ink-muted">activity comes from the cumulative write counters since their last reset: dormant means 0 writes in at least ${esc(String(view.dormancy_days || 90))} days of evidence, and “can't tell” proposes nothing</div>
     ${activitySummaryHtml(view)}
     ${(view.suggested_rules || []).map((r) => `<div data-scope-suggested-rule class="mb-s1 text-caveat text-ink-muted">${esc(r.text)}</div>`).join('')}
@@ -844,7 +845,7 @@ const STEP_GLYPH = { done: 'catalogued', failed: 'catalogue_failed', running: 'q
 
 /** Egeria's long tail (the `* Context:` block) folded under "details": the row reads its first sentence. */
 const detailsHtml = (more, attr) => (more
-  ? ` <details ${attr} class="inline text-provenance text-ink-muted"><summary class="inline cursor-pointer">details</summary><div class="whitespace-pre-wrap break-words">${esc(more)}</div></details>` : '');
+  ? ` <details ${attr} class="inline text-provenance text-ink-muted">${detailsLink()}<div class="whitespace-pre-wrap break-words">${esc(more)}</div></details>` : '');
 
 /** How long a real database survey takes (measured on coco_pharma: 15 min for 2 schemas, 22 min for 3). */
 const SURVEY_TYPICAL = 'usually takes about 15-25 minutes';
@@ -860,6 +861,15 @@ const scopeClock = {
 export function setScopeClock(c) { Object.assign(scopeClock, c); }
 
 /** The step now being worked on: the one running, else the first still waiting or submitted. */
+/** "4 done, 6 not needed, 1 skipped": every step in one count, as the server's activity line counts them (`steps_words`). */
+export function stepsWords(steps) {
+  const order = ['done', 'not needed', 'skipped', 'failed'];
+  const n = {};
+  (steps || []).forEach((s) => { const w = stateWord(s); n[w] = (n[w] || 0) + 1; });
+  return [...order, ...Object.keys(n).filter((w) => !order.includes(w))].filter((w) => n[w]).map((w) => `${n[w]} ${w}`).join(', ');
+}
+const stateWord = (s) => (s.state === 'skipped' && s.not_needed ? 'not needed' : s.state || 'pending');
+
 const currentStep = (rec) => {
   const steps = rec.steps || [];
   return steps.find((st) => st.state === 'running') || steps.find((st) => ['pending', 'submitted', 'requested'].includes(st.state)) || null;
@@ -886,6 +896,13 @@ export const lastRefreshWords = (s) => (Number(s) > 0
 /** Beside the tick box: what the refresh covers, how long the last one took when known, and what happens without it. */
 const refreshHelp = (s) => `Egeria refreshes everything it catalogs${lastRefreshWords(s) ? `; ${lastRefreshWords(s)}` : ''}. Without this, the tables and columns arrive on Egeria's next regular refresh.`;
 
+const REFRESH_NOT_NEEDED = 'not needed: Egeria already has these schemas. Tick it if you have added tables.';
+
+/** The person's own tick, kept over a redraw until their publish is queued; else ticked unless the server says that Egeria
+ *  has already built every chosen schema. */
+let refreshChoice = null;
+const refreshTicked = (preview) => (refreshChoice && refreshChoice.slug === openFor ? refreshChoice.on : preview.refresh_needed !== false);
+
 /** The refresh step while it runs: what Egeria is doing, how long it took last time when that is known, and that the page
  *  can be left (the publish runs on the server, and the page shows its newest one on return). */
 function refreshRunningHtml(lastS) {
@@ -906,17 +923,21 @@ export function commitStepsHtml(rec, { lastRefreshS = null } = {}) {
   const idx = cur ? steps.indexOf(cur) + 1 : steps.length;
   const head = cur
     ? `Publish · commit ${esc(String(rec.id || '').slice(0, 8))} · step ${idx} of ${steps.length} · running: ${esc(STEP_LABEL[cur.name] || cur.name)} · ${nFailed} failed`
-    : `Publish · commit ${esc(String(rec.id || '').slice(0, 8))} · ${steps.length} of ${steps.length} steps · ${esc(rec.state || '')} · ${nFailed} failed`;
+    : `Publish · commit ${esc(String(rec.id || '').slice(0, 8))} · ${esc(rec.state || '')} · ${steps.length} steps: ${esc(stepsWords(steps))}${nFailed ? '' : ' · 0 failed'}`;
   // The step line already says its state; a detail that starts with the same word would say it twice.
   const bare = (st) => String(st.detail || '').replace(new RegExp(`^${String(st.state).replace(/[^a-z_]/gi, '')} · `, 'i'), '');
   const rows = steps.map((st, i) => {
     const failed = st.state === 'failed' || st.state === NEEDS_READ_BACK || st.state === PARTLY_SENT;   // each leads with their first sentence
     const running = st === cur;
-    const first = failed ? ` <span data-scope-step-first>${esc(bare(st))}</span>` : (bare(st) ? moreHtml(bare(st)) : '');
+    // A step skipped for want of something says what on its own line; one with nothing to do keeps its reason in the fold.
+    const lacked = st.state === 'skipped' && !st.not_needed && bare(st);
+    const first = failed ? ` <span data-scope-step-first>${esc(bare(st))}</span>` : lacked
+      ? `: <span data-scope-step-why>${esc(bare(st))}</span>${st.name === 'owner' ? ' · <button type="button" data-goto-context class="cursor-pointer bg-transparent p-0 text-accent-ink underline">Context ›</button>' : ''}`
+      : (bare(st) ? moreHtml(bare(st)) : '');
     const hint = running && st.name === 'survey' && st.state === 'submitted' ? surveyRunningHtml(rec, st)
       : running && st.name === 'refresh' && st.state === 'running' ? refreshRunningHtml(lastRefreshS) : '';
     return `<li data-scope-commit-step="${esc(st.name)}" data-state="${esc(st.state)}" class="${failed ? 'border-l-[3px] border-l-ink pl-[4px] text-ink' : running ? 'text-ink' : 'text-ink-muted'} text-provenance">
-      <span class="tnum">${i + 1}.</span> ${STEP_GLYPH[st.state] ? `${glyphSpan(STEP_GLYPH[st.state])} ` : ''}${esc(STEP_LABEL[st.name] || st.name)} · ${esc(st.state)}${first}${st.name === 'data_values' ? matchAgainHtml(st.detail) : ''}${detailsHtml(st.more, 'data-scope-step-details')}${hint}</li>`;
+      <span class="tnum">${i + 1}.</span> ${STEP_GLYPH[st.state] ? `${glyphSpan(STEP_GLYPH[st.state])} ` : ''}${esc(STEP_LABEL[st.name] || st.name)} · ${esc(stateWord(st))}${first}${st.name === 'data_values' ? matchAgainHtml(st.detail) : ''}${detailsHtml(st.more, 'data-scope-step-details')}${hint}</li>`;
   }).join('');
   return `<div data-scope-commit-steps class="mt-s1"><div data-scope-steps-head class="text-caveat text-ink">${head}</div><ol class="list-none pl-0">${rows}</ol></div>`;
 }
@@ -934,7 +955,7 @@ function manifestTableHtml(preview, view, notes = '') {
   const forms = (r) => (r.form === 'soft_delete' ? 'will delete' : r.form === 'archive' ? 'will archive' : r.form === 'cannot_check' ? 'not committed' : r.form === 'in_use' ? 'not committed' : r.form === 'not_permitted' ? 'not permitted' : 'nothing to change');
   const row = (id, who, what, howMany, when, more = '') => `<div role="row" data-scope-manifest-row="${id}" class="flex items-start gap-s2 text-ink">
     <div role="cell" class="break-words font-semibold" style="${ms('who')}">${who}</div>
-    <div role="cell" class="break-words" style="${ms('what')}">${what}${more ? `<details data-scope-details class="block text-provenance text-ink-muted"><summary class="inline cursor-pointer">details</summary>${more}</details>` : ''}</div>
+    <div role="cell" class="break-words" style="${ms('what')}">${what}${more ? `<details data-scope-details class="block text-provenance text-ink-muted">${detailsLink()}${more}</details>` : ''}</div>
     <div role="cell" class="tnum break-words" style="${ms('many')}">${howMany}</div><div role="cell" class="break-words text-ink-muted" style="${ms('when')}">${when}</div></div>`;
   const hc = (key, label) => `<div role="columnheader" class="shrink-0" style="${ms(key)};${headCellStyle(MANIFEST_COLS, key)}" title="${esc(label || key)}">${esc(label)}${handleHtml(MANIFEST_COLS, key, label || 'row label')}</div>`;
   // notes under the rows, inside the table: one full-width cell each
@@ -971,7 +992,7 @@ export function lastCommitHtml(latest) {
     : rec.state === 'failed' ? `failed${nFailed ? ` · ${nFailed} step${nFailed === 1 ? '' : 's'} failed` : ''}` : esc(rec.state || 'done');
   return `<div data-scope-last-commit class="mt-s1 text-provenance text-ink-muted">
     <span data-scope-last-commit-line>last commit ${esc(String(rec.id || '').slice(0, 8))} · ${esc(`${md(when)} ${hm(when)}`.trim())} · ${outcome}</span>
-    <details class="inline"><summary class="inline cursor-pointer text-accent-ink underline">show steps</summary>${commitStepsHtml(rec)}</details></div>`;
+    <details class="inline">${detailsLink('show steps')}${commitStepsHtml(rec)}</details></div>`;
 }
 
 /** What pressing Catalog would do: the manifest table with the button at its top right, anything that
@@ -1007,7 +1028,7 @@ export function commitPanelHtml(preview, me, ui, declared = true, view = null) {
         <button type="button" data-scope-commit-btn ${off ? dis(reason) : ''} class="rounded-sm border border-accent bg-accent px-s3 py-[6px] text-resource font-semibold text-chrome ${off ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}">${esc(preview.button || 'Publish')}</button>
         ${off ? `<span data-scope-commit-why class="text-right text-caveat text-ink">⚠ ${esc(reason)}</span>` : ''}
         ${collisions}${blockers}${alsoBlocked}
-        <label class="flex min-w-0 max-w-full cursor-pointer items-start gap-[4px] break-words text-right text-caveat text-ink"><input type="checkbox" data-scope-refresh-now checked ${me ? '' : 'disabled'}> <span>refresh Egeria's cataloger now<span data-scope-refresh-help class="block text-provenance text-ink-muted">${refreshHelp(preview.last_refresh_s)}</span></span></label>
+        <label class="flex min-w-0 max-w-full cursor-pointer items-start gap-[4px] break-words text-right text-caveat text-ink"><input type="checkbox" data-scope-refresh-now ${refreshTicked(preview) ? 'checked' : ''} ${me ? '' : 'disabled'}> <span>refresh Egeria's cataloger now<span data-scope-refresh-help class="block text-provenance text-ink-muted">${preview.refresh_needed === false ? REFRESH_NOT_NEEDED : refreshHelp(preview.last_refresh_s)}</span></span></label>
         ${surveyAgainHtml(preview, me)}
       </div>
     </div>
@@ -1149,6 +1170,8 @@ async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshSco
     }
   }
   host.innerHTML = commitPanelHtml(preview, me, commitUi && commitUi.slug === slug ? commitUi : null, declared, getView());
+  host.querySelector('[data-scope-refresh-now]').addEventListener('change', (ev) => { refreshChoice = { slug, on: ev.target.checked }; });
+  host.onclick = (ev) => { if (ev.target.closest('[data-goto-context]')) openContext(); };   // a property: a redraw never binds it twice
   paintSavedItems(host, slug, me);
   const reincludeSlot = placeReinclude(el, preview, me) || host;
   bindManifestResize(host);
@@ -1318,6 +1341,7 @@ async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshSco
       if (commitUi && commitUi.slug === slug) commitUi = null;
       return;
     }
+    refreshChoice = null;                              // the next publish starts from what Egeria holds then
     commitUi = { slug, id: out.curation.id, rec: out.curation, polling: true, sig: stepSig(out.curation) };
     setCommitLine(commitLineFromRecord('db', out.curation));   // the one line on the other tabs, from the record, at once
     const now = livePanelFor(slug);

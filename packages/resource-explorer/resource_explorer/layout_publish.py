@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import threading
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -155,6 +156,14 @@ class Prepared:
     specification: object = None
     bases: list = field(default_factory=list)             # [(profile_id, Translation)], deepest first
     specification_refusal: str = ""
+    #: Rule id -> what the profile (or one it extends) says the rule is about, for the lines that name a rule.
+    rule_words: dict = field(default_factory=dict)
+
+    def gap_line(self, n: dict) -> str:
+        """One thing Egeria will not check: the rule, why, and what the rule asks, in the profile's own words."""
+        item = str(n.get("item") or "")
+        about = self.rule_words.get(item) or self.rule_words.get(item.split(" ")[0]) or ""
+        return f"{item}: {n.get('what')}" + (f" · {about}" if about else "")
 
     @property
     def specification_qn(self) -> str:
@@ -200,7 +209,7 @@ class Prepared:
         not by its path pattern's id."""
         rest = [n for n in self.not_carried if not (self.not_judged and str(n.get("item")).endswith(" contents"))]
         return ([f"{path}: {NOT_INSIDE_WORDS}" for path in self.not_judged]
-                + [f"{n.get('item')}: {n.get('what')}" for n in rest])
+                + [self.gap_line(n) for n in rest])
 
     def segment_count(self) -> int:
         return _count(self.segments)
@@ -233,6 +242,19 @@ def _source_of(entry) -> str:
     if entry.source != "user":
         return entry.source
     return "trellis" if Path(entry.path).resolve().parent == lpc.trellis_profiles_dir().resolve() else "user"
+
+
+def _rule_words(profiles: list[dict]) -> dict[str, str]:
+    """Rule id -> the first sentence of its `evidence` without its asides in brackets, from every section of the
+    profiles that lists rules."""
+    out: dict[str, str] = {}
+    for raw in profiles:
+        for section in raw.values() if isinstance(raw, dict) else ():
+            for rule in section if isinstance(section, list) else ():
+                if isinstance(rule, dict) and rule.get("id") and isinstance(rule.get("evidence"), str):
+                    out.setdefault(str(rule["id"]), re.split(
+                        r";|\.\s", re.sub(r"\s*\([^()]*\)", "", " ".join(rule["evidence"].split())))[0].strip(" ."))
+    return out
 
 
 def prepare(profile_id: str, *, entries=None, profile_zones: list[str] | None = None) -> Prepared:
@@ -271,7 +293,7 @@ def prepare(profile_id: str, *, entries=None, profile_zones: list[str] | None = 
     zones = [] if source in ("shipped", "trellis") else list(
         profile_zones if profile_zones is not None else profile_zones_setting())
     base = Prepared(profile_id, PUBLISHABLE, version=str(entry.profile.version), cfg8=configuration[:8], source=source,
-                    profile_zones=zones)
+                    profile_zones=zones, rule_words=_rule_words([raw, *extended.values()]))
     _prepare_specification(base, raw, extended)
     try:
         t = profile_to_template(raw, extended)
@@ -582,7 +604,7 @@ def _specification_gap_words(prep: Prepared) -> list[str]:
         return prep.not_carried_words()
     specs = [prep.specification, *(base for _, base in prep.bases)]
     folders = [f"{path}: {NOT_INSIDE_WORDS}" for t in specs for path in t.not_judged]
-    rest = [f"{n.get('item')}: {n.get('what')}" for t in specs for n in t.not_carried
+    rest = [prep.gap_line(n) for t in specs for n in t.not_carried
             if not (t.not_judged and str(n.get("item")).endswith(" contents"))]
     return list(dict.fromkeys(folders + rest))
 

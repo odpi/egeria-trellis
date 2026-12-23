@@ -477,6 +477,16 @@ NEEDS_READ_BACK = "needs read-back"
 FINISHED_STATES = ("done", "failed", NEEDS_READ_BACK)
 
 
+def steps_words(steps: list[dict]) -> str:
+    """"4 done, 6 not needed, 1 skipped": every step in one count. The page counts the same way (`stepsWords`,
+    curate-scope.js). A step skipped for want of something (an owner nobody entered) is "skipped", never "not needed"."""
+    order, n = ["done", "not needed", "skipped", "failed"], {}
+    for s in steps or []:
+        word = "not needed" if s.get("state") == "skipped" and s.get("not_needed") else str(s.get("state") or "pending")
+        n[word] = n.get(word, 0) + 1
+    return ", ".join(f"{n[w]} {w}" for w in [*order, *(w for w in n if w not in order)] if w in n)
+
+
 #: The duration in a finished refresh step's detail (`catalogue_commit` writes it: "... · took 87 s").
 REFRESH_TOOK = re.compile(r"· took (\d+) s\b")
 
@@ -612,9 +622,11 @@ class Curations:
                     return int(took.group(1))
         return None
 
-    def set_step(self, cid: str, name: str, state: str, detail: str = "", more: str = "") -> None:
+    def set_step(self, cid: str, name: str, state: str, detail: str = "", more: str = "", *,
+                 not_needed: bool = False) -> None:
         """Record a step's state. `more` is the long tail of Egeria's own message, kept apart so
-        the screen can show the first sentence and fold the rest under "details"."""
+        the screen can show the first sentence and fold the rest under "details". `not_needed`: a skipped step that had
+        nothing to do, as against one that lacked something."""
         cur = self.get(cid)
         if not cur:
             return
@@ -626,11 +638,15 @@ class Curations:
                     s["more"] = more[:4000]
                 else:
                     s.pop("more", None)
+                s.pop("not_needed", None)
+                if not_needed:
+                    s["not_needed"] = True
         with self._conn() as conn:
             conn.execute("UPDATE resource_curation SET steps = ?, state = 'running' WHERE id = ?",
                          (json.dumps(steps), cid))
 
-    def settle_step(self, cid: str, name: str, state: str, detail: str = "", more: str = "") -> None:
+    def settle_step(self, cid: str, name: str, state: str, detail: str = "", more: str = "", *,
+                    not_needed: bool = False) -> None:
         """Update one step of a record that may already be finished, WITHOUT reopening it:
         `set_step` marks the record running, which is wrong for a later read-back that only
         learns how an earlier step turned out."""
@@ -645,6 +661,9 @@ class Curations:
                     s["more"] = more[:4000]
                 else:
                     s.pop("more", None)
+                s.pop("not_needed", None)
+                if not_needed:
+                    s["not_needed"] = True
         with self._conn() as conn:
             conn.execute("UPDATE resource_curation SET steps = ? WHERE id = ?", (json.dumps(steps), cid))
 
