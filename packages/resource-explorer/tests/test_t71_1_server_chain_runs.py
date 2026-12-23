@@ -479,5 +479,14 @@ def test_where_the_session_cannot_be_held_nothing_is_queued_and_the_page_is_told
     assert fresh().json() == {"status": "not_queued"} and fresh.registry.list_runs(kind=FS_KIND) == []
 
 
+def test_a_survey_already_going_without_the_attach_is_not_taken_for_it(fresh):
+    plain = fresh(attach_first=False).json()
+    r = fresh()
+    assert r.status_code == 409 and "Nothing was attached" in r.json()["detail"], r.text
+    _execute_one(fresh.registry)
+    assert fresh.registry.get_activity(plain["activity_id"])["status"] != "running"
+    assert fresh().json()["status"] == "started", "and then the attach goes"
+
+
 def test_attach_first_goes_with_the_whole_scouting_survey_only(fresh):
     assert fresh(stage="analysis").status_code == 422 and fresh(step="check").status_code == 422
