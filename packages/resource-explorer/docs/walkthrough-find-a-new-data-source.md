@@ -160,6 +160,11 @@ Publish only datasets you want kept in the catalog.
 **Published to Egeria in part**, one or more steps failed, and the line says which. Press **Publish this dataset**
 again: it picks up where it stopped and does not create a second copy.
 
+If Egeria has no license type for the dataset's license, you are asked whether to add it. Check the name and the
+address of the license's text, then click **Yes, add it**; the next dataset with that license is linked without asking.
+If Egeria already holds a similar one, click **Use this one** instead. **No, keep it as text** changes nothing, and
+publishing again asks again.
+
 **What can go wrong**
 - **"Not permitted".** Egeria's zones do not let you create elements. Ask an administrator.
 - **The dataset is in a creator-only investigation.** Publishing is refused before anything is written.

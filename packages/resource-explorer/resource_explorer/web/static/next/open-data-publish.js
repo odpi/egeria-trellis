@@ -7,6 +7,7 @@
  */
 import { openDataRefreshPrice, refreshOpenData, openDataPublishState, publishOpenData } from '/static/re-api.js';
 import { esc } from '/static/next/app.js';
+import { mountLicenseOffer } from '/static/next/open-data-license.js';
 
 const errText = (e) => esc((e && (e.detail || e.message)) || String(e));
 
@@ -48,7 +49,7 @@ export function proofHtml(p, portalUrl = '') {
   const back = rb.matched ? `read back by GUID ${esc(p.guid)} · ${esc(rb.type_name)} ${esc(rb.qualified_name)}` : `not read back · ${esc(rb.why || 'no answer')}`;
   const link = portalUrl && rb.matched ? ` <a href="${esc(portalUrl)}" target="_blank" rel="noopener" class="text-accent-ink underline" data-od-publish-portal>Open in the Portal</a>` : '';
   return `<p class="m-0 max-w-[70ch] text-answer ${p.complete ? 'text-ink' : 'text-state-warn'}" data-od-publish-state="${p.complete ? 'complete' : 'incomplete'}">${esc(publishLine(p))}${link}</p>
-    <details data-od-publish-details class="mt-[2px]"><summary class="cursor-pointer text-provenance text-ink-muted">Details</summary>
+    <details data-od-publish-details class="mt-[2px]"><summary class="cursor-pointer text-provenance text-accent-ink underline">Details</summary>
       <ul class="m-0 list-none p-0">${steps}<li class="text-caveat text-ink-muted [overflow-wrap:anywhere]" data-od-publish-read-back>${back}</li></ul></details>`;
 }
 
@@ -82,6 +83,10 @@ export async function mountPublish(host, slug) {
   } catch (e) { line.innerHTML = errText(e); }
   host.querySelector('[data-od-publish-run]').addEventListener('click', async () => {
     out.textContent = 'publishing…';
-    try { const res = await publishOpenData(slug); out.innerHTML = proofHtml(res, res.portal_url); } catch (e) { out.innerHTML = `<p class="text-state-warn">${errText(e)}</p>`; }
+    try {
+      const res = await publishOpenData(slug);
+      out.innerHTML = proofHtml(res, res.portal_url);
+      mountLicenseOffer(out, slug, res.license_offer, (proof, portalUrl) => { out.innerHTML = proofHtml(proof, portalUrl); });
+    } catch (e) { out.innerHTML = `<p class="text-state-warn">${errText(e)}</p>`; }
   });
 }

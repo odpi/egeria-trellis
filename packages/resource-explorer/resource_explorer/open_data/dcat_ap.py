@@ -24,7 +24,7 @@ from urllib.parse import urlparse
 from resource_explorer.open_data.absence import NOT_REPORTED, reported_or_absent
 from resource_explorer.open_data.adapters import Adapter, AdapterManifest, page_of
 from resource_explorer.open_data.ckan import normalise_doi
-from resource_explorer.open_data.licences import LICENCE_TEXT_KEY, classify_licence, licence_flags, licence_id_from_iri
+from resource_explorer.open_data.licences import LICENCE_ADDRESS_KEY, LICENCE_TEXT_KEY, classify_licence, licence_flags, licence_id_from_iri
 from resource_explorer.open_data.stated_coverage import LINKED_PERIOD
 from resource_explorer.open_data.transport import Transport, TransportError
 
@@ -451,6 +451,8 @@ class DcatApAdapter(Adapter):
         if classified.placeholder:
             note = (note + "; " if note else "") + f"the portal's licence field says {classified.placeholder!r}, which states no licence"
             record["_licence_note"] = note
+        if _iri(licence_raw):
+            record[LICENCE_ADDRESS_KEY] = _iri(licence_raw)      # as stated: `licence_id` may be RE's id for it
         if licence_text != NOT_REPORTED:
             record[LICENCE_TEXT_KEY] = licence_text      # kept with the stored record: the licence is stated, and not judged
         modified = next((t for t in (_text(v) for ns_local in (("dct", "modified"), ("dct", "issued"))

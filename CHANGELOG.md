@@ -56,6 +56,8 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
   really cover?** The last one sets the period and places found in the data beside what the publisher states, with each
   place's own period (#1130, #1321, #1326).
 - **Run a check from its question**, with its price shown first (#1322).
+- **Add a missing license type when publishing**: if Egeria has none for a dataset's license, Resource Explorer asks whether to
+  add it, with the address of the license's text, and shows any similar one Egeria already has (#1362).
 
 #### Resource Explorer: repositories and databases
 - **A repository that points to another one says so**, with a link and one press to add it (#1316).
