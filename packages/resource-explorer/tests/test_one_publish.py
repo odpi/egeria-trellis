@@ -508,10 +508,10 @@ def test_no_curate_section_has_its_own_button_to_egeria():
 QUEUED = {"send_saved_items": True, "queued": True}
 
 
-def _headers_as(role):
+def _headers_as(role, user="files1-tester"):
     from resource_explorer.auth import create_access_token
 
-    return {"Authorization": "Bearer " + create_access_token(user_id="files1-tester", egeria_token="tok", role=role,
+    return {"Authorization": "Bearer " + create_access_token(user_id=user, egeria_token="tok", role=role,
                                                             role_claims={"role_source": "egeria"})}
 
 
@@ -523,7 +523,7 @@ def queue(fs, monkeypatch):  # noqa: F811
     return lambda: run_queue.claim_and_execute_once(fs)
 
 
-def test_a_queued_publish_is_one_run_whoever_presses_and_says_what_it_sent(parts, queue, fs):  # noqa: F811
+def test_a_queued_publish_is_one_run_however_often_its_person_presses_and_says_what_it_sent(parts, queue, fs):  # noqa: F811
     j = parts(QUEUED)
     assert (j["status"], j["press"]) == ("started", "publish") and parts.calls == [], "answered before anything is sent"
     row = fs.get_activity(j["activity_id"])
@@ -537,6 +537,25 @@ def test_a_queued_publish_is_one_run_whoever_presses_and_says_what_it_sent(parts
     assert row["status"] == "ok" and detail["sent_state"] == "done" and detail["sent_failures"] == []
     assert detail["sent_words"].endswith("tags and group 1 sent") and "tok" not in json.dumps(detail).split()
     assert fs.latest_filesystem_root_proof("nas")["recorded_by"] == "files1-tester"
+
+
+def test_another_persons_publish_is_never_answered_with_the_one_running(parts, queue, fs, monkeypatch):  # noqa: F811
+    from resource_explorer.a2a_auth import caller
+
+    who = []
+    monkeypatch.setattr(single_publish, "send_with_publish", lambda *a, **k: who.append(caller().user_id) or {})
+
+    def press(user):
+        return attach._client().post("/api/filesystems/nas/attach-root", json=QUEUED, headers=_headers_as("user", user))
+    assert press("ann").json()["status"] == "started"
+    r = press("ben")
+    assert r.status_code == 409 and "ann's Publish is already going" in r.json()["detail"], r.text
+    assert "Yours was not sent" in r.json()["detail"] and "activity_id" not in r.json()
+    assert press("ann").json()["status"] == "running", "their own second press follows their run"
+    assert queue() is not None and queue() is None and who == ["ann"]
+    assert press("ben").json()["status"] == "started"
+    queue()
+    assert who == ["ann", "ben"], "and then theirs goes, as themselves"
 
 
 def test_a_queued_publish_names_what_did_not_go_and_a_press_that_fails_is_an_error(parts, queue, fs, monkeypatch):  # noqa: F811

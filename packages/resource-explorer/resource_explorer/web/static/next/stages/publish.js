@@ -648,6 +648,8 @@ export const FS_PUBLISH_WORDS = {
   signIn: 'sign in to publish — it needs an author',
   confirmed: 'root folder confirmed',
   leave: 'you can leave this page: the publish goes on, and Activity shows it',
+  // Someone else's Publish, followed on this page: never said as this person's own.
+  others: (who, words) => `${who}'s Publish: ${words} · your own rating and notes go only with your own Publish`,
 };
 
 /** The state line from the server's re-derived root-folder view (the newest proof row). Never from a click. */
@@ -758,7 +760,7 @@ export async function renderPublishFilesystem(el, slug) {
     return d;
   };
 
-  const publish = async (send) => {
+  const publish = async (send, someoneElse = '') => {
     if (go.dataset.pending || go.disabled) return;                  // a second press is ignored
     go.dataset.pending = '1';
     go.disabled = true;
@@ -776,11 +778,13 @@ export async function renderPublishFilesystem(el, slug) {
     // The word follows the RE-READ proof row, never the press.
     const v = await read();
     if (stale(el, slug)) return;
-    lastFailure = failed;
+    lastFailure = someoneElse ? '' : failed;
     go.disabled = false; go.textContent = idle; delete go.dataset.pending;
     draw(v);
     feedback.title = FS_PUBLISH_WORDS.idle;
-    if (failed) {
+    if (someoneElse) {
+      feedback.innerHTML = cue('partial', FS_PUBLISH_WORDS.others(someoneElse, failed || (out && out.sent_words) || 'finished'));
+    } else if (failed) {
       showPublishFailure(el.ownerDocument, [{ what: 'root folder', word: failed }], () => go.click());
       feedback.innerHTML = cue(/^not permitted/.test(failed) ? 'no_access' : 'error', failed);
     } else if (v && v.state === 'attached') {
@@ -797,7 +801,8 @@ export async function renderPublishFilesystem(el, slug) {
   // Already going (the page was left, or it was pressed elsewhere): shown and followed, never started again.
   let going = null;
   try { going = await findRunningPublish(slug); } catch (_) { going = null; }
-  if (going && !stale(el, slug)) publish(async () => ({ activity_id: going.id }));
+  const by = going ? String(detailOf(going).by || '') : '';
+  if (going && !stale(el, slug)) publish(async () => ({ activity_id: going.id }), by && by !== whoAmI() ? by : '');
 }
 
 /** A database's publish band on the Curate tabs (Brief S2). `hosts` = { describe, contents }.
