@@ -35,6 +35,7 @@ import { contentsChosen, contentsUndecided } from '/static/next/stages/curate-co
 import { setCommitLine, commitLineFromRecord } from '/static/next/stages/curate-tabs.js';
 import { glyphSpan, stateEntry } from '/static/next/glyphs.js';
 import { cue } from '/static/next/stages/repo-manifest.js';
+import { matchAgainHtml } from '/static/next/stages/match-again.js';
 import { goesOutHtml } from '/static/next/stages/publish.js';
 import { SCOPE_COLS, MANIFEST_COLS } from '/static/next/stages/scope-columns.js';
 import { cellStyle, handleHtml, innerStyle, headCellStyle, attachColumnResize } from '/static/trellis-ui/colresize.js';
@@ -827,7 +828,7 @@ const STEP_LABEL = {
   publish_elements: 'Publish elements', zone_membership: 'Zone membership',
   owner: 'Set owner', schema_targets: 'Attach schemas', leave_outs: 'Leave outs',
   survey_report: 'Survey report', survey: 'Egeria survey', refresh: 'Refresh cataloger',
-  saved_items: 'Saved items', read_back: 'Read back',
+  data_values: 'Data-class matches', saved_items: 'Saved items', read_back: 'Read back',
 };
 /** `single_publish.PARTLY_SENT`: the publish worked and an item saved on the page did not go. It leads with its words. */
 export const PARTLY_SENT = 'partly sent';
@@ -891,7 +892,7 @@ export function commitStepsHtml(rec) {
     const first = failed ? ` <span data-scope-step-first>${esc(bare(st))}</span>` : (bare(st) ? moreHtml(bare(st)) : '');
     const hint = running && st.name === 'survey' && st.state === 'submitted' ? surveyRunningHtml(rec, st) : '';
     return `<li data-scope-commit-step="${esc(st.name)}" data-state="${esc(st.state)}" class="${failed ? 'border-l-[3px] border-l-ink pl-[4px] text-ink' : running ? 'text-ink' : 'text-ink-muted'} text-provenance">
-      <span class="tnum">${i + 1}.</span> ${STEP_GLYPH[st.state] ? `${glyphSpan(STEP_GLYPH[st.state])} ` : ''}${esc(STEP_LABEL[st.name] || st.name)} · ${esc(st.state)}${first}${detailsHtml(st.more, 'data-scope-step-details')}${hint}</li>`;
+      <span class="tnum">${i + 1}.</span> ${STEP_GLYPH[st.state] ? `${glyphSpan(STEP_GLYPH[st.state])} ` : ''}${esc(STEP_LABEL[st.name] || st.name)} · ${esc(st.state)}${first}${st.name === 'data_values' ? matchAgainHtml(st.detail) : ''}${detailsHtml(st.more, 'data-scope-step-details')}${hint}</li>`;
   }).join('');
   return `<div data-scope-commit-steps class="mt-s1"><div data-scope-steps-head class="text-caveat text-ink">${head}</div><ol class="list-none pl-0">${rows}</ol></div>`;
 }
@@ -983,6 +984,7 @@ export function commitPanelHtml(preview, me, ui, declared = true, view = null) {
         ${off ? `<span data-scope-commit-why class="text-right text-caveat text-ink">⚠ ${esc(reason)}</span>` : ''}
         ${collisions}${blockers}${alsoBlocked}
         <label class="flex min-w-0 max-w-full cursor-pointer items-start gap-[4px] break-words text-right text-caveat text-ink"><input type="checkbox" data-scope-refresh-now checked ${me ? '' : 'disabled'}> refresh Egeria's cataloger now (about 16 s; RE never restarts a connector)</label>
+        ${surveyAgainHtml(preview, me)}
       </div>
     </div>
     <div class="mt-s1 text-caveat" data-scope-goes-out></div>
@@ -992,6 +994,14 @@ export function commitPanelHtml(preview, me, ui, declared = true, view = null) {
     <div class="mt-s1 text-caveat"><button type="button" data-scope-read-back ${me ? '' : dis(signInReason)} class="${me ? 'cursor-pointer text-accent-ink underline' : 'opacity-60 text-ink-muted'} bg-transparent p-0">Read Egeria again</button></div>
     <div data-scope-commit-status class="mt-s1 text-provenance text-ink-muted"></div>
   </div>`;
+}
+
+/** Offered only when Egeria's last survey of exactly these schemas is known to have finished: the press leaves the survey
+ *  out unless this is ticked. */
+export function surveyAgainHtml(preview, me) {
+  const at = (preview.survey || {}).finished_at;
+  if (!at) return '';
+  return `<label class="flex min-w-0 max-w-full cursor-pointer items-start gap-[4px] break-words text-right text-caveat text-ink"><input type="checkbox" data-scope-survey-again ${me ? '' : 'disabled'}> run Egeria's survey again (the one started ${esc(String(at).slice(0, 16).replace('T', ' '))} for these schemas has finished)</label>`;
 }
 
 /** S19: one row per archived element the press would re-include: the archived cue with `archived · <date>`, the
@@ -1208,12 +1218,13 @@ async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshSco
   /** The press: the Publish button, or a Re-include control (S19) that sends the same press with its confirmation. */
   const press = async (trigger, confirm = []) => {
     const refreshNow = host.querySelector('[data-scope-refresh-now]').checked;
+    const surveyAgain = !!host.querySelector('[data-scope-survey-again]:checked');
     const label = trigger.textContent;
     trigger.disabled = true;
     trigger.textContent = confirm.length ? 're-including…' : 'sending…';
     say(confirm.length ? 'Queuing the commit with the re-include confirmed…' : 'Queuing the commit…');
     let out;
-    try { out = await postCatalogueCommit(slug, refreshNow, confirm); } catch (err) {
+    try { out = await postCatalogueCommit(slug, refreshNow, confirm, surveyAgain); } catch (err) {
       trigger.disabled = false; trigger.textContent = label; say(fail(err, 'the commit'), true); offerSignIn(err);
       if (err.status === 403 && !host.querySelector('[data-scope-commit-refused]')) {
         btn.insertAdjacentHTML('afterend', `<span data-scope-commit-refused class="text-right text-caveat">${cue('no_access', 'not permitted', err.message)}</span>`);

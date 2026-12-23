@@ -608,6 +608,7 @@ class CatalogueGateway(Protocol):
                          submitted_by: str = "", reinclude_guid: str = "") -> PublishedDatabase: ...
     def publish_local_report(self, db_entity, db_user: str, db_pwd: str, measured: dict, *,
                              registry=None, submitted_by: str = "") -> dict: ...
+    def publish_data_values(self, db_entity, *, registry=None) -> dict: ...
     def set_zone_membership(self, guid: str, zones: list[str]) -> bool: ...
     def read_zones(self, guid: str) -> list[str]: ...
     def initiate_catalog_action(self, schema_guid: str, request_parameters: dict[str, str]) -> str: ...
@@ -1075,6 +1076,14 @@ class PyegeriaCatalogueGateway:
                 registry=registry, db_user=db_user, db_pwd=db_pwd,
                 statistics=data.get("statistics", {}), submitted_by=submitted_by,
                 survey_after_catalog=False, declared_measures=True)
+        except Exception as exc:
+            raise GatewayError(_short(exc)) from exc
+
+    def publish_data_values(self, db_entity, *, registry=None) -> dict:
+        """The confirmed and withdrawn data-class matches, written as this gateway's caller
+        (`EgeriaDatabaseSurveyor.publish_confirmed_data_classes`)."""
+        try:
+            return self._surveyor().publish_confirmed_data_classes(db_entity, registry)
         except Exception as exc:
             raise GatewayError(_short(exc)) from exc
 

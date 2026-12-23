@@ -4,7 +4,7 @@
  *
  *  - one name per action: Curate's root-folder button is "Attach root folder" ("Root folder attached · confirm" once
  *    attached) and calls the attach endpoint and nothing else;
- *  - "Publish chosen measures" under the table and the Survey card's Publish are ONE function (publishChosenMeasures):
+ *  - the measures table has no press of its own, and the Survey card's Publish opens Curate, where the one Publish is:
  *    the same endpoint for the same lead, whichever button is pressed;
  *  - the Survey card's Publish comes back while a chosen measure is not on the report yet, in the same published line
  *    (no new line, no list), and "already published · nothing new to send" is shown as the press's answer;
@@ -80,7 +80,7 @@ const TABLE = (chosen) => ({ entity_type: 'filesystem', slug: 'loading_bay', cho
   rows: [{ analysis_id: 'fs_permissions', analysis: 'Permissions', measure: 'fs_permissions', locator: 'fs_permissions/fs_permissions',
     unit: 'files', value: 3, value_words: '3 files', as_of: '2026-11-19T01:00:00', confidence: { words: 'measured' }, scope: 'resource',
     writes_as: { route: 'native', type: 'ResourceProfileAnnotation', words: 'ResourceProfileAnnotation', writable: true }, publishable: true, why_not: '',
-    choice: chosen ? { choice: 'publish', by: 'dan', at: '2026-11-19T01:00:00', standing: 'sent by Publish chosen measures until Keep in RE' } : null,
+    choice: chosen ? { choice: 'publish', by: 'dan', at: '2026-11-19T01:00:00', standing: 'sent by every Publish until Keep in RE' } : null,
     published: { state: 'local', words: 'local · not published' } }] });
 
 async function tableWith({ reach, chosen = 1, answer }) {
@@ -98,60 +98,32 @@ async function tableWith({ reach, chosen = 1, answer }) {
   return { ...env, calls };
 }
 
-test("'Publish chosen measures' sits under the table, off until something is chosen, and says why", async () => {
-  const none = await tableWith({ reach: EGERIA, chosen: 0 });
-  const b0 = none.host.querySelector('[data-publish-chosen]');
-  assert.equal(text(b0), 'Publish chosen measures');
-  assert.equal(b0.disabled, true);
-  assert.match(b0.title, /choose a measure to Publish first/);
-  const some = await tableWith({ reach: EGERIA, chosen: 1 });
-  assert.equal(some.host.querySelector('[data-publish-chosen]').disabled, false);
-  assert.equal(some.host.querySelector('[data-publish-chosen-state]').textContent, '', 'no extra line until it is pressed');
-  assert.match(text(some.host), /sent by Publish chosen measures until Keep in RE/);
+test('the measures table has no press of its own: a choice says it goes with every Publish', async () => {
+  const t = await tableWith({ reach: EGERIA, chosen: 1 });
+  assert.equal(t.host.querySelector('[data-publish-chosen]'), null);
+  assert.match(text(t.host), /sent by every Publish until Keep in RE/);
+  assert.match(t.host.querySelector('[data-publish-choice="publish"]').title, /with the page's one Publish$/);
+  assert.equal(t.calls.filter((c) => c.startsWith('POST')).length, 0);
 });
 
-test('the Curate button and the Survey card press the same publish for the same lead', async () => {
-  const lead = { Egeria: [EGERIA, /walk-extensions\/publish$/, EGERIA_VIEW], Re: [RE, /folder-survey\/publish$/, RE_VIEW] };
-  for (const [name, [reach, endpoint, view]] of Object.entries(lead)) {
-    // Curate's button
-    const t = await tableWith({ reach });
-    t.host.querySelector('[data-publish-chosen]').click();
-    await tick(80);
-    const curatePosts = t.calls.filter((c) => c.startsWith('POST'));
-    assert.equal(curatePosts.length, 1, name);
-    assert.match(curatePosts[0], endpoint, `${name}: Curate`);
-    assert.match(text(t.host.querySelector('[data-publish-chosen-state]')), /^published · 12 of 12 annotations in Egeria$/);
-    // the Survey card's button
-    const cardCalls = [];
-    const s = await setUp(async (url, o = {}) => {
-      const u = String(url); const m = (o.method || 'GET').toUpperCase();
-      cardCalls.push(`${m} ${u}`);
-      if (m === 'GET' && /folder-survey$/.test(u)) return ok(view({ published: false, publish: null }, { published: false, publish: null }));
-      return ok({ published: true });
-    });
-    const fs = await import('/static/next/fs-survey.js');
-    await fs.mountFolderSurvey(s.host, 'loading_bay');
-    const act = name === 'Egeria' ? 'publish-measures' : 'publish';
-    s.host.querySelector(`[data-fs-act="${act}"]`).click();
-    await tick(80);
-    const cardPosts = cardCalls.filter((c) => c.startsWith('POST'));
-    assert.equal(cardPosts.length, 1, name);
-    assert.match(cardPosts[0], endpoint, `${name}: the card`);
-    assert.equal(cardPosts[0], curatePosts[0], `${name}: the same request`);
+test("the Survey card's Publish opens Curate and sends nothing", async () => {
+  const calls = [];
+  const s = await setUp(async (url, o = {}) => {
+    const u = String(url); calls.push(`${(o.method || 'GET').toUpperCase()} ${u}`);
+    if (/folder-survey$/.test(u)) return ok(EGERIA_VIEW({ published: false, publish: null }, { published: false, publish: null }));
+    return ok({});
+  });
+  for (const id of ['content', 'intent-nav', 'rail-evidence', 'perspective-row', 'app-grid']) {
+    if (!s.document.getElementById(id)) { const d = s.document.createElement('div'); d.id = id; s.document.body.appendChild(d); }
   }
-});
-
-test("an answer of 'nothing new' is the press's own words; a refusal and a failed lookup say 'not published'", async () => {
-  const { renderPublishTable, publishOutcomeWords } = await import('/static/next/stages/publish-table.js');
-  assert.equal(publishOutcomeWords({ nothing_new: true, words: 'already published · nothing new to send', published: true }),
-    'already published · nothing new to send');
-  assert.equal(publishOutcomeWords({ published: false, publish_refused: 'not published · x' }), 'not published · not published · x');
-  assert.match(publishOutcomeWords({ published: false, not_published_why: 'no annotation landed in Egeria' }), /^not published · no annotation/);
-  const t = await tableWith({ reach: EGERIA, answer: { published: true, nothing_new: true, words: 'already published · nothing new to send', report_guid: 'r-1' } });
-  t.host.querySelector('[data-publish-chosen]').click();
-  await tick(80);
-  assert.equal(text(t.host.querySelector('[data-publish-chosen-state]')), 'already published · nothing new to send');
-  assert.ok(renderPublishTable);
+  s.document.defaultView.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+  const fs = await import('/static/next/fs-survey.js');
+  const app = await import('/static/next/app.js');
+  await fs.mountFolderSurvey(s.host, 'loading_bay');
+  s.host.querySelector('[data-fs-act="publish-measures"]').click();
+  await tick(120);
+  assert.equal(app.state.stage, 'curate');
+  assert.equal(calls.filter((c) => c.startsWith('POST')).length, 0);
 });
 
 // ── the Survey card: the Publish returns while a chosen measure is not on the report ───────────────────────────────
@@ -166,7 +138,7 @@ test('the Survey card offers Publish again, in the same published line, while ch
     host.innerHTML = fs.folderSurveyCardHtml(view);
     const b = host.querySelector(`[data-fs-act="${act}"]`);
     assert.ok(b, `${name}: the Publish is back`);
-    assert.equal(text(b), 'Publish these measures to Egeria');
+    assert.equal(text(b), 'Publish on Curate ›');
     assert.match(text(host.querySelector(line)), / · \d chosen measures? not on the report yet$/);
     assert.equal(host.querySelectorAll(line).length, 1, 'one line, not a list');
     const clean = name === 'egeria-led' ? EGERIA_VIEW({}, { measures_pending: 0 }) : RE_VIEW({ measures_pending: 0 });
@@ -174,22 +146,6 @@ test('the Survey card offers Publish again, in the same published line, while ch
     assert.equal(host.querySelector(`[data-fs-act="${act}"]`), null, `${name}: nothing pending, published: no button`);
     assert.doesNotMatch(text(host.querySelector(line)), /not on the report/);
   }
-});
-
-test('the card shows "already published · nothing new to send" after a press that found nothing new', async () => {
-  let views = 0;
-  const { host } = await setUp(async (url, o = {}) => {
-    const u = String(url); const m = (o.method || 'GET').toUpperCase();
-    if (m === 'GET' && /folder-survey$/.test(u)) return ok(EGERIA_VIEW({}, { measures_pending: views++ ? 0 : 1 }));
-    if (m === 'POST' && /walk-extensions\/publish$/.test(u)) return ok({ published: true, nothing_new: true, words: 'already published · nothing new to send' });
-    return ok({});
-  });
-  const fs = await import('/static/next/fs-survey.js');
-  await fs.mountFolderSurvey(host, 'loading_bay');
-  host.querySelector('[data-fs-act="publish-measures"]').click();
-  await tick(80);
-  assert.equal(text(host.querySelector('[data-fs-measures-published]')), 'already published · nothing new to send');
-  assert.equal(host.querySelector('[data-fs-act="publish-measures"]'), null, 'nothing pending now: the button is gone');
 });
 
 // ── the proposals band ──────────────────────────────────────────────────────────────────────────────────────────
@@ -291,7 +247,6 @@ test('TR-107 S3 P3: a verdict patches its one row and the counts, and does not r
     return { kind: 'fs_data_class', item, proposed: 1, confirmed: 1, rejected: 0, to_review: 0 };
   } });
   host.querySelector('[data-fs-review-details]').open = true;
-  assert.equal(host.querySelector('[data-fs-send-classes]'), null, 'nothing confirmed yet: no Send');
   const band = host.querySelector('[data-fs-review]');
   const folderList = host.querySelector('[data-review-list="folders"]');
   const otherRow = host.querySelector('[data-review-item="d1/README.md"]');
@@ -310,7 +265,7 @@ test('TR-107 S3 P3: a verdict patches its one row and the counts, and does not r
   assert.equal(row.querySelector('[data-review-verdict="confirm"]').getAttribute('aria-pressed'), 'true');
   // the counts: this section from the answer, the totals re-summed over both lists (folders 42 + classes 0; 3 + 1)
   assert.equal(text(host.querySelector('[data-fs-review-line]')), '42 proposals to review · 4 confirmed');
-  assert.ok(host.querySelector('[data-fs-send-classes]'), 'one confirmed data class: Send is offered');
+  assert.doesNotMatch(host.innerHTML, /send-classes|Send confirmed/, 'confirmed or not, the band has no press of its own to Egeria');
   assert.equal(host.querySelector('[data-fs-review-details]').open, true);
   // the patched row answers a second press: one more PUT
   row.querySelector('[data-review-verdict="reject"]').click();
@@ -337,137 +292,4 @@ test('nobody signed in: Confirm and Reject are off, with the reason', async () =
   const b = env.host.querySelector('[data-review-verdict="confirm"]');
   assert.equal(b.disabled, true);
   assert.match(b.title, /sign in to give a verdict/);
-});
-
-test('the send button is absent when nothing is confirmed or user is signed out', async () => {
-  // No confirmed items
-  const r = REVIEW();
-  r.confirmed = 0;
-  const { host } = await reviewBand(r);
-  assert.equal(host.querySelector('[data-fs-send-classes]'), null, 'no button when confirmed=0');
-
-  // Signed out
-  const calls = [];
-  const env = await setUp(async (url, o = {}) => { calls.push(String(url)); return ok(r); }, null);
-  const bands = await import('/static/next/stages/curate-bands.js');
-  await bands.renderFilesystemReview(env.host, 'loading_bay');
-  assert.equal(env.host.querySelector('[data-fs-send-classes]'), null, 'no button when signed out');
-
-  // Confirmed > 0 and signed in: button present
-  const r2 = REVIEW();
-  r2.classes.confirmed = 1;
-  const env2 = await setUp(async (url, o = {}) => { calls.push(String(url)); return ok(r2); });
-  const bands2 = await import('/static/next/stages/curate-bands.js');
-  await bands2.renderFilesystemReview(env2.host, 'loading_bay');
-  const btn = env2.host.querySelector('[data-fs-send-classes]');
-  assert.ok(btn, 'button present when confirmed > 0 and signed in');
-  assert.match(text(btn), /Send confirmed data classes/);
-});
-
-test('R1: button shows only when confirmed classes > 0, not just confirmed folders', async () => {
-  // Confirmed folders + 0 confirmed classes -> NO button
-  const r1 = REVIEW();
-  r1.folders.confirmed = 3;  // 3 confirmed folders
-  r1.classes.confirmed = 0;  // 0 confirmed classes
-  const { host } = await reviewBand(r1);
-  assert.equal(host.querySelector('[data-fs-send-classes]'), null, 'no button when only folders confirmed');
-
-  // 2 confirmed classes + 3 confirmed folders -> button title says "2" (classes only)
-  const r2 = REVIEW();
-  r2.folders.confirmed = 3;
-  r2.classes.confirmed = 2;
-  const env2 = await setUp(async (url, o = {}) => { return ok(r2); });
-  const bands2 = await import('/static/next/stages/curate-bands.js');
-  await bands2.renderFilesystemReview(env2.host, 'loading_bay');
-  const btn = env2.host.querySelector('[data-fs-send-classes]');
-  assert.ok(btn, 'button present when classes confirmed');
-  assert.match(text(btn), /Send confirmed data classes/);
-  // The title should say "2" (classes count), not "5" (folders + classes)
-  assert.match(btn.title, /Sends the 2 confirmed data-class matches to Egeria/);
-});
-
-test('a press of the send button POSTs to the right URL once and shows sent N', async () => {
-  const calls = [];
-  const env = await setUp(async (url, o = {}) => {
-    const u = String(url); const m = (o.method || 'GET').toUpperCase();
-    calls.push({ m, u });
-    if (m === 'GET' && /\/review$/.test(u)) return ok(REVIEW({ classes: { confirmed: 1 } }));
-    if (m === 'POST' && /\/review\/publish-data-classes$/.test(u)) return ok({ sent: 1, added: 1, nothing_new: false, words: 'published 1 confirmed data-class matches' });
-    return ok({});
-  });
-  const bands = await import('/static/next/stages/curate-bands.js');
-  await bands.renderFilesystemReview(env.host, 'loading_bay');
-  env.host.querySelector('[data-fs-review-details]').open = true;
-  const btn = env.host.querySelector('[data-fs-send-classes]');
-  assert.ok(btn);
-  btn.click();
-  await tick(60);
-  const posts = calls.filter((c) => c.m === 'POST');
-  assert.equal(posts.length, 1);
-  assert.match(posts[0].u, /\/review\/publish-data-classes$/);
-  const fb = env.host.querySelector('[data-fs-send-feedback]');
-  assert.equal(text(fb), 'sent 1 confirmed data classes');
-});
-
-test('a press answered nothing_new shows "nothing new to send"', async () => {
-  const calls = [];
-  const env = await setUp(async (url, o = {}) => {
-    const u = String(url); const m = (o.method || 'GET').toUpperCase();
-    calls.push({ m, u });
-    if (m === 'GET' && /\/review$/.test(u)) return ok(REVIEW({ classes: { confirmed: 1 } }));
-    if (m === 'POST' && /\/review\/publish-data-classes$/.test(u)) return ok({ sent: 0, added: 0, nothing_new: true, words: 'already published · nothing new to send' });
-    return ok({});
-  });
-  const bands = await import('/static/next/stages/curate-bands.js');
-  await bands.renderFilesystemReview(env.host, 'loading_bay');
-  env.host.querySelector('[data-fs-review-details]').open = true;
-  const btn = env.host.querySelector('[data-fs-send-classes]');
-  btn.click();
-  await tick(60);
-  const fb = env.host.querySelector('[data-fs-send-feedback]');
-  assert.equal(text(fb), 'nothing new to send');
-});
-
-test('a press answered with an error shows "not sent · …"', async () => {
-  const calls = [];
-  const env = await setUp(async (url, o = {}) => {
-    const u = String(url); const m = (o.method || 'GET').toUpperCase();
-    calls.push({ m, u });
-    if (m === 'GET' && /\/review$/.test(u)) return ok(REVIEW({ classes: { confirmed: 1 } }));
-    if (m === 'POST' && /\/review\/publish-data-classes$/.test(u)) {
-      return { status: 502, ok: false, json: async () => ({ detail: 'Egeria not reachable' }) };
-    }
-    return ok({});
-  });
-  const bands = await import('/static/next/stages/curate-bands.js');
-  await bands.renderFilesystemReview(env.host, 'loading_bay');
-  env.host.querySelector('[data-fs-review-details]').open = true;
-  const btn = env.host.querySelector('[data-fs-send-classes]');
-  btn.click();
-  await tick(60);
-  const fb = env.host.querySelector('[data-fs-send-feedback]');
-  assert.match(text(fb), /not sent · Egeria not reachable/);
-});
-
-test('a second press while one is pending is ignored', async () => {
-  const calls = [];
-  let resolve;
-  const promise = new Promise((r) => { resolve = r; });
-  const env = await setUp(async (url, o = {}) => {
-    const u = String(url); const m = (o.method || 'GET').toUpperCase();
-    calls.push({ m, u });
-    if (m === 'GET' && /\/review$/.test(u)) return ok(REVIEW({ classes: { confirmed: 1 } }));
-    if (m === 'POST' && /\/review\/publish-data-classes$/.test(u)) return promise;
-    return ok({});
-  });
-  const bands = await import('/static/next/stages/curate-bands.js');
-  await bands.renderFilesystemReview(env.host, 'loading_bay');
-  env.host.querySelector('[data-fs-review-details]').open = true;
-  const btn = env.host.querySelector('[data-fs-send-classes]');
-  btn.click();
-  // Click again while pending
-  btn.click();
-  await tick(60);
-  const posts = calls.filter((c) => c.m === 'POST');
-  assert.equal(posts.length, 1, 'only one POST despite two clicks');
 });

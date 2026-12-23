@@ -112,7 +112,10 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
   first step, naming the step and its guards, and offers Egeria's own run where there is one. One link into a step, with
   any guard, runs as before.
 - **The inventory export format is now version 2** and includes open datasets. Version 1 backups can still be verified (#1129).
-- **Sending confirmed data classes for files is a button on Curate.** The `RE_FS_DATA_CLASS_PUBLISH` setting is gone (#1123, #1177).
+- **A database and a file system each have one Publish.** It also sends the measures you chose and the data-class matches
+  you confirmed, which had their own buttons. Publishing a database again doesn't repeat Egeria's survey when the schemas
+  are the same and the last one finished, unless you ask.
+- **The `RE_FS_DATA_CLASS_PUBLISH` setting is gone** (#1123, #1177).
 - **Old service-account setting names are still read in 6.4**, with a warning; they will stop in a later release (#1319).
 - **Arize Phoenix is no longer installed with Trellis.** The `phoenix` extra of Resource Explorer and Egeria Advisor is
   gone. If you used it, run Phoenix as its own program: `uvx --from arize-phoenix==23.2.0 phoenix serve`. It keeps the

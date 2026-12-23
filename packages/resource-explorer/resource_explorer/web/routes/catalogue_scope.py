@@ -185,6 +185,8 @@ class ReincludeConfirm(BaseModel):
 
 class CommitBody(BaseModel):
     refresh_now: bool = False
+    #: Run Egeria's survey even when the last one for the same schemas is known to have finished.
+    survey_again: bool = False
     #: S19 (owner ruling 2026-10-14): Re-include confirmations. The press re-reads each archived copy and refuses
     #: (409) when the copy named is no longer the newest one.
     confirm_reinclude: list[ReincludeConfirm] = Field(default_factory=list)
@@ -193,6 +195,7 @@ class CommitBody(BaseModel):
 @router.post("/{slug}/commit")
 @decision_log.route("scope", "confirm", entity_type="database", stage="catalogue",
                     choice=lambda kw, r: {"refresh_now": kw["body"].refresh_now,
+                                          "survey_again": kw["body"].survey_again,
                                           "reincluded": len(kw["body"].confirm_reinclude)})
 async def post_commit(slug: str, body: CommitBody, request: Request) -> dict:
     """Catalogue →. Re-validates against a fresh preview, records the curation,
@@ -202,7 +205,7 @@ async def post_commit(slug: str, body: CommitBody, request: Request) -> dict:
     await _authorize(registry, slug, publish=True)
     try:
         out = await asyncio.to_thread(commit.run_with_loop, commit.start_commit, registry, slug, author,
-                                      refresh_now=body.refresh_now,
+                                      refresh_now=body.refresh_now, survey_again=body.survey_again,
                                       confirm_reinclude=[c.model_dump() for c in body.confirm_reinclude])
     except commit.CommitBlocked as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc

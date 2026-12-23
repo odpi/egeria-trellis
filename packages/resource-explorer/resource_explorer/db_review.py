@@ -9,10 +9,9 @@ ruling: a VALIDATED assignment on a partial conformance overstates it). Every ot
 scope). The locator is `schema.table.column › <class qualifiedName>`. The newest row for a key is the verdict; every
 earlier one stays. A verdict whose proposal a later batch does not make again is listed as "no longer proposed".
 
-**Nothing here calls Egeria.** A confirm or a reject records RE's verdict only (the project owner, 2026-12-01: "Write to
-egeria when send is pressed"). Send (`EgeriaDatabaseSurveyor.publish_confirmed_data_classes`) is the only write: it makes
-or keeps each confirmed match's `DataValueAssignment` VALIDATED, and sets a sent match that was later rejected to
-DEPRECATED. What Egeria holds for each key is read from the newest Send's proof (`STEP_KEY`), never from the click.
+**Nothing here calls Egeria.** A confirm or a reject records RE's verdict only. The database's one Publish is the only
+write (its `data_values` step, `EgeriaDatabaseSurveyor.publish_confirmed_data_classes`): it makes or keeps each confirmed match's `DataValueAssignment` VALIDATED, and sets a sent match that was later rejected to
+DEPRECATED. What Egeria holds for each key is read from the newest Publish's proof (`STEP_KEY`), never from the click.
 """
 from __future__ import annotations
 
@@ -25,17 +24,27 @@ CONFIRM, REJECT = "confirm", "reject"
 VERDICTS = (CONFIRM, REJECT)
 QUESTION = "data_class_match"
 PROPOSED_VERDICT = "matched"
-#: The proof a Send leaves (one step-run row per press).
+#: The proof a Publish leaves (one step-run row per press).
 STEP_KEY = "db_data_class_assignment_publish"
 #: Between the column's path and the class in a key.
 SEP = " › "
 
 GONE_WORDS = "no longer proposed"
 STAYS_WORDS = ("Confirming or rejecting records your verdict in Resource Explorer; data classes go to Egeria "
-               "only when you press Send.")
+               "with the database's next Publish, on Contents.")
 
-# What Egeria holds for one key after a Send (`EgeriaDatabaseSurveyor.publish_confirmed_data_classes`).
+# What Egeria holds for one key after a Publish (`EgeriaDatabaseSurveyor.publish_confirmed_data_classes`).
 SENT_VALIDATED, SENT_DEPRECATED, NOT_SENT, SEND_FAILED = "validated", "deprecated", "not_sent", "failed"
+
+
+#: A confirmed match whose column Egeria's cataloger has not listed yet: not a failure, it goes with a later Publish.
+WAITING_WORDS = "waiting for Egeria to list the columns · goes with the next Publish"
+
+#: A confirmed match cannot go while the survey that found it is not in Egeria: that survey is the evidence the
+#: assignment names. A match run before the database was in Egeria is this case. The page puts a link beside these words.
+MATCH_AGAIN = "run the data-class match again, then Publish"
+NOT_READY_WORDS = f"not sent yet · the survey that found this match is not in Egeria · {MATCH_AGAIN}"
+NOT_READY_NO_DB = ("not sent with the first Publish · once the database is in Egeria, " + MATCH_AGAIN)
 
 
 class ReviewRefused(ValueError):
@@ -105,35 +114,75 @@ def current_verdicts(registry, slug: str) -> dict[str, dict]:
 
 
 def sent_state(registry, slug: str) -> dict[str, dict]:
-    """key -> what the newest Send says Egeria holds for it (`{state, why, relationship_guid, at}`). `{}` before any
-    Send. A Send carries forward every key an earlier Send reported, so this is the whole history's latest word."""
+    """key -> what the newest Publish says Egeria holds for it (`{state, why, relationship_guid, at}`). `{}` before any
+    Publish. A Publish carries forward every key an earlier one reported, so this is the whole history's latest word."""
     rows = registry.query_step_runs(slug=slug, step_key=STEP_KEY, entity_type="database", limit=1)
     m = (rows[0].get("metrics") or {}) if rows else {}
     held = m.get("assignments") or {}
     return held if isinstance(held, dict) else {}
 
 
-def egeria_words(verdict: dict | None, sent: dict | None) -> str:
-    """The row's Egeria state in words: what the last Send left, or what the next Send will do. '' for a row with no
-    verdict and nothing sent (no new characters)."""
+def _in_egeria(held: dict | None) -> dict | None:
+    """The assignment an earlier Publish made, or may have made, for a match: what a later reject has to withdraw. A failed
+    write counts, since it can have landed. None when there is none, or it was withdrawn."""
+    held = held or {}
+    if held.get("state") in (SENT_VALIDATED, SEND_FAILED):
+        return held
+    return held.get("in_egeria") or None
+
+
+def still_held(before: dict | None, now: dict) -> dict:
+    """What to keep for a match after a Publish that left `now`. A match in Egeria stays so when this Publish could not
+    send it again: not sending changes nothing there. Where the new word has to show (its column is gone, or the write
+    failed) the assignment's GUIDs stay with it, so a later reject still withdraws it."""
+    link = _in_egeria(before)
+    if link is None or now["state"] not in (NOT_SENT, SEND_FAILED):
+        return now
+    if now["state"] == NOT_SENT and link.get("state") == SENT_VALIDATED and link is before and not now.get("column_gone"):
+        return {**before, "last_try": {"at": now.get("at"), "why": now.get("why")}}
+    if now.get("column_guid") and now.get("class_guid"):
+        return now
+    return {**now, "in_egeria": {k: link.get(k) or "" for k in ("column_guid", "class_guid", "relationship_guid")}}
+
+
+def not_ready(registry, slug: str, run: str) -> str:
+    """Why the matches of batch `run` cannot go with the next Publish, or '' when they can: its survey was published
+    (RE's own record), or it is the survey the next Publish sends. RE's rows only; the Publish itself asks Egeria."""
+    if not run:
+        return ""
+    rows = registry.query_step_runs(slug=slug, step_key="egeria_publish", surveyed_at=run, entity_type="database", limit=1)
+    if rows and (rows[0].get("metrics") or {}).get("report_guid"):
+        return ""
+    if ((registry.latest_measured_database_survey(slug) or {}).get("surveyed_at") or "") == run:
+        return ""
+    db = registry.get_database(slug, allow_unreadable=True)
+    return NOT_READY_WORDS if db is not None and db.egeria_asset_guid else NOT_READY_NO_DB
+
+
+def egeria_words(verdict: dict | None, sent: dict | None, blocked: str = "") -> str:
+    """The row's Egeria state in words: what the last Publish left, or what the next one will do. '' for a row with no
+    verdict and nothing sent (no new characters). `blocked`: `not_ready` for the batch the row is in."""
     choice = (verdict or {}).get("choice") or ""
     state = (sent or {}).get("state") or ""
     if choice == CONFIRM:
         if state == SENT_VALIDATED:
             return "assigned in Egeria (validated)"
-        if state == NOT_SENT:
-            return f"not sent: {sent.get('why') or 'no reason recorded'}"
+        if blocked:
+            return blocked
+        if state == NOT_SENT and not sent.get("match_again"):     # that reason ended with the newer match run
+            return (WAITING_WORDS if sent.get("waiting")
+                    else f"not published: {sent.get('why') or 'no reason recorded'}")
         if state == SEND_FAILED:
-            return f"send failed: {sent.get('why') or 'no reason recorded'} · will be tried on Send"
-        return "will be assigned on Send"
+            return f"publish failed: {sent.get('why') or 'no reason recorded'} · tried again on the next Publish"
+        return "goes with the next Publish"
     if choice == REJECT:
         if state == SENT_VALIDATED:
-            return "will be deprecated on Send"
+            return "withdrawn in Egeria on the next Publish"
         if state == SENT_DEPRECATED:
             return "deprecated in Egeria"
         if state == SEND_FAILED and sent.get("action") == "deprecate":
-            return f"deprecate failed: {sent.get('why') or 'no reason recorded'} · will be tried on Send"
-        return ""
+            return f"deprecate failed: {sent.get('why') or 'no reason recorded'} · tried again on the next Publish"
+        return "withdrawn in Egeria on the next Publish" if _in_egeria(sent) else ""
     if state == SENT_VALIDATED:
         return "assigned in Egeria (validated)"
     if state == SENT_DEPRECATED:
@@ -147,9 +196,9 @@ def _verdict_view(ev: dict | None) -> dict | None:
     return {"verdict": ev["choice"], "by": ev["author"], "at": ev["changed_at"], "run": ev.get("proposal_rule") or ""}
 
 
-def _item(p: dict, verdicts: dict, sent: dict) -> dict:
+def _item(p: dict, verdicts: dict, sent: dict, blocked: str = "") -> dict:
     return {**p, "listed": True, "verdict": _verdict_view(verdicts.get(p["key"])),
-            "egeria": egeria_words(verdicts.get(p["key"]), sent.get(p["key"]))}
+            "egeria": egeria_words(verdicts.get(p["key"]), sent.get(p["key"]), blocked)}
 
 
 def _counts(items: list[dict]) -> dict:
@@ -161,11 +210,12 @@ def _counts(items: list[dict]) -> dict:
 
 def build_review(registry, slug: str) -> dict:
     """The proposals with each one's verdict and Egeria state, the verdicts no longer proposed, the counts, and how
-    many changes the next Send would make (`to_send`). Read-only, RE's own rows."""
+    many matches the next Publish holds (`to_send`). Read-only, RE's own rows."""
     run, proposals = class_proposals(registry, slug)
     verdicts = current_verdicts(registry, slug)
     sent = sent_state(registry, slug)
-    items = [_item(p, verdicts, sent) for p in proposals]
+    blocked = not_ready(registry, slug, run)
+    items = [_item(p, verdicts, sent, blocked) for p in proposals]
     here = {p["key"] for p in proposals}
     gone = []
     for k, ev in verdicts.items():
@@ -176,7 +226,8 @@ def build_review(registry, slug: str) -> dict:
                      "verdict": _verdict_view(ev), "egeria": egeria_words(ev, sent.get(k))})
     _, to_validate, to_deprecate = send_plan(registry, slug, proposals=(run, proposals), verdicts=verdicts, sent=sent)
     return {"run": run, "items": items, "gone": gone, **_counts(items),
-            "to_send": len(to_validate) + len(to_deprecate), "stays": STAYS_WORDS}
+            "to_send": len(to_validate) + len(to_deprecate), "stays": STAYS_WORDS,
+            "match_again": match_again(registry, slug)}
 
 
 def save_verdict(registry, slug: str, *, key: str, verdict: str, author: str, kind: str = KIND) -> dict:
@@ -194,16 +245,16 @@ def save_verdict(registry, slug: str, *, key: str, verdict: str, author: str, ki
                                          proposal_rule=run, author=author)
     verdicts = current_verdicts(registry, slug)
     sent = sent_state(registry, slug)
-    items = [_item(p, verdicts, sent) for p in proposals]
+    items = [_item(p, verdicts, sent, not_ready(registry, slug, run)) for p in proposals]
     return {"kind": KIND, "item": next(i for i in items if i["key"] == key), **_counts(items)}
 
 
 def send_plan(registry, slug: str, *, proposals=None, verdicts=None, sent=None) -> tuple[str, list[dict], list[dict]]:
-    """(the batch, the proposals to make or keep VALIDATED, the keys to set DEPRECATED) for the next Send.
+    """(the batch, the proposals to make or keep VALIDATED, the keys to set DEPRECATED) for the next Publish.
 
-    To validate: every proposal of the newest batch whose newest verdict is confirm (whatever an earlier Send did: the
-    Send reads Egeria and changes nothing that is already VALIDATED). To deprecate: every key whose newest verdict is
-    reject and that a Send reported VALIDATED. A match rejected before any Send is in neither: nothing goes to Egeria
+    To validate: every proposal of the newest batch whose newest verdict is confirm (whatever an earlier Publish did: it
+    reads Egeria and changes nothing that is already VALIDATED). To deprecate: every key whose newest verdict is
+    reject and that a Publish made, or may have made, in Egeria (`_in_egeria`). A match rejected before any Publish is in neither: nothing goes to Egeria
     for it."""
     run, items = proposals if proposals is not None else class_proposals(registry, slug)
     verdicts = verdicts if verdicts is not None else current_verdicts(registry, slug)
@@ -212,9 +263,8 @@ def send_plan(registry, slug: str, *, proposals=None, verdicts=None, sent=None) 
                    if (verdicts.get(p["key"]) or {}).get("choice") == CONFIRM]
     to_deprecate = []
     for k, ev in verdicts.items():
-        held = sent.get(k) or {}
-        if ev.get("choice") == REJECT and (held.get("state") == SENT_VALIDATED
-                                           or (held.get("state") == SEND_FAILED and held.get("action") == "deprecate")):
+        held = _in_egeria(sent.get(k))
+        if ev.get("choice") == REJECT and held:
             path, cls = split_key(k)
             to_deprecate.append({"key": k, "path": path, "data_class_qn": cls,
                                  "data_class_guid": str(held.get("class_guid") or ""),
@@ -222,3 +272,50 @@ def send_plan(registry, slug: str, *, proposals=None, verdicts=None, sent=None) 
                                  "relationship_guid": str(held.get("relationship_guid") or ""),
                                  "verdict": _verdict_view(ev)})
     return run, to_validate, to_deprecate
+
+
+def has_work(registry, slug: str) -> bool:
+    """Whether a Publish has any match to make or keep, or to withdraw."""
+    _, to_validate, to_deprecate = send_plan(registry, slug)
+    return bool(to_validate or to_deprecate)
+
+
+def waiting(registry, slug: str) -> int:
+    """How many matches the next Publish would change: confirmed and not known to be in Egeria, or withdrawn since. The
+    confirmed ones that cannot go yet (`match_again`) are not among them."""
+    run, new, to_deprecate = _to_change(registry, slug)
+    return (0 if new and not_ready(registry, slug, run) else len(new)) + len(to_deprecate)
+
+
+def match_again(registry, slug: str) -> dict | None:
+    """The confirmed matches that go only after the match is run again: {count, words}, or None."""
+    run, new, _ = _to_change(registry, slug)
+    words = not_ready(registry, slug, run) if new else ""
+    return {"count": len(new), "words": words} if words else None
+
+
+def _to_change(registry, slug: str) -> tuple[str, list[dict], list[dict]]:
+    sent = sent_state(registry, slug)
+    run, to_validate, to_deprecate = send_plan(registry, slug, sent=sent)
+    return run, [p for p in to_validate if (sent.get(p["key"]) or {}).get("state") != SENT_VALIDATED], to_deprecate
+
+
+def step_outcome(proof: dict) -> tuple[str, str]:
+    """(state, words) of one Publish's matches: "done", "skipped" (nothing went, some wait) or `PARTLY_SENT`."""
+    from resource_explorer.single_publish import PARTLY_SENT
+
+    rows = proof.get("results") or []
+    later = [r for r in rows if r["state"] == NOT_SENT and r.get("waiting")]
+    bad = [r for r in rows if r["state"] == SEND_FAILED or (r["state"] == NOT_SENT and not r.get("waiting"))]
+    words = []
+    if bad:
+        words.append(f"{len(bad)} not published: {bad[0].get('why') or 'no reason recorded'}"
+                     + (f" (and {len(bad) - 1} more)" if len(bad) > 1 else ""))
+    if n := sum(1 for r in rows if r["state"] == SENT_VALIDATED):
+        words.append(f"{n} confirmed data-class match{'es' if n != 1 else ''} in Egeria")
+    if n := sum(1 for r in rows if r["state"] == SENT_DEPRECATED):
+        words.append(f"{n} withdrawn")
+    if later:
+        words.append(f"{len(later)} {WAITING_WORDS}")
+    went = len(rows) - len(later) - len(bad)
+    return (PARTLY_SENT if bad else "done" if went else "skipped"), " · ".join(words) or "nothing to publish"

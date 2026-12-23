@@ -2251,12 +2251,12 @@ class EgeriaDatabaseSurveyor:
         return self._clients().of(DataDesigner)
 
     def publish_confirmed_data_classes(self, db_entity: DatabaseEntity, registry) -> dict:
-        """DVA, the Send press: make each confirmed data-class match a VALIDATED `DataValueAssignment` from the column's
+        """DVA, the `data_values` step of the database's Publish: make each confirmed data-class match a VALIDATED `DataValueAssignment` from the column's
         `RelationalColumn` to the `DataClass`, and set each sent match that was later rejected DEPRECATED. C9 (the
         Architect's CONVENTIONS-EGERIA-MODELLING addendum): a steward-confirmed match on an element with a schema
         attribute is a DataValueAssignment; a retraction is DEPRECATED, never a delete.
 
-        The only Egeria write of the review (the project owner, 2026-12-01: "Write to egeria when send is pressed"):
+        The only Egeria write of the review:
         `db_review.save_verdict` never calls Egeria. Per confirmed match, in order: the column's GUID by the JDBC
         cataloguer's qualifiedName (`<schema QN>::<table>::<column>`); the class re-read for its contentStatus (only
         an Active class is assigned: a DRAFT waits); the match run's SurveyReport (the `source`; a run whose report is
@@ -2265,7 +2265,7 @@ class EgeriaDatabaseSurveyor:
         read-back that does not match is a failure, never retried.
 
         Returns the proof and records it (`db_review.STEP_KEY`); the proof's `assignments` carries forward every key an
-        earlier Send reported, so the review reads the latest word for each from one row."""
+        earlier Publish reported, so the review reads the latest word for each from one row."""
         from resource_explorer import db_review
         from resource_explorer.catalogue_gateway import schema_qualified_name, server_name_for
         from resource_explorer.egeria_linkage import guard_linkage
@@ -2287,18 +2287,18 @@ class EgeriaDatabaseSurveyor:
         def note(key: str, state: str, **extra) -> None:
             row = {"key": key, "state": state, "at": at, **extra}
             results.append(row)
-            held[key] = {k: v for k, v in row.items() if k != "key"}
+            held[key] = db_review.still_held(held.get(key), {k: v for k, v in row.items() if k != "key"})
 
         with guard_linkage(registry, "database", db_entity.slug, name, db_entity.egeria_asset_guid or ""):
             expert = self._metadata_expert_client()
             designer = self._data_designer_client() if to_validate else None
             report_qn = f"SurveyReport::PostgreSQL::{db_entity.slug}::{egeria_name_time(run)}" if run else ""
-            report_why = ""
+            report_why, match_again = "", {}
             if to_validate:
                 try:
                     if not (report_qn and self._find_element_guid(report_qn)):
-                        report_why = ("the match run's SurveyReport is not in Egeria yet: publish the survey, then "
-                                      "Send again")
+                        report_why = f"the survey that found this match is not in Egeria: {db_review.MATCH_AGAIN}"
+                        match_again = {"match_again": True}
                 except EgeriaDatabaseSurveyorError as exc:
                     report_why = f"couldn't check the match run's SurveyReport: {str(exc)[:200]}"
             server = server_name_for(db_entity)
@@ -2306,7 +2306,7 @@ class EgeriaDatabaseSurveyor:
             for item in to_validate:
                 key, cls_guid = item["key"], item["data_class_guid"]
                 if report_why:
-                    note(key, db_review.NOT_SENT, why=report_why, action="assign")
+                    note(key, db_review.NOT_SENT, why=report_why, action="assign", **match_again)
                     continue
                 path = item["path"]
                 if path not in column_guids:
@@ -2322,8 +2322,8 @@ class EgeriaDatabaseSurveyor:
                     note(key, db_review.NOT_SENT, why="couldn't check whether the column is in Egeria", action="assign")
                     continue
                 if not col_guid:
-                    note(key, db_review.NOT_SENT, why="the column is not in Egeria yet (catalog it on Contents)",
-                         action="assign")
+                    note(key, db_review.NOT_SENT, why="Egeria does not list the column yet",
+                         waiting=True, column_gone=True, action="assign")
                     continue
                 try:
                     state, detail = dva.class_state(expert, cls_guid)
@@ -2355,7 +2355,7 @@ class EgeriaDatabaseSurveyor:
             for item in to_deprecate:
                 key, col_guid, cls_guid = item["key"], item["column_guid"], item["data_class_guid"]
                 if not (col_guid and cls_guid):
-                    note(key, db_review.SEND_FAILED, why="the earlier Send recorded no column or class GUID",
+                    note(key, db_review.SEND_FAILED, why="the earlier Publish recorded no column or class GUID",
                          action="deprecate", column_guid=col_guid, class_guid=cls_guid)
                     continue
                 try:

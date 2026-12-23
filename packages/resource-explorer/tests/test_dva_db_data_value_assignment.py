@@ -1,4 +1,4 @@
-"""DVA: a confirmed data-class match on a database column becomes a `DataValueAssignment` in Egeria, on Send only.
+"""DVA: a confirmed data-class match on a database column becomes a `DataValueAssignment` in Egeria, on Publish only.
 
 The brief (BRIEF-RE-DB-DATA-VALUE-ASSIGNMENT-2026-11-30), STOP-1 and its addendum 1, the Architect's rulings (U1 with a
 read-back after every update; partial_match not proposed; a DRAFT class waits; `source` only for a published
@@ -60,7 +60,14 @@ def registry(tmp_path):
     r.register_database(DatabaseEntity(slug=SLUG, display_name="Shop", db_type="postgresql", host="dbhost", port=5432,
                                        database_name="shop", egeria_asset_guid="db-guid"))
     r.write_detail_rows("database_column_matches", SLUG, BATCH, rows=ROWS)
+    _run_published(r, SLUG, BATCH)
     return r
+
+
+def _run_published(r, slug, at):
+    """What a match run leaves when its own survey report went to Egeria."""
+    r.record_step_run(slug, "egeria_publish", at, entity_type="database", source="egeria", executor="local",
+                      metrics={"report_guid": "report-guid"})
 
 
 def _db(registry):
@@ -254,7 +261,7 @@ def test_confirm_and_reject_record_the_verdict_and_make_no_egeria_call(registry,
     monkeypatch.setattr(pyegeria, "MetadataExpert", boom, raising=False)
     monkeypatch.setattr(EgeriaDatabaseSurveyor, "_clients", boom)
     out = db_review.save_verdict(registry, SLUG, key=EMAIL_KEY, verdict="confirm", author="dan")
-    assert out["item"]["verdict"]["verdict"] == "confirm" and out["item"]["egeria"] == "will be assigned on Send"
+    assert out["item"]["verdict"]["verdict"] == "confirm" and out["item"]["egeria"] == "goes with the next Publish"
     out = db_review.save_verdict(registry, SLUG, key=EMAIL_KEY, verdict="reject", author="dan")
     assert out["item"]["verdict"]["verdict"] == "reject" and out["item"]["egeria"] == ""
     assert out["confirmed"] == 0 and out["rejected"] == 1 and out["to_review"] == 2
@@ -368,7 +375,7 @@ def test_reject_after_a_sent_confirm_says_pending_then_deprecates_on_send_with_a
 
     out = db_review.save_verdict(registry, SLUG, key=EMAIL_KEY, verdict="reject", author="dan")
     assert expert.calls == before, "the reject made no Egeria call"
-    assert out["item"]["egeria"] == "will be deprecated on Send"
+    assert out["item"]["egeria"] == "withdrawn in Egeria on the next Publish"
     assert db_review.build_review(registry, SLUG)["to_send"] == 1
 
     proof, _, _ = _send(monkeypatch, registry, expert, designer)
@@ -417,7 +424,7 @@ def test_a_draft_class_is_not_sent_and_says_why(registry, monkeypatch):
     r = _by_key(proof)[DRAFT_KEY]
     assert r["state"] == "not_sent" and r["why"] == "the class is a DRAFT proposal; it is assigned once the class is Active"
     assert designer.links == [] and expert.writes() == []
-    assert db_review.build_review(registry, SLUG)["items"][2]["egeria"].startswith("not sent: the class is a DRAFT")
+    assert db_review.build_review(registry, SLUG)["items"][2]["egeria"].startswith("not published: the class is a DRAFT")
 
 
 def test_a_class_made_active_since_the_match_is_sent(registry, monkeypatch):
@@ -451,7 +458,7 @@ def test_only_an_active_data_class_is_assigned(registry, monkeypatch, cls, why):
 def test_a_column_egeria_does_not_hold_is_not_sent(registry, monkeypatch):
     db_review.save_verdict(registry, SLUG, key=EMAIL_KEY, verdict="confirm", author="dan")
     proof, _, designer = _send(monkeypatch, registry, columns={})
-    assert _by_key(proof)[EMAIL_KEY]["why"] == "the column is not in Egeria yet (catalog it on Contents)"
+    assert _by_key(proof)[EMAIL_KEY]["why"] == "Egeria does not list the column yet"
     assert designer.links == []
 
 
@@ -485,7 +492,7 @@ def test_an_assignment_list_that_cannot_be_read_writes_nothing(registry, monkeyp
 def test_a_match_run_whose_survey_report_is_not_published_is_not_sent(registry, monkeypatch):
     db_review.save_verdict(registry, SLUG, key=EMAIL_KEY, verdict="confirm", author="dan")
     proof, _, designer = _send(monkeypatch, registry, report=False)
-    assert _by_key(proof)[EMAIL_KEY]["why"].startswith("the match run's SurveyReport is not in Egeria yet")
+    assert _by_key(proof)[EMAIL_KEY]["why"].startswith("the survey that found this match is not in Egeria")
     assert designer.links == []
 
 
@@ -545,7 +552,7 @@ def test_a_property_egeria_accepts_but_does_not_store_fails_loudly(registry, mon
     proof, _, _ = _send(monkeypatch, registry, expert, designer)
     r = _by_key(proof)[EMAIL_KEY]
     assert r["state"] == "failed" and "steward is missing" in r["why"] and proof["validated"] == 0
-    assert db_review.build_review(registry, SLUG)["items"][0]["egeria"].startswith("send failed:")
+    assert db_review.build_review(registry, SLUG)["items"][0]["egeria"].startswith("publish failed:")
 
 
 @pytest.mark.parametrize("change, words", [
@@ -632,7 +639,7 @@ def test_the_review_routes_read_and_sign_without_egeria(api, monkeypatch):
     assert got.json()["to_review"] == 3 and got.json()["to_send"] == 0
     r = client.put(f"/api/databases/{SLUG}/review/verdict", headers=headers, json={"key": EMAIL_KEY, "verdict": "confirm"})
     assert r.status_code == 200, r.text
-    assert r.json()["item"]["verdict"]["by"] == "dva-tester" and r.json()["item"]["egeria"] == "will be assigned on Send"
+    assert r.json()["item"]["verdict"]["by"] == "dva-tester" and r.json()["item"]["egeria"] == "goes with the next Publish"
     refused = client.put(f"/api/databases/{SLUG}/review/verdict", headers=headers,
                          json={"key": "sales.customers.partial › DataClass::P", "verdict": "confirm"})
     assert refused.status_code == 422

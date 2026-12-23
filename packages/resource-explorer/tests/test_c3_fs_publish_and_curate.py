@@ -174,7 +174,7 @@ def test_the_view_carries_measures_pending_for_the_published_walk(api, registry,
 
 def test_standing_words_say_where_a_chosen_row_goes_per_kind():
     assert pt.standing_words("database") == "sent by every commit until Keep in RE"
-    assert pt.standing_words("filesystem") == "sent by Publish chosen measures until Keep in RE"
+    assert pt.standing_words("filesystem") == "sent by every Publish until Keep in RE"
     assert "commit" not in pt.standing_words("filesystem")
 
 
@@ -459,7 +459,7 @@ def test_confirmed_match_confidence_is_sent_as_int(api, registry, tmp_path, monk
     assert ann["confidence"] == 87, f"Expected confidence 87, got {ann['confidence']}"
 
 
-def test_the_review_line_says_data_classes_go_to_egeria_only_when_sent():
+def test_the_review_line_says_data_classes_go_with_the_pages_publish():
     """TR-86 W1: the band must not read as if confirmed data classes are sent automatically."""
-    assert "only when you press Send" in fs_review.STAYS_WORDS
+    assert "with the page's next Publish" in fs_review.STAYS_WORDS
     assert "are sent to Egeria" not in fs_review.STAYS_WORDS

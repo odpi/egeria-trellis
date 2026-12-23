@@ -535,9 +535,9 @@
      },
      "structure": {
       "folded": {
-       "controls": 3,
+       "controls": 2,
        "by_type": {
-        "button": 2,
+        "button": 1,
         "input": 1,
         "select": 0,
         "textarea": 0,
@@ -546,15 +546,14 @@
        },
        "on_hover": 60,
        "names": [
-        "db-send-classes",
         "db-select-all-shown",
         "db-review-more"
        ]
       },
       "opened": {
-       "controls": 3,
+       "controls": 2,
        "by_type": {
-        "button": 2,
+        "button": 1,
         "input": 1,
         "select": 0,
         "textarea": 0,
@@ -652,7 +651,7 @@
    "database": {
     "describe": 5,
     "contents": 3,
-    "structure": 3
+    "structure": 2
    },
    "file_system": {
     "describe": 4,

@@ -246,11 +246,16 @@ const GOES = { findable: [{ kind: 'tag', name: 'sales', label: 'Sales', state: '
 
 test('the file system Publish lists what will go before the press, from the server', async () => {
   const { host } = await publishBand({ rootStates: [{ state: 'not_attached', goes_out: GOES }] });
-  assert.match(text(host), /attaches the root folder and sends the saved items listed here; chosen measures have their own button/);
+  assert.match(text(host), /attaches the root folder, then sends the survey report with the measures you chose, and everything listed here/);
   const list = text(host.querySelector('[data-publish-goes-out]'));
   assert.match(list, /tag Sales .*saved · will publish/);
   assert.match(list, /your note .*saved · will publish/);
   assert.match(list, /2 from others · waiting for them/);
+  const more = await publishBand({ rootStates: [{ state: 'not_attached', survey: { exists: true },
+    goes_out: { ...GOES, data_values: { count: 2, word: 'saved · will publish' } } }] });
+  const all = text(more.host.querySelector('[data-publish-goes-out]'));
+  assert.match(all, /report .*will publish/);
+  assert.match(all, /2 data-class matches .*saved · will publish/);
 });
 
 test('after the press: the folder is confirmed, and an item that did not go is named beside it and in the pop-up', async () => {

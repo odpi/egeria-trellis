@@ -959,29 +959,109 @@ def get_root_folder(slug: str) -> dict:
     """Whether this file system's root folder is attached in Egeria, from the proof row (see `_root_folder_view`), and
     what the signed-in person's Publish sends with it (`goes_out`; None when signed out)."""
     registry = ProjectRegistry()
-    if not registry.filesystem_exists(slug):
+    fs = registry.get_filesystem(slug)
+    if not fs:
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    from resource_explorer import file_reach
     from resource_explorer.egeria_identity import caller_user_id
     from resource_explorer.single_publish import goes_out
 
     viewer = caller_user_id()
+    beside = file_reach.fork_for(registry, fs).surveyor == file_reach.SURVEYOR_EGERIA
     return {**_root_folder_view(registry, slug),
+            "survey": {"exists": _stored_measures(registry, slug, beside_egeria=beside) is not None},
             "goes_out": goes_out(registry, "filesystem", slug, viewer) if viewer else None}
 
 
+def _stored_measures(registry, slug: str, *, beside_egeria: bool) -> dict | None:
+    """The newest stored run whose measures a Publish sends: the run beside Egeria's own folder survey where that leads,
+    else Resource Explorer's own walk. None when there is none."""
+    surveys = registry.list_filesystem_surveys(slug)
+    if beside_egeria:
+        runs = [r for r in surveys if r.get("source") == "walk-extensions"]
+        return max(runs, key=lambda r: r.get("surveyed_at") or "") if runs else None
+    walks = [r for r in surveys if (r.get("survey_data") or {}).get("surveyed_by")]
+    return max(walks, key=lambda r: (r["survey_data"].get("surveyed_at") or r.get("surveyed_at") or "")) if walks else None
+
+
+def _publish_the_rest(registry, slug: str, root_guid: str, who: str) -> dict:
+    """The parts of a file system's one Publish that follow its root folder, each on its own: the survey report with its
+    chosen measures, the confirmed data classes, then what is saved on the page. A part that fails is said and the next
+    one is still tried. Answers `sent_state`, `sent_words`, `sent_failures` and `sent_parts` (one row per part)."""
+    from resource_explorer import file_reach, fs_review, single_publish
+
+    parts: list[dict] = []
+    failed: list[dict] = []
+
+    def measures() -> tuple[str, str]:
+        beside = file_reach.ensure_checked(slug, registry).surveyor == file_reach.SURVEYOR_EGERIA
+        run = _stored_measures(registry, slug, beside_egeria=beside)
+        if run is None:
+            return "skipped", "no stored survey to publish"
+        res = _publish_walk(registry, registry.get_filesystem(slug), run["survey_data"], slug, check_reach=not beside)
+        status, words = _published_words(res)
+        if status == "error":
+            return single_publish.PARTLY_SENT, words
+        if res.get("nothing_new"):
+            return "done", "already in Egeria · nothing new"
+        chosen = (res.get("declared_measures") or {}).get("words")
+        return "done", words + (f" · {chosen}" if chosen else "")
+
+    def classes() -> tuple[str, str]:
+        run, confirmed = fs_review.confirmed_classes(registry, slug)
+        if not confirmed:
+            return "skipped", "none confirmed"
+        proof = _send_data_classes(registry, registry.get_filesystem(slug), run, confirmed)
+        kept_back = proof.get("not_sent") or []
+        words = ("already in Egeria · nothing new" if proof.get("nothing_new")
+                 else f"{proof.get('added') or 0} confirmed match{'es' if proof.get('added') != 1 else ''} published")
+        if kept_back:
+            return single_publish.PARTLY_SENT, f"{len(kept_back)} not published: {kept_back[0]['why']} · {words}"
+        return "done", words
+
+    def saved() -> tuple[str, str]:
+        res = single_publish.send_with_publish(registry, "filesystem", slug, root_guid, who)
+        failed.extend(single_publish.failures(res))
+        return single_publish.outcome(res)
+
+    for what, send in (("survey report", measures), ("data classes", classes), ("saved items", saved)):
+        said = len(failed)
+        try:
+            state, words = send()
+        except Exception as exc:  # noqa: BLE001 - the attach itself is done and the next part is still tried
+            log.warning("Publishing the %s of %s failed", what, slug, exc_info=True)
+            why = exc.detail if isinstance(exc, HTTPException) else f"{type(exc).__name__}: {exc}"
+            state, words = single_publish.PARTLY_SENT, f"not sent · {why}"[:300]
+        if state == single_publish.PARTLY_SENT and len(failed) == said:
+            failed.append({"what": what, "word": words})
+        parts.append({"what": what, "state": state, "words": words})
+    did = [p for p in parts if p["state"] != "skipped"]
+    return {"sent_state": single_publish.PARTLY_SENT if failed else "done" if did else "skipped",
+            "sent_words": " · ".join(p["words"] if p["what"] == "saved items" else f"{p['what']}: {p['words']}"
+                                     for p in did) or parts[-1]["words"],
+            "sent_failures": failed, "sent_parts": parts}
+
+
+def _attach_words(r: dict) -> str:
+    folder = "created the root folder in Egeria" if r.get("created") else "root folder already in Egeria · read back"
+    return f"{folder} · {r['sent_words']}"[:400] if r.get("sent_words") else folder
+
+
 class AttachRootRequest(BaseModel):
-    #: Only Curate's Publish asks for this. Scouting's press and the survey card's attach the folder and nothing else.
+    #: Only Curate's Publish asks for this: the survey report with its measures, the confirmed data classes and the items
+    #: saved on the page go too. Scouting's press and the survey card's attach the folder and nothing else.
     send_saved_items: bool = False
 
 
 @router.post("/{slug}/attach-root")
-@_logged_press("Attach root folder", publish=True, outcome=lambda r: "created the root folder in Egeria" if r.get("created") else "root folder already in Egeria · read back")
+@_logged_press("Attach root folder", publish=True, outcome=lambda r: _attach_words(r))
 def attach_root_folder(slug: str, req: AttachRootRequest | None = None) -> dict:
     """Attach the file system's ROOT FOLDER as an Egeria asset, as the signed-in person, and read it back by GUID.
 
-    With `send_saved_items` (Curate's Publish) the tags and group, documentation sources and the person's own rating
-    and notes go too, once the read-back confirmed the folder (`single_publish.send_with_publish`). Without it nothing
-    else is sent. An item that does not go never fails the attach: it is in the answer's `sent_failures`. The
+    With `send_saved_items` (Curate's one Publish) the rest of the page goes too, in this order, once the read-back
+    confirmed the folder: the stored survey's report with its chosen measures, the confirmed data classes, then the tags
+    and group, documentation sources and the person's own rating and notes (`_publish_the_rest`). Without it nothing else
+    is sent. A part that does not go never stops the others or fails the attach: it is in the answer's `sent_failures`. The
     survey-driven publish above (`/publish`) is unchanged. A press with a GUID already held reads that element back and
     creates nothing. The proof row records the GUID Egeria's read-back returned and when."""
     registry = ProjectRegistry()
@@ -1023,18 +1103,9 @@ def attach_root_folder(slug: str, req: AttachRootRequest | None = None) -> dict:
                 reach_error = f"{type(exc).__name__}: {str(exc)[:200]}"
         sent: dict = {}
         if req is not None and req.send_saved_items:
-            from resource_explorer import single_publish
-
-            try:
-                res = (single_publish.send_with_publish(registry, "filesystem", slug, out["guid"], who)
-                       if out["matched"] else {"skipped": "the root folder was not confirmed, so nothing else was sent"})
-                state, words = single_publish.outcome(res)
-                sent = {"sent_state": state, "sent_words": words, "sent_failures": single_publish.failures(res)}
-            except Exception as exc:  # noqa: BLE001 - the attach itself is done
-                log.warning("The saved items of %s were not sent", slug, exc_info=True)
-                word = f"not sent · {type(exc).__name__}: {exc}"[:300]
-                sent = {"sent_state": single_publish.PARTLY_SENT, "sent_words": word,
-                        "sent_failures": [{"what": "saved items", "word": word}]}
+            sent = (_publish_the_rest(registry, slug, out["guid"], who) if out["matched"]
+                    else {"sent_state": "skipped", "sent_failures": [], "sent_parts": [],
+                          "sent_words": "the root folder was not confirmed, so nothing else was sent"})
         return {**_root_folder_view(registry, slug), **sent, "created": out["created"],
                 "qualified_name": out.get("qualified_name", ""), "type_name": out.get("type_name", ""),
                 "reach": reach, "reach_error": reach_error}
@@ -1560,11 +1631,9 @@ def publish_filesystem_walk_extensions(slug: str) -> dict:
     from resource_explorer import file_reach
 
     _refuse_lab(fs, "measures")
-    surveys = registry.list_filesystem_surveys(slug)
-    runs = [r for r in surveys if r.get("source") == "walk-extensions"]
-    if not runs:
+    newest = _stored_measures(registry, slug, beside_egeria=True)
+    if newest is None:
         raise HTTPException(status_code=409, detail="No Resource Explorer extensions run to publish. Run it first.")
-    newest = max(runs, key=lambda r: r.get("surveyed_at") or "")
     # Who leads NOW: if Resource Explorer leads, its own folder survey carries these measures; this beside-Egeria run is stale.
     fork = file_reach.ensure_checked(slug, registry)
     if fork.state not in (file_reach.EGERIA, file_reach.EXPECTED) and fork.surveyor == file_reach.SURVEYOR_RE:
@@ -1585,10 +1654,9 @@ def publish_filesystem_folder_survey(slug: str) -> dict:
     if not fs:
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
     _refuse_lab(fs, "walk")
-    walks = [r for r in registry.list_filesystem_surveys(slug) if (r.get("survey_data") or {}).get("surveyed_by")]
-    if not walks:
+    newest = _stored_measures(registry, slug, beside_egeria=False)
+    if newest is None:
         raise HTTPException(status_code=409, detail="Nothing to publish yet. Detail every file first.")
-    newest = max(walks, key=lambda r: (r["survey_data"].get("surveyed_at") or r.get("surveyed_at") or ""))
     return _publish_walk(registry, fs, newest["survey_data"], slug)
 
 
@@ -1633,6 +1701,16 @@ def put_filesystem_review_verdict(slug: str, body: ReviewVerdictBody, request: R
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def _send_data_classes(registry, fs, run: str, confirmed: list[dict]) -> dict:
+    """The confirmed data-class matches, written as the signed-in person: the one Publish and the route below."""
+    from resource_explorer.egeria_clients import Caller
+    from resource_explorer.surveyors.filesystem.egeria_filesystem_surveyor import EgeriaFileSystemSurveyor
+
+    surveyor = EgeriaFileSystemSurveyor(platform_url=fs.egeria_url or None, view_server=fs.egeria_server or None,
+                                        identity=Caller())
+    return surveyor.publish_confirmed_data_classes(fs, run, confirmed, registry)
+
+
 @router.post("/{slug}/review/publish-data-classes")
 @decision_log.route("publish", "publish", entity_type="filesystem", stage="review")
 @_logged_press("Publish data classes", publish=True,
@@ -1653,14 +1731,10 @@ def publish_filesystem_data_classes(slug: str) -> dict:
         raise HTTPException(status_code=409, detail="No data-class match is confirmed on the newest run. Confirm one on Curate first.")
     if not fs.egeria_asset_guid:      # TR-128(c): a conflict the person can resolve, not a server fault (was a 502)
         raise HTTPException(status_code=409, detail="publish the file system to Egeria first")
-    from resource_explorer.egeria_clients import Caller
     from resource_explorer.egeria_clients import refusal as egeria_refusal
-    from resource_explorer.surveyors.filesystem.egeria_filesystem_surveyor import EgeriaFileSystemSurveyor
 
-    surveyor = EgeriaFileSystemSurveyor(platform_url=fs.egeria_url or None, view_server=fs.egeria_server or None,
-                                        identity=Caller())
     try:
-        proof = surveyor.publish_confirmed_data_classes(fs, run, confirmed, registry)
+        proof = _send_data_classes(registry, fs, run, confirmed)
     except PermissionError:
         raise
     except Exception as exc:  # noqa: BLE001 -- the verdicts stand; the publish failure is said

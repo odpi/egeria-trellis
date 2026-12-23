@@ -63,13 +63,32 @@ def goes_out(registry, entity_type: str, slug: str, viewer: str) -> dict:
     docs = [{"id": d.get("id"), "label": d.get("label") or d.get("url") or "", "url": d.get("url") or "",
              "word": WILL_PUBLISH} for d in unpublished_doc_sources(registry, entity_type, slug)]
     waiting = sum(1 for i in fplan["ratings"] + fplan["notes"] if i.state == fe.WAITING)
-    findable, mine, docs = (with_waiting_words(registry, entity_type, slug, x) for x in (findable, mine, docs))
+    values = [{"count": _data_values_waiting(registry, entity_type, slug), "word": WILL_PUBLISH}]
+    findable, mine, docs, values = (with_waiting_words(registry, entity_type, slug, x)
+                                    for x in (findable, mine, docs, values))
     return {"viewer": viewer, "in_egeria": bool(curation["element_guid"]),
             "findable": findable, "feedback": mine, "doc_sources": docs,
             "waiting_for_others": waiting,
             # Not in `count`: the verdicts travel only inside the survey report, never on their own.
             "verdicts": stored_verdicts_summary(registry, slug) if entity_type == "database" else None,
-            "count": len(findable) + len(mine) + len(docs)}
+            # Data-class matches confirmed (or, on a database, withdrawn) since the last Publish.
+            "data_values": values[0],
+            # Confirmed matches that do not go with it, and what to do first ({count, words}, or None).
+            "match_again": _match_again(registry, entity_type, slug),
+            "count": len(findable) + len(mine) + len(docs) + values[0]["count"]}
+
+
+def _data_values_waiting(registry, entity_type: str, slug: str) -> int:
+    from resource_explorer import db_review, fs_review
+
+    review = {"database": db_review, "filesystem": fs_review}.get(entity_type)
+    return review.waiting(registry, slug) if review else 0
+
+
+def _match_again(registry, entity_type: str, slug: str) -> dict | None:
+    from resource_explorer import db_review
+
+    return db_review.match_again(registry, slug) if entity_type == "database" else None
 
 
 def stored_verdicts_summary(registry, slug: str) -> dict:
