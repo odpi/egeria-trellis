@@ -64,6 +64,9 @@ class AnnotationType(str, Enum):
     #: "Profile File Types", "Profile Asset Types", "Profile File Names to External Log").
     RESOURCE_PROFILE = "ResourceProfileAnnotation"
     RESOURCE_PROFILE_LOG = "ResourceProfileLogAnnotation"
+    #: The type Egeria's folder survey writes for a folder checked against a layout. Resource Explorer's own check uses it
+    #: under a name of its own (`layout_result_record`).
+    DIRECTORY_STRUCTURE = "DirectoryStructureAnnotation"
 
 
 @dataclass
@@ -287,6 +290,14 @@ class QualityCheckAnnotation(Annotation):
     schema_name: str = ""
     table_name: str = ""
     column_name: str = ""
+
+
+@dataclass
+class DirectoryStructureAnnotation(Annotation):
+    """How far a folder follows one layout: the score, with counts (and any listed problems) in `json_properties`. Egeria's
+    `proposedTemplate` has no field here on purpose: a reader takes any annotation that has it as a proposed layout."""
+    annotation_type: AnnotationType = field(default=AnnotationType.DIRECTORY_STRUCTURE, init=False)
+    conformance_score: int | None = None
 
 
 @dataclass
@@ -514,6 +525,14 @@ ANNOTATION_TYPES_REGISTRY = [
         "properties": ["log_file (str)"],
         "egeria_type": "ResourceProfileLogAnnotationProperties",
         "python_class": "ResourceProfileLogAnnotation",
+    },
+    {
+        "type": "DirectoryStructureAnnotation",
+        "display_name": "Directory Structure",
+        "description": "Represents how far a folder follows a layout: a score, with the counts and any listed problems.",
+        "properties": ["conformance_score (int)"],
+        "egeria_type": "DirectoryStructureAnnotationProperties",
+        "python_class": "DirectoryStructureAnnotation",
     },
     {
         "type": "ClassificationAnnotation",

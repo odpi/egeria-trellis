@@ -32,7 +32,7 @@ def _declared(rows):
 
 def _chosen(monkeypatch, holder: list):
     """The chosen rows as the test holds them now: the press reads them every time."""
-    monkeypatch.setattr(pt, "annotations_for", lambda reg, slug, entity_type="database": _declared(list(holder)))
+    monkeypatch.setattr(pt, "annotations_for", lambda reg, slug, entity_type="database", **k: _declared(list(holder)))
 
 
 def _egeria_led(client, headers, registry, tmp_path):

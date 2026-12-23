@@ -70,6 +70,10 @@ function selectorHtml(r, signedIn, entityType = 'database') {
     class="${chosen === choice
     ? 'cursor-pointer bg-transparent p-0 text-caveat text-ink disabled:cursor-default'
     : 'cursor-pointer bg-transparent p-0 text-caveat text-ink-muted hover:text-accent-ink disabled:cursor-default'}"${disabled ? ' disabled' : ''}><span class="font-glyph" aria-hidden="true">${chosen === choice ? '●' : '○'}</span> ${label}</button>`;
+  if (r.choices) {       // a row with choices of its own (the layout check): the server's words, with what each one sends
+    return `<span class="inline-flex flex-wrap gap-s2" role="group" aria-label="What to send of ${esc(r.analysis)}">
+      ${r.choices.map((c) => half(c.value, c.label, !signedIn, signedIn ? c.help : SIGN_IN_WORDS)).join('\n      ')}</span>`;
+  }
   const press = entityType === 'filesystem' ? 'the page\'s one Publish' : 'Publish on Contents';
   const pubTitle = r.publishable ? `Send ${r.measure} with ${press}` : r.why_not;
   return `<span class="inline-flex flex-wrap gap-s2" role="group" aria-label="Send or keep ${esc(r.measure)}">
@@ -79,6 +83,14 @@ function selectorHtml(r, signedIn, entityType = 'database') {
 
 /** Who chose, when; or what happens to a row nobody chose for, and why when it stays. */
 function choiceLineHtml(r) {
+  if (r.choices) {
+    const inForce = r.choices.find((c) => c.value === (r.choice || r.default || {}).choice) || {};
+    const who = r.choice ? ` · ${r.choice.by} · ${when(r.choice.at)}` : '';
+    const lead = r.goes ? 'will publish' : inForce.value === 'keep' ? 'kept in RE' : 'nothing goes';
+    return `<span class="text-provenance text-ink-muted" data-choice-line>${esc(lead + who)}</span>
+      <span class="block max-w-[48ch] text-provenance text-ink-muted" data-choice-help>${esc(inForce.help || '')}</span>${r.choice_note
+    ? `<span class="block max-w-[48ch] text-provenance text-ink-muted" data-choice-note>${esc(r.choice_note)}</span>` : ''}`;
+  }
   if (!r.choice) {
     const d = r.default || {};
     const words = r.goes ? 'will publish' : `stays in RE${d.why ? ` · ${d.why}` : ''} · choose Goes to Egeria to send it`;
@@ -159,12 +171,12 @@ export function measureName(r) {
 
 /** Rows with nothing to decide or to read here: nothing goes to Egeria, by this table or another way. They sit below the
  *  table, closed (F14). A row with a choice already made, or a request to file, stays where it can be acted on. */
-export const nothingToDecide = (r) => !r.publishable && !r.elsewhere && !r.choice && !r.request_action;
+export const nothingToDecide = (r) => !r.publishable && !r.choices && !r.elsewhere && !r.choice && !r.request_action;
 export const NOTHING_FOLD = (n) => `${n} ${n === 1 ? 'measure has' : 'measures have'} nothing to publish`;
 
 /** One row; the reason a row cannot publish sits under it, in words. The choice comes first: at any width it is in view. */
 export function rowHtml(r, signedIn, entityType = 'database') {
-  const choiceCell = r.publishable
+  const choiceCell = r.publishable || r.choices
     ? `${selectorHtml(r, signedIn, entityType)}
       <span class="block">${choiceLineHtml(r)}</span>`
     : `<span class="text-provenance text-ink-muted" data-no-publish>${esc(KEPT_WORDS)}</span>${r.choice ? `

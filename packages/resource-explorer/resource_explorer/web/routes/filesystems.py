@@ -1554,7 +1554,9 @@ def _publish_walk(registry, fs, sd: dict, slug: str, *, check_reach: bool = True
         # read back by name; a table that could not be read sends nothing and says so (`state: not_read`).
         from resource_explorer import publish_table
 
-        declared = publish_table.annotations_for(registry, slug, "filesystem")
+        # The walk this report is of: a layout result of any other walk stays (`layout_result`).
+        walk = (sd.get("walk_extensions") or {}).get("run_id") or sd.get("surveyed_at") or ""
+        declared = publish_table.annotations_for(registry, slug, "filesystem", walk_run=walk)
         published = surveyor.publish_step_annotations(fs, sd, registry, declared_measures=declared)
         out["declared_measures"] = _record_declared_proofs(registry, slug, published, _publisher())
         from resource_explorer.folder_survey_view import _publish_words

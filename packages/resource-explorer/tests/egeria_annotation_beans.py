@@ -30,6 +30,12 @@ ACCEPTED_FIELDS: dict[str, frozenset[str]] = {
     cls: frozenset(v["fields"]) | (EGERIA_9500_FIELDS if "AnnotationProperties" in v["chain"] else frozenset())
     for cls, v in _TABLE.items()}
 
+#: Classes Egeria 6.4 added, with the fields each adds to AnnotationProperties (its setters). An older Egeria refuses
+#: the class. DirectoryStructureAnnotationProperties: odpi/egeria 33e8cf7653.
+EGERIA_64_CLASSES = {
+    "DirectoryStructureAnnotationProperties": frozenset({"proposedTemplate", "homogeneity", "conformanceScore"})}
+ACCEPTED_FIELDS.update({cls: ACCEPTED_FIELDS["AnnotationProperties"] | extra for cls, extra in EGERIA_64_CLASSES.items()})
+
 
 def accepted_fields(egeria_class: str) -> frozenset[str]:
     """The fields Egeria keeps for `egeria_class`. A class with no bean is refused, as Egeria refuses it (400)."""

@@ -30,11 +30,15 @@ _EXTENDS = re.compile(r"public\s+class\s+(\w+)\s+extends\s+(\w+)")
 _SETTER = re.compile(r"public\s+void\s+set([A-Z]\w*)\s*\(")
 
 
+#: Classes newer than the default tag: the tests add them by hand (`egeria_annotation_beans.EGERIA_64_CLASSES`).
+_NEWER = {"DirectoryStructureAnnotationProperties"}
+
+
 def _classes_re_publishes() -> list[str]:
     sys.path.insert(0, str(HERE.parent))
     from resource_explorer.surveyors.annotation_props import EGERIA_PROPERTIES_CLASSES
 
-    return sorted(set(EGERIA_PROPERTIES_CLASSES.values()) | {"AnnotationProperties"})
+    return sorted((set(EGERIA_PROPERTIES_CLASSES.values()) | {"AnnotationProperties"}) - _NEWER)
 
 
 def _jackson_name(setter_suffix: str) -> str:

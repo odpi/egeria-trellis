@@ -682,16 +682,24 @@ class EgeriaFileSystemSurveyor:
         # annotation Egeria updated keeps its first survey's name, so a name alone would read it as missing.
         held = self._held_annotations(report_guid, annotations, names) if reused else None
         pending = len(annotations) if held is None else sum(1 for i in range(len(annotations)) if i not in held)
-        nothing_new = reused and held is not None and pending == 0
+        stale = self._stale_layout_results(report_guid, annotations, held) if held else {}
+        nothing_new = reused and held is not None and pending == 0 and not stale
         if nothing_new:
             made = [held[i] for i in range(len(annotations))]
         else:
-            made = self._create_annotations(annotations, report_guid, fs_entity.slug, surveyed_at)
+            made = (self._create_annotations(annotations, report_guid, fs_entity.slug, surveyed_at)
+                    if pending or not stale else [held.get(i) for i in range(len(annotations))])
+            self._update_layout_results(annotations, names, stale)
         landed = _published_count(made)
         # "Published" is what landed, read back: the SurveyReport must read back from Egeria by its GUID, and the count is
         # the GUIDs Egeria returned (`annotations_in_egeria`), not the number RE built.
         read_back = self._read_back_by_guid(report_guid, expect_type="SurveyReport")
         guids = self._read_back_guids(report_guid, annotations, fs_entity.slug, surveyed_at, created=made)
+        if guids:
+            # A layout result is updated in place, so finding it is not proof: it must say what was sent (paths taken back
+            # are really gone). One that does not is not read back.
+            for i in self._stale_layout_results(report_guid, annotations, guids):
+                guids.pop(i)
         proof = {"report_guid": report_guid, "report_reused": reused, "nothing_new": nothing_new,
                  # what this press asked Egeria to add: all of it for a new report; None when a reused report could not be read
                  "added": len(annotations) if not reused else (0 if nothing_new else (None if held is None else pending)),
@@ -724,6 +732,31 @@ class EgeriaFileSystemSurveyor:
             )
 
         return {"filesystem_guid": fs_guid, **proof}
+
+    def _stale_layout_results(self, report_guid: str, annotations: list, held: dict[int, str]) -> dict[int, str]:
+        """{index: GUID} of the layout results the report holds that do not say what this publish says. A report that
+        cannot be read makes every one of them stale: unknown is not "up to date"."""
+        from resource_explorer.surveyors.survey_report import AnnotationType
+
+        mine = {i: g for i, g in held.items()
+                if getattr(annotations[i], "annotation_type", None) == AnnotationType.DIRECTORY_STRUCTURE}
+        if not mine:
+            return {}
+        there = {a.get("guid"): a for a in self._report_annotations(report_guid) or []}
+        return {i: g for i, g in mine.items()
+                if (there.get(g) or {}).get("json_properties") != annotations[i].json_properties
+                or (there.get(g) or {}).get("conformance_score") != annotations[i].conformance_score}
+
+    def _update_layout_results(self, annotations: list, names: list[str], stale: dict[int, str]) -> None:
+        """Bring each stale layout result up to date where it is, by GUID: the next Publish applies the current choice, for
+        the same walk too. The qualifiedName stays the one it was created with."""
+        for i, guid in stale.items():
+            props = {k: v for k, v in self._build_annotation_props(annotations[i], names[i]).items() if k != "qualifiedName"}
+            try:
+                self._discovery.update_annotation(guid, {"class": "UpdateElementRequestBody", "mergeUpdate": True,
+                                                         "properties": props})
+            except Exception as exc:  # noqa: BLE001 -- the read-back that follows finds it unchanged and says so
+                log.warning("layout result %s could not be updated: %s", guid, exc)
 
     def _annotation_names(self, annotations: list, fs_slug: str, surveyed_at: str) -> list[str]:
         """The published name of each annotation, in order: the names `_create_annotations` gives them."""
