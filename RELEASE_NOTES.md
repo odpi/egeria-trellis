@@ -101,8 +101,9 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 - **pyegeria 6.3.17 or later is required** by Resource Explorer, Egeria Advisor and Studio. Run `uv sync` from the
   workspace root.
 - **Publish Lakehouse and BIDS layouts again** if you published them with an earlier pyegeria. On the file system's
-  Assessment page, open Layout conformance and press Publish to Egeria, then run Egeria's folder survey. Until you do,
-  Egeria goes on checking the older layout, which reports problems that aren't there.
+  Assessment page, under Layout profiles, press Publish to Egeria, then run Egeria's folder survey. Until you do, Egeria
+  goes on checking the older layout. The older Lakehouse layout reports problems that aren't there, and the older BIDS
+  layout misses real ones, because it checks only the files the top folder must have.
 - **Give administrators and curators their groups in Egeria.** Resource Explorer no longer takes a role from the Portal.
   Add people to the security groups `ResourceExplorerAdmins` and `ResourceExplorerCurators`; everyone else is a user. The
   role is read at sign-in, so people who are signed in must sign in again.
