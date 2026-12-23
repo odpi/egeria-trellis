@@ -452,7 +452,8 @@ def pending_for_report(registry, slug: str, report_guid: str) -> list[str]:
         for want in r["sends"]:          # a layout's result is updated in place, so holding another form of it is not enough
             loc = f"{r['locator']}#{want['id']}"
             d = (proofs.get(loc) or {}).get("detail") or {}
-            if loc not in held or (d.get("detail_level"), str(d.get("value"))) != (want["detail"], str(want["score"])):
+            if loc not in held or (d.get("detail_level"), str(d.get("value")), d.get("layout_version")) != (
+                    want["detail"], str(want["score"]), want["version"]):
                 out.append(loc)
     return out
 
@@ -948,7 +949,8 @@ def record_proofs(registry, slug: str, sent: list[dict], *, report_guid: str, cu
             element_guid=s.get("guid") or "", target_guid=report_guid or "", qualified_name=s.get("qualified_name", ""),
             detail={"value": s.get("value"), "unit": s.get("unit", ""), "as_of": s.get("as_of", ""),
                     "type": s.get("type", ""), "route": s.get("route", ""),
-                    **({"detail_level": s["detail_level"]} if s.get("detail_level") else {}),
+                    **({"detail_level": s["detail_level"], "layout_version": s.get("layout_version", "")}
+                       if s.get("detail_level") else {}),
                     "why": "" if found else (s.get("why") or "the report read did not show this annotation")},
             recorded_by=recorded_by, read_at=s.get("read_at") or _now())
     return {"sent": len(sent), "read_back": read_back}

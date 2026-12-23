@@ -184,8 +184,8 @@ def test_a_private_layouts_name_is_in_no_field(world, monkeypatch):
 # ── what is not sent, and why ──
 
 @pytest.mark.parametrize("state, words", [
-    (file_reach.EGERIA, layout_result.EGERIA_SURVEYS_WORDS), (file_reach.EXPECTED, layout_result.EGERIA_SURVEYS_WORDS),
-    (file_reach.CONNECTION_BROKEN, layout_result.EGERIA_SURVEYS_WORDS), (file_reach.MOUNTS_UNKNOWN, layout_result.SET_MAPPING_WORDS),
+    (file_reach.EGERIA, layout_result.EGERIA_SURVEYS_WORDS), (file_reach.EXPECTED, layout_result.EGERIA_EXPECTED_WORDS),
+    (file_reach.CONNECTION_BROKEN, layout_result.CONNECTION_BROKEN_WORDS), (file_reach.MOUNTS_UNKNOWN, layout_result.SET_MAPPING_WORDS),
     (file_reach.NOT_CHECKED, layout_result.CHECK_REACH_WORDS), (file_reach.UNDECIDED, layout_result.CHECK_REACH_WORDS),
     (file_reach.REMOTE, layout_result.S3_WORDS), (file_reach.REMOTE_UNREACHABLE, layout_result.S3_WORDS),
     (file_reach.NOBODY, "the nobody sentence"), (file_reach.LAB, None), (file_reach.LAB_UNREADABLE, None)])
@@ -338,6 +338,24 @@ def test_paths_then_summary_for_the_same_walk_leaves_one_result_with_no_path(wor
     press()
     assert "copy_of_dp" in json.dumps(eg.layouts()) and len(eg.layouts()) == 1
     assert world.choose("keep")["choice_note"] == layout_result.KEEP_AFTER_WORDS
+
+
+def test_a_new_layout_version_with_the_same_score_waits_to_be_published(world, publisher, monkeypatch):
+    eg, press = publisher
+    guid = press()["report_guid"]
+    assert pt.pending_for_report(world.registry, SLUG, guid) == []
+    real = layout_result.plan
+
+    def newer(*a, **k):
+        p = real(*a, **k)
+        p.sends = [({**b, "version": "9.9.9"}, f, t) for b, f, t in p.sends]
+        return p
+    monkeypatch.setattr(layout_result, "plan", newer)
+    assert pt.pending_for_report(world.registry, SLUG, guid) == [f"{LOC}#{PROFILE}"]
+    press()
+    (only,) = eg.layouts()
+    assert json.loads(only["jsonProperties"])["layoutVersion"] == "9.9.9"
+    assert pt.pending_for_report(world.registry, SLUG, guid) == []
 
 
 def test_an_update_egeria_does_not_take_is_never_said_to_be_there(world, publisher, monkeypatch):

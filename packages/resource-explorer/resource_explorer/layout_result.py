@@ -29,6 +29,8 @@ SENDS_FOR = frozenset({file_reach.RE_ONLY, file_reach.EGERIA_CANNOT})
 
 S3_WORDS = "not available for S3 storage yet"
 EGERIA_SURVEYS_WORDS = "Egeria surveys this folder, so the layout result there is Egeria's own"
+EGERIA_EXPECTED_WORDS = "Egeria is expected to survey this folder · run its folder survey for the layout result"
+CONNECTION_BROKEN_WORDS = "Egeria's connection to this folder is broken · fix it, then run its folder survey"
 NOT_KNOWN_WORDS = "Not known whether Egeria can survey this folder"
 SET_MAPPING_WORDS = f"{NOT_KNOWN_WORDS} · set the folder mapping (mount_map) and check again"
 CHECK_REACH_WORDS = f"{NOT_KNOWN_WORDS} · check again who can read it"
@@ -61,7 +63,7 @@ class Plan:
 
     def wanted(self) -> list[dict]:
         """What Egeria should hold of each layout that goes: compared with the proofs to say what a Publish would change."""
-        return [{"id": b["profile_id"], "detail": record.SUMMARY if too_many else self.detail,
+        return [{"id": b["profile_id"], "version": str(b.get("version") or ""), "detail": record.SUMMARY if too_many else self.detail,
                  "score": record.percent(float(b["score"]), int(b.get("findings_total") or 0))} for b, _f, too_many in self.sends]
 
 
@@ -92,8 +94,10 @@ def _blocked_by_reach(registry, fs) -> tuple[str, str]:
         return S3_WORDS, fork.state
     if fork.state in SENDS_FOR:
         return "", fork.state
-    if fork.state in (file_reach.EGERIA, file_reach.EXPECTED, file_reach.CONNECTION_BROKEN):
-        return EGERIA_SURVEYS_WORDS, fork.state
+    egeria_leads = {file_reach.EGERIA: EGERIA_SURVEYS_WORDS, file_reach.EXPECTED: EGERIA_EXPECTED_WORDS,
+                    file_reach.CONNECTION_BROKEN: CONNECTION_BROKEN_WORDS}
+    if fork.state in egeria_leads:
+        return egeria_leads[fork.state], fork.state
     if fork.state == file_reach.MOUNTS_UNKNOWN:
         return SET_MAPPING_WORDS, fork.state
     if fork.state in (file_reach.NOT_CHECKED, file_reach.UNDECIDED):
@@ -238,6 +242,7 @@ def annotations(registry, slug: str, row: dict, result: dict | None, *, walk_run
                               scope=p.scope)
         measure = measure_of(row["measure"], block["profile_id"])
         rows.append({**row, "measure": measure, "locator": f"{row['analysis_id']}/{measure}", "value": a.conformance_score,
-                     "unit": "score", "as_of": p.walk_run, "detail_level": a.json_properties["detail"]})
+                     "unit": "score", "as_of": p.walk_run, "detail_level": a.json_properties["detail"],
+                     "layout_version": str(block.get("version") or "")})
         anns.append(a)
     return rows, anns
