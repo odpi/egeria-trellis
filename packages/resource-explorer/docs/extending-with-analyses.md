@@ -498,6 +498,12 @@ private layout's name is never sent. Each layout has one result in Egeria, and t
 walk too: Summary after Findings with paths takes the paths out of the current result, though they stay in Egeria's history.
 The code is `layout_result.py` and `layout_result_record.py`; the step's own annotation, which names files, is never sent.
 
+**A folder in S3 storage** is made in Egeria from its "Amazon S3 Folder" template (Egeria 6.4), with the names OpenLineage
+uses: `namespacePath` is `s3://<bucket>`, `resourceName` is the folder with no slash at either end, or `/` for a whole
+bucket. An entry that is already there is used: one attached before this template, or one made from a lineage event. The
+same bucket and folder on two different servers can't be told apart in Egeria, so the second is refused. Its layout result
+is sent like that of any other folder Egeria can't survey.
+
 **File systems publish their chosen measures (2026-10-29).** The owner ruled on 2026-10-28 that a file system's
 measures wait for a survey report of RE's own for file systems; the Files steps built it (#905), and the wait is lifted.
 

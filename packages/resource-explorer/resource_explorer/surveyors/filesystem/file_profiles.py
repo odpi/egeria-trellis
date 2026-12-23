@@ -139,6 +139,8 @@ def csv_asset_qualified_name(file_system_name: str, canonical_path: str) -> str:
 
 #: The type of the file system's root folder in Egeria (the "File System Directory" template's element).
 ROOT_FOLDER_TYPE = "FileFolder"
+#: What it may be: a folder in S3 storage is a DataFolder (the "Amazon S3 Folder" template's element).
+ROOT_FOLDER_TYPES = (ROOT_FOLDER_TYPE, "DataFolder")
 
 
 class FileSystemNameUnknown(RuntimeError):
@@ -746,10 +748,15 @@ def pyegeria_port_class():
             if not is_guid_reference(guid):
                 raise FileSystemNameUnknown("its root folder is not attached in Egeria")
             self._enter()
-            read = self._surveyor_for(fs_entity)._read_back_by_guid(guid, expect_type=ROOT_FOLDER_TYPE)
+            from resource_explorer.surveyors.filesystem.egeria_filesystem_surveyor import EgeriaFileSystemSurveyor as Surveyor
+
+            read = self._surveyor_for(fs_entity)._read_back_by_guid(guid, expect_type=ROOT_FOLDER_TYPES)
             if not read.get("matched"):
                 raise FileSystemNameUnknown(f"its root folder could not be read back: {read.get('why') or 'no match'}")
             canonical = (fs_entity.canonical_mount_point or fs_entity.local_mount_point).rstrip("/")
+            s3 = Surveyor._s3(fs_entity)
+            if s3 and read.get("qualified_name") == Surveyor.s3_folder_qualified_name(s3):
+                return fs_entity.slug      # an S3 folder's name carries no file system name: the one its data files are given
             name = file_system_name_from_root(read.get("qualified_name", ""), canonical)
             if not name:
                 raise FileSystemNameUnknown(

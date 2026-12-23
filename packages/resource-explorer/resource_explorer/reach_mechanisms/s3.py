@@ -148,8 +148,27 @@ class S3Settings:
 
     @property
     def location(self) -> str:
-        """s3://bucket/root, the file system's path in the words a person reads (and the FileFolder's pathName)."""
+        """s3://bucket/root, the file system's path in the words a person reads (and its folder's pathName in Egeria)."""
         return f"s3://{self.bucket}/{self.root}".rstrip("/")
+
+    @property
+    def namespace(self) -> str:
+        """The folder's namespacePath in Egeria: the bucket, as OpenLineage names it (always s3, never s3a)."""
+        return f"s3://{self.bucket}"
+
+    @property
+    def resource_name(self) -> str:
+        """The folder's resourceName in Egeria: the prefix with no slash at either end, or "/" for the whole bucket. With
+        `namespace` this is a dataset's identity in OpenLineage (its ObjectStorageDatasetExtractor), so an entry made here
+        and one made from a lineage event are the same entry."""
+        return self.root.strip("/") or "/"
+
+    @property
+    def store(self) -> str:
+        """Which S3 service this is, for telling two apart: "" for Amazon's own, else the endpoint without its scheme."""
+        host = self.endpoint_url.lower().partition("://")[2] or self.endpoint_url.lower()
+        host = host.rstrip("/")
+        return "" if host.partition("/")[0].partition(":")[0].endswith(".amazonaws.com") else host
 
     def credential_name(self) -> str:
         """Who RE is to the bucket, in the reach sentence. Never the secret, never the whole key id."""
