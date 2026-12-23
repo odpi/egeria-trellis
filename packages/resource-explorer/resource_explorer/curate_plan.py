@@ -41,6 +41,7 @@ this file for real is an open design question — not resolved by that fix.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -476,6 +477,10 @@ NEEDS_READ_BACK = "needs read-back"
 FINISHED_STATES = ("done", "failed", NEEDS_READ_BACK)
 
 
+#: The duration in a finished refresh step's detail (`catalogue_commit` writes it: "... · took 87 s").
+REFRESH_TOOK = re.compile(r"· took (\d+) s\b")
+
+
 class Curations:
     """Append-only record of each Catalogue → press: who, when, what was
     selected, what the manifest said it would write, and how each step went.
@@ -593,6 +598,19 @@ class Curations:
                 "SELECT * FROM resource_curation WHERE entity_type = ? AND entity_slug = ? ORDER BY requested_at DESC",
                 (entity_type, slug)).fetchall()
         return [self._decode(r) for r in rows]
+
+    def last_refresh_seconds(self) -> int | None:
+        """How long Egeria's cataloger took the last time a database publish waited for it, from the finished refresh step
+        of the newest publishes of any database (the refresh covers them all); None when none of them says."""
+        with self._conn() as conn:
+            rows = conn.execute("SELECT steps FROM resource_curation WHERE entity_type = 'database' "
+                                "ORDER BY requested_at DESC LIMIT 20").fetchall()
+        for row in rows:
+            for s in json.loads(row["steps"] or "[]"):
+                took = REFRESH_TOOK.search(s.get("detail") or "") if s.get("name") == "refresh" else None
+                if took:
+                    return int(took.group(1))
+        return None
 
     def set_step(self, cid: str, name: str, state: str, detail: str = "", more: str = "") -> None:
         """Record a step's state. `more` is the long tail of Egeria's own message, kept apart so

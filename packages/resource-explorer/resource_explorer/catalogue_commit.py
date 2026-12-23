@@ -1298,6 +1298,8 @@ def build_preview(registry, slug: str, view: dict, gateway: CatalogueGateway | N
     caller (`parts_access`); one not permitted is held with "not permitted · <reason>" and the rest proceed. The
     press (`start_commit`) builds this same preview, so what the panel shows is what the commit does. An anonymous
     viewer is not checked part by part: no commit can start without a sign-in (`start_commit` refuses first)."""
+    from resource_explorer.curate_plan import Curations
+
     db_entity = db_entity or registry.get_database(slug, allow_unreadable=True)
     if gateway is not None and not isinstance(gateway, PreviewReads):
         gateway = PreviewReads(gateway)
@@ -1617,6 +1619,7 @@ def build_preview(registry, slug: str, view: dict, gateway: CatalogueGateway | N
     return {
         "can_commit": not blockers,
         "button": label,
+        "last_refresh_s": Curations(registry).last_refresh_seconds(),   # None: no publish has measured one yet
         "blockers": blockers,
         "blocked_schemas": sorted(blocked_names),
         "blocked_notes": [r["text"] for r in leave if r.get("blocked")],
@@ -3429,6 +3432,7 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
         cur.set_step(curation_id, "refresh", "skipped", "no target to refresh")
     else:
         before = _try_status(gateway)
+        cur.set_step(curation_id, "refresh", "running")
         t_start = time.monotonic()
         log.info("catalog commit %s: asking the daemon to refresh %s (status %s)", curation_id,
                  getattr(before, "name", "") or "the cataloger connector", (before.status if before else "") or "unreadable")
@@ -3449,14 +3453,15 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
                          f"timed out after {took:.0f} s (connector status {', '.join(seen) or 'unreadable'})" if timed_out else "refused", first)
                 _fail_step(cur, curation_id, "refresh", exc)
         else:
-            log.info("catalog commit %s: refresh finished in %.0f s", curation_id, time.monotonic() - t_start)
+            took_s = max(1, round(time.monotonic() - t_start))
+            log.info("catalog commit %s: refresh finished in %d s", curation_id, took_s)
             after = _try_status(gateway)
             t0 = (before.last_refresh_time if before else "") or ""
             t1 = (after.last_refresh_time if after else "") or ""
             if t0 and t1 and t1 != t0:
                 cur.set_step(curation_id, "refresh", "done",
                              f"refreshed · connector time moved {_stamp(t0)} → {_stamp(t1)} "
-                             "(the JDBC cataloger connector's own time, not a schema's)")
+                             f"(the JDBC cataloger connector's own time, not a schema's) · took {took_s} s")
             else:
                 why = ("the connector's status could not be read before and after, so a move cannot be shown"
                        if not (t0 and t1) else "the connector's last refresh time did not move on the status read")

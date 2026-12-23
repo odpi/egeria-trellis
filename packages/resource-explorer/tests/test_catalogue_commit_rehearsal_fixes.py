@@ -195,6 +195,28 @@ def test_the_refresh_step_reads_refreshed_only_when_the_connector_time_moved(wor
     assert r["state"] == "done" and r["detail"].startswith("refreshed · connector time moved")
 
 
+def test_the_refresh_says_it_is_running_and_the_next_preview_gives_how_long_it_took(world, fake, monkeypatch):
+    from resource_explorer.curate_plan import Curations
+
+    records = Curations(world["registry"])
+    assert records.last_refresh_seconds() is None, "nothing measured yet: nothing is said"
+    clock = [1000.0]
+    monkeypatch.setattr(cc.time, "monotonic", lambda: clock[0])
+    seen, real = [], fake.refresh_connector
+
+    def slow(*args, **kwargs):
+        seen.append(step(records.latest("database", "db"), "refresh")["state"])
+        clock[0] += 87
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(fake, "refresh_connector", slow)
+    choose(world, "sales", "catalogue")
+    _, rec = press(world, fake, refresh=True)
+    assert seen == ["running"]
+    assert step(rec, "refresh")["detail"].endswith("took 87 s")
+    assert records.last_refresh_seconds() == 87
+
+
 def test_the_refresh_step_says_requested_when_the_time_did_not_move(world, fake):
     fake.refresh_moves_time = False
     choose(world, "sales", "catalogue")

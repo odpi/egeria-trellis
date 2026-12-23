@@ -879,11 +879,26 @@ function surveyRunningHtml(rec, st) {
     · <span data-scope-checking-every>checking every ${SURVEY_CHECK_S} s</span></div>`;
 }
 
+/** How long Egeria's last refresh took, in words; '' when no publish has measured one. */
+export const lastRefreshWords = (s) => (Number(s) > 0
+  ? `the last refresh took about ${s < 60 ? `${Math.max(5, Math.round(s / 5) * 5)} seconds` : s < 115 ? `${Math.round(s / 10) * 10} seconds` : `${Math.round(s / 60)} minutes`}` : '');
+
+/** Beside the tick box: what the refresh covers, how long the last one took when known, and what happens without it. */
+const refreshHelp = (s) => `Egeria refreshes everything it catalogs${lastRefreshWords(s) ? `; ${lastRefreshWords(s)}` : ''}. Without this, the tables and columns arrive on Egeria's next regular refresh.`;
+
+/** The refresh step while it runs: what Egeria is doing, how long it took last time when that is known, and that the page
+ *  can be left (the publish runs on the server, and the page shows its newest one on return). */
+function refreshRunningHtml(lastS) {
+  const last = lastRefreshWords(lastS);
+  return `<div data-scope-step-hint data-scope-refresh-hint class="text-provenance text-ink">Egeria is refreshing all the databases and schemas it catalogs, not only this one.${
+    last ? ` ${last.charAt(0).toUpperCase()}${last.slice(1)}.` : ''} You can leave this page: the publish carries on.</div>`;
+}
+
 /** The steps of the curation record as a numbered list: one line each (number, glyph, two-word label,
  *  state word); the running step in normal weight and the rest muted; a failed step gets a left-edge
  *  rule and its first sentence at once; every other sentence is behind "details". The state words and
  *  details are the record's, which the server writes from rows, never a guess. */
-export function commitStepsHtml(rec) {
+export function commitStepsHtml(rec, { lastRefreshS = null } = {}) {
   if (!rec) return '';
   const steps = rec.steps || [];
   const cur = currentStep(rec);
@@ -898,7 +913,8 @@ export function commitStepsHtml(rec) {
     const failed = st.state === 'failed' || st.state === NEEDS_READ_BACK || st.state === PARTLY_SENT;   // each leads with their first sentence
     const running = st === cur;
     const first = failed ? ` <span data-scope-step-first>${esc(bare(st))}</span>` : (bare(st) ? moreHtml(bare(st)) : '');
-    const hint = running && st.name === 'survey' && st.state === 'submitted' ? surveyRunningHtml(rec, st) : '';
+    const hint = running && st.name === 'survey' && st.state === 'submitted' ? surveyRunningHtml(rec, st)
+      : running && st.name === 'refresh' && st.state === 'running' ? refreshRunningHtml(lastRefreshS) : '';
     return `<li data-scope-commit-step="${esc(st.name)}" data-state="${esc(st.state)}" class="${failed ? 'border-l-[3px] border-l-ink pl-[4px] text-ink' : running ? 'text-ink' : 'text-ink-muted'} text-provenance">
       <span class="tnum">${i + 1}.</span> ${STEP_GLYPH[st.state] ? `${glyphSpan(STEP_GLYPH[st.state])} ` : ''}${esc(STEP_LABEL[st.name] || st.name)} · ${esc(st.state)}${first}${st.name === 'data_values' ? matchAgainHtml(st.detail) : ''}${detailsHtml(st.more, 'data-scope-step-details')}${hint}</li>`;
   }).join('');
@@ -991,13 +1007,13 @@ export function commitPanelHtml(preview, me, ui, declared = true, view = null) {
         <button type="button" data-scope-commit-btn ${off ? dis(reason) : ''} class="rounded-sm border border-accent bg-accent px-s3 py-[6px] text-resource font-semibold text-chrome ${off ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}">${esc(preview.button || 'Publish')}</button>
         ${off ? `<span data-scope-commit-why class="text-right text-caveat text-ink">⚠ ${esc(reason)}</span>` : ''}
         ${collisions}${blockers}${alsoBlocked}
-        <label class="flex min-w-0 max-w-full cursor-pointer items-start gap-[4px] break-words text-right text-caveat text-ink"><input type="checkbox" data-scope-refresh-now checked ${me ? '' : 'disabled'}> refresh Egeria's cataloger now (about 16 s; RE never restarts a connector)</label>
+        <label class="flex min-w-0 max-w-full cursor-pointer items-start gap-[4px] break-words text-right text-caveat text-ink"><input type="checkbox" data-scope-refresh-now checked ${me ? '' : 'disabled'}> <span>refresh Egeria's cataloger now<span data-scope-refresh-help class="block text-provenance text-ink-muted">${refreshHelp(preview.last_refresh_s)}</span></span></label>
         ${surveyAgainHtml(preview, me)}
       </div>
     </div>
     <div class="mt-s1 text-caveat" data-scope-goes-out></div>
     ${sent}
-    ${commitStepsHtml(ui && ui.rec)}
+    ${commitStepsHtml(ui && ui.rec, { lastRefreshS: preview.last_refresh_s })}
     ${ui && ui.last ? lastCommitHtml(ui.last) : ''}
     <div class="mt-s1 text-caveat"><button type="button" data-scope-read-back ${me ? '' : dis(signInReason)} class="${me ? 'cursor-pointer text-accent-ink underline' : 'opacity-60 text-ink-muted'} bg-transparent p-0">Read Egeria again</button></div>
     <div data-scope-commit-status class="mt-s1 text-provenance text-ink-muted"></div>
@@ -1155,7 +1171,7 @@ async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshSco
   };
   const paintSteps = () => {
     const old = host.querySelector('[data-scope-commit-steps]');
-    const html = commitStepsHtml(commitUi && commitUi.rec);
+    const html = commitStepsHtml(commitUi && commitUi.rec, { lastRefreshS: preview.last_refresh_s });
     if (old) old.outerHTML = html; else host.querySelector('[data-scope-commit-panel]').insertAdjacentHTML('beforeend', html);
     bindCheckAgain();
   };
