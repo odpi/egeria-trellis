@@ -156,6 +156,13 @@ def in_flight_words(existing: dict, slug: str, press: str) -> str:
             "only one is read at a time. Press again when it has finished.")
 
 
+def others_publish_words(existing: dict) -> str:
+    """Why a Publish is refused while another person's is going: whose it is, and that this person's did not go."""
+    who = existing.get("requested_by") or "someone else"
+    return (f"{who}'s Publish is already going on this file system. Yours was not sent: your own rating and notes go only "
+            "with your own Publish. Press Publish again when it has finished.")
+
+
 def _open_activity(registry, slug: str, press: str, by: str, target: dict | None = None) -> str:
     """The press's one activity row, opened 'running' ("queued"); the run writes its end on this same row."""
     from resource_explorer.activity_logger import _now
@@ -199,8 +206,10 @@ def enqueue(registry, slug: str, press: str, *, publish: bool = False, content: 
     A chain (CHAIN_PRESSES: a stage's survey, Derive) is ALWAYS queued, never None: it must outlive the page. Where one of
     its steps needs the person's session it is held as for a single press when this process can; where it cannot, the
     chain is queued without it and that step says so when its turn comes (filesystem_chain), the rest still running. A
-    second press of the SAME chain (or of Publish) while it is in flight answers that run (`status: "running"`, its activity id) rather
-    than starting another; anything else in flight on the file system is the 409, as for any press."""
+    second press of the SAME chain while it is in flight answers that run (`status: "running"`, its activity id) rather
+    than starting another, and so does the same person's second Publish. Another person's Publish is the 409, naming whose
+    is running: a Publish sends the presser's own rating and notes, so theirs would not be in it. Anything else in flight
+    on the file system is the 409, as for any press."""
     from fastapi import HTTPException
 
     from resource_explorer import presser_hold, run_queue
@@ -263,6 +272,9 @@ def enqueue(registry, slug: str, press: str, *, publish: bool = False, content: 
             presser_hold.release(run_id)
         existing = out["existing"]
         t = existing.get("target_decoded") or {}
+        if (press == "publish" and t.get("slug") == slug and t.get("press") == press
+                and (existing.get("requested_by") or "") != by):
+            raise HTTPException(status_code=409, detail=others_publish_words(existing))
         if ((is_chain or press == "publish") and t.get("slug") == slug and t.get("press") == press
                 and (t.get("stage") or "") == (target.get("stage") or "") and existing.get("result_ref")):
             # The same chain, or Publish, is already going: the press shows that run, never a second one.

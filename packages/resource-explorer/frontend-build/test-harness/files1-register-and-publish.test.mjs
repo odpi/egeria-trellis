@@ -344,6 +344,29 @@ test('coming back to a Publish still going shows it and starts nothing', async (
   assert.equal(host.querySelector('[data-fs-publish-go]').disabled, false);
 });
 
+test("someone else's Publish is followed as theirs, and never said to have sent yours", async () => {
+  const theirs = (row) => ({ ...row, summary: row.summary.replace('dan', 'ann'), detail: JSON.stringify({ ...JSON.parse(row.detail), by: 'ann' }) });
+  const failed = theirs(ROW('error', 'Publish · by dan · refused', { stage: 'finished', error: 'Egeria is unreachable' }));
+  for (const [end, words] of [[theirs(DONE), /ann's Publish: data classes: 1 published/], [failed, /ann's Publish: not published · Egeria is unreachable/]]) {
+    const activity = { running: [theirs(GOING)], entries: [end] };
+    const { host, document } = await publishBand({ activity, rootStates: [{ state: 'attached', guid: 'g', read_back_at: '2026-10-20T14:05:09' }] });
+    await tick(80);
+    const fb = text(host.querySelector('[data-publish-feedback]'));
+    assert.match(fb, words);
+    assert.match(fb, /your own rating and notes go only with your own Publish/);
+    assert.doesNotMatch(fb, /root folder confirmed/);
+    assert.equal(document.querySelector('[data-publish-failure]'), null, 'their failures are not offered to you to retry');
+    assert.equal(host.querySelector('[data-fs-publish-go]').disabled, false, 'and yours can be pressed');
+  }
+});
+
+test("a press refused because someone else's Publish is going says yours was not sent", async () => {
+  const { host } = await publishBand({ activity: { entries: [] }, attach: (err) => err(409, "ann's Publish is already going on this file system. Yours was not sent.") });
+  host.querySelector('[data-fs-publish-go]').click();
+  await tick(80);
+  assert.match(text(host.querySelector('[data-publish-feedback]')), /not published · ann's Publish is already going.*Yours was not sent/);
+});
+
 test('a queued Publish that fails says why, and can be pressed again', async () => {
   const { host } = await publishBand({ attach: (err, ok) => ok({ status: 'started', activity_id: 'pub-1' }),
     activity: { entries: [ROW('error', 'Publish · by dan · refused', { stage: 'finished', error: 'Egeria is unreachable' })] } });
