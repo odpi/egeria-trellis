@@ -35,7 +35,7 @@ import { matchAgainHtml } from '/static/next/stages/match-again.js';
 import { followPress, findRunningPublish, pressLineOf, detailOf, QUEUE_WORDS } from '/static/next/fs-press-queue.js';
 import { setTabSummary } from '/static/next/stages/curate-tabs.js';
 import { holdPress, onePublishOn, runAfterReport, sequenceRunning, startOnePublish, followOnePublish,
-  findRunningOnePublish } from '/static/next/stages/one-publish.js';
+  findRunningOnePublish, someoneElses } from '/static/next/stages/one-publish.js';
 import {
   state, esc, $, ensureRailShowing, copyAsEvidence, openCurrentInvestigationStage, openCurate,
 } from '/static/next/app.js';
@@ -930,14 +930,15 @@ export function renderPublishRepo(hosts, slug) {
       g2.querySelector('[data-publish-gate-goto]').addEventListener('click', () => openCurate({ tab: 'curate_contents' }));
     };
     /** T71-6 S3b: follow the one Publish's server run to its end, then re-read what it wrote, as the press did. */
-    const followServer = (activityId, fromRow = false) => followOnePublish(slug, activityId, {
+    const followServer = (activityId, fromRow = false, whose = '') => followOnePublish(slug, activityId, {
       doc: dEl.ownerDocument,
+      whose,
       onEnd: async ({ detail, words, failed }) => {
-        if (detail.report_gate === 'context_required') { await drawGate(); return; }
+        if (!whose && detail.report_gate === 'context_required') { await drawGate(); return; }
         let st = null;
         try { st = await reread(); } catch { /* the line says what happened */ }
         dEl.ownerDocument.dispatchEvent(new CustomEvent('re:published', { detail: { slug } }));
-        if (failed) {
+        if (failed && !whose) {                 // someone else's failure is said on the line; its retry is theirs
           const parts = detail.parts || {};
           const items = ((parts.report && parts.report.failures) || []).map((w) => ({ what: 'publish', word: w }));
           const fp = detail.failed_part;
@@ -953,7 +954,7 @@ export function renderPublishRepo(hosts, slug) {
         if (!row || sequenceRunning(slug) || !dEl.isConnected) return;
         const g = dEl.querySelector('[data-publish-go]');
         if (g) { g.dataset.pending = '1'; g.disabled = true; }
-        followServer(row.id);
+        followServer(row.id, false, someoneElses(row, whoAmI()));
       }).catch(() => { /* nothing running is found on the next draw */ });
     }
     const press = async (withoutProject, fromRow = false) => {
@@ -971,11 +972,14 @@ export function renderPublishRepo(hosts, slug) {
       feedback.title = PUBLISH_SENTENCE;
       gate.innerHTML = '';
       if (fromRow) tellRow(cue('running', 'publishing'));
+      let asked = false;                        // the one Publish was asked for and not answered yet
       try {
         if (sequence) {
           // T71-6 S3b: the three parts run on the server; this page only follows. `not_queued`: this Resource Explorer
           // cannot keep the session for a queued run, so the page runs them, as before, and says leaving stops them.
+          asked = true;
           const started = await startOnePublish(slug, { withoutProject });
+          asked = false;
           if (started && started.status !== 'not_queued' && started.activity_id) {
             await followServer(started.activity_id, fromRow);
             return;
@@ -1010,6 +1014,14 @@ export function renderPublishRepo(hosts, slug) {
         }
         try { await reread(); } catch { /* the failure below is what matters */ }
         dEl.ownerDocument.dispatchEvent(new CustomEvent('re:published', { detail: { slug } }));
+        if (asked && err.status === 409) {
+          // Another person's Publish is going: this one was not sent, and nothing of it ran.
+          const f = dEl.querySelector('[data-publish-feedback]');
+          if (f) f.innerHTML = cue('partial', err.message);
+          if (fromRow) tellRow(cue('partial', 'not sent', err.message));
+          if (!sequenceRunning(slug)) { setTabSummary('curate_describe', 'sequence', err.message); holdPress(false); }
+          return;
+        }
         if (err.status !== 409) {
           // A failure is a pop-up (owner, 2026-10-11) AND a persistent cue below (a pop-up disappears).
           showPublishFailure(dEl.ownerDocument, [{ what: 'publish', word: err.status === 403 ? `not permitted · ${err.message}` : `not published · ${err.message}` }],
