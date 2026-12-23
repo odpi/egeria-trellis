@@ -729,7 +729,7 @@ def egeria_alone(egeria: EgeriaLayout, reason: str = "", reason_state: str = "")
 
 
 def _compare_specification(egeria: EgeriaLayout, root: str, walker, full_check, *, not_carried: list[dict],
-                           patterns: dict, profile_id: str) -> dict:
+                           patterns: dict, profile_id: str, required_folders: dict | None) -> dict:
     """A survey of a folder layout specification: paired with Resource Explorer's full check when both saw the same
     folder, else Egeria's findings on their own with the reason."""
     from resource_explorer import layout_full_check, layout_spec_compare
@@ -752,7 +752,7 @@ def _compare_specification(egeria: EgeriaLayout, root: str, walker, full_check, 
     except layout_full_check.NotRun as exc:
         return egeria_alone(egeria, FULL_CHECK_NEEDED_WORDS.format(reason=exc))
     return layout_spec_compare.result(egeria, checked, here, not_carried=not_carried, patterns=patterns,
-                                      profile_id=profile_id)
+                                      profile_id=profile_id, required_folders=required_folders)
 
 
 def _absent(state: str, **fmt) -> dict:
@@ -763,7 +763,7 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
             layout_qualified_name: str = "", template_now: str = "", re_kept_findings: list[dict] | None = None,
             not_carried: list[dict] | None = None, hints_for=None, walker=walk, re_check: dict | None = None,
             full_check=None, specification_not_carried: list[dict] | None = None, patterns: dict | None = None,
-            profile_id: str = "") -> dict:
+            profile_id: str = "", required_folders: dict | None = None) -> dict:
     """The comparison for one bound profile of one folder, or the state that says why there is none.
 
     `egeria` is `read_egeria` of the newest completed survey report (None when that report holds no layout check),
@@ -779,7 +779,7 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
     When Egeria listed fewer violations than it counted, a finding of Resource Explorer's that is not in the list is in
     `not_listed`, never in `disagreement`: Egeria may have found it too.
 
-    `specification_not_carried`, `patterns` (the profile's path patterns by id) and `profile_id` are for a survey of a
+    `specification_not_carried`, `patterns` (by id), `required_folders` (`Prepared`'s) and `profile_id` are for a survey of a
     folder layout specification only (`layout_spec_compare`); `not_carried`, `template_now` and the kept findings are for
     the older layout model only."""
     from resource_explorer import layout_full_check
@@ -800,7 +800,8 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
         return _absent(OTHER_LAYOUT, checked=egeria.layout_standard, ours=layout_qualified_name)
     if egeria.layout_model == "specification":
         return _compare_specification(egeria, root, walker, full_check, not_carried=specification_not_carried or [],
-                                      patterns=patterns or {}, profile_id=profile_id)
+                                      patterns=patterns or {}, profile_id=profile_id,
+                                      required_folders=required_folders)
     if not egeria.fingerprint:
         return _absent(FINGERPRINT_NOT_KEPT if egeria.fingerprint_not_kept else NO_FINGERPRINT)
     try:

@@ -184,6 +184,17 @@ class Prepared:
         return [n for t in [self.specification, *(base for _, base in self.bases)] if t is not None
                 for n in t.not_carried]
 
+    def required_folders(self) -> dict[str, list[str]]:
+        """Folder key -> the name patterns of the folders the specification (or one it extends) requires in it: Egeria
+        looks inside those even where it does not judge the rest of the folder."""
+        out: dict[str, list[str]] = {}
+        for t in [self.specification, *(base for _, base in self.bases)]:
+            folders = {s["key"]: s["namePattern"] for s in t.segments if s["segmentType"] == "directory"} if t else {}
+            for rule in t.rules if t else ():
+                if rule["kind"] == "required" and rule["segment"] in folders:
+                    out.setdefault(rule["folder"], []).append(folders[rule["segment"]])
+        return out
+
     def not_carried_words(self) -> list[str]:
         """What Egeria will not check, one plain sentence each. A folder it does not look inside is named by its path,
         not by its path pattern's id."""
@@ -565,13 +576,15 @@ def _spec_state(done) -> str:
 
 
 def _specification_gap_words(prep: Prepared) -> list[str]:
-    """What Egeria will not check under the specification model, one plain sentence each."""
-    spec = prep.specification
-    if spec is None:
+    """What Egeria will not check under the specification model, one plain sentence each, once: the profile's own and
+    those of the layouts it extends, which are published with it."""
+    if prep.specification is None:
         return prep.not_carried_words()
-    rest = [n for n in spec.not_carried if not (spec.not_judged and str(n.get("item")).endswith(" contents"))]
-    return ([f"{path}: {NOT_INSIDE_WORDS}" for path in spec.not_judged]
-            + [f"{n.get('item')}: {n.get('what')}" for n in rest])
+    specs = [prep.specification, *(base for _, base in prep.bases)]
+    folders = [f"{path}: {NOT_INSIDE_WORDS}" for t in specs for path in t.not_judged]
+    rest = [f"{n.get('item')}: {n.get('what')}" for t in specs for n in t.not_carried
+            if not (t.not_judged and str(n.get("item")).endswith(" contents"))]
+    return list(dict.fromkeys(folders + rest))
 
 
 def _guard(parts: dict, part: str, what: str, call):
