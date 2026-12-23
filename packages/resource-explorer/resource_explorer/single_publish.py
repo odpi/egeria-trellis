@@ -147,9 +147,10 @@ def send_with_publish(registry, entity_type: str, slug: str, asset_guid: str, pr
         # Sent is what the re-read plan says is in Egeria (or taken out of it), never what was queued. A change still
         # waiting is said whichever press queued it: otherwise the next press would say there was nothing to send.
         landed = sum(1 for i in items if i.get("row_id") in queued and i.get("state") in (ce.IN_EGERIA, ce.UNLINKED))
+        # The same for one Egeria refused: it is not sent again on its own, so every press names it, with why, until it
+        # is retried or removed on Describe.
         failed = [{"kind": i["kind"], "name": i["name"], "word": _waiting_word(i) if i["state"] == ce.PENDING else i["word"]}
-                  for i in items if i.get("state") in (ce.PENDING, ce.RETRYING)
-                  or (i.get("row_id") in queued and i.get("state") == ce.FAILED)]
+                  for i in items if i.get("state") in (ce.PENDING, ce.RETRYING, ce.FAILED)]
         failed += [{"kind": n["kind"], "name": n["name"], "word": f"not permitted · {n['reason']}"}
                    for n in res.get("not_permitted") or []]
         out["findable"] = {"queued": len(queued), "sent": landed, "to_send": res.get("to_send", 0), "failed": failed}

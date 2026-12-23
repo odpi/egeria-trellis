@@ -125,6 +125,22 @@ def test_a_tag_waiting_for_its_access_check_says_so(world, egeria, as_me, monkey
     assert (s["state"], s["detail"]) == (single_publish.PARTLY_SENT, f"tag sales: not sent yet · {why}")
 
 
+def test_a_tag_egeria_refused_is_named_on_every_press_until_it_is_removed(world, egeria, as_me, monkeypatch):  # noqa: F811
+    fake, r = _tag_only(world), world["registry"]
+    monkeypatch.setattr(ob, "_curation_refusal", lambda reg_, row: (
+        "not permitted · this zone is for curators" if row["element_kind"] in ce.KINDS else ""))
+    said = []
+    for _ in range(2):
+        _, rec = commit.press(world, fake, refresh=False)
+        s = commit.step(rec, "saved_items")
+        said.append(s["detail"])
+        assert s["state"] == single_publish.PARTLY_SENT
+    assert said[0] == said[1] and said[0].startswith("tag sales: not sent · not permitted · "), said
+    r.remove_resource_tag("database", "db", "sales")
+    _, rec = commit.press(world, fake, refresh=False)
+    assert commit.step(rec, "saved_items")["detail"] == "nothing saved to send" and not egeria.tag_links
+
+
 @pytest.mark.usefixtures("_zone_access_open")
 def test_a_file_systems_publish_sends_them_once_and_scoutings_press_sends_none(fs, egeria, monkeypatch):  # noqa: F811
     real = single_publish.send_with_publish

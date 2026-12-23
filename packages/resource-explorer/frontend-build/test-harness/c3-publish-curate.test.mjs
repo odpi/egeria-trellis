@@ -55,7 +55,7 @@ const RE_VIEW = (over = {}) => EGERIA_VIEW({ reach: RE, leads: RE.surveyor, surv
 
 // ── one name per action ─────────────────────────────────────────────────────────────────────────────────────────
 
-test("Curate's file system button is 'Publish', then 'Publish again', and asks attach-root for the saved items too", async () => {
+test("Curate's file system button is 'Publish', then 'Publish again', and asks attach-root for a queued run with the saved items", async () => {
   const calls = [];
   let root = { state: 'not_attached' };
   const { host } = await setUp(async (url, o = {}) => {
@@ -73,7 +73,7 @@ test("Curate's file system button is 'Publish', then 'Publish again', and asks a
   await tick(80);
   assert.equal(text(host.querySelector('[data-fs-publish-go]')), 'Publish again');
   const writes = calls.filter((c) => !c.startsWith('GET'));
-  assert.deepEqual(writes, ['POST /api/filesystems/loading_bay/attach-root {"send_saved_items":true}']);
+  assert.deepEqual(writes, ['POST /api/filesystems/loading_bay/attach-root {"send_saved_items":true,"queued":true}']);
 });
 
 const TABLE = (chosen) => ({ entity_type: 'filesystem', slug: 'loading_bay', chosen, press: 'chosen measures go inside the survey report',
