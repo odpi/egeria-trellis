@@ -118,6 +118,7 @@ EGERIA_PROPERTIES_CLASSES = {
     AnnotationType.FINGERPRINT:        "FingerprintAnnotationProperties",
     AnnotationType.RESOURCE_PROFILE:   "ResourceProfileAnnotationProperties",
     AnnotationType.RESOURCE_PROFILE_LOG: "ResourceProfileLogAnnotationProperties",
+    AnnotationType.DIRECTORY_STRUCTURE: "DirectoryStructureAnnotationProperties",
 }
 
 
@@ -151,6 +152,7 @@ SUBJECT_KINDS: dict[AnnotationType, str] = {
     AnnotationType.RESOURCE_MEASURE:         MEASURE,
     AnnotationType.RESOURCE_PROFILE:         MEASURE,
     AnnotationType.RESOURCE_PROFILE_LOG:     MEASURE,
+    AnnotationType.DIRECTORY_STRUCTURE:      MEASURE,
     AnnotationType.RESOURCE_PHYSICAL_STATUS: MEASURE,
     AnnotationType.FINGERPRINT:              MEASURE,
     AnnotationType.DATA_GRAIN:               MEASURE,
@@ -585,6 +587,11 @@ def build_annotation_props(ann, qualified_name: str) -> dict:
         ap = getattr(ann, "additional_properties", None) or {}
         if ap and (dimension or description or score is not None):
             props["additionalProperties"] = to_string_map(ap)
+
+    elif atype == AnnotationType.DIRECTORY_STRUCTURE:
+        score = getattr(ann, "conformance_score", None)
+        if score is not None:                      # never a made-up 0: no score, nothing sent
+            props["conformanceScore"] = int(score)
 
     elif atype == AnnotationType.DATA_CLASS:
         dc = getattr(ann, "candidate_data_class_names", [])

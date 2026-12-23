@@ -30,6 +30,7 @@ from resource_explorer.surveyors.survey_report import (
     ClassificationAnnotation,
     DataClassAnnotation,
     DataGrainAnnotation,
+    DirectoryStructureAnnotation,
     FingerprintAnnotation,
     QualityScoreAnnotation,
     RelationshipAnnotation,
@@ -68,6 +69,7 @@ FULL = {
         **_COMMON, value_count={"a": 2}, additional_properties={"k": "v"}),
     AnnotationType.RESOURCE_PROFILE_LOG: ResourceProfileLogAnnotation(
         **_COMMON, log_file="f.csv", additional_properties={"k": "v"}),
+    AnnotationType.DIRECTORY_STRUCTURE: DirectoryStructureAnnotation(**_COMMON, conformance_score=97),
 }
 
 #: Types where RE today sends a field Egeria 6.2 drops. Each fails strictly; fixing one turns its xfail into a

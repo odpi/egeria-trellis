@@ -41,7 +41,7 @@ def test_a_chosen_measure_rides_in_the_report_and_leaves_a_read_back_proof(api, 
     _re_led_walk(client, headers, registry, tmp_path)
     _fake_surveyor(monkeypatch, landed=None)
     _with_read_back(monkeypatch, found=True)
-    monkeypatch.setattr(pt, "annotations_for", lambda reg, slug, entity_type="database": _declared([ROW]))
+    monkeypatch.setattr(pt, "annotations_for", lambda reg, slug, entity_type="database", **k: _declared([ROW]))
     body = client.post("/api/filesystems/walkme/folder-survey/publish", headers=headers).json()
     assert body["published"] is True
     assert body["declared_measures"]["sent"] == 1 and body["declared_measures"]["read_back"] == 1
@@ -59,7 +59,7 @@ def test_a_measure_the_report_read_does_not_show_is_sent_not_read_back(api, regi
     _re_led_walk(client, headers, registry, tmp_path)
     _fake_surveyor(monkeypatch, landed=None)
     _with_read_back(monkeypatch, found=False)
-    monkeypatch.setattr(pt, "annotations_for", lambda reg, slug, entity_type="database": _declared([ROW]))
+    monkeypatch.setattr(pt, "annotations_for", lambda reg, slug, entity_type="database", **k: _declared([ROW]))
     body = client.post("/api/filesystems/walkme/folder-survey/publish", headers=headers).json()
     assert body["declared_measures"]["words"] == "0 of 1 declared measure read back"
     proof = pt.published_states(registry, "walkme", "filesystem")["fs_permissions/fs_permissions"]

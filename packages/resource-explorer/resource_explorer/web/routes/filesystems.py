@@ -1554,7 +1554,9 @@ def _publish_walk(registry, fs, sd: dict, slug: str, *, check_reach: bool = True
         # read back by name; a table that could not be read sends nothing and says so (`state: not_read`).
         from resource_explorer import publish_table
 
-        declared = publish_table.annotations_for(registry, slug, "filesystem")
+        # The walk this report is of: a layout result of any other walk stays (`layout_result`).
+        walk = (sd.get("walk_extensions") or {}).get("run_id") or sd.get("surveyed_at") or ""
+        declared = publish_table.annotations_for(registry, slug, "filesystem", walk_run=walk)
         published = surveyor.publish_step_annotations(fs, sd, registry, declared_measures=declared)
         out["declared_measures"] = _record_declared_proofs(registry, slug, published, _publisher())
         from resource_explorer.folder_survey_view import _publish_words
@@ -1965,9 +1967,37 @@ LAYOUT_NOT_HERE_WARNING = ("Resource Explorer's newest check found that this lay
                            "check it from the same folder, so its result would not be useful.")
 
 
+#: Before the reach's own words, where a folder is in Egeria but nothing shows that Egeria can read it.
+LAYOUT_REACH_NOT_SHOWN = ("A layout rule is only useful where Egeria can survey the folder, and Resource Explorer can't show that "
+                          "it can read this one: {why}")
+
+
 def _layout_publish_blocked(registry: ProjectRegistry, fs) -> str:
-    """Why publishing a layout cannot help this file system, in #1219's words, or '': Egeria must hold its root folder
-    and reach it, or there is nothing for Egeria's folder survey to check (Lab, an RE-led reach, no root asset)."""
+    """Why a layout rule cannot be published for this file system, or '': what linking folders is refused for, and any
+    reach that does not show Egeria reading the folder (nobody can, undecided, not checked, a bucket that cannot be
+    reached), even where Egeria holds the root folder: the rule would sit there and never be checked."""
+    from resource_explorer import file_reach
+
+    blocked = _folder_links_blocked(registry, fs)
+    if blocked:
+        return blocked
+    why = file_reach.refusal_words(file_reach.fork_for(registry, fs), for_egeria_lead=True)
+    return LAYOUT_REACH_NOT_SHOWN.format(why=why) if why else ""
+
+
+def _layout_withdraw_blocked(registry: ProjectRegistry, fs) -> str:
+    """Why a layout cannot be withdrawn here, or ''. Never the reach: a rule must come off after Egeria loses the folder."""
+    from resource_explorer.lab_mode import LAB_WORDS, is_lab
+    from resource_explorer.native_survey_run import FS_NEEDS_ROOT_ASSET
+
+    if is_lab(fs, registry):
+        return LAB_WORDS
+    return "" if (getattr(fs, "egeria_asset_guid", "") or "").strip() else FS_NEEDS_ROOT_ASSET
+
+
+def _folder_links_blocked(registry: ProjectRegistry, fs) -> str:
+    """Why this folder has nothing for Egeria's folder survey to check, in #1219's words, or '': Lab, a reach that
+    Resource Explorer leads, or no root folder in Egeria."""
     from resource_explorer import file_reach
     from resource_explorer.lab_mode import LAB_WORDS, is_lab
     from resource_explorer.native_survey_run import FS_NEEDS_ROOT_ASSET, folder_survey_re_led_words
@@ -2005,7 +2035,8 @@ def get_filesystem_layout_publish(slug: str) -> dict:
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
     fs = registry.get_filesystem(slug)
     blocked = _layout_publish_blocked(registry, fs)
-    folder_guid = "" if blocked else (fs.egeria_asset_guid or "").strip()
+    # Read even when Publish is blocked: a rule already there can still be withdrawn, so the card must show it.
+    folder_guid = "" if _layout_withdraw_blocked(registry, fs) else (fs.egeria_asset_guid or "").strip()
     preps = [lp.prepare(pid) for pid in lpc.chosen(registry, slug)]
     gateway, folder_zones, read_error = None, None, ""
     if folder_guid and any(p.can_publish for p in preps):
@@ -2029,7 +2060,7 @@ def get_filesystem_layout_publish(slug: str) -> dict:
                    "not_carried": lp.will_not_check(p, spec_model), "segments": p.segment_count()}
         else:
             row = lp.profile_state(p, folder_guid=folder_guid, gateway=gateway, record=records.get(p.profile_id))
-        if p.can_publish and row.get("state") != lp.NOT_PUBLISHABLE:
+        if not blocked and p.can_publish and row.get("state") != lp.NOT_PUBLISHABLE:
             if p.state == lp.PUBLISHABLE and not (spec_model and p.specification_publishable):
                 row["will_write"] = {
                     "layout": p.layout_qn, "segments": p.segment_count(), "layout_zones": p.profile_zones,
@@ -2198,7 +2229,7 @@ def get_filesystem_folder_links(slug: str) -> dict:
     outer, nested = fl.neighbours(registry, fs)
     if outer is None and not nested:
         return out
-    out["blocked"] = _layout_publish_blocked(registry, fs)
+    out["blocked"] = _folder_links_blocked(registry, fs)
     if out["blocked"]:
         return out
     try:
@@ -2237,7 +2268,7 @@ def _folder_links_checked(registry: ProjectRegistry, slug: str, author: str):
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
     require_resource_write(registry, "filesystem", slug, "decision")
     inner = registry.get_filesystem(slug)
-    blocked = _layout_publish_blocked(registry, inner)
+    blocked = _folder_links_blocked(registry, inner)
     if blocked:
         raise HTTPException(status_code=409, detail=blocked)
     outer, _ = fl.neighbours(registry, inner)
@@ -2248,7 +2279,7 @@ def _folder_links_checked(registry: ProjectRegistry, slug: str, author: str):
     if state.state in (fl.HIDDEN, fl.UNREADABLE, fl.NOT_KNOWN, fl.NOT_IN_EGERIA):
         raise HTTPException(status_code=409, detail=state.words)      # before the outer folder's own checks, which name it
     require_resource_write(registry, "filesystem", outer.slug, "decision")
-    blocked = _layout_publish_blocked(registry, outer)
+    blocked = _folder_links_blocked(registry, outer)
     if blocked:
         raise HTTPException(status_code=409, detail=blocked)
     paths = fl.levels(inner, outer)
@@ -2429,7 +2460,7 @@ queued_layout_compare.press_meta = ("Compare layout with Egeria", _layout_compar
                outcome=lambda r: ("ok", str(r.get("words") or "")[:200]))
 def withdraw_filesystem_layout(slug: str, body: LayoutWithdrawBody, request: Request) -> dict:
     """WRITES TO EGERIA, on the press only: detaches the root folder's GovernedBy from the profile's layout-standard
-    rule(s), and nothing else: no rule is deprecated or deleted (project owner, 2026-12-10). 409 when publishing cannot help here, 502 when Egeria fails
+    rule(s), and nothing else: no rule is deprecated or deleted (project owner, 2026-12-10). 409 in Lab or with no root folder in Egeria (never for its reach), 502 when Egeria fails
     part way (the words say what was done)."""
     from resource_explorer import layout_publish as lp
     from resource_explorer.web.routes.catalogue_scope import _require_author
@@ -2441,7 +2472,7 @@ def withdraw_filesystem_layout(slug: str, body: LayoutWithdrawBody, request: Req
         raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
     require_resource_write(registry, "filesystem", slug, "decision")
     fs = registry.get_filesystem(slug)
-    blocked = _layout_publish_blocked(registry, fs)
+    blocked = _layout_withdraw_blocked(registry, fs)
     if blocked:
         raise HTTPException(status_code=409, detail=blocked)
     try:

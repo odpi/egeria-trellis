@@ -297,7 +297,7 @@ const TWO = 'two layout-standard rules';
 const CAN_PUBLISH = new Set(['not published', 'published', 'withdrawn', TWO, 'partly published']);
 const CAN_WITHDRAW = new Set(['published', TWO]);
 
-function publishRowHtml(p, { signedIn, busy, modes, defaultMode }) {
+function publishRowHtml(p, { signedIn, busy, modes, defaultMode, blocked = false }) {
   const W = PUBLISH_WORDS;
   const id = p.profile_id || '';
   const warn = ['not publishable', 'could not read', TWO, 'partly published'].includes(p.state);
@@ -307,19 +307,19 @@ function publishRowHtml(p, { signedIn, busy, modes, defaultMode }) {
   const will = p.will_write ? `<div class="ml-s3 text-provenance text-ink-muted" data-fs-publish-will="${esc(id)}">${esc(W.willWrite(p.will_write))}</div>` : '';
   const warning = p.warning ? `<div class="ml-s3 text-provenance text-state-warn" data-fs-publish-warning="${esc(id)}">${esc(p.warning)}</div>` : '';
   let controls = '';
-  if (CAN_PUBLISH.has(p.state)) {
+  if (blocked ? CAN_WITHDRAW.has(p.state) : CAN_PUBLISH.has(p.state)) {
     const on = signedIn && !busy;
     const mine = p.mode || defaultMode;
     const select = `<label class="text-caveat text-ink-muted">${esc(W.modeLabel)}
       <select data-fs-layout-mode="${esc(id)}" ${on ? '' : 'disabled'} class="rounded-sm border border-rule bg-transparent px-2 py-[2px] text-caveat text-ink">${modes.map((m) => `<option value="${esc(m)}"${m === mine ? ' selected' : ''}>${esc(W.modes[m] || m)}</option>`).join('')}</select></label>`;
     const btn = (act, label, help, enabled) => `<button type="button" data-fs-act="${act}" data-fs-layout-publish="${esc(id)}" ${enabled ? '' : 'disabled'} title="${esc(help)}"
       class="shrink-0 cursor-pointer rounded-sm border ${enabled ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(label)}</button>`;
-    controls = `<div class="ml-s3 mt-[2px] flex flex-wrap items-baseline gap-s2">${select}
-      ${btn('layout-publish', busy === `layout-publish:${id}` ? W.publishing : W.publish, W.publishHelp, on)}
+    controls = `<div class="ml-s3 mt-[2px] flex flex-wrap items-baseline gap-s2">${blocked ? '' : `${select}
+      ${btn('layout-publish', busy === `layout-publish:${id}` ? W.publishing : W.publish, W.publishHelp, on)}`}
       ${CAN_WITHDRAW.has(p.state) ? btn('layout-withdraw', busy === `layout-withdraw:${id}` ? W.withdrawing : W.withdraw, W.withdrawHelp, on) : ''}
       ${signedIn ? '' : `<span class="text-provenance text-ink-muted">${esc(W.signIn)}</span>`}</div>`;
   }
-  const after = p.state === 'published' ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(W.runSurvey)}</div>` : '';
+  const after = p.state === 'published' && !blocked ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(W.runSurvey)}</div>` : '';
   return `<div data-fs-publish-row="${esc(id)}" data-fs-publish-state="${esc(p.state || '')}" class="mt-[2px]">
     <span class="text-caveat text-ink">${esc(id)} ${esc(p.version || '')}</span>
     <span class="text-provenance ${warn ? 'text-state-warn' : 'text-ink-muted'}" data-fs-publish-words> · ${esc(p.state || '')} · ${esc(p.words || '')}</span>
@@ -336,8 +336,12 @@ export function layoutPublishHtml(ui) {
   if (!pub) return ui.publishReadError
     ? `<div data-fs-publish>${head}<div data-fs-publish-read-failed class="mt-[2px] text-provenance text-state-warn">${esc(W.readFailed(ui.publishReadError))}</div></div>` : '';
   if (!(pub.profiles || []).length) return '';
-  if (pub.blocked) return `<div data-fs-publish data-fs-publish-blocked>${head}<div class="mt-[2px] text-provenance text-state-warn">${esc(pub.blocked)}</div>${err}</div>`;
   const opts = { signedIn: ui.signedIn, busy: ui.publishBusy || '', modes: pub.modes || ['advisory', 'enforced'], defaultMode: pub.default_mode || 'advisory' };
+  if (pub.blocked) {      // no Publish; what Egeria already holds (or could not say) stays, so it can be withdrawn
+    const there = pub.profiles.filter((p) => CAN_WITHDRAW.has(p.state) || p.state === 'could not read');
+    return `<div data-fs-publish data-fs-publish-blocked>${head}<div class="mt-[2px] text-provenance text-state-warn">${esc(pub.blocked)}</div>${
+      there.map((p) => publishRowHtml(p, { ...opts, blocked: true })).join('')}${err}</div>`;
+  }
   return `<div data-fs-publish>${head}${pub.profiles.map((p) => publishRowHtml(p, opts)).join('')}${err}</div>`;
 }
 

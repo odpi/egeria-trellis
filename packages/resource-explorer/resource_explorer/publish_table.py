@@ -82,10 +82,14 @@ CHOICES = (PUBLISH, KEEP)
 HELD_BACK = {(a, m): "a date from the data itself" for a, m in
              (("coverage_signals", "coverage_start"), ("coverage_signals", "coverage_end"))}
 HELD_PACKAGE_WORDS = "from an installed analysis package"
+#: The one row with a choice of its own: keep it, a summary, or the findings with their paths (`layout_result`).
+LAYOUT_CHECK = "fs_layout_conformance"
 
 
 def default_choice(entry, measure: str) -> tuple[str, str]:
     """(PUBLISH or KEEP, why it is kept) for a row nobody chose for."""
+    if entry.id == LAYOUT_CHECK:                     # a summary with no file names, whatever package the check comes from
+        return PUBLISH, ""
     if (entry.id, measure) in HELD_BACK:
         return KEEP, HELD_BACK[entry.id, measure]
     if getattr(entry, "provided_by", None):          # the one condition that keeps installed packages' results in RE
@@ -303,7 +307,13 @@ def confidence_words(conf) -> dict:
 def _entries(entity_type: str) -> list:
     from resource_explorer.surveyors.analysis_catalog_reader import _load, publishable
 
-    return [e for e in publishable(_load().get(entity_type, [])) if e.declaration is not None]
+    every = _load().get(entity_type, [])
+    offered = publishable(every)
+    # `publishable` leaves out a step whose result names files, and that stands: the layout check's own result is never sent.
+    # Its row is here for the curator's choice of what `layout_result_record` writes instead (project owner, 2026-12-23).
+    if entity_type == "filesystem":
+        offered = [*offered, *(e for e in every if e.id == LAYOUT_CHECK and e not in offered)]
+    return [e for e in offered if e.declaration is not None]
 
 
 def _fact(layer, slug: str, analysis_id: str) -> dict:
@@ -434,7 +444,18 @@ def pending_for_report(registry, slug: str, report_guid: str) -> list[str]:
     proofs = published_states(registry, slug, "filesystem")
     held = {loc for loc, p in proofs.items()
             if p.get("proof") == P_MEASURE_READ_BACK and p.get("target_guid") == report_guid}
-    return [r["locator"] for r in chosen_rows(registry, "filesystem", slug, ask=False) if r["locator"] not in held]
+    out: list[str] = []
+    for r in chosen_rows(registry, "filesystem", slug, ask=False):
+        if "sends" not in r:
+            out += [r["locator"]] if r["locator"] not in held else []
+            continue
+        for want in r["sends"]:          # a layout's result is updated in place, so holding another form of it is not enough
+            loc = f"{r['locator']}#{want['id']}"
+            d = (proofs.get(loc) or {}).get("detail") or {}
+            if loc not in held or (d.get("detail_level"), str(d.get("value")), d.get("layout_version")) != (
+                    want["detail"], str(want["score"]), want["version"]):
+                out.append(loc)
+    return out
 
 
 def _published_word(proof: dict | None, value, as_of) -> dict:
@@ -538,9 +559,10 @@ def read_back_from_egeria(value: dict, held=None) -> dict | None:
 
 
 def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: list | None = None,
-               ask: bool = True) -> dict:
+               ask: bool = True, walk_run: str = "") -> dict:
     """The table for one resource. Read-only. Egeria is asked one thing: whether it still holds a report that a row's
-    number was read from or sent in (`report_held`); `ask=False` does not ask, and such a row claims nothing. `entries` overrides the catalogue (tests,
+    number was read from or sent in (`report_held`); `ask=False` does not ask, and such a row claims nothing.
+    `walk_run`: the file system walk being published, when it is not the newest stored one. `entries` overrides the catalogue (tests,
     and a step declared but not yet in the generated catalogue)."""
     from resource_explorer import read_memo
     from resource_explorer.declared_context import (
@@ -729,7 +751,16 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                 row["default"] = {"choice": default, "why": why_kept}
                 #: What the next Publish does with this row: the person's own choice, else the default.
                 row["goes"] = row["publishable"] and (row["choice"] or row["default"])["choice"] == PUBLISH
-                row["published"] = _published_word(proofs.get(loc), row.get("value"), as_of)
+                proof = proofs.get(loc)
+                row["published"] = _published_word(proof, row.get("value"), as_of)
+                if entry.id == LAYOUT_CHECK and entity_type == "filesystem":
+                    from resource_explorer import layout_result
+
+                    layout_result.decorate(registry, slug, row, source, proofs, walk_run=walk_run)
+                    sent = [p for at, p in proofs.items() if at.startswith(f"{loc}#")]
+                    if sent:                          # one proof per layout: the newest speaks for the row
+                        proof = max(sent, key=lambda p: p.get("read_at") or "")
+                        row["published"] = _published_word(proof, (proof.get("detail") or {}).get("value"), as_of)
                 if entity_type == "filesystem":
                     # TR-87: its own write, apart from the Publish / Keep choice above: a row that reads "Keep in RE
                     # only" can still offer it. The server decides from the stored result; the browser only shows it.
@@ -762,13 +793,14 @@ def save_choice(registry, entity_type: str, slug: str, *, analysis_id: str, meas
                 author: str, entries: list | None = None) -> dict:
     """Record one signed choice. Refuses a measure no declaration names, a proposal's row, and Publish on a row
     that cannot publish (its reason is the refusal)."""
-    if choice not in CHOICES:
-        raise ChoiceRefused(f"choice '{choice}' is not one of {', '.join(CHOICES)}")
     table = build_rows(registry, entity_type, slug, entries=entries)
     row = next((r for r in table["rows"] if r["analysis_id"] == analysis_id and r["measure"] == measure), None)
     if row is None:
         raise ChoiceRefused(f"'{analysis_id}' declares no measure '{measure}' on this table")
-    if choice == PUBLISH and not row["publishable"]:
+    allowed = [c["value"] for c in row["choices"]] if row.get("choices") else list(CHOICES)
+    if choice not in allowed:
+        raise ChoiceRefused(f"choice '{choice}' is not one of {', '.join(allowed)}")
+    if choice == PUBLISH and not row["publishable"] and not row.get("choices"):
         raise ChoiceRefused(f"{row['analysis']} · {measure} cannot publish: {row['why_not']}")
     registry.append_resource_scope_event(entity_type, slug, locator=row["locator"], kind=CHOICE_KIND,
                                          choice=choice, author=author)
@@ -861,17 +893,39 @@ def annotation_for(row: dict):
         **common, resource_properties={prop: str(row["value"]), "unit": row["unit"]}, additional_properties=extra)
 
 
-def annotations_for(registry, slug: str, entity_type: str = "database") -> dict:
+def _layout_check(registry, slug: str) -> dict:
+    """The layout check's newest stored result, from where the table's row reads it (`build_rows`). It names files, so it
+    is read again for the press and is never part of a row, which goes to the browser."""
+    from resource_explorer.declared_context import library_rows, measure_records
+    from resource_explorer.facts import FactLayer
+
+    entry = next(e for e in _entries("filesystem") if e.id == LAYOUT_CHECK)
+    step = (entry.provided_by or {}).get("step") or entry.id
+    records = measure_records(registry, "filesystem", slug, step, entry.declaration, entry.id)
+    record = next(iter(records.values()), None)
+    if record:
+        return record["value"]
+    return library_rows(_fact(FactLayer(registry, resource_type="filesystem"), slug, entry.id).get("value") or {})
+
+
+def annotations_for(registry, slug: str, entity_type: str = "database", *, walk_run: str = "") -> dict:
     """What the next press of a database or a file system adds to RE's survey report: `{"rows", "annotations"}`, index-aligned. A table
     that cannot be read sends nothing and says so (`state: not_read`), never an empty choice."""
     try:
-        rows = chosen_rows(registry, entity_type, slug)
+        rows = chosen_rows(registry, entity_type, slug, walk_run=walk_run)
     except Exception as exc:  # noqa: BLE001
         log.warning("publish table: the chosen measures of %s could not be read: %s", slug, exc)
         return {"state": "not_read", "reason": str(exc), "rows": [], "annotations": []}
     built, anns, not_built = [], [], []
     for r in rows:
         try:
+            if "sends" in r:
+                from resource_explorer import layout_result
+
+                several, theirs = layout_result.annotations(registry, slug, r, _layout_check(registry, slug), walk_run=walk_run)
+                built += several
+                anns += theirs
+                continue
             anns.append(annotation_for(r))
             built.append(r)
         except Exception as exc:  # noqa: BLE001 -- one row that cannot be built never blocks the others; it is named
@@ -895,6 +949,8 @@ def record_proofs(registry, slug: str, sent: list[dict], *, report_guid: str, cu
             element_guid=s.get("guid") or "", target_guid=report_guid or "", qualified_name=s.get("qualified_name", ""),
             detail={"value": s.get("value"), "unit": s.get("unit", ""), "as_of": s.get("as_of", ""),
                     "type": s.get("type", ""), "route": s.get("route", ""),
+                    **({"detail_level": s["detail_level"], "layout_version": s.get("layout_version", "")}
+                       if s.get("detail_level") else {}),
                     "why": "" if found else (s.get("why") or "the report read did not show this annotation")},
             recorded_by=recorded_by, read_at=s.get("read_at") or _now())
     return {"sent": len(sent), "read_back": read_back}

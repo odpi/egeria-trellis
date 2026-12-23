@@ -18351,7 +18351,9 @@ class ProjectRegistry:
     #: `current_resource_scope` reads SCOPE_KINDS only, so these never count as scope.
     #: `fs_folder_description` / `fs_data_class`: a person's verdict on a file system's proposals (fs_review.py).
     OTHER_CHOICE_KINDS: ClassVar[dict[str, tuple[str, ...]]] = {
-        "measure": ("publish", "keep"),
+        "measure": ("publish", "keep", "paths"),       # "paths": the layout check's own third choice (layout_result.py)
+        # The random id that stands for a private layout in Egeria, in `reason` (layout_result.py). Not a person's choice.
+        "layout_private_id": ("kept",),
         "fs_folder_description": ("confirm", "reject"),
         "fs_data_class": ("confirm", "reject"),
         # DVA: a person's verdict on a database column's data-class match (db_review.py). Sent to Egeria only on Publish.

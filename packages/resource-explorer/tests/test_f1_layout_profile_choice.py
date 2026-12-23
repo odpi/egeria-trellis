@@ -242,8 +242,9 @@ def test_the_step_read_allow_list_is_exactly_what_it_was():
 # ── stage B: listed on its page, kept out of every publishing surface ─────────────────────────────────────────
 
 def test_the_step_is_listed_on_its_page_and_left_out_of_the_publishing_surfaces():
-    """Stage B un-holds the listings; `publishable` (keyed on NEVER_PUBLISHED) keeps the publish table and the declared
-    context from offering a result that names files. A step not in NEVER_PUBLISHED is unaffected by either."""
+    """Stage B un-holds the listings; `publishable` (keyed on NEVER_PUBLISHED) keeps the declared context and the walk's
+    derived results from sending a result that names files. The publish table has a row for it since 2026-12-23, for the
+    curator's choice of the separate record `layout_result_record` builds: the step's own annotation is still never sent."""
     from resource_explorer import declared_context, publish_table
     from resource_explorer.surveyors import analysis_catalog_reader as acr
     from resource_explorer.surveyors.filesystem import walk_derived
@@ -253,7 +254,8 @@ def test_the_step_is_listed_on_its_page_and_left_out_of_the_publishing_surfaces(
     assert STEP in {a["id"] for a in acr.get_analyses("filesystem", include_egeria_live=False)}
     assert STEP in {e.id for e in walk_derived._catalogued_steps()}
     assert STEP in walk_derived.NEVER_PUBLISHED
-    assert STEP not in {e.id for e in publish_table._entries("filesystem")}
+    assert [e.id for e in publish_table._entries("filesystem")].count(STEP) == 1
+    assert STEP not in {e.id for e in publish_table._entries("database")}
     assert STEP not in declared_context.library_steps("filesystem")
     # a step that is not in NEVER_PUBLISHED stays on every surface
     assert "fs_activity" not in walk_derived.NEVER_PUBLISHED
