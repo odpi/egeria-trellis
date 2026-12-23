@@ -44,8 +44,8 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 - **Layout profiles** describe what should be where, for example in a store of simulation results. Resource Explorer can
   suggest profiles from the names it finds, and you can add your own. It tells you if a layout starts at a folder further
   down.
-- **Publish a layout to Egeria** and Egeria's own folder survey checks it too. **Compare with Egeria** shows both sets of
-  findings side by side.
+- **Publish a layout to Egeria** and Egeria's own folder survey checks the folder against it too. Resource Explorer shows
+  what Egeria found, next to its own check of the profile you chose.
 - **Folders that deserve to be resources of their own** are suggested, and one press makes them so.
 - **Network drives**: owners, permissions and access times that a network drive can make up are shown as "not measured".
 
