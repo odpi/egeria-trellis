@@ -139,7 +139,7 @@ test('the Survey card offers Publish again, in the same published line, while ch
     const b = host.querySelector(`[data-fs-act="${act}"]`);
     assert.ok(b, `${name}: the Publish is back`);
     assert.equal(text(b), 'Publish on Curate ›');
-    assert.match(text(host.querySelector(line)), / · \d chosen measures? not on the report yet$/);
+    assert.match(text(host.querySelector(line)), / · \d results? not on the report yet$/);
     assert.equal(host.querySelectorAll(line).length, 1, 'one line, not a list');
     const clean = name === 'egeria-led' ? EGERIA_VIEW({}, { measures_pending: 0 }) : RE_VIEW({ measures_pending: 0 });
     host.innerHTML = fs.folderSurveyCardHtml(clean);

@@ -235,9 +235,9 @@
    "by_tab": {
     "describe": {
      "folded": {
-      "controls": 4,
+      "controls": 5,
       "by_type": {
-       "button": 2,
+       "button": 3,
        "input": 0,
        "select": 0,
        "textarea": 0,
@@ -249,13 +249,14 @@
        "summary-press",
        "summary",
        "summary",
+       "fs-publish-go",
        "reports-refresh"
       ]
      },
      "opened": {
-      "controls": 17,
+      "controls": 18,
       "by_type": {
-       "button": 8,
+       "button": 9,
        "input": 2,
        "select": 3,
        "textarea": 2,
@@ -310,7 +311,7 @@
    "structure": 1
   },
   "file_system": {
-   "describe": 4,
+   "describe": 5,
    "structure": 2
   }
  },
@@ -579,9 +580,9 @@
     "by_tab": {
      "describe": {
       "folded": {
-       "controls": 4,
+       "controls": 5,
        "by_type": {
-        "button": 2,
+        "button": 3,
         "input": 0,
         "select": 0,
         "textarea": 0,
@@ -593,13 +594,14 @@
         "summary-press",
         "summary",
         "summary",
+        "fs-publish-go",
         "reports-refresh"
        ]
       },
       "opened": {
-       "controls": 22,
+       "controls": 23,
        "by_type": {
-        "button": 12,
+        "button": 13,
         "input": 2,
         "select": 3,
         "textarea": 2,
@@ -654,7 +656,7 @@
     "structure": 2
    },
    "file_system": {
-    "describe": 4,
+    "describe": 5,
     "structure": 2
    }
   },

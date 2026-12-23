@@ -98,7 +98,7 @@ import { coverageHtml } from '/static/next/stages/curate-coverage.js';
 // Stage-specific leading tabs (Brief S0, dormant): the gate and ids are a leaf module, the label counts and the
 // running-commit line need `state`.
 import { STAGE_TAB_ENTRIES, STAGE_TAB_IDS, isStageTabId, stageTabsOn, stageTabIds, surveyHoldsResults, tabThatHolds, JOINED_LABEL } from '/static/next/stages/stage-tabs.js';
-import { tabCountsHtml, commitLineHtml, bindCommitLine, paintTabSummaries } from '/static/next/stages/curate-tabs.js';
+import { tabCountsHtml, commitLineHtml, currentCommitLine, bindCommitLine, paintTabSummaries } from '/static/next/stages/curate-tabs.js';
 import { RESULT_GLYPH } from '/static/next/fs-step-results.js';
 import { inventoryHeaderText, nodeSourceLine, credentialLineText } from '/static/next/stages/scope-sources.js';
 import { surveySourceWord, threeNumberLine, fkTarget } from '/static/next/stages/db-report.js';
@@ -2602,6 +2602,18 @@ export async function refreshGroupsAndSidebar() {
   renderSidebar();
 }
 
+/** After a file system's Publish: read its row again and redraw the heading, so "cataloged in Egeria" follows what the
+ *  server says now. A failed read leaves the heading as it was. */
+export async function refreshFilesystemHeader(slug) {
+  clearCache();
+  let rows;
+  try { rows = await listFilesystems(); } catch { return; }
+  state.filesystems = rows || [];
+  if (state.resourceType !== 'filesystem' || state.selectedSlug !== slug) return;
+  const host = document.getElementById('resource-header');
+  if (host) { host.innerHTML = resourceHeaderHtml(slug); bindResourceHeader(); }
+}
+
 /** What a kind is called on screen, singular and plural (REPLY-DESIGNER-
  *  RESOURCE-CONTROLS-PLACEMENT.md §4/§6). "File system", never "file share". */
 function kindNoun(entityType, n = 1) {
@@ -4736,7 +4748,7 @@ export function subTabsHtml() {
   // for this stage and kind, so the rail is byte-identical to before otherwise.
   const tabbed = stageTabsOn(state.stage, state.resourceType);
   const labelOf = (t) => (t.stageTab ? `${t.label}${tabCountsHtml(t.id, stageTabCountCtx())}` : t.label);
-  const commitLine = tabbed && state.stage === 'curate' ? commitLineHtml(state.curate && state.curate.commitLine) : '';
+  const commitLine = tabbed && state.stage === 'curate' ? commitLineHtml(currentCommitLine()) : '';
   return `<div class="mb-s4 flex flex-wrap items-baseline gap-s3 font-heading text-subtab"${tabbed ? ' data-subtab-rail' : ''}>
     ${visibleSubTabs().map((t) => {
       if (t.id === state.subTab) {

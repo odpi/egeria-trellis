@@ -46,6 +46,8 @@ import logging
 import re
 from datetime import UTC, datetime
 
+from resource_explorer import report_held
+
 log = logging.getLogger(__name__)
 
 #: The row's "writes as" when a measure declares no annotation (owner's answer 1, verbatim from the design note).
@@ -75,6 +77,22 @@ CHOICE_KIND = "measure"
 PUBLISH, KEEP = "publish", "keep"
 CHOICES = (PUBLISH, KEEP)
 
+#: Results go to Egeria unless held back (project owner, 2026-12-23): a row nobody chose for is sent, except these.
+#: These two are dates found in the data itself, not counts or names of it.
+HELD_BACK = {(a, m): "a date from the data itself" for a, m in
+             (("coverage_signals", "coverage_start"), ("coverage_signals", "coverage_end"))}
+HELD_PACKAGE_WORDS = "from an installed analysis package"
+
+
+def default_choice(entry, measure: str) -> tuple[str, str]:
+    """(PUBLISH or KEEP, why it is kept) for a row nobody chose for."""
+    if (entry.id, measure) in HELD_BACK:
+        return KEEP, HELD_BACK[entry.id, measure]
+    if getattr(entry, "provided_by", None):          # the one condition that keeps installed packages' results in RE
+        return KEEP, HELD_PACKAGE_WORDS
+    return PUBLISH, ""
+
+
 #: Proof rows (`catalogue_commit_proofs`, node_kind `measure`, schema_name = analysis id, table_name = measure).
 NODE_MEASURE = "measure"
 #: A file system's measure proofs. `catalogue_commit_proofs` is keyed by slug alone, so a file system's rows carry their
@@ -84,10 +102,10 @@ P_MEASURE_READ_BACK = "measure_read_back"
 P_MEASURE_NOT_READ_BACK = "measure_not_read_back"
 
 #: What the table says about where the press is.
-PRESS_WORDS = "chosen measures go with the page's one Publish: the commit on Contents"
+PRESS_WORDS = "results go to Egeria unless you keep them here, with the page's one Publish: the commit on Contents"
 #: Where a file system's chosen measures go: Resource Explorer's own file-system survey report (the owner's answer 3),
 #: sent by the page's one Publish (`web/routes/filesystems._publish_the_rest`).
-FS_PRESS_WORDS = ("chosen measures go inside Resource Explorer's own file-system survey report, with the page's one "
+FS_PRESS_WORDS = ("results go to Egeria unless you keep them here, inside Resource Explorer's own file-system survey report, with the page's one "
                   "Publish, each read back by name")
 #: Any other kind has no survey report to carry measures.
 NOT_FOR_KIND_WORDS = "this kind of resource has no survey report of Resource Explorer's own to carry measures"
@@ -111,6 +129,8 @@ def standing_words(entity_type: str) -> str:
 #: publishes whatever this table says. A fixed fact of RE's own survey, not of any analysis a person adds.
 IN_SURVEY_REPORT = frozenset({("schema_inventory", "relations"), ("schema_inventory", "columns"),
                               ("row_count_snapshot", "total_size"), ("sql_analysis", "views")})
+#: A row whose number another report carries by design, said without claiming that Egeria holds one now.
+CARRIED = "carried"
 #: The engine host's guard for a step that ran and published its report (`step_outcome.SURVEY_GUARDS`).
 _ENGINE_COMPLETED = "survey-completed"
 #: The fact states that carry a value (facts.Fact.is_known).
@@ -406,23 +426,15 @@ def published_states(registry, slug: str, entity_type: str = "database") -> dict
 
 
 def pending_for_report(registry, slug: str, report_guid: str) -> list[str]:
-    """The locators of a file system's chosen measures that the walk's report (`report_guid`) does not yet hold: chosen
-    Publish, publishable now, and without a read-back proof against THAT report. "" for no report: nothing is pending
-    on a walk that was never published (its own Publish says so). The cheap read (the choices and the proofs) comes
-    first; the table is built only when something might be pending."""
+    """The locators of a file system's measures that go (`chosen_rows`) and that the walk's report (`report_guid`) does
+    not yet hold: without a read-back proof against THAT report. "" for no report: nothing is pending on a walk that was
+    never published (its own Publish says so). Read for a card, so it never asks Egeria."""
     if not report_guid:
         return []
-    chosen = [loc for loc, ev in current_choices(registry, "filesystem", slug).items() if ev.get("choice") == PUBLISH]
-    if not chosen:
-        return []
     proofs = published_states(registry, slug, "filesystem")
-    maybe = [loc for loc in chosen
-             if not (proofs.get(loc) and proofs[loc].get("proof") == P_MEASURE_READ_BACK
-                     and proofs[loc].get("target_guid") == report_guid)]
-    if not maybe:
-        return []
-    live = {r["locator"] for r in chosen_rows(registry, "filesystem", slug)}
-    return [loc for loc in maybe if loc in live]
+    held = {loc for loc, p in proofs.items()
+            if p.get("proof") == P_MEASURE_READ_BACK and p.get("target_guid") == report_guid}
+    return [r["locator"] for r in chosen_rows(registry, "filesystem", slug, ask=False) if r["locator"] not in held]
 
 
 def _published_word(proof: dict | None, value, as_of) -> dict:
@@ -471,42 +483,64 @@ def engine_host_reports(registry, slug: str) -> dict[str, dict]:
     return out
 
 
-def published_elsewhere(entry, measure: str, engine_reports: dict[str, dict]) -> dict | None:
-    """How this measure is already in Egeria without the table (the owner's answer 1), or None. Three routes: an analysis Egeria
-    itself runs (its own survey report), a measure RE's survey report writes under its own annotation, and a step
-    the engine host ran and published for Egeria."""
+def _not_checked(route: str, what: str, guid: str) -> dict:
+    return {"route": route, "state": report_held.UNREAD, "report_guid": guid,
+            "words": f"couldn't check whether Egeria still holds {what} {guid[:8]}"}
+
+
+def published_elsewhere(entry, measure: str, engine_reports: dict[str, dict], held=None) -> dict | None:
+    """How this measure reaches Egeria without the table (the owner's answer 1), or None. Three routes: an analysis
+    Egeria itself runs (its own survey report), a measure RE's survey report writes under its own annotation, and a step
+    the engine host ran and published for Egeria.
+
+    Only the third names a report, so only it can say "already in Egeria", and only when `held(guid, at)` says Egeria holds
+    that report now. A report that is gone is None: the row is offered again. The first two say what carries the number,
+    which is true whether or not it has been sent."""
     if getattr(entry, "source", "") == "egeria":
-        return {"route": "egeria_survey", "words": "already in Egeria via Egeria's own survey report"}
+        return {"route": "egeria_survey", "state": CARRIED, "words": "Egeria's own survey report carries this"}
     if (entry.id, measure) in IN_SURVEY_REPORT:
-        return {"route": "survey_report",
-                "words": "already in Egeria via Resource Explorer's survey report (the commit on Contents)"}
+        return {"route": "survey_report", "state": CARRIED,
+                "words": "Resource Explorer's survey report carries this with every commit on Contents"}
     step = (getattr(entry, "provided_by", None) or {}).get("step") or entry.id
     ran = engine_reports.get(step)
     if ran:
+        now = held(ran["report_guid"], ran.get("at", "")) if held else report_held.UNREAD
+        if now == report_held.GONE:
+            return None
+        if now != report_held.THERE:
+            return _not_checked("engine_host", "the engine host's report", ran["report_guid"])
         when = str(ran.get("at") or "")[:16].replace("T", " ")
         # F16 (2026-10-29): the record this reads is the engine host's own run row (`runs`, kind `engine_action`, whose
         # outcome holds the report it published), not a step run; the words name it so it can be found.
         which = f" · engine action run {ran['run_id']}" if ran.get("run_id") else ""
-        return {"route": "engine_host", "words": f"already in Egeria via the engine host · report {when}{which}".rstrip(),
+        return {"route": "engine_host", "state": report_held.THERE,
+                "words": f"already in Egeria via the engine host · report {when}{which}".rstrip(),
                 "report_guid": ran["report_guid"], "at": ran.get("at", ""), "run_id": ran.get("run_id", "")}
     return None
 
 
-def read_back_from_egeria(value: dict) -> dict | None:
+def read_back_from_egeria(value: dict, held=None) -> dict | None:
     """A result RE read back from Egeria's own survey report (`detail.source` "egeria", e.g. an Egeria-led Folder
-    Survey's counts): the number is already in Egeria, so it is never written a second time (the owner's answer 1)."""
+    Survey's counts): the number is in Egeria, so it is never written a second time (the owner's answer 1), for as long as
+    Egeria holds that report. None when it no longer does: the row is offered."""
     detail = (value or {}).get("detail") if isinstance(value, dict) else None
     if not isinstance(detail, dict) or detail.get("source") != "egeria":
         return None
     who = detail.get("surveyor") or "Egeria's own survey"
     guid = str(detail.get("report_guid") or "")
-    return {"route": "egeria_survey", "report_guid": guid,
-            "words": f"surveyed by {who} · already in Egeria via its own survey report"
-                     + (f" {guid[:8]}" if guid else "")}
+    now = held(guid, str(value.get("surveyed_at") or "")) if held else report_held.UNREAD
+    if now == report_held.GONE:
+        return None
+    if now != report_held.THERE:
+        return _not_checked("egeria_survey", "its own survey report", guid)
+    return {"route": "egeria_survey", "state": report_held.THERE, "report_guid": guid,
+            "words": f"surveyed by {who} · already in Egeria via its own survey report {guid[:8]}"}
 
 
-def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: list | None = None) -> dict:
-    """The table for one resource. Read-only: nothing here calls Egeria. `entries` overrides the catalogue (tests,
+def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: list | None = None,
+               ask: bool = True) -> dict:
+    """The table for one resource. Read-only. Egeria is asked one thing: whether it still holds a report that a row's
+    number was read from or sent in (`report_held`); `ask=False` does not ask, and such a row claims nothing. `entries` overrides the catalogue (tests,
     and a step declared but not yet in the generated catalogue)."""
     from resource_explorer import read_memo
     from resource_explorer.declared_context import (
@@ -522,6 +556,13 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
     choices = current_choices(registry, entity_type, slug)
     proofs = published_states(registry, slug, entity_type) if entity_type in PRESS_KINDS else {}
     engine_reports = engine_host_reports(registry, slug) if entity_type == "database" else {}
+    asked: dict[tuple[str, str], str] = {}
+
+    def report_now(guid: str, at: str) -> str:
+        if (guid, at) not in asked:
+            asked[guid, at] = report_held.held(registry, entity_type, slug, guid, at) if ask else report_held.UNREAD
+        return asked[guid, at]
+
     rows = []
     with read_memo.scope():
         for entry in entries:
@@ -642,13 +683,14 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                         stopped = source.get("capped_words") if isinstance(source, dict) else ""
                         if stopped:
                             row.update(value_words=f"{row['value_words']} · {stopped}")
-                elsewhere = published_elsewhere(entry, m.name, engine_reports) or read_back_from_egeria(raw)
+                elsewhere = published_elsewhere(entry, m.name, engine_reports, report_now) or read_back_from_egeria(raw, report_now)
                 row["elsewhere"] = elsewhere
                 why = ""
                 if entity_type not in PRESS_KINDS:
                     why = NOT_FOR_KIND_WORDS
                 elif elsewhere:
-                    why = f"{elsewhere['words']}; publishing it here would write the same number twice"
+                    why = (elsewhere["words"] if elsewhere["state"] == report_held.UNREAD else
+                           f"{elsewhere['words']}; publishing it here would write the same number twice")
                 elif not dec.built:
                     why = f"nothing to publish · {NOT_BUILT_WORDS}"
                 elif row.get("absence") == "not_measured" and v is _MISSING and known:
@@ -683,6 +725,10 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                                  if ch and ch.get("choice") else None)
                 if row["choice"] and row["choice"]["choice"] == PUBLISH:
                     row["choice"]["standing"] = standing_words(entity_type)
+                default, why_kept = default_choice(entry, m.name)
+                row["default"] = {"choice": default, "why": why_kept}
+                #: What the next Publish does with this row: the person's own choice, else the default.
+                row["goes"] = row["publishable"] and (row["choice"] or row["default"])["choice"] == PUBLISH
                 row["published"] = _published_word(proofs.get(loc), row.get("value"), as_of)
                 if entity_type == "filesystem":
                     # TR-87: its own write, apart from the Publish / Keep choice above: a row that reads "Keep in RE
@@ -690,21 +736,20 @@ def build_rows(registry, entity_type: str, slug: str, *, layer=None, entries: li
                     from resource_explorer.fs_findings import offer_for
 
                     row["request_action"] = offer_for(registry, slug, step, m.name)
-                if (row["published"]["state"] == "changed" and row["publishable"]
-                        and (row["choice"] or {}).get("choice") == PUBLISH):
+                if row["published"]["state"] == "changed" and row["goes"]:
                     row["published"]["words"] += " · the next commit sends the new value"
                 rows.append(row)
-    chosen = [r for r in rows if r["publishable"] and (r["choice"] or {}).get("choice") == PUBLISH]
+    chosen = [r for r in rows if r["goes"]]
     return {"entity_type": entity_type, "slug": slug, "rows": rows, "chosen": len(chosen),
             "press": (PRESS_WORDS if entity_type == "database"
                       else FS_PRESS_WORDS if entity_type == "filesystem" else NOT_FOR_KIND_WORDS)}
 
 
 def chosen_rows(registry, entity_type: str, slug: str, **kw) -> list[dict]:
-    """The rows the next press sends: publishable and chosen Publish. ONE source for the table's count and the
+    """The rows the next press sends: publishable and not kept in RE. ONE source for the table's count and the
     press (`annotations_for`), so what the table says goes out is what goes out."""
     return [r for r in build_rows(registry, entity_type, slug, **kw)["rows"]
-            if r["publishable"] and (r["choice"] or {}).get("choice") == PUBLISH]
+            if r["goes"]]
 
 
 # ── the choice ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -732,6 +777,14 @@ def save_choice(registry, entity_type: str, slug: str, *, analysis_id: str, meas
 
 
 # ── the press ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+def _sent_words(row: dict) -> str:
+    """The value in an annotation's summary. A reach check's own sentence names the folder's path on this machine, so
+    Egeria gets the state in plain words; the sentence stays on Resource Explorer's page."""
+    if row["analysis_id"] == "resource_reachability":
+        return str(row["value"]).replace("_", " ")
+    return row["value_words"]
+
 
 def annotation_for(row: dict):
     """The annotation a chosen row writes as. Every route says the same things about itself (`declaredRoute`, the
@@ -771,7 +824,7 @@ def annotation_for(row: dict):
     if row.get("coverage"):
         extra[COVERAGE_PROPERTY] = row["coverage"]
     common = {
-        "summary": (f"{row['analysis']} · {row['measure']}: {row['value_words']}"
+        "summary": (f"{row['analysis']} · {row['measure']}: {_sent_words(row)}"
                     f"{' · ' + row['coverage'] if row.get('coverage') else ''} · as of {row['as_of']}"),
         "analysis_step": row["analysis_id"], "annotation_type_name": row["measure"].replace("_", " ").title(),
         "explanation": f"Declared measure '{row['measure']}' of {row['analysis']}, published from Curate's table "

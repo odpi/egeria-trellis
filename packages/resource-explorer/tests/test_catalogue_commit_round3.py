@@ -346,4 +346,4 @@ def test_manifest_counts_the_chosen_declared_measures_from_the_function_the_pres
     assert "are not sent: RE has no survey report" in lines()["declared_measures"]["text"]
     _measured(world, schemas=8)
     ln = lines()["declared_measures"]
-    assert ln["count"] == 2 and ln["text"].startswith("2 declared measures you chose on Describe go inside RE's survey report")
+    assert ln["count"] == 2 and ln["text"].startswith("2 declared measures not kept in Resource Explorer on Describe go inside RE's survey report")

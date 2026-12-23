@@ -56,7 +56,19 @@ def _inventory_rows(registry):
 
 # ── F39: the publish table reads what Egeria's survey measured ──────────────────────────────────────────────────────
 
-def test_f39_publish_rows_read_egerias_folder_survey_not_never_walked(registry, tmp_path):
+def test_f39_a_folder_survey_report_egeria_lost_is_not_claimed(registry, tmp_path, monkeypatch):
+    from resource_explorer import report_held
+
+    _egeria_led_survey(registry, tmp_path)
+    monkeypatch.setattr(report_held, "_ask", lambda guid: False)
+    row = _inventory_rows(registry)["files"]
+    assert row["elsewhere"] is None and row["publishable"] and row["value"] == 134
+
+
+def test_f39_publish_rows_read_egerias_folder_survey_not_never_walked(registry, tmp_path, monkeypatch):
+    from resource_explorer import report_held
+
+    monkeypatch.setattr(report_held, "_ask", lambda guid: True)
     _egeria_led_survey(registry, tmp_path)
     rows = _inventory_rows(registry)
     assert rows["files"]["value"] == 134 and rows["files"]["value_words"] == "134 files"

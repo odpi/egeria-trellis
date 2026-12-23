@@ -216,7 +216,7 @@ test('Publish for a file system: not attached until a read-back says so, then co
     rootStates: [{ state: 'not_attached' },
       { state: 'attached', guid: GUID, read_back_at: `${new Date().toISOString().slice(0, 10)}T14:05:09`, by: 'dan', why: '' }],
   });
-  assert.match(text(host), /root folder not attached/);
+  assert.match(text(host), /not in Egeria yet · Publish adds it/);
   assert.equal(host.querySelectorAll('[data-fs-publish-go]').length, 1, 'ONE publish control');
   assert.doesNotMatch(text(host), /no publish control here yet/);
   host.querySelector('[data-fs-publish-go]').click();
@@ -238,7 +238,7 @@ test('"confirmed" never comes from the press: a 200 whose re-read is still not a
   await tick(80);
   assert.doesNotMatch(text(host.querySelector('[data-publish-feedback]')), /confirmed · /);
   assert.match(text(host.querySelector('[data-publish-feedback]')), /not confirmed/);
-  assert.match(text(host.querySelector('[data-fs-root]')), /root folder not confirmed/);
+  assert.match(text(host.querySelector('[data-fs-root]')), /could not confirm that Egeria holds the root folder/);
   assert.match(text(host.querySelector('[data-fs-root]')), /different element/);
 });
 
@@ -247,7 +247,7 @@ const GOES = { findable: [{ kind: 'tag', name: 'sales', label: 'Sales', state: '
 
 test('the file system Publish lists what will go before the press, from the server', async () => {
   const { host } = await publishBand({ rootStates: [{ state: 'not_attached', goes_out: GOES }] });
-  assert.match(text(host), /attaches the root folder, then sends the survey report with the measures you chose, and everything listed here/);
+  assert.match(text(host), /attaches the root folder, then sends the survey report with every result you have not kept here, and everything listed here/);
   const list = text(host.querySelector('[data-publish-goes-out]'));
   assert.match(list, /tag Sales .*saved · will publish/);
   assert.match(list, /your note .*saved · will publish/);
@@ -305,7 +305,39 @@ test('a failed publish is a pop-up and a cue that stays on the band', async () =
   assert.match(text(document.querySelector('[data-publish-failure]')), /Egeria is unreachable/);
   assert.match(text(host.querySelector('[data-publish-feedback]')), /not published/);
   assert.equal(host.querySelector('[data-fs-publish-go]').disabled, false, 'the press can be retried');
-  assert.match(text(host.querySelector('[data-fs-root]')), /root folder not attached/, 'nothing claims it is attached');
+  assert.match(text(host.querySelector('[data-fs-root]')), /not in Egeria · the last Publish did not finish/, 'nothing claims it is attached');
+});
+
+test('the error is still there after the page is left and opened again, and goes when a press succeeds', async () => {
+  const { renderPublishBand } = await import('/static/next/stages/publish.js');
+  let fail = true;
+  const { host, document } = await publishBand({ attach: (err, ok) => (fail ? err(500, 'Publish failed: Egeria is unreachable') : ok({})) });
+  host.querySelector('[data-fs-publish-go]').click();
+  await tick(80);
+  const again = async () => {
+    const h = document.createElement('section');
+    document.body.appendChild(h);
+    await renderPublishBand(h, 'nas', 'filesystem');
+    await tick(40);
+    return h;
+  };
+  host.remove();
+  const back = await again();
+  assert.match(text(back.querySelector('[data-publish-feedback]')), /not published · .*Egeria is unreachable/);
+  fail = false;
+  back.querySelector('[data-fs-publish-go]').click();
+  await tick(80);
+  back.remove();
+  assert.doesNotMatch(text((await again()).querySelector('[data-publish-feedback]')), /not published/);
+});
+
+test('the report line follows what the server says Egeria holds', async () => {
+  const { goesOutHtml } = await import('/static/next/stages/publish.js');
+  const line = (survey) => goesOutHtml({ survey, goes_out: {} });
+  assert.match(line({ exists: true, sends: false, state: 'there', word: 'published · nothing new to send' }), /data-cue="measured"[\s\S]*published · nothing new to send/);
+  assert.match(line({ exists: true, sends: false, state: 'unread', word: "published · couldn't check that Egeria still holds it" }), /data-cue="partial"/);
+  assert.match(line({ exists: true, sends: true, state: 'saved', word: 'will publish again · Egeria no longer holds it' }), /no longer holds it/);
+  assert.match(line({ exists: true }), /will publish/);
 });
 
 const ROW = (status, summary, detail) => ({ id: 'pub-1', status, summary, detail: JSON.stringify({ press: 'Publish', press_id: 'publish', ...detail }) });

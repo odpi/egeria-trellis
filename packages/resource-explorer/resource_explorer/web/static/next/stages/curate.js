@@ -35,7 +35,7 @@ import { admissionHtml, admissionNoteHtml } from '/static/next/stages/curate-adm
 import {
   state, esc, $, icon, tnum, factGlyph, ensureRailShowing, railClaim, railFrame,
   openMembers, fmtSeconds, tokens, mermaidForKroki, themeSvgElement, deferredAttrs,
-  apiEntityType, openCurate, openContext, refreshStageRail,
+  apiEntityType, openCurate, openContext, refreshStageRail, refreshFilesystemHeader,
 } from '/static/next/app.js';
 import { stageTabsOn, tabOfSection, STAGE_TAB_IDS, stageTabIds } from '/static/next/stages/stage-tabs.js';
 import { setCommitLine, commitLineFromRecord, tabSummarySlotHtml, paintTabSummaries, setTabSummary } from '/static/next/stages/curate-tabs.js';
@@ -650,6 +650,7 @@ export async function renderCurate(slug) {
   state.curateOnPublished = (ev) => {
     const d = ev.detail || {};
     if (d.slug !== slug || slug !== state.selectedSlug) return;
+    if (entityType === 'filesystem') refreshFilesystemHeader(slug);
     const f = band('findable');
     const p = band('people');
     if (f && f.isConnected) renderFindableBand(f, slug, entityType).catch(() => {});

@@ -1,5 +1,5 @@
 """Curate's publish table (declared extensibility slice 1, PR 2): read the rows, save a signed Publish | Keep in RE
-choice per declared measure. Nothing here calls Egeria; the press is the database's catalogue commit
+choice per declared measure. Nothing here writes to Egeria (a row may ask whether a report is still there); the press is the database's catalogue commit
 (`catalogue_scope.py`), which sends the chosen measures inside RE's survey report. See `publish_table.py`."""
 from __future__ import annotations
 

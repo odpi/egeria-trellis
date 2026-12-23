@@ -117,6 +117,23 @@ def _measures_pending(registry, slug: str, report_guid: str) -> int:
         return 0
 
 
+def published_walk(registry, slug: str, *, beside_egeria: bool) -> dict | None:
+    """The walk a Publish sends, as {report_guid, at, published, measures_pending}: the newest walk beside Egeria's survey
+    where that leads, else Resource Explorer's own. `at` is when its report was read back. None with no such walk."""
+    if beside_egeria:
+        view, source = extensions_view(registry, slug), "egeria-published"
+    else:
+        view, source = _re_candidate(registry, slug), ""
+    if not view:
+        return None
+    guid = view.get("report_guid") or ""
+    row = next((r for r in registry.list_filesystem_surveys(slug) if guid and r.get("egeria_report_guid") == guid
+                and (not source or r.get("source") == source)), None)
+    proof = ((row or {}).get("survey_data") or {}).get("published_to_egeria") or {}
+    return {"report_guid": guid, "at": proof.get("at") or (row or {}).get("surveyed_at") or "",
+            "published": bool(view.get("published")), "measures_pending": view.get("measures_pending") or 0}
+
+
 def _re_candidate(registry, slug: str) -> dict | None:
     """The newest stored Resource Explorer walk (one that records who led it)."""
     rows = registry.list_filesystem_surveys(slug)
