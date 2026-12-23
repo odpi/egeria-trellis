@@ -34,7 +34,7 @@ const PREVIEW = {
   manifest: { lines: [], schema_targets: 1, new_targets: 1, survey_schemas: ['sales'], zones: [], owner: '', whole_schemas_line: '' },
 };
 
-async function setUp() {
+async function setUp(over = {}) {
   const { document, window } = makeDomEnvironment();
   const s = { posts: 0, polls: 0, answer: null, record: null };
   globalThis.fetch = async (url, opts = {}) => {
@@ -42,12 +42,12 @@ async function setUp() {
     const ok = (b) => ({ ok: true, status: 200, json: async () => b });
     if (u.includes('/api/catalogue-scope/')) {
       if (method === 'POST' && u.endsWith('/commit')) { s.posts += 1; return new Promise((resolve, reject) => { s.answer = { resolve, reject }; }); }
-      if (u.endsWith('/commit-preview')) return ok(PREVIEW);
+      if (u.endsWith('/commit-preview')) return ok({ ...PREVIEW, ...over });
       if (u.endsWith('/saved-items')) return ok({ goes_out: null });
       if (u.endsWith('/commits/latest')) return ok({ commit: null, terminal: null, age_hours: null, stale_unfinished: false, states: {} });
       if (u.includes('/commits/')) {
         s.polls += 1;
-        const end = s.polls > 1;
+        const end = s.polls > 1 && !s.hold;
         return ok({ ...s.record, state: end ? 'done' : 'running', steps: [{ name: 'publish_elements', state: end ? 'done' : 'running', detail: 'server and database' }] });
       }
       return ok(VIEW);
@@ -160,6 +160,36 @@ test('not permitted keeps its cue beside the button and is a pop-up too', async 
   p.s.refuse(403, 'you may not publish this');
   assert.match(flat(await until('the pop-up', p.notice)), /Not permitted.*you may not publish this/);
   assert.match(flat(p.document.querySelector('[data-scope-commit-refused]')), /not permitted/);
+});
+
+const ARCHIVED = { needs_confirmation: [{ node: 'schema:sales', name: 'sales', archived_guid: 'a1', words: 'archived', text: 'archived in Egeria' }] };
+const reinclude = (p) => p.document.querySelector('[data-scope-reinclude-btn]');
+
+test('an accepted Re-include is not offered again while it runs, on the same panel or a redrawn one', async () => {
+  const p = await setUp(ARCHIVED);
+  p.s.hold = true;                                 // the commit keeps running
+  reinclude(p).click(); await wait(20);
+  p.s.accept(); await wait(60);
+  assert.equal(reinclude(p).textContent, 'Re-include');
+  assert.equal(reinclude(p).disabled, true);
+  reinclude(p).click(); await wait(20);
+  assert.equal(p.s.posts, 1);
+  await p.away(); await p.curate();
+  assert.equal(reinclude(p).disabled, true);
+  reinclude(p).click(); await wait(20);
+  assert.equal(p.s.posts, 1);
+  p.s.hold = false; await wait(60);
+});
+
+test('a refused Re-include can be pressed again', async () => {
+  const p = await setUp(ARCHIVED);
+  reinclude(p).click(); await wait(20);
+  p.s.refuse(409, 'nothing chosen');
+  await until('the pop-up', p.notice);
+  assert.equal(reinclude(p).disabled, false);
+  reinclude(p).click(); await wait(20);
+  assert.equal(p.s.posts, 2);
+  p.s.accept(); await wait(60);
 });
 
 test('hovering never repaints a filled or a disabled button', () => {

@@ -1260,9 +1260,12 @@ async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshSco
     }
     btn.insertAdjacentHTML('afterend', `<span data-scope-commit-refused class="min-w-0 max-w-full break-words text-right text-caveat text-ink">${status === 403 ? cue('no_access', 'not permitted', message) : cue('error', pressFailedWords(pressFailed).line)}</span>`);
   };
+  /** An accepted press is not offered again while it runs: a second Re-include would queue a second commit. */
+  const holdReinclude = () => reincludeSlot.querySelectorAll('[data-scope-reinclude-btn]').forEach((b) => { b.disabled = true; });
   const showSent = (out) => {
     showIdle();
     if (btn) btn.disabled = true;
+    holdReinclude();
     if (!host.querySelector('[data-scope-commit-sent]')) host.querySelector('[data-scope-commit-row]').insertAdjacentHTML('afterend', '<div data-scope-commit-sent class="mt-s1 text-caveat text-ink">sent · waiting for Egeria</div>');
     say(`queued: commit ${String(out.curation.id).slice(0, 8)} · run ${String(out.run_id || '').slice(0, 8)}`);
     paintSteps();
@@ -1306,6 +1309,7 @@ async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshSco
   };
   if (pressing && pressing.slug === slug) showSending();
   else showFailed();
+  if (commitUi && commitUi.slug === slug && commitUi.polling && !commitUi.resumed) holdReinclude();
   if (btn) btn.addEventListener('click', () => press(btn));
   reincludeSlot.querySelectorAll('[data-scope-reinclude-btn]').forEach((rbtn) => rbtn.addEventListener('click', () => press(rbtn, [{
     node: rbtn.getAttribute('data-node'), name: rbtn.getAttribute('data-name') || '', archived_guid: rbtn.getAttribute('data-archived-guid'),
