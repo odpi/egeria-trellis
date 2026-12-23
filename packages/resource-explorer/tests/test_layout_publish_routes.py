@@ -206,9 +206,10 @@ def test_on_0583_a_specification_only_profile_is_offered_and_published_by_its_sp
     (row,) = client.get(f"{BASE}/layout-publish").json()["profiles"]
     assert row["state"] == lp.NOT_PUBLISHED and egeria.writes == []
     will = row["will_write"]
-    assert will["layout"] == "DataFolderLayoutSpecification::bids-dataset::0.1.1" and will["segments"] > 0
+    version = lp.prepare("bids-dataset", profile_zones=[]).version
+    assert will["layout"] == f"DataFolderLayoutSpecification::bids-dataset::{version}" and will["segments"] > 0
     assert set(will["rules"]) == set(lp.MODES)
-    assert will["rules"]["advisory"] == lp.specification_rule_qualified_name("bids-dataset", "0.1.1", "advisory", [])
+    assert will["rules"]["advisory"] == lp.specification_rule_qualified_name("bids-dataset", version, "advisory", [])
     r = client.post(f"{BASE}/layout-publish", headers=headers, json={"profile_id": "bids-dataset", "mode": "advisory"})
     assert r.status_code == 200 and r.json()["state"] == lp.PUBLISHED, r.text
     first = len(egeria.writes)
