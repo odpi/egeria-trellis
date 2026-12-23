@@ -3486,12 +3486,14 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
     if not db_guid:
         cur.set_step(curation_id, "saved_items", "skipped", "no database element: nothing to send them to")
     else:
-        from resource_explorer import single_publish
+        from resource_explorer import presser_hold, single_publish
 
         cur.set_step(curation_id, "saved_items", "running")
         try:
-            state, words = single_publish.outcome(
-                single_publish.send_with_publish(registry, "database", slug, db_guid, author))
+            # The role seen at the press, as for every other part of this run: the access check is made per item.
+            with presser_hold.with_portal_role("curator" if override else ""):
+                state, words = single_publish.outcome(
+                    single_publish.send_with_publish(registry, "database", slug, db_guid, author))
         except Exception as exc:  # noqa: BLE001 - the publish itself is done; this step says what happened
             log.warning("catalog commit %s: the saved items were not sent: %s", curation_id, exc)
             state, words = single_publish.PARTLY_SENT, f"not sent · {type(exc).__name__}: {exc}"[:300]

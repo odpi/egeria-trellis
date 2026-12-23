@@ -32,6 +32,7 @@ import {
 import { mountArchitecturePublish } from '/static/next/stages/architecture-publish.js';
 import { commitStateLineHtml } from '/static/next/stages/curate-scope.js';
 import { matchAgainHtml } from '/static/next/stages/match-again.js';
+import { followPress, findRunningPublish, pressLineOf, detailOf, QUEUE_WORDS } from '/static/next/fs-press-queue.js';
 import { setTabSummary } from '/static/next/stages/curate-tabs.js';
 import { holdPress, onePublishOn, runAfterReport, sequenceRunning, startOnePublish, followOnePublish,
   findRunningOnePublish } from '/static/next/stages/one-publish.js';
@@ -646,6 +647,9 @@ export const FS_PUBLISH_WORDS = {
   idle: 'attaches the root folder, then sends the survey report with the measures you chose, and everything listed here',
   signIn: 'sign in to publish — it needs an author',
   confirmed: 'root folder confirmed',
+  leave: 'you can leave this page: the publish goes on, and Activity shows it',
+  // Someone else's Publish, followed on this page: never said as this person's own.
+  others: (who, words) => `${who}'s Publish: ${words} · your own rating and notes go only with your own Publish`,
 };
 
 /** The state line from the server's re-derived root-folder view (the newest proof row). Never from a click. */
@@ -742,7 +746,21 @@ export async function renderPublishFilesystem(el, slug) {
   draw(await read());
   if (stale(el, slug)) return;
 
-  go.addEventListener('click', async () => {
+  /** Follow the queued run to its end: what it sent, from its own row. The page can be left; the run goes on. */
+  const follow = async (activityId) => {
+    const { entry, unclaimed } = await followPress(activityId, { onTick: (e) => {
+      if (stale(el, slug) || !['queued', 'pending', 'running'].includes(String(e.status || ''))) return;
+      feedback.innerHTML = cue('running', pressLineOf(e));
+      feedback.title = FS_PUBLISH_WORDS.leave;
+    } });
+    if (unclaimed) throw new Error(QUEUE_WORDS.unclaimed);
+    const d = detailOf(entry);
+    const status = String((entry && entry.status) || '');
+    if (status !== 'ok') throw new Error(d.error || (entry && entry.summary) || 'it did not finish');
+    return d;
+  };
+
+  const publish = async (send, someoneElse = '') => {
     if (go.dataset.pending || go.disabled) return;                  // a second press is ignored
     go.dataset.pending = '1';
     go.disabled = true;
@@ -752,18 +770,21 @@ export async function renderPublishFilesystem(el, slug) {
     let failed = '';
     let out = null;
     try {
-      out = await attachFilesystemRoot(slug, { sendSavedItems: true });
+      out = await send();
+      if (out && out.activity_id) out = await follow(out.activity_id);     // queued, or one already going
     } catch (err) {
       failed = err.status === 403 ? `not permitted · ${err.message}` : `not published · ${err.message}`;
     }
     // The word follows the RE-READ proof row, never the press.
     const v = await read();
     if (stale(el, slug)) return;
-    lastFailure = failed;
+    lastFailure = someoneElse ? '' : failed;
     go.disabled = false; go.textContent = idle; delete go.dataset.pending;
     draw(v);
     feedback.title = FS_PUBLISH_WORDS.idle;
-    if (failed) {
+    if (someoneElse) {
+      feedback.innerHTML = cue('partial', FS_PUBLISH_WORDS.others(someoneElse, failed || (out && out.sent_words) || 'finished'));
+    } else if (failed) {
       showPublishFailure(el.ownerDocument, [{ what: 'root folder', word: failed }], () => go.click());
       feedback.innerHTML = cue(/^not permitted/.test(failed) ? 'no_access' : 'error', failed);
     } else if (v && v.state === 'attached') {
@@ -775,7 +796,13 @@ export async function renderPublishFilesystem(el, slug) {
       feedback.innerHTML = cue('partial', 'not confirmed', (v && v.why) || '');
     }
     el.ownerDocument.dispatchEvent(new CustomEvent('re:published', { detail: { slug } }));
-  });
+  };
+  go.addEventListener('click', () => publish(() => attachFilesystemRoot(slug, { sendSavedItems: true })));
+  // Already going (the page was left, or it was pressed elsewhere): shown and followed, never started again.
+  let going = null;
+  try { going = await findRunningPublish(slug); } catch (_) { going = null; }
+  const by = going ? String(detailOf(going).by || '') : '';
+  if (going && !stale(el, slug)) publish(async () => ({ activity_id: going.id }), by && by !== whoAmI() ? by : '');
 }
 
 /** A database's publish band on the Curate tabs (Brief S2). `hosts` = { describe, contents }.

@@ -37,8 +37,9 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
   names found; add your own from one folder (`LAYOUT_PROFILES_DIR`); see what changed between two checks, and which units,
   such as campaigns, were recognised (#1157, #1159, #1213, #1217, #1218, #1280, #1286, #1320).
 - **Publish a layout to Egeria** and attach it to the root folder, so that Egeria's own folder survey checks it too. On
-  Egeria 6.4 it is published as a folder layout specification. **Compare with Egeria** puts both sets of findings side by
-  side, and nested folders can be linked in Egeria (#1224, #1226, #1228, #1287, #1288, #1294, #1298, #1306).
+  Egeria 6.4 it is published as a folder layout specification. **Compare with Egeria** shows what Egeria found, next to
+  Resource Explorer's own check of the profile, and nested folders can be linked in Egeria (#1224, #1226, #1228, #1287,
+  #1288, #1294, #1298, #1306).
 - **Folders as resources of their own**: Discovery suggests them, and one press makes a folder a file system of its own
   (#1249, #1254, #1305).
 - **"Go beyond the limits"**: one pass past the hashing limits, for one run, up to a ceiling the administrator sets (#1266).

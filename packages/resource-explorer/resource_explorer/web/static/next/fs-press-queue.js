@@ -18,7 +18,7 @@ export const QUEUE_WORDS = {
   unclaimed: 'not started: no worker took it within 10 minutes (the run queue may be off on this host). Nothing was done; press again.',
 };
 
-const detailOf = (entry) => {
+export const detailOf = (entry) => {
   let d = entry && entry.detail;
   if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } }
   return d && typeof d === 'object' ? d : {};
@@ -103,6 +103,12 @@ export async function followChain(entryId, { onLine = () => {}, intervalMs = 100
   if (d.stage === 'finished' && Array.isArray(d.failed)) return { entry, failed: d.failed, stepsRun: d.steps_run };
   if (status && !['ok', 'success', 'succeeded', 'done'].includes(status)) return { entry, failed: [pressLineOf(entry)] };
   return { entry, failed: [] };
+}
+
+/** This file system's Publish still running, whoever pressed it and from wherever, as its activity entry, or null. */
+export async function findRunningPublish(slug) {
+  const rows = await listActivity(20, { entityType: 'filesystem', entitySlug: slug, status: 'running' });
+  return (Array.isArray(rows) ? rows : []).find((r) => detailOf(r).press_id === 'publish') || null;
 }
 
 /** The queued press still running for this file system (the person left and came back), as its activity entry, or null. */

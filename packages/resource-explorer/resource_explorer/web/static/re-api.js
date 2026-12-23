@@ -304,7 +304,7 @@ export const getFilesystemRootFolder = (slug) =>
 /** Attach the root folder as an Egeria asset, as the signed-in person; the answer is the re-derived state. Curate's
  *  Publish also asks for what is saved on the page (`sendSavedItems`); every other press attaches the folder only. */
 export const attachFilesystemRoot = (slug, { sendSavedItems = false } = {}) =>
-  post(`/api/filesystems/${encodeURIComponent(slug)}/attach-root`, ...(sendSavedItems ? [{ send_saved_items: true }] : []));
+  post(`/api/filesystems/${encodeURIComponent(slug)}/attach-root`, ...(sendSavedItems ? [{ send_saved_items: true, queued: true }] : []));
 
 /** Whether this person may type an S3 file system's key in again: {can_press, refusal, owner}. Never the key. */
 export const getFilesystemStoredKey = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/stored-key`);

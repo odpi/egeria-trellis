@@ -3,6 +3,8 @@ not go never stops the others. The confirmed data-class matches run through the 
 Egeria clients are stand-ins."""
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi import HTTPException
 
@@ -499,3 +501,108 @@ def test_no_curate_section_has_its_own_button_to_egeria():
         src = (stages / name).read_text(encoding="utf-8")
         for gone in ("Send confirmed", "Publish chosen measures", "send-data-classes", "publish-data-classes"):
             assert gone not in src, (name, gone)
+
+
+# ── a file system's Publish as a queued run ─────────────────────────────────────────────────────────────────────
+
+QUEUED = {"send_saved_items": True, "queued": True}
+
+
+def _headers_as(role, user="files1-tester"):
+    from resource_explorer.auth import create_access_token
+
+    return {"Authorization": "Bearer " + create_access_token(user_id=user, egeria_token="tok", role=role,
+                                                            role_claims={"role_source": "egeria"})}
+
+
+@pytest.fixture
+def queue(fs, monkeypatch):  # noqa: F811
+    from resource_explorer import run_queue
+
+    monkeypatch.setattr("resource_explorer.run_queue.consumes_kind_here", lambda kind: True)
+    return lambda: run_queue.claim_and_execute_once(fs)
+
+
+def test_a_queued_publish_is_one_run_however_often_its_person_presses_and_says_what_it_sent(parts, queue, fs):  # noqa: F811
+    j = parts(QUEUED)
+    assert (j["status"], j["press"]) == ("started", "publish") and parts.calls == [], "answered before anything is sent"
+    row = fs.get_activity(j["activity_id"])
+    assert row["operation"] == "publish" and row["status"] == "running" and row["summary"].startswith("Publish · by ")
+    again = parts(QUEUED)
+    assert (again["status"], again["activity_id"]) == ("running", j["activity_id"]) and "already queued" in again["words"]
+    assert queue() is not None and queue() is None, "one run"
+    assert parts.calls == ["measures", "classes", "saved"]
+    row = fs.get_activity(j["activity_id"])
+    detail = json.loads(row["detail"]) if isinstance(row["detail"], str) else row["detail"]
+    assert row["status"] == "ok" and detail["sent_state"] == "done" and detail["sent_failures"] == []
+    assert detail["sent_words"].endswith("tags and group 1 sent") and "tok" not in json.dumps(detail).split()
+    assert fs.latest_filesystem_root_proof("nas")["recorded_by"] == "files1-tester"
+
+
+def test_another_persons_publish_is_never_answered_with_the_one_running(parts, queue, fs, monkeypatch):  # noqa: F811
+    from resource_explorer.a2a_auth import caller
+
+    who = []
+    monkeypatch.setattr(single_publish, "send_with_publish", lambda *a, **k: who.append(caller().user_id) or {})
+
+    def press(user):
+        return attach._client().post("/api/filesystems/nas/attach-root", json=QUEUED, headers=_headers_as("user", user))
+    assert press("ann").json()["status"] == "started"
+    r = press("ben")
+    assert r.status_code == 409 and "ann's Publish is already going" in r.json()["detail"], r.text
+    assert "Yours was not sent" in r.json()["detail"] and "activity_id" not in r.json()
+    assert press("ann").json()["status"] == "running", "their own second press follows their run"
+    assert queue() is not None and queue() is None and who == ["ann"]
+    assert press("ben").json()["status"] == "started"
+    queue()
+    assert who == ["ann", "ben"], "and then theirs goes, as themselves"
+
+
+def test_a_queued_publish_names_what_did_not_go_and_a_press_that_fails_is_an_error(parts, queue, fs, monkeypatch):  # noqa: F811
+    parts.answers["classes"] = RuntimeError("500 down")
+    j = parts(QUEUED)
+    queue()
+    detail = json.loads(fs.get_activity(j["activity_id"])["detail"])
+    assert detail["sent_state"] == single_publish.PARTLY_SENT
+    assert detail["sent_failures"][0]["what"] == "data classes" and "500 down" in detail["sent_failures"][0]["word"]
+    j = parts(QUEUED)
+    monkeypatch.setattr("resource_explorer.surveyors.filesystem.egeria_filesystem_surveyor.EgeriaFileSystemSurveyor.attach_root_folder",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("Egeria is unreachable")))
+    queue()
+    row = fs.get_activity(j["activity_id"])
+    assert row["status"] == "error" and "Egeria is unreachable" in row["summary"]
+
+
+def test_where_the_session_cannot_be_held_it_publishes_inside_the_request(parts, monkeypatch):
+    monkeypatch.setattr("resource_explorer.run_queue.consumes_kind_here", lambda kind: False)
+    assert parts(QUEUED)["sent_state"] == "done" and parts.calls == ["measures", "classes", "saved"]
+
+
+@pytest.mark.parametrize("role,seen", [("curator", "curator"), ("user", "user")])
+def test_a_queued_publish_keeps_the_role_of_the_person_who_pressed(parts, queue, monkeypatch, role, seen):
+    from resource_explorer.a2a_auth import caller
+
+    who = []
+    monkeypatch.setattr(single_publish, "send_with_publish",
+                        lambda *a, **k: who.append((caller().user_id, caller().role)) or {})
+    r = attach._client().post("/api/filesystems/nas/attach-root", json=QUEUED, headers=_headers_as(role))
+    assert r.json()["status"] == "started", r.text
+    queue()
+    assert who == [("files1-tester", seen)]
+
+
+@pytest.mark.parametrize("override", [True, False])
+def test_a_databases_saved_items_go_with_the_role_seen_at_the_press(database, monkeypatch, override):
+    import dataclasses
+
+    from resource_explorer.a2a_auth import caller, current_caller
+
+    who = []
+    monkeypatch.setattr(single_publish, "send_with_publish", lambda *a, **k: who.append(caller().role) or {})
+    monkeypatch.setattr(cc, "_caller_overrides", lambda: override)
+    reset = current_caller.set(dataclasses.replace(caller(), role="user"))
+    try:
+        database.press()
+        assert who == ["curator" if override else "user"] and caller().role == "user"
+    finally:
+        current_caller.reset(reset)
