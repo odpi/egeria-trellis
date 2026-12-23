@@ -145,6 +145,12 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
   answer about code or commands read (#1121).
 - **Install guides**: commands that exist, and the steps a new user needs, including setting the database password before
   it is used (#1319).
+- **Open data, comparing datasets with a need**: places are compared as whole names, with common country names and codes
+  understood, so "UK" matches "United Kingdom" and "US" no longer matches "Belarus". A dataset that covers only some of
+  the period or places reads "in part" and is not dropped. The period and places of DCAT and `data.json` records are read;
+  one that can't be read says "not read", not "not stated". A dataset imported earlier may ask to be scouted again.
+- **Open data, "Already in the catalog?"** looks for the names Resource Explorer and Egeria's DCAT import give a dataset.
+  Before, it looked for a name that neither uses. If Egeria can't be asked, it says "could not check".
 - **One analytic step package that doesn't load no longer stops the others.** It is left out and its steps read "not
   available" with the reason; before, none of the installed packages' steps were loaded.
 

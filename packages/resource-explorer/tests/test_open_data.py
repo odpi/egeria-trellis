@@ -301,7 +301,7 @@ def test_an_egeria_hit_is_already_in_the_catalog_where(store):
     got = service.import_datasets(store, _chosen(portal["slug"], "annakarenina"), work_list_name="x",
                                   transport=FakeTransport(), egeria_lookup=lookup)
     assert got["rows"][0]["words"] == "already in the catalog · Egeria 0000-guid"
-    assert seen == [f"{portal['slug']}:annakarenina"] and store.list_datasets() == []
+    assert seen == [f"OpenData::{portal['slug']}:annakarenina"] and store.list_datasets() == []
 
 
 def test_an_egeria_read_error_is_could_not_check_and_the_import_proceeds_with_that_word(store):
@@ -342,9 +342,9 @@ def test_the_default_connect_path_imports_and_calls_the_real_metadata_expert_con
     monkeypatch.setattr(lookup_mod, "guid_by_qualified_name", lambda e, qn: seen.append((e, qn)) or "guid-1")
 
     lookup = match_mod.EgeriaIdentifierLookup()
-    assert lookup("10.1/x") == "guid-1" and lookup("10.1/y") == "guid-1"
+    assert lookup("OpenData::10.1/x") == "guid-1" and lookup("OpenData::10.1/y") == "guid-1"
     assert calls == [1]                                              # connected once, through the real class
-    assert seen[0] == (expert, "ExternalIdentifier::10.1/x")
+    assert seen[0] == (expert, "OpenData::10.1/x")
     assert lookup._failure is None                                   # no ImportError recorded as a connect failure
 
 
@@ -459,7 +459,7 @@ def test_end_to_end_register_demo_search_two_terms_import_ten(store, reg):
     assert len(found) >= 10
     ten = list(found)[:10]
     held_id = f"{portal['slug']}:{ten[0]}"                          # Egeria already holds the first one
-    lookup = lambda identifier: "e-guid" if identifier == held_id else None      # noqa: E731
+    lookup = lambda identifier: "e-guid" if identifier == f"OpenData::{held_id}" else None      # noqa: E731
     got = service.import_datasets(store, _chosen(portal["slug"], *ten), work_list_name="water request",
                                   transport=t, egeria_lookup=lookup, imported_by="tester", investigation="inv1")
     assert (got["imported"], got["already_in_catalog"]) == (9, 1)

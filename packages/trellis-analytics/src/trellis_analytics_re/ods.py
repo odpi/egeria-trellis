@@ -14,6 +14,8 @@ from typing import Any, ClassVar, Iterator
 
 from trellis_analytics.readers import OdsUnreadable  # noqa: F401 - defined by the seam; this name stays importable
 
+from trellis_analytics_re.open_data_stated import stated_period, stated_places
+
 
 def normalize_slug(slug: str) -> str:
     return slug.replace("-", "_").lower()   # the same rule as ProjectRegistry._normalize_slug
@@ -461,13 +463,10 @@ class OdsReader:
         `{"period", "places", "cadence"}`, each `NOT_REPORTED` when the record states nothing."""
         record = record if isinstance(record, dict) else {}
         x = self._record_extra
-        start = x(record, "temporal_start", "temporal_coverage_start", "temporal_coverage_from", "time_period_start")
-        end = x(record, "temporal_end", "temporal_coverage_end", "temporal_coverage_to", "time_period_end")
-        span = x(record, "temporal_coverage", "time_period", "temporal")
-        period = f"{start} to {end}" if start and end else (span or start or end or self.NOT_REPORTED)
-        place = x(record, "spatial_coverage", "geographic_coverage", "spatial_text", "spatial", "geographic_location")
+        period = stated_period(record)
+        place = stated_places(record)
         cadence = x(record, "update_frequency", "frequency", "accrual_periodicity")
-        return {"period": period, "places": place or self.NOT_REPORTED, "cadence": cadence or self.NOT_REPORTED}
+        return {"period": period[0] if period else self.NOT_REPORTED, "places": place or self.NOT_REPORTED, "cadence": cadence or self.NOT_REPORTED}
 
     def open_data_facts(self, slug: str) -> dict:
         """What the host holds about one open dataset: `{"found", "record", "profile", "results"}`, as the seam

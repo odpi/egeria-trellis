@@ -2,7 +2,7 @@
  *
  *  Scout   re-reads every dataset of the work list from its portal, one call each; the price line is shown first.
  *  Winnow  compares each dataset with the request (license, format, size, period, place) on the stored columns.
- *          Only a stated mismatch drops a row, and dropped rows stay listed with the reason. "could not check"
+ *          "In part" keeps the row open. Only a stated mismatch drops a row, and dropped rows stay listed with the reason. "could not check"
  *          rows are kept and said; a request that states no need on a dimension passes nobody on it.
  */
 import { openDataScoutPrice, scoutOpenData, fitOpenData } from '/static/re-api.js';
@@ -12,7 +12,7 @@ import { mountProfile } from '/static/next/open-data-profile.js';
 import { mountRefresh } from '/static/next/open-data-publish.js';
 
 const errText = (e) => esc((e && (e.detail || e.message)) || String(e));
-const CUE = { fits: '✓', does_not_fit: '✗', could_not_check: '?', not_stated: '–' };
+const CUE = { fits: '✓', fits_in_part: '◐', does_not_fit: '✗', could_not_check: '?', not_stated: '–' };
 
 export function fitCellHtml(c) {
   return `<td class="py-s2 pr-s3 text-caveat align-top" title="${esc(c.words)}"><span class="font-glyph">${CUE[c.status] || '?'}</span> <span class="text-ink-muted">${esc(c.words)}</span></td>`;
