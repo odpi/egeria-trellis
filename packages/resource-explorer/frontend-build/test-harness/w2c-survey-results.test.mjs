@@ -37,7 +37,8 @@ test('each step once: result, date and press; only an answer is ticked', async (
   assert.match(text(row(host, 'activity')), /3 changed this month 2026-12-14 15:23 UTC/);
   assert.match(text(row(host, 'layout')), /choose a layout first/);
   assert.equal(text(host.querySelector('[data-fs-stage-summary]')), '4 steps · 2 have a result · from different days: each row gives its own');
-  for (const a of ['fs_permissions', 'fs_duplicates', 'fs_activity']) assert.equal(host.querySelectorAll(`[data-fs-step="${a}"]`).length, 1, `${a} once`);
+  // What could not be measured, or found nothing, is said by its closed line only: nothing under it repeats the sentence.
+  for (const [a, k] of [['fs_permissions', 0], ['fs_duplicates', 0], ['fs_activity', 1]]) assert.equal(host.querySelectorAll(`[data-fs-step="${a}"]`).length, k, a);
   assert.equal(host.querySelector('[data-fs-act="derive"]'), null, 'no second press for the same steps');
 });
 
@@ -113,7 +114,7 @@ for (const [id, name, view, state, words] of [
   ['hashes', 'every file was unreadable', HASHED({ hashed_files: 0, unreadable_files: 3, coverage: { state: 'full', files: 3, words: 'full: 3 unreadable' } }), 'cannot', /3 unreadable/],
   ['hashes', 'every file was unreadable, saved by an older version', HASHED({ hashed_files: 0, unreadable_files: 3 }), 'cannot'],
   ['hashes', 'there was no file', HASHED({ hashed_files: 0, coverage: { state: 'full', files: 0, words: 'full' } }), 'none'],
-  ['hashes', 'the time ran out before the first file', HASHED({ hashed_files: 0, over_budget_files: 9, coverage: { state: 'capped', files: 1200, files_hashed: 0, percent_bytes: '0%', words: 'x' } }), 'part', /^stopped at its limit · hashed 0 of 1,200 files, 0% of the bytes$/],
+  ['hashes', 'the time ran out before the first file', HASHED({ hashed_files: 0, over_budget_files: 9, coverage: { state: 'capped', files: 1200, files_hashed: 0, percent_bytes: '0%', words: 'x' } }), 'cannot', /^stopped at its limit · hashed 0 of 1,200 files, 0% of the bytes$/],
   ['hashes', 'some files were hashed', HASHED({ hashed_files: 2, unreadable_files: 1 }), 'found'],
   ['heads', 'the walk stopped at its limit', { narrative_heads: { at: '2026-12-14T15:23:00', files_read: 1000, folders: 9, stopped: true } }, 'part', /stopped at its read limit/],
 ]) {

@@ -869,9 +869,10 @@ def _filesystem(registry, slug: str) -> dict:
                 if to_send:
                     needs.append(_need(to_send, "confirmed data class to publish",
                                        "confirmed data classes to publish",
-                                       _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
+                                       _link("filesystem", slug, section="publish")))
     # S8e: columns with a pattern no data class has are a need: a person may make a new data class for them. The link is
-    # Curate's data-class review, which already counts them (curate-bands.js patternedLineHtml); no new place.
+    # their list, in the data-class match on Analysis: Curate's review only counts them.
+    patterned_link = _link("filesystem", slug, stage="analysis", tab="survey", section="patterned-columns")
     patterned = int((match[2] or {}).get("patterned") or 0) if match != COULD_NOT_READ and len(match) > 2 else 0
     if patterned:
         # W2b K-7: the count and the columns no data class has are one statement, never "none found" beside "4 columns
@@ -886,11 +887,10 @@ def _filesystem(registry, slug: str) -> dict:
                     f"{'column looks' if patterned == 1 else 'columns look'} like {'it needs' if patterned == 1 else 'they need'} a new one")
             if not found:
                 kinds["words"] = "no known data class matched"
-            needs.append({"count": patterned, "words": said, "press": "Look at the columns", "link": _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")})
+            needs.append({"count": patterned, "words": said, "press": "Look at the columns", "link": patterned_link})
         else:
             needs.append({**_need(patterned, "column may need a new data class", "columns may need a new data class",
-                                  _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")),
-                          "press": "Look at the columns"})
+                                  patterned_link), "press": "Look at the columns"})
     attach = _read("the reach check", lambda: needs_root_attach(registry, fs), "filesystem", slug)
     # T71-8a: Match's own input (data-file profiles) may be missing: then the button runs the missing step first.
     prereq = None
@@ -968,7 +968,7 @@ def _database(registry, slug: str) -> dict:
                                   if (sent.get(k) or {}).get("state") != db_review.SENT_VALIDATED)
                     if to_send:
                         needs.append(_need(to_send, "confirmed data class to publish", "confirmed data classes to publish",
-                                           _link("db", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
+                                           _link("db", slug, section="publish")))
     return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
             "to_send": to_send, "guid": _attr(db, "egeria_asset_guid"), "description": _attr(db, "description"),
             "surveyed_at": _attr(db, "last_surveyed_at"), "unread": unread,
@@ -1151,6 +1151,27 @@ def _attend(b: dict, needs: list[dict], problem: dict | None) -> dict:
     return {**b, "state": ATTEND, "words": words, "link": dict(first["link"]), "enabled": not b["in_flight"]}
 
 
+def _answered_first(b: dict, needs: list[dict]) -> list[dict]:
+    """`needs` with the one the button answers first and marked `for_button`, so the reason beside a button is always the
+    reason for that button, and the card's cut to three lines never drops it. Unchanged when the button answers none of
+    them (a survey, an import and a match have reasons of their own)."""
+    link = b.get("link") or {}
+    if b["state"] == UNREAD:
+        mine = [n for n in needs if n.get("could_not_read")]
+    elif b["state"] in (REVIEW, PUBLISH):
+        mine = [n for n in needs if (n.get("link") or {}).get("section") == link.get("section")
+                and not n.get("could_not_read")]
+        # Its own classes to send come before "not published yet": the same press, the nearer reason.
+        mine.sort(key=lambda n: bool(n.get("not_published")))
+    elif b["state"] == ATTEND and not b.get("from_problem"):
+        mine = [n for n in needs if n["counts"] and n.get("link") == link]
+    else:
+        mine = []
+    if not mine:
+        return needs
+    return [{**mine[0], "for_button": True}] + [n for n in needs if n is not mine[0]]
+
+
 def _disposition(registry, kind: str, slug: str) -> str | None:
     """The resource's current disposition (undecided when nobody has decided), None when it could not be read."""
     got = _read("the disposition", lambda: registry.get_disposition_for_entity(ENTITY_TYPE[kind], slug), kind, slug)
@@ -1280,7 +1301,7 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
         # confirmed classes to send keeps Survey again: old results are never what is published.
         b = _attend({k: v for k, v in b.items() if k not in ("run", "steps", "reads", "why", "refused", "lab")}, needs, problem)
     return {"kind": kind, "slug": slug, "numbers": got["numbers"][:3], "status": parts,
-            "status_words": " · ".join(f"{x['words']} {_date(x['at'])}" if x["at"] else x["words"] for x in parts), "needs_you": needs[:3], "button": b,
+            "status_words": " · ".join(f"{x['words']} {_date(x['at'])}" if x["at"] else x["words"] for x in parts), "needs_you": _answered_first(b, needs)[:3], "button": b,
             "in_flight": act["in_flight"], "in_flight_words": act["in_flight_words"],
             "in_flight_since": act.get("in_flight_since"),
             "last_activity_at": act["last_activity_at"], "last_run_failed": act.get("last_run_failed", ""),

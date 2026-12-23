@@ -89,11 +89,11 @@ test('Curate: an old run says its count as columns, never as matches', async () 
   assert.ok(!/of \d+ matches|more not kept/.test(heading(host)), 'never said as matches');
 });
 
-test('Curate: one line counts the patterned columns and links to the Survey page', async () => {
+test('Curate: one line counts the patterned columns and links to their list on Analysis', async () => {
   const { host, bands } = await load();
   host.innerHTML = bands.filesystemReviewHtml(REVIEW(SECTION({ patterned: 105 })), SHOWN, true, true);
   const line = host.querySelector('[data-review-patterned]');
-  assert.match(text(line), /^105 columns look patterned but match no data class · see the list on the Survey page$/);
+  assert.match(text(line), /^105 columns look patterned but match no data class · see the list on Analysis ›$/);
   assert.ok(line.querySelector('[data-review-patterned-link]'));
   host.innerHTML = bands.filesystemReviewHtml(REVIEW(SECTION({ patterned: 0 })), SHOWN, true, true);
   assert.equal(host.querySelector('[data-review-patterned]'), null);

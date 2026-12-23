@@ -311,7 +311,7 @@ test("a row names both dates: when the statistic is as of, and when it was measu
   const { rowHtml } = await import('/static/next/stages/publish-table.js');
   const html = rowHtml(row({ as_of: '2026-10-25T01:36:00', measured_at: '2026-10-29T10:00:00' }), true);
   assert.match(html, /2026-10-25 01:36/);
-  assert.match(html, /data-as-of-label>as of</);
+  assert.doesNotMatch(html, /data-as-of-label/, 'the column heading says it: not once more on every row');
   assert.match(html, /data-measured-at>measured 2026-10-29 10:00</);
   assert.ok(!/data-measured-at/.test(rowHtml(row({ measured_at: '' }), true)));
 });

@@ -70,7 +70,7 @@ def test_non_repo_curate_body_is_the_kinds_band_two_not_a_bare_404():
     assert "each column needs a data class (Match data classes, on Resource Explorer Home)" in bands
     assert "(data_class_match)" not in bands, "no internal analysis id in a sentence a person reads"
     assert "needs the logical schemas Egeria knows to be read" in bands
-    assert "Nothing to review for file systems yet. Group, tags, ratings and notes above and below apply." in bands
+    assert "Nothing to review for file systems yet. Tags, group, ratings and notes are on Describe." in bands
 
 
 def test_a_database_slug_never_reaches_getcurateplan():

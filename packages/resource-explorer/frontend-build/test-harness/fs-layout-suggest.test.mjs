@@ -158,7 +158,7 @@ test('nothing fits: said in words, and the fallback is named as the fallback, ne
     { 'Profiles Suggested': 0, Suggestions: '[]', Fallback: JSON.stringify({ profile_id: 'generic-fallback', version: '1.0', words: 'x', choose: ['generic-fallback'] }) });
   const { host } = await setUp({ views: [VIEW({ steps: [STEP({ results: [r] })] })] });
   const b = block(host);
-  assert.match(text(b), /no profile fits these names; generic hides build output only/);
+  assert.match(text(b), /the names here do not suggest any known layout/);
   assert.match(text(b.querySelector('[data-fs-suggest-fallback]')), /^generic-fallback is the fallback, not a fit$/);
   assert.equal(b.querySelectorAll('[data-fs-act="layout-choose"]').length, 0);
 });

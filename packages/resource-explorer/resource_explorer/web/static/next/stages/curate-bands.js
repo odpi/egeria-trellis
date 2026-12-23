@@ -181,7 +181,7 @@ export async function renderRulesBlock(slot) {
 }
 
 export const FILESYSTEM_WORK_SENTENCE =
-  'Nothing to review for file systems yet. Group, tags, ratings and notes above and below apply.';
+  'Nothing to review for file systems yet. Tags, group, ratings and notes are on Describe.';
 
 export function filesystemWorkHtml() {
   return `<div data-curate-work="filesystem" class="text-caveat text-ink-muted">${esc(FILESYSTEM_WORK_SENTENCE)}</div>`;
@@ -241,7 +241,7 @@ function patternedLineHtml(section) {
   const n = section.patterned || 0;
   if (!n) return '';
   return `<div data-review-patterned class="mt-s1 text-provenance text-ink-muted">${esc(n === 1 ? '1 column looks patterned but matches no data class' : `${n} columns look patterned but match no data class`)}
-    · <button type="button" data-review-patterned-link class="cursor-pointer bg-transparent p-0 text-provenance text-accent-ink underline">see the list on the Survey page</button></div>`;
+    · <button type="button" data-review-patterned-link class="cursor-pointer bg-transparent p-0 text-provenance text-accent-ink underline">see the list on Analysis ›</button></div>`;
 }
 
 function reviewListHtml(list, section, shown, signedIn) {
@@ -281,7 +281,7 @@ export function patchReview(review, listKey, delta) {
 export function filesystemReviewHtml(review, shownBy, signedIn, open = false) {
   const r = review || {};
   const held = REVIEW_LISTS.some((l) => ((r[l.key] || {}).items || []).length || ((r[l.key] || {}).gone || []).length);
-  if (!held) return filesystemWorkHtml();
+  if (!held) return `${filesystemWorkHtml()}${patternedLineHtml(r.classes || {})}`;
   const staysLine = `<div class="mt-s1 text-provenance text-ink-muted" data-fs-review-stays>${esc(r.stays || '')}</div>`;
   return `<div data-curate-work="filesystem" data-fs-review class="text-caveat">
     <details data-fs-review-details${open ? ' open' : ''}><summary class="cursor-pointer text-ink" data-fs-review-line>${esc(reviewLine(r))}</summary>
@@ -340,10 +340,10 @@ export async function renderFilesystemReview(el, slug) {
     const details = el.querySelector('[data-fs-review-details]');
     el.querySelectorAll('[data-review-more]').forEach((b) => b.addEventListener('click', () => { shownBy[b.dataset.reviewMore].n += REVIEW_PAGE; draw(true); }));
     el.querySelectorAll('[data-review-more-gone]').forEach((b) => b.addEventListener('click', () => { shownBy[b.dataset.reviewMoreGone].g += REVIEW_PAGE; draw(true); }));
-    // TR-107 R1: the patterned columns' list is on the Survey & analyses tab (the data-class match card)
-    el.querySelectorAll('[data-review-patterned-link]').forEach((b) => b.addEventListener('click', () => {
-      const tab = document.querySelector('[data-subtab="survey"]');
-      if (tab) tab.click();
+    // TR-107 R1: the patterned columns' list is in the data-class match on Analysis, opened there
+    el.querySelectorAll('[data-review-patterned-link]').forEach((b) => b.addEventListener('click', async () => {
+      const { openFromStart } = await import('/static/next/app.js');
+      openFromStart({ type: 'filesystem', resource: slug, stage: 'analysis', tab: 'survey', section: 'patterned-columns' });
     }));
     el.querySelectorAll('[data-review-verdict]').forEach(wireVerdict);
     return details;

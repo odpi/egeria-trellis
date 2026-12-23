@@ -15,7 +15,8 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 
 #### Resource Explorer: Home and finding what to do next
 - **Home**, the page Resource Explorer opens on. Each resource has one line saying why it needs you and one button that
-  does it; everything else is behind "more". Search, filter, order and section the list, as rows or cards (#1193, #1196,
+  does it; everything else is behind "more". When nothing needs you, it says so and
+  shows your resources. Search, filter, order and section the list, as rows or cards (#1193, #1196,
   #1199, #1203, #1247, #1299, #1312).
 - **"Needs you" is grouped by what to do** (review, survey again, match data classes, publish and so on). "Survey again"
   and "Match data classes" can be run for a whole group, after a window that shows what each will take (#1313).

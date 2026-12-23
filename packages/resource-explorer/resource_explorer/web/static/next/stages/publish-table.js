@@ -36,7 +36,7 @@ export const WHY_WORD = 'why';
 /** TR-87: "Request action" on a finding row: its own button and endpoint, apart from the Publish | Keep in RE choice. */
 export const REQUEST_ACTION = 'Request action';
 export const REQUEST_ACTION_TITLE = 'Files a Request For Action in Egeria for this finding, once';
-export const REQUEST_ACTION_NOTE = 'A request goes to Egeria only when you press it; no finding files one by itself.';
+export const REQUEST_ACTION_NOTE = 'A request goes to Egeria only when you press it.';
 /** What a request ended with, from the server's own answer (never from the click). */
 export function requestActionWords(out) {
   if (out && out.nothing_new) return 'already requested · nothing new';
@@ -103,7 +103,7 @@ function writesAsHtml(r) {
   const w = r.writes_as || {};
   // The words shown (`shown`: Egeria's general measure, or kept in Resource Explorer only), else the declared type.
   const muted = w.route === 'generic' || !r.publishable;
-  return `<span data-writes-as="${esc(w.route || '')}" class="${muted ? 'text-ink-muted' : 'text-ink'}">${esc(w.shown || w.words || '')}</span>`;
+  return `<span data-writes-as="${esc(w.route || '')}" class="${muted ? 'text-ink-muted' : 'text-ink'}"${w.type ? ` title="${esc(w.type)}"` : ''}>${esc(w.shown || w.words || '')}</span>`;
 }
 
 function stateHtml(r) {
@@ -146,7 +146,8 @@ function requestActionHtml(r, signedIn, entityType) {
  *  ("fs_permissions" of File Permissions) is left out, since its unit says what it counts. The field name is on hover. */
 export function measureName(r) {
   const plain = (s) => String(s || '').replace(/^(fs|db)_/, '');
-  return plain(r.measure) === plain(r.analysis_id) ? '' : plain(r.measure).replace(/_/g, ' ');
+  const same = [plain(r.analysis_id), plain(r.unit)].map((x) => x.replace(/_/g, ' '));
+  return same.includes(plain(r.measure).replace(/_/g, ' ')) ? '' : plain(r.measure).replace(/_/g, ' ');
 }
 
 /** Rows with nothing to decide or to read here: nothing goes to Egeria, by this table or another way. They sit below the
@@ -168,7 +169,7 @@ export function rowHtml(r, signedIn, entityType = 'database') {
     <td class="py-[4px] pr-s2 text-left">${esc(r.analysis)}${r.rows_band ? `<span class="block text-provenance text-ink-muted" data-rows-band>${esc(r.rows_band)}</span>` : ''}</td>
     <td class="py-[4px] pr-s2 text-left"><span title="${esc(r.measure)}">${measureName(r) ? `${esc(measureName(r))} <span class="text-provenance text-ink-muted">· ${esc(r.unit)}</span>` : esc(r.unit)}</span></td>
     <td class="py-[4px] pr-s2 text-left">${valueHtml(r)}</td>
-    <td class="py-[4px] pr-s2 text-left tnum">${r.as_of ? `${esc(when(r.as_of))}<span class="block text-provenance text-ink-muted" data-as-of-label>as of</span>` : '<span class="text-ink-muted">no as-of</span>'}${
+    <td class="py-[4px] pr-s2 text-left tnum">${r.as_of ? `${esc(when(r.as_of))}` : '<span class="text-ink-muted">no as-of</span>'}${
       measuredHtml(r)}</td>
     <td class="py-[4px] pr-s2 text-left">${esc((r.confidence && r.confidence.words) || '')}</td>
     <td class="py-[4px] pr-s2 text-left">${esc(r.scope || '—')}</td>

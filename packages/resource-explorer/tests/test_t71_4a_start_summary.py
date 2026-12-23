@@ -960,3 +960,51 @@ def test_nobody_signed_in_is_told_to_sign_in_in_plain_words(client, reg, monkeyp
     from resource_explorer.web.routes.start import _start_refusal
 
     assert _start_refusal("filesystem", "walked") == "Sign in to start a survey of it."
+
+
+def _needs():
+    """One of every waiting line, the ones a button answers last, so only the button's own order can put them first."""
+    def line(words, **link):
+        return {"count": None, "words": words, "counts": True, "link": ss._link("filesystem", "walked", **link)}
+    return {"unread": {**line("the reach could not be read"), "could_not_read": True},
+            "other": line("3 columns look like they need a new class", stage="analysis", tab="survey", section="patterned-columns"),
+            "description": line("no description yet", section="description"),
+            "unpublished": {**line("not published yet", section="publish"), "not_published": True},
+            "review": line("2 data classes to review", tab=ss.DATA_CLASSES_TAB, section="data-classes"),
+            "send": line("1 confirmed data class to publish", section="publish")}
+
+
+@pytest.mark.parametrize("state,first", [
+    (ss.REVIEW, "review"), (ss.PUBLISH, "send"), (ss.UNREAD, "unread"), (ss.ATTEND, "description"),
+    (ss.OVERVIEW, None), (ss.SURVEY_AGAIN, None), (ss.REIMPORT, None), (ss.MATCH, None), (ss.UP_TO_DATE, None)])
+def test_the_line_the_button_answers_is_first_for_every_button(state, first):
+    needs = _needs()
+    b = {"state": state}
+    if state in (ss.REVIEW, ss.PUBLISH):
+        b = ss.button("filesystem", surveyed=True, to_review=2 if state == ss.REVIEW else 0, to_send=1, published=False, in_flight=False)
+        assert b["state"] == state
+    elif state == ss.ATTEND:
+        b["link"] = dict(needs["description"]["link"])
+    got = ss._answered_first(b, list(needs.values()))
+    assert sorted(n["words"] for n in got) == sorted(n["words"] for n in needs.values()), "no line is lost"
+    assert [n["words"] for n in got if n.get("for_button")] == ([needs[first]["words"]] if first else [])
+    if first:
+        assert got[0]["words"] == needs[first]["words"]
+
+
+def test_every_button_state_is_covered_and_publish_without_classes_says_not_published():
+    assert set(ss.BUTTON_WORDS) | {ss.ATTEND} == {ss.REVIEW, ss.PUBLISH, ss.UNREAD, ss.ATTEND, ss.OVERVIEW, ss.SURVEY_AGAIN,
+                                                 ss.REIMPORT, ss.MATCH, ss.UP_TO_DATE}
+    needs = [n for k, n in _needs().items() if k != "send"]
+    b = ss.button("filesystem", surveyed=True, to_review=0, to_send=0, published=False, in_flight=False)
+    assert ss._answered_first(b, needs)[0]["words"] == "not published yet"
+
+
+def test_the_cut_to_three_lines_never_drops_what_the_button_answers(reg, monkeypatch):
+    real = ss.READERS["filesystem"]
+    extra = [n for k, n in _needs().items() if k in ("other", "review")]
+    extra = [{**extra[0], "words": f"other {i}"} for i in range(4)] + [extra[1]]
+    monkeypatch.setitem(ss.READERS, "filesystem", lambda r, s: {**real(r, s), "needs": extra, "to_review": 2, "to_send": 0})
+    c = ss.card(reg, "filesystem", "walked")
+    assert c["button"]["state"] == ss.REVIEW and len(c["needs_you"]) == 3
+    assert c["needs_you"][0]["words"] == "2 data classes to review"

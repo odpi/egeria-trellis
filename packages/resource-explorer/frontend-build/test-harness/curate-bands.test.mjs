@@ -404,7 +404,7 @@ test('a file system gets the one honest sentence and the shared bands, no kind s
   const { document } = await setUp('filesystem');
   await openCurate(document);
   assert.match(band(document, 'kind').textContent,
-    /Nothing to review for file systems yet\. Group, tags, ratings and notes above and below apply\./);
+    /Nothing to review for file systems yet\. Tags, group, ratings and notes are on Describe\./);
   assert.doesNotMatch(band(document, 'kind').textContent, /Glossary terms|Logical schema match/);
   assert.ok(band(document, 'findable').querySelector('[data-curate-tag-input]'));
   assert.ok(band(document, 'people').querySelector('[data-curate-fb-submit]'));

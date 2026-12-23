@@ -603,7 +603,8 @@ export function priceLineHtml(price, lead = '') {
 const STEP_GLYPH = { measured: '●', nothing_found: '○', not_established: '◌', not_applicable: '–' };
 
 /** One derived step: its results in its own words, or that it has not run or is not installed. */
-function derivedStepHtml(s) {
+/** `said`: what the step's own closed line already says; a result in the same words is not said again under it. */
+function derivedStepHtml(s, said = '') {
   const W = FOLDER_SURVEY_WORDS;
   const head = `<span class="font-medium text-ink">${esc(s.name)}</span>`;
   if (!s.installed) {
@@ -615,7 +616,8 @@ function derivedStepHtml(s) {
   // W2b G-5: a step whose measures answer in the same words is said once (two "not established · no content hashes"
   // read as the step listed twice).
   const seen = new Set();
-  const results = (s.results || []).filter((r) => {
+  const told = (x) => !!said && said.includes(plainWords(x || ''));
+  const results = (s.results || []).filter((r) => r.published || !told(r.summary || r.reason) || !told(r.reason)).filter((r) => {
     const k = [r.state, r.state_words, r.summary, r.reason, r.published ? 1 : 0].join('\u0001');
     if (seen.has(k)) return false;
     seen.add(k); return true;
@@ -637,7 +639,7 @@ export function derivedHtml(derived, fold = null) {
   if (derived.error) return `<div data-fs-derived data-fs-derived-state="error" class="mt-s3 text-provenance text-state-warn">${esc(derived.error)}</div>`;
   const steps = derived.steps || [];
   if (!steps.length) return '';
-  const rows = steps.map(derivedStepHtml).join('');
+  const rows = steps.map((s) => derivedStepHtml(s)).join('');
   return sectionHtml('derived', !fold || fold.open, W.derivedHeading, derivedAnswer(steps), 'data-fs-derived', `
     <div class="text-provenance text-ink-muted">${esc(W.derivedKept)}</div>
     <ul class="m-0 list-none p-0">${rows}</ul>`);
@@ -795,12 +797,18 @@ function derivedOf(derived, stage) {
 
 /** One folded line for a section drawn on another stage: its heading and its one-line answer, from its own markup (the
  *  text there is escaped already). '' when the section draws nothing. */
-export function foldedLine(html) {
+export function foldedLine(html, names = '') {
   if (!html || !html.trim()) return '';
   const head = (html.match(/text-caps uppercase tracking-caps text-ink-muted">([^<]*)</) || [])[1] || '';
   const answer = (html.match(/data-fs-section-answer> · ([^<]*)</) || html.match(/data-fs-narr-words>([^<]*)</)
     || html.match(/data-fs-narr-priced="[a-z]+" class="[^"]*">([^<]*)</) || [])[1] || '';
-  return head ? `${head}${answer ? ` · ${answer}` : ''}` : '';
+  return head ? `${head}${names ? ` · ${esc(names)}` : ''}${answer ? ` · ${answer}` : ''}` : '';
+}
+
+/** The derived steps by name ("File activity, Duplicate files and Permissions"): a count alone never says where one is. */
+function derivedNames(derived) {
+  const names = ((derived && derived.steps) || []).map((s) => s.name).filter(Boolean);
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
 export function folderSurveyCardHtml(view, { busy = '', error = '', open = null, keptNote = '', read = null, publishNote = '', layout = null, queuedLine = '', stage = '', stageUi = null, keyNote = '' } = {}) {
@@ -852,11 +860,12 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
   const plan = own ? stagePlanOf(view && view.stage_surveys, stage) : null;
   const steps = (plan && plan.steps) || [];
   // W2c D5: each step once, with its last result, its detail and its press. The rest of the card is what no step covers.
-  const rows = Object.fromEntries(steps.map((s) => [s.id, { r: stepResult(view, s, plan), detail: stepDetailHtml(view, s, plan, { publishNote, read, layout, keptNote, lead: reach.surveyor === 'Resource Explorer' ? W.leadRe : '' }),
+  const rows = Object.fromEntries(steps.map((s) => [s.id, { r: stepResult(view, s, plan), detail: stepDetailHtml(view, s, plan, { said: stepResult(view, s, plan).words, publishNote, read, layout, keptNote, lead: reach.surveyor === 'Resource Explorer' ? W.leadRe : '' }),
     open: open && `step:${s.id}` in open ? !!open[`step:${s.id}`] : false,
     // The offer to hash beyond the limits sits on the steps the cap limits (G-3); Duplicate files says what was hashed too.
     extra: !capped ? '' : isHashStep(s) ? override
-      : s.id === 'duplicates' ? `<div data-fs-step-coverage class="text-provenance text-state-warn">${esc((view.extensions.hashing.coverage.words || '') + fromWords)}</div>${override}` : '',
+      // With nothing hashed, its line already says to run Content hashes first: the limit is said there, on that step.
+      : s.id === 'duplicates' && view.extensions.hashing.hashed_files !== 0 ? `<div data-fs-step-coverage class="text-provenance text-state-warn">${esc((view.extensions.hashing.coverage.words || '') + fromWords)}</div>${override}` : '',
     off: s.id === 'walk' && !surveyOn && !busy ? surveyWhy || surveyLabel
       : s.id === 'contents' && view && view.discovery_contents && !view.discovery_contents.ready ? W.contentsFirst : '' }]));
   const stageUiAll = { ...(stageUi || {}), busy: !!busy, rows };
@@ -915,7 +924,7 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
 
 const isHashStep = (s) => s.id === 'hashes' || s.id === 'hashes-beside';
 /** What a step's row opens to: the result sections that are its own, drawn open; '' when there is nothing to show yet. */
-function stepDetailHtml(view, s, plan, { publishNote, read, layout, keptNote, lead }) {
+function stepDetailHtml(view, s, plan, { said = '', publishNote, read, layout, keptNote, lead }) {
   const W = FOLDER_SURVEY_WORDS;
   if (!view) return '';
   const flat = { open: 'flat' };
@@ -923,8 +932,11 @@ function stepDetailHtml(view, s, plan, { publishNote, read, layout, keptNote, le
   if (s.kind === 'check') return reachLineHtml(view.reach || {}, keptNote);
   if (s.kind === 'analysis') {
     const d = derivedStepOf(view, s.analysis_id);
-    const own = d && (d.run || !d.installed) ? `<ul class="m-0 list-none p-0">${derivedStepHtml(d)}</ul>` : '';
-    return s.id === 'layout' ? `${own}${layoutSectionHtml(view, flat, layout)}` : own;
+    if (s.id === 'layout') return layoutSectionHtml(view, flat, { ...(layout || {}), said, suggestHasRow: ((plan && plan.steps) || []).some((x) => x.id === 'suggest') });
+    if (!d || !(d.run || !d.installed)) return '';
+    const one = derivedStepHtml(d, said);
+    // Nothing left to add to the closed line: no fold that opens to the same sentence.
+    return d.run && !/data-fs-result=/.test(one) ? '' : `<ul class="m-0 list-none p-0">${one}</ul>`;
   }
   if (s.id === 'walk') {
     return `${priceLineHtml(view.price, lead)}${view.state === 'measured' ? folderResultsHtml(view, flat, publishNote) : ''}${
@@ -979,7 +991,7 @@ function resultSectionsHtml(view, { stage, fold, publishNote, read, layout, othe
   const mine = parts.filter(([k]) => SECTION_HOME[k].includes(stage) && !held.has(k))
     .map(([k, f]) => [k, k.startsWith('derived-') && steps.length ? () => derivedHtml(left(k.slice(8)), fold('derived')) : f]).map(([, f]) => f()).join('\n    ');
   const others = parts.filter(([k]) => !SECTION_HOME[k].includes(stage))
-    .map(([k, f]) => ({ home: SECTION_HOME[k][0], line: foldedLine(f()) })).filter((o) => o.line)
+    .map(([k, f]) => ({ home: SECTION_HOME[k][0], line: foldedLine(f(), k.startsWith('derived-') ? derivedNames(derivedOf(d, k.slice(8))) : '') })).filter((o) => o.line)
     .concat(otherPresses.map((o) => ({ home: o.home, line: esc(o.line), act: o.act })));
   const fromOthers = others.length ? `
     <details data-fs-other-stages class="mt-s3"><summary class="cursor-pointer text-provenance text-ink-muted">${esc(W.fromOtherStages)}</summary>
@@ -993,7 +1005,8 @@ function layoutSectionHtml(view, fold, layout) {
   if (!view) return '';
   const step = layoutStepOf(view.derived);
   const data = view.layout_profiles || null;
-  const ui = { foldList: !!(layout && layout.foldList), data, error: (layout && layout.error) || view.layout_profiles_error || '', draft: (layout && layout.draft) || new Set((data && data.chosen) || []),
+  const ui = { said: (layout && layout.said) || '', suggestHasRow: !!(layout && layout.suggestHasRow),
+    foldList: !!(layout && layout.foldList), data, error: (layout && layout.error) || view.layout_profiles_error || '', draft: (layout && layout.draft) || new Set((data && data.chosen) || []),
     signedIn: !!whoAmI(), busy: (layout && layout.busy) || '', step, walkKept: derivable(view).includes(LAYOUT_STEP),
     suggest: suggestStepOf(view.derived), suggestWalkKept: derivable(view).includes(SUGGEST_STEP),
     units: view.layout_units || null, unitsError: view.layout_units_error || '',

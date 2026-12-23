@@ -5865,7 +5865,8 @@ export function bindSurveyRowActions(el, all, slug) {
  *  section 8: same word, same effect). */
 export const DEFINITION_RUN_WORD = (c) => (c.last_run_at ? 'Re-run…' : 'Run…');
 
-/** "runs 5 analyses" beside the step count (brief section 9), from the definition's own steps mapped
+/** "runs 5 analyses" beside the step count (brief section 9): every analysis its steps produce, another stage's included,
+ *  since each of those says on its own row that it also runs with this survey. From the definition's own steps mapped
  *  through the adapter on the server; the list is one gesture away. Nothing when the server did not
  *  say (a count the server did not give is not a zero). */
 export function definitionRunsHtml(c) {
@@ -5873,9 +5874,9 @@ export function definitionRunsHtml(c) {
   if (!own) return '';
   const also = c.runs_analyses.also || [];
   const list = (xs) => xs.map((a) => `<li><span title="${esc(a.analysis_id)}">${esc(a.name || a.analysis_id)}</span></li>`).join('');
-  return ` · <details data-runs-analyses class="inline"><summary class="inline cursor-pointer underline">runs <span class="tnum">${own.length}</span> analys${own.length === 1 ? 'is' : 'es'}</summary>
+  return ` · <details data-runs-analyses class="inline"><summary class="inline cursor-pointer underline">runs <span class="tnum">${own.length + also.length}</span> analys${own.length + also.length === 1 ? 'is' : 'es'}</summary>
     <ul class="ml-s3 list-disc text-provenance text-ink-muted">${list(own)}</ul>${also.length
-      ? `<div class="text-provenance text-ink-muted">also produces, from the same steps:</div><ul class="ml-s3 list-disc text-provenance text-ink-muted">${list(also)}</ul>` : ''}</details>`;
+      ? `<div class="text-provenance text-ink-muted">for other stages, from the same steps:</div><ul class="ml-s3 list-disc text-provenance text-ink-muted">${list(also)}</ul>` : ''}</details>`;
 }
 
 /** Whether the card's run line is the Egeria-coordinated run's (the latest run, per the server's merge of the two
@@ -6732,7 +6733,20 @@ export function loginFailureHtml(failure, attr) {
     <button type="button" ${attr} class="cursor-pointer bg-transparent p-0 text-accent-ink underline">use another login…</button></span>`;
 }
 
+/** Why this row has no Run of its own (stage_page's `own_press`, the step list's own rule), or '': running it again would
+ *  say the same, or another step comes first, which the stage it links to runs with it. */
+export function analysisNoRunHtml(row) {
+  const p = row.own_press || {};
+  const need = p.needs_first;
+  if (p.no_run) return `<span data-analysis-no-run class="text-caveat text-ink-muted">${esc(p.no_run)}</span>`;
+  if (!need) return '';
+  if (need.cannot) return `<span data-analysis-no-run class="text-caveat text-state-warn">${esc(need.cannot)}</span>`;
+  return `<span data-analysis-no-run class="text-caveat text-ink">needs ${esc(need.label)} first ·
+    <button type="button" data-analysis-go-stage="${esc(p.stage)}" class="cursor-pointer bg-transparent p-0 text-accent-ink underline">run both on ${esc(p.stage[0].toUpperCase() + p.stage.slice(1))} ›</button></span>`;
+}
+
 export function analysisIndexRowHtml(row) {
+  const noRun = analysisNoRunHtml(row);
   const login = loginFailureHtml(row.last_run_login_failure, `data-analysis-login="${esc(row.analysis_id)}"`);
   const failed = state.analysisRunFailures.get(`${state.selectedSlug}|${row.analysis_id}`);
   const g = analysisRowGlyph(row);
@@ -6763,9 +6777,9 @@ export function analysisIndexRowHtml(row) {
       class="shrink-0 cursor-pointer rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink-muted"
       >🗂 select &amp; publish</button>` : ''}
     ${analysisCredentialHtml(row)}
-    <button data-analysis-run="${esc(row.analysis_id)}" ${row.runnable ? `title="${esc(analysisRunTitle())}"` : 'disabled title="' + esc(row.runnable_reason) + '"'}
+    ${noRun || `<button data-analysis-run="${esc(row.analysis_id)}" ${row.runnable ? `title="${esc(analysisRunTitle())}"` : 'disabled title="' + esc(row.runnable_reason) + '"'}
       class="shrink-0 cursor-pointer rounded-sm border ${row.runnable ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat"
-      >${row.last_run_at ? 'Re-run' : 'Run'} →</button>
+      >${row.last_run_at ? 'Re-run' : 'Run'} →</button>`}
     ${row.runnable && row.uses_credential === 'stored'
       ? `<button type="button" data-analysis-override="${esc(row.analysis_id)}"
       title="Opens a dialog: run this one analysis once with another credential"
@@ -6971,6 +6985,8 @@ async function renderAnalysesIndexSection(slug, stage) {
     try { localStorage.setItem(ANALYSES_SORT_KEY, b.dataset.analysesSort); } catch { /* per-viewer convenience only */ }
     renderAnalysesIndexSection(slug, stage);
   }));
+  host.querySelectorAll('[data-analysis-go-stage]').forEach((b) => b.addEventListener('click', () =>
+    document.querySelector(`#intent-nav button[data-stage="${b.dataset.analysisGoStage}"]`)?.click()));
   host.querySelectorAll('[data-analysis-popover]').forEach((b) => b.addEventListener('click', () => {
     openAnalysisPopover(rows.find((r) => r.analysis_id === b.dataset.analysisPopover));
   }));

@@ -711,6 +711,7 @@ def build_analyses_index(registry, slug: str, entity_type: str = "repo", *,
     from; the default reads them from the same documents the survey pane lists (brief section 9).
 
     Raises `LookupError` for an unknown slug — routes translate to 404."""
+    from resource_explorer.filesystem_stage_surveys import own_press
     from resource_explorer.surveyors.analysis_catalog_reader import get_analyses
     from resource_explorer.surveyors.question_catalog_reader import get_questions
     from resource_explorer.surveyors.survey_definition_executor import (
@@ -803,6 +804,9 @@ def build_analyses_index(registry, slug: str, entity_type: str = "repo", *,
             "cost": cost,
             "runnable": runnable,
             "runnable_reason": runnable_reason,
+            # File systems: what the step list says about pressing this one (it needs another step first, or running it
+            # again would say the same), so this list never offers a run that one does not.
+            "own_press": own_press(registry, slug, aid, getattr(entity, "file_count", None)) if entity_type == "filesystem" else {},
             "definitions": coverage_for_analysis(aid, entry.get("intent", ""), source_steps, defs),
             "catalog": entry,
         })
