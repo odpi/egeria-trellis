@@ -138,8 +138,13 @@ def _attach_first(target: dict) -> str:
     return ""
 
 
-def _run_press(registry, target: dict, step: dict, chain: dict | None, by: str) -> str:
-    """A walk or read press as a step: its own row (as the single queued press opens it), then `filesystem_press.run`."""
+#: Said at the end of a run that sent Egeria's survey and did not wait for it.
+EGERIA_SENT_WORDS = "Egeria's folder survey was sent · its report is read back when it finishes"
+
+
+def _run_press(registry, target: dict, step: dict, chain: dict | None, by: str, sent: list | None = None) -> str:
+    """A walk or read press as a step: its own row (as the single queued press opens it), then `filesystem_press.run`.
+    '' or the failure. A step that only sent a survey to Egeria did its work; its label is added to `sent`."""
     from resource_explorer import filesystem_press as fp
     from resource_explorer.filesystem_stage_surveys import EGERIA_SURVEY_PRESS
 
@@ -163,6 +168,8 @@ def _run_press(registry, target: dict, step: dict, chain: dict | None, by: str) 
                   step.get("content") or "")
         return words
     outcome = fp.run(step_target, row)
+    if sent is not None and outcome.state == "succeeded" and (registry.get_activity(row) or {}).get("status") == "triggered":
+        sent.append(step["label"])
     return "" if outcome.state == "succeeded" else (_failure_of_row(registry, row) or outcome.error or "did not finish")
 
 
@@ -322,6 +329,7 @@ def run_chain(target: dict, result_ref: str):
     what = fp.label(target)
     base = {"press": what, "press_id": target["press"], "by": by}
     failed: list[str] = []
+    sent: list[str] = []   # the steps that sent a survey to Egeria, whose report is not read back yet
     failed_stage = ""   # S8g B2: the stage of the first step that did not finish, where the card's link opens
     not_run = ""
     if target.get("attach_first"):
@@ -371,8 +379,10 @@ def run_chain(target: dict, result_ref: str):
                 why = _run_analysis(registry, slug, step, chain)
             elif step.get("kind") == "await-egeria":
                 why = _await_egeria(registry, slug, step)
+                if not why:
+                    sent.clear()
             elif step.get("kind") == "press" and step.get("press") in fp.WHAT and step["press"] not in fp.CHAIN_PRESSES:
-                why = _run_press(registry, target, step, chain, by)
+                why = _run_press(registry, target, step, chain, by, sent)
             else:
                 why = f"not a step this chain can run ({step.get('kind')!r})"
         except Exception as exc:
@@ -390,6 +400,8 @@ def run_chain(target: dict, result_ref: str):
     words = done_words(m, len(failed))
     if not_run:
         failed.append(not_run)
+    if sent:
+        words += f" · {EGERIA_SENT_WORDS}"
     status = "error" if failed else "ok"
     _say(registry, result_ref, what, by, status, words + (f" · {' · '.join(failed)}" if failed else ""),
          {**base, "stage": "finished", "finished_at": datetime.now(UTC).isoformat(timespec="seconds"),

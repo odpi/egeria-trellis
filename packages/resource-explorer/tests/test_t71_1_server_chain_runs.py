@@ -137,6 +137,67 @@ def test_a_stage_survey_runs_every_step_with_no_page_attached(world):
     assert walk["status"] == "ok" and _detail(walk)["chain"] == {"stage": "scouting", "n": 2, "m": 2}
 
 
+def _egeria_surveys(monkeypatch):
+    """Egeria leads: the folder survey press answers as it does when it has only sent the survey."""
+    from resource_explorer.web.routes import filesystems as r
+
+    sent = []
+
+    def survey(slug, req=None):
+        sent.append(slug)
+        return {"led_by": "egeria", "status": "submitted"}
+
+    survey.press_meta = r.run_filesystem_folder_survey.press_meta
+    monkeypatch.setattr(r, "run_filesystem_folder_survey", survey)
+    return sent
+
+
+def _queue_steps(registry, target):
+    from resource_explorer import filesystem_chain as fc
+    from resource_explorer import filesystem_press as fp
+
+    row = fp._open_activity(registry, target["slug"], target["press"], "chain-tester", target)
+    return fc.run_chain(target, row), registry.get_activity(row)
+
+
+SURVEY = {"id": "egeria-survey", "label": "Run Egeria's folder survey", "kind": "press", "press": "survey"}
+
+
+def test_a_survey_sent_to_egeria_is_not_a_failed_step(world, monkeypatch):
+    """Live check: Home's overview said "1 did not finish" for a survey Egeria finished a second later."""
+    from resource_explorer import filesystem_chain as fc
+
+    registry, _, _ = world
+    sent = _egeria_surveys(monkeypatch)
+    outcome, row = _queue_steps(registry, {"slug": "one", "press": "stage-survey", "stage": "scouting", "steps": [SURVEY]})
+    assert sent == ["one"] and outcome.state == "succeeded"
+    assert row["status"] == "ok" and _detail(row)["failed"] == []
+    assert row["summary"].endswith(f"1 step run · {fc.EGERIA_SENT_WORDS}"), "sent is said as sent, not as surveyed"
+    step = next(r for r in _rows(registry, "one") if r["status"] == "triggered")
+    assert "submitted to Egeria's Folder Survey" in step["summary"]
+
+
+@pytest.mark.parametrize("ended", ["", "Egeria's folder survey ended without a report"])
+def test_the_steps_after_a_sent_survey_wait_for_it_and_run(world, monkeypatch, ended):
+    """Live check: Compare with Egeria stopped at the survey it had just sent, so nothing was compared."""
+    from resource_explorer import filesystem_chain as fc
+
+    registry, _, _ = world
+    _egeria_surveys(monkeypatch)
+    ran = _patch_analyses(monkeypatch)
+    waited = []
+    monkeypatch.setattr(fc, "_await_egeria", lambda registry, slug, step: waited.append(slug) or ended)
+    steps = [SURVEY, {"id": "await-egeria", "label": "Wait for Egeria's survey report", "kind": "await-egeria"},
+             {"id": "suggest", "label": "Layout suggestions", "kind": "analysis", "analysis_id": "fs_layout_suggest"}]
+    outcome, row = _queue_steps(registry, {"slug": "one", "press": "with-prerequisites", "stop_on_fail": True, "steps": steps})
+    assert waited == ["one"], "the wait ran"
+    if ended:
+        assert ran == [] and outcome.state == "failed" and "not run, because Wait for Egeria's survey report" in row["summary"]
+    else:
+        assert ran == ["fs_layout_suggest"] and outcome.state == "succeeded"
+        assert row["status"] == "ok" and row["summary"].endswith("3 steps run"), "its report was read back: nothing is owed"
+
+
 def test_a_failed_step_is_recorded_and_the_rest_still_run(world, monkeypatch):
     registry, client, headers = world
     ran = _patch_analyses(monkeypatch, fail=frozenset({"fs_layout_suggest"}))

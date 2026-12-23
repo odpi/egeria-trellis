@@ -431,4 +431,6 @@ def run(target: dict, result_ref: str):
     sent = {k: result[k] for k in ("sent_state", "sent_words", "sent_failures")
             if press == "publish" and isinstance(result, dict) and k in result}
     _close(registry, result_ref, what, by, status, words, publish, press, chain, target.get("content") or "", sent)
-    return RunOutcome(state="succeeded" if status == "ok" else "failed", error="" if status == "ok" else str(words))
+    # "triggered": Egeria's survey was sent, which is all this press does; its report is read back when it finishes.
+    done = status in ("ok", "triggered")
+    return RunOutcome(state="succeeded" if done else "failed", error="" if done else str(words))
