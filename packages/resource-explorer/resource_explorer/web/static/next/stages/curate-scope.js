@@ -28,7 +28,7 @@ import {
   setCatalogueNodes, getCatalogueCommitPreview,
   postCatalogueCommit, getCatalogueSavedItems, getCatalogueCommitRecord, getCatalogueLatestCommit, postCatalogueReadBack, postCatalogueReanchor,
 } from '/static/re-api.js';
-import { inPageConfirm } from '/static/next/confirm-dialog.js';
+import { inPageConfirm, inPageNotice } from '/static/next/confirm-dialog.js';
 import { shortGuid } from '/static/next/guid-label.js';
 import { state, esc } from '/static/next/app.js';
 import { contentsChosen, contentsUndecided } from '/static/next/stages/curate-counts.js';
@@ -90,6 +90,14 @@ const needsYou = (node, commit) => {
 export function setSavedNoteMs(ms) { savedNoteMs = ms; }
 /** The last commit pressed on this pane, kept so its steps survive the re-draw that follows it. */
 let commitUi = null;
+/** A press being sent: `{ slug, words }`. The server reads Egeria again before it answers, so the panel can be redrawn
+ *  meanwhile (leaving and coming back, a choice): whichever panel is on screen says "sending…" and takes the answer. */
+let pressing = null;
+/** The last press's refusal, `{ slug, status, message }`: kept beside the button until the next press or choice. */
+let pressFailed = null;
+/** The panel on screen: `{ slug, host, sent(out), failed() }`. The press answers this one, not the one it was pressed on. */
+let livePanel = null;
+const livePanelFor = (slug) => (livePanel && livePanel.slug === slug && !stale(livePanel.host, slug) ? livePanel : null);
 /** How long between reads of a running commit's record (a test shortens it). */
 let commitPollMs = 2000;
 export function setCommitPollMs(ms) { commitPollMs = ms; }
@@ -110,7 +118,7 @@ export function setPreviewDebounceMs(ms) { previewDebounceMs = ms; }
 let pv = { slug: '', seq: 0, run: null, next: null, settle: false };
 /** Something this page did may change what a commit would do: the next preview is read again. `settle` waits for the
  *  clicks to stop first (a choice); a commit or a read-back is one event, read again at once. */
-function previewChanged(slug, settle = true) { if (pv.slug === slug) { pv.seq += 1; pv.settle = settle; } }
+function previewChanged(slug, settle = true) { if (pressFailed && pressFailed.slug === slug) pressFailed = null; if (pv.slug === slug) { pv.seq += 1; pv.settle = settle; } }
 function previewFor(slug) {
   if (pv.slug !== slug) pv = { slug, seq: 0, run: null, next: null, settle: false };
   const cur = pv;
@@ -137,7 +145,7 @@ function previewFor(slug) {
 }
 
 /** Forget which schemas were expanded or ticked (another database, or a fresh pane). */
-export function resetScopeUi() { pv = { slug: '', seq: 0, run: null, next: null, settle: false }; commitUi = null; resumed = null; resumeFor = null; if (pageWatchStop) { pageWatchStop(); pageWatchStop = null; } savedNotes.clear(); pendingRows.clear(); flashRows.clear(); bulkBusy = false; openSchemas.clear(); selected.clear(); selectedTables.clear(); filterText = ''; openFor = ''; sectionOpen = null; commitUi = null; }
+export function resetScopeUi() { pressing = null; pressFailed = null; livePanel = null; pv = { slug: '', seq: 0, run: null, next: null, settle: false }; commitUi = null; resumed = null; resumeFor = null; if (pageWatchStop) { pageWatchStop(); pageWatchStop = null; } savedNotes.clear(); pendingRows.clear(); flashRows.clear(); bulkBusy = false; openSchemas.clear(); selected.clear(); selectedTables.clear(); filterText = ''; openFor = ''; sectionOpen = null; commitUi = null; }
 
 /** Whether the commit panel may read Egeria now. The tabbed pane sets this to "Contents is showing"; the default
  *  (always) is the pane as it has always been. */
@@ -1058,13 +1066,22 @@ const stepSig = (rec) => (rec && rec.steps ? rec.steps.map((st) => `${st.name}=$
 const surveyOpen = (rec) => !!(rec && (rec.steps || []).some((st) => st.name === 'survey' && st.state === 'submitted'));
 
 /** While the preview is read: the Publish control is there, off, saying why; the choices above are already saved. */
-export function commitCheckingHtml() {
-  const why = 'checking what a commit would do…';
+export function commitCheckingHtml(sending = '') {
+  const why = sending || 'checking what a commit would do…';
   return `<div data-scope-commit-loading class="flex flex-wrap items-start justify-between gap-s3">
     <div class="min-w-0 flex-1 text-provenance text-ink-muted" data-scope-commit-checking>Checking what a commit would do: this reads Egeria and writes nothing. Your choices are saved already.</div>
     <div class="flex shrink-0 flex-col items-end gap-s1" style="width:260px">
-      <button type="button" data-scope-commit-btn disabled aria-disabled="true" title="${esc(why)}" class="cursor-not-allowed rounded-sm border border-accent bg-accent px-s3 py-[6px] text-resource font-semibold text-chrome opacity-50">Publish</button>
+      <button type="button" data-scope-commit-btn disabled aria-disabled="true" title="${esc(why)}" class="cursor-not-allowed rounded-sm border border-accent bg-accent px-s3 py-[6px] text-resource font-semibold text-chrome opacity-50">${sending ? 'sending…' : 'Publish'}</button>
       <span data-scope-commit-why class="text-right text-caveat text-ink">${esc(why)}</span></div></div>`;
+}
+
+/** What a press that was not accepted says: a title for the pop-up, and the line kept beside the button. With no answer,
+ *  or a server error, whether it was queued is not known, and the words say so. */
+export function pressFailedWords({ status, message }) {
+  const refused = status >= 400 && status < 500;
+  return refused
+    ? { title: 'Not published', line: `not published · ${message}`, more: message }
+    : { title: 'Publish did not finish', line: `did not finish · ${message}`, more: `${message}\n\nIt may still have been queued. Reload the page to see the last Publish.` };
 }
 
 /** What is saved on the page and goes with the press, read from RE's own rows when the panel is drawn and again when a
@@ -1089,7 +1106,7 @@ async function paintSavedItems(host, slug, me) {
 async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshScope = null, getView = () => null) {
   const host = el.querySelector('[data-scope-commit]');
   if (!host) return;
-  host.innerHTML = commitCheckingHtml() + (commitUi && commitUi.slug === slug ? commitStepsHtml(commitUi.rec) : '');
+  host.innerHTML = commitCheckingHtml(pressing && pressing.slug === slug ? pressing.words : '') + (commitUi && commitUi.slug === slug ? commitStepsHtml(commitUi.rec) : '');
   let preview;
   try {
     preview = await previewFor(slug);
@@ -1213,37 +1230,82 @@ async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshSco
     await onSteps(rec);
     setTimeout(poll, commitPollMs);
   };
-  if (resumedPoll) setTimeout(poll, commitPollMs);        // a commit still running: follow it to its end
+  // A commit still running, found on load or pressed on a panel since redrawn: follow it to its end.
+  if (resumedPoll || (commitUi && commitUi.slug === slug && commitUi.polling)) setTimeout(poll, commitPollMs);
   const btn = host.querySelector('[data-scope-commit-btn]');
-  /** The press: the Publish button, or a Re-include control (S19) that sends the same press with its confirmation. */
-  const press = async (trigger, confirm = []) => {
-    const refreshNow = host.querySelector('[data-scope-refresh-now]').checked;
-    const surveyAgain = !!host.querySelector('[data-scope-survey-again]:checked');
-    const label = trigger.textContent;
-    trigger.disabled = true;
-    trigger.textContent = confirm.length ? 're-including…' : 'sending…';
-    say(confirm.length ? 'Queuing the commit with the re-include confirmed…' : 'Queuing the commit…');
-    let out;
-    try { out = await postCatalogueCommit(slug, refreshNow, confirm, surveyAgain); } catch (err) {
-      trigger.disabled = false; trigger.textContent = label; say(fail(err, 'the commit'), true); offerSignIn(err);
-      if (err.status === 403 && !host.querySelector('[data-scope-commit-refused]')) {
-        btn.insertAdjacentHTML('afterend', `<span data-scope-commit-refused class="text-right text-caveat">${cue('no_access', 'not permitted', err.message)}</span>`);
-      }
-      if (err.status === 401) {
-        const why = host.querySelector('[data-scope-commit-why]');
-        if (!why) btn.insertAdjacentHTML('afterend', '<span data-scope-commit-why class="text-right text-caveat text-ink">⚠ your session expired · sign in again</span>');
-      }
+  const commitOff = !me || commitWhyNot(preview, declared);
+  const showSending = (trigger = btn) => {
+    host.querySelectorAll('[data-scope-commit-btn]').forEach((b) => { b.disabled = true; });
+    reincludeSlot.querySelectorAll('[data-scope-reinclude-btn]').forEach((b) => { b.disabled = true; });
+    if (trigger) { trigger.dataset.idle = trigger.textContent; trigger.textContent = trigger === btn ? 'sending…' : 're-including…'; }
+    say(pressing.words);
+  };
+  const showIdle = () => {
+    host.querySelectorAll('[data-scope-commit-btn]').forEach((b) => { b.disabled = !!commitOff; });
+    reincludeSlot.querySelectorAll('[data-scope-reinclude-btn]').forEach((b) => { b.disabled = !me; });
+    [btn, ...reincludeSlot.querySelectorAll('[data-scope-reinclude-btn]')].forEach((b) => {
+      if (b && b.dataset.idle) { b.textContent = b.dataset.idle; delete b.dataset.idle; }
+    });
+  };
+  /** Beside the button, where the press was made; the line at the foot of the panel says it too. */
+  const showFailed = () => {
+    host.querySelectorAll('[data-scope-commit-refused], [data-scope-commit-expired]').forEach((n) => n.remove());
+    if (!pressFailed || pressFailed.slug !== slug || !btn) return;
+    const { status, message } = pressFailed;
+    say(fail(pressFailed, 'the commit'), true);
+    offerSignIn(pressFailed);
+    if (status === 401) {
+      if (!host.querySelector('[data-scope-commit-why]')) btn.insertAdjacentHTML('afterend', '<span data-scope-commit-why data-scope-commit-expired class="text-right text-caveat text-ink">⚠ your session expired · sign in again</span>');
       return;
     }
-    previewChanged(slug, false);                            // the commit changes what the next one would do
-    commitUi = { slug, id: out.curation.id, rec: out.curation, polling: true, sig: stepSig(out.curation) };
-    setCommitLine(commitLineFromRecord('db', out.curation));   // the one line on the other tabs, from the record, at once
-    trigger.textContent = label;
+    btn.insertAdjacentHTML('afterend', `<span data-scope-commit-refused class="min-w-0 max-w-full break-words text-right text-caveat text-ink">${status === 403 ? cue('no_access', 'not permitted', message) : cue('error', pressFailedWords(pressFailed).line)}</span>`);
+  };
+  const showSent = (out) => {
+    showIdle();
+    if (btn) btn.disabled = true;
     if (!host.querySelector('[data-scope-commit-sent]')) host.querySelector('[data-scope-commit-row]').insertAdjacentHTML('afterend', '<div data-scope-commit-sent class="mt-s1 text-caveat text-ink">sent · waiting for Egeria</div>');
     say(`queued: commit ${String(out.curation.id).slice(0, 8)} · run ${String(out.run_id || '').slice(0, 8)}`);
     paintSteps();
     setTimeout(poll, commitPollMs);
   };
+  livePanel = { slug, host, sent: showSent, failed: () => { showIdle(); showFailed(); } };
+  /** The press: the Publish button, or a Re-include control (S19) that sends the same press with its confirmation. */
+  const press = async (trigger, confirm = []) => {
+    if (pressing && pressing.slug === slug) return;        // its panel already says "sending…"
+    const refreshNow = host.querySelector('[data-scope-refresh-now]').checked;
+    const surveyAgain = !!host.querySelector('[data-scope-survey-again]:checked');
+    const mine = { slug, words: confirm.length ? 'Queuing the commit with the re-include confirmed…' : 'Queuing the commit…' };
+    pressing = mine;
+    pressFailed = null;
+    showFailed();
+    showSending(trigger);
+    let out;
+    try { out = await postCatalogueCommit(slug, refreshNow, confirm, surveyAgain); } catch (err) {
+      if (pressing === mine) pressing = null;
+      pressFailed = { slug, status: err.status, message: err.message };
+      const now = livePanelFor(slug);
+      if (now) now.failed();
+      // An expired session has its own sign-in; anything else is a pop-up, as for a repository's Publish.
+      if (err.status !== 401) {
+        const w = pressFailedWords(pressFailed);
+        inPageNotice({ title: err.status === 403 ? 'Not permitted' : w.title, message: slug === state.selectedSlug ? w.more : `${slug}: ${w.more}` });
+      }
+      return;
+    }
+    if (pressing === mine) pressing = null;
+    previewChanged(slug, false);                            // the commit changes what the next one would do
+    if (slug !== state.selectedSlug) {                      // another resource is open: read from the registry on return
+      if (resumeFor === slug) resumeFor = null;
+      if (commitUi && commitUi.slug === slug) commitUi = null;
+      return;
+    }
+    commitUi = { slug, id: out.curation.id, rec: out.curation, polling: true, sig: stepSig(out.curation) };
+    setCommitLine(commitLineFromRecord('db', out.curation));   // the one line on the other tabs, from the record, at once
+    const now = livePanelFor(slug);
+    if (now) now.sent(out);                                 // a panel still being drawn follows it once it is
+  };
+  if (pressing && pressing.slug === slug) showSending();
+  else showFailed();
   if (btn) btn.addEventListener('click', () => press(btn));
   reincludeSlot.querySelectorAll('[data-scope-reinclude-btn]').forEach((rbtn) => rbtn.addEventListener('click', () => press(rbtn, [{
     node: rbtn.getAttribute('data-node'), name: rbtn.getAttribute('data-name') || '', archived_guid: rbtn.getAttribute('data-archived-guid'),

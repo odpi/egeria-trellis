@@ -90,10 +90,13 @@
 
   /* Hover is an accent tint, everywhere something is interactive. A tint
      rather than a colour change, so the element's own state (held, selected,
-     current) still reads underneath it. */
-  #app-grid button:hover, #intent-nav button:hover, #perspective-row button:hover {
+     current) still reads underneath it. A button with a fill of its own keeps
+     it, and gets a ring instead (the tint would leave its words barely
+     readable); a disabled button does not answer the pointer at all. */
+  #app-grid button:hover:not(:disabled):not(.bg-accent), #intent-nav button:hover:not(:disabled), #perspective-row button:hover:not(:disabled) {
     background-color: rgb(var(--c-accent, 182 130 53) / 0.12);
   }
+  #app-grid button.bg-accent:hover:not(:disabled) { box-shadow: 0 0 0 2px rgb(var(--c-accent, 182 130 53) / 0.4); }
 
   /* ── Responsive ───────────────────────────────────────────────────────
      Three columns collapse RAIL FIRST, then the sidebar — the content pane
