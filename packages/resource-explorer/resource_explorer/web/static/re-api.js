@@ -264,6 +264,7 @@ export const openDataRefreshPrice = (wl) => get(od(`/work-lists/${encodeURICompo
 export const refreshOpenData = (wl) => post(od(`/work-lists/${encodeURIComponent(wl)}/refresh`), {});
 export const openDataPublishState = (slug) => get(od(`/datasets/${encodeURIComponent(slug)}/publish`));
 export const publishOpenData = (slug) => post(od(`/datasets/${encodeURIComponent(slug)}/publish`), {});
+export const addOpenDataLicenseType = (slug, body) => post(od(`/datasets/${encodeURIComponent(slug)}/license-type`), body);
 export const fitOpenData = (wl, request, investigation = '') => post(od(`/work-lists/${encodeURIComponent(wl)}/fit`), { request, investigation });
 export const putDataRequest = (inv, body) => put(od(`/investigations/${encodeURIComponent(inv)}/data-request`), body);
 export const getDataRequest = (inv) => get(od(`/investigations/${encodeURIComponent(inv)}/data-request`));

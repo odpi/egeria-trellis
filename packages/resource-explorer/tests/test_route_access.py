@@ -195,6 +195,7 @@ GET /api/open-data/datasets
 GET /api/open-data/datasets/{slug}
 GET /api/open-data/datasets/{slug}/analyses/{analysis_id}/price
 POST /api/open-data/datasets/{slug}/analyses/{analysis_id}/run
+POST /api/open-data/datasets/{slug}/license-type
 GET /api/open-data/datasets/{slug}/publish
 POST /api/open-data/datasets/{slug}/publish
 GET /api/open-data/datasets/{slug}/questions

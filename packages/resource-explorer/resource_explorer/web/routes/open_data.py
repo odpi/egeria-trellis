@@ -633,10 +633,63 @@ def publish_run(slug: str, request: Request) -> dict:
     if not ds:
         raise HTTPException(status_code=404, detail=f"No open data '{slug}'.")
     try:
-        proof = publish.publish_dataset(_store(), ds, _egeria_port())
-        return {**proof, "portal_url": _portal_url(proof)}
+        port = _egeria_port()
+        proof = publish.publish_dataset(_store(), ds, port)
     except publish.PublishRefused as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {**proof, "portal_url": _portal_url(proof), "license_offer": _license_offer(ds, port, proof)}
+
+
+def _license_offer(ds: dict, port, proof: dict) -> dict | None:
+    """The license type to offer after a publish that left the license as text. Never fails the publish."""
+    from resource_explorer.open_data import licence_types
+
+    if not any(s["step"] == "licence" and s["outcome"] == "kept_as_property" for s in proof["steps"]):
+        return None
+    try:
+        return licence_types.offer(ds, port)
+    except Exception as exc:
+        log.warning("open data: no license type offered for %s: %s", ds["slug"], exc)
+        return None
+
+
+class LicenseTypeRequest(BaseModel):
+    """The person's yes: `use` links a held license type they picked, else a new one is added with this name and address."""
+    name: str = ""
+    address: str = ""
+    use: str = ""
+    compared_name: str = ""          # the offer's own, sent back with `use`
+    seen: list[str] = Field(default_factory=list)
+
+
+@router.post("/datasets/{slug}/license-type")
+@decision_log.route("publish", "link", entity_type="open_data", stage="catalogue",
+                    choice=lambda kw, r: {"what": "license_type", "linked": bool(r.get("linked")), "used": kw["body"].use,
+                                          "name": kw["body"].name,
+                                          "address": kw["body"].address[:decision_log.MAX_VALUE_CHARS]})
+def add_license_type(slug: str, body: LicenseTypeRequest, request: Request) -> dict:
+    """Add the dataset's license to Egeria as a license type (or use the held one picked) and link the dataset to it."""
+    from resource_explorer.open_data import licence_types, publish
+
+    _signed_in_user(request)
+    store = _store()
+    ds = store.get_dataset(slug)
+    if not ds:
+        raise HTTPException(status_code=404, detail=f"No open data '{slug}'.")
+    try:
+        publish.refuse_private(store.registry, ds)          # it may have become private since it was published
+        port = _egeria_port()
+        step = (licence_types.use_existing(ds, port, body.use, body.compared_name) if body.use
+                else licence_types.add(ds, port, name=body.name, address=body.address, seen=body.seen))
+    except licence_types.LicenceTypeRefused as exc:
+        if exc.offer:
+            return {"linked": False, "words": str(exc), "license_offer": exc.offer, "proof": None}
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    except publish.PublishRefused as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    proof = licence_types.record(store.registry, ds, step)
+    return {"linked": step["outcome"] == "linked", "words": step["words"], "license_offer": None, "proof": proof,
+            "portal_url": _portal_url(proof)}
 
 
 def _egeria_port():
