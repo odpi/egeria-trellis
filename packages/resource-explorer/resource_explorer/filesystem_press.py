@@ -91,7 +91,7 @@ def _reads_narratives(t: dict) -> bool:
 
 def _needs_session(t: dict) -> bool:
     """Whether a press (or a chain, by one of its steps) needs the person's own Egeria session while it runs."""
-    if t.get("press") in NEEDS_SESSION:
+    if t.get("press") in NEEDS_SESSION or t.get("attach_first"):
         return True
     return any((s or {}).get("press") in NEEDS_SESSION for s in (t.get("steps") or []))
 
@@ -251,8 +251,8 @@ def enqueue(registry, slug: str, press: str, *, publish: bool = False, content: 
             role = (getattr(caller, "role", "") or "").lower()
             if role in CURATOR_ROLES:
                 target["role"] = role        # seen at the press, for the checks the run makes as this person
-        elif not is_chain:
-            return None
+        elif not is_chain or target.get("attach_first"):
+            return None                          # an attach cannot be left out of the run: the page does it first instead
         else:
             target["session"] = "not held"          # its session steps say so when their turn comes
 
@@ -275,6 +275,11 @@ def enqueue(registry, slug: str, press: str, *, publish: bool = False, content: 
         if (press == "publish" and t.get("slug") == slug and t.get("press") == press
                 and (existing.get("requested_by") or "") != by):
             raise HTTPException(status_code=409, detail=others_publish_words(existing))
+        if (target.get("attach_first") and t.get("slug") == slug and t.get("press") == press
+                and t.get("stage") == target.get("stage") and not t.get("attach_first")):
+            raise HTTPException(status_code=409, detail=(
+                "A Scouting survey is already going on this file system, and it does not attach the folder to Egeria. "
+                "Nothing was attached. Press again when it has finished."))
         if ((is_chain or press == "publish") and t.get("slug") == slug and t.get("press") == press
                 and (t.get("stage") or "") == (target.get("stage") or "") and existing.get("result_ref")):
             # The same chain, or Publish, is already going: the press shows that run, never a second one.
