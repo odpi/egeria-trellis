@@ -55,8 +55,10 @@ class _FakeOpsConnection:
         backup_tool_signals: dict | None = None,
         clustering: dict | None = None,
         external_dependencies: dict | None = None,
+        server_version: dict | None = None,
     ):
         self._capabilities = capabilities
+        self._server_version = server_version or {}
         self._schema_info = schema_info or {"schemas": [], "total_tables": 0, "total_columns": 0}
         self._privilege_audit = privilege_audit or {"roles": [], "table_grants": [], "default_acl": []}
         self._table_activity = table_activity or []
@@ -106,6 +108,9 @@ class _FakeOpsConnection:
 
     def get_external_dependencies(self):
         return self._external_dependencies
+
+    def get_server_version(self):
+        return self._server_version
 
 
 @contextmanager

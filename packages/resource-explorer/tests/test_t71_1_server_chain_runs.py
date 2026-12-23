@@ -407,13 +407,13 @@ def test_a_database_overview_is_one_run_of_its_scouting_steps(world, monkeypatch
     chain_row = registry.get_activity(body["activity_id"])
     d = _detail(chain_row)
     assert chain_row["status"] == "error" and d["failed"] == ["Row counts: row_count_snapshot broke"]
-    assert chain_row["summary"].startswith("Quick overview · by chain-tester · 5 steps run · 1 did not finish")
+    assert chain_row["summary"].startswith("Quick overview · by chain-tester · 6 steps run · 1 did not finish")
     step_rows = [row for row in _rows(registry, "mydb", "database") if _detail(row).get("analysis_id")]
     assert len(step_rows) == len(DATABASE_SCOUTING_STEPS)
     # Start's card still reads the overview's failures from the step rows (the chain's row is not one of its steps)
     from resource_explorer.start_summary import _activity
 
-    assert _activity(registry, "db", "mydb")["last_run_failed"] == "1 of 5 steps failed: Row counts: row_count_snapshot broke"
+    assert _activity(registry, "db", "mydb")["last_run_failed"] == "1 of 6 steps failed: Row counts: row_count_snapshot broke"
 
 
 def test_a_database_chain_pressed_twice_shows_the_running_one(world, monkeypatch):
@@ -441,7 +441,7 @@ def test_a_database_step_without_stored_credentials_says_so_and_the_rest_run(wor
                                               host="localhost", port=5432, database_name="nocred"))
     body = client.post("/api/databases/nocred/chain", headers=headers, json={"name": "scouting"}).json()
     assert _execute_one(registry) is not None
-    assert "schema_inventory" not in [a for a, _ in ran] and len(ran) == 4
+    assert "schema_inventory" not in [a for a, _ in ran] and len(ran) == 5
     d = _detail(registry.get_activity(body["activity_id"]))
     assert d["failed"][0].startswith("Schema inventory: No stored database credentials")
 

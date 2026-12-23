@@ -1295,6 +1295,48 @@ database_analyses:
         form: measured
       scope: resource
 
+  - id: db_server_profile
+    name: "Engine and Version"
+    description: "The database engine, its version, and the extensions installed in this database, as the server reports them."
+    resource_types: ["database"]
+    intent: scouting
+    perspectives: ["Security", "Architecture", "Administration"]
+    annotation_types: ["ResourceMeasureAnnotation"]
+    source: local
+    run_time: fast
+    action: survey
+    target_shape: whole_resource_only
+    recommended: true
+    egeria_registration:
+      candidate: false
+      native_process_ref: null
+    declaration:
+      result_kind: measure
+      measures:
+      - name: major_version
+        unit: major version
+        as_of: run.surveyed_at
+        value_field: major_version
+        annotation:
+          type: ResourceMeasureAnnotation
+      absence:
+        not_measured: 'Not measured: no survey has read this server''s version yet, or the read failed.'
+        not_permitted: 'Not permitted: the credential could not read the server''s version.'
+        not_applicable: 'Not applicable: Resource Explorer does not read the version of this engine.'
+        nothing_found: 'Measured: the server named no version.'
+      extents:
+      - name: server
+        fields: [engine, version, major_version, extensions]
+        rows: 1
+        order: the server as a whole
+        truncation: '{shown} of {total} summaries shown'
+        token_cost: 60
+        citation: '{analysis} · {scope} · as of {as_of}'
+        source: ['.']
+      confidence:
+        form: measured
+      scope: resource
+
   - id: db_external_dependencies
     name: "External Dependencies"
     description: "What this database depends on outside itself: extensions, foreign data wrappers/servers/tables, logical replication publications/subscriptions (design §5.4)."
@@ -4470,7 +4512,7 @@ open_data_analyses:
     name: "Open Data Profile"
     description: >
       Says what is known about a dataset's data itself, one dataset at a time on the run queue: it reads the dataset's tabular
-      distributions (the first three, each capped, with Files step 5's profiler) and reports what was profiled and what was not. A file
+      distributions (the first three, each capped) and reports what was profiled and what was not. A file
       over the cap, in a format not read here, or past the first three is named as not read, never counted as zero rows; a portal that
       does not answer leaves the earlier profile and says so. Portal calls are priced before the press and counted after it.
     resource_types: ["open_data"]

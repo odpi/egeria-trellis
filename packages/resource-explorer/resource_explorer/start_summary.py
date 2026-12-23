@@ -1043,7 +1043,8 @@ OVERVIEW_RUNS = {"filesystem": "filesystem_scouting_survey", "repo": "repo_scout
 #: A database's quick overview: its Scouting-stage analyses, each its own queued run, in turn, with the registered
 #: connection (project owner, 2026-12-08, Start Part 5: "Scouting analyses"). The same route as the workbench's per-card
 #: Run (`POST /api/databases/{slug}/analyses/{id}/run`); no Survey Definition is chosen and no credential is asked for.
-DATABASE_SCOUTING_STEPS = (("schema_inventory", "Schema inventory"), ("row_count_snapshot", "Row counts"),
+DATABASE_SCOUTING_STEPS = (("db_server_profile", "Engine and version"),
+                           ("schema_inventory", "Schema inventory"), ("row_count_snapshot", "Row counts"),
                            ("db_activity_signals", "Activity signals"),
                            ("credential_capability", "What the credential can do"), ("db_resilience", "Resilience"))
 

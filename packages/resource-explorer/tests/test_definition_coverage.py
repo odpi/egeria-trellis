@@ -68,7 +68,7 @@ def test_the_definition_counts_the_analyses_it_runs_from_its_steps(reg):
     entries = [a for a in get_analyses("database", include_egeria_live=False) if a.get("action") != "publish"]
     out = analyses_run_by_definition(scan, entries, DATABASE_ANALYSIS_RE_STEP_MAP)
     assert sorted(out["own"]) == sorted(["schema_inventory", "row_count_snapshot", "db_activity_signals",
-                                         "db_resilience", "credential_capability"])
+                                         "db_resilience", "credential_capability", "db_server_profile"])
     assert sorted(out["also"]) == ["db_external_dependencies", "privilege_audit"]
 
 

@@ -340,9 +340,11 @@ def test_paths_then_summary_for_the_same_walk_leaves_one_result_with_no_path(wor
     assert "copy_of_dp" not in json.dumps(only) and "violations" not in json.loads(only["jsonProperties"])
     assert second["report_guid"] == first["report_guid"] and second["nothing_new"] is False and eg.updates == 1
     assert pt.pending_for_report(world.registry, SLUG, first["report_guid"]) == []
+    assert world.choose("publish")["choice_note"] == layout_result.PATHS_IN_HISTORY_WORDS, "said once the summary is read back"
     assert press()["nothing_new"] is True and eg.updates == 1
     world.choose("paths")
     press()
+    assert world.choose("paths")["choice_note"] == layout_result.ONE_RESULT_WORDS, "the current result lists them again"
     assert "copy_of_dp" in json.dumps(eg.layouts()) and len(eg.layouts()) == 1
     assert world.choose("keep")["choice_note"] == layout_result.KEEP_AFTER_WORDS
 

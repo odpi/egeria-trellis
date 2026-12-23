@@ -254,8 +254,9 @@ test('a count of one reads in the singular, and the survey line gives its times 
   assert.match(text(card.querySelector('[data-start-status]')), /^surveyed 2d ago · data classes matched$/);
 });
 
-test('a database gets its quick overview: ONE server run of its five Scouting analyses, followed to its end', async () => {
-  const steps = [['schema_inventory', 'Schema inventory'], ['row_count_snapshot', 'Row counts'], ['db_activity_signals', 'Activity signals'],
+test('a database gets its quick overview: ONE server run of its six Scouting analyses, followed to its end', async () => {
+  const steps = [['db_server_profile', 'Engine and version'], ['schema_inventory', 'Schema inventory'],
+    ['row_count_snapshot', 'Row counts'], ['db_activity_signals', 'Activity signals'],
     ['credential_capability', 'What the credential can do'], ['db_resilience', 'Resilience']].map(([id, label]) => ({ kind: 'analysis', analysis_id: id, label }));
   const db = { kind: 'db', slug: 'aw', status: [{ words: 'not surveyed yet', at: null }], status_words: 'not surveyed yet',
     numbers: [num('tables', 'not_surveyed')], needs_you: [], in_flight: false, in_flight_words: '', last_activity_at: null, published: null,

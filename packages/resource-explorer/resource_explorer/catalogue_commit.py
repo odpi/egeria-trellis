@@ -3257,14 +3257,17 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
         # outcome is a sentence on this step and on the database proof, never a failure of the step (a missing
         # link is recoverable on the next press or by the heal; a duplicate is the bug).
         server_link = _link_database_to_server(gateway, pub.server_guid, db_guid, pub.server_name)
+        from resource_explorer.database_server_version import latest_version
+
+        version_words = gateway.record_server_version(pub.server_guid, latest_version(registry, slug))
         _proof(registry, slug, P_DATABASE, node_kind="database", element_guid=db_guid,
                qualified_name=pub.database_qualified_name, curation_id=curation_id, recorded_by=author,
                detail={"server_guid": pub.server_guid, "server_name": pub.server_name,
                        "requester": ("partial · " + "; ".join(notes)) if notes else "",
                        "server_link": {"outcome": server_link.outcome, "words": server_link.words,
                                        "capability_guid": server_link.capability_guid}})
-        done = (f"server {pub.server_guid[:8]} · database {db_guid[:8]} · descriptions and versions supplied"
-                f" · {server_link.words}")
+        done = (f"server {pub.server_guid[:8]} · database {db_guid[:8]} · descriptions supplied"
+                f" · {server_link.words} · {version_words}")
         cur.set_step(curation_id, "publish_elements", "done",
                      done + (" · partial · " + "; ".join(notes) if notes else ""))
     except Exception as exc:
