@@ -43,6 +43,11 @@ class SurveyDefinitionExecutorError(RuntimeError):
     which are accumulated in the result's "errors" list instead of raised."""
 
 
+class SurveyDefinitionNotRun(SurveyDefinitionExecutorError):
+    """This survey is one Resource Explorer does not run (`survey_refusal`). No step was started, so it is recorded
+    as not run: never as a failed run, and never as a measurement."""
+
+
 @dataclass
 class ResourceTypeAdapter:
     entity_type: str
@@ -494,6 +499,14 @@ class SurveyDefinitionExecutor:
                 "server (see docs/survey-definitions.md, Current Limitations)."
             )
 
+        # Before any step, and before the choice between the local loop and Prefect: both read guards the same way.
+        from resource_explorer.surveyors.survey_refusal import egeria_offer, refusal_words
+
+        refused = refusal_words(survey_def)
+        if refused:
+            offer = egeria_offer(self.registry, entity_type, slug, survey_def.qualified_name)
+            raise SurveyDefinitionNotRun(f"{refused} {offer}".strip())
+
         from resource_explorer.secret_redaction import redacting_logs
 
         # Whatever password this run connects with (an override or the stored
@@ -755,8 +768,10 @@ class SurveyDefinitionExecutor:
             consistent between the two paths rather than fixed in one and not
             the other; §2.3 of the design doc explains why it makes no
             observable difference to any definition that exists today.
-            `mandatoryGuard`'s join semantics are not evaluated at all: the
-            plan has nowhere to carry them (§2.2) — a gap, not a choice.
+            `mandatoryGuard` is not evaluated here either. Neither can matter
+            in a run that got this far: a survey where several links with
+            guards lead into one step was refused before its first step
+            (`survey_refusal`), so a guarded step here has one incoming link.
             """
             planned = plan_by_key.get(step.qualified_name)
             guarded_by = getattr(planned, "guarded_by", None) if planned else None

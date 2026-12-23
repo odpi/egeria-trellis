@@ -42,6 +42,7 @@ def run_scouting_scan(slug: str, registry=None) -> ScoutingScanResult:
     )
     from resource_explorer.surveyors.survey_definition_executor import (
         SurveyDefinitionExecutorError,
+        SurveyDefinitionNotRun,
         run_survey_definition,
     )
     from resource_explorer.surveyors.survey_definition_reader import (
@@ -60,6 +61,9 @@ def run_scouting_scan(slug: str, registry=None) -> ScoutingScanResult:
             survey_definition_ref=REPO_COARSE_SCOUT_SURVEY_DEFINITION_QN,
             fast=True,
         )
+    except SurveyDefinitionNotRun as exc:
+        # The definition was found and is one we do not run: running its usual steps instead would go round that.
+        return ScoutingScanResult(status="error", slug=slug, error=str(exc))
     except (SurveyDefinitionExecutorError, SurveyDefinitionReaderError) as exc:
         # Egeria-side Survey Definitions don't survive an Egeria database reset
         # — a real, recurring event in development, not a one-off mistake.

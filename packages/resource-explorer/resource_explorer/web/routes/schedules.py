@@ -257,6 +257,7 @@ def run_schedule_now(entity_type: str, slug: str, analysis_id: str) -> dict:
     from fastapi import HTTPException
 
     from resource_explorer import scheduler as _scheduler
+    from resource_explorer.surveyors.survey_definition_executor import SurveyDefinitionNotRun
 
     registry = ProjectRegistry()
     _require_resource(registry, entity_type, slug)
@@ -286,6 +287,8 @@ def run_schedule_now(entity_type: str, slug: str, analysis_id: str) -> dict:
             entity_type, slug, analysis_id, registry, target_kind=target_kind,
             **({"report": answer} if analysis_id == change_check.STEP_KEY else {}),
         )
+    except SurveyDefinitionNotRun as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc      # no step was started: not a failed run
     except Exception as exc:
         # Surfaced, not swallowed. A scheduled run that fails on the timer
         # writes its error to the activity log where someone may never look;

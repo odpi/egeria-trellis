@@ -5690,6 +5690,15 @@ export function runNeedsYou(c) {
   return status !== 'ok' && !!status && status !== 'recorded' && status !== 'cancelled';
 }
 
+/** The newest press started no step, because Resource Explorer does not run this survey: a decision, not a fault.
+ *  Beside the last run that did happen, if any. The words are the server's, whole, on the row. */
+export function notRunHtml(c) {
+  const r = c.last_not_run;
+  if (!r || !r.words) return '';
+  return `<div data-not-run class="mt-[2px] max-w-[70ch] text-ink-muted" title="${esc(r.at || '')}"><span
+    aria-hidden="true">⊘</span> ${esc(r.words)}</div>`;
+}
+
 export function lastRunHtml(c) {
   const when = c.last_run_at || '';
   const own = c.steps_run;
@@ -5913,7 +5922,7 @@ export function surveyRowHtml(c) {
       ${c.no_catalog_question ? `<div data-def-no-question class="mt-[2px] text-provenance text-ink-muted"><span class="font-glyph" aria-hidden="true">${GLYPH_STATES.undecided_count.glyph}</span> ${esc(c.no_catalog_question)}</div>` : ''}
       ${engineNoteHtml(c)}
       ${definitionRunBlockHtml(c)}
-      ${coordinatedRunShown(c) ? '' : `<div class="tnum mt-[2px] text-caveat">${lastRunHtml(c)}</div>`}
+      ${coordinatedRunShown(c) ? '' : `<div class="tnum mt-[2px] text-caveat">${lastRunHtml(c)}${notRunHtml(c)}</div>`}
     </div>`,
     // Its name in Egeria and the types it writes are for whoever builds surveys: one closed line, not the card's text.
     footer: `<details data-def-technical><summary class="cursor-pointer">technical details</summary>
@@ -7349,6 +7358,13 @@ export function firstFailureSentence(entry) {
   return (m ? m[1] : msg).slice(0, 240);
 }
 
+/** The words of a survey that was not run at all, from its persisted entry; '' for any run that started. */
+export function notRunWords(entry) {
+  let d = entry && entry.detail;
+  if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } }
+  return (d && d.not_run) || '';
+}
+
 export async function launchSurvey(slug, ref, { credential = null, forceCustom = false } = {}) {
   setLaunchNote(slug, `Launching <span class="font-mono">${esc(ref)}</span>…`);
   try {
@@ -7426,7 +7442,10 @@ export async function launchSurvey(slug, ref, { credential = null, forceCustom =
           ? { reason: '' } : null);
         const sentence = failed ? firstFailureSentence(finishedEntry) : '';
         const refused = failed && finishedEntry.login_failure;
-        if (refused) {
+        const notRun = notRunWords(finishedEntry);
+        if (notRun) {
+          html += `<div data-launch-not-run class="mt-s1 text-ink-muted"><span aria-hidden="true">⊘</span> ${esc(notRun)}</div>`;
+        } else if (refused) {
           html += `<div data-launch-failure class="mt-s1"><span class="text-state-warn" aria-hidden="true">${GLYPH_STATES.error.glyph}</span>
             ${loginFailureHtml(refused, 'data-launch-login')}</div>`;
         } else if (sentence) {

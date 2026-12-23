@@ -484,11 +484,23 @@ def _overview_failures(rows: list[dict], steps: tuple) -> str:
     return f"{len(failed)} of {len(steps)} steps failed: " + "; ".join(parts)
 
 
+def _looked(registry, kind: str, slug: str, count: int) -> list[dict]:
+    """The newest `count` activity rows that are not refused surveys, reading further back only when some were."""
+    ask = count
+    while True:
+        rows = registry.list_activity(entity_type=ENTITY_TYPE[kind], entity_slug=slug, limit=ask)
+        kept = [r for r in rows if not _detail_of(r).get("not_run")]
+        if len(kept) >= count or len(rows) < ask:
+            return kept[:count]
+        ask *= 4
+
+
 def _activity(registry, kind: str, slug: str) -> dict:
     """One read of the resource's newest activity rows: whether a run is in flight, when it was last looked at, and,
     when nothing is in flight and the newest run failed, why (`last_run_failed`), so a failure stays on the card after
-    the run ends instead of the card falling back to how it looked before."""
-    rows = registry.list_activity(entity_type=ENTITY_TYPE[kind], entity_slug=slug, limit=10)
+    the run ends instead of the card falling back to how it looked before. A survey refused before any step is not a
+    look at the resource: its row neither dates the card nor hides the failure before it."""
+    rows = _looked(registry, kind, slug, 10)
     live = [r for r in rows if (r.get("status") or "") in LIVE_STATUSES]
     failed = ""
     label = ""
