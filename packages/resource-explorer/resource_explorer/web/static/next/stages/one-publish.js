@@ -136,17 +136,22 @@ export const runWords = (entry) => {
 export function startOnePublish(slug, { withoutProject = false } = {}) {
   return publishRepoAll(slug, { withoutProject, commit: commitRequest(slug) });
 }
+/** Whose run a row is, when it is not `me`; '' for this person's own (or a row that does not say). */
+export const someoneElses = (entry, me) => { const by = String(detailOf(entry).by || ''); return by && by !== me ? by : ''; };
+/** Another person's Publish, followed on this page: never said as this person's own. */
+export const othersWords = (who, words) => `${who}'s Publish: ${words} · what you chose, and your own rating and notes, go only with your own Publish`;
 
 /** Follow the run's own row to its end: the summary line says where it is, the press shows held. Resolves
- *  { entry, detail, words, failed }. `onEnd` runs once with the same. Nothing here runs a part. */
-export async function followOnePublish(slug, activityId, { doc = globalThis.document, intervalMs = 1000, onEnd = () => {} } = {}) {
+ *  { entry, detail, words, failed }. `onEnd` runs once with the same. Nothing here runs a part. `whose` is the person
+ *  whose run it is when it is not this person's: every line then says so. */
+export async function followOnePublish(slug, activityId, { doc = globalThis.document, intervalMs = 1000, onEnd = () => {}, whose = '' } = {}) {
   running = slug;
   holdPress(true);
   let out;
   try {
     const { entry, unclaimed } = await followPress(activityId, {
       intervalMs,
-      onTick: (e) => { const w = runWords(e); if (w && w !== 'queued') say(w); else say('publishing…'); },
+      onTick: (e) => { const w = runWords(e); if (w && w !== 'queued') say(whose ? `${whose}'s Publish: ${w}` : w); else say(whose ? `${whose}'s Publish: publishing…` : 'publishing…'); },
     });
     const detail = detailOf(entry);
     const status = String((entry && entry.status) || '').toLowerCase();
@@ -160,7 +165,7 @@ export async function followOnePublish(slug, activityId, { doc = globalThis.docu
     running = '';
     holdPress(false);
   }
-  say(out.words);
+  say(whose ? othersWords(whose, out.words) : out.words);
   doc?.dispatchEvent?.(new CustomEvent(ARCHITECTURE_CHANGED));
   doc?.dispatchEvent?.(new CustomEvent(ONE_PUBLISH_DONE, { detail: { slug } }));
   try { await onEnd(out); } catch { /* the line says what happened */ }

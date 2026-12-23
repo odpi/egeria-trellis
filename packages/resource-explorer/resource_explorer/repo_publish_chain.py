@@ -76,9 +76,21 @@ def _open_row(registry, slug: str, by: str) -> str:
     return entry_id
 
 
+def others_publish_words(existing: dict) -> str:
+    """Why a Publish is refused while another person's is going: whose it is, and that this person's did not go."""
+    who = existing.get("requested_by") or "someone else"
+    return (f"{who}'s Publish is already going on this repository. Yours was not sent: what you chose to publish, and "
+            "your own rating and notes, go only with your own Publish. Press Publish again when it has finished.")
+
+
+class OthersPublish(Exception):
+    """Another person's Publish is going on the repository (`others_publish_words`)."""
+
+
 def enqueue(registry, slug: str, *, without_project: bool = False, commit: dict | None = None) -> dict | None:
-    """Queue the one Publish. `{status: "started", activity_id, run_id}`; the same repository's run already going
-    answers THAT run (`status: "running"`, its activity id); None when the person's session cannot be held here (the
+    """Queue the one Publish. `{status: "started", activity_id, run_id}`; this person's run already going on the
+    repository answers THAT run (`status: "running"`, its activity id), and another person's raises OthersPublish: a run
+    sends only what the person who pressed it chose. None when the person's session cannot be held here (the
     caller answers "not queued" and the page runs the parts itself). Called inside the person's request, after the
     report's own access check (the route)."""
     from resource_explorer import presser_hold, run_queue
@@ -114,6 +126,8 @@ def enqueue(registry, slug: str, *, without_project: bool = False, commit: dict 
     if not out["created"]:
         presser_hold.release(run_id)
         existing = out["existing"]
+        if (existing.get("requested_by") or "") != by:
+            raise OthersPublish(others_publish_words(existing))
         when = str(existing.get("claimed_at") or existing.get("enqueued_at") or "")[11:16]
         return {"status": "running", "slug": slug, "activity_id": existing.get("result_ref") or "",
                 "run_id": existing.get("id") or "",
