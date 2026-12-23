@@ -152,15 +152,28 @@ async def read_commit_preview(slug: str, request: Request) -> dict:
     registry = _registry_for(slug)
     entity = registry.get_database(slug, allow_unreadable=True)
 
+    user = get_current_user(request) or {}
+    caller = user.get("user_id") or user.get("sub") or user.get("username") or ""
+
     def build() -> dict:
         view = scope.build_scope_view(registry, slug)
         derived = commit.derive_commit_state(registry, slug, view)
         return commit.build_preview(registry, slug, view, _gateway_or_none(entity),
                                     db_entity=entity, derived=derived)
 
-    user = get_current_user(request) or {}
-    caller = user.get("user_id") or user.get("sub") or user.get("username") or ""
     return await coalesced(f"{slug}\t{caller}", lambda: asyncio.to_thread(commit.run_with_loop, build))
+
+
+@router.get("/{slug}/saved-items")
+def read_saved_items(slug: str) -> dict:
+    """What the signed-in person's Publish sends besides the catalog: tags and group, documentation sources, their own
+    rating and notes (`single_publish.goes_out`); 401 signed out. RE's own rows only, so it is read again
+    whenever something is saved, apart from the commit preview, which reads Egeria."""
+    from resource_explorer.single_publish import goes_out
+    from resource_explorer.web.visibility import signed_in_user_id
+
+    viewer = signed_in_user_id(words="Sign in to see what your Publish sends.")
+    return {"goes_out": goes_out(_registry_for(slug), "database", slug, viewer)}
 
 
 class ReincludeConfirm(BaseModel):

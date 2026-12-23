@@ -26,7 +26,7 @@ import {
   getCatalogueScope, setCatalogueDepth, setCatalogueNode, confirmCatalogueNode,
   overrideCatalogueNode, clearCatalogueNode, redeclareCatalogueScope,
   setCatalogueNodes, getCatalogueCommitPreview,
-  postCatalogueCommit, getCatalogueCommitRecord, getCatalogueLatestCommit, postCatalogueReadBack, postCatalogueReanchor,
+  postCatalogueCommit, getCatalogueSavedItems, getCatalogueCommitRecord, getCatalogueLatestCommit, postCatalogueReadBack, postCatalogueReanchor,
 } from '/static/re-api.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
 import { shortGuid } from '/static/next/guid-label.js';
@@ -35,6 +35,7 @@ import { contentsChosen, contentsUndecided } from '/static/next/stages/curate-co
 import { setCommitLine, commitLineFromRecord } from '/static/next/stages/curate-tabs.js';
 import { glyphSpan, stateEntry } from '/static/next/glyphs.js';
 import { cue } from '/static/next/stages/repo-manifest.js';
+import { goesOutHtml } from '/static/next/stages/publish.js';
 import { SCOPE_COLS, MANIFEST_COLS } from '/static/next/stages/scope-columns.js';
 import { cellStyle, handleHtml, innerStyle, headCellStyle, attachColumnResize } from '/static/trellis-ui/colresize.js';
 import { savedLine, stamp } from '/static/next/format.js';
@@ -826,9 +827,11 @@ const STEP_LABEL = {
   publish_elements: 'Publish elements', zone_membership: 'Zone membership',
   owner: 'Set owner', schema_targets: 'Attach schemas', leave_outs: 'Leave outs',
   survey_report: 'Survey report', survey: 'Egeria survey', refresh: 'Refresh cataloger',
-  read_back: 'Read back',
+  saved_items: 'Saved items', read_back: 'Read back',
 };
-const STEP_GLYPH = { done: 'catalogued', failed: 'catalogue_failed', running: 'queued', pending: 'queued', submitted: 'queued', requested: 'queued', [NEEDS_READ_BACK]: 'archived' };
+/** `single_publish.PARTLY_SENT`: the publish worked and an item saved on the page did not go. It leads with its words. */
+export const PARTLY_SENT = 'partly sent';
+const STEP_GLYPH = { done: 'catalogued', failed: 'catalogue_failed', running: 'queued', pending: 'queued', submitted: 'queued', requested: 'queued', [NEEDS_READ_BACK]: 'archived', [PARTLY_SENT]: 'catalogue_failed' };
 
 /** Egeria's long tail (the `* Context:` block) folded under "details": the row reads its first sentence. */
 const detailsHtml = (more, attr) => (more
@@ -883,7 +886,7 @@ export function commitStepsHtml(rec) {
   // The step line already says its state; a detail that starts with the same word would say it twice.
   const bare = (st) => String(st.detail || '').replace(new RegExp(`^${String(st.state).replace(/[^a-z_]/gi, '')} · `, 'i'), '');
   const rows = steps.map((st, i) => {
-    const failed = st.state === 'failed' || st.state === NEEDS_READ_BACK;   // both lead with their first sentence
+    const failed = st.state === 'failed' || st.state === NEEDS_READ_BACK || st.state === PARTLY_SENT;   // each leads with their first sentence
     const running = st === cur;
     const first = failed ? ` <span data-scope-step-first>${esc(bare(st))}</span>` : (bare(st) ? moreHtml(bare(st)) : '');
     const hint = running && st.name === 'survey' && st.state === 'submitted' ? surveyRunningHtml(rec, st) : '';
@@ -982,6 +985,7 @@ export function commitPanelHtml(preview, me, ui, declared = true, view = null) {
         <label class="flex min-w-0 max-w-full cursor-pointer items-start gap-[4px] break-words text-right text-caveat text-ink"><input type="checkbox" data-scope-refresh-now checked ${me ? '' : 'disabled'}> refresh Egeria's cataloger now (about 16 s; RE never restarts a connector)</label>
       </div>
     </div>
+    <div class="mt-s1 text-caveat" data-scope-goes-out></div>
     ${sent}
     ${commitStepsHtml(ui && ui.rec)}
     ${ui && ui.last ? lastCommitHtml(ui.last) : ''}
@@ -1035,7 +1039,7 @@ export function commitWhyNot(preview, declared = true) {
 function commitSummary(rec) {
   const c = {};
   (rec.steps || []).forEach((st) => { c[st.state] = (c[st.state] || 0) + 1; });
-  const bits = ['done', 'submitted', 'requested', 'failed', 'skipped'].filter((k) => c[k]).map((k) => `${c[k]} ${k}`);
+  const bits = ['done', 'submitted', 'requested', 'failed', PARTLY_SENT, 'skipped'].filter((k) => c[k]).map((k) => `${c[k]} ${k}`);
   return `commit ${String(rec.id || '').slice(0, 8)} ${rec.state}: ${bits.join(' · ')}`;
 }
 
@@ -1051,6 +1055,25 @@ export function commitCheckingHtml() {
     <div class="flex shrink-0 flex-col items-end gap-s1" style="width:260px">
       <button type="button" data-scope-commit-btn disabled aria-disabled="true" title="${esc(why)}" class="cursor-not-allowed rounded-sm border border-accent bg-accent px-s3 py-[6px] text-resource font-semibold text-chrome opacity-50">Publish</button>
       <span data-scope-commit-why class="text-right text-caveat text-ink">${esc(why)}</span></div></div>`;
+}
+
+/** What is saved on the page and goes with the press, read from RE's own rows when the panel is drawn and again when a
+ *  Curate band is redrawn after a save ('re:saved-items'). A read that fails says so; it never stops the panel. */
+let savedItemsListener = null;
+async function paintSavedItems(host, slug, me) {
+  const paint = async () => {
+    const at = host.querySelector('[data-scope-goes-out]');
+    if (!at) return;
+    let html;
+    try { html = goesOutHtml(me ? await getCatalogueSavedItems(slug) : {}); }
+    catch (err) { html = `<div class="text-provenance text-state-warn">could not be read: ${esc(err.message)}</div>`; }
+    if (at.isConnected) at.innerHTML = `<span class="text-ink-muted">saved on this page</span>${html}`;
+  };
+  const doc = host.ownerDocument;
+  if (savedItemsListener) savedItemsListener.doc.removeEventListener('re:saved-items', savedItemsListener.fn);
+  savedItemsListener = { doc, fn: (ev) => { if (ev.detail && ev.detail.slug === slug && host.isConnected) paint(); } };
+  doc.addEventListener('re:saved-items', savedItemsListener.fn);
+  await paint();
 }
 
 async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshScope = null, getView = () => null) {
@@ -1083,6 +1106,7 @@ async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshSco
     }
   }
   host.innerHTML = commitPanelHtml(preview, me, commitUi && commitUi.slug === slug ? commitUi : null, declared, getView());
+  paintSavedItems(host, slug, me);
   const reincludeSlot = placeReinclude(el, preview, me) || host;
   bindManifestResize(host);
   const say = (msg, warn = false) => {
@@ -1172,6 +1196,8 @@ async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshSco
       commitUi.polling = false;
       commitUi.sig = stepSig(rec);
       await redraw(commitSummary(rec));          // the tree and header re-read from the proof rows
+      // The tags, documentation sources and feedback it sent re-read their own state, as after a repository's Publish.
+      host.ownerDocument.dispatchEvent(new CustomEvent('re:published', { detail: { slug } }));
       return;
     }
     await onSteps(rec);

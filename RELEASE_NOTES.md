@@ -61,6 +61,8 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 - A repository that has moved, or points to another one, says so and offers to add it.
 - Surveys record which branch or tag they read.
 - You can confirm or reject the kinds of data found in a database's columns, and send the confirmed ones to Egeria.
+- **Publish** on a database or file system also sends what you saved on its page: tags, group, documentation sources, and
+  your own rating and notes. The page lists what will go first, then says what went and what didn't.
 
 ## Privacy and permissions
 
@@ -101,7 +103,7 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
   role is read at sign-in, so people who are signed in must sign in again.
 - **Repositories published by 6.3 are not converted.** A repository is now a source control library in Egeria instead of a
   plain asset. Publish your repositories again after you upgrade. **If you are moving from 6.3, ask us on the
-  [Egeria Slack](https://lfaifoundation.slack.com/join/shared_invite/zt-o65errpw-gMTbwNr7FnNbVXNVFkmyNA%E2%80%8B#/shared-invite/email)
+  [Egeria Slack](https://lfaifoundation.slack.com/join/shared_invite/zt-o65errpw-gMTbwNr7FnNbVXNVFkmyNA#/shared-invite/email)
   first** and we will help.
 - **Reinstall any Analytic Library steps you added yourself**, including the example steps if you installed them outside
   this workspace. The 6.3 versions don't accept the library this release uses (0.9).
@@ -111,6 +113,8 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
   Give that step one incoming link, or use `Any` for all of them. The surveys that come with Resource Explorer are not affected.
 - **Sign in before you run a survey definition from the command line**: `resource-explorer login`. Scripts that don't will
   stop with exit code 2.
+- **`POST /api/databases/{slug}/publish` is retired** and answers 410. Scripts should choose what to include, then use
+  `POST /api/catalogue-scope/{slug}/commit`. It publishes with the database's stored login; a different login can't be given.
 - **Publish a layout again after you change its profile.** The changed layout is a new one in Egeria.
 - **`RE_FS_DATA_CLASS_PUBLISH` is no longer read.** Data classes for files go to Egeria only when someone presses **Send**.
 - **Phoenix is no longer installed with Trellis.** If you use it, run it as its own program:

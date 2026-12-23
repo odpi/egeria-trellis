@@ -621,8 +621,12 @@ const retryButton = (item) => (item && item.retry
   ? ` <button type="button" data-curate-egeria-retry="${esc(item.kind)}" data-name="${esc(item.name)}" class="cursor-pointer bg-transparent p-0 text-accent-ink underline">retry</button>`
   : '');
 
+/** A band is being drawn, on load or after a save: the database's commit panel reads again what its Publish sends. */
+const announceSaved = (el, slug) => el.ownerDocument.dispatchEvent(new CustomEvent('re:saved-items', { detail: { slug } }));
+
 export async function renderFindableBand(el, slug, entityType, status = '') {
   if (!el) throw new Error('Findable band host missing');
+  announceSaved(el, slug);
   if (status === '') el.innerHTML = `<div class="text-caveat text-ink-muted">Reading tags…</div>`;
   let tags;
   let allTags = [];
@@ -837,6 +841,7 @@ function feedbackEntryHtml(f, item, stateRead = true) {
 }
 
 export async function renderRatingsBand(el, slug, entityType, status = '') {
+  announceSaved(el, slug);
   if (!el) throw new Error('Ratings band host missing');
   if (status === '') el.innerHTML = `<div class="text-caveat text-ink-muted">Reading ratings…</div>`;
   let feedback;
@@ -901,7 +906,7 @@ export async function renderRatingsBand(el, slug, entityType, status = '') {
     await renderRatingsBand(el, slug, entityType,
       (() => {
         const mine = [...rows].reverse().find((x) => x.message === message);
-        return mine ? `${savedLine(mine.author_label || mine.author, mine.created_at)} · saved · will publish`
+        return mine ? `${savedLine(mine.author_label || mine.author, mine.created_at)}${entityType === 'database' ? '' : ' · saved · will publish'}`
           : 'the save returned, but the entry is not in the re-read list';
       })());
   });
@@ -959,6 +964,7 @@ export async function renderClassicNotes(el, slug, entityType, status = '') {
 /** Brief F: each journal entry's state in Egeria (a Note in the asset's NoteLog), drawn into the entry's own
  *  `[data-journal-cue]` slot from the server's plan. A failed read says so on every entry. */
 export async function markJournalCues(root, slug, entityType) {
+  announceSaved(root, slug);
   const slots = [...root.querySelectorAll('[data-journal-cue]')];
   if (!slots.length) return;
   let st = null;

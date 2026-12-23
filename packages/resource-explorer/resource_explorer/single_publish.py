@@ -30,6 +30,24 @@ def unpublished_doc_sources(registry, entity_type: str, slug: str) -> list[dict]
     return [row for row in registry.list_doc_sources(entity_type, slug) if not row.get("egeria_external_ref_guid")]
 
 
+#: A database's Publish needs a scope: until one is chosen the press is refused, so nothing saved goes with it.
+WILL_PUBLISH = "saved · will publish"
+WAITS_FOR_SCOPE = "saved · waits until a scope is chosen"
+
+
+def waits_for_scope(registry, entity_type: str, slug: str) -> bool:
+    """Whether this is a database with no scope declared: the commit answers 409 (`catalogue_commit.start_commit`,
+    the same baselines read), so its saved items wait."""
+    return entity_type == "database" and not registry.list_catalogue_scope_baselines(slug)
+
+
+def with_waiting_words(registry, entity_type: str, slug: str, items: list[dict]) -> list[dict]:
+    """`items` (each with a `word`) with "will publish" said as what it is while no scope is chosen."""
+    if not waits_for_scope(registry, entity_type, slug):
+        return items
+    return [{**i, "word": WAITS_FOR_SCOPE} if i.get("word") == WILL_PUBLISH else i for i in items]
+
+
 def goes_out(registry, entity_type: str, slug: str, viewer: str) -> dict:
     """What `viewer`'s next Publish sends besides the resource's own report, each with its state. Read-only."""
     from resource_explorer import curation_egeria as ce
@@ -43,8 +61,9 @@ def goes_out(registry, entity_type: str, slug: str, viewer: str) -> dict:
     fplan = fe.feedback_plan(registry, entity_type, slug, viewer=viewer)
     mine = [{"kind": i.kind, "id": i.id, "state": i.state, "word": i.word} for i in fe.to_send(fplan)]
     docs = [{"id": d.get("id"), "label": d.get("label") or d.get("url") or "", "url": d.get("url") or "",
-             "word": "saved · will publish"} for d in unpublished_doc_sources(registry, entity_type, slug)]
+             "word": WILL_PUBLISH} for d in unpublished_doc_sources(registry, entity_type, slug)]
     waiting = sum(1 for i in fplan["ratings"] + fplan["notes"] if i.state == fe.WAITING)
+    findable, mine, docs = (with_waiting_words(registry, entity_type, slug, x) for x in (findable, mine, docs))
     return {"viewer": viewer, "in_egeria": bool(curation["element_guid"]),
             "findable": findable, "feedback": mine, "doc_sources": docs,
             "waiting_for_others": waiting,
@@ -73,6 +92,14 @@ def stored_verdicts_summary(registry, slug: str) -> dict:
             "word": f"{columns} columns · measured {batch[5:10]} · will publish"}
 
 
+def _waiting_word(item: dict) -> str:
+    """A tag or group change still in the queue: why, when access could not be re-checked, else what happens next."""
+    from resource_explorer.egeria_outbox import ACCESS_WAIT_WORDS
+
+    why = str(item.get("reason") or "")
+    return f"not sent yet · {why if why.startswith(ACCESS_WAIT_WORDS) else 'Resource Explorer will try again'}"
+
+
 def send_with_publish(registry, entity_type: str, slug: str, asset_guid: str, presser: str, *,
                       doc_sources: bool = True) -> dict:
     """Everything after the resource's own publish, as the presser (the request's Caller). Best-effort per part:
@@ -97,11 +124,16 @@ def send_with_publish(registry, entity_type: str, slug: str, asset_guid: str, pr
         res = ce.sync_curation(registry, entity_type, slug, asset_guid=asset_guid, check_access=False,
                                per_item_access=True, by=presser)
         queued = set(res.get("queued") or [])
-        failed = [{"kind": i["kind"], "name": i["name"], "word": i["word"]} for i in res.get("items") or []
-                  if i.get("row_id") in queued and i.get("state") in (ce.FAILED, ce.RETRYING)]
+        items = res.get("items") or []
+        # Sent is what the re-read plan says is in Egeria (or taken out of it), never what was queued. A change still
+        # waiting is said whichever press queued it: otherwise the next press would say there was nothing to send.
+        landed = sum(1 for i in items if i.get("row_id") in queued and i.get("state") in (ce.IN_EGERIA, ce.UNLINKED))
+        failed = [{"kind": i["kind"], "name": i["name"], "word": _waiting_word(i) if i["state"] == ce.PENDING else i["word"]}
+                  for i in items if i.get("state") in (ce.PENDING, ce.RETRYING)
+                  or (i.get("row_id") in queued and i.get("state") == ce.FAILED)]
         failed += [{"kind": n["kind"], "name": n["name"], "word": f"not permitted · {n['reason']}"}
                    for n in res.get("not_permitted") or []]
-        out["findable"] = {"queued": len(queued), "to_send": res.get("to_send", 0), "failed": failed}
+        out["findable"] = {"queued": len(queued), "sent": landed, "to_send": res.get("to_send", 0), "failed": failed}
     except Exception as exc:  # noqa: BLE001
         log.warning("Publish: tags/group for %s %s failed: %s", entity_type, slug, exc)
         out["findable"] = {"error": f"{type(exc).__name__}: {exc}"}
@@ -119,10 +151,55 @@ def send_with_publish(registry, entity_type: str, slug: str, asset_guid: str, pr
             out["doc_sources"] = {"error": f"{type(exc).__name__}: {exc}"}
     try:
         res = fe.publish_my_feedback(registry, entity_type, slug, asset_guid, presser)
-        out["feedback"] = {"queued": len(res.get("queued") or []), "refused": res.get("refused", ""),
+        queued = set(res.get("queued") or [])
+        out["feedback"] = {"queued": len(queued), "refused": res.get("refused", ""),
+                           "failed": [{"kind": i["kind"], "id": i["id"], "word": i["word"]}
+                                      for i in (res.get("ratings") or []) + (res.get("notes") or [])
+                                      if i.get("row_id") in queued and i.get("state") in (fe.NOT_SENT, fe.NOT_PERMITTED)],
                            "not_permitted": res.get("not_permitted") or [], "unread": res.get("unread") or [],
                            "to_send": res.get("to_send", 0)}
     except Exception as exc:  # noqa: BLE001
         log.warning("Publish: feedback for %s %s failed: %s", entity_type, slug, exc)
         out["feedback"] = {"error": f"{type(exc).__name__}: {exc}"}
     return out
+
+
+#: A step or press whose own publish worked while one of these items did not go: never "failed", which would say the
+#: publish failed (and stop what follows it).
+PARTLY_SENT = "partly sent"
+
+
+def failures(sent: dict) -> list[dict]:
+    """Every item of one `send_with_publish` answer that did not go, as `{"what", "word"}`."""
+    out: list[dict] = []
+    f, d, m = (sent.get(k) or {} for k in ("findable", "doc_sources", "feedback"))
+    if f.get("error"):
+        out.append({"what": "tags and group", "word": f"not sent · {f['error']}"})
+    out += [{"what": f"{i['kind']} {i['name']}", "word": i["word"]} for i in f.get("failed") or []]
+    if d.get("error"):
+        out.append({"what": "documentation sources", "word": f"not sent · {d['error']}"})
+    out += [{"what": "documentation source", "word": f"not sent · {r.get('error') or 'failed'}"}
+            for r in d.get("failed") or []]
+    if m.get("error"):
+        out.append({"what": "your feedback", "word": f"not sent · {m['error']}"})
+    if m.get("refused") and m.get("to_send"):
+        out.append({"what": "your feedback", "word": f"not sent · {m['refused']}"})
+    name = {"rating": "your rating", "note": "your note"}
+    out += [{"what": name.get(i["kind"], i["kind"]), "word": i["word"]} for i in m.get("failed") or []]
+    out += [{"what": name.get(i["kind"], i["kind"]), "word": i["reason"]} for i in m.get("not_permitted") or []]
+    out += [{"what": name.get(i["kind"], i["kind"]), "word": i["reason"]} for i in m.get("unread") or []]
+    return out
+
+
+def outcome(sent: dict) -> tuple[str, str]:
+    """(state, words) of one `send_with_publish` answer: "done", "skipped" (nothing to send) or `PARTLY_SENT`."""
+    if sent.get("skipped"):
+        return "skipped", sent["skipped"]
+    f, d, m = (sent.get(k) or {} for k in ("findable", "doc_sources", "feedback"))
+    went = [(f.get("sent", 0), "tags and group"), (d.get("published", 0), "documentation sources"),
+            (m.get("queued", 0) - len(m.get("failed") or []), "your rating and notes")]
+    words = [f"{what} {n} sent" for n, what in went if n > 0]
+    bad = failures(sent)
+    if bad:
+        return PARTLY_SENT, " · ".join([f"{b['what']}: {b['word']}" for b in bad] + words)
+    return ("done", " · ".join(words)) if words else ("skipped", "nothing saved to send")

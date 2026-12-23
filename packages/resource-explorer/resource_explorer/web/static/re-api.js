@@ -301,9 +301,10 @@ export const listReachMechanisms = () => get('/api/filesystems/reach-mechanisms'
 /** Whether the root folder is attached in Egeria, from the newest read-back proof row. */
 export const getFilesystemRootFolder = (slug) =>
   get(`/api/filesystems/${encodeURIComponent(slug)}/root-folder`);
-/** Attach the root folder as an Egeria asset, as the signed-in person; the answer is the re-derived state. */
-export const attachFilesystemRoot = (slug) =>
-  post(`/api/filesystems/${encodeURIComponent(slug)}/attach-root`);
+/** Attach the root folder as an Egeria asset, as the signed-in person; the answer is the re-derived state. Curate's
+ *  Publish also asks for what is saved on the page (`sendSavedItems`); every other press attaches the folder only. */
+export const attachFilesystemRoot = (slug, { sendSavedItems = false } = {}) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/attach-root`, ...(sendSavedItems ? [{ send_saved_items: true }] : []));
 
 /** Whether this person may type an S3 file system's key in again: {can_press, refusal, owner}. Never the key. */
 export const getFilesystemStoredKey = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/stored-key`);
@@ -493,6 +494,8 @@ export const redeclareCatalogueScope = (slug) => post(scopeUrl(slug, '/redeclare
  * being left out) and writes nothing; the commit and the read-back are 401 when
  * nobody is signed in, and the commit's body carries no scope: the record is the scope. */
 export const getCatalogueCommitPreview = (slug) => get(scopeUrl(slug, '/commit-preview'));
+/** What this person's Publish sends besides the catalog. RE's own rows: no Egeria read. */
+export const getCatalogueSavedItems = (slug) => get(scopeUrl(slug, '/saved-items'));
 export const postCatalogueCommit = (slug, refreshNow = false, confirmReinclude = []) =>
   post(scopeUrl(slug, '/commit'), confirmReinclude.length
     ? { refresh_now: !!refreshNow, confirm_reinclude: confirmReinclude }   // S19: names each archived GUID confirmed

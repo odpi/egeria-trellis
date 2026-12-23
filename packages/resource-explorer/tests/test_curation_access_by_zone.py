@@ -642,11 +642,6 @@ class TestResourceRoutes:
         r = client.put("/api/catalogue-scope/d/depth", json={"depth": "tables"})
         assert r.status_code == 403
 
-    def test_the_database_publish_is_refused_in_a_secured_zone(self, db, egeria):
-        client, who = db
-        self._secure_db(egeria)
-        r = client.post("/api/databases/d/publish", json={})
-        assert r.status_code == 403 and SECURED in r.json()["detail"]
 
 # ── 7. round 3 (2026-10-10): the CLI cannot forge a person action; an empty ZoneMembership is unzoned ──────
 

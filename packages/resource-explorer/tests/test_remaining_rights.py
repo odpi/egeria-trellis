@@ -288,27 +288,21 @@ def test_replacing_a_databases_login_needs_the_right_to_change_it(client, regist
     assert replace().status_code == 200 and tested == ["after"] and registry.get_database("alpha").db_user == "after"
 
 
-@pytest.mark.parametrize("asked,used", [
-    ({}, ("keeper", "kept-fake-pw")), ({"db_user": "keeper"}, ("keeper", "kept-fake-pw")), ({"db_user": "someone"}, None),
-    ({"db_user": "someone", "db_pwd": "typed-fake-pw"}, ("someone", "typed-fake-pw"))])
-def test_publishing_as_a_different_database_user_comes_with_its_own_password(client, registry, rule, monkeypatch,  # noqa: F811
-                                                                             asked, used):
+@pytest.mark.parametrize("asked", [{}, {"db_user": "someone", "db_pwd": "typed-fake-pw"}, {"anything": 1}])
+def test_the_old_database_publish_is_gone_and_starts_nothing(client, registry, rule, monkeypatch, asked):  # noqa: F811
     from resource_explorer.registry import DatabaseEntity
+    from resource_explorer.surveyors.database.connection import PostgreSQLConnection
     from resource_explorer.surveyors.database.egeria_database_surveyor import EgeriaDatabaseSurveyor
-    from resource_explorer.web.routes.databases import STORED_USER_ONLY
 
     registry.register_database(DatabaseEntity(slug="alpha", display_name="A", db_type="postgresql", host=STORED[0], port=5999,
                                               database_name="a", db_user="keeper", db_password="kept-fake-pw"))
-    monkeypatch.setattr(type(registry), "latest_measured_database_survey", lambda self, slug: {"survey_data": "{}"})
-    monkeypatch.setattr(EgeriaDatabaseSurveyor, "__init__", lambda self, **k: None)
-    published = []
-    monkeypatch.setattr(EgeriaDatabaseSurveyor, "publish_local_survey", lambda self, **k: published.append(
-        (k["db_user"], k["db_pwd"])) or {"server_guid": "s", "asset_guid": "a", "report_guid": "r", "annotation_count": 1})
+    touched = []
+    for cls, name in ((EgeriaDatabaseSurveyor, "__init__"), (PostgreSQLConnection, "connect"), (type(registry), "enqueue_run"),
+                      (type(registry), "enqueue_outbox_element")):
+        monkeypatch.setattr(cls, name, lambda *a, _n=name, **k: touched.append(_n))
     r = client.post("/api/databases/alpha/publish", json=asked, headers=as_user(ME))
-    if used:
-        assert r.status_code == 200 and published == [used]
-    else:
-        assert r.status_code == 400 and r.json()["detail"] == STORED_USER_ONLY and not published
+    assert r.status_code == 410 and "POST /api/catalogue-scope/alpha/commit" in r.json()["detail"]
+    assert not touched
 
 
 # ── repairs ─────────────────────────────────────────────────────────────────────────────────────────────────────────
