@@ -22,6 +22,7 @@ import { ago } from '/static/next/format.js';
 import { stateEntry } from '/static/next/glyphs.js';
 import { getScopeEvents, postScopeEvents } from '/static/re-api.js';
 import { esc } from '/static/next/app.js';
+import { detailsLink } from '/static/next/details-link.js';
 import { selectorHtml } from '/static/next/stages/curate-scope.js';
 
 export const SCOPE_HEAD = 'Publish to Egeria?';
@@ -36,7 +37,7 @@ const cue = (key, word, title = '') => {
   return `<span class="${e.tone === 'text-state-ok' ? 'text-state-ok' : e.tone === 'text-state-warn' ? 'text-state-warn' : 'text-ink-muted'}" data-cue="${esc(key)}" title="${esc(title || e.word)}"><span class="font-glyph" aria-hidden="true">${e.glyph}</span> ${esc(word)}</span>`;
 };
 const more = (sentence) => (sentence
-  ? ` <details data-scope-details class="inline text-provenance text-ink-muted"><summary class="inline cursor-pointer">details</summary> ${esc(sentence)}</details>` : '');
+  ? ` <details data-scope-details class="inline text-provenance text-ink-muted">${detailsLink()} ${esc(sentence)}</details>` : '');
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /* ── pure helpers (tested directly) ─────────────────────────────────── */

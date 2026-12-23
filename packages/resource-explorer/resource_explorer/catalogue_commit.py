@@ -105,6 +105,11 @@ OWNER_REFUSED = "owner set by Egeria's source · can't change from RE"
 OWNER_NOT_DECLARED = "owner, not declared on Context"
 OWNER_INTERIM = "owner, interim on Context"
 OWNER_UNSIGNED = "owner, not signed on Context"
+#: The same reasons on the owner step's own line.
+OWNER_STEP_WORDS = {OWNER_NOT_DECLARED: "no owner entered for this database yet",
+                    OWNER_INTERIM: "the owner on Context is marked interim", OWNER_UNSIGNED: "nobody has signed the owner on Context"}
+#: Why the refresh box starts unticked, and the step's words when it stayed so.
+REFRESH_NOT_NEEDED = "Egeria already has these schemas"
 
 
 def owner_to_publish(registry, slug: str) -> tuple[str, str]:
@@ -1619,6 +1624,10 @@ def build_preview(registry, slug: str, view: dict, gateway: CatalogueGateway | N
     return {
         "can_commit": not blockers,
         "button": label,
+        # Waiting for Egeria's refresh is only of use while it still has a chosen schema to build: one that is new, attached and
+        # waiting, or could not be read. Everything already built: the box starts unticked (it can still be ticked).
+        "refresh_needed": not (attach and gateway is not None and not needs_confirmation and not changed
+                               and all(states[n]["state"] == "catalogued" for n in attach)),
         "last_refresh_s": Curations(registry).last_refresh_seconds(),   # None: no publish has measured one yet
         "blockers": blockers,
         "blocked_schemas": sorted(blocked_names),
@@ -2671,6 +2680,7 @@ def start_commit(registry, slug: str, author: str, *, refresh_now: bool = False,
         "survey_schemas": preview["survey"]["schemas"],
         "survey_not_scopable": preview["survey"]["not_scopable"],
         "refresh_now": bool(refresh_now),
+        "refresh_needed": bool(preview.get("refresh_needed", True)),
         "survey_again": bool(survey_again),
         # S19: the confirmed re-includes, each naming the archived GUID the run re-checks before it creates.
         "reinclude": [{"node": r["node"], "name": r["name"], "archived_guid": r["archived_guid"],
@@ -2759,7 +2769,8 @@ def commit_written_as_line(registry, curation_id: str, since) -> str:
     schema element it attached, then the first leave-out it archived (its archived copy). A proof row for a target
     that was already there (`already_attached`, "already archived when read") is not a write and is not read. Said
     only when the schema-targets or leave-outs step is done and the element was changed at or after `since` (the
-    run's start); "written as: could not check" otherwise (`presser_hold.written_as_since`)."""
+    run's start); "written as: could not check" otherwise (`presser_hold.written_as_since`). "" when this commit
+    attached and archived nothing new: there is no such element to ask about, which is not a check that failed."""
     from resource_explorer import presser_hold
     from resource_explorer.curate_plan import Curations
 
@@ -2772,7 +2783,17 @@ def commit_written_as_line(registry, curation_id: str, since) -> str:
                 and (p.get("detail") or {}).get("mechanism") != "already_attached"]
     archived = [p["element_guid"] for p in proofs if p["proof"] == P_ARCHIVED
                 and (p.get("detail") or {}).get("note") != "already archived when read"]
+    if wrote and not attached and not archived:
+        return ""
     return presser_hold.written_as_since(attached[:1] + archived[:1], since, wrote=wrote)
+
+
+def changed_schemas(registry, curation_id: str, slug: str) -> bool:
+    """Did this commit attach, delete or archive a schema that was not already so? From its own proof rows."""
+    return any(p.get("curation_id") == curation_id and p["proof"] in (P_TARGET, P_ARCHIVED, P_REMOVED)
+               and (p.get("detail") or {}).get("mechanism") != "already_attached"
+               and (p.get("detail") or {}).get("note") != "already archived when read"
+               for p in registry.list_catalogue_commit_proofs(slug))
 
 
 def _archive_words(attempt: dict, last_error: str = "") -> str:
@@ -2822,7 +2843,7 @@ def _step_from_outbox(cur, cid: str, step: str, rows: list[dict], what: str, reg
     "not sent". `settle`: update a finished record without reopening it (a Refresh)."""
     set_step = cur.settle_step if settle else cur.set_step
     if not rows:
-        set_step(cid, step, "skipped", f"no schema to {what}")
+        set_step(cid, step, "skipped", f"no schema to {what}", not_needed=True)
         return
     attempts: dict[int, dict] = {}
     if what == "remove" and registry is not None:
@@ -3254,7 +3275,7 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
     if not db_guid:
         cur.set_step(curation_id, "owner", "skipped", "no database element")
     elif not owner:
-        cur.set_step(curation_id, "owner", "skipped", f"not carried: {owner_held}")
+        cur.set_step(curation_id, "owner", "skipped", OWNER_STEP_WORDS.get(owner_held, f"not carried: {owner_held}"))
     else:
         failed_text = ""
         try:
@@ -3276,7 +3297,7 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
     np_attach: list[dict] = []
     if not attach:
         cur.set_step(curation_id, "schema_targets", "skipped",
-                     _np_note(pressed_np["attach"]) or "no schema to attach")
+                     _np_note(pressed_np["attach"]) or "no schema to attach", not_needed=not _np_note(pressed_np["attach"]))
     elif not db_guid:
         cur.set_step(curation_id, "schema_targets", "skipped", "needs the database element first: no database element")
     else:
@@ -3321,7 +3342,8 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
         cur.set_step(curation_id, "leave_outs", "skipped",
                      " · ".join(x for x in (
                          (f"{len(blocked117)} left out, {KEPT_NOT_SENT}: {', '.join(blocked117)}" if blocked117
-                          else "" if np_note else "no schema to delete or archive"), np_note) if x))
+                          else "" if np_note else "no schema to delete or archive"), np_note) if x),
+                     not_needed=not (blocked117 or np_note))
     else:
         cur.set_step(curation_id, "leave_outs", "running")
         for item in leave:
@@ -3407,7 +3429,7 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
                      + ": not started, because an empty list would survey every schema")
     elif not sel.get("survey_again") and (finished := _survey_to_skip(registry, gateway, slug, names)):
         cur.set_step(curation_id, "survey", "skipped",
-                     f"Egeria's survey of these schemas, started {_stamp(finished['at'])}, has finished: not run again")
+                     f"Egeria's survey of these schemas, started {_stamp(finished['at'])}, has finished: not run again", not_needed=True)
     else:
         try:
             guid, process_qn = gateway.initiate_survey(db_guid, {"includeSchemaNames": ",".join(names)})
@@ -3427,9 +3449,11 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
     # 5 ── optional forced refresh (never a restart). "refreshed" only when the connector's own
     # last-refresh time moved on a status read; otherwise "refresh requested".
     if not sel.get("refresh_now"):
-        cur.set_step(curation_id, "refresh", "skipped", "not asked: the cataloger's own cycle will pick the targets up")
+        done_before = sel.get("refresh_needed") is False
+        cur.set_step(curation_id, "refresh", "skipped", REFRESH_NOT_NEEDED if done_before else
+                     "not asked: the cataloger's own cycle will pick the targets up", not_needed=done_before)
     elif not attach:
-        cur.set_step(curation_id, "refresh", "skipped", "no target to refresh")
+        cur.set_step(curation_id, "refresh", "skipped", "no target to refresh", not_needed=True)
     else:
         before = _try_status(gateway)
         cur.set_step(curation_id, "refresh", "running")
@@ -3474,7 +3498,7 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
     if not db_guid:
         cur.set_step(curation_id, "data_values", "skipped", "no database element: nothing to assign them to")
     elif not db_review.has_work(registry, slug):
-        cur.set_step(curation_id, "data_values", "skipped", "no confirmed data-class match to publish")
+        cur.set_step(curation_id, "data_values", "skipped", "no confirmed data-class match to publish", not_needed=True)
     else:
         cur.set_step(curation_id, "data_values", "running")
         try:
@@ -3503,7 +3527,7 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
         except Exception as exc:  # noqa: BLE001 - the publish itself is done; this step says what happened
             log.warning("catalog commit %s: the saved items were not sent: %s", curation_id, exc)
             state, words = single_publish.PARTLY_SENT, f"not sent · {type(exc).__name__}: {exc}"[:300]
-        cur.set_step(curation_id, "saved_items", state, words)
+        cur.set_step(curation_id, "saved_items", state, words, not_needed=state == "skipped")
 
     # 6 ── the zone, LAST of the writes, and only when the deployment configured one
     from resource_explorer.egeria_identity import configured_publish_zones, zone_lockout_refusal
@@ -3516,7 +3540,7 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
         cur.set_step(curation_id, "zone_membership", "skipped", "no database element: the publish step did not produce one")
     elif not zones:
         cur.set_step(curation_id, "zone_membership", "skipped",
-                     "zones left to Egeria · RE writes no ZoneMembership (EXPLORER_PUBLISH_ZONES is not configured)")
+                     "zones left to Egeria · RE writes no ZoneMembership (EXPLORER_PUBLISH_ZONES is not configured)", not_needed=True)
     elif any(steps_now.get(n) == "failed" for n in ("owner", "schema_targets", "leave_outs", "survey", "refresh")):
         cur.set_step(curation_id, "zone_membership", "skipped",
                      "not written: an earlier step failed, and a zone written now would stop that step being retried")

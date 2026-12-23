@@ -153,7 +153,12 @@
   --r-sm: 2px;
   --r-md: 4px;
   --r-lg: 7px;
+  color-scheme: light;
 }
+/* Paper is light panels in a dark frame, so the browser's own controls (tick boxes, date pickers, scroll bars) follow the
+   surface they are on. Without this they took Dark's scheme everywhere: dark boxes and a white calendar button on Paper. */
+:root[data-look="paper"] :is(.bg-chrome, .bg-chrome-alt, .bg-chrome-surface) { color-scheme: dark; }
+:root[data-look="paper"] :is(.bg-paper, .bg-paper-surface, .bg-card) { color-scheme: light; }
 
 /* Tiles: a figure never wraps and never overruns its tile. The row is a size container, so the figure's size is
    capped by the row width (cqi) as well as by the figure token (which scales with the text-size control). */

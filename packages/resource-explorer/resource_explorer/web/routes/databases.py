@@ -46,6 +46,7 @@ class DatabaseSummary(BaseModel):
     column_count: int | None
     server_slug: str = ""       # FK to db_servers; empty for standalone databases
     egeria_asset_guid: str = "" # DB element GUID in Egeria; "" = not yet cataloged
+    egeria_surveyed_at: str = ""   # Egeria's own survey's report time, only where Resource Explorer never surveyed
     last_survey_source: str = ""# "local" | "egeria" | "egeria-published" from latest survey
     db_user: str = ""           # stored username (no password exposed)
     egeria_host: str = ""
@@ -240,6 +241,10 @@ def _to_summary(db) -> DatabaseSummary:
     # Likewise "never surveyed": the newest valid survey row is the evidence, the cached stamp only a copy of it.
     last_surveyed = db.last_surveyed_at or (str(latest.get("surveyed_at") or "") if latest else "")
 
+    egeria_surveyed = "" if last_surveyed else next(
+        (str(r.get("survey_report_at") or r.get("surveyed_at") or "")
+         for r in registry.list_native_survey_runs("database", db.slug) if r.get("survey_report_guid")), "")
+
     return DatabaseSummary(
         slug=db.slug,
         display_name=db.display_name,
@@ -250,6 +255,7 @@ def _to_summary(db) -> DatabaseSummary:
         description=db.description,
         status=db.status.value,
         last_surveyed_at=last_surveyed,
+        egeria_surveyed_at=egeria_surveyed,
         schema_count=latest.get("schema_count") if latest else None,
         table_count=latest.get("table_count") if latest else None,
         column_count=latest.get("column_count") if latest else None,

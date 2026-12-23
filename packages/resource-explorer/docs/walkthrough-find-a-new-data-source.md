@@ -95,13 +95,14 @@ Below the dataset page is the **Shortlist** panel for the work list.
 4. Click **Winnow**.
 
 You see one row per dataset with a cell for license, format, size, period and place. Each cell is one of
-✓ fits, ✗ does not fit, ? could not check, – not stated. The last column is the verdict:
+✓ fits, ◐ fits in part, ✗ does not fit, ? could not check, – not stated. The last column is the verdict:
 
-- **passes**: every dimension you stated fits.
-- **dropped**: at least one stated need is not met. The row stays visible so you can see why.
-- **open: nothing stated drops it**: nothing you stated excludes it, but some dimensions could not be checked.
+- **fits what you stated**: every need you stated is met.
+- **fits in part**: the dataset covers some of what you asked for. The verdict names which need, such as period.
+- **could not check**: the portal does not say enough to compare. The verdict names which need.
+- **doesn't fit**: at least one stated need is not met. The verdict says which and why, and the row stays visible.
 
-Only a stated mismatch drops a row. A portal that says nothing about the period never drops a dataset.
+Only a stated mismatch rules a dataset out. A portal that says nothing about the period never does.
 
 The **Overlap** column says "may duplicate ..." when a dataset shares at least half its title and tag words with one you already hold. It compares only with
 other open data held here. It does not yet compare with databases or file systems.

@@ -63,7 +63,7 @@ test('ruling 2026-10-25: a leave-out whose archive Egeria accepted but did not r
   const words = 'alpha: archived in Egeria (14 of 14 accepted) · read-back failed on widgets::made_on: no archived copy under its archived name · do not press again · Refresh re-reads';
   const steps = STEPS({ leave_outs: { state: 'needs read-back', detail: words } }).map((st) => (['pending', 'submitted'].includes(st.state) ? { ...st, state: 'done' } : st));
   host.innerHTML = mod.commitStepsHtml(REC(steps, { state: 'needs read-back' }));
-  assert.equal(flat(host.querySelector('[data-scope-steps-head]')), 'Publish · commit a3f2c001 · 9 of 9 steps · needs read-back · 0 failed');
+  assert.equal(flat(host.querySelector('[data-scope-steps-head]')), 'Publish · commit a3f2c001 · needs read-back · 9 steps: 6 done, 2 skipped, 1 needs read-back · 0 failed');
   const li = host.querySelector('[data-scope-commit-step="leave_outs"]');
   assert.match(flat(li), /^4\. □ Leave outs · needs read-back/);
   assert.ok(li.className.includes('border-l-[3px]'), 'it leads with a left-edge rule, as a failed step does');

@@ -382,7 +382,7 @@ def _handle_catalogue_commit(target: dict, result_ref: str) -> RunOutcome:
                     written = run_with_loop(commit_written_as_line, registry, target["curation_id"], started)
                 except Exception:  # noqa: BLE001 - the commit is done; an unreadable proof is said, never a crash
                     written = presser_hold.WRITTEN_AS_UNCHECKED
-                applied = f"{applied} · {written}" if applied else written
+                applied = " · ".join(x for x in (applied, written) if x)
         except presser_hold.PresserSignInExpired:
             # Nothing written, as anyone: never retried as the service account.
             applied = f"not applied: {EXPIRED_SENTENCE}"
@@ -666,8 +666,14 @@ def _activity_words(registry, kind: str, target: dict, outcome: "RunOutcome") ->
             steps = rec.get("steps") or []
             failed = [s for s in steps if s.get("state") == "failed"]
         if ok:
-            done = sum(1 for s in steps if s.get("state") == "done")
-            return status, f"{label} {slug or 'the resource'}: {done} step(s) done."
+            from resource_explorer.curate_plan import steps_words
+
+            if kind == "catalogue_commit" and slug and cid:
+                from resource_explorer.catalogue_commit import changed_schemas
+
+                if not changed_schemas(registry, cid, slug):
+                    return status, f"Published {slug} again, no schema added or removed: {steps_words(steps)}."
+            return status, f"{label} {slug or 'the resource'}: {steps_words(steps) or 'no steps'}."
         if failed:
             first = failed[0]
             why = _first_sentence(first.get("detail") or outcome.error or "no reason recorded")

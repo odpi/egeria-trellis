@@ -217,6 +217,48 @@ def test_the_refresh_says_it_is_running_and_the_next_preview_gives_how_long_it_t
     assert records.last_refresh_seconds() == 87
 
 
+def test_every_step_is_counted_once_and_not_needed_is_not_skipped():
+    from resource_explorer.curate_plan import steps_words
+
+    steps = [{"state": "done"}, {"state": "skipped", "not_needed": True}, {"state": "skipped"}, {"state": "submitted"}, {"state": "done"}]
+    assert steps_words(steps) == "2 done, 1 not needed, 1 skipped, 1 submitted"
+
+
+def test_a_missing_owner_is_skipped_with_its_reason_and_an_empty_step_is_not_needed(world, fake):
+    choose(world, "sales", "catalogue")
+    _, rec = press(world, fake)
+    owner, leave = step(rec, "owner"), step(rec, "leave_outs")
+    assert owner["state"] == "skipped" and owner["detail"] == "no owner entered for this database yet" and "not_needed" not in owner
+    assert leave["state"] == "skipped" and leave["not_needed"] is True
+
+
+def test_the_refresh_is_needed_until_egeria_has_built_every_chosen_schema(world, fake):
+    reg = world["registry"]
+
+    def needed(gateway=fake):
+        return cc.build_preview(reg, "db", view(world), gateway)["refresh_needed"]
+
+    choose(world, "sales", "catalogue")
+    assert needed() is True, "new"
+    press(world, fake, refresh=False)
+    assert needed() is True, "attached and waiting"
+    press(world, fake)
+    assert needed() is False, "built by the refresh that press asked for"
+    assert needed(None) is True, "Egeria could not be read"
+    choose(world, "archive", "catalogue")
+    assert needed() is True, "one more, new"
+
+
+def test_a_publish_with_nothing_new_says_so_and_asks_about_no_writer(world, fake):
+    reg = world["registry"]
+    choose(world, "sales", "catalogue")
+    _, first = press(world, fake)
+    assert cc.changed_schemas(reg, first["id"], "db") is True
+    _, again = press(world, fake)
+    assert cc.changed_schemas(reg, again["id"], "db") is False
+    assert cc.commit_written_as_line(reg, again["id"], None) == ""
+
+
 def test_the_refresh_step_says_requested_when_the_time_did_not_move(world, fake):
     fake.refresh_moves_time = False
     choose(world, "sales", "catalogue")

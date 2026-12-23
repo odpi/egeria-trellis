@@ -3945,7 +3945,9 @@ export function resourceHeaderHtml(slug) {
   const surveyed = p?.last_surveyed_at
     ? `surveyed <span class="tnum">${esc(ago(p.last_surveyed_at))}</span>${sourceWord
       ? ` · <span data-survey-source>${esc(sourceWord)}</span>` : ''}`
-    : 'never surveyed';
+    : p?.egeria_surveyed_at
+      ? `surveyed by Egeria <span class="tnum">${esc(ago(p.egeria_surveyed_at))}</span> · not surveyed by Resource Explorer`
+      : 'never surveyed';
   const ov = state.overview?.slug === slug ? state.overview : null;
   // W2b part 5 (F-10): a file system's "published" is its folder's asset in Egeria, not a survey report (the reports list
   // says whether one is published); the header says which.
