@@ -1829,10 +1829,11 @@ LAG_GIVE_UP_SECONDS = 600
 
 
 def _targets_for(targets: list, guid: str, db_entity, schema: str) -> list:
-    """The targets that ARE this schema: by element GUID, or by the name Egeria's own attach gives it
-    (`<db>.<schema>`, the schema's displayName) or RE's fallback name."""
+    """The targets that ARE this schema: by element GUID. The name Egeria's own attach gives a target
+    (`<db>.<schema>`, the schema's displayName), or RE's fallback name, decides only for one listed with no GUID: two
+    servers can hold databases of the same name, and each one's `<db>.<schema>` is a different schema."""
     names = {f"{db_entity.database_name}.{schema}", target_name(db_entity, schema)}
-    return [t for t in targets if t.element_guid == guid or (t.name and t.name in names)]
+    return [t for t in targets if t.element_guid == guid or (not t.element_guid and t.name and t.name in names)]
 
 
 def _unsettled_request(registry, slug: str, schema: str) -> dict | None:
@@ -1949,7 +1950,7 @@ def apply_attach(registry, gateway: CatalogueGateway, payload: dict, *, outbox_i
     else:
         guid = el.guid
         requester_note = ""
-    # THE GUARD: read the targets FIRST. A target for this schema (by element or by name) means it is
+    # THE GUARD: read the targets FIRST. A target for this schema (`_targets_for`) means it is
     # attached: no initiation, no add_catalog_target. Egeria creates ANOTHER CatalogTarget on every
     # initiation (9 targets for 3 schemas in rehearsal 2), so nothing below runs when one is there.
     mine = _targets_for(gateway.list_catalog_targets(), guid, e, schema)
@@ -2002,7 +2003,7 @@ def apply_attach(registry, gateway: CatalogueGateway, payload: dict, *, outbox_i
         if not mine:
             raise GatewayError(f"the target for {schema} was added but is not in the cataloger's list on read-back")
     # A proof row proves ONE element: the target must be readable as a relationship ON that element's GUID.
-    # (The cataloguer's target list hides a target whose element is archived, and matches by name too.)
+    # (The cataloguer's target list hides a target whose element is archived, and may name one without its GUID.)
     own = _own_catalog_targets(gateway, guid)
     if not own:
         raise GatewayError(f"the target for {schema} is in the cataloger's list but the element {guid[:8]} "
