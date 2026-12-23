@@ -437,7 +437,7 @@ def import_datasets(store: OpenDataStore, chosen: list[Chosen], *, work_list_nam
     for identifier, entry in datasets.items():
         row = entry["row"]
         doi = row["doi"] if row["doi"] != NOT_REPORTED else None
-        m = match_mod.match_identifier(store, identifier, egeria_lookup=egeria_lookup, doi=doi, resolver=resolver)
+        m = match_mod.match_identifier(store, identifier, egeria_lookup=egeria_lookup, row=row, doi=doi, resolver=resolver)
         base = {"identifier": identifier, "title": row["title"], "portals": entry["portals"],
                 "check": m.as_dict(), "doi": row["doi"], "datacite": m.datacite_status or "no DOI reported"}
         if m.status == match_mod.ALREADY:

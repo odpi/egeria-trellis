@@ -13,7 +13,7 @@ Two shapes, told apart by the feed URL and then by the document itself (never by
 Both go through the same reader: a property is looked up under its prefixed key, its expanded IRI and its bare name.
 
 Rows carry the entry verbatim under `record`. RE's own annotations to a record are underscore-prefixed keys
-(`_language`, `_licence_note`, `_filter_note`, `_access_only`); strip them to get the source's entry back.
+(`_language`, `_licence_note`, `_filter_note`, `_access_only`, `_temporal`); strip them to get the source's entry back.
 """
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from resource_explorer.open_data.absence import NOT_REPORTED, reported_or_absent
 from resource_explorer.open_data.adapters import Adapter, AdapterManifest, page_of
 from resource_explorer.open_data.ckan import normalise_doi
 from resource_explorer.open_data.licences import LICENCE_TEXT_KEY, classify_licence, licence_flags, licence_id_from_iri
+from resource_explorer.open_data.stated_coverage import LINKED_PERIOD
 from resource_explorer.open_data.transport import Transport, TransportError
 
 LD_ACCEPT = {"Accept": "application/ld+json, application/json;q=0.9"}
@@ -231,6 +232,11 @@ def _bytes(values: list) -> int | None:
     return total if seen else None
 
 
+def first_identifier(entry: dict) -> str | None:
+    """The first `dct:identifier` an entry states, as written."""
+    return next((t for t in (_text(v) for v in _vals(entry, "dct", "identifier")) if t), None)
+
+
 # ── the adapter ──────────────────────────────────────────────────────────────
 
 class DcatApAdapter(Adapter):
@@ -424,6 +430,10 @@ class DcatApAdapter(Adapter):
             identifier, kind = ids[0], "dcat_identifier"
         else:
             identifier, kind = dataset_id, "portal_id"
+        periods = _vals(entry, "dct", "temporal")
+        linked = [doc.resolve(v) for v in periods]
+        if any(node is not v for node, v in zip(linked, periods, strict=True)):
+            record[LINKED_PERIOD] = linked       # the dates are in a node of their own, which the entry only points at
         title, lang = _lang_text(_vals(entry, "dct", "title"))
         if title:
             record["_language"] = lang or "not stated"
