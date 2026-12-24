@@ -11,7 +11,7 @@ This release makes Resource Explorer calmer to use and clearer about what it kno
 Both Resource Explorer and Egeria Advisor remain a **Tech Preview**: they are changing quickly, and your feedback shapes
 where they go next. Trellis Studio is still an emerging preview.
 
-This release goes with **Egeria 6.4** and needs **pyegeria 6.3.17 or later**. For the changes to the Egeria platform itself,
+This release goes with **Egeria 6.4** and needs **pyegeria 6.3.18 or later**. For the changes to the Egeria platform itself,
 see the [Egeria release notes](https://egeria-project.org/release-notes/latest/). Please read the
 [upgrade notes](#upgrade-notes) before you upgrade.
 
@@ -98,7 +98,7 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 
 ## Upgrade notes
 
-- **pyegeria 6.3.17 or later is required** by Resource Explorer, Egeria Advisor and Studio. Run `uv sync` from the
+- **pyegeria 6.3.18 or later is required** by Resource Explorer, Egeria Advisor and Studio. Run `uv sync` from the
   workspace root.
 - **Publish Lakehouse and BIDS layouts again** if you published them with an earlier pyegeria. On the file system's
   Assessment page, under Layout profiles, press Publish to Egeria, then run Egeria's folder survey. Until you do, Egeria
