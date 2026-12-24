@@ -89,7 +89,7 @@ test('section 8 (optional slice): the dialog sends the credential only on Run on
   body.querySelector('[data-act="go"]').click();
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(sent, [], 'a password with no user sends nothing');
-  assert.match(body.querySelector('[data-run-override-error]').textContent, /needs both a user and a password/);
+  assert.match(body.querySelector('[data-run-override-error]').textContent, /Type both a database user and a password/);
   user.value = 'one_off_user';
   body.querySelector('[data-act="go"]').click();
   await new Promise((r) => setTimeout(r, 10));

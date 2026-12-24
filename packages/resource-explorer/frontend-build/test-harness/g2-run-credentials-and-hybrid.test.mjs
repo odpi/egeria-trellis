@@ -122,7 +122,7 @@ test('half an override is refused in the dialog and nothing is sent', async () =
   d.querySelector('[data-act="go"]').click();
   await tick();
   assert.equal(post(ctx.calls), undefined);
-  assert.match(text(d.querySelector('[data-run-override-error]')), /both a user and a password/);
+  assert.match(text(d.querySelector('[data-run-override-error]')), /both a database user and a password/);
 });
 
 test('without the override ticked no credential is sent and the stored one is left to the server', async () => {

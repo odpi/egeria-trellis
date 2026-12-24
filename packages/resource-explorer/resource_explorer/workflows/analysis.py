@@ -1453,8 +1453,8 @@ def build_survey_results(
     (`_refresh_board_summaries_after_run` below, called from
     `execute_and_record_analysis`/`execute_and_record_database_analysis` at
     run completion) already computed and persisted. That summary is used as-
-    is when it exists and is at least as new as the board's own analysis_id's
-    most recent recorded run (`registry.get_analysis_last_run`); otherwise
+    is when it exists and is at least as new as the most recent recorded run
+    that can change the board (`_analyses_that_change`); otherwise
     this falls through to the expensive per-call recompute below exactly as
     before PR #346/this change. Whenever board_id is given and this DOES
     recompute (summary missing, stale, or entity_type/board_id combination
@@ -1470,11 +1470,16 @@ def build_survey_results(
         if fast is not None:
             # The persisted summary was written before any reset; the marker is read NOW, every time.
             _status = (registry.get_egeria_linkage(f"{entity_type}_publish", slug) or {}).get("status")
+            # So was its survey time, and a survey that did not touch this board has still happened since.
+            _getter = {"repo": registry.get, "database": registry.get_database}.get(entity_type)
+            _entity = _getter(slug) if _getter else None
             for _board in fast.get("dashboards") or []:
                 _board.update(_reset_fields(registry, slug, _board.get("last_published_at", "")))
                 # the persisted copy's publish flags are corrected the same way: from the linkage row, now
                 _board["publish_stale"] = bool(_board.get("last_published_at")) and _status == "stale"
                 _board["publish_uncatalogued"] = _status == "uncatalogued"
+                if _entity is not None:
+                    _board["last_surveyed_at"] = getattr(_entity, "last_surveyed_at", "") or ""
                 _stamp_own_run(registry, entity_type, slug, _board)
                 _stamp_result_state(registry, entity_type, slug, _board)
             return fast
@@ -1641,6 +1646,29 @@ def _board_analysis_ids(entity_type: str, board_id: str) -> list[str]:
     return [board_id]
 
 
+def _scans_behind(analysis_ids: list[str]) -> set[str]:
+    """The steps whose scan of the database is behind these analyses' results: their own, or, for one that works its answer
+    out from what is stored, the scan it reads."""
+    from resource_explorer.registry import _analysis_step_map
+    from resource_explorer.surveyors.database.survey_definition_adapter import STEPS_THAT_READ_STORED_RESULTS
+
+    if "grant_change" in analysis_ids:
+        return {"postgres_operations"}                  # worked out from the grants, which another scan reads
+    return {STEPS_THAT_READ_STORED_RESULTS.get(s, s) for a in analysis_ids for s in _analysis_step_map("database").get(a, [])}
+
+
+def _analyses_that_change(entity_type: str, board_id: str) -> list[str]:
+    """The analyses whose run can change what this board says: its own, and for a database every one that runs a scan behind
+    it. One scan fills several boards, so a Schema Inventory run also brings new row counts."""
+    own = _board_analysis_ids(entity_type, board_id)
+    if entity_type != "database" or not own:
+        return own
+    from resource_explorer.registry import _analysis_step_map
+
+    scans = _scans_behind(own)
+    return own + [a for a, steps in _analysis_step_map(entity_type).items() if a not in own and scans.intersection(steps)]
+
+
 def _latest_run_at(registry, entity_type: str, slug: str, analysis_ids: list[str]) -> str:
     """The newest `last_run_at` (ISO, lexically comparable) any of these
     analysis_ids has recorded — `""` when none of them has ever run."""
@@ -1658,14 +1686,7 @@ def _made_with(registry, entity_type: str, slug: str, analysis_ids: list[str], l
     `logins`: `registry.last_step_logins`, when the caller has read it already."""
     if entity_type != "database":
         return None
-    from resource_explorer.registry import _analysis_step_map
-    from resource_explorer.surveyors.database.survey_definition_adapter import STEPS_THAT_READ_STORED_RESULTS
-
-    behind: set[str] = set()
-    for step in (s for a in analysis_ids for s in _analysis_step_map(entity_type).get(a, [])):
-        behind.add(STEPS_THAT_READ_STORED_RESULTS.get(step, step))
-    if "grant_change" in analysis_ids:
-        behind = {"postgres_operations"}                # worked out from the grants, which another scan reads
+    behind = _scans_behind(analysis_ids)
     logins = registry.last_step_logins(entity_type, slug) if logins is None else logins
     found = [logins[s] for s in behind if s in logins]
     return max(found, key=lambda at_login: at_login[0])[1] if found else None
@@ -1855,7 +1876,7 @@ def _read_board_summary_if_fresh(
     registry, entity_type: str, slug: str, board_id: str, stage: str, include_empty: bool,
 ) -> dict | None:
     """The fast path: a persisted `board_summary` row, used as-is when it's
-    at least as new as the board's own analysis_id(s)' latest recorded run —
+    at least as new as the latest recorded run that can change it (`_analyses_that_change`) —
     `None` when there is nothing persisted, it's stale, or `board_id` isn't
     one this reader recognises (any of which means "fall through to the
     expensive recompute", exactly as if this function did not exist).
@@ -1867,7 +1888,7 @@ def _read_board_summary_if_fresh(
     """
     if entity_type in READ_LIVE:
         return None
-    analysis_ids = _board_analysis_ids(entity_type, board_id)
+    analysis_ids = _analyses_that_change(entity_type, board_id)
     if not analysis_ids:
         return None
     persisted = registry.get_board_summary(entity_type, slug, board_id)
@@ -1892,9 +1913,9 @@ _RUN_GOING = frozenset({"running", "queued", "pending", "claimed", "submitted"})
 
 
 def _board_run(registry, entity_type: str, slug: str, board_id: str) -> tuple[str, bool]:
-    """(when the newest run of the board's analyses started, whether one of them is going now)."""
+    """(when the newest run that can change the board started, whether such a run is going now)."""
     last_run = registry.get_analysis_last_run(entity_type, slug)
-    runs = [last_run.get(a, {}) for a in _board_analysis_ids(entity_type, board_id) or [board_id]]
+    runs = [last_run.get(a, {}) for a in _analyses_that_change(entity_type, board_id) or [board_id]]
     return (max((r.get("last_run_at") or "" for r in runs), default=""),
             any((r.get("last_run_status") or "").lower() in _RUN_GOING for r in runs))
 

@@ -24,6 +24,7 @@ the IMPLEMENTED doc, where it was possible to run.
 """
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock
 
 import pytest
@@ -100,6 +101,13 @@ def _wire_one_analysis(monkeypatch, analysis_id="db_classification", intent="dis
     return mock_reader, mock_headline
 
 
+def _analysis_run(registry, analysis_id, at):
+    with registry._conn() as conn:
+        conn.execute("INSERT INTO activity_log (id, ts, intent, operation, entity_type, entity_slug, entity_name, status, summary, detail) "
+                     "VALUES (?, ?, 'analysis', 'analysis_run', 'database', 'mydb', 'My DB', 'ok', '', ?)",
+                     (analysis_id + at, at, json.dumps({"analysis_id": analysis_id})))
+
+
 class TestFastPathAvoidsRecompute:
     def test_first_call_recomputes_and_persists(self, registry, monkeypatch):
         mock_reader, _ = _wire_one_analysis(monkeypatch)
@@ -164,6 +172,29 @@ class TestFastPathAvoidsRecompute:
         )
         assert mock_reader.call_count == 1  # recomputed because the persisted row was stale
         assert result["dashboards"][0]["has_results"] is True
+
+    @pytest.mark.parametrize("board,ran,again", [
+        ("row_count_snapshot", "schema_inventory", True),      # one scan gives both
+        ("db_classification", "schema_inventory", True),       # worked out from what that scan stored
+        ("grant_change", "privilege_audit", True),             # worked out from the grants, which that one reads
+        ("row_count_snapshot", "privilege_audit", False),      # another scan
+        ("db_classification", "db_fingerprint", False),        # both worked out from the same scan, neither changes the other
+    ])
+    def test_a_run_of_another_analysis_that_brings_its_data_makes_it_stale(self, registry, monkeypatch, board, ran, again):
+        """The page kept old row counts, and the login they were made with, after a Schema Inventory run had replaced them."""
+        reader, _ = _wire_one_analysis(monkeypatch, board, "scouting")
+
+        def read():
+            return analysis_mod.build_survey_results(registry, "database", "mydb", include_empty=True, board_id=board)
+
+        registry.update_database_surveyed_at("mydb")
+        read()
+        reader.reset_mock()
+        _analysis_run(registry, ran, "2026-12-24T11:00:00+00:00")
+        registry.update_database_surveyed_at("mydb")
+        assert read()["dashboards"][0]["last_surveyed_at"] == registry.get_database("mydb").last_surveyed_at, "whichever scan it was"
+        read()
+        assert reader.call_count == (1 if again else 0), "worked out again once, and only for a run that can change it"
 
     def test_fresh_summary_with_no_recorded_run_is_still_used(self, registry, monkeypatch):
         """A summary written with no `source_run_at` (a lazy recompute-and-
