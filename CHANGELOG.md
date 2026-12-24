@@ -29,7 +29,10 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
   reason. `resource-explorer decisions backfill` derives older ones; try it with `--dry-run` first (#1257, #1259, #1268, #1273).
 - **Chat on a work list answers about the list** (#1222, #1223).
 - **Chat proposes, you confirm.** Chat can propose a journal entry or a request for action. You see exactly what would be
-  saved, and it is saved when you press Add (#1389).
+  saved, and it is saved when you press Add (#1389). The chat rail says when a proposal is waiting (#1390).
+- **After Ask, the chat rail scrolls to the entry box** (#1390).
+- **Opening an investigation makes it the current one**, and the top bar says when its Egeria Project is not created
+  yet. "Add to investigation journal" follows the investigation you choose (#1390).
 
 #### Resource Explorer: file systems
 - **One survey for each stage** (Scouting, Discovery, Assessment and Analysis), with its cost before it starts. Any step
