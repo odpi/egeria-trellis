@@ -4139,6 +4139,9 @@ class ProjectRegistry:
             existing_ds = self._get_table_columns(conn, "database_surveys")
             if "source" not in existing_ds:
                 conn.execute("ALTER TABLE database_surveys ADD COLUMN source TEXT DEFAULT 'local'")
+            # Migration: the named login a survey used (`database_logins.Login.ran_as`, no password); '' for any other.
+            if "login_json" not in existing_ds:
+                conn.execute("ALTER TABLE database_surveys ADD COLUMN login_json TEXT DEFAULT ''")
             # Migration: add surveyed_as (design REPLY-DATABASE-CREDENTIAL-
             # CAPABILITY-VISIBILITY.md §4 — "the credential identity is
             # recorded on every survey row"; `source` already distinguishes
@@ -4818,6 +4821,30 @@ class ProjectRegistry:
                 "CREATE INDEX IF NOT EXISTS idx_database_quality_rule_proofs_key "
                 "ON database_quality_rule_proofs(database_slug, check_key, id)"
             )
+            # database_logins: logins people save by name, private to their owner until shared (`database_logins.py`, which
+            # holds every read and write but this one and the removal of a database). `address` is the host, port and
+            # database the login was tested against. ON DELETE CASCADE: an earlier version of RE, which does not know this
+            # table, can still remove a database, and takes its logins with it.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS database_logins (
+                    id             TEXT PRIMARY KEY,
+                    database_slug  TEXT NOT NULL REFERENCES databases(slug) ON DELETE CASCADE,
+                    owner          TEXT NOT NULL,
+                    name           TEXT NOT NULL,
+                    name_key       TEXT NOT NULL,
+                    purpose        TEXT NOT NULL DEFAULT '',
+                    db_user        TEXT NOT NULL,
+                    db_password    TEXT NOT NULL,
+                    address        TEXT NOT NULL,
+                    shared         INTEGER NOT NULL DEFAULT 0,
+                    created_at     TEXT NOT NULL,
+                    last_worked_at TEXT NOT NULL DEFAULT ''
+                )
+            """)
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_database_logins_owner_name "
+                         "ON database_logins(database_slug, owner, name_key)")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_database_logins_shared_name "
+                         "ON database_logins(database_slug, name_key) WHERE shared = 1")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS architecture_materialized_components (
                     id             TEXT PRIMARY KEY,
@@ -14908,6 +14935,7 @@ class ProjectRegistry:
             )
             conn.execute("DELETE FROM database_quality_verdicts WHERE database_slug = ?", (normalized,))
             conn.execute("DELETE FROM database_quality_rule_proofs WHERE database_slug = ?", (normalized,))
+            conn.execute("DELETE FROM database_logins WHERE database_slug = ?", (normalized,))
             conn.execute("DELETE FROM databases WHERE slug = ?", (normalized,))
 
     def record_database_survey(
@@ -14939,6 +14967,8 @@ class ProjectRegistry:
         `last_vacuum`/`last_analyze`-only backfill row, because the backfill
         call's freshly-generated timestamp happened to sort later.
         """
+        from resource_explorer.database_logins import current_record
+
         slug = self._normalize_slug(slug)
         surveyed_at = surveyed_at or now_utc_iso()
         merged = False
@@ -14972,14 +15002,15 @@ class ProjectRegistry:
                 """INSERT INTO database_surveys
                    (database_slug, surveyed_at, egeria_report_guid, schema_count,
                     table_count, column_count, survey_data, source, surveyed_as,
-                    published_at, invalid_at, invalid_reason)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    published_at, invalid_at, invalid_reason, login_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (slug, surveyed_at,
                  egeria_report_guid or carried.get("egeria_report_guid") or "",
                  schema_count, table_count, column_count,
                  json.dumps(survey_data), source, surveyed_as or "",
                  carried.get("published_at"), carried.get("invalid_at"),
-                 carried.get("invalid_reason") or ""),
+                 carried.get("invalid_reason") or "",
+                 json.dumps(current_record()) if current_record() else ""),
             )
             # Keep the databases row in sync so API responses reflect current counts
             conn.execute(
@@ -15102,7 +15133,7 @@ class ProjectRegistry:
                 rows = conn.execute(
                     f"""SELECT database_slug, surveyed_at, egeria_report_guid,
                               schema_count, table_count, column_count, {blob}source,
-                              surveyed_as, invalid_at, invalid_reason, published_at
+                              surveyed_as, invalid_at, invalid_reason, published_at, login_json
                        FROM database_surveys
                        WHERE database_slug = ?
                        ORDER BY surveyed_at DESC""",
@@ -15117,7 +15148,7 @@ class ProjectRegistry:
             rows = conn.execute(
                 """SELECT database_slug, surveyed_at, egeria_report_guid,
                           schema_count, table_count, column_count, survey_data, source,
-                          surveyed_as, published_at
+                          surveyed_as, published_at, login_json
                    FROM database_surveys
                    WHERE database_slug = ? AND invalid_at IS NULL
                    ORDER BY surveyed_at DESC""",
@@ -15150,7 +15181,7 @@ class ProjectRegistry:
             rows = conn.execute(
                 """SELECT database_slug, surveyed_at, egeria_report_guid,
                           schema_count, table_count, column_count, survey_data, source,
-                          surveyed_as
+                          surveyed_as, login_json
                    FROM database_surveys
                    WHERE database_slug = ? AND invalid_at IS NULL
                    ORDER BY surveyed_at DESC

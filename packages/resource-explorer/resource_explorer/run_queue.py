@@ -196,12 +196,19 @@ def _handle_database_analysis_run(target: dict, result_ref: str) -> RunOutcome:
     reuse of `_handle_analysis_run` — database analysis runs do not
     auto-publish to Egeria the way repo's do."""
     from resource_explorer.activity_logger import pressed_on
-    from resource_explorer.workflows.analysis import execute_and_record_database_analysis
+    from resource_explorer.workflows.analysis import (
+        execute_and_record_database_analysis,
+        execute_named_login_database_analysis,
+    )
 
     with pressed_on(target.get("pressed_on", "")):
-        result = execute_and_record_database_analysis(
-            target["slug"], target["analysis_id"], result_ref,
-        )
+        if target.get("login_id"):          # who asked is the queue row's own requester, never something in the target
+            result = execute_named_login_database_analysis(
+                target["slug"], target["analysis_id"], result_ref, target["login_id"], requested_by())
+        else:
+            result = execute_and_record_database_analysis(
+                target["slug"], target["analysis_id"], result_ref,
+            )
     return RunOutcome(
         state="succeeded" if result.status == "ok" else "failed",
         error=result.error or "",

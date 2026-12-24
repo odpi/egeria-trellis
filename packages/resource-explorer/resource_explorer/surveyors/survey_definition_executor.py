@@ -331,6 +331,8 @@ def _annotate_step_provenance(steps_report: list, survey_def, user: str, credent
     the engine host's own stored secret, so claiming the override ran it would
     be wrong.
     """
+    from resource_explorer.database_logins import current_record
+
     executes_at = {s.qualified_name: s.executes_at for s in getattr(survey_def, "steps", [])}
     for entry in steps_report:
         if not isinstance(entry, dict):
@@ -350,7 +352,7 @@ def _annotate_step_provenance(steps_report: list, survey_def, user: str, credent
         entry.setdefault("answered_by", answered)
         ran_here = answered in _LOCAL_SOURCES or answered == "prefect"
         if credential_scope and user and ran_here:
-            entry["ran_as"] = {"user": user, "scope": credential_scope}
+            entry["ran_as"] = current_record() or {"user": user, "scope": credential_scope}
 
 _ADAPTERS: dict = {}
 

@@ -6,6 +6,7 @@ import types
 import pytest
 
 from resource_explorer.registry import DatabaseEntity
+from tests.test_catalogue_commit import _zones, _curation_access_reads, choose, fake, press, registry, step, world  # noqa: F401 - fixtures by name
 
 
 @pytest.mark.parametrize("scan_fails", [False, True])
@@ -57,7 +58,11 @@ def test_with_no_stored_login_no_login_is_written_for_egeria(monkeypatch):
         monkeypatch.setattr(s, name, stand_in)
     made_without = s._catalog_and_survey(db, registry=None, survey_after_catalog=False)
     assert saved == [] and len(made) == 2
-    assert not [ph for ph in made if "secretsCollectionName" in ph]
+    # Both point at where this database's login will be, by name and path only, so one saved later is found there.
+    from resource_explorer.config import get_config
+    from resource_explorer.omsecrets_store import secrets_collection_name
+    assert {(ph["secretsCollectionName"], ph["secretsStorePathName"]) for ph in made} == {
+        (secrets_collection_name("shop"), get_config().egeria.secrets_store_path_name)}
     assert made_without["created_without_login"] is True
 
 
@@ -75,3 +80,31 @@ def test_the_person_is_told_that_egeria_was_given_no_login(monkeypatch, scan_fai
     for credentials in ({"user": "u", "password": "p"}, None):
         result = surveyor._run_egeria_survey(db, None, credentials)
         assert result["egeria_login_note"] == h.NO_STORED_LOGIN and h.NO_STORED_LOGIN in result["message"]
+
+
+@pytest.mark.usefixtures("signed_in_caller")
+@pytest.mark.parametrize("without", [True, False])
+def test_curate_says_that_egeria_was_given_no_login(world, fake, monkeypatch, without):
+    import dataclasses
+
+    from resource_explorer.surveyors.database.hybrid_database_surveyor import NO_STORED_LOGIN
+
+    publish = fake.publish_database
+    monkeypatch.setattr(fake, "publish_database", lambda *a, **k: dataclasses.replace(publish(*a, **k), created_without_login=without))
+    choose(world, "sales", "catalogue")
+    _, rec = press(world, fake)
+    done = step(rec, "publish_elements")
+    assert done["state"] == "done" and (NO_STORED_LOGIN in done["detail"]) is without
+
+
+@pytest.mark.parametrize("without", [True, False])
+def test_the_gateway_hands_on_that_there_was_no_login(without):
+    from unittest.mock import MagicMock
+
+    from resource_explorer.catalogue_gateway import PyegeriaCatalogueGateway
+
+    g = PyegeriaCatalogueGateway.__new__(PyegeriaCatalogueGateway)
+    g._surveyor = lambda: MagicMock(catalog_and_survey=lambda *a, **k: {"database_guid": "d", "created_without_login": without})
+    g.find_server = lambda name: "s"
+    db = DatabaseEntity(slug="shop", display_name="Shop", db_type="postgresql", host="db.example", port=5432, database_name="shop")
+    assert g.publish_database(db).created_without_login is without

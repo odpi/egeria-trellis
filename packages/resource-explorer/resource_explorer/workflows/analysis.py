@@ -738,6 +738,28 @@ def execute_and_record_database_analysis(slug: str, analysis_id: str, activity_i
     return result
 
 
+def execute_named_login_database_analysis(slug: str, analysis_id: str, activity_id: str, login_id: str, person: str,
+                                          *, registry=None) -> DatabaseAnalysisRunResult:
+    """One queued database analysis with a named login. The queue row carried only the login's id; whether `person`, who asked,
+    may use it is decided again here, and when they may not, the run ends saying so. Never the shared login instead."""
+    from resource_explorer.database_logins import LoginRefused, resolve
+    from resource_explorer.registry import ProjectRegistry
+
+    registry = registry or ProjectRegistry()
+    try:
+        db = registry.get_database(slug, allow_unreadable=True)
+        if db is None:
+            raise LoginRefused(404, f"Database '{slug}' not found")
+        login = resolve(registry, db, login_id, person)
+    except LoginRefused as exc:
+        msg = f"Not run: {exc}"
+        registry.update_activity_status(activity_id, "error", summary=msg, detail=json.dumps(
+            {"analysis_id": analysis_id, "published": None, "error": msg}))
+        return DatabaseAnalysisRunResult(status="error", error=msg)
+    return execute_override_database_analysis(slug, analysis_id, activity_id, login.user, login.password, registry=registry,
+                                              login=login)
+
+
 def filesystem_library_step_key(analysis_id: str) -> str:
     """The Analytic Library step a file system's analysis id runs, or "" when it names none. Only steps
     `survey_step_host.attach` put beside filesystem_inventory (installed or catalogued and missing): the folder survey,
@@ -886,7 +908,7 @@ NOT_RETRIED_WORDS = "not retried · credential was for this run only"
 
 
 def execute_override_database_analysis(slug: str, analysis_id: str, activity_id: str,
-                                       user: str, password: str, *, registry=None
+                                       user: str, password: str, *, registry=None, login=None
                                        ) -> DatabaseAnalysisRunResult:
     """One database analysis run with a credential typed for this run only (brief section 8).
 
@@ -896,13 +918,17 @@ def execute_override_database_analysis(slug: str, analysis_id: str, activity_id:
     memory for the call, and drops it: scrubbed from every string stored (summary, detail,
     annotations summary), kept out of log lines by `redacting_logs`, never returned. The activity
     row names the user it ran as and says it is not retried; it never carries the password.
+
+    `login`: the named login (`database_logins.Login`) `user` and `password` came from, for a queued run made with one.
     """
+    from resource_explorer.database_logins import recorded_as
     from resource_explorer.registry import ProjectRegistry
     from resource_explorer.secret_redaction import redacting_logs, scrub
 
     registry = registry or ProjectRegistry()
-    ran_as = {"user": user, "scope": OVERRIDE_SCOPE}
-    with redacting_logs(password):
+    ran_as = login.ran_as() if login else {"user": user, "scope": OVERRIDE_SCOPE}
+    said = {"ran_as": ran_as} if login else {"ran_as": ran_as, "not_retried": NOT_RETRIED_WORDS}
+    with redacting_logs(password), recorded_as(ran_as if login else None):
         try:
             result = run_database_analysis(
                 slug, analysis_id, registry=registry,
@@ -913,12 +939,10 @@ def execute_override_database_analysis(slug: str, analysis_id: str, activity_id:
             log.error("Database analysis override run crashed for %s/%s: %s", slug, analysis_id, msg)
             registry.update_activity_status(
                 activity_id, "error", summary=f"'{analysis_id}' run crashed: {msg}",
-                detail=json.dumps({"analysis_id": analysis_id, "published": None, "error": msg,
-                                   "ran_as": ran_as, "not_retried": NOT_RETRIED_WORDS}),
+                detail=json.dumps({"analysis_id": analysis_id, "published": None, "error": msg, **said}),
             )
             return DatabaseAnalysisRunResult(status="error", error=msg)
-    detail = {"analysis_id": analysis_id, "published": None, "ran_as": ran_as,
-              "not_retried": NOT_RETRIED_WORDS}
+    detail = {"analysis_id": analysis_id, "published": None, **said}
     clean = DatabaseAnalysisRunResult(
         status=result.status, summary=scrub(result.summary, password),
         error=scrub(result.error, password), annotations=scrub(result.annotations, password))

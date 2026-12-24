@@ -3276,6 +3276,10 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
                                        "capability_guid": server_link.capability_guid}})
         done = (f"server {pub.server_guid[:8]} · database {db_guid[:8]} · descriptions supplied"
                 f" · {server_link.words} · {version_words}")
+        if pub.created_without_login:
+            from resource_explorer.surveyors.database.hybrid_database_surveyor import NO_STORED_LOGIN
+
+            done += f" · {NO_STORED_LOGIN}"
         cur.set_step(curation_id, "publish_elements", "done",
                      done + (" · partial · " + "; ".join(notes) if notes else ""))
     except Exception as exc:

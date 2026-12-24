@@ -321,6 +321,8 @@ class PublishedDatabase:
     server_name: str
     database_qualified_name: str
     survey_submissions: list[dict] = field(default_factory=list)
+    #: An element was created and the database has no stored login: Curate says so.
+    created_without_login: bool = False
 
 
 @dataclass
@@ -1040,7 +1042,8 @@ class PyegeriaCatalogueGateway:
         server_guid = self.find_server(server)
         return PublishedDatabase(
             server_guid=server_guid, database_guid=res.get("database_guid", ""),
-            server_name=server, database_qualified_name=database_qualified_name(server, db_entity.database_name))
+            server_name=server, database_qualified_name=database_qualified_name(server, db_entity.database_name),
+            created_without_login=res.get("created_without_login") is True)
 
     def find_server(self, server_name: str) -> str:
         """The one SoftwareServer whose qualifiedName is exactly `PostgreSQL Server::<host:port>` (as RE's

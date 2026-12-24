@@ -375,6 +375,7 @@ EXEMPT = {
     "/api/analyses/annotation-types/{type_name}": "an annotation type: configuration",
     "/api/doc-sources/{entity_type}/{slug}/{source_id}": "a document source attached to a resource, not the resource",
     "/api/databases/{slug}/preview/credential": "the caller's own held preview credential, not the resource",
+    "/api/databases/{slug}/logins/{login_id}": "a login the caller saved, not the resource: its owner only (database_logins)",
     "/api/api-reference/{slug}/instance": "an API address on a repository: require_resource_write (unlink)",
 }
 
