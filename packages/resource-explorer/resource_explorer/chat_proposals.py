@@ -91,16 +91,6 @@ def keep(drafts: list | None, exchange_id: int | None, *, registry=None) -> list
     return out
 
 
-def made_a_journal_proposal(registry, exchange_ids: list[int]) -> set[int]:
-    """Which of these chat turns proposed a journal entry."""
-    if not exchange_ids:
-        return set()
-    with registry._conn() as conn:
-        rows = conn.execute("SELECT exchange_id FROM chat_proposals WHERE kind = ? AND exchange_id IN "  # noqa: S608
-                            f"({','.join('?' * len(exchange_ids))})", (JOURNAL, *exchange_ids)).fetchall()
-    return {r["exchange_id"] for r in rows}
-
-
 def terminal_words(drafts: list | None) -> str:
     """The proposals of a turn asked in a terminal, which has no button: what they are, and that nothing was saved."""
     if not drafts:

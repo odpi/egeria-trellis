@@ -41,12 +41,7 @@ def last_turn(registry, session_id: str) -> dict | None:
     conversation (the caller's own rows only). The same source the pane's route reads."""
     if not session_id:
         return None
-    from resource_explorer.chat_proposals import made_a_journal_proposal
-
-    exchanges = registry.load_exchanges(session_id)
-    # A turn in which the model proposed an entry is a journal exchange too, whatever its own words were.
-    asked = made_a_journal_proposal(registry, [e["exchange_id"] for e in exchanges])
-    return last_turn_exchange([{**e, "answer": PROPOSAL_WORDS} if e["exchange_id"] in asked else e for e in exchanges])
+    return last_turn_exchange(registry.load_exchanges(session_id))
 
 
 def investigation_visible(registry, investigation: str) -> bool:

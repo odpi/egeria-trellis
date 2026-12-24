@@ -155,12 +155,48 @@ def test_a_journal_entry_has_the_same_box_however_it_was_asked_for(registry, cli
     assert entry["body"] == p["body"] and QUESTION in entry["body"] and entry["author"] == ANN
 
 
-def test_a_turn_that_proposed_an_entry_is_not_itself_the_turn_to_add(registry):
+def _this(registry, slug):
+    """The turn "save this to the journal" would add now."""
+    [p] = _ask(registry, [], investigation=slug, query="save this to the journal", answer="unused")
+    return p["exchange_id"]
+
+
+def _newest(registry):
+    return registry.load_exchanges("s1", user_id=ANN)[0]["exchange_id"]
+
+
+def _control(client, slug, exchange_id):
+    return client.post(f"/api/journal/investigation/{slug}/turn", headers=as_user(ANN),
+                       json={"session_id": "s1", "exchange_id": exchange_id})
+
+
+def test_a_question_asked_right_after_a_proposal_can_be_added_both_ways(registry, client):
     slug = _investigation(registry)
-    about = _earlier_turn(registry)
-    _ask(registry, [("write_journal", {})], investigation=slug, query="keep that for me")
-    [p] = _ask(registry, [], investigation=slug, query="save this to the journal")
-    assert p["exchange_id"] == about
+    first = _earlier_turn(registry)
+    assert _this(registry, slug) == first
+    _ask(registry, [], query="Which tests fail?", answer="Three of them.")
+    second = _newest(registry)
+    assert _control(client, slug, second).status_code == 200
+    assert _this(registry, slug) == second
+
+
+@pytest.mark.parametrize("reply", ["yes", "Yes, please.", "ok, add it", "no thanks", "Not now"])
+def test_a_typed_reply_to_a_proposal_is_still_not_the_turn_to_add(registry, client, reply):
+    slug = _investigation(registry)
+    first = _earlier_turn(registry)
+    _this(registry, slug)
+    _ask(registry, [], query=reply, answer="Press Add for that.")
+    assert _control(client, slug, _newest(registry)).status_code == 422
+    assert _this(registry, slug) == first
+
+
+def test_an_answer_that_also_came_with_a_proposal_can_itself_be_added(registry, client):
+    slug = _investigation(registry)
+    _earlier_turn(registry)
+    _ask(registry, [("write_journal", {})], investigation=slug, query="Which tests fail? And keep the last one.", answer="Three of them.")
+    turn = _newest(registry)
+    assert _control(client, slug, turn).status_code == 200
+    assert _this(registry, slug) == turn
 
 
 def test_a_second_press_writes_nothing_more(registry, client):

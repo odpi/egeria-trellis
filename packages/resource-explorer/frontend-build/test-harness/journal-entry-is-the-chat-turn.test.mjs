@@ -36,8 +36,8 @@ function makeServer({ writeFails = false, already = false, closedElsewhere = fal
     }
     if (u === '/api/query/stream') {
       let frames;
-      if (/journal/.test(body.query)) {
-        frames = [{ t: 'chunk', v: QUESTION_WORDS },
+      if (/journal|keep/.test(body.query)) {
+        frames = [{ t: 'chunk', v: /keep/.test(body.query) ? 'Three fail.' : QUESTION_WORDS },
           { t: 'done', intent: '', hash: '', cached: false, compiled: null, proposals: [{ id: 'p1', kind: 'journal', state: 'open', cannot: '', made_at: '2026-12-24T15:02:00+00:00',
             investigation: 'study', investigation_name: 'Study', exchange_id: 41, body: DERIVED }], exchange_id: 43 }];
       } else if (/licence/.test(body.query)) {
@@ -253,4 +253,11 @@ test('Add on the chat question marks the EARLIER turn it named as in the journal
   await wait(200);
   const earlier = t.app.state.chat.find((x) => x.exchangeId === 41);
   assert.ok(earlier && earlier.journalSaved, 'the answered turn is marked saved');
+});
+
+test('an answer that also came with a journal proposal keeps its own journal control', async () => {
+  const t = await setUp();
+  await ask(t, 'which tests fail, and keep the last one');
+  assert.ok(boxOf(t, 'p1'));
+  assert.equal(t.document.querySelector('[data-act="journal-turn"]').disabled, false);
 });

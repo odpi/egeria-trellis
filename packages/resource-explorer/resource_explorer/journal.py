@@ -204,15 +204,23 @@ def is_service_exchange(ex: dict) -> bool:
     return (ex.get("answer") or "").strip() in SERVICE_ANSWERS or is_journal_request(ex.get("question") or "")
 
 
+#: A question that is only an answer to "Add this turn?": "yes", "ok, add it", "no thanks", "not now".
+_BARE_REPLY = re.compile(
+    r"^\W*(?:(?:yes|yep|yeah|y|ok|okay|sure|fine|please|thanks|thank you|go ahead|do it|do that|do so|confirm|confirmed|"
+    r"(?:add|save|keep) (?:it|this|that)|add|save|no|nope|n|not now|later|cancel|don'?t)\W*)+$", re.IGNORECASE)
+
+
 def exchange_is_skipped(exchanges: list[dict], i: int) -> bool:
     """Whether exchange `i` of a NEWEST-FIRST list is one "this" can never mean: a journal exchange, or the person's
-    reply to a proposal. After "yes" the model answers in its own words, which are no service answer, so the
-    exchange right after a proposal is skipped by position. The chat tool and the pane's route both ask this."""
+    reply to a proposal typed instead of pressed ("yes"), which the model answers in words that are no service answer.
+    Any other question asked right after a proposal is a turn like the rest. The chat tool and the pane's route both ask
+    this."""
     ex = exchanges[i]
     if is_service_exchange(ex):
         return True
     older = exchanges[i + 1] if i + 1 < len(exchanges) else None
-    return older is not None and (older.get("answer") or "").strip() == PROPOSAL_WORDS
+    return (older is not None and (older.get("answer") or "").strip() == PROPOSAL_WORDS
+            and bool(_BARE_REPLY.match(ex.get("question") or "")))
 
 
 def last_turn_exchange(exchanges: list[dict]) -> dict | None:

@@ -683,8 +683,9 @@ async function openJournalForm(turn, host) {
 
 /** The per-turn control: a button until the turn is in the journal, then the state on the element. */
 function journalTriggerHtml(turn) {
-  // A journal exchange (the chat's own "Add this turn?") is never itself a turn to add.
-  if ((turn.proposals || []).some((p) => p.kind === 'journal')) return '';
+  // A journal exchange (the chat's own "Add this turn?") is never itself a turn to add. An answer that also came with a
+  // proposal is.
+  if ((turn.proposals || []).some((p) => p.kind === 'journal') && String(turn.answer).trim() === PROPOSAL_WORDS.journal.ask) return '';
   if (turn.journalSaved) return `<span data-act="journal-turn" data-journal-state="saved">${cue('measured', 'in the journal', "This turn is an entry in the current investigation's journal.")}</span>`;
   const can = Boolean(state.investigation) && turn.exchangeId != null;
   return `<button data-act="journal-turn" ${can ? '' : 'disabled'}
