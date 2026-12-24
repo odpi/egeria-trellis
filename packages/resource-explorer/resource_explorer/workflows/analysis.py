@@ -1819,11 +1819,9 @@ def _read_board_summary_if_fresh(
     persisted = registry.get_board_summary(entity_type, slug, board_id)
     if persisted is None:
         return None
-    source_run_at = persisted["source_run_at"]
-    if source_run_at:
-        latest_run_at = _latest_run_at(registry, entity_type, slug, analysis_ids)
-        if latest_run_at and source_run_at < latest_run_at:
-            return None  # stale — a newer run exists than this summary reflects
+    # A blank `source_run_at` is a summary from before any recorded run: used until there is one, stale after.
+    if (persisted["source_run_at"] or "") < _latest_run_at(registry, entity_type, slug, analysis_ids):
+        return None  # stale — a newer run exists than this summary reflects
     board = persisted["summary"]
     if not isinstance(board, dict) or board.get("id") != board_id:
         return None  # malformed/mismatched row — recompute rather than trust it
@@ -1836,6 +1834,9 @@ def _read_board_summary_if_fresh(
     return {"slug": slug, "stage": stage, "dashboards": [board]}
 
 
+_RUN_GOING = frozenset({"running", "queued", "pending", "claimed", "submitted"})
+
+
 def _persist_board_summary(registry, entity_type: str, slug: str, board_id: str, board: dict) -> None:
     """Write `board` (one dashboard dict, exactly as returned to a caller)
     as this board's fast-read row. Never raises — a persist failure must not
@@ -1845,6 +1846,11 @@ def _persist_board_summary(registry, entity_type: str, slug: str, board_id: str,
         return
     try:
         analysis_ids = _board_analysis_ids(entity_type, board_id) or [board_id]
+        # A run's time is when it STARTED. While one is going the results are still the earlier ones: kept under its time
+        # they would pass for its own when it ends.
+        last_run = registry.get_analysis_last_run(entity_type, slug)
+        if any((last_run.get(a, {}).get("last_run_status") or "").lower() in _RUN_GOING for a in analysis_ids):
+            return
         source_run_at = _latest_run_at(registry, entity_type, slug, analysis_ids)
         registry.write_board_summary(entity_type, slug, board_id, {**board, WORDS_FROM: _readers_version()},
                                      source_run_at=source_run_at)
