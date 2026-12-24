@@ -430,6 +430,18 @@ def test_an_address_that_fails_is_never_quoted_with_its_password(said, shown):
     assert (said in words) is shown
 
 
+@pytest.mark.parametrize("password", ["alpha@bravo", "alpha/bravo", "alpha@br/avo", "alpha%zzbravo", "alpha%40bravo"])
+def test_no_piece_of_a_password_is_quoted_by_the_real_driver(password):
+    import psycopg2
+
+    url = f"postgresql://me:{password}@127.0.0.1:1/reg"
+    with pytest.raises((psycopg2.Error, ValueError)) as failed:         # ValueError: the test guard reads the address first
+        psycopg2.connect(url, connect_timeout=2)
+    words = host._open_failure_words(failed.value, url)
+    assert not [piece for piece in ("alpha", "bravo", "br/", "avo") if piece in words]
+    assert ("%40" in words) is (password != "alpha%40bravo")            # how to write it, when that is the likely cause
+
+
 def test_an_address_that_names_the_driver_opens(monkeypatch):
     import psycopg2
 

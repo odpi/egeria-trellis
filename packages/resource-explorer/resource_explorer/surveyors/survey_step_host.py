@@ -399,8 +399,11 @@ def _open_failure_words(exc: Exception, database_url: str) -> str:
 
     said = str(exc)
     secret = database_url.partition("://")[2].rpartition("@")[0].partition(":")[2]
-    if "://" in said or (secret and (secret in said or unquote(secret) in said)):
-        said = "the registry's address could not be used (the details are not shown: they hold the address)"
+    # An "@" or "/" not written as %40 or %2F cuts the address in the wrong place: the driver then names a piece of the password
+    # as the host or the port.
+    if "://" in said or "@" in secret or "/" in secret or (secret and (secret in said or unquote(secret) in said)):
+        said = ("the registry's address could not be used (the details are not shown: they can hold the password). "
+                "In a password, write @ as %40 and / as %2F")
     return f"could not open the registry read-only: {type(exc).__name__}: {said}"
 
 
