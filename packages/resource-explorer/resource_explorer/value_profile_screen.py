@@ -319,7 +319,7 @@ def build_summary(registry, slug: str) -> dict:
     value = _profile(registry, slug)
     if not value:
         return {"profiled": False, "sentence": ("This database has no value profile yet. Run the DatabaseQualitySurvey "
-                                                "from Survey & analyses to profile its tables.")}
+                                                "from Survey & Results to profile its tables.")}
     tables = _tables(value["columns"])
     state_counts = {s: value["state_counts"][s] for s in STATE_ORDER if value["state_counts"].get(s)}
     state_counts.update({s: n for s, n in value["state_counts"].items() if s not in state_counts and n})

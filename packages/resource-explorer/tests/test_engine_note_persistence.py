@@ -102,7 +102,7 @@ class TestLaunchSurveyNoLongerWritesTheDoomedTransientNote:
         run's engine line show up on the row (the reload re-fetches
         candidates, which now carry last_run_engine_note)."""
         fn = _fn("launchSurvey")
-        assert "await loadSurveyPane();" in fn
+        assert "await reloadAfterLaunch(slug);" in fn      # loadSurveyPane, with the folds and the scroll kept
 
 
 # ── Backend: registry reads engine_note back off the activity log ──────────

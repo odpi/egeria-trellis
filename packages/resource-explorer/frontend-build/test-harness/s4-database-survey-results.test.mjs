@@ -23,8 +23,9 @@ const BOARDS = { credential_capability: BOARD('credential_capability', { has_res
 const wait = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 async function until(ok) { for (let i = 0; i < 200 && !ok(); i += 1) await wait(5); assert.ok(ok(), 'it was drawn'); }
 
-async function pane({ candidates = [SCAN, OTHER], stage = 'scouting', run = null, catalog = null, hold = null, index = [], unchecked = [], wait: waitForIt = true } = {}) {
+async function pane({ candidates = [SCAN, OTHER], stage = 'scouting', run = null, catalog = null, hold = null, index = [], unchecked = [], board = null, activity = null, wait: waitForIt = true } = {}) {
   const env = makeDomEnvironment();
+  globalThis.CSS ||= { escape: (s) => String(s) };
   const asked = [];
   let reading = 0; let most = 0;
   const json = (data, status = 200) => ({ ok: status < 400, status, headers: { get: () => null }, json: async () => data, text: async () => JSON.stringify(data) });
@@ -36,21 +37,20 @@ async function pane({ candidates = [SCAN, OTHER], stage = 'scouting', run = null
       reading += 1; most = Math.max(most, reading);
       await wait(2);
       reading -= 1;
+      if (board) return json({ dashboards: [await board(id)] });
       return json({ dashboards: [BOARDS[id] || BOARD(id)] });
     }
     if (u.includes('/candidates') && hold) await hold;
     if (u.includes('/candidates')) return candidates ? json({ candidates: typeof candidates === 'function' ? candidates() : candidates, unchecked_definitions: unchecked, phase: stage, technology_type: 'PostgreSQL Database' }) : json({ detail: 'no Egeria' }, 503);
     if (opts.method === 'POST' && u.includes('/run')) return run();
-    if (u.includes('/analyses-index')) return json({ analyses: index, counts: {} });
+    if (activity && /\/activity\/a\d/.test(u)) return json(activity());
+    if (u.includes('/analyses-index')) return index ? json({ analyses: index, counts: {} }) : json({ detail: 'the list is away' }, 500);
     if (u.includes('/definitions')) return json([]);
     return json({});
   };
   const app = await loadAppModule();
-  if (!env.document.getElementById('content')) {
-    const el = env.document.createElement('div');
-    el.id = 'content';
-    env.document.body.appendChild(el);
-  }
+  env.document.body.innerHTML = readFileSync(new URL('../../resource_explorer/web/static/next/index.html', import.meta.url), 'utf8')
+    .split(/<body[^>]*>/)[1].split('</body>')[0].replace(/<script[\s\S]*?<\/script>/g, '');
   Object.assign(app.state, { resourceType: 'db', selectedSlug: 'shop', stage, subTab: 'survey', analyses: catalog || CATALOG.map((a) => ({ ...a, intent: stage })) });
   const loading = app.loadSurveyPane();
   if (waitForIt) await loading;
@@ -180,6 +180,114 @@ test('an analysis whose last run failed is said above the fold, and opens there'
   assert.equal(norm(line), "1 analysis's last run failed ›");
   assert.equal(line.closest('details'), null);
   line.click();
+  assert.equal(root.querySelector('[data-survey-more]').open, true);
+  await until(done(root));
+});
+
+const INDEX_ROW = (analysis_id, last_run_status = 'success') => ({ analysis_id, name: analysis_id, tier: 'scouting', last_run_at: '2026-12-20T10:00:00Z', last_run_status,
+  questions: [], serves: 'chat-only', cost: { basis: 'unknown' }, runnable: true, uses_credential: 'none', definitions: {} });
+const summaryOf = (root, id) => norm(root.querySelector(`[data-by-analysis-card="${id}"] summary`));
+
+/** The pane with results that change when `ran.now` is set, and one row whose new result is held back. */
+async function changing(more = {}) {
+  const ran = { now: false }; let letGo; const held = new Promise((r) => { letGo = r; });
+  const got = await pane({ index: [INDEX_ROW('row_count_snapshot')], ...more,
+    board: async (id) => {
+      const fresh = ran.now;
+      if (fresh && id === 'db_resilience') await held;
+      return BOARD(id, { analyses: [{ analysis_id: id, headline: { label: `${fresh ? 'NEW' : 'OLD'} ${id}` }, results: { tables: 12 } }] });
+    } });
+  await until(done(got.root));
+  return { ...got, ran, letGo };
+}
+
+test('one analysis run from the fold: its row and the others show the new results, and the old one stays until then', async () => {
+  let ran;
+  const got = await changing({ activity: () => ({ id: 'a1', status: 'ok' }),
+    run: () => { ran.now = true; return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ activity_id: 'a1' }), text: async () => '' }; } });
+  ran = got.ran; const { app, root, asked, most } = got;
+  await until(() => root.querySelector('[data-analysis-run="row_count_snapshot"]'));
+  assert.match(summaryOf(root, 'row_count_snapshot'), /OLD row_count_snapshot/);
+  const before = asked.length;
+  root.querySelector('[data-analysis-run="row_count_snapshot"]').click();
+  await until(() => /NEW/.test(summaryOf(root, 'row_count_snapshot')) && /NEW/.test(summaryOf(root, 'schema_inventory')));
+  assert.match(summaryOf(root, 'db_resilience'), /OLD db_resilience reading the new result/);
+  got.letGo();
+  await until(() => /NEW db_resilience run /.test(summaryOf(root, 'db_resilience')));
+  const reads = asked.slice(before).filter((a) => a.includes('board_id='));
+  assert.match(reads[0], /board_id=row_count_snapshot/, 'the one that ran is read first');
+  assert.equal(reads.length, 5, 'each row once');
+  assert.ok(most() <= 3);
+  await app.showEndedRuns([{ id: 'a1' }], app.watchedResource());
+  await wait(20);
+  assert.equal(asked.slice(before).filter((a) => a.includes('board_id=')).length, 5, 'the watcher does not read them a second time');
+});
+
+test('a run started elsewhere, and the survey on top: when they end the rows show the new results', async () => {
+  const got = await changing(); const { app, root, ran } = got;
+  got.letGo(); ran.now = true;
+  await app.showEndedRuns([{ id: 'a7' }], app.watchedResource());
+  await until(() => /NEW/.test(summaryOf(root, 'row_count_snapshot')) && /NEW/.test(summaryOf(root, 'db_resilience')));
+  await until(done(root));
+
+  let again;
+  const two = await changing({ activity: () => { again.now = true; return { id: 'a2', status: 'ok', detail: { steps: [] } }; },
+    run: () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ activity_id: 'a2' }), text: async () => '' }) });
+  again = two.ran; two.letGo();
+  await two.app.launchSurvey('shop', SCAN.qualified_name);
+  await until(() => /NEW/.test(summaryOf(two.root, 'row_count_snapshot')));
+  await until(done(two.root));
+});
+
+test('a run this page watched here and that ends later still brings the new results', async () => {
+  const got = await changing(); const { app, root, ran } = got;
+  const { noteFollowed } = await import('/static/re-api.js');
+  noteFollowed('a8'); got.letGo(); ran.now = true;
+  await app.showEndedRuns([{ id: 'a8' }], app.watchedResource());
+  await until(() => /NEW/.test(summaryOf(root, 'row_count_snapshot')) && !/reading/.test(norm(root.querySelector('#by-analysis-cards'))));
+});
+
+test('a result asked for before the run ended is not put over the new one', async () => {
+  let answerOld; const old = new Promise((r) => { answerOld = r; }); const ran = { now: false };
+  const { app, root } = await pane({ index: [], board: async (id) => {
+    const fresh = ran.now;
+    if (!fresh && id === 'row_count_snapshot') await old;
+    return BOARD(id, { analyses: [{ analysis_id: id, headline: { label: `${fresh ? 'NEW' : 'OLD'} ${id}` }, results: {} }] });
+  } });
+  await until(() => /OLD/.test(summaryOf(root, 'schema_inventory')));
+  ran.now = true;
+  const { noteFollowed } = await import('/static/re-api.js');
+  noteFollowed('a9');
+  await app.showEndedRuns([{ id: 'a9' }], app.watchedResource());
+  await until(() => /NEW/.test(summaryOf(root, 'schema_inventory')));
+  answerOld();
+  await until(() => /NEW/.test(summaryOf(root, 'row_count_snapshot')));
+  await wait(20);
+  assert.match(summaryOf(root, 'row_count_snapshot'), /NEW/);
+});
+
+test('an analyses list that cannot be read is said above the fold', async () => {
+  const { root } = await pane({ index: null });
+  await until(() => norm(root.querySelector('[data-stage-need-you]')));
+  const line = root.querySelector('[data-stage-need-you]');
+  assert.match(norm(line), /^Couldn't check whether any analysis's last run failed: .*the list is away/);
+  assert.equal(line.closest('details'), null);
+  await until(done(root));
+});
+
+test('the launch note is beside the press: under the survey on top, or in the row of one pressed in the fold', async () => {
+  const refuse = () => ({ ok: false, status: 409, headers: { get: () => null }, json: async () => ({ detail: 'already going' }), text: async () => '{"detail":"already going"}' });
+  const { app, root } = await pane({ run: refuse });
+  await until(done(root));
+  const note = () => root.querySelector('#survey-note');
+  await app.launchSurvey('shop', SCAN.qualified_name);
+  assert.equal(note().closest('[data-survey-more]'), null);
+  root.querySelector('[data-survey-more]').open = true;
+  root.querySelector(`[data-def-row="${OTHER.qualified_name}"]`).closest('details').open = true;
+  await app.launchSurvey('shop', OTHER.qualified_name);
+  assert.equal(root.querySelectorAll('#survey-note').length, 1);
+  assert.match(norm(note()), /already going/);
+  assert.equal(note().closest('[data-def-row]')?.dataset.defRow, OTHER.qualified_name, 'after the page was read again too');
   assert.equal(root.querySelector('[data-survey-more]').open, true);
   await until(done(root));
 });

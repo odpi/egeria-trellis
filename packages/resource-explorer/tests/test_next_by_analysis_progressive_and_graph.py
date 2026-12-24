@@ -75,7 +75,7 @@ class TestProgressiveFetchIsOnePerBoard:
     def test_boards_fetch_several_at_once_not_one_at_a_time_in_sequence(self):
         body = _fn("async function drawBoards(")
         assert "const queue = [...catalogBoards];" in body
-        assert "Array.from({ length: Math.min(BY_ANALYSIS_MAX_CONCURRENT_READS, catalogBoards.length) }, worker)" in body
+        assert "Array.from({ length: Math.min(BY_ANALYSIS_MAX_CONCURRENT_READS - reading, queue.length) }, counted)" in body
 
     def test_concurrency_is_bounded_not_unbounded(self):
         # Found necessary live: firing every board's (expensive, db_derived-
