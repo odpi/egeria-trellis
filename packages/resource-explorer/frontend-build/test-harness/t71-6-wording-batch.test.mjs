@@ -85,8 +85,8 @@ test('(f) a file system: the card on top, the rest behind one fold, closed until
   assert.equal(globalThis.localStorage.getItem('re-next.fsSurveyMore'), '1', 'remembered for this viewer');
 });
 
-test('(f) a database page is as it was: no fold', async () => {
-  const { content } = await surveyPane('db');
+test('(f) a repository page is as it was: no fold', async () => {
+  const { content } = await surveyPane('repo');
   assert.equal(content.querySelector('[data-survey-more]'), null);
-  assert.ok(content.querySelector('#native-surveys'));
+  assert.ok(content.querySelector('#analyses-index-section'));
 });

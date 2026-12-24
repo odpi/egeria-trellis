@@ -124,6 +124,7 @@ test('Enrichment -> Context -> Enrichment still shows Context', async () => {
 for (const sub of ['survey', 'by_analysis', 'disposition', 'schema_inventory']) {
   test(`sub-tab ${sub} chosen on Discovery survives a switch to Assessment`, async () => {
     const { document, app } = await setUp();
+    if (sub === 'by_analysis') app.state.resourceType = 'repo';     // S4: a database's results are in its survey tab
     await clickStage(document, 'discovery');
     const b = content(document).querySelector(`button[data-subtab="${sub}"]`);
     assert.ok(b, `discovery must offer ${sub}`);

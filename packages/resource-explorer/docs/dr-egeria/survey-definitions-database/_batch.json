@@ -37,6 +37,10 @@
     "self-contained like the others; the canary stays on DatabaseAnalysisSurvey. Applying it to Egeria is the",
     "coordinator's, with a peer round: it creates three steps and a process, and Link First/Next are not idempotent.",
     "",
+    "6.4 (2026-12-23) added database-survey-definition-discovery.md: DatabaseDiscoverySurvey, one step (db_derived). It is",
+    "self-contained like the others. The canary is present wherever this batch was applied before, so a heal does NOT add it",
+    "there: publishing it to such an Egeria is a separate, deliberate step.",
+    "",
     "Added 2026-09-26 in the SAME change that generated the documents, after",
     "tests/test_reachability_audit.py's TestSurveyDefinitionsAreRestorable caught the three",
     "database documents living in ../survey-definitions/ with no manifest of their own — a heal",
@@ -60,6 +64,7 @@
   },
   "files": [
     "database-survey-definition-scouting.md",
+    "database-survey-definition-discovery.md",
     "database-survey-definition-assessment.md",
     "database-survey-definition-quality.md",
     "database-survey-definition-analysis.md"

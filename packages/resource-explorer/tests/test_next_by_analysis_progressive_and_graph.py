@@ -38,7 +38,7 @@ class TestContentsBoardRendersBeforeAnyDashboardRead:
     requested, let alone resolved."""
 
     def test_load_by_analysis_pane_paints_before_the_progressive_fetch(self):
-        body = _fn("async function loadByAnalysisPane()")
+        body = _fn("async function drawBoards(")
         paint_now = body.index("paintAll();   // visible now")
         slow_fetch = body.index("const queue = [...catalogBoards];")
         assert paint_now < slow_fetch, (
@@ -48,7 +48,7 @@ class TestContentsBoardRendersBeforeAnyDashboardRead:
         )
 
     def test_the_fast_path_reads_state_analyses_already_fetched_at_boot(self):
-        body = _fn("async function loadByAnalysisPane()")
+        body = _fn("async function drawBoards(")
         assert "state.analyses" in body
         # No `await` sits between reading state.analyses and the first paint --
         # this is genuinely free, not merely started-early.
@@ -61,7 +61,7 @@ class TestContentsBoardRendersBeforeAnyDashboardRead:
         # The initial board list comes from state.analyses or the cheap
         # /survey-results/boards endpoint (listSurveyResultBoards) -- never
         # from getSurveyDashboards, which is the slow, per-board call.
-        body = _fn("async function loadByAnalysisPane()")
+        body = _fn("async function drawBoards(")
         before_slow_fetch = body[:body.index("const queue = [...catalogBoards];")]
         assert "listSurveyResultBoards" in before_slow_fetch
         assert "await getSurveyDashboards" not in before_slow_fetch
@@ -69,11 +69,11 @@ class TestContentsBoardRendersBeforeAnyDashboardRead:
 
 class TestProgressiveFetchIsOnePerBoard:
     def test_each_board_fetches_independently_via_board_id(self):
-        body = _fn("async function loadByAnalysisPane()")
+        body = _fn("async function drawBoards(")
         assert "getSurveyDashboards(slug, stage, { includeEmpty: true, entityType, boardId: b.id })" in body
 
     def test_boards_fetch_several_at_once_not_one_at_a_time_in_sequence(self):
-        body = _fn("async function loadByAnalysisPane()")
+        body = _fn("async function drawBoards(")
         assert "const queue = [...catalogBoards];" in body
         assert "Array.from({ length: Math.min(BY_ANALYSIS_MAX_CONCURRENT_READS, catalogBoards.length) }, worker)" in body
 
@@ -87,12 +87,12 @@ class TestProgressiveFetchIsOnePerBoard:
     def test_a_worker_checks_live_before_starting_each_new_read(self):
         # Switching away must stop NEW reads from being queued, not just
         # discard the results of ones already in flight.
-        body = _fn("async function loadByAnalysisPane()")
+        body = _fn("async function drawBoards(")
         worker_body = body[body.index("const worker = async () => {"):body.index("await Promise.all(")]
         assert "if (!live()) return;" in worker_body
 
     def test_still_reading_n_of_m_line_exists(self):
-        body = _fn("function renderByAnalysisContents(")
+        body = _fn("function boardCountsLineHtml(")
         assert "still reading" in body
         assert "stillReading" in body
 
@@ -120,7 +120,7 @@ class TestContentsBoardStructure:
         assert "card.scrollIntoView(" in body
 
     def test_summary_line_counts_ran_never_run_and_total(self):
-        body = _fn("function renderByAnalysisContents(")
+        body = _fn("function boardCountsLineHtml(") + _fn("function renderByAnalysisContents(")
         assert "shown here ·" in body
         assert "ran${" in body or "> ran" in body
         assert "byAnalysisCounts(" in body   # every board is in exactly one part (walk3)
@@ -171,7 +171,7 @@ class TestRowHeadlineFallsBackToTheQuestionsEnvelope:
         # No SECOND network call -- boardQuestionMap is built from the exact
         # checklist getQuestions() already returned for ordering, not a new
         # fetch of its own.
-        body = _fn("async function loadByAnalysisPane()")
+        body = _fn("async function drawBoards(")
         getq_idx = body.index("getQuestions(slug, { phase: stage, entityType })")
         after = body[getq_idx:]
         assert "boardQuestions = boardQuestionMap(orderedBoards, questions);" in after
@@ -317,7 +317,7 @@ class TestCardsInQuestionOrder:
         assert "entry.status === 'done' && entry.board && !entry.board.has_results" in body
 
     def test_pane_applies_never_run_last_only_after_everything_settles(self):
-        body = _fn("async function loadByAnalysisPane()")
+        body = _fn("async function drawBoards(")
         after_await = body[body.index("const queue = [...catalogBoards];"):]
         assert "orderedBoards = neverRunLast(orderedBoards, boardState);" in after_await
 
@@ -381,7 +381,7 @@ class TestGiveUpAfter30SecondsSafetyNet:
         assert "const BY_ANALYSIS_BOARD_TIMEOUT_MS = 30000;" in app
 
     def test_worker_arms_a_give_up_timer_per_board(self):
-        body = _fn("async function loadByAnalysisPane()")
+        body = _fn("async function drawBoards(")
         worker_body = body[body.index("const worker = async () => {"):body.index("await Promise.all(")]
         assert "setTimeout(" in worker_body
         assert "BY_ANALYSIS_BOARD_TIMEOUT_MS" in worker_body
@@ -391,7 +391,7 @@ class TestGiveUpAfter30SecondsSafetyNet:
         # A late timer firing after the real result already landed must not
         # overwrite it back to 'timeout' -- clearTimeout (or the `already`
         # guard) must run before boardState is set to its real outcome.
-        body = _fn("async function loadByAnalysisPane()")
+        body = _fn("async function drawBoards(")
         worker_body = body[body.index("const worker = async () => {"):body.index("await Promise.all(")]
         assert "clearTimeout(giveUpTimer)" in worker_body
         # clearTimeout happens before the 'done'/'error' state is written,
@@ -409,7 +409,7 @@ class TestGiveUpAfter30SecondsSafetyNet:
         # The fetch itself is not aborted -- only the UI's wait for it gives
         # up. A guard variable (not a cancelled promise) is what prevents
         # the timer from clobbering a real result that arrives just after.
-        body = _fn("async function loadByAnalysisPane()")
+        body = _fn("async function drawBoards(")
         worker_body = body[body.index("const worker = async () => {"):body.index("await Promise.all(")]
         assert "AbortController" not in worker_body
         assert "let already = false;" in worker_body
@@ -438,7 +438,7 @@ class TestGiveUpAfter30SecondsSafetyNet:
         assert "n.addEventListener('click', () => retryBoard(n.dataset.retryBoard));" in app
 
     def test_retry_also_arms_its_own_give_up_timer(self):
-        body = _fn("async function loadByAnalysisPane()")
+        body = _fn("async function drawBoards(")
         retry_body = body[body.index("const retryBoard = async (boardId) => {"):body.index("const worker = async () => {")]
         assert "BY_ANALYSIS_BOARD_TIMEOUT_MS" in retry_body
         assert "status: 'timeout'" in retry_body
@@ -447,5 +447,5 @@ class TestGiveUpAfter30SecondsSafetyNet:
         # `settled` (paintAll) is anything whose status is not 'loading' --
         # a timed-out card must count as settled so "still reading N of M"
         # stops incrementing for it once it has given up.
-        body = _fn("async function loadByAnalysisPane()")
+        body = _fn("async function drawBoards(")
         assert "e.status !== 'loading'" in body

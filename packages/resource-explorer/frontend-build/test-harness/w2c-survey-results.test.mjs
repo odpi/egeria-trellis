@@ -86,7 +86,8 @@ test('the tab: joined on a file system\'s four stages only, and an old link open
   assert.equal(t.tabThatHolds('by_analysis', 'assessment', 'filesystem'), 'survey');
   assert.equal(t.tabThatHolds('dashboard', 'scouting', 'filesystem'), 'survey');
   assert.equal(t.tabThatHolds('by_analysis', 'enrichment', 'filesystem'), 'by_analysis');
-  assert.equal(t.tabThatHolds('by_analysis', 'assessment', 'db'), 'by_analysis');
+  assert.equal(t.tabThatHolds('by_analysis', 'assessment', 'db'), 'survey');
+  assert.equal(t.tabThatHolds('by_analysis', 'assessment', 'repo'), 'by_analysis');
   assert.equal(t.tabThatHolds('questions', 'assessment', 'filesystem'), 'questions');
 });
 
