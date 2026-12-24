@@ -92,7 +92,7 @@ def surveyor_with(initiate):
 
 def publish(registry, initiate):
     """The surveyor's own catalog-and-survey, whose submissions its callers report."""
-    return surveyor_with(initiate).catalog_and_survey(registry.get_database(SLUG), "u", "p", registry=registry)
+    return surveyor_with(initiate).catalog_and_survey(registry.get_database(SLUG), registry=registry)
 
 
 def proof_rows(registry):
@@ -156,7 +156,7 @@ def test_empty_guid_records_nothing(registry, empty):
 def test_no_survey_after_catalog_records_nothing(registry):
     s = surveyor_with(GOOD)
     entity = registry.get_database(SLUG)
-    out = s.catalog_and_survey(entity, "u", "p", registry=registry, survey_after_catalog=False)
+    out = s.catalog_and_survey(entity, registry=registry, survey_after_catalog=False)
     assert out["survey_submissions"] == [] and s.calls == []
     assert proof_rows(registry) == []
 
@@ -165,7 +165,7 @@ def test_catalog_and_survey_without_a_registry_still_works_and_claims_nothing():
     s = surveyor_with(GOOD)
     entity = DatabaseEntity(slug=SLUG, display_name=SLUG, db_type="postgresql", host="h",
                             port=1, database_name=SLUG, egeria_asset_guid=SERVER_GUID)
-    out = s.catalog_and_survey(entity, "u", "p", registry=None)
+    out = s.catalog_and_survey(entity, registry=None)
     assert out["survey_action_guid"] == DB_ACTION and out["survey_submissions"] == []
 
 
@@ -174,13 +174,13 @@ def test_a_proof_row_that_cannot_be_written_is_not_claimed(registry):
     entity = registry.get_database(SLUG)
     with patch.object(ProjectRegistry, "record_native_survey_submission",
                       side_effect=RuntimeError("disk full")):
-        out = s.catalog_and_survey(entity, "u", "p", registry=registry)
+        out = s.catalog_and_survey(entity, registry=registry)
     assert out["survey_submissions"] == []          # started in Egeria, unprovable in RE
 
 
 def test_submitted_by_is_passed_through_not_read_from_a_contextvar(registry):
     s = surveyor_with(GOOD)
-    s.catalog_and_survey(registry.get_database(SLUG), "u", "p", registry=registry,
+    s.catalog_and_survey(registry.get_database(SLUG), registry=registry,
                          submitted_by="dan")
     assert {x["submitted_by"] for x in proof_rows(registry)} == {"dan"}
 
@@ -189,7 +189,7 @@ def test_a_discovered_survey_definition_process_is_recorded_under_its_own_name(r
     s = surveyor_with(GOOD)
     s._find_survey_process_name = lambda tech: f"Custom::{tech}"
     s._automated_curation.initiate_gov_action_process.return_value = DB_ACTION
-    s.catalog_and_survey(registry.get_database(SLUG), "u", "p", registry=registry)
+    s.catalog_and_survey(registry.get_database(SLUG), registry=registry)
     keys = {x["step_key"] for x in proof_rows(registry)}
     assert nsr.NATIVE_SURVEY_STEP_PREFIX + "Custom::PostgreSQL Relational Database" in keys
 

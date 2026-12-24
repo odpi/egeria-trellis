@@ -1033,7 +1033,7 @@ def publish_database_survey(slug: str) -> None:
 
 @router.get("/{slug}/diff")
 async def get_database_diff(slug: str) -> dict:
-    """Compare the two most recent database survey runs.
+    """Compare the latest database survey run with the one before it made with the same login.
 
     Reads the structured `database_tables` rows (design §5.7), not the
     `survey_data` JSON blob. Until 2026-09-20 this function re-parsed the blob
@@ -1057,8 +1057,15 @@ async def get_database_diff(slug: str) -> dict:
     if len(surveys) < 2:
         return {}
 
+    from resource_explorer.survey_logins import cannot_compare_words, login_of
+
     curr = surveys[0]
-    prev = surveys[1]
+    prev = next((s for s in surveys[1:] if login_of(s) == login_of(curr)), None)
+    if prev is None:
+        # Another login sees other things: the difference would not be a change in the database.
+        return {"prev_date": surveys[1]["surveyed_at"], "curr_date": curr["surveyed_at"],
+                "deltas": {"schemas": None, "tables": None, "columns": None}, "new_tables": [], "removed_tables": [],
+                "table_diff_state": "not_comparable", "table_diff_note": cannot_compare_words(login_of(curr))}
 
     def _tables_for(survey: dict) -> tuple[set[str], str, str]:
         """Qualified table names for one run, plus how well we know them.

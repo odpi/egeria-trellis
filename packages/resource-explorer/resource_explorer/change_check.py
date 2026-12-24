@@ -641,11 +641,15 @@ def _check_database(registry, slug: str, opts: dict, **_) -> Answer:
         import dataclasses
 
         db = dataclasses.replace(db, db_type="postgresql")
-    held = _held_structure(registry, slug) if opts["method"] == "structure" else _held_counters(registry, slug)
+    user, password = resolve_credentials(db)
+    held = _held_structure(registry, slug, user) if opts["method"] == "structure" else _held_counters(registry, slug)
+    if held == OTHER_LOGIN:
+        return Answer(COULD_NOT_TELL, "nothing compared",
+                      details=["every stored inventory was made with a different login from the one saved for this database, "
+                               "and different logins can see different things"])
     if held is None:
         what = "inventory" if opts["method"] == "structure" else "activity snapshot"
         return Answer(COULD_NOT_TELL, "nothing compared", details=[f"no stored {what} to compare with"])
-    user, password = resolve_credentials(db)
     try:
         with database_connection(db, {"user": user, "password": password}, connect_timeout=10) as conn:
             rows = conn.execute_query(STRUCTURE_SQL if opts["method"] == "structure" else COUNTERS_SQL)
@@ -657,14 +661,24 @@ def _check_database(registry, slug: str, opts: dict, **_) -> Answer:
     return _compare_counters(held, rows)
 
 
-def _held_structure(registry, slug: str) -> dict | None:
-    """{(schema, table, column): data_type} of the newest stored inventory, with its time; None when none."""
+#: `_held_structure`'s answer when inventories are stored, but none this check's login could be compared with.
+OTHER_LOGIN = "other login"
+
+
+def _held_structure(registry, slug: str, login: str) -> dict | str | None:
+    """{(schema, table, column): data_type} of the newest stored inventory made with `login`, the one this check reads with,
+    with its time; None when none is stored. An inventory whose login was not recorded counts: Egeria's own surveys and RE's
+    older ones used the saved login."""
     from resource_explorer import quality_batch
+    from resource_explorer.survey_logins import logins
 
     invs = quality_batch.inventories(registry, slug)
     if not invs:
         return None
-    inv = invs[0]
+    made_with = logins(registry, slug)
+    inv = next((i for i in invs if made_with.get((i.surveyed_at, i.source), "") in ("", login)), None)
+    if inv is None:
+        return OTHER_LOGIN
     cols = registry.query_detail_rows("database_columns", slug, inv.surveyed_at, inv.source)
     return {"at": inv.surveyed_at, "tables": set(inv.tables),
             "columns": {(c.get("schema_name") or "", c.get("table_name") or "", c.get("column_name") or ""):

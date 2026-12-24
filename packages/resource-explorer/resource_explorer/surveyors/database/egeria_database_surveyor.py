@@ -232,8 +232,6 @@ class EgeriaDatabaseSurveyor:
     def catalog_and_survey(
         self,
         db_entity: "DatabaseEntity",
-        db_user: str,
-        db_pwd: str,
         registry=None,
         survey_after_catalog: bool = True,
         submitted_by: str = "",
@@ -246,7 +244,7 @@ class EgeriaDatabaseSurveyor:
                            db_entity.display_name or db_entity.slug,
                            db_entity.egeria_asset_guid or ""):
             return self._catalog_and_survey(
-                db_entity, db_user, db_pwd, registry, survey_after_catalog,
+                db_entity, registry, survey_after_catalog,
                 submitted_by=submitted_by, reinclude_guid=reinclude_guid)
 
     @staticmethod
@@ -443,9 +441,9 @@ class EgeriaDatabaseSurveyor:
         self._secrets_store_guid = asset_guid
         return asset_guid
 
-    def _save_database_secret(self, db_slug: str, db_user: str, db_pwd: str) -> tuple[str, str]:
-        """Write this database's credentials into RE's own secrets store as a
-        named collection, and return the two placeholder values
+    def _save_database_secret(self, db_entity: "DatabaseEntity") -> tuple[str, str]:
+        """Write this database's stored credentials into RE's own secrets store as a
+        named collection (the stored ones only: it takes the database, never a login), and return the two placeholder values
         ("secretsCollectionName", "secretsStorePathName") the PostgreSQL
         template's embedded SecretsStoreConnection needs bound -- see
         PROBES-2026-09-21.md for why both were previously
@@ -460,13 +458,13 @@ class EgeriaDatabaseSurveyor:
         """
         from resource_explorer.config import get_config
 
-        collection_name = _secrets_collection_name(db_slug)
+        collection_name = _secrets_collection_name(db_entity.slug)
         try:
             secrets_store_guid = self._ensure_own_secrets_store_guid()
-            body = _build_secrets_collection_body(collection_name, db_user, db_pwd)
+            body = _build_secrets_collection_body(collection_name, db_entity.db_user, db_entity.db_password)
             self._automated_curation.save_client_side_secret(secrets_store_guid, body)
         except Exception as exc:
-            log.warning(f"Could not save secrets for database {db_slug!r} (non-fatal): {exc}")
+            log.warning(f"Could not save secrets for database {db_entity.slug!r} (non-fatal): {exc}")
             return "", ""
         return collection_name, get_config().egeria.secrets_store_path_name
 
@@ -514,8 +512,6 @@ class EgeriaDatabaseSurveyor:
     def _catalog_and_survey(
         self,
         db_entity: "DatabaseEntity",
-        db_user: str,
-        db_pwd: str,
         registry=None,
         survey_after_catalog: bool = True,
         submitted_by: str = "",
@@ -587,17 +583,19 @@ class EgeriaDatabaseSurveyor:
         # "drop the fallback if it isn't useful" -- on a failed save nothing credential-bearing is sent; the
         # element is created without credentials and the failure is logged.
         secret_placeholders: dict = {}
+        #: Something was created and the database has no stored login: the caller says so to the person.
+        has_login = bool(db_entity.db_user)
+        created_without_login = bool(not server_guid or not db_guid_lookup) and not has_login
         if not server_guid or not db_guid_lookup:
-            secrets_collection_name, secrets_store_path = self._save_database_secret(
-                db_entity.slug, db_user, db_pwd
-            )
+            secrets_collection_name, secrets_store_path = (
+                self._save_database_secret(db_entity) if has_login else ("", ""))
             if secrets_collection_name:
                 secret_placeholders = {
                     "secretsCollectionName": secrets_collection_name,
                     "secretsStorePathName": secrets_store_path,
                 }
             else:
-                log.warning(f"Database {db_entity.slug!r}: secrets-store save failed; element created "
+                log.warning(f"Database {db_entity.slug!r}: {'secrets-store save failed' if has_login else 'no stored login'}; element created "
                             "without credentials, so Egeria's native survey cannot connect")
 
         if not server_guid:
@@ -709,6 +707,7 @@ class EgeriaDatabaseSurveyor:
             "database_guid": db_guid,
             "survey_action_guid": survey_action_guid,
             "survey_submissions": survey_submissions,
+            "created_without_login": created_without_login,
         }
 
     _last_survey_process_qn: str = ""
@@ -1321,8 +1320,6 @@ class EgeriaDatabaseSurveyor:
         column_count: int,
         surveyed_at: str,
         registry=None,
-        db_user: str = "",
-        db_pwd: str = "",
         statistics: dict | None = None,
         views: list | None = None,
         submitted_by: str = "",
@@ -1351,8 +1348,6 @@ class EgeriaDatabaseSurveyor:
                                    name=getattr(db_entity, "display_name", "") or db_entity.slug)
         result = self.catalog_and_survey(
             db_entity=db_entity,
-            db_user=db_user,
-            db_pwd=db_pwd,
             registry=registry,
             survey_after_catalog=survey_after_catalog,
             submitted_by=submitted_by,
@@ -1483,6 +1478,7 @@ class EgeriaDatabaseSurveyor:
             "server_guid":        server_guid,
             "asset_guid":         db_guid,
             "report_guid":        effective_report_guid,
+            "created_without_login": bool(result.get("created_without_login")),
             "server_survey_guid": server_survey_guid,
             "annotation_count":   len(annotations),
             "report_error":       report_error,

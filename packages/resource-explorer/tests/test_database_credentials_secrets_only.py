@@ -32,7 +32,8 @@ DATABASE_DECLARED = {"hostIdentifier", "portNumber", "serverName", "versionIdent
 def _run(save_result, found=""):
     from pyegeria import MetadataExpert
     ent = DatabaseEntity(slug="shop_db", display_name="Shop", db_type="postgresql", host="localhost",
-                         egeria_host="host.docker.internal", port=5442, database_name="shop", description="d")
+                         egeria_host="host.docker.internal", port=5442, database_name="shop", description="d",
+                         db_user=USER, db_password=PASSWORD)
     s = EgeriaDatabaseSurveyor(platform_url="http://x")
     s.connect = lambda: None
     s._metadata_expert = create_autospec(MetadataExpert, spec_set=True, instance=True)
@@ -44,7 +45,7 @@ def _run(save_result, found=""):
                              side_effect=lambda self, tech, ph: f"guid-{tech}")
     s._save_database_secret = lambda *a, **k: save(s, *a, **k)
     s._create_postgres_element_from_template = lambda tech, ph: create(s, tech, ph)
-    s._catalog_and_survey(ent, USER, PASSWORD, registry=None, survey_after_catalog=False)
+    s._catalog_and_survey(ent, registry=None, survey_after_catalog=False)
     return {c.args[1]: c.args[2] for c in create.call_args_list}, save
 
 

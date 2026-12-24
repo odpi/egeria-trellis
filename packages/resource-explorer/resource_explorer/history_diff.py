@@ -91,7 +91,7 @@ def render_schema_diff(diff: dict) -> list[str]:
 
 
 def database_changes(registry: "ProjectRegistry", database_slug: str) -> str:
-    """Schema changes between the two most recent measured surveys of a database."""
+    """Schema changes between the latest measured survey of a database and the one before it made with the same login."""
     from resource_explorer.registry import _survey_schema_info, is_measured_survey
 
     from resource_explorer.name_resolution import ambiguity_message, resolve_database
@@ -117,7 +117,12 @@ def database_changes(registry: "ProjectRegistry", database_slug: str) -> str:
             f"({measured[0]['surveyed_at']}). A second survey is needed before changes can be shown."
         )
 
-    new, old = measured[0], measured[1]
+    from resource_explorer.survey_logins import cannot_compare_words, login_of
+
+    new = measured[0]
+    old = next((s for s in measured[1:] if login_of(s) == login_of(new)), None)
+    if old is None:
+        return f"Database '{slug}' cannot be compared with its earlier surveys. {cannot_compare_words(login_of(new))}"
     diff = schema_diff(_survey_schema_info(old), _survey_schema_info(new))
     header = (
         f"Schema changes for `{slug}`. Latest survey: {new['surveyed_at']}. "

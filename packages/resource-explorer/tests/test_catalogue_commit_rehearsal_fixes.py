@@ -101,7 +101,7 @@ def test_configured_zones_are_written_last_after_targets_survey_refresh_and_owne
 def test_the_fake_refuses_writes_after_a_zone_so_the_ordering_test_is_not_vacuous(world, fake):
     """Pins the rehearsal's behaviour in the fake: zone first, then owner/create/survey all refused."""
     choose(world, "sales", "catalogue")
-    pub = fake.publish_database(entity(world), "u", "p")
+    pub = fake.publish_database(entity(world))
     fake.set_zone_membership(pub.database_guid, ["zone-a"])
     with pytest.raises(gw.GatewayError, match="OPEN-METADATA-SECURITY-0011"):
         fake.set_owner(pub.database_guid, "erin")
@@ -347,7 +347,7 @@ def _surveyor_calls():
     calls = []
     s._create_postgres_element_from_template = lambda tech, ph: (calls.append((tech, ph)) or f"guid-{len(calls)}")
     s._warn_if_database_has_no_connection = lambda *a, **k: None
-    s._catalog_and_survey(ent, "u", "p", registry=None, survey_after_catalog=False)
+    s._catalog_and_survey(ent, registry=None, survey_after_catalog=False)
     return dict(calls), ent
 
 

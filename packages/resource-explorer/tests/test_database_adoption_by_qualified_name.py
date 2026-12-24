@@ -78,7 +78,7 @@ def _host_b_sales():
 
 
 def test_registering_host_b_sales_does_not_adopt_host_a_sales(surveyor, egeria):
-    result = surveyor._catalog_and_survey(_host_b_sales(), db_user="u", db_pwd="p",
+    result = surveyor._catalog_and_survey(_host_b_sales(),
                                           survey_after_catalog=False)
 
     assert result["database_guid"] == B_DB, "host B's sales is its own element, never host A's"
@@ -95,7 +95,7 @@ def test_registering_host_b_sales_does_not_adopt_host_a_sales(surveyor, egeria):
 def test_host_a_sales_is_still_adopted_on_host_a(surveyor, egeria):
     host_a = DatabaseEntity(slug="host_a_sales", display_name="sales", db_type="postgresql",
                             host="host-a", port=5432, database_name="sales")
-    result = surveyor._catalog_and_survey(host_a, db_user="u", db_pwd="p", survey_after_catalog=False)
+    result = surveyor._catalog_and_survey(host_a, survey_after_catalog=False)
 
     assert (result["server_guid"], result["database_guid"]) == (A_SERVER, A_DB)
     surveyor._automated_curation.create_elem_from_template.assert_not_called()
@@ -111,7 +111,7 @@ def test_a_failed_qualified_name_lookup_raises_and_creates_nothing(surveyor):
     """A lookup that failed is not "absent": treating it so would create a duplicate server."""
     surveyor._automated_curation.get_guid_for_name.side_effect = RuntimeError("view server down")
     with pytest.raises(EgeriaDatabaseSurveyorError, match="cannot tell whether it exists"):
-        surveyor._catalog_and_survey(_host_b_sales(), db_user="u", db_pwd="p", survey_after_catalog=False)
+        surveyor._catalog_and_survey(_host_b_sales(), survey_after_catalog=False)
     surveyor._automated_curation.create_elem_from_template.assert_not_called()
 
 
@@ -125,7 +125,7 @@ def _moved_host_a_sales():
 
 
 def test_a_stored_database_guid_is_never_reused_as_the_server_when_the_database_lookup_misses(surveyor, egeria):
-    result = surveyor._catalog_and_survey(_moved_host_a_sales(), db_user="u", db_pwd="p",
+    result = surveyor._catalog_and_survey(_moved_host_a_sales(),
                                           survey_after_catalog=False)
     assert result["server_guid"] != A_DB, "the database's guid is never the server"
     assert result["server_guid"] == B_SERVER          # no server under host-a.internal: created

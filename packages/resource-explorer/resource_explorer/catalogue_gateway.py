@@ -604,9 +604,9 @@ def schema_placeholders(db_entity, schema: str, description: str = "") -> dict[s
 class CatalogueGateway(Protocol):
     """Everything a catalogue commit asks of Egeria. Reads raise `GatewayError`."""
 
-    def publish_database(self, db_entity, db_user: str, db_pwd: str, *, registry=None,
+    def publish_database(self, db_entity, *, registry=None,
                          submitted_by: str = "", reinclude_guid: str = "") -> PublishedDatabase: ...
-    def publish_local_report(self, db_entity, db_user: str, db_pwd: str, measured: dict, *,
+    def publish_local_report(self, db_entity, measured: dict, *,
                              registry=None, submitted_by: str = "") -> dict: ...
     def publish_data_values(self, db_entity, *, registry=None, evidence: dict | None = None) -> dict: ...
     def publish_glossary_terms(self, db_entity, *, registry=None) -> dict: ...
@@ -1024,13 +1024,13 @@ class PyegeriaCatalogueGateway:
 
     # -- step 1 ----------------------------------------------------------
 
-    def publish_database(self, db_entity, db_user: str, db_pwd: str, *, registry=None,
+    def publish_database(self, db_entity, *, registry=None,
                          submitted_by: str = "", reinclude_guid: str = "") -> PublishedDatabase:
         """The server and database elements, as Classic's publish did, but with no survey. `reinclude_guid`
         (S19) is the archived database copy the press confirmed; the surveyor re-checks it before any create."""
         try:
             res = self._surveyor().catalog_and_survey(
-                db_entity, db_user, db_pwd, registry=registry, survey_after_catalog=False,
+                db_entity, registry=registry, survey_after_catalog=False,
                 submitted_by=submitted_by, reinclude_guid=reinclude_guid)
         except Exception as exc:
             raise GatewayError(_short(exc)) from exc
@@ -1066,7 +1066,7 @@ class PyegeriaCatalogueGateway:
             raise GatewayError(f"server ambiguous · {len(found)} matches for {qn}; Resource Explorer will not guess")
         return found[0].guid
 
-    def publish_local_report(self, db_entity, db_user: str, db_pwd: str, measured: dict, *,
+    def publish_local_report(self, db_entity, measured: dict, *,
                              registry=None, submitted_by: str = "") -> dict:
         import json as _json
         data = _json.loads(measured.get("survey_data") or "{}")
@@ -1075,7 +1075,7 @@ class PyegeriaCatalogueGateway:
                 db_entity=db_entity, schema_info=data.get("schema_info", {}),
                 schema_count=measured.get("schema_count", 0), table_count=measured.get("table_count", 0),
                 column_count=measured.get("column_count", 0), surveyed_at=measured.get("surveyed_at", ""),
-                registry=registry, db_user=db_user, db_pwd=db_pwd,
+                registry=registry,
                 statistics=data.get("statistics", {}), submitted_by=submitted_by,
                 survey_after_catalog=False, declared_measures=True)
         except Exception as exc:
