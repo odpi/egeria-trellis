@@ -7230,6 +7230,7 @@ export function openAnalysisOverrideDialog(row, slug, onGo, opts = {}) {
     if (save) save.disabled = true;
     go.textContent = 'Starting…';
     const { credential, error } = await login.read();
+    if (!body.isConnected) return;                 // cancelled while the login was being tested: nothing runs
     if (error) {                                   // the dialog said why; nothing is sent
       go.disabled = false;
       if (save) save.disabled = false;
@@ -7253,6 +7254,7 @@ export function openAnalysisOverrideDialog(row, slug, onGo, opts = {}) {
       setRemembered(slug, null, false);            // the stored login is the one to use now
       const p = (state.databases || []).find((x) => x.slug === slug);
       if (p) Object.assign(p, { db_user: saved.db_user || credential.user, credential_changed_at: saved.credential_changed_at || p.credential_changed_at, credential_status: 'ok' });
+      if (!body.isConnected) return;               // cancelled meanwhile: the login is saved, but nothing runs
       closeCellDetail();
       opts.onSaved(saved);
     } catch (err) {
@@ -7310,6 +7312,7 @@ export function planSurveyRun(c, slug) {
     go.disabled = true;
     go.textContent = 'Starting…';
     const chosen = options ? await options.read() : { credential: null, forceCustom: false };
+    if (!body.isConnected) return;                 // cancelled while the login was being tested: nothing runs
     if (chosen.error) {                            // the dialog said why; nothing is sent
       go.disabled = false;
       go.innerHTML = words;

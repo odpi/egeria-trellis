@@ -86,3 +86,16 @@ def test_every_step_that_reads_stored_results_is_mapped_to_a_scan():
     takes_no_login = {key for key, run in adapter._ADAPTER.re_analysis_steps.items()
                       if not {"db_user", "db_pwd"} & set(inspect.signature(run).parameters)}
     assert takes_no_login == set(adapter.STEPS_THAT_READ_STORED_RESULTS)
+
+
+def test_the_logins_are_read_once_for_all_the_boards(registry, monkeypatch):
+    from resource_explorer.workflows import analysis
+
+    _one(registry, "schema_inventory", "2026-12-24T10:00:00+00:00", PAYROLL)
+    asked = []
+    real = registry.last_step_logins
+    monkeypatch.setattr(registry, "last_step_logins", lambda *a: asked.append(a) or real(*a))
+    monkeypatch.setattr(analysis, "_results_have_data", lambda _r: True)
+    boards = analysis.build_survey_results(registry, "database", "shop")["dashboards"]
+    assert len(boards) > 3 and len(asked) == 1
+    assert next(b for b in boards if b["id"] == "schema_inventory")["made_with"] == PAYROLL

@@ -1562,6 +1562,7 @@ def build_survey_results(
     # stage even matched — reading (and discarding) every OTHER stage's
     # boards' full cost for a call that only wanted one stage's.
     catalog_by_id = {a["id"]: a for a in get_analyses(entity_type, include_egeria_live=False)}
+    step_logins: dict | None = None                     # read once for all the boards, and only when one has results
     for analysis_id in results_map:
         if board_id and analysis_id != board_id:
             continue
@@ -1596,8 +1597,10 @@ def build_survey_results(
         })
         # Kept with the stored board: it names the login of THESE results, not of a later run they do not hold. Only there when
         # it was not the stored login.
-        if has_results and (login := _made_with(registry, entity_type, slug, [analysis_id])):
-            dashboards[-1]["made_with"] = login
+        if has_results and entity_type == "database":
+            step_logins = registry.last_step_logins(entity_type, slug) if step_logins is None else step_logins
+            if login := _made_with(registry, entity_type, slug, [analysis_id], step_logins):
+                dashboards[-1]["made_with"] = login
     # An analysis in the catalog with a step but no results reader has no board above. Asked for by id, it answers
     # with a board that says so (`no_results_view`), not with nothing: the pane read a missing board as an error.
     if board_id and include_empty and board_id not in results_map and board_id in catalog_by_id:
@@ -1648,10 +1651,11 @@ def _latest_run_at(registry, entity_type: str, slug: str, analysis_ids: list[str
     )
 
 
-def _made_with(registry, entity_type: str, slug: str, analysis_ids: list[str]) -> dict | None:
+def _made_with(registry, entity_type: str, slug: str, analysis_ids: list[str], logins: dict | None = None) -> dict | None:
     """The login a database's result was made with, when it was not the stored one that everyone uses: `Login.ran_as()`, or
     {user, scope} for one typed for a single run. It is the login of the newest finished run of a step behind the result,
-    however that run was started. A result worked out from what is stored has the login of the scan it was worked out from."""
+    however that run was started. A result worked out from what is stored has the login of the scan it was worked out from.
+    `logins`: `registry.last_step_logins`, when the caller has read it already."""
     if entity_type != "database":
         return None
     from resource_explorer.registry import _analysis_step_map
@@ -1662,7 +1666,7 @@ def _made_with(registry, entity_type: str, slug: str, analysis_ids: list[str]) -
         behind.add(STEPS_THAT_READ_STORED_RESULTS.get(step, step))
     if "grant_change" in analysis_ids:
         behind = {"postgres_operations"}                # worked out from the grants, which another scan reads
-    logins = registry.last_step_logins(entity_type, slug)
+    logins = registry.last_step_logins(entity_type, slug) if logins is None else logins
     found = [logins[s] for s in behind if s in logins]
     return max(found, key=lambda at_login: at_login[0])[1] if found else None
 

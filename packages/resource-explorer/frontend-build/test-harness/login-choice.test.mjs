@@ -92,6 +92,38 @@ test('another login can be saved as one\'s own and used; the password leaves the
   assert.ok(!d.outerHTML.includes(PW));
 });
 
+test('cancelled while the login is being tested, nothing runs', async () => {
+  const cancelDuringTheTest = async (d) => {
+    const plain = globalThis.fetch;
+    let release;
+    const held = new Promise((r) => { release = r; });
+    globalThis.fetch = async (url, o = {}) => { if (o.method === 'POST') await held; return plain(url, o); };
+    d.querySelector('input[name="login-choice"][value="another"]').click();
+    d.querySelector('[data-run-override-user]').value = 'dana';
+    d.querySelector('[data-run-override-password]').value = PW;
+    d.querySelector('input[name="login-keep"][value="save"]').click();
+    d.querySelector('[data-login-name]').value = 'Mine';
+    d.querySelector('[data-act="go"]').click();
+    await tick();
+    assert.equal(text(d.querySelector('[data-act="go"]')), 'Starting…');
+    [...d.querySelectorAll('[data-act="close"]')].at(-1).click();
+    release();
+    await tick();
+    assert.deepEqual(changes().map((c) => c.url), ['/api/databases/shop/logins'], 'the save, and no run after it');
+  };
+  const { d, got } = await open();
+  await cancelDuringTheTest(d);
+  assert.deepEqual(got, []);
+
+  calls = [];
+  app.state.resourceType = 'db';
+  app.planSurveyRun({ display_name: 'Scan', qualified_name: 'S', steps: ['a'], steps_local: ['a'] }, 'shop');
+  const plan = document.getElementById('wl-detail');
+  plan.querySelector('[data-run-override]').click();
+  await tick();
+  await cancelDuringTheTest(plan);
+});
+
 test('a login the database refuses is not saved, nothing runs, and what was typed stays', async () => {
   answer.refuse = 'Login not saved: the database refused dana.';
   const { $, got, pick, type, go } = await open();
