@@ -46,7 +46,7 @@ async def auth_login(req: LoginRequest) -> Dict[str, Any]:
     The password is used exactly once, here, to obtain an Egeria bearer token.
     It is never stored and never signed into the JWT (contract, 2026-09-04).
     """
-    from resource_explorer.auth import create_access_token, login_with_password
+    from resource_explorer.auth import create_access_token, login_with_password, sign_in_failure_words
     from resource_explorer import egeria_clients
     from resource_explorer.egeria_clients import (
         TOKEN_REFUSED, TOKEN_UNREACHABLE, DaemonSignInRefused, refuse_daemon_sign_in,
@@ -65,7 +65,8 @@ async def auth_login(req: LoginRequest) -> Dict[str, Any]:
     )
     if not egeria_token:
         raise HTTPException(
-            status_code=401, detail="Invalid credentials or Egeria is unreachable."
+            status_code=401,
+            detail=await asyncio.get_event_loop().run_in_executor(None, sign_in_failure_words),
         )
     # Egeria mints a token for any user id, then refuses every request made with it (2026-10-16,
     # 'rover'). One authorized read tells the two apart before a session exists.

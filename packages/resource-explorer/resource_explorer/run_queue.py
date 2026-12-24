@@ -815,7 +815,12 @@ def execute_run(row: dict, registry=None) -> RunOutcome:
             import traceback
             from resource_explorer.secret_redaction import scrub_text
 
-            log.error("run %s (%s) crashed\n%s", run_id, kind, scrub_text(traceback.format_exc()))
+            from resource_explorer.egeria_clients import NoServiceAccount
+
+            if isinstance(exc, NoServiceAccount):
+                log.error("run %s (%s) could not start: %s", run_id, kind, exc)    # the message says what to set
+            else:
+                log.error("run %s (%s) crashed\n%s", run_id, kind, scrub_text(traceback.format_exc()))
             crash = scrub_text(f"{type(exc).__name__}: {exc}")
             registry.finish_run(run_id, "failed", error=crash)
             outcome = RunOutcome(state="failed", error=crash)

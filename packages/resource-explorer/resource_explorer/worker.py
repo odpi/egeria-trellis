@@ -463,6 +463,9 @@ def run_worker(
     log_llm_tier_config()  # the resolved tier/model/num_ctx/budgets; the lazy first-call line predates logging setup
     from resource_explorer.github.token_status import log_at_startup as log_github_token_at_startup
     log_github_token_at_startup(log)  # TR-53: WARNING when GITHUB_TOKEN is unset (60 requests/hour)
+    if not embedded:   # the web process has said it already
+        from resource_explorer.credential_rekey import log_at_startup as log_saved_login_key_at_startup
+        log_saved_login_key_at_startup(log)
 
     log.info(
         "worker role starting (embedded=%s): %s leader-elected loop(s) "

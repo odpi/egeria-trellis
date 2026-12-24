@@ -181,7 +181,9 @@ test('the section has no press to Egeria; each row re-reads what Egeria holds wh
 });
 
 test('signed out: the verdicts are disabled with the reason', async () => {
-  const { section, bands } = await setUp({ items: [item(EMAIL, { verdict: { verdict: 'confirm', by: 'erin', at: '2026-11-30T09:00:00' } })] }, null);
+  // six rows: a list of up to five always shows its presses (2026-12-24)
+  const more = [1, 2, 3, 4, 5].map((i) => item(`sales.customers.other${i} › DataClass::Email`));
+  const { section, bands } = await setUp({ items: [item(EMAIL, { verdict: { verdict: 'confirm', by: 'erin', at: '2026-11-30T09:00:00' } }), ...more] }, null);
   await bands.renderDatabaseReview(section, 'shop');
   await tick();
   const b = row(section, EMAIL).querySelector('[data-db-review-verdict="reject"]');

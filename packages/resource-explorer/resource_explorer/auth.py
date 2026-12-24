@@ -47,6 +47,7 @@ from trellis_auth import decode_token as _decode_token
 from trellis_auth import exchange_portal_token as _exchange_portal_token
 from trellis_auth import get_current_user as _get_current_user
 from trellis_auth import login_with_password as _login_with_password
+from trellis_auth import sign_in_failure_words as _sign_in_failure_words
 from trellis_auth import validate_egeria_token as _validate_egeria_token
 from trellis_auth.kept_key import kept_key
 
@@ -67,6 +68,7 @@ __all__ = [
     "login_with_password",
     "reset_auth_secrets_cache",
     "reset_policy_cache",
+    "sign_in_failure_words",
     "validate_egeria_token",
 ]
 
@@ -327,6 +329,11 @@ def exchange_portal_token(portal_token: str) -> Dict[str, Any]:
 def login_with_password(user_id: str, password: str) -> Optional[str]:
     """Exchange an Egeria user id + password for a bearer token, once."""
     return _login_with_password(user_id, password, auth_config())
+
+
+def sign_in_failure_words() -> str:
+    """What to say after `login_with_password` returned None. Blocking."""
+    return _sign_in_failure_words(auth_config())
 
 
 def validate_egeria_token(token: str) -> bool:

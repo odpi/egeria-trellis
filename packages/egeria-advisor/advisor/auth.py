@@ -96,6 +96,7 @@ from trellis_auth import decode_token as _decode_token
 from trellis_auth import exchange_portal_token as _exchange_portal_token
 from trellis_auth import get_current_user as _get_current_user
 from trellis_auth import login_with_password as _login_with_password
+from trellis_auth import sign_in_failure_words as _sign_in_failure_words
 from trellis_auth import validate_egeria_credentials as _validate_egeria_credentials
 from trellis_auth import validate_egeria_token as _validate_egeria_token
 from trellis_auth.kept_key import kept_key
@@ -117,6 +118,7 @@ __all__ = [
     "resolve_egeria_credentials",
     "exchange_portal_token",
     "login_with_password",
+    "sign_in_failure_words",
     "validate_egeria_token",
     "validate_egeria_credentials",
 ]
@@ -628,6 +630,11 @@ def login_with_password(user_id: str, password: str) -> Optional[str]:
     """
     refuse_service_account(user_id)
     return _login_with_password(user_id, password, _validation_config())
+
+
+def sign_in_failure_words() -> str:
+    """What to say after `login_with_password` returned None. Blocking."""
+    return _sign_in_failure_words(_validation_config())
 
 
 def validate_egeria_token(token: str) -> bool:

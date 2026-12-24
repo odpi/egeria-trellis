@@ -10,7 +10,7 @@ Trellis is a `uv` workspace holding three apps (Resource Explorer, Egeria Adviso
 Studio) and its shared libraries. You do not need to
 understand the whole thing to run one app — start with the [10-minute path](#the-10-minute-path).
 
-**You need a running Egeria platform.** Both apps sign you in against Egeria, so Egeria is the
+**You need a running Egeria platform, version 6.4.** Both apps sign you in against Egeria, so Egeria is the
 identity provider and therefore a hard dependency — the "answers questions without an Egeria
 platform" path this guide used to describe was retired on 2026-09-04 (project owner's decision;
 see `docs/runtime-architecture-plan.md` §4).
@@ -81,7 +81,8 @@ reads it from there, then skip to creating the schema. Use the path of your own 
 export PGVECTOR_PASSWORD="$(sed -n 's/^PGVECTOR_PASSWORD=//p' ../egeria-workspaces/compose-configs/shared-infra/.env | tr -d "'\"")"
 [ -n "$PGVECTOR_PASSWORD" ] && echo "password found" || echo "not found: check the path"
 ```
- On an older install whose role still has the old `advisor` password,
+
+On an older install whose role still has the old `advisor` password,
 change it first (shared-infra README, "Setting or changing the egeria_advisor password").
 
 **Standalone**, choose a password and start Postgres with it (`-e POSTGRES_PASSWORD` with no value
@@ -148,6 +149,23 @@ done
 This is for a standalone setup. A deployment that keeps the password in a separate secrets file (for
 example a shared host) should leave it out of the apps' `.env` files, so there is only one copy to rotate.
 
+Then give Resource Explorer a key to encrypt the database logins it saves. Do this before you add your first database, and
+keep the key. If you have already saved logins without a key, read "Moving saved logins to a new key" in the
+[configuration guide](packages/resource-explorer/docs/configuration-guide.md) first. The command is safe to run again: a
+key that is already there is kept.
+
+```bash
+f=packages/resource-explorer/.env
+grep -q '^TRELLIS_DB_CREDENTIAL_KEY=.' "$f" || {
+  (umask 077; grep -v '^TRELLIS_DB_CREDENTIAL_KEY=' "$f" > "$f.tmp"; printf 'TRELLIS_DB_CREDENTIAL_KEY=%s\n' "$(openssl rand -hex 32)" >> "$f.tmp")
+  mv "$f.tmp" "$f"; chmod 600 "$f"
+}
+```
+
+Both apps also need their own service accounts in Egeria, set in each app's `.env`; see
+[Deploying Trellis with the QuickStart](docs/deploying-trellis-with-quickstart.md). Without Resource Explorer's, database
+surveys fail.
+
 The other defaults point at the Postgres and Ollama you just started. Set `GITHUB_TOKEN` in Resource
 Explorer's `.env` (a personal token with read scope). It is not optional in practice:
 
@@ -171,7 +189,7 @@ make dev        # RE and EA at once; Ctrl-C stops both
 ```
 
 Prefer `make up` on a fresh box: it generates the shared `TRELLIS_JWT_SECRET` the apps need
-(without it, sessions silently stop surviving restarts) and tells you if Egeria, Postgres or
+(without it, signing in to one app does not sign you in to the others) and tells you if Egeria, Postgres or
 Ollama is not up, instead of letting the app fail later. If an app fails to start, `make up` names
 it with its first error line (full log in `logs/trellis-up/<app>.log`) and exits non-zero.
 `make up-re`, `make up-ea` and `make up-studio` start one app the same way. `make check` runs those checks and

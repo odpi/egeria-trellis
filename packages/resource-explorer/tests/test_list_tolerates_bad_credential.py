@@ -18,6 +18,7 @@ import logging
 import pytest
 from fastapi.testclient import TestClient
 
+from resource_explorer.credential_crypto import MOVE_LOGINS_HINT
 from resource_explorer import credential_crypto, registry as registry_mod
 from resource_explorer.registry import DatabaseEntity, ProjectRegistry
 
@@ -109,7 +110,7 @@ def test_get_database_refuses_for_the_bad_slug_only(reg):
     with pytest.raises(ValueError) as ei:
         reg.get_database("bad_one")
     assert type(ei.value).__name__ == "CredentialUnreadableError"
-    assert str(ei.value) == "credential unreadable: re-enter credentials for bad_one"
+    assert str(ei.value) == f"credential unreadable: re-enter credentials for bad_one. {MOVE_LOGINS_HINT}"
     _no_leak(str(ei.value))
     assert reg.get_database("good_one").db_password == PW_GOOD
     assert reg.get_database("nope") is None
@@ -180,7 +181,7 @@ def test_find_candidates_mark_the_registered_unreadable_row(reg):
 def test_scheduler_database_pass_fails_only_the_bad_database(reg):
     from resource_explorer import scheduler
     name, host, errors = scheduler._run_db_survey("bad_one", "db_schema_inventory", reg)
-    assert errors == ["credential unreadable: re-enter credentials for bad_one"]
+    assert errors == [f"credential unreadable: re-enter credentials for bad_one. {MOVE_LOGINS_HINT}"]
     # a good row does not hit the credential refusal
     _n, _h, errs = scheduler._run_db_survey("nope", "x", reg)
     assert "not found" in errs[0]

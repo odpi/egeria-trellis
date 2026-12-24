@@ -52,8 +52,8 @@ dev: ## Start both web UIs concurrently; Ctrl-C stops both
 ## Start-up
 # ./trellis-up wraps the targets above with the two things they do not do:
 # it makes sure a shared TRELLIS_JWT_SECRET exists in BOTH packages' .env
-# (absent one, each app derives a secret from its hostname -- no error, just
-# sessions that do not survive a restart or move), and it says up front when
+# (absent one, each app makes a key of its own, so signing in to one does not
+# sign you in to the others), and it says up front when
 # Egeria, Postgres or Ollama is unreachable rather than letting the app fail
 # later. `dev`/`re-web`/`ea-web` above remain the direct route when the
 # environment is already known-good.

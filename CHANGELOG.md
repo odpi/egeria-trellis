@@ -38,6 +38,12 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 - **One survey for each stage** (Scouting, Discovery, Assessment and Analysis), with its cost before it starts. Any step
   can also be run on its own (#1121, #1188, #1251, #1265, #1301).
 - **"Survey & Results"**, one tab in each stage with every step, its last result, its cost and its Run button (#1315).
+- **Layout results for folders Egeria can't survey**: Resource Explorer's own check goes to Egeria with the page's
+  Publish, as a summary or with the paths of the problems (#1365).
+- **S3 folders are made in Egeria as Amazon S3 Folder**, with the names that lineage uses, and an entry that is already
+  there is used (#1366).
+- **Attaching a folder and its quick overview** is one run in the background (#1352).
+- **A layout with a rule that can't be checked** can't be chosen, and a score says which rules weren't checked (#1388).
 - **Layout profiles**: choose which profiles describe a file system and check it against them; get suggestions from the
   names found; add your own from one folder (`LAYOUT_PROFILES_DIR`); see what changed between two checks, and which units,
   such as campaigns, were recognised (#1157, #1159, #1213, #1217, #1218, #1280, #1286, #1320).
@@ -63,11 +69,23 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 - **Run a check from its question**, with its price shown first (#1322).
 - **Add a missing license type when publishing**: if Egeria has none for a dataset's license, Resource Explorer asks whether to
   add it, with the address of the license's text, and shows any similar one Egeria already has (#1362).
+- **Import into a work list that already exists**, so that datasets from several portals can be on one list (#1334).
+- **Update cadence and coverage are read from more portals' own fields**, and a field that was not read is shown (#1333,
+  #1336).
 
 #### Resource Explorer: repositories and databases
 - **A repository that points to another one says so**, with a link and one press to add it (#1316).
 - **A survey records which branch or tag it read**, and lists the repository's branches (#1129).
 - **Data-class matches on database columns** can be confirmed or rejected, and the confirmed ones sent to Egeria (#1145).
+- **Glossary terms are suggested for columns** of databases and files. The ones you confirm are linked in Egeria with the
+  next Publish. The column of a file is linked once Egeria lists it, and so is a confirmed data class (#1368, #1369).
+- **Logins saved under a name** for a database: use one for a run, keep it to yourself or share it without showing the
+  password. Results say which login they were made with (#1377, #1379, #1381).
+- **When a database refuses a login**, the page says so and offers another one (#1338).
+- **Engine and Version**, a Scouting analysis for databases. Publish records the version on the server's entry (#1367).
+- **"Survey & Results" for databases and repositories**, in place of two tabs (#1373, #1376), and a **Database Discovery**
+  survey that works from stored results. It is not published to Egeria yet (#1373).
+- **Egeria's survey of a server names the databases it has no result for** (#1337).
 - **`go_code` containment trees**: the code adapter reads Go. This needs Resource Explorer's `[ast]` extra; without it,
   `go_code` reports `unavailable` once (odpi/egeria-trellis#144).
 
@@ -94,6 +112,20 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 
 ### Changed
 
+- **Egeria 6.4 is required.**
+- **Results go to Egeria unless someone keeps them in Resource Explorer.** Before, a result went only if someone chose it.
+  Dates found in the data, and results of installed analysis packages, still start as kept (#1364).
+- **Saving a login under a name needs an encryption key to be set** (#1385, #1386).
+- **What someone withdrew in Egeria is left alone** by Publish: data class links, quality rules and glossary term links
+  (#1383, #1386).
+- **A database's owner is published only when it is signed** on the Context tab (#1335).
+- **Surveys made with different logins are not compared** (#1377).
+- **A failed sign-in says whether Egeria could be reached**, in Resource Explorer, Egeria Advisor and Studio.
+- **Confirm and Reject on a short list of data-class matches** are always in view. A longer list says how to reach them, and
+  the bar for several rows offers only what would change something.
+- **A confirmed data class in a schema that isn't chosen for Egeria** says to choose the schema first, not that it goes with
+  the next Publish.
+- **Resource Explorer says at the start** when no encryption key is set, or when saved logins still have to be moved to it.
 - **Publish on a database or file system also sends what is saved on its page**: tags and group, documentation sources, and
   your own rating and notes. The page lists them before the press, and says afterwards what went and what didn't.
 - **`POST /api/databases/{slug}/publish` is retired** and answers 410. Use `POST /api/catalogue-scope/{slug}/commit`, which
@@ -135,6 +167,14 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 
 ### Fixed
 
+- **A page that could use up every database connection**, so that Resource Explorer had to be restarted (#1371).
+- **A database catalogued before it had a login**: saving its login, or publishing it again, now lets Egeria use it (#1382).
+- **Two databases with the same name on different servers** are no longer taken for one another when publishing (#1354).
+- **Publish always shows its answer**: it runs in the background, and a second person's press is never answered with
+  someone else's run (#1351, #1353, #1356).
+- **"Nothing has changed since the last survey"** is said only after comparing two surveys (#1380).
+- **Content hashes** can run beside a folder survey that Egeria leads (#1378).
+- **The stage bar stays inside the window** (#1370).
 - **Network mounts**: owners, permissions and access times that a network mount can make up read "not measured", on every
   page and in what is published (#1267, #1282).
 - **Secrets file**: values are kept exactly as typed, and a file that can't be read is never written over (#1289, #1290).
@@ -178,7 +218,7 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 - **The inventory script leaves database logins out** and lists the entries that need theirs entered again (#1391).
 - **S3 logins** are used only with the endpoint they belong to (#1285).
 - **Example scripts and background work no longer fall back to a demo user** (#1175).
-- **Dependency updates** for published advisories: jupyter-server, accelerate, filelock, werkzeug, urllib3, pyjwt, mlflow,
+- **Dependency updates** for published advisories: sqlparse 0.6.1 (#1374), jupyter-server, accelerate, filelock, werkzeug, urllib3, pyjwt, mlflow,
   litellm, pillow and others (#1182, #1187, #1189, #1317).
 
 ## [6.3 Tech Preview] - 2026-11-19

@@ -251,8 +251,9 @@ class TestAuthRoutes:
     def test_bad_credentials_are_a_401_not_a_500(self, client, monkeypatch):
         import resource_explorer.auth as re_auth
         monkeypatch.setattr(re_auth, "login_with_password", lambda u, p: None)
+        monkeypatch.setattr(re_auth, "sign_in_failure_words", lambda: "why it failed")
         r = client.post("/api/auth/login", json={"username": "x", "password": "y"})
-        assert r.status_code == 401
+        assert r.status_code == 401 and r.json()["detail"] == "why it failed"
 
     def test_portal_exchange_accepts_the_payload_the_portal_really_issues(
         self, client, monkeypatch,

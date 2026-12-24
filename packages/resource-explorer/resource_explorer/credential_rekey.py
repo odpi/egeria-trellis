@@ -6,6 +6,7 @@ transaction: all of it or none. Names and counts leave this module, never a valu
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 
 from resource_explorer.credential_crypto import (
@@ -53,6 +54,30 @@ def _readable(stored: str, former_hosts: tuple[str, ...]) -> tuple[str, str | No
     except ValueError:
         plain = decrypt_with_host_key(stored, former_hosts)
         return ("unreadable", None) if plain is None else ("move", plain)
+
+
+NO_KEY_AT_START = ("no encryption key is set for saved logins. Set TRELLIS_DB_CREDENTIAL_KEY before you add a database or "
+                   "a database server; without it, a login can't be saved under a name")
+
+
+def log_at_startup(log: logging.Logger) -> None:
+    """Warn when no key is set, or when saved logins are not under the key that is. Counts only; never fails the start."""
+    if not key_is_set():
+        log.warning("%s", NO_KEY_AT_START)
+        return
+    try:
+        from resource_explorer.registry import ProjectRegistry
+
+        report = move_saved_logins(ProjectRegistry(), dry_run=True)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("could not check whether the saved logins are under the encryption key: %s", type(exc).__name__)
+        return
+    if report.moved:
+        log.warning("%d saved login(s) not yet under the encryption key that is set: stop the web and worker processes, "
+                    "then run 'resource-explorer repair move-saved-logins'", len(report.moved))
+    if report.unreadable:
+        log.warning("%d saved login(s) can't be read with the encryption key that is set: "
+                    "'resource-explorer repair move-saved-logins --dry-run' lists them", len(report.unreadable))
 
 
 def move_saved_logins(registry, *, dry_run: bool = False, former_hosts: tuple[str, ...] = ()) -> RekeyReport:

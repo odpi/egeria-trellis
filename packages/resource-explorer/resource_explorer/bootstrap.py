@@ -2029,7 +2029,7 @@ def _purposes_pass(registry=None):
 # ── scheduler ───────────────────────────────────────────────────────────────
 
 def _loop(docs_dir: Path, interval: int, stop: threading.Event) -> None:
-    from resource_explorer.egeria_clients import Daemon, DaemonReason, acting_as
+    from resource_explorer.egeria_clients import Daemon, DaemonReason, NoServiceAccount, acting_as
 
     global _monitor_started_at
     _monitor_started_at = time.monotonic()
@@ -2037,6 +2037,8 @@ def _loop(docs_dir: Path, interval: int, stop: threading.Event) -> None:
         try:
             with acting_as(Daemon(DaemonReason.BOOTSTRAP)):
                 check_and_heal(docs_dir)
+        except NoServiceAccount as exc:
+            log.warning("bootstrap: check pass skipped: %s", exc)      # a setting to fill in, not a fault to trace
         except Exception:
             # Never let a bad pass kill the loop — the next tick should still
             # get a chance to notice and repair a reset.

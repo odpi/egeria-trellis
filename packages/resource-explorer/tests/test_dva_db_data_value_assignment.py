@@ -26,6 +26,8 @@ from resource_explorer.surveyors.database.egeria_database_surveyor import (
 SLUG = "shop"
 BATCH = "2026-11-30T10:00:00"
 REPORT_QN = f"SurveyReport::PostgreSQL::{SLUG}::{egeria_name_time(BATCH)}"
+#: Nobody chose the schema in these tests.
+NOT_CHOSEN = "goes once the schema sales is in Egeria · choose it on Contents, then Publish"
 EMAIL_KEY = "sales.customers.email › DataClass::Email"
 PHONE_KEY = "sales.customers.phone › DataClass::Phone"
 DRAFT_KEY = "sales.customers.zip › DataClass::Zip"
@@ -261,7 +263,7 @@ def test_confirm_and_reject_record_the_verdict_and_make_no_egeria_call(registry,
     monkeypatch.setattr(pyegeria, "MetadataExpert", boom, raising=False)
     monkeypatch.setattr(EgeriaDatabaseSurveyor, "_clients", boom)
     out = db_review.save_verdict(registry, SLUG, key=EMAIL_KEY, verdict="confirm", author="dan")
-    assert out["item"]["verdict"]["verdict"] == "confirm" and out["item"]["egeria"] == "goes with the next Publish"
+    assert out["item"]["verdict"]["verdict"] == "confirm" and out["item"]["egeria"] == NOT_CHOSEN
     out = db_review.save_verdict(registry, SLUG, key=EMAIL_KEY, verdict="reject", author="dan")
     assert out["item"]["verdict"]["verdict"] == "reject" and out["item"]["egeria"] == ""
     assert out["confirmed"] == 0 and out["rejected"] == 1 and out["to_review"] == 2
@@ -639,7 +641,7 @@ def test_the_review_routes_read_and_sign_without_egeria(api, monkeypatch):
     assert got.json()["to_review"] == 3 and got.json()["to_send"] == 0
     r = client.put(f"/api/databases/{SLUG}/review/verdict", headers=headers, json={"key": EMAIL_KEY, "verdict": "confirm"})
     assert r.status_code == 200, r.text
-    assert r.json()["item"]["verdict"]["by"] == "dva-tester" and r.json()["item"]["egeria"] == "goes with the next Publish"
+    assert r.json()["item"]["verdict"]["by"] == "dva-tester" and r.json()["item"]["egeria"] == NOT_CHOSEN
     refused = client.put(f"/api/databases/{SLUG}/review/verdict", headers=headers,
                          json={"key": "sales.customers.partial › DataClass::P", "verdict": "confirm"})
     assert refused.status_code == 422

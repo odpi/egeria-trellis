@@ -988,7 +988,9 @@ def _run_db_survey(slug: str, analysis_id: str, registry, next_run: str = "") ->
     if analysis_id not in DB_DERIVED_ANALYSES and getattr(db, "credential_status", "") == "unreadable":
         # One database with an undecryptable credential fails honestly for
         # itself only; db_derived (no credentials) still runs above.
-        return (db.display_name, db.host, [f"credential unreadable: re-enter credentials for {slug}"])
+        from resource_explorer.credential_crypto import MOVE_LOGINS_HINT
+
+        return (db.display_name, db.host, [f"credential unreadable: re-enter credentials for {slug}. {MOVE_LOGINS_HINT}"])
 
     if analysis_id in DB_DERIVED_ANALYSES:
         try:

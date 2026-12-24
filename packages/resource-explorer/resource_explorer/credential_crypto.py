@@ -186,17 +186,21 @@ class CredentialUnreadableError(ValueError):
     def __init__(self, slug: str = ""):
         self.slug = slug
         super().__init__(
-            f"credential unreadable: re-enter credentials for {slug}"
-            if slug else "credential unreadable: re-enter credentials"
+            f"credential unreadable: re-enter credentials for {slug}. {MOVE_LOGINS_HINT}"
+            if slug else f"credential unreadable: re-enter credentials. {MOVE_LOGINS_HINT}"
         )
 
+
+#: What may bring an unreadable login back without typing it again.
+MOVE_LOGINS_HINT = ("If an encryption key was set recently, an administrator can recover saved logins with "
+                    "'resource-explorer repair move-saved-logins'.")
 
 #: Said wherever a server's login cannot be used: a server entry's login cannot be changed in place yet.
 SERVER_REMOVAL_NOTE = "Removing a server entry also removes its databases, so do not do that to correct a password."
 
 
 def server_login_unreadable_words(slug: str) -> str:
-    return f"The saved login of server '{slug}' cannot be read, so it was not used. {SERVER_REMOVAL_NOTE}"
+    return f"The saved login of server '{slug}' cannot be read, so it was not used. {MOVE_LOGINS_HINT} {SERVER_REMOVAL_NOTE}"
 
 
 #: `DatabaseEntity.credential_status` values.

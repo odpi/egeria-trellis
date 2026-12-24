@@ -48,6 +48,15 @@ OTHERS_LINK_WORDS = "Someone else linked it in Egeria, so it is left alone"
 #: A confirmed match whose column Egeria's cataloger has not listed yet: not a failure, it goes with a later Publish.
 WAITING_WORDS = "waiting for Egeria to list the columns · goes with the next Publish"
 
+
+def choose_schema_words(*schemas: str) -> str:
+    """A confirmed match in a schema that is not chosen for Egeria: another Publish alone does not send it, unless Egeria
+    has the schema's columns from somewhere else."""
+    one = len(schemas) == 1
+    return (f"goes once the schema {schemas[0]} is in Egeria · choose it on Contents, then Publish" if one else
+            f"go once the schemas {', '.join(schemas)} are in Egeria · choose them on Contents, then Publish")
+
+
 #: A newer match run ended while a Publish was going: its matches were not in the report that Publish sent.
 NEWER_RUN_WORDS = "a newer data-class match finished during the last Publish · goes with the next Publish"
 #: The assignment names the survey report that holds the match as its evidence: the match run's own, or the one a Publish
@@ -193,9 +202,17 @@ def not_ready(registry, slug: str, run: str) -> str:
     return NOT_READY_WORDS if db is not None and db.egeria_asset_guid else NOT_READY_NO_DB
 
 
-def egeria_words(verdict: dict | None, sent: dict | None, blocked: str = "") -> str:
+def not_chosen(registry, slug: str, schemas) -> set[str]:
+    """Which of `schemas` nobody has chosen for Egeria on Contents (undecided or left out). RE's rows only."""
+    from resource_explorer.catalogue_scope import CATALOGUE, current_schema_choice
+
+    return {s for s in set(schemas) if current_schema_choice(registry, slug, s) != CATALOGUE}
+
+
+def egeria_words(verdict: dict | None, sent: dict | None, blocked: str = "", unchosen: str = "") -> str:
     """The row's Egeria state in words: what the last Publish left, or what the next one will do. '' for a row with no
-    verdict and nothing sent (no new characters). `blocked`: `not_ready` for the batch the row is in."""
+    verdict and nothing sent (no new characters). `blocked`: `not_ready` for the batch the row is in. `unchosen`: the
+    match's schema, when it is not chosen for Egeria."""
     choice = (verdict or {}).get("choice") or ""
     state = (sent or {}).get("state") or ""
     if choice == CONFIRM:
@@ -205,6 +222,8 @@ def egeria_words(verdict: dict | None, sent: dict | None, blocked: str = "") -> 
             return LEFT_ALONE_WORDS
         if blocked:
             return blocked
+        if unchosen and (not state or sent.get("waiting") or sent.get("match_again")) and not (sent or {}).get("newer_run"):
+            return choose_schema_words(unchosen)
         if state == NOT_SENT and not sent.get("match_again"):     # that reason ended with the newer match run
             return (NEWER_RUN_WORDS if sent.get("newer_run") else WAITING_WORDS if sent.get("waiting")
                     else f"not published: {sent.get('why') or 'no reason recorded'}")
@@ -240,9 +259,10 @@ def _verdict_view(ev: dict | None) -> dict | None:
     return {"verdict": ev["choice"], "by": ev["author"], "at": ev["changed_at"], "run": ev.get("proposal_rule") or ""}
 
 
-def _item(p: dict, verdicts: dict, sent: dict, blocked: str = "") -> dict:
+def _item(p: dict, verdicts: dict, sent: dict, blocked: str = "", unchosen: set[str] = frozenset()) -> dict:
     return {**p, "listed": True, "verdict": _verdict_view(verdicts.get(p["key"])),
-            "egeria": egeria_words(verdicts.get(p["key"]), sent.get(p["key"]), blocked)}
+            "egeria": egeria_words(verdicts.get(p["key"]), sent.get(p["key"]), blocked,
+                                   p["schema"] if p["schema"] in unchosen else "")}
 
 
 def _counts(items: list[dict]) -> dict:
@@ -259,7 +279,8 @@ def build_review(registry, slug: str) -> dict:
     verdicts = current_verdicts(registry, slug)
     sent = sent_state(registry, slug)
     blocked = not_ready(registry, slug, run)
-    items = [_item(p, verdicts, sent, blocked) for p in proposals]
+    unchosen = not_chosen(registry, slug, (p["schema"] for p in proposals))
+    items = [_item(p, verdicts, sent, blocked, unchosen) for p in proposals]
     here = {p["key"] for p in proposals}
     gone = []
     for k, ev in verdicts.items():
@@ -289,7 +310,8 @@ def save_verdict(registry, slug: str, *, key: str, verdict: str, author: str, ki
                                          proposal_rule=run, author=author)
     verdicts = current_verdicts(registry, slug)
     sent = sent_state(registry, slug)
-    items = [_item(p, verdicts, sent, not_ready(registry, slug, run)) for p in proposals]
+    unchosen = not_chosen(registry, slug, (p["schema"] for p in proposals))
+    items = [_item(p, verdicts, sent, not_ready(registry, slug, run), unchosen) for p in proposals]
     return {"kind": KIND, "item": next(i for i in items if i["key"] == key), **_counts(items)}
 
 
@@ -367,7 +389,10 @@ def step_outcome(proof: dict) -> tuple[str, str]:
         words.append(f"{n} left alone: withdrawn by someone in Egeria")
     if n := sum(1 for r in left if r["state"] == OTHERS_LINK):
         words.append(f"{n} left alone: linked by someone else in Egeria")
-    if later:
-        words.append(f"{len(later)} {NEWER_RUN_WORDS if later[0].get('newer_run') else WAITING_WORDS}")
+    choose = [r for r in later if r.get("choose_schema")]
+    if n := len(later) - len(choose):
+        words.append(f"{n} {NEWER_RUN_WORDS if later[0].get('newer_run') else WAITING_WORDS}")
+    if choose:
+        words.append(f"{len(choose)} {choose_schema_words(*sorted({r['choose_schema'] for r in choose}))}")
     went = len(rows) - len(later) - len(bad) - len(left)
     return (PARTLY_SENT if bad else "done" if went else "skipped"), " · ".join(words) or "nothing to publish"

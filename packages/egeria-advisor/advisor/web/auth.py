@@ -44,7 +44,9 @@ async def auth_login(req: LoginRequest) -> Dict[str, Any]:
     it is never stored and never signed into the JWT (contract change
     2026-09-04 — see advisor/auth.py and docs/runtime-architecture-plan.md §4).
     """
-    from advisor.auth import login_with_password, create_access_token, refuse_service_account
+    from advisor.auth import (
+        create_access_token, login_with_password, refuse_service_account, sign_in_failure_words,
+    )
     if not req.username or not req.password:
         raise HTTPException(status_code=400, detail="username and password required")
     refuse_service_account(req.username)  # before any Egeria call
@@ -52,7 +54,10 @@ async def auth_login(req: LoginRequest) -> Dict[str, Any]:
         None, login_with_password, req.username, req.password
     )
     if not egeria_token:
-        raise HTTPException(status_code=401, detail="Invalid credentials or Egeria is unreachable.")
+        raise HTTPException(
+            status_code=401,
+            detail=await asyncio.get_event_loop().run_in_executor(None, sign_in_failure_words),
+        )
     token = create_access_token(user_id=req.username, egeria_token=egeria_token)
     return {"access_token": token, "token_type": "bearer", "egeria_user": req.username}
 
