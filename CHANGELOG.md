@@ -169,6 +169,10 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 - **Signing in from the Portal** is refused when Egeria refuses the person (#1276).
 - **Surveys Egeria starts leave private resources alone** (#1277), and private findings are held where Egeria would make
   them visible to others (#1179).
+- **Database server logins are saved the same way as database logins** (#1391).
+- **A command moves saved logins to a new encryption key**: `resource-explorer repair move-saved-logins`; try it with
+  `--dry-run` first (#1391).
+- **The inventory script leaves database logins out** and lists the entries that need theirs entered again (#1391).
 - **S3 logins** are used only with the endpoint they belong to (#1285).
 - **Example scripts and background work no longer fall back to a demo user** (#1175).
 - **Dependency updates** for published advisories: jupyter-server, accelerate, filelock, werkzeug, urllib3, pyjwt, mlflow,

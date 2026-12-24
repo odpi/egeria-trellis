@@ -270,3 +270,15 @@ test('B: a late members response for a different investigation is dropped', asyn
   assert.deepEqual(memberSlugs(ctx), ['other-db'], 'c360\'s late response must not repaint the pane');
   assert.match(text(ctx.content), /desc-other/);
 });
+
+test('a server whose saved login cannot be read says so, cannot be run, and is not to be removed over a password', async () => {
+  const ctx = await setUp({ serversScript: [[{ ...SERVER(), credential_status: 'unreadable' }]] });
+  const dlg = await openFind(ctx);
+  const row = dlg.querySelector('[data-source="regional_pg"]');
+  assert.match(row.querySelector('[data-credential="unreadable"]').textContent, /cannot be read.*also removes its databases/s);
+  assert.equal(row.querySelector('[data-run]').disabled, true);
+  const ok = await setUp({ serversScript: [[{ ...SERVER(), credential_status: 'ok' }]] });
+  const fine = (await openFind(ok)).querySelector('[data-source="regional_pg"]');
+  assert.equal(fine.querySelector('[data-credential="unreadable"]'), null);
+  assert.equal(fine.querySelector('[data-run]').disabled, false);
+});

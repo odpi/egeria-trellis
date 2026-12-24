@@ -947,8 +947,34 @@ with a key that you set. Set it before you add your first database:
 1. Make a key with `openssl rand -hex 32`.
 2. Set it as `TRELLIS_DB_CREDENTIAL_KEY`, with the same value for the web and
    worker processes. (`RE_DB_CREDENTIAL_KEY` also works, and wins if both are set.)
-3. Keep it. If you set or change it later, enter each saved database password
+3. Keep it. If you set it later, move the saved logins to it with the command
+   below. If you change it from one key to another, enter each saved password
    again.
+
+The same key is used for databases, database servers and logins saved under a
+name. Without a key, a login can be read only on the computer or container it was
+saved on. A container that is made again usually gets a new name and can't read
+it, so set the key before you add a database or a server there.
+
+**Moving saved logins to a new key.** After you set an encryption key for the
+first time, run this command to move the logins you have already saved to it:
+`resource-explorer repair move-saved-logins`.
+
+1. Stop the web and worker processes, before you set the key for them.
+2. Copy the rows of the tables `databases`, `db_servers` and `database_logins`.
+   That copy is the only way back: removing the key later does not make the
+   moved logins readable.
+3. Set the key for the web and worker processes, and where you run the command.
+4. Run it with `--dry-run` first, then without. It prints names and counts,
+   never a password. If something goes wrong while moving, nothing is changed.
+   Running it twice changes nothing more.
+5. Start the web and worker processes.
+
+If a login can't be read, it is listed and left as it is, and has to be entered
+again. The others are still moved, and the command ends with exit code 3. Use
+`--former-host` if the logins were saved on a computer or container with another
+name. Removing a server entry also removes its databases, so don't do that to
+correct a password.
 
 Saving a login under a name needs this key to be set.
 

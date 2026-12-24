@@ -1054,8 +1054,12 @@ def build_database_entity(server, database_name: str, display_name: str = ""):
     """The DatabaseEntity for one database on a registered server. The credential
     is copied from the SERVER (never from a CSV); this is the single place the
     Find dialog's add-database route and the CSV import both build it."""
+    from resource_explorer.credential_crypto import CREDENTIAL_UNREADABLE, server_login_unreadable_words
     from resource_explorer.egeria_host import default_egeria_host
     from resource_explorer.registry import DatabaseEntity
+
+    if getattr(server, "credential_status", "") == CREDENTIAL_UNREADABLE:
+        raise ValueError(server_login_unreadable_words(server.slug))
 
     return DatabaseEntity(
         slug=database_slug(server.slug, server.host, server.port, database_name),

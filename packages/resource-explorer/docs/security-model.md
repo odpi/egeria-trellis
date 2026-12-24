@@ -205,7 +205,10 @@ total unknown*, *not established*.
   key before you add your first database: make it with `openssl rand -hex 32`,
   set it as `TRELLIS_DB_CREDENTIAL_KEY` (or `RE_DB_CREDENTIAL_KEY`, which wins),
   use the same value for the web and worker processes, and keep it. If you set
-  or change it later, enter each saved database password again. Saving a login
+  it later, `resource-explorer repair move-saved-logins` moves the saved logins
+  to it (`configuration-guide.md`); if you change it from one key to another,
+  enter each saved password again. Database servers (`db_servers`) and named
+  logins (`database_logins`) are saved the same way. Saving a login
   under a name needs this key to be set.
 - **Designed:** a `database_credentials` index — `(slug, connection_guid,
   role, secrets_collection_name, granted_by, expires_at, last_probe_at,
