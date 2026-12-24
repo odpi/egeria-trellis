@@ -245,6 +245,32 @@ def test_a_withdrawal_that_was_sent_and_not_read_back_is_still_ours(world, which
     assert world.expert.links()[0][2] == "VALIDATED"
 
 
+@BOTH
+@pytest.mark.parametrize("restore_fails_first", [False, True])
+def test_a_withdrawal_that_was_not_read_back_is_restored_by_a_new_confirm(world, which, target, restore_fails_first):
+    world.expert.columns = [("c-mail", "e_mail")]
+    world.verdict(which, "confirm")
+    world.press()
+    world.verdict(which, "reject")
+    read, asked = world.expert.get_relationship_by_guid, []
+
+    def second_read_fails(guid):
+        asked.append(guid)
+        if len(asked) == 2:
+            raise RuntimeError("read timed out")
+        return read(guid)
+    world.expert.get_relationship_by_guid = second_read_fails
+    assert world.press()[0] == single_publish.PARTLY_SENT and world.expert.links()[0][2] == "DEPRECATED"
+    world.verdict(which, "confirm")
+    if restore_fails_first:
+        def down(guid):
+            raise RuntimeError("down")
+        world.expert.get_relationship_by_guid = down
+        assert world.press()[0] == single_publish.PARTLY_SENT
+    world.expert.get_relationship_by_guid = read
+    assert world.press() == ("done", "1 linked") and world.expert.links() == [("c-mail", target, "VALIDATED")] and world.words(which) == LINKED
+
+
 # ── what is never linked ────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("ours, theirs", [(["e_mail", "phone"], [("a", "e_mail"), ("b", "e_mail")]), (["e_mail", "e_mail [2]"], [("a", "e_mail")]),
@@ -265,11 +291,66 @@ def test_a_partial_match_is_noted_and_never_linked(world):
     assert world.words("class") == "Noted on the file. Partial matches aren't linked" and fcl.not_linked(world.reg, FS) == 0
 
 
-def test_someone_who_may_not_link_still_has_the_note_and_is_told(world):
+def _refusal(code):
     from pyegeria.core._exceptions import PyegeriaUnauthorizedException
+    from trellis_auth.egeria_errors import auth_error_status
 
+    exc = PyegeriaUnauthorizedException(None, {"reason": "no"}, None)
+    exc.related_http_code = code
+    assert auth_error_status(exc) == code
+    return exc
+
+
+def test_a_sign_in_that_ended_is_not_a_missing_permission(world):
     world.expert.columns = [("c-mail", "e_mail")]
-    world.client.refuse = PyegeriaUnauthorizedException(None, {"reason": "no"}, None)
+    world.client.refuse = _refusal(401)
+    world.verdict("term", "confirm")
+    assert world.press() == (single_publish.PARTLY_SENT, "1 not linked or withdrawn: your Egeria sign-in expired; sign in again")
+    assert world.words("term") == "Noted on the file. Not linked: your Egeria sign-in expired; sign in again · tried again on the next Publish"
+    world.client.refuse = None
+    assert world.press() == ("done", "1 linked")
+
+
+@BOTH
+def test_a_link_a_person_deprecated_later_is_no_longer_called_linked(world, which, target):
+    world.expert.columns = [("c-mail", "e_mail")]
+    world.verdict(which, "confirm")
+    world.press()
+    props = next(iter(world.expert.rels.values()))["props"]
+    props[sa.STATUS if which == "term" else "assignmentStatus"] = "DEPRECATED"
+    world.press()
+    assert world.expert.links() == [("c-mail", target, "DEPRECATED")]
+    assert world.words(which) == "Noted on the file. Someone deprecated this link in Egeria"
+
+
+@pytest.mark.parametrize("broken", ["list_fails", "schema_fails"])
+def test_a_linked_column_that_could_not_be_read_stays_linked_and_the_publish_says_so(world, broken):
+    world.expert.columns = [("c-mail", "e_mail")]
+    world.verdict("term", "confirm")
+    world.press()
+    setattr(world.expert, broken, True)
+    assert world.press() == (single_publish.PARTLY_SENT, "1 could not be checked") and world.words("term") == LINKED
+    setattr(world.expert, broken, False)
+    assert world.press() == ("skipped", "nothing new") and world.words("term") == LINKED
+
+
+@BOTH
+def test_a_link_that_was_never_made_is_not_called_withdrawn(world, which, target):
+    world.expert.columns = [("c-mail", "e_mail")]
+    world.client.refuse = RuntimeError("no room")
+    world.verdict(which, "confirm")
+    assert world.press()[0] == single_publish.PARTLY_SENT
+    world.verdict(which, "reject")
+    assert world.press() == ("skipped", "nothing new") and world.words(which) == "The earlier note stays in Egeria"
+    assert fcl.to_withdraw(world.reg, FS, which) == 0
+    world.client.refuse = None
+    world.verdict(which, "confirm")
+    assert world.press() == ("done", "1 linked")
+
+
+def test_someone_who_may_not_link_still_has_the_note_and_is_told(world):
+    world.expert.columns = [("c-mail", "e_mail")]
+    world.client.refuse = _refusal(403)
     world.verdict("term", "confirm")
     assert world.press() == ("done", "1 noted, not linked: you don't have permission in Egeria") and len(world.fake.annotation_creates) == 1
     assert world.words("term") == "Noted on the file. You don't have permission in Egeria to link to it"

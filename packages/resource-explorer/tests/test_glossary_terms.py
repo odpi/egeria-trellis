@@ -399,6 +399,39 @@ def test_a_steward_who_deprecated_resource_explorers_link_is_not_overruled(db, e
     assert "someone deprecated this link" in row(db, EMAIL)["egeria"]
 
 
+@pytest.mark.parametrize("restore_fails_first", [False, True])
+def test_a_withdrawal_that_was_not_read_back_is_restored_by_a_new_confirm(db, egeria, restore_fails_first):
+    egeria.press()
+    (rel,) = egeria.expert.rels.values()
+    say(db, EMAIL, "reject")
+    read, asked = egeria.expert.get_relationship_by_guid, []
+
+    def second_read_fails(guid):
+        asked.append(guid)
+        if len(asked) == 2:
+            raise RuntimeError("read timed out")
+        return read(guid)
+    egeria.expert.get_relationship_by_guid = second_read_fails
+    assert egeria.press()[0] == "partly sent" and rel["props"][sa.STATUS] == "DEPRECATED"
+    say(db, EMAIL, "confirm")
+    if restore_fails_first:
+        def down(guid):
+            raise RuntimeError("down")
+        egeria.expert.get_relationship_by_guid = down
+        assert egeria.press()[0] == "partly sent"
+    egeria.expert.get_relationship_by_guid = read
+    egeria.press()
+    assert rel["props"][sa.STATUS] == "VALIDATED" and row(db, EMAIL)["egeria"] == "Linked to the column in Egeria"
+
+
+def test_a_link_that_was_never_made_is_not_called_withdrawn(db, egeria):
+    egeria.classifier.refuse = RuntimeError("no room")
+    assert egeria.press()[0] == "partly sent"
+    say(db, EMAIL, "reject")
+    assert egeria.press()[0] == "skipped" and row(db, EMAIL)["egeria"] == ""
+    assert not gt.has_work(db, "database", SLUG)
+
+
 def test_a_column_egeria_does_not_list_waits_and_goes_when_it_does(db, egeria):
     egeria.columns.clear()
     assert egeria.press() == ("skipped", "1 glossary term waiting until Egeria lists the column")

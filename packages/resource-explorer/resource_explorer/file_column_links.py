@@ -36,6 +36,7 @@ LINKED, NOT_LISTED, REPEATED, REFUSED, UNREAD, NOT_READY, OTHERS_DEPRECATED, FAI
 WORDS = {NOT_LISTED: "Egeria doesn't list this column yet", REPEATED: "More than one column has this name",
          REFUSED: "You don't have permission in Egeria to link to it", UNREAD: "Couldn't check for the column",
          OTHERS_DEPRECATED: "Someone deprecated this link in Egeria"}
+NO_PERMISSION = "you don't have permission in Egeria"
 PARTIAL_WORDS = "Partial matches aren't linked"
 CHECKS_WORDS = "Publish also checks for columns Egeria has listed since"
 
@@ -252,38 +253,55 @@ def _properties(w: dict, at: str) -> dict:
     return dva.link_properties(confidence=int(w["confidence"] or 0), evidence="", steward=w["by"], source=f"{CLASS_SOURCE} · {report}")
 
 
-def _not_permitted(exc: BaseException) -> bool:
-    from trellis_auth.egeria_errors import auth_error_status
+def _why(exc: BaseException) -> str:
+    """Why one write failed. A 403 is about this person's permission; a 401 only means the sign-in ended, so trying again fixes it."""
+    from trellis_auth.egeria_errors import NOT_PERMITTED, SIGN_IN_AGAIN, auth_error_status
 
-    return any(auth_error_status(e) is not None for e in (exc, exc.__cause__) if e is not None)
+    from resource_explorer.egeria_clients import EXPIRED_SENTENCE
+
+    return {NOT_PERMITTED: NO_PERMISSION, SIGN_IN_AGAIN: EXPIRED_SENTENCE}.get(auth_error_status(exc)) or str(exc)[:400]
+
+
+def _still_linked(expert, place: dict, kind) -> bool:
+    """Whether Egeria still holds a live link from this column, ours or someone else's. Raises `CouldNotCheck`."""
+    found = semantic_assignment.existing(expert, place["element"], place["target"], kind)
+    return any(dva.properties_of(e).get(kind.status) not in (semantic_assignment.DEPRECATED, "OBSOLETE") for e in found)
 
 
 def _link(look: _Look, clients, w: dict, entry: dict, at: str) -> dict | None:
     """The entry after one try at the link, or None when the column is linked already. The places of earlier links are kept: a later reject withdraws every one."""
     places = list(entry.get("places") or [])
     column, state = look.column(w["file"], w["column"])
+    if state == UNREAD and entry.get("state") == LINKED:
+        return {**entry, "unread": True}
     if state:
         return {"state": state, "places": places, "at": at}
     here = next((p for p in places if p["element"] == column), None)
+    kind = semantic_assignment.TERM_LINK if w["what"] == TERM else CLASS_LINK
     if here and here.get("guid") and entry.get("state") == LINKED and not here.get("withdrawn"):
-        return None
+        try:
+            if _still_linked(look.expert, here, kind):
+                return None
+        except semantic_assignment.CouldNotCheck:
+            log.warning("A linked column's links could not be read", exc_info=True)
+            return {**entry, "unread": True}
     state, why = look.target(w["what"], w["target"])
     if state:
         return {"state": state, "why": why, "places": places, "at": at}
-    kind = semantic_assignment.TERM_LINK if w["what"] == TERM else CLASS_LINK
+    ours = glossary_terms._withdrawn_here(here)
     others = [p for p in places if p is not here]
     place = {"element": column, "target": w["target"]}
     try:
         done = semantic_assignment.link(clients(w["what"]), look.expert, column_guid=column, term_guid=w["target"], properties=_properties(w, at),
-                                        withdrawn_here=glossary_terms._withdrawn_here(here), kind=kind)
+                                        withdrawn_here=ours, kind=kind)
     except semantic_assignment.CouldNotCheck:
         log.warning("A column's links could not be read", exc_info=True)
         return {"state": UNREAD, "places": places, "at": at}
     except semantic_assignment.AssignmentFailed as exc:
-        if _not_permitted(exc):
+        if (why := _why(exc)) == NO_PERMISSION:
             return {"state": REFUSED, "places": places, "at": at}
-        # It may have landed, so where it would be is kept: a later reject looks for it there.
-        return {"state": FAILED, "why": str(exc)[:400], "places": others + [{**place, "guid": "", "mine": True}], "at": at}
+        # It may have landed, so where it would be is kept: a later reject looks for it there. One we withdrew stays ours to restore.
+        return {"state": FAILED, "why": why, "places": others + [{**place, "guid": "", "mine": True, **({"sent": True} if ours else {})}], "at": at}
     if done["outcome"] == semantic_assignment.OTHERS_DEPRECATED:
         return {"state": OTHERS_DEPRECATED, "places": places, "at": at}
     return {"state": LINKED, "places": others + [{**place, "guid": done["relationship_guid"], "mine": done["mine"]}], "at": at}
@@ -298,8 +316,10 @@ def _withdraw(expert, item: str, entry: dict, at: str) -> dict:
                 done = semantic_assignment.withdraw(expert, column_guid=p["element"], term_guid=p["target"], kind=kind)
             except (semantic_assignment.CouldNotCheck, semantic_assignment.AssignmentFailed) as exc:
                 p = {**p, "sent": True} if isinstance(exc, semantic_assignment.NotReadBack) else p
-                why = "you don't have permission in Egeria" if _not_permitted(exc) else str(exc)[:400]
+                why = _why(exc)
             else:
+                if semantic_assignment.never_landed(p, done["outcome"]):
+                    continue
                 p = semantic_assignment.withdrawn_place(p, done["outcome"])
         places.append(p)
     return {"state": FAILED if why else WITHDRAWN, "places": places, "at": at, **({"why": why} if why else {})}
@@ -307,7 +327,7 @@ def _withdraw(expert, item: str, entry: dict, at: str) -> dict:
 
 def publish(surveyor, fs, registry) -> list[dict]:
     """Link every confirmed column Egeria lists now, and withdraw the links rejected since. One row per change or miss:
-    `{id, state, why?}`. A column already linked is not a row, and gets no write. One failure stops no other."""
+    `{id, state, why?}`. A column still linked is read once, is not a row, and gets no write. One failure stops no other."""
     from pyegeria import ClassificationExplorer, DataDesigner
 
     from resource_explorer.egeria_linkage import guard_linkage
@@ -327,12 +347,15 @@ def publish(surveyor, fs, registry) -> list[dict]:
         clients = lambda what: surveyor.signed_in_clients().of(ClassificationExplorer if what == TERM else DataDesigner)  # noqa: E731
         for w in wanted:
             after = _link(look, clients, w, links.get(w["id"]) or {}, at)
-            if after:
+            if after and after.pop("unread", False):         # still what it was, as far as anyone knows
+                results.append({"id": w["id"], "state": UNREAD})
+            elif after:
                 links[w["id"]] = after
                 results.append({"id": w["id"], "state": after["state"], **({"why": after["why"]} if after.get("why") else {})})
         for i in unwanted:
             links[i] = _withdraw(expert, i, links[i], at)
-            results.append({"id": i, "state": links[i]["state"], "withdraw": True, **({"why": links[i]["why"]} if links[i].get("why") else {})})
+            if links[i]["places"]:                              # with none, no link was ever made: nothing changed
+                results.append({"id": i, "state": links[i]["state"], "withdraw": True, **({"why": links[i]["why"]} if links[i].get("why") else {})})
     registry.record_step_run(fs.slug, STEP_KEY, at, entity_type="filesystem", source="egeria-published", executor="local",
                              metrics={"at": at, "links": links, "results": results})
     return results

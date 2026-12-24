@@ -113,6 +113,11 @@ def withdrawn_place(place: dict, outcome: str) -> dict:
     return {**{k: v for k, v in place.items() if k != "sent"}, "withdrawn": True, **({"elsewhere": True} if theirs else {})}
 
 
+def never_landed(place: dict, outcome: str) -> bool:
+    """Whether a link that Egeria refused, or whose write failed, turns out never to have been made: there was nothing to withdraw."""
+    return outcome == NOTHING_TO_WITHDRAW and not place.get("guid") and not place.get("sent")
+
+
 def _guid(entry: dict) -> str:
     rel = str(entry.get("relationshipGUID") or "")
     if not rel:

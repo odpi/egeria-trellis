@@ -468,15 +468,16 @@ def _link(proof: _Proof, surveyor, expert, c: dict, column_guid: str, source: st
     from pyegeria import ClassificationExplorer
 
     props = semantic_assignment.link_properties(steward=str((c["verdict"] or {}).get("by") or ""), source=source, notes="; ".join(c["reasons"]))
+    ours = _withdrawn_here(_place(proof.terms.get(c["key"]), LINK))
     try:
         done = semantic_assignment.link(surveyor._clients().of(ClassificationExplorer), expert, column_guid=column_guid,
-                                        term_guid=c["term_guid"], properties=props,
-                                        withdrawn_here=_withdrawn_here(_place(proof.terms.get(c["key"]), LINK)))
+                                        term_guid=c["term_guid"], properties=props, withdrawn_here=ours)
     except semantic_assignment.CouldNotCheck as exc:
         proof.note(c["key"], NOT_SENT, why=f"couldn't check: {exc}")
     except semantic_assignment.AssignmentFailed as exc:
-        # It may have landed, so where it would be is kept: a later reject looks for it there.
-        proof.note(c["key"], FAILED, [{"kind": LINK, "element": column_guid, "term": c["term_guid"], "guid": "", "mine": True}], why=str(exc)[:400])
+        # It may have landed, so where it would be is kept: a later reject looks for it there. One we withdrew stays ours to restore.
+        proof.note(c["key"], FAILED, [{"kind": LINK, "element": column_guid, "term": c["term_guid"], "guid": "", "mine": True,
+                                       **({"sent": True} if ours else {})}], why=str(exc)[:400])
     else:
         if done["outcome"] == semantic_assignment.OTHERS_DEPRECATED:
             proof.note(c["key"], NOT_SENT, why="someone deprecated this link in Egeria")
@@ -486,8 +487,9 @@ def _link(proof: _Proof, surveyor, expert, c: dict, column_guid: str, source: st
 
 
 def _withdrawn_here(place: dict | None) -> bool:
-    """Whether Resource Explorer withdrew this link itself. One a person deprecated first is theirs to restore."""
-    return bool(place and place.get("withdrawn") and not place.get("elsewhere"))
+    """Whether Resource Explorer withdrew this link itself, or sent a withdrawal it could not read back. One a person deprecated
+    first is theirs to restore."""
+    return bool(place and (place.get("sent") or (place.get("withdrawn") and not place.get("elsewhere"))))
 
 
 def _withdraw(proof: _Proof, expert, w: dict) -> None:
@@ -496,6 +498,10 @@ def _withdraw(proof: _Proof, expert, w: dict) -> None:
     except (semantic_assignment.CouldNotCheck, semantic_assignment.AssignmentFailed) as exc:
         sent = {"sent": True} if isinstance(exc, semantic_assignment.NotReadBack) else {}
         proof.note(w["key"], FAILED, [({**p, **sent} if p["kind"] == LINK else p) for p in proof.terms[w["key"]]["places"]], why=str(exc)[:400])
+        return
+    if semantic_assignment.never_landed(_place(proof.terms[w["key"]], LINK), done["outcome"]):       # nothing changed: not a result
+        kept = [p for p in proof.terms[w["key"]]["places"] if p["kind"] != LINK]
+        proof.terms[w["key"]] = {"state": WITHDRAWN, "places": kept, "at": proof.at}
         return
     places = [(semantic_assignment.withdrawn_place(p, done["outcome"]) if p["kind"] == LINK else p) for p in proof.terms[w["key"]]["places"]]
     proof.note(w["key"], WITHDRAWN, places, outcome=done["outcome"])
