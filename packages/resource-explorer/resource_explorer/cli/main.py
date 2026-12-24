@@ -1229,6 +1229,47 @@ def repair_link_database_servers(
     console.print(report.summary(), markup=False, highlight=False)
 
 
+@repair_app.command(name="move-saved-logins")
+def repair_move_saved_logins(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Say what would be moved; change nothing."),
+    former_host: list[str] = typer.Option(
+        [], "--former-host", help="Use this if the logins were saved on a computer or container with another name. Can be repeated."),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
+):
+    """Move saved database logins to the encryption key that is set now.
+
+    Covers databases, database servers and named logins. Prints names and counts, never a password. All of them are moved
+    or none; a login that cannot be moved is listed, and has to be entered again. Running it twice changes nothing more.
+
+    Before: copy the rows of the tables databases, db_servers and database_logins. That copy is the only way back:
+    removing the key later does not make the moved logins readable. Stop the web and worker processes, and give them the
+    same key as this command before starting them again.
+    """
+    from resource_explorer.credential_crypto import SERVER_REMOVAL_NOTE
+    from resource_explorer.credential_rekey import RekeyRefused, move_saved_logins
+    from resource_explorer.registry import ProjectRegistry
+
+    if not dry_run and not yes:
+        typer.confirm("Are the web and worker processes stopped, and are the tables databases, db_servers and "
+                      "database_logins copied? The copy is the only way back.", abort=True)
+    try:
+        report = move_saved_logins(ProjectRegistry(), dry_run=dry_run, former_hosts=tuple(former_host))
+    except RekeyRefused as exc:
+        console.print(str(exc), markup=False, highlight=False)
+        raise typer.Exit(1)
+    for words, rows in (("would move" if dry_run else "moved", report.moved), ("could not be moved", report.unreadable)):
+        for kind, name in rows:
+            console.print(f"  {words}: {kind} {name}", markup=False, highlight=False)
+    console.print(report.summary(), markup=False, highlight=False)
+    if report.unreadable:
+        console.print("Logins that could not be moved have to be entered again.", markup=False, highlight=False)
+    if any(kind == "database server" for kind, _ in report.unreadable):
+        console.print(SERVER_REMOVAL_NOTE, markup=False, highlight=False)
+    if report.moved and not dry_run:
+        console.print("Give the web and worker processes this same key, then start them. The way back is the copy of the "
+                      "rows made beforehand.", markup=False, highlight=False)
+
+
 @repair_app.command(name="set-github-url")
 def repair_set_github_url(
     slug: str = typer.Argument(help="Repo slug"),

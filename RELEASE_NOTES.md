@@ -123,6 +123,8 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 - **A survey you wrote may now be refused.** If several links with guards lead into the same step, Resource Explorer no
   longer runs the survey, and tells you which step and guards. It would not have followed those guards the way Egeria does.
   Give that step one incoming link, or use `Any` for all of them. The surveys that come with Resource Explorer are not affected.
+- **If you set an encryption key on an existing installation**, run `resource-explorer repair move-saved-logins` to move
+  the saved database logins to it. The configuration guide has the steps.
 - **Sign in before you run a survey definition from the command line**: `resource-explorer login`. Scripts that don't will
   stop with exit code 2.
 - **`POST /api/databases/{slug}/publish` is retired** and answers 410. Scripts should choose what to include, then use

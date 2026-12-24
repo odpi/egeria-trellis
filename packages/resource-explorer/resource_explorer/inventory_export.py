@@ -45,18 +45,29 @@ V1_NOTE = "v1 export (before TR-121): open_data datasets not included"
 RESOURCE_KINDS = SURVEYED_RESOURCE_TYPES
 
 
+#: Never exported. `logins_left_out` names the entries that have one.
+_LOGIN_FIELDS = frozenset({"db_password", "egeria_password", "github_token_encrypted"})
+
+
+def _logins_left_out(registry) -> list[dict]:
+    """The databases and servers whose login has to be entered again after a rebuild from this export."""
+    return [{"entity_type": kind, "slug": str(row.slug)}
+            for kind, rows in (("database", registry.list_databases()), ("server", registry.list_servers()))
+            for row in sorted(rows, key=lambda r: str(r.slug)) if row.credential_status in ("ok", "unreadable")]
+
+
 def _plain(obj: Any) -> Any:
-    """Best-effort conversion of a registry row to plain JSON-able data."""
+    """Best-effort conversion of a registry row to plain JSON-able data, without any saved login."""
     if obj is None or isinstance(obj, (str, int, float, bool)):
         return obj
     if is_dataclass(obj) and not isinstance(obj, type):
-        return {k: _plain(v) for k, v in asdict(obj).items()}
+        return {k: _plain(v) for k, v in asdict(obj).items() if k not in _LOGIN_FIELDS}
     if isinstance(obj, dict):
-        return {k: _plain(v) for k, v in obj.items()}
+        return {k: _plain(v) for k, v in obj.items() if k not in _LOGIN_FIELDS}
     if isinstance(obj, (list, tuple, set)):
         return [_plain(v) for v in obj]
     if hasattr(obj, "__dict__"):
-        return {k: _plain(v) for k, v in vars(obj).items() if not k.startswith("_")}
+        return {k: _plain(v) for k, v in vars(obj).items() if not k.startswith("_") and k not in _LOGIN_FIELDS}
     return str(obj)
 
 
@@ -107,6 +118,7 @@ def export_inventory(registry, *, generated_at: str = "") -> dict:
         "resources": resources,
         "orgs": _sorted_by(registry.list_groups(), "slug"),
         "servers": _sorted_by(registry.list_servers(), "slug"),
+        "logins_left_out": _logins_left_out(registry),
         "aliases": _sorted_by(registry.list_aliases(), "alias"),
         "investigations": investigations,
         # TR-121: the open-data datasets the investigations' members point at, as stored (only those: a dataset on a
@@ -205,7 +217,9 @@ def verify(payload: dict) -> list[str]:
 def notes(payload: dict) -> list[str]:
     """What an export that verifies does not hold (W-121-1): words for a reader, not problems."""
     if payload.get("format_version") != 1:
-        return []
+        left = payload.get("logins_left_out") or []
+        return ["database logins are left out; after a rebuild, enter them again for: "
+                + ", ".join(f"{e['entity_type']} {e['slug']}" for e in left)] if left else []
     members = sum(1 for inv in payload.get("investigations", []) for m in inv.get("members", [])
                   if m.get("entity_type") == OPEN_DATA_KIND)
     return [f"{V1_NOTE}; {members} open_data member(s) in it point at datasets it does not hold"]

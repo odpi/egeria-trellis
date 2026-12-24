@@ -152,6 +152,9 @@ class DatabaseServer:
     # None = never run, which is NOT the same as "ran and found nothing" ([]).
     last_run_at: str | None = None
     last_run_candidates: list[str] | None = None
+    # Derived on read, never stored: as `DatabaseEntity.credential_status`. "unreadable" = db_password is "" and MUST NOT
+    # be used to connect.
+    credential_status: str = "none"
 
 
 #: slugs already warned about this process (one WARNING per slug).
@@ -16081,8 +16084,13 @@ class ProjectRegistry:
     # ── database server management ────────────────────────────────────────────
 
     def register_server(self, server: DatabaseServer) -> None:
-        """Register a database server in the registry."""
+        """Register a database server in the registry. `server` carries the password as typed; it is encrypted here, as
+        `register_database` does."""
+        from resource_explorer.credential_crypto import encrypt_db_password
+
         data = asdict(server)
+        data["db_password"] = encrypt_db_password(data.get("db_password") or "")
+        data.pop("credential_status", None)
         data["slug"] = self._normalize_slug(data["slug"])
         data["status"] = data["status"] if isinstance(data["status"], str) else data["status"]
         # A new registration has never run; the INSERT leaves both columns NULL.
@@ -16145,10 +16153,42 @@ class ProjectRegistry:
             conn.execute("DELETE FROM databases WHERE server_slug = ?", (normalized,))
             conn.execute("DELETE FROM db_servers WHERE slug = ?", (normalized,))
 
+    def _server_password(self, d: dict) -> tuple[str, str]:
+        """(password, credential_status) of a db_servers row. A value that is not encrypted is encrypted in place, but only
+        while an administrator's key is set: without one the row is left as it is."""
+        from resource_explorer.credential_crypto import (
+            CREDENTIAL_NONE, CREDENTIAL_OK, CREDENTIAL_UNREADABLE, decrypt_db_password, encrypt_db_password,
+            is_encrypted, key_is_set,
+        )
+
+        stored, slug = d.get("db_password") or "", d.get("slug") or ""
+        if not stored:
+            return "", CREDENTIAL_NONE
+        if not is_encrypted(stored):
+            if key_is_set():
+                try:
+                    with self._conn() as conn:
+                        conn.execute("UPDATE db_servers SET db_password = ? WHERE slug = ? AND db_password = ?",
+                                     (encrypt_db_password(stored), slug, stored))
+                except (sqlite3.Error, OSError) as exc:      # the read still succeeds; the next one tries again
+                    log.warning("registry: the login of database server slug=%r was not encrypted: %s", slug,
+                                type(exc).__name__)
+            return stored, CREDENTIAL_OK
+        try:
+            return decrypt_db_password(stored), CREDENTIAL_OK
+        except ValueError as exc:
+            if f"server:{slug}" not in _UNREADABLE_LOGGED:
+                _UNREADABLE_LOGGED.add(f"server:{slug}")
+                log.warning("registry: stored credential for database server slug=%r is unreadable (%s)", slug,
+                            type(exc).__name__)
+            return "", CREDENTIAL_UNREADABLE
+
     def _row_to_server(self, row: sqlite3.Row) -> DatabaseServer:
-        """Convert a db_servers row to a DatabaseServer dataclass."""
+        """Convert a db_servers row to a DatabaseServer dataclass, its password decrypted. One that cannot be read leaves
+        the entry listed, with `credential_status` "unreadable" and no password."""
         import dataclasses
         d = dict(row)
+        d["db_password"], d["credential_status"] = self._server_password(d)
         d["status"] = ProjectStatus(d.get("status", "active"))
         raw = d.get("last_run_candidates")
         if raw is None or raw == "":
