@@ -471,6 +471,22 @@ def test_what_could_not_be_done_is_said_and_tried_again(db, egeria, trouble, wor
     assert egeria.press() == ("done", "2 glossary terms in Egeria")
 
 
+def test_a_link_made_and_not_read_back_is_kept_so_a_reject_withdraws_it(db, egeria, monkeypatch):
+    real = egeria.expert.get_related_metadata_elements
+
+    def fails_once_the_link_is_made(*a, **k):
+        if egeria.classifier.links:
+            raise RuntimeError("down")
+        return real(*a, **k)
+    monkeypatch.setattr(egeria.expert, "get_related_metadata_elements", fails_once_the_link_is_made)
+    outcome, said = egeria.press()
+    assert outcome == "partly sent" and "the link was sent, but could not be read back" in said and len(egeria.expert.rels) == 1
+    monkeypatch.setattr(egeria.expert, "get_related_metadata_elements", real)
+    say(db, EMAIL, "reject")
+    assert egeria.press() == ("done", "1 glossary term withdrawn")
+    assert [r["props"][sa.STATUS] for r in egeria.expert.rels.values()] == ["DEPRECATED"]
+
+
 def test_a_publish_that_could_not_check_keeps_what_is_needed_to_withdraw(db, egeria):
     egeria.press()
     egeria.columns = RuntimeError("down")
