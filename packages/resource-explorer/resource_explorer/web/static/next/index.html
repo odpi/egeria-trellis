@@ -79,10 +79,11 @@
 
   ::selection { background: rgb(var(--c-accent, 182 130 53) / 0.3); }
 
-  /* The intent strip must never wrap: a wider item reflows the whole row.
-     Scrolled horizontally instead, with the scrollbar out of the way. */
-  .no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
-  .no-scrollbar::-webkit-scrollbar { display: none; }
+  /* The stage bar wraps onto a second line, so no stage is ever past the window's edge (project owner, 2026-12-23).
+     Only a narrow window (the 780px block below) keeps it on one line, which scrolls with its scroll bar always drawn:
+     macOS hides one until something moves. `relative` on the bar keeps its hidden descriptions from widening the page. */
+  #intent-nav::-webkit-scrollbar { height: 6px; }
+  #intent-nav::-webkit-scrollbar-thumb { background: rgb(var(--c-rule-strong, 142 138 138)); border-radius: 5px; }
 
   /* Tables wider than the page: the sideways scroll bar is always drawn, so a cut-off last column reads as "more to
      the right" (macOS hides it until something moves). */
@@ -358,7 +359,8 @@
      anyone opened it. */
   @media (max-width: 780px) {
     #investigation-name, #investigation-scope { display: none; }
-    #intent-nav { overflow-x: auto; white-space: nowrap; }
+    #intent-nav { flex-wrap: nowrap; overflow-x: auto; }
+    #intent-nav > * { flex-shrink: 0; }
     #perspective-row { max-height: 2.4em; overflow: hidden; }
   }
 
@@ -487,10 +489,10 @@
   </header>
 
   <!-- ── Intent nav ────────────────────────────────────────────────────────
-       One row, never wrapping. Nine items: Investigation is the frame, not
-       an intent, so it leads and sits before the divider. -->
+       Wraps when the window is too narrow for one row; scrolls below 780px. Nine items:
+       Investigation is the frame, not an intent, so it leads and sits before the divider. -->
   <nav id="intent-nav"
-       class="no-scrollbar flex flex-nowrap items-center gap-[2px] overflow-x-auto whitespace-nowrap
+       class="relative flex flex-wrap items-center gap-[2px] whitespace-nowrap
               border-b border-chrome-line px-4 font-heading text-intent font-semibold"></nav>
 
   <!-- ── Perspective row ───────────────────────────────────────────────── -->

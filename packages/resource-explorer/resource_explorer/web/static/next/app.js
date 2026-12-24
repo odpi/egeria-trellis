@@ -1149,6 +1149,7 @@ export function renderIntentNav() {
     </span>`;
 
   renderWorkListNav();
+  showCurrentStage(nav);
 
   $('rfa-drawer-toggle').addEventListener('click', () => toggleRfaDrawer(state.selectedSlug || ''));
   $('back-to-start')?.addEventListener('click', () => backToStart());
@@ -1185,6 +1186,20 @@ export function renderIntentNav() {
       loadPane();
     });
   });
+}
+
+/** On a narrow window the stage bar scrolls sideways: bring the current stage into it when the stage or the window's
+ *  width changes, and otherwise leave the bar where the person scrolled it. Moves only the bar, never the page. */
+function showCurrentStage(nav) {
+  if (!nav.dataset.watched) {
+    nav.dataset.watched = '1';
+    window.addEventListener('resize', () => showCurrentStage(nav));
+  }
+  const now = `${state.view}|${state.stage}|${window.innerWidth}`;
+  if (nav.dataset.shown === now) return;
+  nav.dataset.shown = now;
+  const current = nav.querySelector(`button[data-stage="${state.stage}"]`);
+  if (current) nav.scrollLeft = current.offsetLeft - (nav.clientWidth - current.offsetWidth) / 2;
 }
 
 /** A stage's class, read from `STAGES` — the one place it is declared. */
