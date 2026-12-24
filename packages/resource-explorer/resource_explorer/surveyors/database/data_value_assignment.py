@@ -45,6 +45,12 @@ COMPARED = ("assignmentStatus", "confidence", "threshold", "method", "steward", 
 # Outcomes for one key
 ASSIGNED, ALREADY, UPDATED, DEPRECATED_NOW, ALREADY_DEPRECATED, NOTHING_TO_DEPRECATE = (
     "assigned", "already assigned", "updated to validated", "deprecated", "already deprecated", "nothing to deprecate")
+#: Left as Egeria has it: a link a person deprecated there (on a confirm), or one somebody else made (on a reject).
+LEFT_DEPRECATED, OTHERS_LINK = "left deprecated", "made by someone else"
+#: The statuses that take a link out of use. Resource Explorer only ever sets DEPRECATED.
+OUT_OF_USE = (DEPRECATED, "OBSOLETE")
+#: How the `source` of every link Resource Explorer makes on a database column begins.
+SOURCE_PREFIX = "SurveyReport::PostgreSQL::"
 
 
 class AssignmentFailed(RuntimeError):
@@ -198,6 +204,19 @@ def _status(entry: dict) -> str:
     return properties_of(entry).get("assignmentStatus", "")
 
 
+def _is_ours(entry: dict) -> bool:
+    """Whether Resource Explorer made this link: its method or its source says so."""
+    props = properties_of(entry)
+    return props.get("method") == METHOD or props.get("source", "").startswith(SOURCE_PREFIX)
+
+
+def _rel_of(entry: dict) -> str:
+    rel = str(entry.get("relationshipGUID") or "")
+    if not rel:
+        raise CouldNotCheck("an existing assignment carries no relationship GUID")
+    return rel
+
+
 # ── writing ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def _update_status(expert, rel_guid: str, *, column_guid: str, class_guid: str, status: str) -> Assignment:
@@ -214,12 +233,13 @@ def _update_status(expert, rel_guid: str, *, column_guid: str, class_guid: str, 
     return after
 
 
-def assign(designer, expert, *, column_guid: str, class_guid: str, properties: dict) -> dict:
-    """Make the column's assignment to the class VALIDATED, once. `{outcome, relationship_guid}`.
+def assign(designer, expert, *, column_guid: str, class_guid: str, properties: dict, withdrawn_here: str = "") -> dict:
+    """Make the column's assignment to the class VALIDATED, once. `{outcome, relationship_guid, existing, ours}`.
 
-    None exists: one create, read back against every property sent. One exists and is VALIDATED: nothing written. One
-    exists in another status: U1 to VALIDATED, read back. Several exist: the oldest is the one acted on (as
-    `egeria_link_once` does), and the count is reported."""
+    None exists: one create, read back against every property sent. One is VALIDATED: nothing written. One is DISCOVERED,
+    PROPOSED or IMPORTED: U1 to VALIDATED, read back. All are out of use (`OUT_OF_USE`): left alone, unless one is
+    DEPRECATED and is `withdrawn_here`, the link Resource Explorer's own record says it withdrew itself. Of several, the
+    oldest that fits is the one acted on, and the count is reported."""
     found = existing(expert, column_guid, class_guid)
     if not found:
         try:
@@ -231,28 +251,34 @@ def assign(designer, expert, *, column_guid: str, class_guid: str, properties: d
             raise AssignmentFailed("Egeria returned no relationship GUID for the assignment")
         got = read_assignment(expert, rel)
         check_read_back(got, column_guid=column_guid, class_guid=class_guid, expected=expected_strings(properties))
-        return {"outcome": ASSIGNED, "relationship_guid": rel, "existing": 0}
-    entry = found[0]
-    rel = str(entry.get("relationshipGUID") or "")
-    if not rel:
-        raise CouldNotCheck("an existing assignment carries no relationship GUID")
-    if _status(entry) == VALIDATED:
-        return {"outcome": ALREADY, "relationship_guid": rel, "existing": len(found)}
-    _update_status(expert, rel, column_guid=column_guid, class_guid=class_guid, status=VALIDATED)
-    return {"outcome": UPDATED, "relationship_guid": rel, "existing": len(found)}
+        return {"outcome": ASSIGNED, "relationship_guid": rel, "existing": 0, "ours": True}
+
+    def done(outcome: str, entry: dict) -> dict:
+        return {"outcome": outcome, "relationship_guid": _rel_of(entry), "existing": len(found), "ours": _is_ours(entry)}
+
+    if valid := [e for e in found if _status(e) == VALIDATED]:
+        return done(ALREADY, valid[0])
+    usable = [e for e in found if _status(e) not in OUT_OF_USE] or [
+        e for e in found if _status(e) == DEPRECATED and withdrawn_here and _rel_of(e) == withdrawn_here]
+    if not usable:
+        return done(LEFT_DEPRECATED, found[0])
+    _update_status(expert, _rel_of(usable[0]), column_guid=column_guid, class_guid=class_guid, status=VALIDATED)
+    return done(UPDATED, usable[0])
 
 
 def deprecate(expert, *, column_guid: str, class_guid: str) -> dict:
-    """Set the column's assignment to the class DEPRECATED (U1, read back). None exists: nothing written."""
+    """Set the assignment Resource Explorer made DEPRECATED (U1, read back). None exists, or somebody else made the one in
+    use: nothing written."""
     found = existing(expert, column_guid, class_guid)
     if not found:
         return {"outcome": NOTHING_TO_DEPRECATE, "relationship_guid": "", "existing": 0}
-    entry = found[0]
-    rel = str(entry.get("relationshipGUID") or "")
-    if not rel:
-        raise CouldNotCheck("an existing assignment carries no relationship GUID")
-    if _status(entry) == DEPRECATED:
-        return {"outcome": ALREADY_DEPRECATED, "relationship_guid": rel, "existing": len(found)}
+    in_use = [e for e in found if _status(e) not in OUT_OF_USE]
+    if not in_use:
+        return {"outcome": ALREADY_DEPRECATED, "relationship_guid": _rel_of(found[0]), "existing": len(found)}
+    ours = [e for e in in_use if _is_ours(e)]
+    if not ours:
+        return {"outcome": OTHERS_LINK, "relationship_guid": _rel_of(in_use[0]), "existing": len(found)}
+    rel = _rel_of(ours[0])
     _update_status(expert, rel, column_guid=column_guid, class_guid=class_guid, status=DEPRECATED)
     return {"outcome": DEPRECATED_NOW, "relationship_guid": rel, "existing": len(found)}
 

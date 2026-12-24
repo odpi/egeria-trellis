@@ -35,6 +35,12 @@ STAYS_WORDS = ("Confirming or rejecting records your verdict in Resource Explore
 
 # What Egeria holds for one key after a Publish (`EgeriaDatabaseSurveyor.publish_confirmed_data_classes`).
 SENT_VALIDATED, SENT_DEPRECATED, NOT_SENT, SEND_FAILED = "validated", "deprecated", "not_sent", "failed"
+#: Confirmed here, but a person deprecated the link in Egeria; and rejected here, but somebody else made the link.
+LEFT_ALONE, OTHERS_LINK = "left_alone", "others_link"
+#: The states a confirmed match is in when the next Publish has nothing to change for it.
+SETTLED = (SENT_VALIDATED, LEFT_ALONE)
+LEFT_ALONE_WORDS = "Someone deprecated this link in Egeria, so it is left alone. To use it again, change it in Egeria."
+OTHERS_LINK_WORDS = "Someone else linked it in Egeria, so it is left alone"
 
 
 #: A confirmed match whose column Egeria's cataloger has not listed yet: not a failure, it goes with a later Publish.
@@ -134,10 +140,24 @@ def _in_egeria(held: dict | None) -> dict | None:
     return held.get("in_egeria") or None
 
 
+def withdrawn_link(held: dict | None) -> str:
+    """The link Resource Explorer itself withdrew for a match and has not made valid again, or ''. A link found already
+    deprecated was withdrawn by a person."""
+    held = held or {}
+    if held.get("state") == SENT_DEPRECATED and held.get("outcome") == "deprecated":
+        return str(held.get("relationship_guid") or "")
+    return str(held.get("withdrawn_link") or "")
+
+
 def still_held(before: dict | None, now: dict) -> dict:
     """What to keep for a match after a Publish that left `now`. A match in Egeria stays so when this Publish could not
     send it again: not sending changes nothing there. Where the new word has to show (its column is gone, or the write
-    failed) the assignment's GUIDs stay with it, so a later reject still withdraws it."""
+    failed) the assignment's GUIDs stay with it, so a later reject still withdraws it. That Resource Explorer withdrew the
+    link itself is kept until the link is valid again, and that a person did is kept while Egeria can't be asked."""
+    if (link := withdrawn_link(before)) and now["state"] in (NOT_SENT, SEND_FAILED, SENT_DEPRECATED):
+        now = {**now, "withdrawn_link": link}
+    if (before or {}).get("state") == LEFT_ALONE and now["state"] == NOT_SENT and not now.get("column_gone"):
+        return {**before, "last_try": {"at": now.get("at"), "why": now.get("why")}}
     link = _in_egeria(before)
     if link is None or now["state"] not in (NOT_SENT, SEND_FAILED):
         return now
@@ -171,6 +191,8 @@ def egeria_words(verdict: dict | None, sent: dict | None, blocked: str = "") -> 
     if choice == CONFIRM:
         if state == SENT_VALIDATED:
             return "assigned in Egeria (validated)"
+        if state == LEFT_ALONE:
+            return LEFT_ALONE_WORDS
         if blocked:
             return blocked
         if state == NOT_SENT and not sent.get("match_again"):     # that reason ended with the newer match run
@@ -180,6 +202,10 @@ def egeria_words(verdict: dict | None, sent: dict | None, blocked: str = "") -> 
             return f"publish failed: {sent.get('why') or 'no reason recorded'} · tried again on the next Publish"
         return "goes with the next Publish"
     if choice == REJECT:
+        if state == OTHERS_LINK or (state == SENT_VALIDATED and sent.get("ours") is False):
+            return OTHERS_LINK_WORDS
+        if state == LEFT_ALONE:
+            return "deprecated in Egeria"
         if state == SENT_VALIDATED:
             return "withdrawn in Egeria on the next Publish"
         if state == SENT_DEPRECATED:
@@ -268,7 +294,7 @@ def send_plan(registry, slug: str, *, proposals=None, verdicts=None, sent=None) 
     to_deprecate = []
     for k, ev in verdicts.items():
         held = _in_egeria(sent.get(k))
-        if ev.get("choice") == REJECT and held:
+        if ev.get("choice") == REJECT and held and held.get("ours") is not False:       # somebody else's link stays
             path, cls = split_key(k)
             to_deprecate.append({"key": k, "path": path, "data_class_qn": cls,
                                  "data_class_guid": str(held.get("class_guid") or ""),
@@ -301,11 +327,11 @@ def match_again(registry, slug: str) -> dict | None:
 def _to_change(registry, slug: str) -> tuple[str, list[dict], list[dict]]:
     sent = sent_state(registry, slug)
     run, to_validate, to_deprecate = send_plan(registry, slug, sent=sent)
-    return run, [p for p in to_validate if (sent.get(p["key"]) or {}).get("state") != SENT_VALIDATED], to_deprecate
+    return run, [p for p in to_validate if (sent.get(p["key"]) or {}).get("state") not in SETTLED], to_deprecate
 
 
 def step_outcome(proof: dict) -> tuple[str, str]:
-    """(state, words) of one Publish's matches: "done", "skipped" (nothing went, some wait) or `PARTLY_SENT`."""
+    """(state, words) of one Publish's matches: "done", "skipped" (nothing went: some wait or were left alone) or `PARTLY_SENT`."""
     from resource_explorer.single_publish import PARTLY_SENT
 
     rows = proof.get("results") or []
@@ -319,7 +345,12 @@ def step_outcome(proof: dict) -> tuple[str, str]:
         words.append(f"{n} confirmed data-class match{'es' if n != 1 else ''} in Egeria")
     if n := sum(1 for r in rows if r["state"] == SENT_DEPRECATED):
         words.append(f"{n} withdrawn")
+    left = [r for r in rows if r["state"] in (LEFT_ALONE, OTHERS_LINK)]
+    if n := sum(1 for r in left if r["state"] == LEFT_ALONE):
+        words.append(f"{n} left alone: deprecated in Egeria")
+    if n := sum(1 for r in left if r["state"] == OTHERS_LINK):
+        words.append(f"{n} left alone: linked by someone else in Egeria")
     if later:
         words.append(f"{len(later)} {NEWER_RUN_WORDS if later[0].get('newer_run') else WAITING_WORDS}")
-    went = len(rows) - len(later) - len(bad)
+    went = len(rows) - len(later) - len(bad) - len(left)
     return (PARTLY_SENT if bad else "done" if went else "skipped"), " · ".join(words) or "nothing to publish"

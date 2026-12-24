@@ -540,3 +540,13 @@ test('a server without the publish routes draws no Publish band (the module stil
   const t = await setUp(ROWS());
   assert.equal(t.slot.querySelector('[data-qc-publish]'), null);
 });
+
+test('a rule someone deprecated in Egeria is said before a press, on its row, and once after it', async () => {
+  const { publishPreviewWords, publishResultWords, ruleCueHtml } = await import('/static/next/stages/quality-checks.js');
+  const LEFT = '1 left alone: deprecated in Egeria';
+  const ROW = 'Someone deprecated this rule in Egeria, so it is left alone. To use it again, change it in Egeria.';
+  assert.equal(publishPreviewWords(preview({ to_publish: 0, unchanged: 2, left_alone: 1, words: `2 unchanged · ${LEFT}` })), `2 unchanged · ${LEFT}`);
+  assert.equal(publishResultWords({ state_words: `published · ${LEFT}`, counts: { unchanged: 2, left_alone: 1 } }), `published · ${LEFT} · 2 unchanged`);
+  const cue = ruleCueHtml({ check_key: 'k' }, { outcomes: new Map([['k', { state: 'left_alone', words: ROW }]]) });
+  assert.ok(cue.includes(ROW) && !cue.includes('text-state-warn'), 'not shown as a failure');
+});

@@ -993,7 +993,7 @@ def _database(registry, slug: str) -> dict:
                     unread.append("what has been published")
                 else:
                     to_send = sum(1 for k in confirmed
-                                  if (sent.get(k) or {}).get("state") != db_review.SENT_VALIDATED)
+                                  if (sent.get(k) or {}).get("state") not in db_review.SETTLED)
                     if to_send:
                         needs.append(_need(to_send, "confirmed data class to publish", "confirmed data classes to publish",
                                            _link("db", slug, section="publish")))

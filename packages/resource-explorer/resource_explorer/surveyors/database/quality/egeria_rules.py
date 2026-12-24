@@ -65,6 +65,9 @@ ODCS_METRIC = {"Required": "nullValues", "Unique": "duplicateValues", "Required_
 # Proof-row outcomes. PUBLISHED_OUTCOMES are the ones that mean "a rule of RE's is live in Egeria".
 CREATED, ADOPTED, UPDATED, UNCHANGED, REACTIVATED = "created", "adopted", "updated", "unchanged", "reactivated"
 EDITED_IN_EGERIA = "edited_in_egeria"
+#: A person deprecated the rule in Egeria. Not one of PUBLISHED_OUTCOMES, but the check run still reads the rule.
+LEFT_ALONE = "left_alone"
+LEFT_ALONE_SHORT = "left alone: deprecated in Egeria"
 RETIRED = "retired"
 UNVERIFIED, REFUSED, DUPLICATE, NAME_TAKEN = "unverified", "refused", "duplicate", "name_taken"
 MISSING_IN_EGERIA, NOT_IN_EGERIA, UNREADABLE = "missing_in_egeria", "not_in_egeria", "unreadable"
@@ -76,6 +79,7 @@ OUTCOME_WORDS = {
     UPDATED: "in Egeria · updated · read back", UNCHANGED: "in Egeria · DataQualityRule · read back",
     REACTIVATED: "in Egeria · reactivated · read back",
     EDITED_IN_EGERIA: "edited in Egeria · Egeria's threshold is used",
+    LEFT_ALONE: "Someone deprecated this rule in Egeria, so it is left alone. To use it again, change it in Egeria.",
     RETIRED: "retired in Egeria", UNVERIFIED: "unverified", REFUSED: "refused by Egeria",
     DUPLICATE: "not published · two rules hold this name in Egeria",
     NAME_TAKEN: "not published · another element holds this name in Egeria",
@@ -267,6 +271,33 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def _detail(proof: dict | None) -> dict:
+    detail = (proof or {}).get("detail_json")
+    return detail if isinstance(detail, dict) else {}
+
+
+def _retired_here(proof: dict | None) -> str:
+    """The rule Resource Explorer's own last record says it retired itself, or ''."""
+    if (proof or {}).get("outcome") == RETIRED and not _detail(proof).get("already_deprecated"):
+        return proof.get("rule_guid") or ""
+    return _detail(proof).get("retired_here") or ""
+
+
+def _left_alone(proof: dict | None) -> str:
+    """The rule a Publish left alone because a person deprecated it, or ''."""
+    if (proof or {}).get("outcome") == LEFT_ALONE:
+        return proof.get("rule_guid") or ""
+    return _detail(proof).get("left_alone") or ""
+
+
+def _keep_who_withdrew(proof: dict | None, row: dict) -> None:
+    """A press that did not get as far as the rule must not lose who withdrew it: the next one needs it, and so does the
+    check run."""
+    if row["outcome"] in (UNREADABLE, UNVERIFIED, NOT_IN_EGERIA, REFUSED):
+        kept = {"retired_here": _retired_here(proof), "left_alone": _left_alone(proof)}
+        row["detail_json"] = {**row["detail_json"], **{k: v for k, v in kept.items() if v}}
+
+
 def _differs(read: RuleRead, props: dict, fields: Iterable[str]) -> list[str]:
     out = []
     for f in fields:
@@ -305,6 +336,7 @@ def publish_rules(actions: list[RuleAction], gateway: RuleGateway, *, slug: str,
         except RuleGatewayError as exc:
             row.update(outcome=UNREADABLE if not row["outcome"] else row["outcome"],
                        detail_json={**row["detail_json"], "error": str(exc)[:400]})
+        _keep_who_withdrew(action.proof, row)
         rows.append(row)
     return rows
 
@@ -344,14 +376,20 @@ def _publish_one(action: RuleAction, gateway: RuleGateway, row: dict, qn: str) -
         outcome = CREATED
     else:
         guid = current.guid
+        reactivate = current.properties.get("contentStatus") == DEPRECATED
+        if reactivate and _retired_here(proof) != guid:
+            # Withdrawn by a person in Egeria: nothing is written, and accepting the check again does not override it.
+            row.update(rule_guid=guid, outcome=LEFT_ALONE, read_at=_now(), re_proof_hash=proof.get("re_proof_hash") or "",
+                       detail_json={**({"sent": sent_before} if sent_before else {}),
+                                    "updated_by": current.updated_by, "update_time": current.update_time})
+            return
         edited = _differs(current, sent_before, COMPARED_FIELDS) if sent_before else []
-        if edited and current.properties.get("contentStatus") != DEPRECATED:
+        if edited and not reactivate:
             row.update(rule_guid=guid, outcome=EDITED_IN_EGERIA, read_at=_now(),
                        detail_json={"sent": sent_before, "fields": edited, "egeria": compared(current.properties),
                                     "updated_by": current.updated_by, "update_time": current.update_time})
             _link(gateway, action, guid, row)
             return
-        reactivate = current.properties.get("contentStatus") == DEPRECATED
         if reactivate or _differs(current, props, VERIFIED_FIELDS) or \
                 (proof.get("re_proof_hash") and proof.get("re_proof_hash") != row["re_proof_hash"]):
             gateway.update(guid, props)
@@ -390,7 +428,9 @@ def _retire(action: RuleAction, gateway: RuleGateway, row: dict) -> None:
     if current is None:
         row.update(outcome=MISSING_IN_EGERIA, read_at=_now(), detail_json={"why": "already gone from Egeria"})
         return
-    if current.properties.get("contentStatus") != DEPRECATED:
+    if current.properties.get("contentStatus") == DEPRECATED:
+        row["detail_json"]["already_deprecated"] = True         # a person withdrew it, not this press
+    else:
         gateway.update(guid, {"class": PROPERTIES_CLASS, "typeName": TYPE_NAME, "contentStatus": DEPRECATED})
     unlinked = []
     for element in (action.element_guid, action.asset_guid):
@@ -411,20 +451,27 @@ def _retire(action: RuleAction, gateway: RuleGateway, row: dict) -> None:
 
 # ── the run step's view of published rules ───────────────────────────────────
 
+def _rule_to_read(proof: dict) -> str:
+    """The rule a check run has to read for this proof row: one of RE's that is live, or one left alone. '' for none."""
+    return (proof.get("rule_guid") or "" if proof.get("outcome") in PUBLISHED_OUTCOMES else "") or _left_alone(proof)
+
+
 def rules_for_run(proofs: dict[str, dict], read) -> dict[str, dict]:
     """{check_key: {"rule_guid", "source", "properties"|None, "note"}} for every check whose latest proof row says
     a rule of RE's is live. `read(guid)` returns a RuleRead, None (gone) or raises RuleGatewayError (unreadable).
+    A rule left alone because a person deprecated it is read too, and stays deprecated when Egeria cannot be read.
     `source`: `egeria` (read now), `local_cache` (Egeria could not be read: the run uses the verdict and says so),
     or `missing` (the rule is gone: the run does not run that check)."""
     out: dict[str, dict] = {}
     for key, proof in proofs.items():
-        if proof.get("outcome") not in PUBLISHED_OUTCOMES or not proof.get("rule_guid"):
+        guid = _rule_to_read(proof)
+        if not guid:
             continue
-        guid = proof["rule_guid"]
         try:
             got = read(guid)
         except RuleGatewayError as exc:
-            out[key] = {"rule_guid": guid, "source": "local_cache", "properties": None,
+            out[key] = {"rule_guid": guid, "source": "local_cache",
+                        "properties": {"contentStatus": DEPRECATED} if _left_alone(proof) else None,
                         "note": f"rules read from local cache: {exc}"[:300]}
             continue
         if got is None or got.type_name != TYPE_NAME:
@@ -615,6 +662,7 @@ def summarize(rows: list[dict]) -> dict:
     parts = [f"{counts[k]} {w}" for k, w in (
         (CREATED, "new"), (ADOPTED, "adopted"), (UPDATED, "changed"), (REACTIVATED, "reactivated"),
         (UNCHANGED, "unchanged"), (RETIRED, "retired"), (EDITED_IN_EGERIA, "edited in Egeria, left as Egeria has it"),
+        (LEFT_ALONE, LEFT_ALONE_SHORT),
     ) if counts.get(k)]
     trouble = [f"{counts[k]} {OUTCOME_WORDS[k]}" for k in (
         NOT_IN_EGERIA, MISSING_IN_EGERIA, UNVERIFIED, REFUSED, DUPLICATE, NAME_TAKEN, UNREADABLE) if counts.get(k)]
@@ -653,6 +701,8 @@ def publish_state(counts: dict[str, int]) -> dict:
         state, words = "nothing_published", "nothing published"
     else:
         state, words = "nothing_to_publish", "nothing to publish"
+    if left := counts.get(LEFT_ALONE, 0):
+        words += f" · {left} {LEFT_ALONE_SHORT}"
     if trouble:
         words += f" · {trouble} could not be published"
     return {"state": state, "state_words": words}
@@ -743,7 +793,7 @@ def read_rules_for_run(registry, slug: str, gateway_factory=egeria_gateway) -> d
     """The run step's rules: None when no check has a published rule (every check runs `unpublished`). When the
     gateway cannot even be built, every published check runs from its verdict as `local_cache`, labelled."""
     proofs = registry.latest_quality_rule_proofs(slug)
-    if not any(p.get("outcome") in PUBLISHED_OUTCOMES and p.get("rule_guid") for p in proofs.values()):
+    if not any(_rule_to_read(p) for p in proofs.values()):
         return None
     try:
         gateway = gateway_factory()
@@ -766,7 +816,8 @@ def rule_states(registry, slug: str) -> dict:
     verdicts = registry.get_quality_verdicts(slug)
     proofs = registry.latest_quality_rule_proofs(slug)
     out: dict[str, dict] = {}
-    tally = {"accepted": 0, "to_publish": 0, "to_retire": 0, "waiting": 0, "unchanged": 0, "edited": 0, "retry": 0}
+    tally = {"accepted": 0, "to_publish": 0, "to_retire": 0, "waiting": 0, "unchanged": 0, "edited": 0, "retry": 0,
+             "left_alone": 0}
     for key, verdict in sorted(verdicts.items()):
         proof = proofs.get(key)
         state = (proof or {}).get("outcome") or ""
@@ -794,6 +845,8 @@ def rule_states(registry, slug: str) -> dict:
                     tally["waiting"] += 1
                 elif state == EDITED_IN_EGERIA:
                     tally["edited"] += 1
+                elif state == LEFT_ALONE:
+                    tally["left_alone"] += 1
                 elif state in PUBLISHED_OUTCOMES:
                     tally["unchanged"] += 1
                 elif state == MISSING_IN_EGERIA:
@@ -817,6 +870,7 @@ def preview_words(tally: dict) -> str:
     parts = [(tally["to_publish"], "to publish"), (tally["to_retire"], "to retire"),
              (tally["waiting"], "waiting for Contents (schema not committed)"), (tally["unchanged"], "unchanged"),
              (tally["edited"], "edited in Egeria, left as Egeria has it"),
+             (tally["left_alone"], LEFT_ALONE_SHORT),
              (tally["retry"], "not published last time, will be tried again")]
     said = " · ".join(f"{n} {w}" for n, w in parts if n)
     if not tally["accepted"] and not said:
