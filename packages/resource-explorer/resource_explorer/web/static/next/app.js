@@ -7216,13 +7216,15 @@ export function openAnalysisOverrideDialog(row, slug, onGo, opts = {}) {
       <span>remember for this session</span>
     </label>
     <div class="text-caveat text-ink-muted">Used for this run only; never written to the registry. It is forgotten when this tab reloads.</div>
+    ${opts.onSaved ? `<div class="mt-s2 max-w-[70ch] text-caveat text-state-warn" data-run-override-save-note>Saving instead
+      replaces the login everyone uses for this database, including its schedules and Egeria's own surveys.</div>` : ''}
     <div data-run-override-error class="text-caveat text-state-warn"></div>
-    <div class="mt-s3 flex gap-s3 border-t border-rule pt-s2">
+    <div class="mt-s3 flex flex-wrap gap-s3 border-t border-rule pt-s2">
       <button type="button" data-act="go"
-        class="cursor-pointer rounded-sm border border-accent px-2 py-[2px] text-accent-ink">Run once</button>
+        class="cursor-pointer rounded-sm border border-accent px-2 py-[2px] text-accent-ink">Use for this run only</button>
       ${opts.onSaved ? `<button type="button" data-act="save"
         title="Tests this login, then saves it for this database in place of the stored one. If the database refuses it, nothing is saved."
-        class="cursor-pointer rounded-sm border border-rule-strong px-2 py-[2px] text-ink">Save for this database, then run</button>` : ''}
+        class="cursor-pointer rounded-sm border border-rule-strong px-2 py-[2px] text-ink">Replace everyone's login, then run</button>` : ''}
       <button type="button" data-act="close"
         class="cursor-pointer bg-transparent text-ink-muted underline">Cancel</button>
     </div>`;

@@ -736,7 +736,7 @@ def _legacy_egeria_header(registry, slug: str) -> dict:
 def _known_before(registry, slug: str, declared_at: str) -> tuple[set, set, str]:
     """Schema names and `schema.table` keys that a COMPLETE survey measured at or
     before `declared_at`: the newest native survey of that time, and the newest
-    local snapshot of that time. A node in here existed when the scope was
+    local snapshot each login had made by that time. A node in here existed when the scope was
     declared, whatever the baseline's own (possibly thin) source could see.
 
     The third value is a read error ('' when the reads worked). A failed read is
@@ -755,7 +755,13 @@ def _known_before(registry, slug: str, declared_at: str) -> tuple[set, set, str]
                 "SELECT MAX(surveyed_at) AS at FROM database_tables WHERE database_slug = ? "
                 "AND surveyed_at <= ?", (registry._normalize_slug(slug), declared_at[:19] + "z")).fetchone()
         at = (dict(row).get("at") if row else "") or ""
-        if at:
+        # Each login sees its own part of the database: the newest look of EVERY login counts, not only the newest look.
+        from resource_explorer.survey_logins import logins
+        newest: dict[str, str] = {}
+        for (when, _), who in logins(registry, slug).items():
+            if when[:19] <= declared_at[:19]:
+                newest[who] = max(when, newest.get(who, ""))
+        for at in sorted({at, *newest.values()} - {""}):
             for r in registry.query_detail_rows("database_tables", slug, at):
                 if r.get("schema_name") and not _is_system(r["schema_name"]):
                     schemas.add(r["schema_name"])
@@ -975,6 +981,20 @@ def build_scope_view(registry, slug: str, *, tree: dict | None = None,
     base_tables = set(base_keys.get("tables") or [])
 
     before: dict[str, tuple[set, set, str]] = {}
+    local_at = str(resolved["local"].get("surveyed_at") or "")
+    first_look: dict[str, bool] = {}
+
+    def _first_look_by_its_login(declared: str) -> bool:
+        """Was the local survey made with a login that had never surveyed this database before the declaration? What only
+        such a survey shows may have been there all along, unseen by the logins before it (`survey_logins`)."""
+        if "k" not in first_look:
+            from resource_explorer.survey_logins import logins
+
+            made_with = logins(registry, slug)
+            login = next((who for (at, _), who in made_with.items() if at == local_at), "")
+            first_look["k"] = bool(login) and not any(
+                who == login and at[:19] <= declared for (at, _), who in made_with.items())
+        return first_look["k"]
 
     def _existed_then(base: dict, key: str, is_table: bool) -> bool:
         """Was it in ANY complete survey taken before the declaration? Computed
@@ -997,6 +1017,8 @@ def build_scope_view(registry, slug: str, *, tree: dict | None = None,
             return False
         declared = str(base.get("declared_at") or "")[:19]
         if not (declared and node_at and str(node_at)[:19] > declared):
+            return False
+        if str(node_at)[:19] == local_at[:19] and _first_look_by_its_login(declared):
             return False
         existed = _existed_then(base, key, is_table)
         if _earlier_unreadable():

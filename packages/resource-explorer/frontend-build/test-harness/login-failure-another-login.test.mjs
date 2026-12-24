@@ -10,6 +10,7 @@ ensureLoaderRegistered();
 globalThis.location = window.location;
 globalThis.getComputedStyle = window.getComputedStyle.bind(window);
 const app = await import('/static/next/app.js');
+const cred = await import('/static/next/credential-change.js');
 const ns = await import('/static/next/stages/native-surveys.js');
 const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
@@ -42,6 +43,23 @@ test('without a refused login the dialog has no save choice', () => {
   const d = open({});
   assert.equal(d.querySelector('[data-act="save"]'), null);
   assert.equal(d.querySelector('[data-run-override-failure]'), null);
+});
+
+test('one run is the first and highlighted choice; saving says before the press that it replaces everyone\'s login', () => {
+  const d = open({ failure: WORDS, onSaved: () => {} });
+  const [first, second] = [...d.querySelectorAll('[data-act="go"], [data-act="save"]')];
+  assert.equal(text(first), 'Use for this run only');
+  assert.match(first.className, /border-accent/);
+  assert.equal(text(second), "Replace everyone's login, then run");
+  assert.doesNotMatch(second.className, /border-accent/);
+  assert.match(text(d.querySelector('[data-run-override-save-note]')),
+    /replaces the login everyone uses for this database, including its schedules and Egeria's own surveys\./);
+  assert.equal(open({}).querySelector('[data-run-override-save-note]'), null, 'nothing about saving where it is not offered');
+});
+
+test('changing the stored login says the same', () => {
+  const d = draw(cred.credentialChangeHtml({ slug: 'shop', db_user: 'erin' }));
+  assert.match(text(d), /This replaces the login everyone uses for this database, including its schedules and Egeria's own surveys\./);
 });
 
 test('once: the login goes to the run and nothing is saved', () => {
