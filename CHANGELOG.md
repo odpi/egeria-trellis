@@ -111,6 +111,8 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 - **Surveys keep one history for each measure** in Egeria, updated by later surveys (#1201, #1202, #1206).
 - **Plain wording throughout**, one name for each kind of resource, and questions in a reader's words (#1153, #1208,
   #1241, #1244, #1314).
+- **When no sign-in key is set, the app makes one and keeps it** (Resource Explorer and Egeria Advisor), in a file only its
+  own user can read. `TRELLIS_KEY_DIR` says where. Resource Explorer's agent service uses the same key as its web pages.
 - **Commands that run a survey definition need you to sign in** (`resource-explorer login`) (#1129).
 - **Resource Explorer does not run a survey in which several links with guards lead into one step.** It says so before the
   first step, naming the step and its guards, and offers Egeria's own run where there is one. One link into a step, with

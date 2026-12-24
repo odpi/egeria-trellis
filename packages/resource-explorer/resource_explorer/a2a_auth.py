@@ -64,6 +64,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import secrets
 import threading
 import time
 from collections.abc import Callable
@@ -119,7 +120,7 @@ class A2AAuthSettings:
         from trellis_auth import AuthConfig
 
         return AuthConfig(
-            jwt_secret=self.jwt_secret or "unset-a2a-secret",
+            jwt_secret=self.jwt_secret or secrets.token_hex(32),     # none: a key nothing was ever signed with
             jwt_algorithm=self.jwt_algorithm,
             portal_secret=self.portal_secret,
             egeria_view_server=self.egeria_view_server,
@@ -138,18 +139,16 @@ def _env_flag(name: str, default: bool = False) -> bool:
 def settings_from_env() -> A2AAuthSettings:
     """Resolve the role's auth settings from the environment + RE's config.
 
-    `RE_JWT_SECRET` is the app's own; `TRELLIS_JWT_SECRET` is the workspace-wide
-    fallback so a deployment that runs RE and EA behind one Portal can set one
-    secret. Neither has a default — a generated-per-boot secret would make
-    tokens silently stop working across a restart, and a hardcoded one would be
-    worse than no auth because it would look like auth.
+    The two secrets are the web role's own (`auth.jwt_secret()`, `auth.portal_secret()`), so a session made by the
+    sign-in form is good here too, and a secret set only in `.env` is seen by both.
     """
+    from resource_explorer.auth import jwt_secret, portal_secret
     from resource_explorer.config import get_config
 
     cfg = get_config()
     return A2AAuthSettings(
-        jwt_secret=os.getenv("RE_JWT_SECRET") or os.getenv("TRELLIS_JWT_SECRET") or "",
-        portal_secret=os.getenv("RE_PORTAL_SECRET") or os.getenv("TRELLIS_PORTAL_SECRET") or "",
+        jwt_secret=jwt_secret(),
+        portal_secret=portal_secret(),
         allow_anonymous=_env_flag("A2A_ALLOW_ANONYMOUS", False),
         egeria_view_server=cfg.egeria.view_server,
         egeria_platform_url=cfg.egeria.platform_url,

@@ -72,7 +72,8 @@ The cards carry no project data.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `RE_JWT_SECRET` / `TRELLIS_JWT_SECRET` | unset | HS256 secret for verifying trellis app JWTs. Unset means only raw Egeria tokens are accepted, and the role says so at startup. |
+| `RE_JWT_SECRET` / `TRELLIS_JWT_SECRET` | unset | HS256 secret for verifying trellis app JWTs. Unset, the key Resource Explorer makes and keeps is used, the same one as for the web role. |
+| `TRELLIS_KEY_DIR` | `~/.config/trellis` | The folder that key is kept in. Use the same one for the web and agent roles. |
 | `RE_PORTAL_SECRET` / `TRELLIS_PORTAL_SECRET` | unset | Shared secret with the Egeria Portal, for the SSO exchange. |
 | `A2A_ALLOW_ANONYMOUS` | `false` | `true` restores the pre-2026-09-04 no-auth behaviour. **Local development only** — the role logs a warning at startup naming what it gives up. |
 | `A2A_PUBLIC_URL` | `http://<host>:<port>` | The URL published *in the cards*. Set it whenever the bind address is not the reachable address — a container binding `0.0.0.0` would otherwise advertise a card nobody can follow. |

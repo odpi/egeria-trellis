@@ -34,8 +34,6 @@ requires an authenticated identity with no config fallback.
 """
 from __future__ import annotations
 
-import logging
-import os
 from typing import Any, Dict, Optional
 
 from pydantic import Field
@@ -50,9 +48,8 @@ from trellis_auth import exchange_portal_token as _exchange_portal_token
 from trellis_auth import get_current_user as _get_current_user
 from trellis_auth import login_with_password as _login_with_password
 from trellis_auth import validate_egeria_token as _validate_egeria_token
+from trellis_auth.kept_key import kept_key
 
-log = logging.getLogger(__name__)
-_DERIVED_SECRET_WARNED = False
 
 __all__ = [
     "APP_NAME",
@@ -124,8 +121,8 @@ class _AuthSecretsConfig(BaseSettings):
     pydantic-settings (and therefore `.env`) entirely — the only settings in
     the package that did. That is exactly the bug shape `config.py` documents
     twice over (`_ENV_FILES`'s own comment, ~line 14): a value set only in
-    `.env` was silently invisible, no error, just a fallback (a derived
-    per-host JWT secret, or Portal SSO silently and wrongly "disabled").
+    `.env` was silently invisible, no error, just a fallback (another
+    JWT secret, or Portal SSO silently and wrongly "disabled").
     Found live 2026-09-06 on an install where the operator set RE_JWT_SECRET
     in `.env`, restarted, and the log still said neither var was set.
 
@@ -158,6 +155,7 @@ class _AuthSecretsConfig(BaseSettings):
     """
     re_jwt_secret: str = Field(default="", alias="RE_JWT_SECRET")
     trellis_jwt_secret: str = Field(default="", alias="TRELLIS_JWT_SECRET")
+    trellis_key_dir: str = Field(default="", alias="TRELLIS_KEY_DIR")
     re_portal_secret: str = Field(default="", alias="RE_PORTAL_SECRET")
     trellis_portal_secret: str = Field(default="", alias="TRELLIS_PORTAL_SECRET")
     # Kept as a raw string, not `int`: an unparsable RE_JWT_TTL_HOURS must
@@ -193,28 +191,14 @@ def jwt_secret() -> str:
     must agree, or a token minted by the login form would be rejected by the
     agent surface in the same process.
 
-    The fallback derives a stable secret from the hostname, matching EA. It
-    means tokens survive a process restart but not a machine migration, which
-    is the right trade for a single-host dev checkout and is loudly logged so
-    a real deployment sets the variable.
+    With neither set, RE makes a key of its own and keeps it (`trellis_auth.kept_key`), the same one for every RE process.
+    If it cannot, `KeyUnavailable` stops the start and says what to set.
     """
     secrets = _auth_secrets()
-    secret = secrets.re_jwt_secret or secrets.trellis_jwt_secret
-    if secret:
-        return secret
-    import hashlib
-
-    machine = os.environ.get("HOSTNAME", "resource-explorer-local")
-    global _DERIVED_SECRET_WARNED
-    if not _DERIVED_SECRET_WARNED:
-        # Once per process: this runs on every request that touches auth, and
-        # the same line repeated per request buried the useful log lines.
-        _DERIVED_SECRET_WARNED = True
-        log.warning(
-            "auth: neither RE_JWT_SECRET nor TRELLIS_JWT_SECRET is set — deriving a "
-            "per-host secret. Sessions will not survive a move to another machine."
-        )
-    return hashlib.sha256(f"resource-explorer-{machine}".encode()).hexdigest()
+    for secret in (secrets.re_jwt_secret, secrets.trellis_jwt_secret):
+        if secret.strip():
+            return secret
+    return kept_key(APP_NAME, secrets.trellis_key_dir)
 
 
 def portal_secret() -> str:

@@ -8,11 +8,9 @@
 # is the part neither of those does -- getting the secrets right before
 # anything starts, and saying what is missing instead of failing later.
 #
-# Why the secrets matter enough to warrant a script: both apps derive a JWT
-# secret from the hostname when none is configured. That is not an error and
-# nothing logs a failure -- sessions simply stop being portable, and under
-# Docker the hostname is per-container, so every restart silently invalidates
-# every session. Two separate instances of exactly this were found on
+# Why the secrets matter enough to warrant a script: with none configured, each
+# app makes a sign-in key of its own and keeps it, so one sign-in does not work
+# in all of them, and Studio does not start. Two separate instances of exactly this were found on
 # 2026-09-06: RE read its secrets in a way that bypassed .env entirely, and EA
 # read ADVISOR_JWT_SECRET while the compose overlay set TRELLIS_JWT_SECRET.
 # Both are fixed; this script exists so the configuration cannot silently go
@@ -84,9 +82,9 @@ Other:
                       fails), report, stop them all, and exit 0 only if every
                       one started. For CI and for "does it come up?".
   --no-preflight      Skip the Egeria/Postgres/Ollama/port checks.
-  --no-init-secrets   Do not create missing JWT secrets. The apps still start;
-                      they derive a per-hostname secret, so sessions will not
-                      survive a move or a container restart.
+  --no-init-secrets   Do not create missing JWT secrets. RE and EA still
+                      start, each with a sign-in key it makes and keeps, so
+                      one sign-in does not work in both.
   -h, --help          This text.
 
 Starting (native):
