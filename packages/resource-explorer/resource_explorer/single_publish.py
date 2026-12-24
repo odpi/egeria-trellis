@@ -76,6 +76,8 @@ def goes_out(registry, entity_type: str, slug: str, viewer: str) -> dict:
             "data_values": values[0],
             # Glossary terms confirmed (or, on a database, withdrawn) since the last Publish.
             "glossary_terms": terms[0],
+            # A file system's confirmed columns that are noted and not linked: the press looks for them again ({count, words}).
+            "columns": _columns_to_look_for(registry, entity_type, slug),
             # Confirmed matches that do not go with it, and what to do first ({count, words}, or None).
             "match_again": _match_again(registry, entity_type, slug),
             "count": len(findable) + len(mine) + len(docs) + values[0]["count"] + terms[0]["count"]}
@@ -92,6 +94,14 @@ def _terms_waiting(registry, entity_type: str, slug: str) -> int:
     from resource_explorer import glossary_terms
 
     return glossary_terms.waiting(registry, entity_type, slug) if entity_type in glossary_terms.KINDS else 0
+
+
+def _columns_to_look_for(registry, entity_type: str, slug: str) -> dict | None:
+    """Not in `count`: looking again is no change of the person's waiting to be sent."""
+    from resource_explorer import file_column_links
+
+    n = file_column_links.not_linked(registry, slug) if entity_type == "filesystem" else 0
+    return {"count": n, "words": file_column_links.CHECKS_WORDS} if n else None
 
 
 def _match_again(registry, entity_type: str, slug: str) -> dict | None:

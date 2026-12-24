@@ -33,8 +33,8 @@ import pytest
 pytestmark = pytest.mark.usefixtures("signed_in_caller")
 
 EXPECTED = Path(__file__).parent / "fixtures" / "reach_bytes_base_7f7b96c9.json"
-#: One declared change of words (2026-12-22): the page's one Publish sends the confirmed data classes; Send is gone.
-STAYS_CHANGED = ("go to Egeria only when you press Send.", "go to Egeria with the page's next Publish, on Describe.")
+#: One declared change of words: the page's one Publish sends the confirmed data classes (Send is gone, 2026-12-22) and links them (2026-12-23).
+STAYS_CHANGED = ("go to Egeria only when you press Send.", "go to Egeria with the page's next Publish, on Describe, and are linked to their column once Egeria lists it.")
 SUMMARY_KEYS_ADDED = ("reach_mode", "reach_host", "mount_kind", "copied_at", "copy_source", "lab_no_egeria")
 REACH_KEYS_ADDED = ("provenance",)
 #: A never-surveyed row's counts: null now, 0 on main (review of #1204). Asserted null, then compared as main's 0.

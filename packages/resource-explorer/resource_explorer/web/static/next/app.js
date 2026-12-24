@@ -4725,7 +4725,7 @@ export function isStageTabActive(id) {
 function stageTabCountCtx() {
   const c = (state.curate && state.curate.counts) || {};
   return { kind: state.resourceType, view: c.view || null, plan: c.plan || null, planFailed: !!c.planFailed, viewFailed: !!c.viewFailed,
-    review: c.review || null, reviewFailed: !!c.reviewFailed };
+    review: c.review || null, reviewFailed: !!c.reviewFailed, dbToReview: (state.curate && state.curate.dbToReview) || 0 };
 }
 
 /** A known sub-tab that is absent from the current strip (Context outside

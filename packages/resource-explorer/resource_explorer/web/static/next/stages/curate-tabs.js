@@ -104,7 +104,7 @@ export function setCommitLine(line) {
  *  switches tab first when it has to. */
 export const SUMMARY_TARGETS = {
   curate_contents: { repo: 'curate-sec-what-holds', db: 'curate-db-scope' },
-  curate_structure: { repo: 'curate-sec-made-of', filesystem: 'curate-fs-review' },
+  curate_structure: { repo: 'curate-sec-made-of', filesystem: 'curate-fs-review', db: 'curate-db-structure' },
 };
 
 /** Single writer for the parts of a tab's summary line that the bands own. Describe: the publish state and its press

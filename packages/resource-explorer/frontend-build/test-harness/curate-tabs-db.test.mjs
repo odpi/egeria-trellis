@@ -39,8 +39,8 @@ function viewWith(over = {}) {
   return v;
 }
 
-function makeServer(view, { rules = [], record = null, scopeFail = false, latest = null } = {}) {
-  const s = { calls: [], view, rules, record, polls: 0 };
+function makeServer(view, { rules = [], record = null, scopeFail = false, latest = null, glossaryReview = null, dataClassReview = null } = {}) {
+  const s = { calls: [], view, rules, record, polls: 0, glossaryReview, dataClassReview };
   globalThis.fetch = async (url, opts = {}) => {
     const u = String(url); const method = opts.method || 'GET';
     s.calls.push({ method, url: u, body: opts.body ? JSON.parse(opts.body) : undefined });
@@ -61,6 +61,8 @@ function makeServer(view, { rules = [], record = null, scopeFail = false, latest
     }
     if (u.includes('/api/journal/')) return ok({ entries: [], suggested_to: [] });
     if (u.includes('/api/curate/') || u.includes('/api/projects/groups') || u.includes('/api/projects/?')) return ok([]);
+    if (u.endsWith('/adventureworks/review')) return s.dataClassReview ? ok(s.dataClassReview) : ok({});
+    if (u.includes('/glossary-review')) return s.glossaryReview ? ok(s.glossaryReview) : ok({});
     if (u.includes('/api/databases/')) return ok([{ slug: 'adventureworks', group_slug: '' }]);
     if (u.includes('/api/filesystems/')) return ok([{ slug: 'adventureworks', group_slug: '' }]);
     return ok({});
@@ -235,6 +237,17 @@ test('the Contents count equals the scope view\'s own numbers; Structure says "n
   await tab(document, 'curate_contents');
   assert.match(norm(document.querySelector('[data-scope-manifest-row="undecided"]')), /Undecided .* 2/, 'the manifest prints the same undecided number');
   assert.match(norm(document.querySelector('[data-scope-header]')), /1 of 3 schemas/);
+});
+
+test('Structure counts the data classes and terms to review once its tab has read them, and links to them', async () => {
+  const item = { key: 'k', path: 'sales.orders.email', term: 'Email', reasons: ['same name as the term'], verdict: null, egeria: '' };
+  const { document } = await setUp(viewWith(), { glossaryReview: { items: [item], gone: [], words: '1 term suggested', to_review: 1 },
+    dataClassReview: { items: [], gone: [], to_review: 2 } });
+  await tab(document, 'curate_structure');
+  assert.match(norm(document.querySelector('[data-subtab-rail]')), /Structure ◌ 3 to review/);
+  const link = document.querySelector('[data-curate-summary-goto="curate-db-structure"]');
+  assert.match(norm(link), /3 to review/);
+  assert.ok(document.getElementById('curate-db-structure'), 'the place it links to is on the page');
 });
 
 test('before the scope is read the counts say "reading", never 0', async () => {

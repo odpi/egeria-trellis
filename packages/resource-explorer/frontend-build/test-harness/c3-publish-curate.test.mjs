@@ -236,6 +236,22 @@ test('Confirm saves one signed verdict and the band shows the server answer, cou
   assert.equal(host.querySelector('[data-fs-review-details]').open, true, 'stays open after a verdict');
 });
 
+test('a data-class row says what Egeria holds, and says it again after a Publish', async () => {
+  const r = REVIEW();
+  const row = { key: 'k', file: 'a.csv', column: 'email', data_class: 'Email Address', listed: true, verdict: { verdict: 'confirm', by: 'pat', at: '2026-12-23' },
+    egeria: "Noted on the file. Egeria doesn't list this column yet" };
+  r.classes = { kind: 'fs_data_class', run: 'm1', items: [row], gone: [], not_kept: 0, proposed: 1, confirmed: 1, rejected: 0, to_review: 0 };
+  const { host } = await reviewBand(r);
+  const said = () => text(host.querySelector('[data-review-list="classes"] [data-review-egeria]'));
+  assert.equal(said(), row.egeria);
+  host.querySelector('[data-fs-review-details]').open = true;
+  row.egeria = 'Linked to the column in Egeria';
+  host.ownerDocument.dispatchEvent(new host.ownerDocument.defaultView.CustomEvent('re:published', { detail: { slug: 'loading_bay' } }));
+  await tick(60);
+  assert.equal(said(), 'Linked to the column in Egeria');
+  assert.equal(host.querySelector('[data-fs-review-details]').open, true, 'an open list stays open');
+});
+
 test('TR-107 S3 P3: a verdict patches its one row and the counts, and does not redraw the band', async () => {
   const r = REVIEW();
   r.classes = { kind: 'fs_data_class', run: 'm1', items: [{ key: 'a.csv::email::DataClass::Email', file: 'a.csv', column: 'email',

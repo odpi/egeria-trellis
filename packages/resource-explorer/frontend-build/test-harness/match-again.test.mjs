@@ -12,6 +12,16 @@ async function dom() {
   return { host };
 }
 
+test('the preview says when Publish also looks for columns, and only then', async () => {
+  const { host } = await dom();
+  const pub = await import('/static/next/stages/publish.js');
+  const words = 'Publish also checks for columns Egeria has listed since';
+  host.innerHTML = pub.goesOutHtml({ goes_out: { columns: { count: 3, words } } });
+  assert.equal(text(host.querySelector('[data-goes-out="columns"]')), words);
+  host.innerHTML = pub.goesOutHtml({ goes_out: { columns: null } });
+  assert.equal(host.querySelector('[data-goes-out="columns"]'), null);
+});
+
 test('the link stands beside the words in all three places, and nowhere else', async () => {
   const { host } = await dom();
   const bands = await import('/static/next/stages/curate-bands.js');

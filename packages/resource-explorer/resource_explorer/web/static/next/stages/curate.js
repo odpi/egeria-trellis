@@ -672,6 +672,7 @@ export async function renderCurate(slug) {
     const scopeEl = contentsHost.querySelector('[data-curate-scope]');
     setCommitPanelGate(() => !superseded() && activeCurateTab() === 'curate_contents');
     state.curate.counts = null;                         // the tab counts read "reading" until the view arrives
+    state.curate.dbToReview = 0;
     let measuresHeader = null;                          // the commit header the publish table last followed
     if (state.curateOnScopeView) document.removeEventListener('re:scope-view', state.curateOnScopeView);
     state.curateOnScopeView = (ev) => {
@@ -699,8 +700,16 @@ export async function renderCurate(slug) {
       renderRulesBlock(structureHost.querySelector('[data-curate-rules]')).catch(() => {});
       state.curate.quality = renderQualityBlock(structureHost.querySelector('[data-curate-quality]'), slug);
       // DVA: the data-class matches to confirm or reject, and Send (RE's own rows until Send is pressed).
-      renderDatabaseReview(structureHost.querySelector('[data-curate-work="glossary"]'), slug).catch(() => {});
-      renderGlossaryReview(structureHost.querySelector('[data-glossary-review]'), 'database', slug);
+      // The tab's label counts what both reviews still hold for a person; one that could not be read adds nothing.
+      const waits = { classes: 0, terms: 0 };
+      const counted = (part) => (n) => {
+        if (superseded() || !frame.isConnected) return;
+        waits[part] = n || 0;
+        state.curate.dbToReview = waits.classes + waits.terms;
+        refreshStageRail();
+      };
+      renderDatabaseReview(structureHost.querySelector('[data-curate-work="glossary"]'), slug, { onCount: counted('classes') }).catch(() => {});
+      renderGlossaryReview(structureHost.querySelector('[data-glossary-review]'), 'database', slug, { onCount: counted('terms') });
     };
     state.curate.onTabShown = () => {
       if (superseded() || !frame.isConnected) return;
