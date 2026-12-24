@@ -268,7 +268,7 @@ def execute_and_record_definition(entity_type: str, slug: str,
     try:
         from resource_explorer.database_logins import recorded_as
 
-        with recorded_as(ran_as if login else None):
+        with recorded_as(ran_as):
             result = run_definition(entity_type, slug, params)
     except SurveyDefinitionNotRun as exc:
         msg = _say(str(exc))

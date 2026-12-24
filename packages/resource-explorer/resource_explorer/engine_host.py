@@ -2245,7 +2245,7 @@ def _decide_steps(registry, target: dict, cancelled=None, on_publish=None, *, us
         # The password used (stored, or a one-run credential at any length) is kept out of every log line about the
         # run's own failures.
         with redacting_logs(_redactable(runner_kwargs.get("db_pwd"), scope)), \
-                recorded_as(ran_as if ran_as and ran_as.get("login_id") else None):
+                recorded_as(ran_as):
             ran = SurveyDefinitionExecutor(registry).run_synthetic_step(
                 entity_type=kind, slug=slug, re_analysis_step=step_key, executes_at="resource-explorer",
                 # In this process, never Prefect (Prefect-only steps are not in the slice, §5.4).

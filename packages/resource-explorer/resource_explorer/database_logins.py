@@ -279,6 +279,5 @@ def key_warning() -> str:
     from resource_explorer.credential_crypto import key_is_set
 
     return "" if key_is_set() else (
-        "This Resource Explorer has no encryption key set, so saved passwords are protected only by a key worked out from this "
-        "machine's name. Someone who can read its registry could work it out too, and the logins would not survive a move to another "
-        "machine. An administrator can set RE_DB_CREDENTIAL_KEY.")
+        "This Resource Explorer has no encryption key set, so saved passwords are only weakly protected: someone "
+        "who can read its registry could work out the key. The logins may also stop working when it moves to another machine. An administrator can set RE_DB_CREDENTIAL_KEY.")
