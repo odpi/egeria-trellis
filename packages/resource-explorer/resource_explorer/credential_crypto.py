@@ -102,6 +102,12 @@ def reset_credential_key_cache() -> None:
     _DERIVED_KEY_WARNED = False
 
 
+def key_is_set() -> bool:
+    """Whether an administrator set an encryption key; False means the per-host derived one is in use."""
+    cfg = _key_config()
+    return bool(cfg.re_db_credential_key or cfg.trellis_db_credential_key)
+
+
 def _raw_secret() -> str:
     cfg = _key_config()
     secret = cfg.re_db_credential_key or cfg.trellis_db_credential_key

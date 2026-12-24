@@ -59,6 +59,8 @@ class ScheduleEntry(BaseModel):
     #: an offer written when the analysis was weekly must not slow it down if someone has since made it daily. A
     #: schedule already at or faster than this one is left as it is, and the response says so.
     only_if_faster: bool = False
+    #: Refused when given: a named login (`database_logins`) is only for a run somebody starts.
+    login_id: str = ""
 
 
 #: How to find a resource of each schedulable kind. A schedule names a
@@ -323,6 +325,8 @@ def _signed_in_user() -> str:
 def save_schedule(entity_type: str, slug: str, entry: ScheduleEntry) -> dict:
     """Create or update a schedule for a specific analysis on a resource."""
     from fastapi import HTTPException
+    if entry.login_id:
+        raise HTTPException(status_code=422, detail="A schedule uses the database's shared login. It cannot use a saved one.")
     if entry.schedule not in _VALID_SCHEDULES:
         raise HTTPException(status_code=422, detail=f"Invalid schedule '{entry.schedule}'; must be one of {sorted(_VALID_SCHEDULES)}")
     if entry.target_kind not in (TARGET_ANALYSIS, TARGET_SURVEY):

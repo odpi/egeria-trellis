@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -117,7 +117,9 @@ class SurveyDefinitionRunRequest(BaseModel):
     survey_definition_ref: str  # a candidate's qualified_name, from the candidates list
     refresh_definition: bool = False
     db_user: str = ""
-    db_pwd: str = ""
+    db_pwd: str = Field(default="", repr=False)
+    #: One of the person's saved logins for this database, or a shared one (`database_logins`), in place of typing one.
+    login_id: str = ""
     egeria_url: str = ""
     egeria_server: str = ""
     #: The per-run choice (project owner, 2026-09-13) of whether to wait for
@@ -835,10 +837,11 @@ def _params(body: "SurveyDefinitionRunRequest") -> SurveyDefinitionRunParams:
         refresh_definition=body.refresh_definition,
         db_user=body.db_user,
         db_pwd=body.db_pwd,
+        login_id=body.login_id,
         publish=body.publish,
         # An override run stays on RE's own engine: a Prefect flow would carry
         # the password as flow parameters, and Prefect keeps those.
-        engine_override="resource-explorer" if override else body.engine,
+        engine_override="resource-explorer" if override or body.login_id else body.engine,
         credential_scope=OVERRIDE_SCOPE if override else "",
         force_custom=body.force_custom,
         # Case 3 (decision 5): RE's own Run; who pressed it, read here in the request (both the queued and the
@@ -993,7 +996,7 @@ def _same_definition_run(entity_type: str, slug: str, ref: str):
 
 def enqueue_definition_run(registry, entity_type: str, slug: str, params: SurveyDefinitionRunParams, *,
                            pressed=None, requested_by_user: str = "", as_presser: bool = True,
-                           idempotency_key: str = "") -> dict:
+                           idempotency_key: str = "", login=None) -> dict:
     """Queue one `survey_definition_run`: its activity row, the presser's held session (when `pressed` carries an
     Egeria token and this process consumes the kind), and the queue row. The Survey press and the quality batch
     (`quality_batch.enqueue_quality_batch`, one call per database) both go through here, so a batch row is the same
@@ -1014,8 +1017,10 @@ def enqueue_definition_run(registry, entity_type: str, slug: str, params: Survey
         return log_survey(
             registry, entity_type=entity_type, entity_slug=slug, entity_name=slug,
             entity_location="", intent="assessment", status="running",
-            summary=f"Running Survey Definition '{params.survey_definition_ref}' on {slug}…",
-            detail=json.dumps({"survey_definition_ref": params.survey_definition_ref}),
+            summary=f"Running Survey Definition '{params.survey_definition_ref}' on {slug}"
+                    f"{f' with the login {login.name}' if login else ''}…",
+            detail=json.dumps({"survey_definition_ref": params.survey_definition_ref,
+                               **({"ran_as": login.ran_as()} if login else {})}),
         )
     # The press publishes AS the person who pressed it: their Egeria session is held in memory for this run's
     # lifetime (`presser_hold`), keyed by the run id, which is made first so a worker can never claim a row whose
@@ -1185,6 +1190,20 @@ async def run_survey_definition_route(entity_type: str, slug: str,
     if await asyncio.to_thread(registry.has_assigned_egeria_project, entity_type, slug):
         await authorize_resource_write(registry, entity_type, slug, write="publish")
 
+    if body.login_id and (body.db_user or body.db_pwd):
+        raise HTTPException(status_code=422, detail="Choose a saved login or type one for this run, not both.")
+    login = None
+    if body.login_id:
+        from resource_explorer import database_logins
+
+        database = registry.get_database(slug, allow_unreadable=True) if entity_type == "database" else None
+        if database is None:
+            raise HTTPException(status_code=422, detail="Saved logins are for databases only.")
+        try:
+            login = await asyncio.to_thread(database_logins.for_start, registry, database, body.login_id, user)
+        except database_logins.LoginRefused as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+
     if body.db_pwd:
         # Never queued (the password must not reach the registry), so the registry's atomic check cannot cover it:
         # refuse it while a queued run of the same definition is in flight. Two override runs are not serialised.
@@ -1196,7 +1215,7 @@ async def run_survey_definition_route(entity_type: str, slug: str,
     try:
         return await asyncio.to_thread(enqueue_definition_run, registry, entity_type, slug, _params(body),
                                        pressed=_caller_identity(), requested_by_user=user,
-                                       idempotency_key=(idempotency_key or "").strip()[:200])
+                                       idempotency_key=(idempotency_key or "").strip()[:200], login=login)
     except RunAlreadyInFlight as exc:
         log.info("survey definition run POST refused (409): %s", exc.words)
         return _in_flight_409(exc, entity_type)
