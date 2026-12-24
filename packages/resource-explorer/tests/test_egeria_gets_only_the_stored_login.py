@@ -90,11 +90,13 @@ def test_curate_says_that_egeria_was_given_no_login(world, fake, monkeypatch, wi
     from resource_explorer.surveyors.database.hybrid_database_surveyor import NO_STORED_LOGIN
 
     publish = fake.publish_database
-    monkeypatch.setattr(fake, "publish_database", lambda *a, **k: dataclasses.replace(publish(*a, **k), created_without_login=without))
+    monkeypatch.setattr(fake, "publish_database", lambda *a, **k: dataclasses.replace(publish(*a, **k), created_without_login=without,
+                                                                                               login_place_note="" if without else "not checked (x)"))
     choose(world, "sales", "catalogue")
     _, rec = press(world, fake)
     done = step(rec, "publish_elements")
     assert done["state"] == "done" and (NO_STORED_LOGIN in done["detail"]) is without
+    assert ("not checked (x)" in done["detail"]) is not without
 
 
 @pytest.mark.parametrize("without", [True, False])

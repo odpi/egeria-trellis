@@ -1950,11 +1950,16 @@ def database_update_credentials(
     from resource_explorer.omsecrets_store import project_database_login
 
     note = project_database_login(slug, user, password)
+    from resource_explorer.surveyors.database.egeria_database_surveyor import point_egeria_at_the_login
+
+    egeria_note = point_egeria_at_the_login(registry.get_database(slug, allow_unreadable=True))
 
     console.print(f"[green]✓ Credentials updated for database '{slug}'.[/green]")
     console.print(f"  User: {user}")
     if note:
         console.print(f"[yellow]{escape(note)}[/yellow]", soft_wrap=True)
+    if egeria_note:
+        console.print(escape(egeria_note), soft_wrap=True)
 
 
 @database_app.command(name="reproject-secrets")

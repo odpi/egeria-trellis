@@ -101,6 +101,8 @@ class DatabaseSummary(BaseModel):
     # Only in the answer to a press that stored a login: why Egeria's secrets file was not updated with it, and how to
     # finish. "" when it was, or when no secrets file is configured.
     secrets_file_note: str = ""
+    #: After a login is saved: what was found or changed on Egeria's copy of the database ("" = nothing to say).
+    egeria_login_note: str = ""
 
 
 class DatabaseRegistration(BaseModel):
@@ -594,8 +596,11 @@ async def update_database_credentials(slug: str, req: DatabaseCredentialsUpdate)
     registry.update_database_credentials(slug, req.db_user, req.db_password)
     note = _project_credential_to_omsecrets(slug, req.db_user, req.db_password)
 
+    from resource_explorer.surveyors.database.egeria_database_surveyor import point_egeria_at_the_login
+
     updated = registry.get_database(slug, allow_unreadable=True)
-    return _to_summary(updated).model_copy(update={"secrets_file_note": note})
+    egeria_note = await asyncio.to_thread(point_egeria_at_the_login, updated)
+    return _to_summary(updated).model_copy(update={"secrets_file_note": note, "egeria_login_note": egeria_note})
 
 
 class DatabaseDescriptionUpdate(BaseModel):
