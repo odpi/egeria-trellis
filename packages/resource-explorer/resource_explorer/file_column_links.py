@@ -299,7 +299,9 @@ def _link(look: _Look, clients, w: dict, entry: dict, at: str) -> dict | None:
         return {"state": UNREAD, "places": places, "at": at}
     except semantic_assignment.AssignmentFailed as exc:
         if (why := _why(exc)) == NO_PERMISSION:
-            return {"state": REFUSED, "places": places, "at": at}
+            if not isinstance(exc, semantic_assignment.NotReadBack):
+                return {"state": REFUSED, "places": places, "at": at}
+            why = str(exc)[:400]                         # the link was allowed; only reading it back was not
         # It may have landed, so where it would be is kept: a later reject looks for it there. One we withdrew stays ours to restore.
         return {"state": FAILED, "why": why, "places": others + [{**place, "guid": "", "mine": True, **({"sent": True} if ours else {})}], "at": at}
     if done["outcome"] == semantic_assignment.OTHERS_DEPRECATED:
