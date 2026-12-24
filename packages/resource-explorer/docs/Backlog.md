@@ -9693,3 +9693,9 @@ where the choice is made (resource, investigation or Admin default) are open.
 **Done so far (branch `re/readback-loop-and-count-label`):** the read-back sweep and the outbox drain moved to their own 60 s loop, so a long `_run_due` no longer starves them. This does not fix the cause: other work in the tick (RFA reconciliation, the next due schedule) still waits behind a long inline run.
 
 **Not designed:** how a scheduled run is enqueued (which queue row, whose identity, what a schedule does when its previous run is still queued) and what the tick does with the result. **Status:** design question, then slice. Not scheduled.
+
+## A withdrawn data class link beside a discovered one (2026-12-24, architect; backlog, rare)
+
+If a person deprecated a column's link to a data class in Egeria and a later automatic survey added a DISCOVERED link for the
+same pair, a confirmed match makes the discovered one valid, which undoes the withdrawal. Decide whether the
+withdrawal should hold there (`data_value_assignment.assign`).

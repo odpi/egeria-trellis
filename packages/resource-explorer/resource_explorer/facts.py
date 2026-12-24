@@ -701,6 +701,43 @@ def _r_related(reg, p) -> tuple:
     return value, MEASURED if (same_language or siblings) else NOTHING_FOUND
 
 
+def _changes(compare, analysis_ids, last_surveyed_at) -> tuple:
+    """(value, state) of "how much has changed since the last survey", from `compare(analysis_id) -> ChangeResult`.
+
+    Only an analysis with two results that could be compared is counted. "Nothing has changed" is the answer only when nothing
+    was left out for a reason: `not_compared` is "could_not_tell", with the reason, when some or all of them could not be
+    compared, and "no_earlier_survey" when nothing has been measured twice yet."""
+    from resource_explorer.notification_detector import NO_RATE
+    from resource_explorer.survey_logins import DIFFERENT_LOGIN
+
+    changed, unchanged, why, unreadable = [], 0, "", 0
+    for analysis_id in sorted(analysis_ids):
+        try:
+            res = compare(analysis_id)
+        except Exception:  # one unreadable kind must not lose the rest
+            log.warning("could not compare %s with its earlier result", analysis_id, exc_info=True)
+            unreadable += 1
+            continue
+        if not res.established:
+            if res.reason in (DIFFERENT_LOGIN, NO_RATE):
+                why = why or res.summary
+        elif res.changed:
+            changed.append({"analysis_id": analysis_id, "summary": res.summary})
+        else:
+            unchanged += 1
+    value = {"changed_count": len(changed), "changed": changed[:15], "unchanged_count": unchanged,
+             "last_surveyed_at": last_surveyed_at or ""}
+    if unreadable and not why:
+        why = "Couldn't tell what changed: some stored results could not be read."
+    if why:
+        value.update(not_compared="could_not_tell", not_compared_words=why)
+    elif not (changed or unchanged):
+        value["not_compared"] = "no_earlier_survey"
+    if changed:
+        return value, MEASURED
+    return value, NOT_ESTABLISHED if value.get("not_compared") else NOTHING_FOUND
+
+
 def _r_changed_since_survey(reg, p) -> tuple:
     """Which analyses produced something different on their latest run.
 
@@ -713,23 +750,8 @@ def _r_changed_since_survey(reg, p) -> tuple:
         REPO_ANALYSIS_RESULTS_MAP,
     )
 
-    changed, unchanged = [], 0
-    for analysis_id in sorted(REPO_ANALYSIS_RESULTS_MAP):
-        try:
-            res = detect_change(reg, p.slug, analysis_id)
-        except Exception:  # one unreadable kind must not lose the rest
-            continue
-        if res.changed:
-            changed.append({"analysis_id": analysis_id, "summary": res.summary})
-        else:
-            unchanged += 1
-    value = {"changed_count": len(changed), "changed": changed[:15],
-             "unchanged_count": unchanged,
-             "last_surveyed_at": getattr(p, "last_surveyed_at", "") or ""}
-    # Nothing changed IS an answer, provided something was comparable at all.
-    # With no comparable history, nothing is known either way.
-    comparable = bool(changed) or unchanged
-    return value, (MEASURED if changed else NOTHING_FOUND) if comparable else NOT_ESTABLISHED
+    return _changes(lambda analysis_id: detect_change(reg, p.slug, analysis_id), REPO_ANALYSIS_RESULTS_MAP,
+                    getattr(p, "last_surveyed_at", ""))
 
 
 #: question text -> (resolver, subject). The subject is what the fact is
@@ -873,14 +895,20 @@ def _h_disposition(value: dict, state: str) -> str:
 
 
 def _h_change_since_last_survey(value: dict, state: str) -> str:
-    if state == NOT_ESTABLISHED:
-        return "Nothing comparable yet — no prior survey to measure change against."
     changed = value.get("changed_count") or 0
-    unchanged = value.get("unchanged_count") or 0
-    if not changed:
-        return f"Nothing has changed since the last survey ({unchanged} analysis(es) compared)."
-    names = ", ".join(c["analysis_id"] for c in (value.get("changed") or [])[:5])
-    return f"{changed} of {changed + unchanged} analysis(es) changed since the last survey: {names}."
+    compared = changed + (value.get("unchanged_count") or 0)
+    why = value.get("not_compared_words") or ""
+    if not compared:
+        return why or "Not measured yet: there is no earlier survey to compare with."
+    analyses = f"{compared} {'analysis' if compared == 1 else 'analyses'}"
+    if changed:
+        names = ", ".join(c["analysis_id"] for c in (value.get("changed") or [])[:5])
+        said = f"{changed} of {analyses} compared changed since the last survey: {names}."
+    elif why:
+        said = f"No change in the {analyses} that could be compared."
+    else:
+        said = f"Nothing has changed since the last survey ({analyses} compared)."
+    return f"{said} {why}".strip()
 
 
 def _h_project_commits(value: dict, state: str) -> str:
@@ -1092,30 +1120,15 @@ def _db_r_survey_definition_exists(reg, db) -> tuple:
 
 
 def _db_r_changed_since_survey(reg, db) -> tuple:
-    """Same comparison as the repo reader (`notification_detector.
-    detect_change`, generic over slug/analysis_id — no entity-type
-    hardcode), run across every id `DATABASE_ANALYSIS_RESULTS_MAP` declares
-    instead of the repo map."""
-    from resource_explorer.notification_detector import detect_change
-    from resource_explorer.surveyors.database.survey_definition_adapter import (
-        DATABASE_ANALYSIS_RESULTS_MAP,
+    """The same answer for a database, from the comparisons a database has (`DATABASE_CHANGE_COMPARATORS`: table activity,
+    columns, grants), the ones its subscriptions use. The repository's detector reads tables no database writes to."""
+    from resource_explorer.surveyors.database.db_change_comparator import (
+        DATABASE_CHANGE_COMPARATORS,
+        detect_database_change,
     )
 
-    changed, unchanged = [], 0
-    for analysis_id in sorted(DATABASE_ANALYSIS_RESULTS_MAP):
-        try:
-            res = detect_change(reg, db.slug, analysis_id)
-        except Exception:
-            continue
-        if res.changed:
-            changed.append({"analysis_id": analysis_id, "summary": res.summary})
-        else:
-            unchanged += 1
-    value = {"changed_count": len(changed), "changed": changed[:15],
-             "unchanged_count": unchanged,
-             "last_surveyed_at": getattr(db, "last_surveyed_at", "") or ""}
-    comparable = bool(changed) or unchanged
-    return value, (MEASURED if changed else NOTHING_FOUND) if comparable else NOT_ESTABLISHED
+    return _changes(lambda analysis_id: detect_database_change(reg, db.slug, analysis_id), DATABASE_CHANGE_COMPARATORS,
+                    getattr(db, "last_surveyed_at", ""))
 
 
 def _h_db_description(value: dict, state: str) -> str:
@@ -1204,17 +1217,6 @@ def _h_db_disposition(value: dict, state: str) -> str:
     return f"{verdict.capitalize()}" + (f" — {reason}" if reason else ".")
 
 
-def _h_db_change_since_last_survey(value: dict, state: str) -> str:
-    if state == NOT_ESTABLISHED:
-        return "Nothing comparable yet — no prior survey to measure change against."
-    changed = value.get("changed_count") or 0
-    unchanged = value.get("unchanged_count") or 0
-    if not changed:
-        return f"Nothing has changed since the last survey ({unchanged} analysis(es) compared)."
-    names = ", ".join(c["analysis_id"] for c in (value.get("changed") or [])[:5])
-    return f"{changed} of {changed + unchanged} analysis(es) changed since the last survey: {names}."
-
-
 #: subject namespace is `db_*`, disjoint from the repo table's subjects
 #: above — merged into `_RESOURCE_STATE_HEADLINES` below rather than kept
 #: separate, so `_resource_state_headline`'s single lookup keeps working
@@ -1228,7 +1230,7 @@ _DATABASE_RESOURCE_STATE_HEADLINES: dict[str, "Callable[[dict, str], str]"] = {
     "db_surveyed": _h_db_surveyed,
     "db_survey_definitions": _h_db_survey_definitions,
     "db_disposition": _h_db_disposition,
-    "db_change_since_last_survey": _h_db_change_since_last_survey,
+    "db_change_since_last_survey": _h_change_since_last_survey,
 }
 _RESOURCE_STATE_HEADLINES.update(_DATABASE_RESOURCE_STATE_HEADLINES)
 

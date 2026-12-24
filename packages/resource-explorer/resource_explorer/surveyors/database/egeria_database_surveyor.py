@@ -93,12 +93,48 @@ _OWN_SECRETS_STORE_QUALIFIED_NAME = "Resource Explorer:SecretsStoreConnector:YAM
 LINEAGE_MAPPING_TARGET_END = 2
 
 
+def _properties(expert, guid: str) -> dict:
+    """An element's properties as Egeria holds them, by name."""
+    element = expert.get_metadata_element_by_guid(guid, output_format="JSON")
+    return ((element.get("elementProperties") or {}).get("propertyValueMap") or {}) if isinstance(element, dict) else {}
+
+
 def _secrets_collection_name(db_slug: str) -> str:
     """The per-database secrets collection name written to RE's own secrets
     store and referenced back via the "secretsCollectionName" placeholder --
     one collection per database, named for its slug so it's unambiguous which
     database a collection belongs to inside the shared file."""
     return f"{db_slug}::PostgreSQL Secret"
+
+
+#: What Egeria's PostgreSQL templates hold where a login's place goes, left as they are when nothing was given for them.
+_NO_COLLECTION, _NO_PATH = "~{secretsCollectionName}~", "~{secretsStorePathName}~"
+
+
+#: Egeria's copy of the database has no connection of any name: nothing to fill in, and Resource Explorer cannot add one.
+NO_CONNECTION = (
+    "Egeria's copy of this database has no connection, so Egeria cannot survey it; Resource Explorer's own surveys still work. To put "
+    "it right, delete the copy in Egeria, then publish the database again. The new copy starts without what belongs to the old one "
+    "in Egeria, its survey reports included.")
+
+
+def point_egeria_at_the_login(db_entity) -> str:
+    """After a database's login is saved: make Egeria's copy of the database point at the place it is kept
+    (`fill_login_place`). The sentence to show, or "" when there is nothing to say. Never raises: the login is saved."""
+    if not getattr(db_entity, "egeria_asset_guid", ""):
+        return ""                                       # not in Egeria: it is pointed there when it is catalogued
+    try:
+        surveyor = EgeriaDatabaseSurveyor()
+        surveyor.connect()
+        outcome = surveyor.fill_login_place(db_entity)
+    except Exception as exc:  # noqa: BLE001 - said to the person
+        log.warning("database %r: could not check where Egeria's copy takes its login from", db_entity.slug, exc_info=True)
+        return ("The login is stored, but Resource Explorer could not check that Egeria's copy of this database points at it "
+                f"({' '.join(str(exc).split())[:200] or type(exc).__name__}). Publishing the database again tries once more.")
+    return {"filled": "Egeria's copy of this database did not say where its login is kept. Now it does.",
+            "other": "In Egeria, this database takes its login from somewhere else. That was left as it is, so Egeria does not "
+                     "use this login.",
+            "none": NO_CONNECTION}.get(outcome, "")
 
 
 def _build_secrets_collection_body(collection_name: str, db_user: str, db_pwd: str) -> dict:
@@ -468,6 +504,57 @@ class EgeriaDatabaseSurveyor:
             return "", ""
         return collection_name, get_config().egeria.secrets_store_path_name
 
+    def fill_login_place(self, db_entity: "DatabaseEntity") -> str:
+        """Name the place of this database's login on Egeria's copies that were made without one: "filled", "other" (the
+        database's connection names another place), "none" (the database has no connection at all), or "" (nothing to do).
+
+        The database's and its server's secrets connection hold the name of a collection, and that connection's endpoint the
+        path of the file. Only the template's own unfilled marker is replaced: what a person or another tool set there is
+        never changed. An endpoint is filled only beside a connection that names this database's collection."""
+        from pyegeria import ConnectionMaker
+
+        from resource_explorer.catalogue_gateway import database_qualified_name, server_name_for, server_qualified_name
+        from resource_explorer.config import get_config
+
+        mine, server = _secrets_collection_name(db_entity.slug), server_name_for(db_entity)
+        path = get_config().egeria.secrets_store_path_name
+        expert, maker = self._metadata_expert_client(), self._clients().of(ConnectionMaker)
+        filled = other = none = False
+        for of in (database_qualified_name(server, db_entity.database_name), server_qualified_name(server)):
+            connection = self._find_by_qualified_name(f"{of}::SecretsStoreConnection")
+            if not connection:
+                none = none or (of.startswith("PostgreSQL Relational Database") and self._has_no_connection(expert, of))
+                continue
+            held = _properties(expert, connection).get("configurationProperties")
+            held = dict((held.get("mapValues") or {}).get("propertiesAsStrings") or {}) if isinstance(held, dict) else {}
+            names = held.get("secretsCollectionName", "")
+            if names not in (_NO_COLLECTION, mine):
+                other = other or of.startswith("PostgreSQL Relational Database")
+                continue
+            endpoint = self._find_by_qualified_name(f"{of}::SecretStoreEndpoint")
+            address = _properties(expert, endpoint).get("networkAddress") if endpoint else None
+            if isinstance(address, dict) and address.get("primitiveValue") == _NO_PATH:
+                maker.update_endpoint(endpoint, {
+                    "class": "UpdateElementRequestBody", "mergeUpdate": True,
+                    "properties": {"class": "EndpointProperties", "networkAddress": path}})
+                filled = True
+            if names == _NO_COLLECTION:
+                maker.update_connection(connection, {
+                    "class": "UpdateElementRequestBody", "mergeUpdate": True,
+                    "properties": {"class": "ConnectionProperties",
+                                   "configurationProperties": {**held, "secretsCollectionName": mine}}})
+                filled = True
+        return "none" if none else "other" if other else "filled" if filled else ""
+
+    def _has_no_connection(self, expert, qualified_name: str) -> bool:
+        """The database is in Egeria and no connection of ANY name is linked to it. A link this person is not shown counts as
+        one, and a list that cannot be read to its end raises."""
+        from resource_explorer.egeria_link_once import related_entries
+
+        database, hidden = self._find_by_qualified_name(qualified_name), []
+        return bool(database) and not related_entries(
+            expert, "ResourceConnection", database, 1, on_filtered=lambda: hidden.append(1)) and not hidden
+
     def _warn_if_database_has_no_connection(self, db_entity: "DatabaseEntity", server_name: str, db_guid: str) -> None:
         """Non-fatal visibility check: does this database element actually have
         a Connection attached?
@@ -633,6 +720,7 @@ class EgeriaDatabaseSurveyor:
 
         # ── 2. Create / find PostgreSQL Database element ───────────────────────
         db_guid = db_guid_lookup
+        login_place_note = ""
 
         if not db_guid:
             try:
@@ -665,6 +753,11 @@ class EgeriaDatabaseSurveyor:
             # Found by name rather than just created — this is exactly the case
             # that can't be repaired by this fix (see docstring above).
             self._warn_if_database_has_no_connection(db_entity, server_name, db_guid)
+            try:
+                login_place_note = NO_CONNECTION if self.fill_login_place(db_entity) == "none" else ""
+            except Exception as exc:  # noqa: BLE001 - publishing goes on, and its result says so
+                login_place_note = ("could not check where Egeria takes this database's login from "
+                                     f"({' '.join(str(exc).split())[:200] or type(exc).__name__})")
 
         # Persist database GUID to registry
         if registry and db_guid:
@@ -715,6 +808,7 @@ class EgeriaDatabaseSurveyor:
             "survey_action_guid": survey_action_guid,
             "survey_submissions": survey_submissions,
             "created_without_login": created_without_login,
+            "login_place_note": login_place_note,
         }
 
     _last_survey_process_qn: str = ""
@@ -2392,16 +2486,19 @@ class EgeriaDatabaseSurveyor:
                 props = dva.link_properties(confidence=item.get("confidence") or 0, evidence=item.get("evidence") or "",
                                             steward=str(verdict.get("by") or ""), source=source)
                 try:
-                    done = dva.assign(designer, expert, column_guid=col_guid, class_guid=cls_guid, properties=props)
+                    done = dva.assign(designer, expert, column_guid=col_guid, class_guid=cls_guid, properties=props,
+                                      withdrawn_here=db_review.withdrawn_link(held.get(key)))
                 except dva.CouldNotCheck as exc:
                     note(key, db_review.NOT_SENT, why=f"couldn't check: {exc}", action="assign")
                     continue
                 except dva.AssignmentFailed as exc:
                     note(key, db_review.SEND_FAILED, why=str(exc)[:400], action="assign", column_guid=col_guid,
-                         class_guid=cls_guid)
+                         class_guid=cls_guid, **({"was": exc.was} if exc.was else {}))
                     continue
-                note(key, db_review.SENT_VALIDATED, outcome=done["outcome"], relationship_guid=done["relationship_guid"],
-                     existing=done["existing"], action="assign", column_guid=col_guid, class_guid=cls_guid)
+                note(key, db_review.LEFT_ALONE if done["outcome"] == dva.LEFT_DEPRECATED else db_review.SENT_VALIDATED,
+                     outcome=done["outcome"], relationship_guid=done["relationship_guid"], existing=done["existing"],
+                     ours=done["ours"], action="assign", column_guid=col_guid, class_guid=cls_guid,
+                     **({"was": done["was"]} if done.get("was") else {}))
             for item in to_deprecate:
                 key, col_guid, cls_guid = item["key"], item["column_guid"], item["data_class_guid"]
                 if not (col_guid and cls_guid):
@@ -2409,14 +2506,17 @@ class EgeriaDatabaseSurveyor:
                          action="deprecate", column_guid=col_guid, class_guid=cls_guid)
                     continue
                 try:
-                    done = dva.deprecate(expert, column_guid=col_guid, class_guid=cls_guid)
+                    done = dva.deprecate(expert, column_guid=col_guid, class_guid=cls_guid, was=item.get("was"))
                 except (dva.CouldNotCheck, dva.AssignmentFailed) as exc:
                     note(key, db_review.SEND_FAILED, why=str(exc)[:400], action="deprecate", column_guid=col_guid,
                          class_guid=cls_guid)
                     continue
-                state = "none" if done["outcome"] == dva.NOTHING_TO_DEPRECATE else db_review.SENT_DEPRECATED
+                state = {dva.NOTHING_TO_DEPRECATE: "none", dva.OTHERS_LINK: db_review.OTHERS_LINK,
+                         dva.PUT_BACK: db_review.PUT_BACK}.get(
+                    done["outcome"], db_review.SENT_DEPRECATED)
                 note(key, state, outcome=done["outcome"], relationship_guid=done["relationship_guid"],
-                     action="deprecate", column_guid=col_guid, class_guid=cls_guid)
+                     action="deprecate", column_guid=col_guid, class_guid=cls_guid,
+                     **({"back_to": item["was"]["status"]} if state == db_review.PUT_BACK else {}))
 
         def count(state: str) -> int:
             return sum(1 for r in results if r["state"] == state)
@@ -2424,11 +2524,13 @@ class EgeriaDatabaseSurveyor:
         proof = {"run": run, "source": report_qn or (evidence or {}).get("source") or "", "at": at, "results": results, "assignments": held,
                  "validated": count(db_review.SENT_VALIDATED),
                  "created": sum(1 for r in results if r.get("outcome") == dva.ASSIGNED),
-                 "updated": sum(1 for r in results if r.get("outcome") in (dva.UPDATED, dva.DEPRECATED_NOW)),
+                 "updated": sum(1 for r in results if r.get("outcome") in (dva.UPDATED, dva.DEPRECATED_NOW, dva.PUT_BACK)),
                  "deprecated": count(db_review.SENT_DEPRECATED),
+                 "left_alone": count(db_review.LEFT_ALONE) + count(db_review.OTHERS_LINK),
                  "not_sent": count(db_review.NOT_SENT), "failed": count(db_review.SEND_FAILED),
                  "nothing_new": bool(results) and all(r.get("outcome") in (dva.ALREADY, dva.ALREADY_DEPRECATED,
-                                                                           dva.NOTHING_TO_DEPRECATE) for r in results)}
+                                                                           dva.NOTHING_TO_DEPRECATE, dva.LEFT_DEPRECATED,
+                                                                           dva.OTHERS_LINK) for r in results)}
         if registry is not None:
             registry.record_step_run(db_entity.slug, db_review.STEP_KEY, at, entity_type="database",
                                      source="egeria-published", executor="local", metrics=proof)

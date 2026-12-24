@@ -321,11 +321,20 @@ def test_activity_tells_about_shared_logins_only(web, registry):
     assert [r["summary"] for r in registry.list_activity(limit=50)] == ["ann shared the login Payroll"]
 
 
-def test_without_an_encryption_key_the_person_is_told_before_saving(web, monkeypatch):
-    assert web("ann", "GET", LOGINS).json()["key_warning"] == ""
+@pytest.mark.parametrize("empty", [None, "  "])
+def test_with_no_encryption_key_set_a_login_is_not_saved_and_one_already_saved_still_works(web, registry, tested, monkeypatch, empty):
+    assert web("ann", "GET", LOGINS).json()["cannot_save"] == ""
+    _save(web)
+    before, asked = _everything_stored(registry), len(tested)
     monkeypatch.delenv("RE_DB_CREDENTIAL_KEY")
+    if empty:
+        monkeypatch.setenv("RE_DB_CREDENTIAL_KEY", empty)
     credential_crypto.reset_credential_key_cache()
-    assert "no encryption key" in web("ann", "GET", LOGINS).json()["key_warning"]
+    r = web("ann", "POST", LOGINS, {"name": "Second", "user": "u", "password": "p"})
+    assert r.status_code == 409 and r.json()["detail"] == dl.NEEDS_A_KEY == web("ann", "GET", LOGINS).json()["cannot_save"]
+    assert "TRELLIS_DB_CREDENTIAL_KEY" in dl.NEEDS_A_KEY and "for this run only" in dl.NEEDS_A_KEY
+    assert _everything_stored(registry) == before and len(tested) == asked, "nothing kept, and the database not asked"
+    assert _names(web, "ann") == ["Payroll"]
 
 
 def test_the_databases_own_login_is_untouched_and_removing_the_database_removes_its_logins(web, registry):

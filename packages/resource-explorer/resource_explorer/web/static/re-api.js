@@ -1489,7 +1489,7 @@ const runLogin = (c) => {
   return c && c.user && c.password ? { db_user: c.user, db_pwd: c.password } : {};
 };
 const loginsPath = (slug) => `/api/databases/${encodeURIComponent(slug)}/logins`;
-/** The saved logins this person may use on a database: {signed_in, key_warning, logins: [...]}. No password is in any answer. */
+/** The saved logins this person may use on a database: {signed_in, cannot_save, logins: [...]}, `cannot_save` being why nobody can save one here, or ''. No password is in any answer. */
 export const listLogins = (slug) => get(loginsPath(slug));
 /** Test a login, then keep it for this person alone. The password goes in this body only. */
 export const saveLogin = (slug, { name, user, password, purpose = '' }) => post(loginsPath(slug), { name, user, password, purpose });

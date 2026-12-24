@@ -15,7 +15,7 @@ const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 
 const DRIFT_OK = { slug: 'coco', collection_name: 'coco::PostgreSQL Secret', in_registry: true, in_omsecrets: true, omsecrets_configured: true, in_sync: true };
 
-function makeBackend({ patch = 'ok', drift = DRIFT_OK, servers = [], note = '' } = {}) {
+function makeBackend({ patch = 'ok', drift = DRIFT_OK, servers = [], note = '', egeriaNote = '' } = {}) {
   const calls = [];
   globalThis.fetch = async (url, options = {}) => {
     const u = String(url);
@@ -26,7 +26,7 @@ function makeBackend({ patch = 'ok', drift = DRIFT_OK, servers = [], note = '' }
     const err = (status, detail) => ({ ok: false, status, statusText: detail, json: async () => ({ detail }) });
     if (method === 'PATCH' && u === '/api/databases/coco/credentials') {
       if (patch === 'refused') return err(400, 'Credential not saved: the server at pg:5432 refused this credential (FATAL: password authentication failed)');
-      return ok({ slug: 'coco', db_user: body.db_user, credential_changed_at: new Date().toISOString(), secrets_file_note: note });
+      return ok({ slug: 'coco', db_user: body.db_user, credential_changed_at: new Date().toISOString(), secrets_file_note: note, egeria_login_note: egeriaNote });
     }
     if (method === 'GET' && u === '/api/databases/coco/credential-drift') return ok(drift);
     if (method === 'GET' && u === '/api/db-servers/') return ok(servers);
@@ -102,8 +102,21 @@ test('the form prefills the current user, never a password, and Test and save pa
   assert.deepEqual(patch.body, { db_user: 'new_user', db_password: FAKE_PW });
   assert.match(text(host.querySelector('[data-cred-saved]')), /^✓ credential changed · new_user · just now/);
   assert.equal(text(host.querySelector('[data-cred-drift]')), 'in registry · in .omsecrets · in sync');
+  assert.equal(host.querySelector('[data-cred-egeria]'), null, 'nothing to say about Egeria\'s copy: no line');
   assert.equal(host.querySelector('[data-cred-password]').value, '', 'the field is emptied once saved');
   assert.equal(ctx.app.state.databases[0].db_user, 'new_user', 'the list row follows the save');
+  leakFree(ctx);
+});
+
+test('what was found or changed on Egeria\'s copy is said below the check', async () => {
+  const ctx = await setUp({ egeriaNote: 'Egeria <b>copy</b> was left as it is.' });
+  const host = await openChange(ctx);
+  typeInto(host.querySelector('[data-cred-user]'), 'new_user');
+  typeInto(host.querySelector('[data-cred-password]'), FAKE_PW);
+  host.querySelector('[data-cred-save]').click();
+  await tick(80);
+  assert.equal(text(host.querySelector('[data-cred-drift]')), 'in registry · in .omsecrets · in sync');
+  assert.equal(text(host.querySelector('[data-cred-egeria]')), 'Egeria <b>copy</b> was left as it is.');
   leakFree(ctx);
 });
 
@@ -148,7 +161,7 @@ test('drift is said as drift, and an unconfigured secrets path is said as not ch
   host.querySelector('[data-cred-save]').click();
   await tick(80);
   const line = text(host.querySelector('[data-cred-drift]'));
-  assert.match(line, /\.omsecrets not checked/);
+  assert.match(line, /Egeria may not have this login \(no secrets path is set on this server\)/);
   assert.doesNotMatch(line, /in sync/);
 });
 

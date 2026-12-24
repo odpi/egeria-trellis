@@ -20,7 +20,7 @@ import { ago } from '/static/next/format.js';
 export function driftLine(d) {
   const parts = [d.in_registry ? 'in registry' : 'not in registry'];
   if (!d.omsecrets_configured) {
-    parts.push('.omsecrets not checked (no secrets path is set)');
+    parts.push('Egeria may not have this login (no secrets path is set on this server)');
   } else {
     parts.push(d.in_omsecrets ? 'in .omsecrets' : 'not in .omsecrets');
     parts.push(d.in_sync === true ? 'in sync' : 'drift');
@@ -100,7 +100,8 @@ export function bindCredentialChange(host, slug, ctx = {}) {
       const when = summary && summary.credential_changed_at ? ago(summary.credential_changed_at) : '';
       result.innerHTML = `<div data-cred-saved class="text-ink">✓ credential changed · ${esc(summary.db_user || u)}${
         when ? ` · ${esc(when)}` : ''}</div>
-        <div data-cred-drift class="text-ink-muted">${esc(drift)}</div>`;
+        <div data-cred-drift class="text-ink-muted">${esc(drift)}</div>${
+        summary.egeria_login_note ? `<div data-cred-egeria class="text-ink-muted">${esc(summary.egeria_login_note)}</div>` : ''}`;
       if (ctx.onSaved) ctx.onSaved(summary);
     } catch (err) {
       result.innerHTML = `<span data-cred-error class="text-state-warn">${

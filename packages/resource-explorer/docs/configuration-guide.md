@@ -274,9 +274,10 @@ env var still wins over `.env` either way. `RE_JWT_SECRET`/`RE_PORTAL_SECRET` ea
 that feeds in the app-agnostic name instead; the `RE_*` name wins if both are set.
 
 ```bash
-# Required in any deployment. Without it (neither RE_JWT_SECRET nor TRELLIS_JWT_SECRET) RE
-# derives a per-host secret and logs a warning — workable on a single-box checkout, but
-# sessions do not survive a move to another machine.
+# Set it when RE runs as more than one container or beside other Trellis apps: one sign-in
+# then works in all of them. With neither RE_JWT_SECRET nor TRELLIS_JWT_SECRET set, RE makes a
+# key and keeps it in TRELLIS_KEY_DIR (default ~/.config/trellis), in a file only its own user
+# can read. If it cannot, it does not start and says what to set.
 RE_JWT_SECRET=<a long random string>
 
 # Only if this deployment accepts Portal SSO. Must match the Portal's own shared secret.
@@ -625,7 +626,8 @@ value in the environment wins over `.env`. Nested settings use two underscores b
 
 | Key | Meaning | Default |
 |---|---|---|
-| `RE_JWT_SECRET` (or `TRELLIS_JWT_SECRET`) | Signs session tokens. Use the same value in every Trellis app. Unset, RE derives one from the host name and warns. | none: set a value of your own |
+| `RE_JWT_SECRET` (or `TRELLIS_JWT_SECRET`) | Signs session tokens. Use the same value in every Trellis app. Unset, RE makes one and keeps it. | made once, kept in `TRELLIS_KEY_DIR` |
+| `TRELLIS_KEY_DIR` | The folder, as a full path, for the sign-in key RE makes when none is set. In a container, a folder on a persistent volume. | `~/.config/trellis`; `/app/data/keys` in the image |
 | `RE_PORTAL_SECRET` (or `TRELLIS_PORTAL_SECRET`) | The Egeria Portal's sign-on secret. Empty turns Portal sign-on off. | empty: set a value of your own |
 | `RE_JWT_TTL_HOURS` | Longest session, in hours. Egeria's own token usually ends it sooner. | `8` |
 | `EXPLORER_REQUIRE_LOGIN`, `EXPLORER_ANONYMOUS_READ`, `EXPLORER_PUBLIC_PATHS`, `EXPLORER_EXPOSE_OPENAPI` (or `TRELLIS_…`) | The login policy. See [Authentication](#authentication). | `true`, `false`, none, `false` |
@@ -759,7 +761,7 @@ RE or its tools set these for themselves. Setting them by hand changes nothing u
 | `PREFECT__FLOW_RUN_ID` | Set by Prefect inside a flow run. |
 | `PREFECT_SERVER_EPHEMERAL_ENABLED` | Forced off by RE so that Prefect never starts a stray server of its own. |
 | `TRELLIS_RE_SHA`, `RE_BUILD_SHA` | The commit RE was built from, stamped by the image build. |
-| `HOSTNAME` | Set by the system; RE uses it only to derive a session secret when none is set. |
+| `HOSTNAME` | Set by the system; you do not need to set it. |
 
 ---
 
@@ -942,7 +944,8 @@ point of use. Do not register an owner or superuser account for surveying.
 **Where the password goes.** Encrypted at rest in the registry with a key
 from `RE_DB_CREDENTIAL_KEY` (or `TRELLIS_DB_CREDENTIAL_KEY`); with neither
 set, a per-host key is derived and a warning is logged — set one for any
-deployment that might move machines. The same credential is written, in one
+deployment that might move machines. Saving a login under a name needs an
+encryption key to be set. The same credential is written, in one
 operation, to Resource Explorer's own secrets file for Egeria's engine host
 (`EGERIA_SECRETS_STORE_LOCAL_PATH`, normally
 `/deployments/secrets/resource-explorer.omsecrets` in the quickstart) so a
@@ -951,7 +954,8 @@ up by the next survey run without a restart. The collection name is fixed
 at registration and must not be re-derived if a database is renamed.
 
 ```bash
-# Encryption key for stored database passwords (any long random string)
+# Encryption key for stored database passwords (any long random string, such as from: openssl rand -hex 32). Set the same one
+# for the web and worker processes. After you set or change it, enter the saved passwords again.
 RE_DB_CREDENTIAL_KEY=…
 # Host-visible path of RE's own .omsecrets projection, read by Egeria's engine host
 EGERIA_SECRETS_STORE_LOCAL_PATH=/path/to/deployments/secrets/resource-explorer.omsecrets

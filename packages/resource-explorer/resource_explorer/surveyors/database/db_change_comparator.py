@@ -60,7 +60,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from resource_explorer.notification_detector import ChangeResult
+from resource_explorer.notification_detector import NO_RATE, ChangeResult
 from resource_explorer.registry import STATE_MEASURED
 
 
@@ -91,6 +91,7 @@ def _compare_change_rates(registry, slug: str) -> ChangeResult:
             changed=False,
             established=False,
             summary=result.get("explanation", result.get("reason", "")),
+            reason=result.get("reason", ""),
         )
 
     active_tables = [e for e in result["per_table"] if e.get("change") == "active"]
@@ -100,6 +101,13 @@ def _compare_change_rates(registry, slug: str) -> ChangeResult:
     )
 
     if not active_tables and not schema_changed:
+        without = [e for e in result["per_table"] if e["state"] != STATE_MEASURED]
+        if without:
+            # A restore or a failover between the surveys resets the counters: no activity seen is not "no activity".
+            total = len(result["per_table"])
+            return ChangeResult(changed=False, established=False, reason=NO_RATE, summary=(
+                f"Couldn't tell what changed: the activity counters of {len(without)} of {total} "
+                f"table{'' if total == 1 else 's'} were reset or not recorded between the last two surveys."))
         # Measured — both snapshots compared cleanly, and nothing moved.
         # This IS a real, distinct answer from "insufficient_history" above,
         # not just the fallback of no changes being found.
@@ -141,6 +149,7 @@ def _compare_schema_diff(registry, slug: str) -> ChangeResult:
             changed=False,
             established=False,
             summary=result.get("explanation", result.get("reason", "")),
+            reason=result.get("reason", ""),
         )
 
     changed = bool(result["columns_added"] or result["columns_dropped"] or result["columns_retyped"])
@@ -166,6 +175,7 @@ def _compare_grant_change(registry, slug: str) -> ChangeResult:
             changed=False,
             established=False,
             summary=result.get("explanation", result.get("reason", "")),
+            reason=result.get("reason", ""),
         )
 
     changed = bool(result["grants_added"] or result["grants_revoked"])

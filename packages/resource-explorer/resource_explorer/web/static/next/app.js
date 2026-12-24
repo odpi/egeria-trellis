@@ -9232,8 +9232,9 @@ function bindGraphvizCard(root, boardId, gv) {
 export function boardRunWords(board) {
   if (!board) return '';
   if (board.has_results) {
-    const when = board.last_run_at || board.last_surveyed_at;
-    return when ? `run ${ago(when)}` : 'run';
+    // The resource's survey time is not this result's own: with no run on record, say so and call it what it is.
+    if (board.last_run_at) return `run ${ago(board.last_run_at)}`;
+    return `no run on record${board.last_surveyed_at ? ` · last survey ${ago(board.last_surveyed_at)}` : ''}`;
   }
   // Not a statement about whether it ran (the body's one line says that): only when the resource was last surveyed.
   const state = boardResultState(board);

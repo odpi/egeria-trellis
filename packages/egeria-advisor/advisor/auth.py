@@ -98,6 +98,7 @@ from trellis_auth import get_current_user as _get_current_user
 from trellis_auth import login_with_password as _login_with_password
 from trellis_auth import validate_egeria_credentials as _validate_egeria_credentials
 from trellis_auth import validate_egeria_token as _validate_egeria_token
+from trellis_auth.kept_key import kept_key
 
 __all__ = [
     "ADMIN_ENV_PREFIX",
@@ -162,48 +163,15 @@ def _auth_cfg() -> Dict[str, Any]:
 
 
 def _jwt_secret() -> str:
-    # ADVISOR_JWT_SECRET wins, then the workspace-wide TRELLIS_JWT_SECRET,
-    # then advisor.yaml. The TRELLIS_* form is not decoration: the trellis
-    # compose overlay sets TRELLIS_JWT_SECRET on all three services precisely
-    # so a session minted by one container stays valid in another, and until
-    # 2026-09-06 EA did not read it -- so every EA container fell through to
-    # the per-HOSTNAME derivation below, which in Docker is per-container.
-    # The stated purpose of that env var was defeated silently, and on this
-    # dev box .env carried a TRELLIS_JWT_SECRET that nothing consumed.
-    # resource_explorer/auth.py resolves RE_* then TRELLIS_* the same way.
-    secret = (
-        os.environ.get("ADVISOR_JWT_SECRET", "")
-        or os.environ.get("TRELLIS_JWT_SECRET", "")
-        or _auth_cfg().get("jwt_secret", "")
-    )
-    if not secret:
-        # Fallback: derive from machine ID for single-host deployments.
-        # This means tokens survive process restart but NOT machine migration
-        # -- and under Docker the hostname is per-container, so it does not
-        # survive a container recreate either.
-        #
-        # Warn once per process. Until 2026-09-06 this branch was silent,
-        # while docs/deploying-trellis-with-quickstart.md's troubleshooting
-        # table told operators that "the apps warn once at start when they
-        # fall back to a derived secret" -- true of RE, whose jwt_secret()
-        # has done this for a while, and not of EA. Silence here is the
-        # reason a TRELLIS_JWT_SECRET sitting unread in .env went unnoticed:
-        # there was nothing to see. Same warn-once shape as
-        # resource_explorer/auth.py's _DERIVED_SECRET_WARNED, because this
-        # runs on every request that touches auth.
-        import hashlib
-        global _DERIVED_SECRET_WARNED
-        if not _DERIVED_SECRET_WARNED:
-            _DERIVED_SECRET_WARNED = True
-            logger.warning(
-                "auth: none of ADVISOR_JWT_SECRET, TRELLIS_JWT_SECRET or "
-                "advisor.yaml's auth.jwt_secret is set - deriving a per-host "
-                "secret. Sessions will not survive a move to another machine, "
-                "nor a container recreate."
-            )
-        machine = os.environ.get("HOSTNAME", "egeria-advisor-local")
-        secret = hashlib.sha256(f"egeria-advisor-{machine}".encode()).hexdigest()
-    return secret
+    # ADVISOR_JWT_SECRET wins, then the workspace-wide TRELLIS_JWT_SECRET, then advisor.yaml; resource_explorer/auth.py
+    # resolves RE_* then TRELLIS_* the same way. The compose overlay sets TRELLIS_JWT_SECRET on every service, so that a
+    # session made by one is good in another. With none set, EA makes a key of its own and keeps it
+    # (`trellis_auth.kept_key`). If it cannot, `KeyUnavailable` stops the start and says what to set.
+    for secret in (os.environ.get("ADVISOR_JWT_SECRET", ""), os.environ.get("TRELLIS_JWT_SECRET", ""),
+                   str(_auth_cfg().get("jwt_secret") or "")):
+        if secret.strip():
+            return secret
+    return kept_key("egeria-advisor")
 
 
 def _portal_secret() -> str:
@@ -258,7 +226,6 @@ _EA_PUBLIC_PATHS = (
 
 _policy_cache = None
 _deprecation_warned = False
-_DERIVED_SECRET_WARNED = False
 
 
 def _warn_retired_yaml_keys() -> None:

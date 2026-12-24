@@ -58,7 +58,8 @@ Advisor reads settings in this order: the environment, then `.env`, then `adviso
 
 | Key | Meaning | Default |
 |---|---|---|
-| `TRELLIS_JWT_SECRET` (or `ADVISOR_JWT_SECRET`) | Signs session tokens. Use the same value in every Trellis app so that one sign-in works in all of them. If it is unset, Advisor derives a value from the host name and warns. Set it. | none: set a value of your own |
+| `TRELLIS_JWT_SECRET` (or `ADVISOR_JWT_SECRET`) | Signs session tokens. Use the same value in every Trellis app so that one sign-in works in all of them. If it is unset, Advisor makes one and keeps it. If it cannot, it does not start and says what to set. | made once, kept in `TRELLIS_KEY_DIR` |
+| `TRELLIS_KEY_DIR` | The folder, as a full path, for the sign-in key Advisor makes when none is set. In a container, a folder on a persistent volume. | `~/.config/trellis`; `/app/data/keys` in the image |
 | `TRELLIS_PORTAL_SECRET` (or `ADVISOR_PORTAL_SECRET`) | The Egeria Portal's sign-on secret. Empty turns Portal sign-on off. | empty |
 | `TRELLIS_SERVICE_ACCOUNTS`, `RE_DAEMON_USER_ID` | Egeria ids that no person may sign in as. | empty |
 | `TRELLIS_REQUIRE_LOGIN`, `TRELLIS_ANONYMOUS_READ`, `TRELLIS_EXPOSE_OPENAPI`, `TRELLIS_PUBLIC_PATHS` (or the same names starting `ADVISOR_`) | The shared Trellis login policy. Anonymous reads are for development only. | `true`, `false`, `false`, none |

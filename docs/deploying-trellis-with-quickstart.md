@@ -504,7 +504,8 @@ in the shared Postgres.
 | Symptom | Cause and fix |
 |---|---|
 | Every API call returns 401 | Login is required. Sign in in the browser, or run the app's `login` command for the CLI. |
-| Sessions vanish on every restart | No shared signing secret: set `TRELLIS_JWT_SECRET` (both app `.env` files, or the compose `.env`), or run `./trellis-up`, which generates one into both. Each app warns once when it falls back to a derived secret — grep a log for `deriving a per-host secret`. EA gained that warning on 2026-09-06; before then it derived silently, so an unset secret on EA looked like nothing at all. |
+| People have to sign in again after a restart | The app made its own sign-in key and could not find it again: in a container, `TRELLIS_KEY_DIR` is not on a persistent volume. Set `TRELLIS_JWT_SECRET` (both app `.env` files, or the compose `.env`), or run `./trellis-up`, which generates one into both. |
+| The app does not start and says `No sign-in key is set` | It could not make or read its own key; the message names the file and the reason. Set `TRELLIS_JWT_SECRET`, or set `TRELLIS_KEY_DIR` to a folder it can write to. |
 | Portal tile says "Not configured" | `EGERIA_ADVISOR_SSO_SECRET` (QuickStart) and `ADVISOR_PORTAL_SECRET` (trellis) differ or are unset. |
 | EA start shows `No response from MCP server` | The pyegeria MCP server failed at import; the usual cause is an mcp package below 2.0 (pyegeria declares too loose a floor). Trellis pins `mcp>=2.0`; re-run `uv sync`. |
 | Reports fail with `User ... is not recognized` in the platform log | The view server cannot read the user directory. Check `/deployments/secrets` inside `quickstart-egeria-main` has the `.omsecrets` files; if it is empty, restart that container (a Docker Desktop bind mount went stale after the host directory was rewritten). |

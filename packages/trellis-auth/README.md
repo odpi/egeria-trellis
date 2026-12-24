@@ -125,7 +125,7 @@ panel embedded in Studio with no second sign-in.
 What holds it in place:
 - **One secret per box.** Set `TRELLIS_JWT_SECRET` once, for every app. An app-specific override
   (`ADVISOR_JWT_SECRET`, `RE_JWT_SECRET`) takes that app out of the shared sign-in: a JWT from another app no longer
-  verifies there. Studio has no such override, refuses to start without the secret, and never derives one.
+  verifies there. Studio has no such override, refuses to start without the secret, and never makes one. Without it, RE and EA each make a key of their own and keep it, so a sign-in works in one of them only.
 - **The same identities on both sides.** Studio refuses service accounts (`TRELLIS_SERVICE_ACCOUNTS`,
   `RE_DAEMON_USER_ID`) as EA does; list EA's own service account in `TRELLIS_SERVICE_ACCOUNTS` too.
 - **The JWT travels only by `postMessage`, to an exact origin.** Studio hands its session to the embedded EA as

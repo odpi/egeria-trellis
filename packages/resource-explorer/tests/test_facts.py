@@ -796,32 +796,18 @@ class TestDatabaseResourceStateSources:
         assert no.state == NOTHING_FOUND
         assert "undecided" in no.headline.lower()
 
-    def test_changed_since_survey_reports_nothing_found_with_no_history(self, pg_registry):
-        """Every `DATABASE_ANALYSIS_RESULTS_MAP` id with zero history reports
-        `ChangeResult(changed=False)` (`notification_detector._detect_
-        metrics_change`'s own "no metric names -> changed=False" branch,
-        the exact same shared mechanism the repo reader uses unmodified) --
-        so a database that has never been surveyed at all still compares as
-        "nothing changed" across every id, the same behaviour repo's own
-        `_r_changed_since_survey` has always had. NOT_ESTABLISHED is
-        reserved for the case nothing is comparable AT ALL (no ids), which
-        cannot happen here since `DATABASE_ANALYSIS_RESULTS_MAP` is never
-        empty."""
+    def test_changed_since_survey_is_not_measured_with_no_history(self, pg_registry):
+        """Never surveyed is not "nothing has changed"."""
         from resource_explorer.facts import DATABASE_RESOURCE_STATE_SOURCES
-        from resource_explorer.surveyors.database.survey_definition_adapter import (
-            DATABASE_ANALYSIS_RESULTS_MAP,
-        )
 
         reg = pg_registry
         self._db(reg, "db_chg_none")
         resolver, subject = DATABASE_RESOURCE_STATE_SOURCES[
             "How much has changed since the last time this was surveyed — is it worth re-running now?"]
-        fl = FactLayer(registry=reg, resource_type="database")
-        fact = fl._resource_state_fact("db_chg_none", resolver, subject)
-        assert fact.state == NOTHING_FOUND
-        assert fact.value["changed_count"] == 0
-        assert fact.value["unchanged_count"] == len(DATABASE_ANALYSIS_RESULTS_MAP)
-        assert "nothing has changed" in fact.headline.lower()
+        fact = FactLayer(registry=reg, resource_type="database")._resource_state_fact("db_chg_none", resolver, subject)
+        assert fact.state == NOT_ESTABLISHED
+        assert (fact.value["changed_count"], fact.value["unchanged_count"]) == (0, 0)
+        assert fact.headline == "Not measured yet: there is no earlier survey to compare with."
 
     def test_which_survey_reports_candidates_and_the_empty_and_unreachable_cases(self, monkeypatch):
         """`_db_survey_candidates` (and so both `_db_r_which_survey`/

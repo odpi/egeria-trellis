@@ -107,6 +107,10 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 - **Give administrators and curators their groups in Egeria.** Resource Explorer no longer takes a role from the Portal.
   Add people to the security groups `ResourceExplorerAdmins` and `ResourceExplorerCurators`; everyone else is a user. The
   role is read at sign-in, so people who are signed in must sign in again.
+- **When no sign-in key is set, the app makes one and keeps it.** This applies to Resource Explorer and Egeria Advisor when
+  neither `TRELLIS_JWT_SECRET` nor the app's own setting has a value. People may need to sign in again after the upgrade. If
+  the app can't keep a key, it doesn't start and says what to set. In a container, keep `/app/data` on a volume. To let
+  one sign-in work in every app, set the same `TRELLIS_JWT_SECRET` in each, or start them with `./trellis-up`.
 - **Repositories published by 6.3 are not converted.** A repository is now a source control library in Egeria instead of a
   plain asset. Publish your repositories again after you upgrade. **If you are moving from 6.3, ask us on the
   [Egeria Slack](https://lfaifoundation.slack.com/join/shared_invite/zt-o65errpw-gMTbwNr7FnNbVXNVFkmyNA#/shared-invite/email)
