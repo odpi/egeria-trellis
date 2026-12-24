@@ -928,7 +928,7 @@ def execute_override_database_analysis(slug: str, analysis_id: str, activity_id:
     registry = registry or ProjectRegistry()
     ran_as = login.ran_as() if login else {"user": user, "scope": OVERRIDE_SCOPE}
     said = {"ran_as": ran_as} if login else {"ran_as": ran_as, "not_retried": NOT_RETRIED_WORDS}
-    with redacting_logs(password), recorded_as(ran_as if login else None):
+    with redacting_logs(password), recorded_as(ran_as):
         try:
             result = run_database_analysis(
                 slug, analysis_id, registry=registry,
@@ -1594,6 +1594,10 @@ def build_survey_results(
             "publish_uncatalogued": publish_uncatalogued,
             "last_surveyed_at": last_surveyed_at,
         })
+        # Kept with the stored board: it names the login of THESE results, not of a later run they do not hold. Only there when
+        # it was not the stored login.
+        if has_results and (login := _made_with(registry, entity_type, slug, [analysis_id])):
+            dashboards[-1]["made_with"] = login
     # An analysis in the catalog with a step but no results reader has no board above. Asked for by id, it answers
     # with a board that says so (`no_results_view`), not with nothing: the pane read a missing board as an error.
     if board_id and include_empty and board_id not in results_map and board_id in catalog_by_id:
@@ -1642,6 +1646,25 @@ def _latest_run_at(registry, entity_type: str, slug: str, analysis_ids: list[str
         (last_run.get(aid, {}).get("last_run_at") or "" for aid in analysis_ids),
         default="",
     )
+
+
+def _made_with(registry, entity_type: str, slug: str, analysis_ids: list[str]) -> dict | None:
+    """The login a database's result was made with, when it was not the stored one that everyone uses: `Login.ran_as()`, or
+    {user, scope} for one typed for a single run. It is the login of the newest finished run of a step behind the result,
+    however that run was started. A result worked out from what is stored has the login of the scan it was worked out from."""
+    if entity_type != "database":
+        return None
+    from resource_explorer.registry import _analysis_step_map
+    from resource_explorer.surveyors.database.survey_definition_adapter import STEPS_THAT_READ_STORED_RESULTS
+
+    behind: set[str] = set()
+    for step in (s for a in analysis_ids for s in _analysis_step_map(entity_type).get(a, [])):
+        behind.add(STEPS_THAT_READ_STORED_RESULTS.get(step, step))
+    if "grant_change" in analysis_ids:
+        behind = {"postgres_operations"}                # worked out from the grants, which another scan reads
+    logins = registry.last_step_logins(entity_type, slug)
+    found = [logins[s] for s in behind if s in logins]
+    return max(found, key=lambda at_login: at_login[0])[1] if found else None
 
 
 def _stamp_own_run(registry, entity_type: str, slug: str, board: dict) -> None:

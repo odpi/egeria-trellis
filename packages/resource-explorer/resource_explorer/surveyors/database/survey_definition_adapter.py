@@ -1213,6 +1213,16 @@ def _build_database_analysis_re_step_map() -> dict[str, list[str]]:
 
 DATABASE_ANALYSIS_RE_STEP_MAP: dict[str, list[str]] = _build_database_analysis_re_step_map()
 
+#: The steps that open no connection to the database, each with the scan whose stored rows it reads. What such a step can say
+#: is what that scan's login could see.
+STEPS_THAT_READ_STORED_RESULTS = {
+    "db_derived": "postgres_schema_and_stats",
+    "glossary_term_suggestions": "postgres_schema_and_stats",
+    "propose_quality_checks": "postgres_value_profile",
+    # The installed library steps, over the stored tables, columns and table activity.
+    **dict.fromkeys(("change_rates", "database_staleness", "hub_tables", "statistics_freshness"), "postgres_schema_and_stats"),
+}
+
 
 # ── Results reading — the database equivalent of repo_survey_definition_
 # adapter.REPO_ANALYSIS_RESULTS_MAP (see docs/Backlog.md, "By analysis" /

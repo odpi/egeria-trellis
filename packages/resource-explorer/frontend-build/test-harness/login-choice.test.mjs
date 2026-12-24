@@ -151,6 +151,17 @@ test('what somebody already typed is kept when the saved logins arrive', async (
   assert.ok(d.querySelector('[data-login-row="l1"]'));
 });
 
+test('a result says which login it was made with, when that is not the one everyone uses', () => {
+  const row = (made_with) => { const d = document.createElement('div');
+    d.innerHTML = app.byAnalysisCardHtml('shop', 'schema_inventory', 'Schema', '', { status: 'done', board: { id: 'schema_inventory', has_results: true, last_run_at: '2026-12-24T10:00:00Z', analyses: [], made_with } }, new Set(), false, true);
+    return d.querySelector('summary'); };
+  const named = row({ user: 'payroll_reader', scope: 'saved login', login: 'Payroll', login_owner: 'ann' });
+  assert.match(text(named), /run .+ · login Payroll$/);
+  assert.equal(named.querySelector('[data-made-with] [title]').title, 'connected as payroll_reader; login saved by ann');
+  assert.match(text(row({ user: 'dana', scope: 'this run' })), /· login dana$/);
+  assert.equal(row(null).querySelector('[data-made-with]'), null);
+});
+
 test('every place a run is named says which login it used', () => {
   const ran = { user: 'payroll_reader', scope: 'saved login', login: 'Payroll', login_owner: 'ann' };
   const box = document.createElement('div');

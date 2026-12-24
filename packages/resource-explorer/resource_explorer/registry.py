@@ -17577,6 +17577,47 @@ class ProjectRegistry:
             }
         return result
 
+    def last_step_logins(self, entity_type: str, slug: str) -> dict[str, tuple[str, dict | None]]:
+        """{step_key: (when, ran_as)} of each step's newest run that FINISHED: `ran_as` is the login it used when that was not
+        the stored one, else None. Read from the three records a run can leave: a single analysis's activity row, a survey's,
+        and the step's own row (all that a run coordinated by Egeria leaves)."""
+        newest: dict[str, tuple[str, dict | None]] = {}
+
+        def saw(step: str, at, ran_as) -> None:
+            at, login = str(at or "")[:19], ran_as if isinstance(ran_as, dict) and ran_as.get("user") else None
+            have = newest.get(step)
+            # Two records of one run: the one that names a login is the fuller.
+            if at and (have is None or at > have[0] or (at == have[0] and login)):
+                newest[step] = (at, login)
+
+        def read(text) -> dict:
+            try:
+                got = json.loads(text or "{}")
+            except (TypeError, ValueError):
+                return {}
+            return got if isinstance(got, dict) else {}
+
+        steps_of = _analysis_step_map(entity_type)
+        with self._conn() as conn:
+            runs = conn.execute(
+                "SELECT operation, ts, detail FROM activity_log WHERE entity_type = ? AND entity_slug = ? AND status = 'ok' "
+                "AND operation IN ('analysis_run', 'survey') ORDER BY ts DESC LIMIT 500", (entity_type, slug)).fetchall()
+            steps = conn.execute(
+                "SELECT step_key, surveyed_at, declared FROM step_runs WHERE entity_type = ? AND slug = ? "
+                "AND step_key <> 'change_check' ORDER BY surveyed_at DESC LIMIT 500", (entity_type, slug)).fetchall()
+        for row in runs:
+            detail = read(row["detail"])
+            if row["operation"] == "analysis_run":
+                for step in steps_of.get(detail.get("analysis_id") or "", []):
+                    saw(step, row["ts"], detail.get("ran_as"))
+                continue
+            for entry in detail.get("steps") or []:
+                if isinstance(entry, dict) and entry.get("status") == "ok" and entry.get("re_analysis_step"):
+                    saw(entry["re_analysis_step"], detail.get("surveyed_at") or row["ts"], entry.get("ran_as"))
+        for row in steps:
+            saw(row["step_key"], row["surveyed_at"], read(row["declared"]).get("ran_as"))
+        return newest
+
     def _step_run_times(self, entity_type: str, slug: str,
                         limit: int = 3000) -> list[tuple[str, str]]:
         """[(step_key, surveyed_at)] newest first from step_runs, [] if the

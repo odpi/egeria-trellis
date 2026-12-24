@@ -238,7 +238,7 @@ import {
 } from '/static/re-api.js';
 import { CREDENTIAL_UNREADABLE_TEXT, credentialMarkHtml, isCredentialUnreadable } from '/static/next/credential.js';
 import { rememberedCredential, setRemembered } from '/static/next/run-credential.js';
-import { mountLoginChoice, ranAsHtml } from '/static/next/login-choice.js';
+import { madeWithHtml, mountLoginChoice, ranAsHtml } from '/static/next/login-choice.js';
 import { mountDependencyTable } from '/static/next/stages/dependencies.js';
 import { mountDeclaredTopology } from '/static/next/stages/declared-topology.js';
 import { openCredentialForm } from '/static/next/credential-change.js';
@@ -9273,7 +9273,7 @@ export function byAnalysisCardHtml(slug, boardId, catalogTitle, catalogDescripti
         ${asRow && entry.status !== 'done' ? `<span class="text-caveat group-open:hidden">${early ? `<span class="text-ink-muted">${tnum(esc(early))}</span> · ` : ''}${headline}</span>` : ''}
         ${closedLine ? `<span data-card-summary-line title="${esc(closedLine)}"
           class="min-w-0 max-w-[60ch] flex-1 truncate text-caveat text-ink-muted group-open:hidden">${esc(closedLine)}</span>` : ''}
-        <span class="ml-auto text-provenance text-ink-muted">${esc(runWhen)}</span>
+        <span class="ml-auto text-provenance text-ink-muted">${esc(runWhen)}${board && board.made_with ? ` <span data-made-with>· ${madeWithHtml(board.made_with)}</span>` : ''}</span>
       </summary>
       <div class="mt-s2 max-w-[70ch] text-answer text-ink">${headline}</div>
       ${catalogDescription ? `

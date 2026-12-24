@@ -22,6 +22,12 @@ export function ranAsHtml(a) {
   return `ran as <span class="font-mono">${esc(a.user)}</span> (${esc(which)})`;
 }
 
+/** The same, short, beside a result: "login Payroll", or the user of a login typed for one run. Who saved it is on hover. */
+export function madeWithHtml(a) {
+  return a.login ? `<span title="${esc(`connected as ${a.user}${a.login_owner ? `; login saved by ${a.login_owner}` : ''}`)}">login ${esc(a.login)}</span>`
+    : `login <span class="font-mono">${esc(a.user)}</span>`;
+}
+
 function loginRow(login) {
   const whose = login.mine ? (login.shared ? 'yours, shared' : 'yours, private') : `shared by ${login.owner}`;
   const off = login.address_changed;
