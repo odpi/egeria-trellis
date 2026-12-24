@@ -319,6 +319,8 @@ def _entries(entity_type: str) -> list:
 def _fact(layer, slug: str, analysis_id: str) -> dict:
     try:
         return layer.fact(slug, analysis_id).as_dict()
+    except RecursionError:   # a defect in the code, not a result that could not be read
+        raise
     except Exception as exc:  # noqa: BLE001 -- a reader that raises is a state on its row, not a failed table
         log.debug("publish table: %s on %s could not be read: %s", analysis_id, slug, exc)
         return {"analysis_id": analysis_id, "state": "unreadable", "value": {}, "note": str(exc)}

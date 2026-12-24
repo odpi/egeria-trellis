@@ -584,7 +584,7 @@ def _egeria_led_inventory(registry, slug: str) -> dict:
     `detail.source` is "egeria", so every surface says who measured it. A count Egeria's report does not carry stays
     None ("not measured"), never 0: Egeria's survey does not single out data files, so `data_file_count` is None."""
     from resource_explorer import file_reach
-    from resource_explorer.folder_survey_view import _egeria_candidate, extensions_view
+    from resource_explorer.folder_survey_view import _egeria_candidate, walk_folders
     from resource_explorer.surveyors.filesystem.folder_survey_annotations import read_folder_survey
 
     if not _egeria_leads(registry, slug):
@@ -617,7 +617,7 @@ def _egeria_led_inventory(registry, slug: str) -> dict:
         "detail": {"source": "egeria", "report_guid": run["report_guid"], "surveyor": file_reach.SURVEYOR_EGERIA},
     }
     # The shape (how deep, where the bulk sits) is RE's walk beside Egeria's survey, named as such where it ran.
-    ext = extensions_view(registry, slug) or {}
+    ext = walk_folders(registry, slug)
     folders = ext.get("folders") or {}
     if folders:
         out["walk_beside"] = {"surveyed_by": file_reach.SURVEYOR_RE, "surveyed_at": ext.get("surveyed_at", ""),
