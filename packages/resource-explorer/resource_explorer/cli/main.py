@@ -1238,8 +1238,9 @@ def repair_move_saved_logins(
 ):
     """Move saved database logins to the encryption key that is set now.
 
-    Covers databases, database servers and named logins. Prints names and counts, never a password. All of them are moved
-    or none; a login that cannot be moved is listed, and has to be entered again. Running it twice changes nothing more.
+    Covers databases, database servers and named logins. Prints names and counts, never a password. If something goes
+    wrong while moving, nothing is changed. A login that can't be read is listed and left as it is, and has to be entered
+    again; the others are still moved, and the exit code is 3. Running it twice changes nothing more.
 
     Before: copy the rows of the tables databases, db_servers and database_logins. That copy is the only way back:
     removing the key later does not make the moved logins readable. Stop the web and worker processes, and give them the
@@ -1268,6 +1269,8 @@ def repair_move_saved_logins(
     if report.moved and not dry_run:
         console.print("Give the web and worker processes this same key, then start them. The way back is the copy of the "
                       "rows made beforehand.", markup=False, highlight=False)
+    if report.unreadable:
+        raise typer.Exit(3)                 # for a script: some were left, in a dry run too
 
 
 @repair_app.command(name="set-github-url")

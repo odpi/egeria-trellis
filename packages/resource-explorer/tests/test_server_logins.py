@@ -241,15 +241,27 @@ def test_the_command_prints_names_and_counts_and_no_value(reg, monkeypatch, capl
         refused = run(app, ["repair", "move-saved-logins", "--yes"])
     assert "would move: 2 databases, 2 database servers, 1 named login" in dry.output
     assert asked.exit_code == 1 and "only way back" in " ".join(asked.output.split())
-    assert "moved: 2 databases, 2 database servers, 1 named login" in done.output and done.exit_code == 0
+    assert "moved: 2 databases, 2 database servers, 1 named login" in done.output
     assert "could not be moved: database d_lost" in done.output and "copy of the" in done.output
     assert "have to be entered again" in done.output and "also removes its databases" not in done.output
+    assert (dry.exit_code, done.exit_code) == (3, 3), "one was left, so a script stops"
     assert refused.exit_code == 1 and "No encryption key is set" in refused.output
     said = dry.output + asked.output + done.output + refused.output + caplog.text
     assert not [s for s in SECRETS + stored if s in said]
 
 
 # ── the inventory script ────────────────────────────────────────────────────
+
+def test_the_exit_code_is_0_when_nothing_was_left(reg, monkeypatch):
+    from resource_explorer.cli.main import app
+
+    _key(monkeypatch)
+    _server(reg, "s1")
+    _key(monkeypatch, "key-one")
+    monkeypatch.setattr("resource_explorer.registry.ProjectRegistry", lambda *a, **k: reg)
+    for args in (["--dry-run"], ["--yes"], ["--yes"]):
+        assert CliRunner().invoke(app, ["repair", "move-saved-logins", *args]).exit_code == 0
+
 
 def test_the_command_says_not_to_remove_a_server_over_its_login(reg, monkeypatch):
     from resource_explorer.cli.main import app

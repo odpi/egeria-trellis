@@ -966,11 +966,12 @@ first time, run this command to move the logins you have already saved to it:
    moved logins readable.
 3. Set the key for the web and worker processes, and where you run the command.
 4. Run it with `--dry-run` first, then without. It prints names and counts,
-   never a password. It moves all of them or none, and running it twice changes
-   nothing more.
+   never a password. If something goes wrong while moving, nothing is changed.
+   Running it twice changes nothing more.
 5. Start the web and worker processes.
 
-If a login can't be moved, it is listed, and has to be entered again. Use
+If a login can't be read, it is listed and left as it is, and has to be entered
+again. The others are still moved, and the command ends with exit code 3. Use
 `--former-host` if the logins were saved on a computer or container with another
 name. Removing a server entry also removes its databases, so don't do that to
 correct a password.
