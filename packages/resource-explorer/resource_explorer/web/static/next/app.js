@@ -97,7 +97,7 @@ configureLook({ recordUrl: '/api/activity/look-change', feedback: true });
 import { coverageHtml } from '/static/next/stages/curate-coverage.js';
 // Stage-specific leading tabs (Brief S0, dormant): the gate and ids are a leaf module, the label counts and the
 // running-commit line need `state`.
-import { groupBySteps, mainSurvey, noMainSurveyHtml, stepGroupHtml } from '/static/next/db-stage-survey.js';
+import { boardsWithSteps, groupBySteps, mainSurvey, noMainSurveyHtml, stepGroupHtml } from '/static/next/db-stage-survey.js';
 import { STAGE_TAB_ENTRIES, STAGE_TAB_IDS, isStageTabId, stageTabsOn, stageTabIds, surveyHoldsResults, tabThatHolds, JOINED_LABEL } from '/static/next/stages/stage-tabs.js';
 import { tabCountsHtml, commitLineHtml, currentCommitLine, bindCommitLine, paintTabSummaries } from '/static/next/stages/curate-tabs.js';
 import { RESULT_GLYPH } from '/static/next/fs-step-results.js';
@@ -6467,12 +6467,12 @@ export async function loadSurveyPane() {
   const blocked = paneNeedsRepo();
   if (blocked) { el.innerHTML = subTabsHtml() + blocked; bindSubTabs(); return; }
   const slug = state.selectedSlug;
-  // A database's four survey stages hold the results too: the stage's own survey, then its results under its steps.
-  const dbJoined = state.resourceType === 'db' && surveyHoldsResults(state.stage, 'db');
-  el.innerHTML = subTabsHtml() + `<div class="text-caveat text-ink-muted">Reading the survey catalog…</div>${dbJoined ? STAGE_RESULTS_HOSTS : ''}`;
+  // A database's and a repository's four survey stages hold the results too: the stage's own survey, then its results under its steps.
+  const rowsJoined = ['db', 'repo'].includes(state.resourceType) && surveyHoldsResults(state.stage, state.resourceType);
+  el.innerHTML = subTabsHtml() + `<div class="text-caveat text-ink-muted">Reading the survey catalog…</div>${rowsJoined ? STAGE_RESULTS_HOSTS : ''}`;
   bindSubTabs();
   // The stored results do not wait for the survey catalog (an Egeria read): they are read now, and grouped once it answers.
-  const results = dbJoined ? startStageResults(slug, state.stage) : null;
+  const results = rowsJoined ? startStageResults(slug, state.stage) : null;
 
   let data;
   try {
@@ -6481,7 +6481,7 @@ export async function loadSurveyPane() {
     if (results && !results.live()) return;
     el.innerHTML = subTabsHtml() + paneMessage('The survey catalog could not be read',
       `${err.message}. This is a fact about the request, not about ${slug} — nothing
-       here says the repo has no surveys.`) + (dbJoined ? STAGE_RESULTS_HOSTS : '');
+       here says the repo has no surveys.`) + (rowsJoined ? STAGE_RESULTS_HOSTS : '');
     bindSubTabs();
     if (results) results.place(null);
     return;
@@ -6532,7 +6532,7 @@ export async function loadSurveyPane() {
       : nativeProcessesSectionHtml(data.egeria_native_processes) + nativeSurveysSectionHtml(nativeRes.rows);
 
   if (results && !results.live()) return;
-  const main = dbJoined ? mainSurvey(all, state.stage) : null;       // drawn above the fold, never again inside it
+  const main = rowsJoined ? mainSurvey(all, state.stage, state.resourceType) : null;       // drawn above the fold, never again inside it
   const heavy = all.filter((c) => c.survey_kind === 'automate_full');
   const rest = all.filter((c) => c.survey_kind !== 'automate_full' && c !== main);
   const byTier = new Map();
@@ -6552,11 +6552,11 @@ export async function loadSurveyPane() {
   // Survey Definitions and the analyses list go behind one fold under it (remembered when opened; a tile that counts
   // something inside opens it). Other resources keep the page as it was.
   const fsFold = state.resourceType === 'filesystem';
-  const moreKey = dbJoined ? DB_SURVEY_MORE_KEY : SURVEY_MORE_KEY;
-  const folded = fsFold || dbJoined;
+  const moreKey = rowsJoined ? ROWS_SURVEY_MORE_KEY : SURVEY_MORE_KEY;
+  const folded = fsFold || rowsJoined;
   const foldOpen = folded && (() => { try { return localStorage.getItem(moreKey) === '1'; } catch { return false; } })();
   const noteHtml = `<div id="survey-note" class="mt-s3 text-caveat text-ink">${launchNoteHtml(slug)}</div>`;
-  const top = dbJoined ? `<div data-db-stage-survey>${main ? surveyRowHtml(main) : noMainSurveyHtml(state.stage, data.unchecked_definitions)}</div>
+  const top = rowsJoined ? `<div data-stage-survey>${main ? surveyRowHtml(main) : noMainSurveyHtml(state.stage, data.unchecked_definitions, state.resourceType)}</div>
     ${noteHtml}${STAGE_RESULTS_HOSTS}` : '<div data-fs-folder-survey-host="1"></div>';
   const foldStart = folded ? `
     ${top}
@@ -6617,7 +6617,7 @@ export async function loadSurveyPane() {
         `No Survey Definitions have been authored for ${data.technology_type || 'this technology'} yet`,
         'The analyses below still run individually; a Survey Definition only bundles them into an '
         + 'Egeria-launchable process.') : ''}
-    ${dbJoined ? '' : noteHtml}
+    ${rowsJoined ? '' : noteHtml}
 
     <div class="mt-s5 border-t border-rule-strong pt-s3" id="analyses-index-section">
       <div class="text-caveat text-ink-muted">Reading the analyses…</div>
@@ -6680,7 +6680,10 @@ function startStageResults(slug, stage) {
   let survey = null;
   let repaint = () => {};
   let reread = () => {};             // before the first draw there is nothing old on screen
-  drawBoards({ slug, stage, entityType: 'database', live, group: (boards) => groupBySteps(survey, boards),
+  const nameOf = (id) => (state.analyses || []).find((a) => a.id === id)?.name || id;
+  const repo = state.resourceType === 'repo';
+  drawBoards({ slug, stage, entityType: apiEntityType(state.resourceType), live,
+    group: (boards) => (repo ? boardsWithSteps(survey, boards, nameOf) : groupBySteps(survey, boards)),
     onDrawn: (paint, again) => { repaint = paint; reread = again; } });
   stageResults = {
     live,
@@ -6697,7 +6700,7 @@ function startStageResults(slug, stage) {
 
 /** T71-6 wording (f): the file-system Survey & analyses fold, remembered for this viewer. */
 const SURVEY_MORE_KEY = 're-next.fsSurveyMore';
-const DB_SURVEY_MORE_KEY = 're-next.dbSurveyMore';
+const ROWS_SURVEY_MORE_KEY = 're-next.dbSurveyMore';
 export const surveyMoreWords = (defs, others = false) => (others && !defs ? "Egeria's own surveys and the analyses"
   : `Egeria's own surveys, ${defs ? `${defs} ${others ? 'other ' : ''}Survey Definition${defs === 1 ? '' : 's'}` : 'Survey Definitions'} and the analyses`);
 
@@ -7452,12 +7455,12 @@ function setLaunchNote(slug, html, ref = '') {
   bindLaunchLogin(slug);
 }
 
-/** A database's launch note sits under the stage's own survey. For a survey pressed inside the fold it goes in that survey's
+/** The launch note sits under the stage's own survey. For a survey pressed inside the fold it goes in that survey's
  *  row, beside the press; a row nobody can see (its fold is closed) leaves it at the top. */
 function placeLaunchNote() {
   const note = $('survey-note');
   const root = $('content');
-  const home = root && root.querySelector('[data-db-stage-survey]');
+  const home = root && root.querySelector('[data-stage-survey]');
   if (!note || !home) return;
   const { slug, ref } = state.launchNote || {};
   const row = ref && slug === state.selectedSlug
@@ -8076,8 +8079,8 @@ export async function showEndedRuns(ended, scope) {
   const chartsOnly = state.stage === 'understanding' && !stageTabsOn('understanding', state.resourceType);
   if (!chartsOnly && ['disposition', 'context'].includes(state.subTab)) return;        // what people wrote, not results
   const onSurvey = !chartsOnly && state.subTab === 'survey' && state.stage !== 'enrichment';
-  // A database's Survey & Results: a run pressed here (or on another tab before coming here) changed the rows above the fold.
-  if (onSurvey && state.resourceType === 'db' && stageResults?.live() && ended.every((r) => followedHere(r.id))) {
+  // Survey & Results: a run pressed here (or on another tab before coming here) changed the rows above the fold.
+  if (onSurvey && ['db', 'repo'].includes(state.resourceType) && stageResults?.live() && ended.every((r) => followedHere(r.id))) {
     const fresh = ended.filter((r) => !_resultsShown.has(r.id));
     if (!fresh.length) return;
     fresh.forEach((r) => _resultsShown.add(r.id));
@@ -9359,9 +9362,9 @@ export function sharedNamesHtml(shared, disagreeing) {
 }
 
 /** "13 analyses shown here · 10 ran · 2 not yet run · still reading 1 of 13". */
-function boardCountsLineHtml(counts) {
+function boardCountsLineHtml(counts, [one, many] = ['analysis', 'analyses']) {
   const stillReading = counts.parts.find((p) => p.key === 'loading').n;
-  return `<span class="tnum">${counts.total}</span> ${counts.total === 1 ? 'analysis' : 'analyses'} shown here ·
+  return `<span class="tnum">${counts.total}</span> ${counts.total === 1 ? one : many} shown here ·
         <span class="tnum">${counts.ran}</span> ran${counts.parts.filter((p) => p.n > 0 && p.key !== 'loading').map((p) =>
           ` · <span class="tnum">${p.n}</span> ${esc(p.label)}`).join('')}
         ${stillReading > 0
@@ -9488,7 +9491,7 @@ async function drawBoards({ slug, stage, entityType, live, group = null, onDrawn
     try {
       const catalog = await listSurveyResultBoards(slug, stage, { entityType });
       if (!live()) return;
-      catalogBoards = (catalog.boards || []).map((b) => ({ id: b.id, title: b.title, description: b.description }));
+      catalogBoards = (catalog.boards || []).map((b) => ({ id: b.id, title: b.title, description: b.description, analysis_ids: b.analysis_ids }));
     } catch (err) {
       if (live()) $('by-analysis-contents').innerHTML =
         `<span class="text-state-warn">The analysis catalog could not be read: ${esc(err.message)}</span>`;
@@ -9515,13 +9518,13 @@ async function drawBoards({ slug, stage, entityType, live, group = null, onDrawn
     if (!live()) return;
     const { shared, disagreeing } = collectMeasures(orderedBoards, boardState);
     const settled = [...boardState.values()].filter((e) => e.status !== 'loading').length;
-    if (group) $('by-analysis-contents').innerHTML = boardCountsLineHtml(byAnalysisCounts(orderedBoards, boardState));
+    if (group) $('by-analysis-contents').innerHTML = boardCountsLineHtml(byAnalysisCounts(orderedBoards, boardState), entityType === 'repo' ? ['result', 'results'] : undefined);
     else renderByAnalysisContents(slug, orderedBoards, boardState, settled, orderedBoards.length, boardQuestions);
     $('by-analysis-shared').innerHTML = sharedNamesHtml(shared, disagreeing);
     const cardsEl = $('by-analysis-cards');
     cardsEl.innerHTML = group ? group(orderedBoards).map((g) => stepGroupHtml(g, (b) => byAnalysisCardHtml(
       slug, b.id, b.title, b.description, boardState.get(b.id), disagreeing, false, true, envelopeHeadlineText(boardQuestions.get(b.id), state.answers),
-    ))).join('') : orderedBoards.map((b, i) => byAnalysisCardHtml(
+    ), ago)).join('') : orderedBoards.map((b, i) => byAnalysisCardHtml(
       slug, b.id, b.title, b.description, boardState.get(b.id), disagreeing,
       i === 0 || orderedBoards.length <= 3,
     )).join('');
@@ -9692,7 +9695,8 @@ async function drawBoards({ slug, stage, entityType, live, group = null, onDrawn
   const reread = (first) => {
     if (!live()) return;
     round += 1;
-    const ids = orderedBoards.filter((b) => b.id === first).concat(orderedBoards.filter((b) => b.id !== first));
+    const isFirst = (b) => b.id === first || (b.analysis_ids || []).includes(first);
+    const ids = orderedBoards.filter(isFirst).concat(orderedBoards.filter((b) => !isFirst(b)));
     queue.splice(0, queue.length, ...ids);
     boardState.forEach((entry, id) => boardState.set(id, entry.status === 'done' ? { ...entry, again: true } : { status: 'loading', board: null }));
     paintAll();

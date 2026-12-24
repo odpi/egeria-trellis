@@ -52,9 +52,11 @@ test('a tab from another stage or another kind is not kept', async () => {
   assert.equal(dbOk.app.state.subTab, 'schema_inventory');
 });
 
-test('the retired "dashboard" id is still passed on for loadPane() to alias', async () => {
-  const { app } = await load('?resource=egeria_git&stage=assessment&tab=dashboard');
-  assert.equal(app.state.subTab, 'dashboard');
+test('the retired "dashboard" id opens the tab that holds the results, and is passed on for loadPane() to alias elsewhere', async () => {
+  for (const [stage, tab] of [['assessment', 'survey'], ['curate', 'dashboard']]) {
+    const { app } = await load(`?resource=egeria_git&stage=${stage}&tab=dashboard`);
+    assert.equal(app.state.subTab, tab, stage);
+  }
 });
 
 test('nothing renders data-deferred, and the deferred stub is gone from the source', async () => {

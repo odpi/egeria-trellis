@@ -62,7 +62,7 @@ const done = (root) => () => root.querySelectorAll('[data-by-analysis-card]').le
 test('the survey on top, and each analysis once under the step that feeds it', async () => {
   const { root, most } = await pane();
   await until(done(root));
-  const top = root.querySelector('[data-db-stage-survey]');
+  const top = root.querySelector('[data-stage-survey]');
   assert.match(norm(top), /Database Scouting Scan/);
   assert.equal(top.querySelectorAll('[data-run-survey]').length, 1, 'one press');
   assert.equal(root.querySelectorAll('[data-def-row="GovActionProcess::DatabaseScoutingSurvey"]').length, 1, 'not listed again in the fold');
@@ -96,7 +96,7 @@ test('a survey that is not in this Egeria is said, and the results still show', 
   const { root } = await pane({ candidates: [OTHER], stage: 'discovery' });
   await until(done(root));
   assert.match(norm(root.querySelector('[data-no-main-survey]')), /The Database Discovery survey isn't in this Egeria yet/);
-  assert.equal(root.querySelectorAll('[data-db-stage-survey] [data-run-survey]').length, 0);
+  assert.equal(root.querySelectorAll('[data-stage-survey] [data-run-survey]').length, 0);
   const again = await pane({ candidates: [OTHER], stage: 'discovery', unchecked: ['GovActionProcess::DatabaseDiscoverySurvey'] });
   await until(done(again.root));
   assert.match(norm(again.root.querySelector('[data-no-main-survey]')), /Couldn't check whether this Egeria has the Database Discovery survey/);
@@ -122,17 +122,16 @@ test('a second press shows the run already going', async () => {
   await until(done(root));
   await app.launchSurvey('shop', SCAN.qualified_name);
   assert.match(norm(root.querySelector('#survey-note')), /already running on shop, started by pat\.example/);
-  assert.match(norm(root.querySelector('[data-db-stage-survey]')), /running/i);
+  assert.match(norm(root.querySelector('[data-stage-survey]')), /running/i);
   await until(done(root));
 });
 
-test('the tab: databases have it on the four survey stages, repositories do not', async () => {
+test('the tab: databases have it on the four survey stages, Curate does not', async () => {
   const { app, root } = await pane();
   await until(done(root));
   const t = await import('/static/next/stages/stage-tabs.js');
   for (const s of t.JOINED_STAGES) assert.equal(t.tabThatHolds('by_analysis', s, 'db'), 'survey');
   assert.equal(t.tabThatHolds('by_analysis', 'curate', 'db'), 'by_analysis');
-  assert.equal(t.tabThatHolds('by_analysis', 'analysis', 'repo'), 'by_analysis');
   const ids = app.visibleSubTabs().map((x) => [x.id, x.label]);
   assert.ok(ids.some(([id, label]) => id === 'survey' && label === 'Survey & Results') && !ids.some(([id]) => id === 'by_analysis'));
 });

@@ -73,8 +73,8 @@ afterEach(async () => {
 /* ── gate OFF: byte-identical to main ────────────────────────────────── */
 
 // What main shows: Context on Enrichment only, Schema Inventory and Table preview on a database only.
-// W2c D5 and S4: a file system's and a database's four survey stages hold their results in the survey tab.
-const joined = (stage, kind) => ['filesystem', 'db'].includes(kind) && ['scouting', 'discovery', 'assessment', 'analysis'].includes(stage);
+// W2c D5 and S4: the four survey stages hold their results in the survey tab, for every kind.
+const joined = (stage, kind) => ['filesystem', 'db', 'repo'].includes(kind) && ['scouting', 'discovery', 'assessment', 'analysis'].includes(stage);
 const MAIN_IDS = (stage, kind) => [
   ...(stage === 'enrichment' ? ['context'] : []),
   'questions', 'survey', ...(joined(stage, kind) ? [] : ['by_analysis']), 'disposition',

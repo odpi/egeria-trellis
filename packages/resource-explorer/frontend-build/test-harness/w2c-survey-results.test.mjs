@@ -80,14 +80,14 @@ test('a view from an older server, without the new facts, still draws', async ()
   assert.equal(text(host.querySelector('[data-fs-stage-summary]')), '2 steps · none has a result yet');
 });
 
-test('the tab: joined on a file system\'s four stages only, and an old link opens it', async () => {
+test('the tab: joined on the four survey stages only, and an old link opens it', async () => {
   await dom();
   const t = await import('/static/next/stages/stage-tabs.js');
   assert.equal(t.tabThatHolds('by_analysis', 'assessment', 'filesystem'), 'survey');
   assert.equal(t.tabThatHolds('dashboard', 'scouting', 'filesystem'), 'survey');
   assert.equal(t.tabThatHolds('by_analysis', 'enrichment', 'filesystem'), 'by_analysis');
   assert.equal(t.tabThatHolds('by_analysis', 'assessment', 'db'), 'survey');
-  assert.equal(t.tabThatHolds('by_analysis', 'assessment', 'repo'), 'by_analysis');
+  assert.equal(t.tabThatHolds('by_analysis', 'assessment', 'repo'), 'survey');
   assert.equal(t.tabThatHolds('questions', 'assessment', 'filesystem'), 'questions');
 });
 
