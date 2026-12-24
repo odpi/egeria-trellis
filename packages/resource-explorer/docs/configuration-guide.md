@@ -937,12 +937,18 @@ Resource Explorer probes the account at registration and shows what it can
 see; surveys that need to read rows ask for a *data identity* later, at the
 point of use. Do not register an owner or superuser account for surveying.
 
-**Where the password goes.** Encrypted at rest in the registry with a key
-from `RE_DB_CREDENTIAL_KEY` (or `TRELLIS_DB_CREDENTIAL_KEY`); with neither
-set, a per-host key is derived and a warning is logged — set one for any
-deployment that might move machines. Saving a login under a name needs an
-encryption key to be set. The same credential is written, in one
-operation, to Resource Explorer's own secrets file for Egeria's engine host
+**Where the password goes.** Into the registry. Saved passwords are encrypted
+with a key that you set. Set it before you add your first database:
+
+1. Make a key with `openssl rand -hex 32`.
+2. Set it as `TRELLIS_DB_CREDENTIAL_KEY`, with the same value for the web and
+   worker processes. (`RE_DB_CREDENTIAL_KEY` also works, and wins if both are set.)
+3. Keep it. If you set or change it later, enter each saved database password
+   again.
+
+Saving a login under a name needs this key to be set.
+
+The same credential is written, in one operation, to Resource Explorer's own secrets file for Egeria's engine host
 (`EGERIA_SECRETS_STORE_LOCAL_PATH`, normally
 `/deployments/secrets/resource-explorer.omsecrets` in the quickstart) so a
 native Egeria survey can open the database; an edit to that file is picked
@@ -950,9 +956,8 @@ up by the next survey run without a restart. The collection name is fixed
 at registration and must not be re-derived if a database is renamed.
 
 ```bash
-# Encryption key for stored database passwords (any long random string, such as from: openssl rand -hex 32). Set the same one
-# for the web and worker processes. After you set or change it, enter the saved passwords again.
-RE_DB_CREDENTIAL_KEY=…
+# Encryption key for saved database passwords, from: openssl rand -hex 32
+TRELLIS_DB_CREDENTIAL_KEY=…
 # Host-visible path of RE's own .omsecrets projection, read by Egeria's engine host
 EGERIA_SECRETS_STORE_LOCAL_PATH=/path/to/deployments/secrets/resource-explorer.omsecrets
 ```

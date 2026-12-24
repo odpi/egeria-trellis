@@ -35,7 +35,7 @@ LINKED, NOT_LISTED, REPEATED, REFUSED, UNREAD, NOT_READY, OTHERS_DEPRECATED, FAI
     "linked", "not listed", "repeated", "refused", "unread", "not ready", "deprecated by someone else", "failed", "withdrawn")
 WORDS = {NOT_LISTED: "Egeria doesn't list this column yet", REPEATED: "More than one column has this name",
          REFUSED: "You don't have permission in Egeria to link to it", UNREAD: "Couldn't check for the column",
-         OTHERS_DEPRECATED: "Someone deprecated this link in Egeria"}
+         OTHERS_DEPRECATED: "Someone withdrew this link in Egeria"}
 NO_PERMISSION = "you don't have permission in Egeria"
 PARTIAL_WORDS = "Partial matches aren't linked"
 CHECKS_WORDS = "Publish also checks for columns Egeria has listed since"
@@ -172,7 +172,7 @@ def row_words(entry: dict | None, choice: str, note: dict | None, *, partial: bo
         else:
             last = places[-1]
             said = ("Someone else linked it in Egeria, so it is left alone" if not last.get("mine") else
-                    "The link was already deprecated in Egeria" if last.get("elsewhere") else "Link withdrawn")
+                    "The link was already withdrawn in Egeria" if last.get("elsewhere") else "Link withdrawn")
         return said if live and state == FAILED else f"{said}. The earlier note stays in Egeria"
     if choice != fs_review.CONFIRM:
         return ""
@@ -377,5 +377,5 @@ def outcome(results: list[dict]) -> tuple[str, str]:
         (LINKED, "linked"), (WITHDRAWN, "withdrawn"), (UNREAD, "could not be checked"),
         (NOT_LISTED, "noted, waiting until Egeria lists the column"), (REPEATED, "noted, not linked: the file has more than one column with the name"),
         (REFUSED, "noted, not linked: you don't have permission in Egeria"), (NOT_READY, "noted, not linked: the term or data class can't be used now"),
-        (OTHERS_DEPRECATED, "noted, not linked: someone deprecated the link in Egeria")) if n[s]]
+        (OTHERS_DEPRECATED, "noted, not linked: someone withdrew the link in Egeria")) if n[s]]
     return (PARTLY_SENT if bad else "done" if results else "skipped"), " · ".join(said) or "nothing new"

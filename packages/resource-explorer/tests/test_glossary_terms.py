@@ -354,7 +354,7 @@ def test_a_link_a_person_made_obsolete_after_our_withdrawal_stays_so(db, egeria)
     rel["props"][sa.STATUS] = "OBSOLETE"
     say(db, EMAIL, "confirm")
     egeria.press()
-    assert rel["props"][sa.STATUS] == "OBSOLETE" and "someone deprecated this link" in row(db, EMAIL)["egeria"]
+    assert rel["props"][sa.STATUS] == "OBSOLETE" and "someone withdrew this link" in row(db, EMAIL)["egeria"]
 
 
 def test_a_column_whose_entry_is_gone_has_nothing_to_withdraw(db, egeria):
@@ -373,14 +373,14 @@ def test_rejecting_a_link_a_person_already_deprecated_does_not_make_it_ours_to_r
     say(db, EMAIL, "reject")
     egeria.press()
     row = next(i for i in gt.build_review(db, "database", SLUG)["items"] if i["key"] == EMAIL)
-    assert row["egeria"] == "The link was already deprecated in Egeria" and not gt.has_work(db, "database", SLUG)
+    assert row["egeria"] == "The link was already withdrawn in Egeria" and not gt.has_work(db, "database", SLUG)
     say(db, EMAIL, "confirm")
     egeria.press()
     assert rel["props"][sa.STATUS] == status and egeria.expert.writes() == []
 
 
 @pytest.mark.parametrize("status, words", [("VALIDATED", "Already linked in Egeria by someone else"), ("PROPOSED", "Already linked in Egeria by someone else"),
-                                           ("DEPRECATED", "Not published: someone deprecated this link in Egeria")])
+                                           ("DEPRECATED", "Not published: someone withdrew this link in Egeria")])
 def test_a_link_someone_else_made_is_never_changed(db, egeria, status, words):
     egeria.expert.add("col-email", "g-email", {sa.STATUS: status, "source": "a steward"})
     egeria.press()
@@ -396,7 +396,7 @@ def test_a_steward_who_deprecated_resource_explorers_link_is_not_overruled(db, e
     (rel,) = egeria.expert.rels.values()
     rel["props"][sa.STATUS] = "DEPRECATED"
     assert egeria.press()[0] == "partly sent" and rel["props"][sa.STATUS] == "DEPRECATED"
-    assert "someone deprecated this link" in row(db, EMAIL)["egeria"]
+    assert "someone withdrew this link" in row(db, EMAIL)["egeria"]
 
 
 @pytest.mark.parametrize("restore_fails_first", [False, True])
