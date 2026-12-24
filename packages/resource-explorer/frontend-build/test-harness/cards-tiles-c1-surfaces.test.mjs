@@ -26,14 +26,14 @@ function stubFetch(routes) {
   };
 }
 
-// A repository: a database's survey tab holds its results and has no tiles (S4).
+// On Curate: the four survey stages' tab holds the results and has no tiles (S4).
 async function surveyPane({ defs, analyses, analysesFail = false }) {
   const { document, window } = makeDomEnvironment();
   ensureLoaderRegistered();
   const scrolled = [];
   window.HTMLElement.prototype.scrollIntoView = function scroll() { scrolled.push(this); };
   const app = await import('/static/next/app.js');
-  Object.assign(app.state, { resourceType: 'repo', selectedSlug: 'coco_pharma', stage: 'discovery', subTab: 'survey' });
+  Object.assign(app.state, { resourceType: 'repo', selectedSlug: 'coco_pharma', stage: 'curate', subTab: 'survey' });
   app.state.analysisRunFailures = new Map();
   const content = document.createElement('div'); content.id = 'content'; document.body.appendChild(content);
   stubFetch({

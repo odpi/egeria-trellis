@@ -85,8 +85,7 @@ test('(f) a file system: the card on top, the rest behind one fold, closed until
   assert.equal(globalThis.localStorage.getItem('re-next.fsSurveyMore'), '1', 'remembered for this viewer');
 });
 
-test('(f) a repository page is as it was: no fold', async () => {
+test('(f) a repository page has the fold too, with the analyses list in it', async () => {
   const { content } = await surveyPane('repo');
-  assert.equal(content.querySelector('[data-survey-more]'), null);
-  assert.ok(content.querySelector('#analyses-index-section'));
+  assert.ok(content.querySelector('[data-survey-more] #analyses-index-section'));
 });

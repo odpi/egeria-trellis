@@ -477,6 +477,7 @@ async def list_candidates(
         from resource_explorer.surveyors.repo_survey_definition_adapter import get_survey_definition_speed_tag
 
         _reg = ProjectRegistry()
+        _step_last_run = _reg.last_step_runs(entity_type, slug)
         last_activity_by_ref = _reg.get_survey_definition_last_activity(entity_type, slug)
         # A definition's last run is the latest run however it was coordinated: RE's own executor leaves an
         # activity row; an Egeria-coordinated process run leaves only its native-survey row. Take the newer.
@@ -597,6 +598,8 @@ async def list_candidates(
 
             for s in steps:
                 s["analyses"] = _runs([s["re_analysis_step"]] if s.get("re_analysis_step") else [])
+                # "" = no run on record. For a step that feeds no analysis this is all there is to say about it.
+                s["last_ran_at"] = _step_last_run.get(s.get("re_analysis_step") or "", "")
             last_activity = last_activity_by_ref.get(c["qualified_name"], {})
             detailed.append({
                 **c, "description": strip_generator_provenance(survey_def.description), "error": None, "steps": steps,

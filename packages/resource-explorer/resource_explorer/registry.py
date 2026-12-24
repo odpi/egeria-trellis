@@ -17574,6 +17574,14 @@ class ProjectRegistry:
                            key=lambda kv: kv[1], reverse=True)
         return found
 
+    def last_step_runs(self, entity_type: str, slug: str) -> dict[str, str]:
+        """{step_key: when it was last tried}, for the steps on record: a step that failed is there too. One that is not
+        in it has no run recorded."""
+        newest: dict[str, str] = {}
+        for key, at in self._step_run_times(entity_type, slug):
+            newest[key] = max(at, newest.get(key, ""))
+        return newest
+
     def _walk_survey_times(self, slug: str) -> list[str]:
         """`surveyed_at` of this file system's stored survey rows that carry the walk's totals (`total_files`) and are not an
         Egeria publish proof, newest first. Empty when it could not be read: nothing is credited on a guess."""

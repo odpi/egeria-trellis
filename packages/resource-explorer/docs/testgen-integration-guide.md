@@ -101,7 +101,7 @@ Everything starts from one Survey Definition, the **DatabaseQualitySurvey** ("Da
 
 To run it:
 
-- **In the screens:** open the database, go to **Survey & analyses**, and press Survey on **DatabaseQualitySurvey**. The same steps also appear as two analyses, **Value Profile** and **Quality Checks**.
+- **In the screens:** open the database, go to **Survey & Results** on the Assessment stage, and press Survey on **DatabaseQualitySurvey**. The same steps also appear as two analyses, **Value Profile** and **Quality Checks**.
 - **From the command line:**
   ```bash
   uv run resource-explorer database survey-definition <slug> --survey-definition DatabaseQualitySurvey
@@ -310,7 +310,7 @@ Each check carries a quality **dimension**. Egeria accepts these words: accuracy
 ## Quick path
 
 1. Survey the database once, so it has a schema inventory. Commit its schema to Egeria if you want linked results.
-2. Run **DatabaseQualitySurvey** from Survey & analyses.
+2. Run **DatabaseQualitySurvey** from Survey & Results.
 3. Look at the **Value profile** tab if you want to see the numbers.
 4. Open **Curate → Structure → Quality checks**. Accept or reject each proposal. Press **Watch for drift** on tables whose shape should hold still.
 5. If you already run TestGen, import its checks with `quality-import-testgen` and review them too.

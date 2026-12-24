@@ -208,6 +208,25 @@ class TestFastPathAvoidsRecompute:
         before = mock_reader.call_count
         assert read()["has_results"] is True and mock_reader.call_count == before, "and it is kept, not worked out each time"
 
+    def test_a_run_that_starts_and_ends_while_a_board_is_worked_out_is_not_hidden(self, registry, monkeypatch):
+        from resource_explorer.registry import ActivityEntry
+
+        mock_reader, _ = _wire_one_analysis(monkeypatch)
+        new = mock_reader.return_value
+
+        def slow_read(*a, **k):
+            """The results from before the run; the whole run happens before this read returns."""
+            registry.write_activity(ActivityEntry(
+                id="r1", ts="2026-12-20T10:00:00+00:00", intent="discovery", entity_type="database", entity_slug="mydb",
+                operation="analysis_run", status="ok", detail='{"analysis_id": "db_classification"}'))
+            mock_reader.side_effect = None
+            return None
+        mock_reader.side_effect = slow_read
+        mock_reader.return_value = new
+        boards = [analysis_mod.build_survey_results(registry, "database", "mydb", include_empty=True,
+                                                    board_id="db_classification")["dashboards"][0] for _ in range(2)]
+        assert [b["has_results"] for b in boards] == [False, True]
+
     def test_a_summary_another_version_wrote_is_worked_out_again_once(self, registry, monkeypatch):
         """The words are the readers' own: a row other code wrote (or one from before rows said which) is not shown."""
         mock_reader, _ = _wire_one_analysis(monkeypatch)

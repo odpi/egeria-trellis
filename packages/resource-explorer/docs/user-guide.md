@@ -45,7 +45,7 @@ The header shows who you are signed in as (your user id), and **Sign out** ends 
 
 - **Stage strip** along the top. It reads **Investigation · 1 Scouting · 2 Discovery · 3 Assessment · 4 Analysis · 5 Enrichment · 6 Curate · Understanding · Automate · ▦ Work lists**. The run goes left to right through the six numbered stages. **Investigation** (the frame) sits before them, and **Understanding** and **Automate** are cross-cutting.
 - **Left sidebar**: three kinds of resource, **Repos**, **DBs** and **FS**, each with a filter box; the **INVESTIGATION** picker; then **SCOPE · N**, **WORK LISTS FOR <NAME> · N** and **OTHER WORK LISTS · N**. A **PERSPECTIVE · 0 OF 12** row of chips (Admin, App/AI Builder, Architecture, Community, Consumer, Data Expert, Data Owner, Financial, Governance, Privacy, Security, Steward) narrows the list by who is asking. Repos can be filtered **In scope / All / New / Surveyed / Published**, and by **DISPOSITION**.
-- **Main panel**: the selected stage for the selected resource. A stage opens sub-tabs: **Questions · Survey & analyses · By analysis · Disposition**.
+- **Main panel**: the selected stage for the selected resource. Scouting, Discovery, Assessment and Analysis open sub-tabs: **Questions · Survey & Results · Disposition**. The other stages have tabs of their own.
 - **Header**: **Look: Paper ▾**, text-size controls, **Activity** (with its count), **Admin**, the investigation and who you are signed in as. The **RFAs** drawer is in the strip (**RFAs 57** is an example count).
 - **Chat rail**: on every stage. It reads "ASK · scoped to <resource>" with a box, an **Ask** button, "what would answer this?" and "⌘/Ctrl + Enter"
 
@@ -243,12 +243,12 @@ Resource Explorer organizes its checks as a **question catalog**. Each question 
 - Answers you give in Enrichment are saved with the id of the question they answer.
 - Administrators browse the catalog under **Admin → Question Catalog**. The source is `docs/dr-egeria/resource_questions.csv`, explained in [`dr-egeria/resource_questions_guide.md`](dr-egeria/resource_questions_guide.md).
 
-A stage opens sub-tabs: **Questions**, **Survey & analyses**, **By analysis** and **Disposition**. The Questions tab opens with a count ("6 of 6 answered · Scouting"), a key (**✓ answered**, **✓ answered automatically**, **∅ nothing found**, **○ not run**, "still loading") and "ordered by purpose · Explore, Learn · 4 of 6 lead, the rest follow in catalog order". Each question row shows the resource kinds' perspectives as chips, **why is this here**, the answer in one line, a source line (for example "project_commits · run time not recorded · evidence · copy as evidence"), and **ask in chat ›**, **evidence**, **re-run** (when it has an answer), **the numbers behind this ›**, **🔔 notify me** and "Was this right?". A group headed "NOT AMONG THIS INVESTIGATION'S PURPOSES" holds the questions that do not serve the current investigation.
+Scouting, Discovery, Assessment and Analysis open sub-tabs: **Questions**, **Survey & Results** and **Disposition**. The Questions tab opens with a count ("6 of 6 answered · Scouting"), a key (**✓ answered**, **✓ answered automatically**, **∅ nothing found**, **○ not run**, "still loading") and "ordered by purpose · Explore, Learn · 4 of 6 lead, the rest follow in catalog order". Each question row shows the resource kinds' perspectives as chips, **why is this here**, the answer in one line, a source line (for example "project_commits · run time not recorded · evidence · copy as evidence"), and **ask in chat ›**, **evidence**, **re-run** (when it has an answer), **the numbers behind this ›**, **🔔 notify me** and "Was this right?". A group headed "NOT AMONG THIS INVESTIGATION'S PURPOSES" holds the questions that do not serve the current investigation.
 
 ### Scouting
 *Goal: broad inventory across many resources, fast*
 
-Scouting is the Questions tab of stage 1 for a repository, plus the **Survey & analyses** tab. That tab reads **ANALYSES RUN ● 37 of 38**, **NEED YOU**, **LAST SURVEY**, then **SURVEY DEFINITIONS · GIT REPOSITORY** with "Scope: scouting": the Coarse Profile Survey, the Repo Scouting Scan and the Scouting Survey, each with **Re-run…**, what it produces and "ran via Prefect"; below them **ANALYSES · 38**, each with **Run →** or **Re-run →**. The Scouting Survey runs:
+Scouting is the Questions tab of stage 1 for a repository, plus the **Survey & Results** tab. That tab has the stage's own survey on top, the Repo Scouting Scan, with its run button; under it, one row for each results board of the stage, which opens to the whole board; and below the rows a fold with the stage's other surveys (the Coarse Profile Survey and the Scouting Survey among them) and the list of analyses, each with **Run →** or **Re-run →**. The Scouting Survey runs:
 
 - Language and file classification
 - Repository health metrics
@@ -422,7 +422,7 @@ Everything in sections 3 and 4 was written for a repository first: **＋ Find re
 
 ### File systems
 
-A file system is registered with a **host** and a **container path** (remote mechanisms are not built, see section 10). Its **Survey & analyses** tab, read on the file system `loading_bay`, shows these sections in order:
+A file system is registered with a **host** and a **container path** (remote mechanisms are not built, see section 10). Its **Survey & Results** tab, read on the file system `loading_bay`, shows these sections in order:
 
 - **FOLDER SURVEY**, with the reach line: "✓ Egeria can read /deployments/loading-bay · verified 2026-10-25 · led by Egeria's Folder Survey", and **Check again**. The presses are **Run Egeria's folder survey**, **Detail every file** (what it adds to Egeria's survey and its cost are on the line under it), **Publish on Curate ›**, **Profile data files**, **Derive**, **Read narrative files**, **Match data classes** and **Suggest glossary terms**. The price line reads "Egeria's Folder Survey leads here: its run time is Egeria's and is not priced by Resource Explorer; Resource Explorer's last file detail has 134 files". It also says "Egeria writes a file-name CSV inside its container on every Egeria-led survey; Resource Explorer never reads, stores or shows it."
 - Counts (Files, Folders, Total size, File types, Unclassified, Last modified, Inaccessible), **FILE TYPES** and **FILE EXTENSIONS**.
@@ -447,7 +447,7 @@ A file system is registered with a **host** and a **container path** (remote mec
 
 #### The file-system survey definitions
 
-Two survey definitions are written for a file system, and both appear on its **Survey & analyses** tab (technology type "File System Directory"):
+Two survey definitions are written for a file system, and both appear on its **Survey & Results** tab (technology type "File System Directory"):
 
 | Definition | What it does | What it costs |
 |---|---|---|
@@ -588,10 +588,10 @@ You can add or change a lot **without touching Resource Explorer's code**. Each 
 
 | You add or change | How | Where it appears |
 |---|---|---|
-| An analysis (library step) | a package with a StepManifest and a declaration (result kind, measures with unit and as-of, absence sentences, chat extents, confidence form, optional Egeria type), installed as a `pyegeria.analytics` entry point: installing it registers it, and a report spec lists it by its registered name (a spec cannot run a step: [Inputs by role](extending-with-analyses.md#inputs-by-role-pyegeria-6226)) | the resource's Survey & analyses tab; its questions' headlines; Chat answers citing its rows; the Curate publish table row with "writes as" |
+| An analysis (library step) | a package with a StepManifest and a declaration (result kind, measures with unit and as-of, absence sentences, chat extents, confidence form, optional Egeria type), installed as a `pyegeria.analytics` entry point: installing it registers it, and a report spec lists it by its registered name (a spec cannot run a step: [Inputs by role](extending-with-analyses.md#inputs-by-role-pyegeria-6226)) | the resource's Survey & Results tab; its questions' headlines; Chat answers citing its rows; the Curate publish table row with "writes as" |
 | A question | a row in resource_questions.csv (or Admin › Question Catalog's add) naming its stage, kinds, purposes, perspectives and answering analysis; the generator refuses a bare step name or a kind with no adapter | the stage's Questions tab, ordered by purpose |
 | A perspective or a purpose | Dr.Egeria valid-value lists (purposes suggestive, free text kept) | the sidebar perspective filter; Investigation purposes; "NOT AMONG THIS INVESTIGATION'S PURPOSES" |
-| A survey definition | a Dr.Egeria document naming steps and scoped-by questions | the Survey & analyses tab's definitions |
+| A survey definition | a Dr.Egeria document naming steps and scoped-by questions | the Survey & Results tab's definitions |
 | Settings | Admin › Configure (value-profile share, annotation types, API fetch addresses, Egeria mounts, groups) | the cards' words and thresholds |
 | A file-system reach | registration with host and container path (remote mechanisms: designed, not built) | the folder survey's reach line |
 | A dashboard | Dr.Egeria Report and Dashboard Sheet (designed for RE in #903; built in the Portal today) | the Portal's local dashboards; RE's Dashboards tab when built |
@@ -611,7 +611,7 @@ Perspectives and purposes are Dr.Egeria valid-value lists. Purposes are suggesti
 
 ### A survey definition
 
-A survey definition is a Dr.Egeria document that names the steps to run and the questions they are scoped by. It appears among the definitions on the resource's **Survey & analyses** tab.
+A survey definition is a Dr.Egeria document that names the steps to run and the questions they are scoped by. It appears among the definitions on the resource's **Survey & Results** tab.
 
 ### Settings
 

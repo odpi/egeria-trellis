@@ -1,8 +1,10 @@
-/** A database's "Survey & Results" tab: which survey is the stage's own, and which results sit under which of its steps.
+/** A database's or a repository's "Survey & Results" tab: which survey is the stage's own, and which results sit under which of its steps.
  *
  * The steps, and what each one refreshes, come from the survey definition through the server (`steps[].analyses`): no list
  * of steps is kept here. A row is an analysis, because one step can feed several; an analysis two steps feed is listed under
  * the first. An analysis of the stage that the survey does not run has its row too: nothing By analysis showed is lost.
+ * A repository's results are boards, and a board draws on several steps: each stays whole, with a line that says which of the
+ * survey's steps feed it (`boardsWithSteps`).
  * Pure: strings and lists in, strings and lists out. */
 import { esc } from '/static/next/app.js';
 
@@ -14,8 +16,16 @@ export const STAGE_MAIN_SURVEY = {
   analysis: { ref: 'GovActionProcess::DatabaseAnalysisSurvey', name: 'Database Analysis Survey' },
 };
 
-export const mainSurvey = (candidates, stage) =>
-  (candidates || []).find((c) => c.qualified_name === (STAGE_MAIN_SURVEY[stage] || {}).ref) || null;
+export const REPO_STAGE_MAIN_SURVEY = {
+  scouting: { ref: 'GovActionProcess::RepoCoarseScout', name: 'Repo Scouting Scan' },
+  discovery: { ref: 'GovActionProcess::RepoDiscoverySurvey', name: 'Repo Discovery Survey' },
+  assessment: { ref: 'GovActionProcess::RepoAssessmentSurvey', name: 'Assessment Survey' },
+  analysis: { ref: 'GovActionProcess::RepoAnalysisSurvey', name: 'Analysis Survey' },
+};
+const mainOf = (stage, kind) => (kind === 'repo' ? REPO_STAGE_MAIN_SURVEY : STAGE_MAIN_SURVEY)[stage] || {};
+
+export const mainSurvey = (candidates, stage, kind = 'db') =>
+  (candidates || []).find((c) => c.qualified_name === mainOf(stage, kind).ref) || null;
 
 /** What a step that feeds several analyses reads, in a few words. A step not named here goes by its own name. */
 const STEP_WORDS = {
@@ -27,7 +37,7 @@ const STEP_WORDS = {
   postgres_nested_columns: 'Columns that hold nested data',
 };
 const stepWords = (s) => STEP_WORDS[s.re_analysis_step]
-  || String(s.display_name || s.qualified_name || '').split(' — ').pop();
+  || String(s.display_name || s.qualified_name || '').split(' — ').pop().replace(/^Repo (?=\S)/, '');
 
 export const OTHER_WORDS = {
   single: 'Steps with one result each',
@@ -59,23 +69,53 @@ export function groupBySteps(survey, boards) {
   return groups;
 }
 
+/** A repository's boards in their own order, each with `from`: the survey's steps that feed it, each by the name of the analysis
+ *  it runs (the name used everywhere else on the page), and the analyses on it that the survey does not run. Then what the survey runs that is on no board here: `also` (results of other stages, or with no board)
+ *  and `quiet` (steps with no result of their own: only when they were last tried, because a step that failed is on record too).
+ *  A survey whose definition could not be read (`error`) says nothing about any board. `nameOf(analysis_id)` gives a name. */
+export function boardsWithSteps(offered, boards, nameOf = (id) => id) {
+  const survey = offered && !offered.error ? offered : null;
+  const steps = (survey && survey.steps) || [];
+  const fedBy = (s) => [...((s.analyses || {}).own || []), ...((s.analyses || {}).also || [])];
+  const here = new Set(boards.flatMap((b) => b.analysis_ids || []));
+  const run = new Set(steps.flatMap((s) => fedBy(s).map((a) => a.analysis_id)));
+  const also = new Map(steps.flatMap(fedBy).filter((a) => !here.has(a.analysis_id)).map((a) => [a.analysis_id, a.name || a.analysis_id]));
+  return [{
+    title: '', also: [...also.values()],
+    quiet: steps.filter((s) => !fedBy(s).length).map((s) => ({ name: stepWords(s), at: s.last_ran_at || '' })),
+    boards: boards.map((b) => ({ ...b, from: survey ? {
+      steps: [...new Set(steps.flatMap(fedBy).filter((a) => (b.analysis_ids || []).includes(a.analysis_id)).map((a) => a.name || a.analysis_id))],
+      outside: (b.analysis_ids || []).filter((id) => !run.has(id)).map(nameOf),
+    } : null })),
+  }];
+}
+
+const fromHtml = (f) => (f ? `<div class="mb-s2 max-w-[80ch] text-provenance text-ink-muted" data-board-from>${
+  [f.steps.length ? `From this survey: ${esc(f.steps.join(', '))}` : '',
+    f.outside.length ? `${f.steps.length ? 'not' : 'Not'} from this survey: ${esc(f.outside.join(', '))}` : ''].filter(Boolean).join(' · ')}</div>` : '');
+const quietHtml = (quiet, when) => (quiet.length ? `<div class="mt-s2 max-w-[80ch] text-provenance text-ink-muted" data-quiet-steps>The survey also runs steps
+  with no result of their own: ${quiet.map((q) => `${esc(q.name)} (${q.at ? `last tried ${esc(when(q.at))}` : 'no run recorded'})`).join(', ')}</div>` : '');
+
 /** One group: its heading, what else the step refreshes, and its rows (`rowHtml` draws one board). */
-export function stepGroupHtml(g, rowHtml) {
+export function stepGroupHtml(g, rowHtml, when = (at) => at) {
   return `<section class="mt-s4" data-survey-step-group>
     ${g.title ? `<h3 class="m-0 text-caveat font-normal text-ink">${esc(g.title)}</h3>` : ''}
     ${g.help ? `<div class="text-provenance text-ink-muted">${esc(g.help)}</div>` : ''}
-    ${g.also.length ? `<div class="max-w-[80ch] text-provenance text-ink-muted" data-step-also>Also refreshes, for other stages: ${esc(g.also.join(', '))}</div>` : ''}
-    <div class="mt-s1">${g.boards.map(rowHtml).join('')}</div>
+    ${g.also.length && !g.quiet ? `<div class="max-w-[80ch] text-provenance text-ink-muted" data-step-also>Also refreshes, for other stages: ${esc(g.also.join(', '))}</div>` : ''}
+    <div class="mt-s1">${g.boards.map((b) => rowHtml(b) + fromHtml(b.from)).join('')}</div>
+    ${g.quiet ? `${g.also.length ? `<div class="mt-s2 max-w-[80ch] text-provenance text-ink-muted" data-step-also>The survey also refreshes, with no
+      results shown here: ${esc(g.also.join(', '))}</div>` : ''}${quietHtml(g.quiet, when)}` : ''}
   </section>`;
 }
 
 /** The stage's own survey is not offered: not in this Egeria, or Egeria could not say (`unchecked`: the names it could not
  *  look up). Which one is said, with what can still be done. */
-export function noMainSurveyHtml(stage, unchecked = []) {
-  const name = (STAGE_MAIN_SURVEY[stage] || {}).name || 'This stage\'s survey';
-  const asked = !unchecked.includes((STAGE_MAIN_SURVEY[stage] || {}).ref);
+export function noMainSurveyHtml(stage, unchecked = [], kind = 'db') {
+  const name = mainOf(stage, kind).name || 'This stage\'s survey';
+  const survey = /survey$/i.test(name) ? name : `${name} survey`;
+  const asked = !unchecked.includes(mainOf(stage, kind).ref);
   return `<div data-no-main-survey class="max-w-[70ch] rounded-sm border border-rule-strong p-s3 text-caveat text-ink">
-    ${asked ? `The ${esc(name)} survey isn't in this Egeria yet, so there is no Run button for the whole stage.`
-    : `Couldn't check whether this Egeria has the ${esc(name)} survey. Open this tab again in a minute to retry.`} Each analysis can be run on its own,
+    ${asked ? `The ${esc(survey)} isn't in this Egeria yet, so there is no Run button for the whole stage.`
+    : `Couldn't check whether this Egeria has the ${esc(survey)}. Open this tab again in a minute to retry.`} Each analysis can be run on its own,
     from the list below. The results already stored are shown here.</div>`;
 }

@@ -23,6 +23,7 @@ const BOARDS = { credential_capability: BOARD('credential_capability', { has_res
 const wait = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 async function until(ok) { for (let i = 0; i < 200 && !ok(); i += 1) await wait(5); assert.ok(ok(), 'it was drawn'); }
 
+let lastApp = null;
 async function pane({ candidates = [SCAN, OTHER], stage = 'scouting', run = null, catalog = null, hold = null, index = [], unchecked = [], board = null, activity = null, wait: waitForIt = true } = {}) {
   const env = makeDomEnvironment();
   globalThis.CSS ||= { escape: (s) => String(s) };
@@ -49,6 +50,8 @@ async function pane({ candidates = [SCAN, OTHER], stage = 'scouting', run = null
     return json({});
   };
   const app = await loadAppModule();
+  if (lastApp) lastApp.state.selectedSlug = '';       // each test has its own copy of the app: an earlier one that still follows a run must not draw here
+  lastApp = app;
   env.document.body.innerHTML = readFileSync(new URL('../../resource_explorer/web/static/next/index.html', import.meta.url), 'utf8')
     .split(/<body[^>]*>/)[1].split('</body>')[0].replace(/<script[\s\S]*?<\/script>/g, '');
   Object.assign(app.state, { resourceType: 'db', selectedSlug: 'shop', stage, subTab: 'survey', analyses: catalog || CATALOG.map((a) => ({ ...a, intent: stage })) });
@@ -62,7 +65,7 @@ const done = (root) => () => root.querySelectorAll('[data-by-analysis-card]').le
 test('the survey on top, and each analysis once under the step that feeds it', async () => {
   const { root, most } = await pane();
   await until(done(root));
-  const top = root.querySelector('[data-db-stage-survey]');
+  const top = root.querySelector('[data-stage-survey]');
   assert.match(norm(top), /Database Scouting Scan/);
   assert.equal(top.querySelectorAll('[data-run-survey]').length, 1, 'one press');
   assert.equal(root.querySelectorAll('[data-def-row="GovActionProcess::DatabaseScoutingSurvey"]').length, 1, 'not listed again in the fold');
@@ -96,7 +99,7 @@ test('a survey that is not in this Egeria is said, and the results still show', 
   const { root } = await pane({ candidates: [OTHER], stage: 'discovery' });
   await until(done(root));
   assert.match(norm(root.querySelector('[data-no-main-survey]')), /The Database Discovery survey isn't in this Egeria yet/);
-  assert.equal(root.querySelectorAll('[data-db-stage-survey] [data-run-survey]').length, 0);
+  assert.equal(root.querySelectorAll('[data-stage-survey] [data-run-survey]').length, 0);
   const again = await pane({ candidates: [OTHER], stage: 'discovery', unchecked: ['GovActionProcess::DatabaseDiscoverySurvey'] });
   await until(done(again.root));
   assert.match(norm(again.root.querySelector('[data-no-main-survey]')), /Couldn't check whether this Egeria has the Database Discovery survey/);
@@ -122,17 +125,16 @@ test('a second press shows the run already going', async () => {
   await until(done(root));
   await app.launchSurvey('shop', SCAN.qualified_name);
   assert.match(norm(root.querySelector('#survey-note')), /already running on shop, started by pat\.example/);
-  assert.match(norm(root.querySelector('[data-db-stage-survey]')), /running/i);
+  assert.match(norm(root.querySelector('[data-stage-survey]')), /running/i);
   await until(done(root));
 });
 
-test('the tab: databases have it on the four survey stages, repositories do not', async () => {
+test('the tab: databases have it on the four survey stages, Curate does not', async () => {
   const { app, root } = await pane();
   await until(done(root));
   const t = await import('/static/next/stages/stage-tabs.js');
   for (const s of t.JOINED_STAGES) assert.equal(t.tabThatHolds('by_analysis', s, 'db'), 'survey');
   assert.equal(t.tabThatHolds('by_analysis', 'curate', 'db'), 'by_analysis');
-  assert.equal(t.tabThatHolds('by_analysis', 'analysis', 'repo'), 'by_analysis');
   const ids = app.visibleSubTabs().map((x) => [x.id, x.label]);
   assert.ok(ids.some(([id, label]) => id === 'survey' && label === 'Survey & Results') && !ids.some(([id]) => id === 'by_analysis'));
 });
