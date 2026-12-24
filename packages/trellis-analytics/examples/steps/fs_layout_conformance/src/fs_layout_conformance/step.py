@@ -323,6 +323,11 @@ def check_profile(profile_id: str, listing: Path, work: Path, dirs: list[str] | 
                   "by_kind_status": s["findings_by_kind_status"], "not_checked_files": s["not_checked_files"],
                   "content_fields": "not checked: no file content is read",
                   "rules": rules, "rules_more": rules_more})
+    unchecked = (classes.get("conformance") or {}).get("uncheckable_rules")
+    if unchecked:                       # rules no folder can come under: the score says nothing about them
+        written = {p.id: p.pattern for p in profile.path_grammar}
+        block["uncheckable_rules"] = [{"rule_id": r["rule_id"], "kind": r["kind"], "patterns": r["patterns"],
+                                       "names": [written.get(i, "") for i in r["patterns"]]} for r in unchecked]
     return block
 
 
@@ -375,7 +380,8 @@ def _summary(blocks: list[dict]) -> str:
     for b in blocks:
         pid = f"{b['profile_id']} {b.get('version', '')}".strip()
         if b["state"] == "checked":
-            parts.append(f"{pid}: {b['headline']}")
+            n = len(b.get("uncheckable_rules") or [])
+            parts.append(f"{pid}: {b['headline']}" + (f"; {n} rule{'' if n == 1 else 's'} can't be checked" if n else ""))
         elif b["state"] == "recognised_only":
             parts.append(f"{pid}: recognised only (declares no conformance checks)")
         elif b["state"] == NOT_HERE:

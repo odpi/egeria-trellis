@@ -3962,8 +3962,8 @@ filesystem_analyses:
       names and sizes on Resource Explorer''s newest walk: per profile, how many checked items conform,
       which checks found something, and a few example paths. A profile that declares no conformance checks
       is recognised only, never scored, and a layout that does not start at this folder is not checked here.
-      Opens no file and publishes no name. With no profile chosen, or no walk, it is shown as "not measured",
-      never as conforming.'
+      Opens no file, and running it publishes nothing. With no profile chosen, or no walk, it is shown as
+      "not measured", never as conforming.'
     resource_types:
     - filesystem
     intent: assessment
@@ -3987,7 +3987,7 @@ filesystem_analyses:
       package: trellis-step-fs-layout-conformance
       entry_point: fs_layout_conformance
       step: fs_layout_conformance
-      version: 0.4.1
+      version: 0.4.2
       kind: step
       source: ods
       credential_tier: none

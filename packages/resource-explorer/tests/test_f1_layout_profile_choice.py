@@ -367,7 +367,7 @@ def test_the_stored_result_is_never_put_into_the_survey_report(registry, attache
     rep = walk_derived.report_annotations(registry, SLUG, run)
     assert all(s["step"] != STEP for s in rep["sent"]), "none of it is sent"
     (held,) = [n for n in rep["not_sent"] if n["step"] == STEP]
-    assert "stay in Resource Explorer" in held["why"]
+    assert "left out of the survey report" in held["why"]
     assert "stray.txt" not in json.dumps(rep["annotations"])
 
 
@@ -590,6 +590,72 @@ def test_a_profile_of_ones_own_runs_through_the_host_and_the_run_records_its_con
     assert shipped["default_configuration"] is True and shipped["overlays"] == []
     assert len(mine["config_sha256"]) == 64 and mine["config_sha256"] != shipped["config_sha256"]
     assert "non-default configuration: my-bids" in row["summary"]
+
+
+# ── a layout with rules that can't be checked: listed with the reason and the fix, never chosen ────────────────────────
+
+_CLAIM = {"basis": "convention", "confidence": "high", "evidence": "synthetic"}
+
+
+def _site_layouts(own_dir, pattern_id: str) -> None:
+    """A base that places `site_{n}`, and an extension with one rule about the pattern `pattern_id`, which it also defines."""
+    import yaml
+
+    head = {"schema_version": 1, "version": "0.1.0", "status": "proposed", "applies_to": "any", "roles": ["component"],
+            "relevance": {"primary": ["component"], "supporting": [], "hidden": []}, "rules": []}
+    site = {"id": "PG-site", "pattern": "site_{n}", "tokens": {"n": {"regex": "[0-9]+"}}, **_CLAIM}
+    base = {**head, "profile_id": "my-base", "path_grammar": [site], "allowed_only": [
+        {"id": "AO-top", "under": ".", "dirs": ["PG-site"], **_CLAIM}, {"id": "AO-site", "under": ["PG-site"], "files": ["*.csv"], **_CLAIM}]}
+    ext = {**head, "profile_id": "my-ext", "extends": ["my-base"], "path_grammar": [{**site, "id": "PG-again"}],
+           "required": [{"id": "RQ-notes", "of": pattern_id, "path": "notes.csv", **_CLAIM}]}
+    for doc in (base, ext):
+        _own(own_dir, doc["profile_id"], yaml.safe_dump(doc))
+
+
+has_uncheckable_rules = pytest.mark.skipif(
+    not hasattr(__import__("pyegeria.layout.grammar", fromlist=["x"]), "uncheckable_rules"), reason="this pyegeria does not list them")
+
+
+@has_uncheckable_rules
+@pytest.mark.usefixtures("signed_in_caller")
+def test_a_layout_with_a_rule_that_cannot_be_checked_is_listed_with_the_fix_and_refused(api, registry, own_dir):
+    client, headers = api
+    _site_layouts(own_dir, "PG-again")
+    by = {p["id"]: p for p in lpc.available_profiles()}
+    assert by["my-base"]["ok"] and not by["my-ext"]["ok"]
+    for part in ("RQ-notes needs the pattern PG-again (site_{n})", "use that layout's own pattern id", "in the `dirs` of the folder directly above"):
+        assert part in by["my-ext"]["reason"]
+    r = client.put(f"/api/filesystems/{SLUG}/layout-profiles", json={"profile_ids": ["my-ext"]}, headers=headers)
+    assert r.status_code == 400 and r.json()["detail"]["reasons"]["my-ext"] == by["my-ext"]["reason"]
+    assert _events(registry) == [], "nothing is stored"
+    _site_layouts(own_dir, "PG-site")                       # the fix the reason names
+    assert lpc.check(["my-ext"]) == ["my-ext"]
+
+
+@has_uncheckable_rules
+def test_a_layout_chosen_earlier_still_runs_and_its_result_names_the_rules_not_checked(registry, attached, own_dir, monkeypatch, tmp_path):
+    from resource_explorer.workflows.analysis import run_filesystem_analysis
+
+    _site_layouts(own_dir, "PG-site")
+    monkeypatch.setenv("RE_LAYOUT_WORK_DIR", str(tmp_path))
+    _walk(registry, ["site_1/a.csv"])
+    lpc.save(registry, SLUG, ["my-ext"], author="d")
+    _site_layouts(own_dir, "PG-again")                      # changed since
+    _no_egeria(monkeypatch)
+    assert run_filesystem_analysis(SLUG, STEP, registry=registry).status == "ok"
+    _, (row,) = _stored(registry)
+    (block,) = json.loads(row["detail"]["resourceProperties"]["Profiles"])
+    assert block["uncheckable_rules"] == [{"rule_id": "RQ-notes", "kind": "required", "patterns": ["PG-again"], "names": ["site_{n}"]}]
+    assert "1 rule can't be checked" in row["summary"]
+    assert lpc.save(registry, SLUG, [], author="d")["removed"] == ["my-ext"], "it can be taken off"
+
+
+def test_a_pyegeria_that_does_not_list_such_rules_offers_the_layout_as_before(own_dir, monkeypatch):
+    from pyegeria.layout import grammar
+
+    monkeypatch.delattr(grammar, "uncheckable_rules", raising=False)
+    _site_layouts(own_dir, "PG-site")
+    assert lpc.check(["my-ext"]) == ["my-ext"]
 
 
 # ── trellis's own profiles (trellis-layout's TRELLIS_PROFILES_DIR): listed as "trellis", never as the owner's ─────────

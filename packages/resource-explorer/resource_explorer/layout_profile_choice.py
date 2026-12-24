@@ -8,8 +8,9 @@ and one line of plain words (`configdata/layout_profile_words.yaml`, else a line
 blank, never invented).
 
 **Absence is never an answer.** A profile that does not load is listed with the recognizer's own reason and cannot be
-chosen (shipped or not). A profile of the owner's own whose id is also shipped is listed with both files named and
-cannot be chosen. The folder's state is said in words (`profiles_dir_state`): not set, set but missing, not a folder,
+chosen (shipped or not). One with rules that can't be checked (`uncheckable_words`) is listed with those rules, the
+patterns they wait for and the fix, and cannot be chosen. A profile of the owner's own whose id is also shipped is
+listed with both files named and cannot be chosen. The folder's state is said in words (`profiles_dir_state`): not set, set but missing, not a folder,
 unreadable, or in use.
 
 **The choice** is a signed, append-only `resource_scope_events` row of kind `fs_layout_profile` per profile
@@ -139,13 +140,38 @@ def profile_dirs() -> list[str]:
     return [str(trellis_profiles_dir())] + ([state["path"]] if state["state"] == "ok" else [])
 
 
+def uncheckable_rules(profile) -> list[dict]:
+    """The profile's rules that no folder can ever come under: pyegeria's `uncheckable_rules`, each {rule_id, kind,
+    patterns}, with `names`: each pattern as it is written. [] with a pyegeria that does not have it, as before."""
+    try:
+        from pyegeria.layout.grammar import uncheckable_rules as find
+    except ImportError:
+        return []
+    written = {p.id: p.pattern for p in profile.path_grammar}
+    return [{**r, "names": [written.get(i, "") for i in r["patterns"]]}
+            for r in find(profile.path_grammar, profile.allowed_only, profile.required, profile.states)]
+
+
+def uncheckable_words(rules: list[dict]) -> str:
+    """Why a profile with such rules cannot be chosen, and what to change: '' when there are none."""
+    if not rules:
+        return ""
+    waits = "; ".join(f"{r['rule_id']} needs the pattern " + " or ".join(
+        f"{i} ({name})" if name else i for i, name in zip(r["patterns"], r["names"])) for r in rules)
+    return (f"{'a rule' if len(rules) == 1 else f'{len(rules)} rules'} can't be checked, because no folder can be given the pattern "
+            f"needed: {waits}. If the pattern repeats one of the layout this one extends, use that layout's own pattern id in the "
+            f"rule. Otherwise, name the pattern in the `dirs` of the folder directly above it, and write the pattern as the whole "
+            f"path from the top folder")
+
+
 def _entry_dict(e) -> dict:
     p = e.profile
     source = e.source
     if source == "user" and Path(e.path).resolve().parent == trellis_profiles_dir().resolve():
         source = "trellis"                 # trellis's own profiles: not the owner's ("yours")
-    out = {"id": e.profile_id, "source": source, "path": str(e.path) if source == "user" else "", "ok": e.ok,
-           "reason": e.error or ""}
+    never = uncheckable_words(uncheckable_rules(p)) if e.ok and p is not None else ""
+    out = {"id": e.profile_id, "source": source, "path": str(e.path) if source == "user" else "", "ok": e.ok and not never,
+           "reason": e.error or never}
     if p is None:
         out.update({"version": "", "status": "", "applies_to": "", "declares_conformance": False, "words": ""})
     else:

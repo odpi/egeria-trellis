@@ -57,7 +57,8 @@ STEP_VERSIONS_BUMPED = {"trellis-step-fs-activity 0.3.0": "trellis-step-fs-activ
                         "trellis-step-fs-duplicates 0.3.0": "trellis-step-fs-duplicates 0.1.1",
                         "trellis-step-fs-permissions 0.2.0": "trellis-step-fs-permissions 0.1.1",
                         # A layout that does not start at the folder is not scored: the step's version, and its description.
-                        "trellis-step-fs-layout-conformance 0.4.1": "trellis-step-fs-layout-conformance 0.3.0",
+                        "trellis-step-fs-layout-conformance 0.4.2": "trellis-step-fs-layout-conformance 0.3.0",
+                        "Opens no file, and running it publishes nothing. With no profile": "Opens no file and publishes no name. With no profile",
                         "never scored, and a layout that does not start at this folder is not checked here.": "never scored."}
 #: S8g D6: the walk's listing time, said apart from hashing's, in the walk's limits (the card's and its extensions').
 LIMIT_KEYS_ADDED = ("listing_seconds",)

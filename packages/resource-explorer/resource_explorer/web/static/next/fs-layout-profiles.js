@@ -3,7 +3,7 @@
  * What it shows, from RE's own rows only: the layout profiles the owner can choose (GET /layout-profiles), the choice
  * saved for this file system, and the stored result of the `fs_layout_conformance` step (the card's `view.derived`).
  * Nothing here calls Egeria, opens a file or publishes: the step reads the names and sizes on the newest walk's
- * per-file rows, and its example paths stay in Resource Explorer.
+ * per-file rows. Its result is published only from Curate, and only for a folder Egeria can't survey.
  *
  * Pure rendering plus one small wiring helper. The card (fs-survey.js) owns the section frame, the presses and the reads;
  * this module owns the words. Never a silent zero or a silent pass: every absence is said in the step's own words, a
@@ -19,12 +19,16 @@ export const LAYOUT_PROFILE_CAP = 5;
 
 export const LAYOUT_WORDS = {
   heading: 'Layout profiles',
-  basis: "Checks the names and sizes in the newest file detail against the layout profiles you choose. No file is opened and no content is read; the result stays here and is never published.",
+  basis: "Checks the names and sizes in the newest file detail against the layout profiles you choose. No file is opened and no content is read. Checking publishes nothing. If Egeria can't survey this folder, the result can be published from Curate.",
   choose: (cap) => `Choose how this file system should be laid out (up to ${cap})`,
   scored: 'checks conformance',
   yours: 'yours',
   yoursHelp: (path) => `one of your own profiles${path ? `: ${path}` : ''}`,
   cannotChoose: 'cannot be chosen',
+  removeHelp: 'Chosen earlier. Untick it and save to take it off this file system.',
+  uncheckable: (r) => `${r.rule_id} can't be checked: no folder can be given the pattern ${
+    (r.patterns || []).map((id, i) => ((r.names || [])[i] ? `${id} (${r.names[i]})` : id)).join(' or ')}`,
+  uncheckableNote: 'The score says nothing about these rules. The list of layouts above says how to put them right.',
   recogniseOnly: 'recognises only',
   save: 'Save choice',
   saving: 'Saving…',
@@ -125,9 +129,13 @@ function profileListHtml(data, draft, signedIn) {
     const mine = p.source === 'user';
     const yours = mine ? ` <span class="text-provenance text-accent-ink" data-fs-layout-yours title="${esc(W.yoursHelp(p.path))}">${esc(W.yours)}</span>` : '';
     if (p.ok === false) {
-      // Never hidden: listed with the recognizer's own reason, with no checkbox, so it cannot be chosen.
+      // Never hidden: listed with the recognizer's own reason, with no checkbox, so it cannot be chosen. One that was
+      // chosen earlier keeps its checkbox: without it nobody could take it off, and every other save would be refused.
+      // Not when a row that can be chosen has the same id: that row has the checkbox.
+      const kept = (data.chosen || []).includes(p.id) && !data.available.some((o) => o.id === p.id && o.ok !== false);
+      const box = kept ? `<input type="checkbox" data-fs-layout-pick="${esc(p.id)}" aria-label="${esc(p.id)}" title="${esc(W.removeHelp)}"${draft.has(p.id) ? ' checked' : ''}${signedIn ? '' : ' disabled'}> ` : '';
       return `<li class="py-[1px] text-caveat text-ink-muted" data-fs-layout-profile-row="${esc(p.id)}" data-fs-layout-source="${esc(p.source || '')}" data-fs-layout-unavailable>
-        <span>${esc(p.id)}</span>${yours} <span class="text-state-warn">· ${esc(W.cannotChoose)}</span>
+        ${box}<span>${esc(p.id)}</span>${yours} <span class="text-state-warn">· ${esc(W.cannotChoose)}</span>
         <div class="ml-s3 text-provenance" data-fs-layout-reason>${esc(p.reason || '')}</div></li>`;
     }
     const on = draft.has(p.id);
@@ -167,6 +175,15 @@ function notHereHtml(b, head) {
     ${head} · <span data-fs-layout-not-here>${esc(W.notHere)}${tail}${orName}${b.starts_not_tried ? ` ${esc(W.startsNotTried(b.starts_not_tried))}` : ''}</span></div>`;
 }
 
+/** The rules of a layout that no folder can come under: said beside the score, which is not about them. */
+function uncheckableHtml(b) {
+  const W = LAYOUT_WORDS;
+  const rules = b.uncheckable_rules || [];
+  if (!rules.length) return '';
+  return `<div class="ml-s3 text-provenance text-state-warn" data-fs-layout-uncheckable>${rules.map((r) => `<div>${esc(W.uncheckable(r))}</div>`).join('')}
+      <div class="text-ink-muted">${esc(W.uncheckableNote)}</div></div>`;
+}
+
 function blockHtml(b) {
   const W = LAYOUT_WORDS;
   const head = `<span class="font-medium text-ink">${esc(b.profile_id)}${b.version ? ` ${esc(b.version)}` : ''}</span>`;
@@ -176,13 +193,13 @@ function blockHtml(b) {
     if (b.checked === 0 && !b.findings_total) {
       return `<div data-fs-layout-block="${esc(b.profile_id)}" data-fs-layout-state="nothing_checked" class="mt-s2">
       ${head} · <span data-fs-layout-headline>${esc(W.nothingChecked)}</span>${b.not_checked_files ? `
-      <div class="ml-s3 text-provenance text-ink-muted">${num(b.not_checked_files)} files this profile does not check</div>` : ''}</div>`;
+      <div class="ml-s3 text-provenance text-ink-muted">${num(b.not_checked_files)} files this profile does not check</div>` : ''}${uncheckableHtml(b)}</div>`;
     }
     const stats = `checked ${num(b.checked)} · conformant ${num(b.conformant)} · findings ${num(b.findings_total)}`;
     return `<div data-fs-layout-block="${esc(b.profile_id)}" data-fs-layout-state="checked" class="mt-s2">
       ${head} · <span data-fs-layout-headline>${esc(b.headline || '')}</span>
       <div class="ml-s3 text-provenance text-ink-muted">${esc(stats)}${b.not_checked_files ? ` · ${num(b.not_checked_files)} files this profile does not check` : ''}</div>
-      ${rules}${b.rules_more ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(W.moreGroups(b.rules_more))}</div>` : ''}
+      ${uncheckableHtml(b)}${rules}${b.rules_more ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(W.moreGroups(b.rules_more))}</div>` : ''}
       <div class="ml-s3 text-provenance text-ink-muted">content fields ${esc(b.content_fields || W.contentNote)}</div></div>`;
   }
   if (b.state === 'not_here') return notHereHtml(b, head);
@@ -212,7 +229,7 @@ export function layoutResultHtml(step, said = '') {
   const { blocks } = parseBlocks(r);
   const walk = dayOf(v.asOf);
   const frame = [walk ? `from the file detail of ${walk}` : '', v['Files Walked'] !== undefined && v['Files Walked'] !== '' ? `${num(Number(v['Files Walked']))} files detailed` : '',
-    v['Walk Capped'] === 'yes' ? W.cappedNote : '', v['Reach Words'] || '', 'names and sizes only · no file opened · nothing published']
+    v['Walk Capped'] === 'yes' ? W.cappedNote : '', v['Reach Words'] || '', 'names and sizes only · no file opened · checking publishes nothing']
     .filter(Boolean).join(' · ');
   const told = (x) => !!said && said.includes(plainWords(x));      // the step's closed line says it already
   const summaryLine = r.summary && !told(r.summary) ? `<div data-fs-layout-summary class="ml-s3">${esc(r.summary)}</div>` : '';
@@ -669,7 +686,7 @@ export const DRIFT_WORDS = {
   readFailed: (why) => `drift could not be read: ${why}`,
   more: (n) => `and ${num(n)} more`,
   newLabel: 'new', resolvedLabel: 'resolved', changedLabel: 'changed',
-  basis: 'paths stay in Resource Explorer · nothing published',
+  basis: 'this comparison stays in Resource Explorer',
 };
 /** How many entries of each list the card draws; the route caps at 200 and the counts are always whole. */
 export const DRIFT_SHOWN = 20;

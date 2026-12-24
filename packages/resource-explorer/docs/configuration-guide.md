@@ -730,6 +730,10 @@ rules: []
   says where your profiles are read from, or that no folder is set, or that the folder is missing or cannot be read.
 - A profile that does not load is listed with the reason, and cannot be chosen. So is one whose id is also a shipped
   profile: give it an id of its own.
+- So is one with a rule that can't be checked. A folder is given a pattern only when the `dirs` for the folder directly above
+  name it, so a rule about any other pattern would be skipped. The reason names the rule and the pattern. If your profile
+  repeats a pattern of the one it extends, use that profile's own pattern id in the rule. Otherwise, name the pattern in
+  the `dirs` of the folder directly above it, and write the pattern as the whole path from the top folder.
 - A run with one of your profiles records it: each profile's block in the stored result carries `config_sha256`,
   `default_configuration` (false for yours) and `overlays`, and the summary says "non-default configuration".
 - One folder per RE install for now. Keeping layout profiles in Egeria comes later, as report specs did; the local folder
