@@ -92,6 +92,8 @@ class SurveyMetaAgent:
                     "schemas": s.get("schema_count"),
                     "tables": s.get("table_count"),
                     "columns": s.get("column_count"),
+                    # Two logins can see different things: without this, a difference in the counts reads as a change.
+                    "login": s.get("surveyed_as") or "not recorded",
                     "source": s.get("source", "local"),
                 }
                 for s in surveys[:10]

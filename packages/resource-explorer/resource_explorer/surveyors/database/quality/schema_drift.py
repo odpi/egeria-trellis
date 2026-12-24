@@ -40,6 +40,8 @@ WORDS = {
     "first_survey": ("Only one survey of this database is stored, so there is nothing to compare it with. This is not "
                      "a finding that the schema is unchanged."),
     "no_survey": "No stored survey lists this database's columns, so there is nothing to compare.",
+    "other_login": ("Every survey stored since the baseline ({baseline}) was made with a different login from the baseline's. "
+                    "Different logins can see different things, so this is not a finding that the table changed."),
     "no_newer_survey": ("No survey has been stored since the baseline ({baseline}), so there is nothing to compare "
                         "with yet. This is not a finding that the table is unchanged."),
     "no_baseline": "The accepted check does not say which survey its baseline came from, so it cannot be compared.",
@@ -80,19 +82,20 @@ class Snapshot:
 
 
 def snapshots(registry, slug: str, limit: int = 2) -> list[Snapshot]:
-    """The newest surveys that carry column rows, newest first (at most `limit`), chosen as `derive_schema_diff`
-    chooses them: `db_derived._snapshot_keys`, which leaves out a survey marked invalid."""
+    """The newest survey that carries column rows and, with `limit` 2, the one it may be compared with, chosen as
+    `derive_schema_diff` chooses them: made with the same login (`survey_logins.pair`), a survey marked invalid left out."""
+    from resource_explorer.survey_logins import logins, pair
     from resource_explorer.surveyors.database.db_derived import _snapshot_keys
 
-    found: list[Snapshot] = []
-    for surveyed_at, source in _snapshot_keys(registry, slug):
-        columns = registry.query_detail_rows("database_columns", slug, surveyed_at, source)
-        if not columns:
-            continue
-        found.append(Snapshot(surveyed_at, source, columns))
-        if len(found) == limit:
-            break
-    return found
+    keys = _snapshot_keys(registry, slug)
+    if limit == 1:
+        return [s for s in (next(filter(None, (_load(registry, slug, *k) for k in keys)), None),) if s]
+    return pair(keys, logins(registry, slug), lambda at, source: _load(registry, slug, at, source))[0]
+
+
+def _load(registry, slug: str, surveyed_at: str, source: str) -> Snapshot | None:
+    columns = registry.query_detail_rows("database_columns", slug, surveyed_at, source)
+    return Snapshot(surveyed_at, source, columns) if columns else None
 
 
 def current_inventory(registry, slug: str) -> tuple[str | None, dict[tuple[str, str], int]]:
@@ -134,9 +137,10 @@ class Drift:
     """The stored surveys a run compares, read once for all the drift checks of a run."""
 
     def __init__(self, registry, slug: str):
+        self.registry, self.slug = registry, slug
         self.snaps = snapshots(registry, slug)
         self.diff = None
-        if len(self.snaps) >= 2:
+        if self.snaps:
             from resource_explorer.surveyors.database.db_derived import derive_schema_diff
 
             self.diff = derive_schema_diff(registry, slug)
@@ -146,12 +150,32 @@ class Drift:
         return self.snaps[0] if self.snaps else None
 
     def newer_than(self, baseline_at: str) -> bool:
-        from resource_explorer.surveyors.database.db_derived import _parse_ts
+        return _later(self.latest.surveyed_at, baseline_at)
 
-        latest, base = _parse_ts(self.latest.surveyed_at), _parse_ts(baseline_at)
-        if latest is None or base is None:
-            return self.latest.surveyed_at > baseline_at
-        return latest > base
+    def since(self, baseline_at: str) -> Snapshot | None:
+        """The newest survey after the baseline made with the baseline's own login, or None."""
+        from resource_explorer.survey_logins import logins
+        from resource_explorer.surveyors.database.db_derived import _snapshot_keys
+
+        made_with = logins(self.registry, self.slug)
+        base = {login for (at, _), login in made_with.items() if at == baseline_at} or {""}
+        for at, source in _snapshot_keys(self.registry, self.slug):
+            if not _later(at, baseline_at):
+                break
+            if made_with.get((at, source), "") in base:
+                if self.latest and (at, source) == (self.latest.surveyed_at, self.latest.source):
+                    return self.latest
+                found = _load(self.registry, self.slug, at, source)
+                if found:
+                    return found
+        return None
+
+
+def _later(at: str, than: str) -> bool:
+    from resource_explorer.surveyors.database.db_derived import _parse_ts
+
+    a, b = _parse_ts(at), _parse_ts(than)
+    return at > than if a is None or b is None else a > b
 
 
 def _not_established(row: dict, sentence: str) -> None:
@@ -189,8 +213,12 @@ def evaluate(drift: Drift, row: dict, test_type: TestType, params: dict, fail_st
     if not drift.newer_than(baseline_at):
         _not_established(row, WORDS["no_newer_survey"].format(baseline=baseline_at))
         return
-    new = drift.latest.surveyed_at
-    tables = drift.latest.by_table()
+    snapshot = drift.since(baseline_at)
+    if snapshot is None:
+        _not_established(row, WORDS["other_login"].format(baseline=baseline_at))
+        return
+    new = snapshot.surveyed_at
+    tables = snapshot.by_table()
     if name == "Match_Column_Ct":
         try:
             baseline_ct = int(as_number("threshold_value", params.get("threshold_value")))
@@ -225,7 +253,9 @@ def evaluate(drift: Drift, row: dict, test_type: TestType, params: dict, fail_st
 
 
 def _evaluate_drift(drift: Drift, row: dict, table_key: tuple[str, str], fail: str) -> None:
-    if len(drift.snaps) < 2 or drift.diff is None:
+    from resource_explorer.survey_logins import DIFFERENT_LOGIN
+
+    if len(drift.snaps) < 2 and (drift.diff or {}).get("reason") != DIFFERENT_LOGIN:
         _not_established(row, WORDS["first_survey"] if drift.snaps else WORDS["no_survey"])
         return
     if drift.diff.get("state") != "measured":

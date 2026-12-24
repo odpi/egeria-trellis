@@ -3212,7 +3212,7 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
                 return cur.finish(curation_id)
         before_pointer = getattr(registry.get_database(slug, allow_unreadable=True), "egeria_asset_guid", "") or ""
         pub = gateway.publish_database(
-            db, db.db_user, db.db_password, registry=registry, submitted_by=author,
+            db, registry=registry, submitted_by=author,
             reinclude_guid=(db_reinclude["sibling"].guid
                             if db_reinclude is not None and db_reinclude["state"] == "confirmed" else ""))
         returned = pub.database_guid
@@ -3276,6 +3276,10 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
                                        "capability_guid": server_link.capability_guid}})
         done = (f"server {pub.server_guid[:8]} · database {db_guid[:8]} · descriptions supplied"
                 f" · {server_link.words} · {version_words}")
+        if pub.created_without_login:
+            from resource_explorer.surveyors.database.hybrid_database_surveyor import NO_STORED_LOGIN
+
+            done += f" · {NO_STORED_LOGIN}"
         cur.set_step(curation_id, "publish_elements", "done",
                      done + (" · partial · " + "; ".join(notes) if notes else ""))
     except Exception as exc:
@@ -3380,7 +3384,7 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
         cur.set_step(curation_id, "survey_report", "skipped", "no measured survey of RE's own to publish: run a survey first")
     else:
         try:
-            res = gateway.publish_local_report(db, db.db_user, db.db_password, measured, registry=registry, submitted_by=author)
+            res = gateway.publish_local_report(db, measured, registry=registry, submitted_by=author)
             rep_guid = res.get("report_element_guid", res.get("report_guid", "")) or ""
             evidence = res.get("match_evidence") or {"error": "what it holds was not returned"}
             failed_text = str(res.get("report_error") or res.get("annotation_error")

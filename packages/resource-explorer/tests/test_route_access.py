@@ -316,6 +316,8 @@ POST /api/databases/{slug}/preview
 DELETE /api/databases/{slug}/preview/credential
 GET /api/databases/{slug}/preview/credential
 PUT /api/databases/{slug}/preview/credential
+DELETE /api/databases/{slug}/logins/{login_id}
+GET /api/databases/{slug}/logins
 POST /api/v1/decisions/{decision_id}/reason
 """
 
@@ -398,6 +400,8 @@ POST /api/databases/{slug}/chain
 PATCH /api/databases/{slug}/credentials
 PATCH /api/databases/{slug}/description
 PATCH /api/databases/{slug}/egeria-host
+POST /api/databases/{slug}/logins
+PUT /api/databases/{slug}/logins/{login_id}/shared
 PUT /api/databases/{slug}/glossary-review/verdict
 POST /api/databases/{slug}/review/send-data-classes
 PUT /api/databases/{slug}/review/verdict

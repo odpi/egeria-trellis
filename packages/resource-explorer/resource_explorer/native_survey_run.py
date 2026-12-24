@@ -1655,11 +1655,13 @@ def _run_credential_fields(out: dict, run: dict | None) -> None:
     asked = declared.get("run_credential")
     if not isinstance(asked, dict):
         return
-    out["run_credential"] = {"user": str(asked.get("user") or ""), "scope": str(asked.get("scope") or "")}
+    named = ("login", "login_id", "login_owner", "login_shared")          # a named login says which one
+    out["run_credential"] = {"user": str(asked.get("user") or ""), "scope": str(asked.get("scope") or ""),
+                             **{k: asked[k] for k in named if k in asked}}
     ran = declared.get("ran_as")
     if isinstance(ran, dict) and ran.get("user"):
         out["ran_as"] = {"user": str(ran.get("user") or ""), "scope": str(ran.get("scope") or ""),
-                         "capability": str(ran.get("capability") or "")}
+                         "capability": str(ran.get("capability") or ""), **{k: ran[k] for k in named if k in ran}}
     plan = declared.get("expected_steps")
     if not (isinstance(plan, list) and plan):
         plan = [s.get("request_type") or "" for s in out.get("steps") or [] if isinstance(s, dict)]
@@ -2292,8 +2294,9 @@ def _refetch(registry, entity_type: str, slug: str, process_qn: str) -> dict:
 
 def submit_native_survey(registry, port: EgeriaSurveyPort, entity_type: str, slug: str,
                          process_qualified_name: str, *, technology_type: str,
-                         submitted_by: str = "", run_credential: tuple[str, str] | None = None) -> dict:
-    """Submit one native survey and prove the dispatch by reading it back.
+                         submitted_by: str = "", run_credential: tuple[str, str] | None = None, login=None) -> dict:
+    """Submit one native survey and prove the dispatch by reading it back. `login`: the named login (`database_logins.Login`)
+    `run_credential` came from, if any.
 
     Returns the derived row state. Raises `NativeSurveyCannotRun` (a reason RE
     knew before asking Egeria), `NativeSurveyBusy` (the same survey is already
@@ -2390,7 +2393,7 @@ def submit_native_survey(registry, port: EgeriaSurveyPort, entity_type: str, slu
         with run_credential_holder.starting(slug, process_qualified_name):
             engine_action_guid, marker_error = _submit_started(
                 registry, port, entity_type, slug, process_qualified_name, process, **started,
-                run_credential=run_credential)
+                run_credential=run_credential, login=login)
     else:
         engine_action_guid, marker_error = _submit_started(
             registry, port, entity_type, slug, process_qualified_name, process, **started, run_credential=None)
@@ -2436,7 +2439,7 @@ def _settle_start_entry(registry, slug: str, process_qualified_name: str, nonce:
 
 def _submit_started(registry, port: EgeriaSurveyPort, entity_type: str, slug: str, process_qualified_name: str,
                     process, *, asset_guid: str, started_as: str, started_by: str, started_in: str,
-                    submitted_by: str, run_credential: tuple[str, str] | None) -> tuple[str, str]:
+                    submitted_by: str, run_credential: tuple[str, str] | None, login=None) -> tuple[str, str]:
     """`submit_native_survey` from asking Egeria on: for a one-run credential write the start entry first, initiate,
     record the run row (and, for a one-run credential, hold it, write the row's marker and settle the start entry).
     Returns (engine action or process instance GUID, the marker's error words or "")."""
@@ -2480,9 +2483,10 @@ def _submit_started(registry, port: EgeriaSurveyPort, entity_type: str, slug: st
             # one" (refuse if it is gone, and say why from proof) from "never did".
             from resource_explorer import run_credential_holder
 
-            run_credential_holder.put(engine_action_guid, run_credential[0], run_credential[1], submitted_by)
-            marker = {"run_credential": {"user": run_credential[0].strip(), "scope": run_credential_holder.SCOPE,
-                                         "holder": run_credential_holder.process_identity()}}
+            run_credential_holder.put(engine_action_guid, run_credential[0], run_credential[1], submitted_by,
+                                      login=login)
+            asked = login.ran_as() if login else {"user": run_credential[0].strip(), "scope": run_credential_holder.SCOPE}
+            marker = {"run_credential": {**asked, "holder": run_credential_holder.process_identity()}}
 
         def _record_row() -> None:
             # One run line per process instance (review L5): RE's engine host may already have listed it from the

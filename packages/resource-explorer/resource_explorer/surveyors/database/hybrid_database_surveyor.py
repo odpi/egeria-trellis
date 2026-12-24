@@ -12,6 +12,17 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+#: Told to the person who started the run when Egeria's copy of the database was created without a login.
+NO_STORED_LOGIN = "This database has no stored login, so Egeria was given none and cannot connect to it."
+
+
+def _say_no_stored_login(result: dict, egeria_result: dict) -> dict:
+    if egeria_result.get("created_without_login"):
+        result["egeria_login_note"] = NO_STORED_LOGIN
+        result["message"] = f"{result.get('message', '')} {NO_STORED_LOGIN}".strip()
+    return result
+
+
 class HybridDatabaseSurveyor:
     """Orchestrates database surveys using a hybrid approach.
     
@@ -133,9 +144,9 @@ class HybridDatabaseSurveyor:
         credentials: dict | None = None,
     ) -> dict:
         """Trigger an Egeria survey by running a local survey first and publishing results directly to Egeria."""
-        # Resolve DB credentials: prefer explicit credentials, fall back to stored on entity.
-        db_user = (credentials or {}).get("user") or getattr(db_entity, "db_user", "")
-        db_pwd  = (credentials or {}).get("password") or getattr(db_entity, "db_password", "")
+        # `credentials` is this run's login, for this run's own scan. Egeria is given the database's stored login (`_save_database_secret`).
+        db_user = getattr(db_entity, "db_user", "") or ""
+        db_pwd = getattr(db_entity, "db_password", "") or ""
 
         # 1. Run local custom survey for immediate results
         local_result = None
@@ -160,8 +171,6 @@ class HybridDatabaseSurveyor:
                     column_count=schema_info.get("total_columns", 0),
                     surveyed_at=surveyed_at,
                     registry=self.registry,
-                    db_user=db_user,
-                    db_pwd=db_pwd,
                     statistics=statistics,
                 )
                 
@@ -171,6 +180,7 @@ class HybridDatabaseSurveyor:
                 local_result["message"] = (
                     "Survey completed and published to Egeria successfully."
                 )
+                _say_no_stored_login(local_result, pub_result)
                 return local_result
             else:
                 # Fall back to native Egeria trigger (no local data or local failed)
@@ -180,8 +190,6 @@ class HybridDatabaseSurveyor:
                 triggered_at = now_utc_iso()
                 egeria_result = egeria_surveyor.catalog_and_survey(
                     db_entity=db_entity,
-                    db_user=db_user,
-                    db_pwd=db_pwd,
                     registry=self.registry,
                     survey_after_catalog=True,
                 )
@@ -193,9 +201,9 @@ class HybridDatabaseSurveyor:
                     local_result["message"] = (
                         "Egeria survey triggered. Local survey has errors; displaying local schema info."
                     )
-                    return local_result
+                    return _say_no_stored_login(local_result, egeria_result)
                 else:
-                    return {
+                    return _say_no_stored_login({
                         "source": "egeria",
                         "database_slug": db_entity.slug,
                         "surveyed_at": now_utc_iso(),
@@ -205,7 +213,7 @@ class HybridDatabaseSurveyor:
                         "database_guid": egeria_result.get("database_guid", ""),
                         "message": "Egeria survey triggered. Results will be available in Egeria after processing.",
                         "errors": [],
-                    }
+                    }, egeria_result)
         except Exception as exc:
             from .egeria_database_surveyor import ArchivedDatabaseNeedsConfirmation
             if isinstance(exc, ArchivedDatabaseNeedsConfirmation):

@@ -280,7 +280,7 @@ class TestNonFatalHandlersStillRecord:
              patch.object(EgeriaDatabaseSurveyor, "_find_by_qualified_name",
                           side_effect=_by_qn("00000000-dead-beef-0000-000000000000")), \
              patch.object(EgeriaDatabaseSurveyor, "_initiate_survey", side_effect=_survey):
-            out = s._catalog_and_survey(db, "u", "p", registry=registry,
+            out = s._catalog_and_survey(db, registry=registry,
                                         survey_after_catalog=True)
 
         # Non-fatal: the method still returns, and the work that did succeed is
@@ -307,7 +307,7 @@ class TestNonFatalHandlersStillRecord:
              patch.object(EgeriaDatabaseSurveyor, "_find_by_qualified_name", side_effect=_by_qn("real-guid")), \
              patch.object(EgeriaDatabaseSurveyor, "_initiate_survey",
                           side_effect=Exception("Governance engine is not running")):
-            s._catalog_and_survey(db, "u", "p", registry=registry, survey_after_catalog=True)
+            s._catalog_and_survey(db, registry=registry, survey_after_catalog=True)
 
         assert registry.get_egeria_linkage("database", "mydb") is None
 

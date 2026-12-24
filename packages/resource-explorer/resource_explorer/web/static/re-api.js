@@ -1483,6 +1483,19 @@ export const getSurveyCandidates = (slug, { entityType, phase = '' } = {}) =>
  * Rows come back with `run`: the state the SERVER derived from persisted proof.
  * `refreshNativeSurveys` is the poll target -- read-only against Egeria, and a
  * registry read only when nothing is in flight. */
+/** The login of ONE run in its request's body: a saved login's id, or a user and password typed for it. */
+const runLogin = (c) => {
+  if (c && c.login_id) return { login_id: c.login_id };
+  return c && c.user && c.password ? { db_user: c.user, db_pwd: c.password } : {};
+};
+const loginsPath = (slug) => `/api/databases/${encodeURIComponent(slug)}/logins`;
+/** The saved logins this person may use on a database: {signed_in, key_warning, logins: [...]}. No password is in any answer. */
+export const listLogins = (slug) => get(loginsPath(slug));
+/** Test a login, then keep it for this person alone. The password goes in this body only. */
+export const saveLogin = (slug, { name, user, password, purpose = '' }) => post(loginsPath(slug), { name, user, password, purpose });
+export const shareLogin = (slug, id, shared) => put(`${loginsPath(slug)}/${encodeURIComponent(id)}/shared`, { shared });
+export const removeLogin = (slug, id) => del(`${loginsPath(slug)}/${encodeURIComponent(id)}`);
+
 const nativePath = (slug, entityType) =>
   `/api/native-surveys/${encodeURIComponent(entityType)}/${encodeURIComponent(slug)}`;
 export const getNativeSurveys = (slug, { entityType } = {}) =>
@@ -1491,11 +1504,7 @@ export const getNativeSurveys = (slug, { entityType } = {}) =>
  *  §2.1). It rides in the POST body of this one call (never the URL); the server holds it in memory for the run's
  *  process instance and never stores it. */
 export const runNativeSurvey = (slug, processQualifiedName, { entityType, credential = null } = {}) => {
-  const body = { process_qualified_name: processQualifiedName };
-  if (credential && credential.user && credential.password) {
-    body.db_user = credential.user;
-    body.db_pwd = credential.password;
-  }
+  const body = { process_qualified_name: processQualifiedName, ...runLogin(credential) };
   return post(`${nativePath(slug, requireKind('runNativeSurvey', entityType))}/run`, body);
 };
 export const refreshNativeSurveys = (slug, { entityType } = {}) =>
@@ -1537,11 +1546,7 @@ export const listSurveyDefinitions = () => cached('survey-definitions', () => ge
  *  the caller beyond browser memory, and the server does not queue or write
  *  it down. `forceCustom` true means "do not try Egeria first" (PI-018). */
 export const runSurveyDefinition = (slug, ref, { entityType, credential = null, forceCustom = false } = {}) => {
-  const body = { survey_definition_ref: ref };
-  if (credential && credential.user && credential.password) {
-    body.db_user = credential.user;
-    body.db_pwd = credential.password;
-  }
+  const body = { survey_definition_ref: ref, ...runLogin(credential) };
   if (forceCustom) body.force_custom = true;
   // TR-1: one key per press. A network retry of THIS press gets the same run back; a second press while it is in
   // flight gets the server's 409 sentence ("… is already running on …. Wait for it, or cancel it first.").
@@ -2005,11 +2010,12 @@ export const runAnalysis = (slug, analysisId, entityType, { force = false, press
   return post(`${_runAnalysisPath(requireKind('runAnalysis', entityType), slug, analysisId)}${q ? `?${q}` : ''}`);
 };
 
-/** ONE database analysis with a credential typed for that run (brief section 8). The password goes in
+/** ONE database analysis with another login: a saved one (`{login_id}`, an ordinary queued run), or one typed for that run
+ *  (`{user, password}`, brief section 8). A typed password goes in
  *  the body of this call and nowhere else; the server runs it in its own process (not queued, not
  *  stored, not retried) and no response carries the password back. Database only. */
-export const runAnalysisWithCredential = (slug, analysisId, { user, password }) =>
-  post(_runAnalysisPath('database', slug, analysisId), { db_user: user, db_pwd: password });
+export const runAnalysisWithCredential = (slug, analysisId, credential) =>
+  post(_runAnalysisPath('database', slug, analysisId), runLogin(credential));
 
 /* ── Prerequisite proposals (design §17.1, web/routes/prerequisites.py) ───
  *

@@ -10,6 +10,7 @@ ensureLoaderRegistered();
 globalThis.location = window.location;
 globalThis.getComputedStyle = window.getComputedStyle.bind(window);
 const app = await import('/static/next/app.js');
+const cred = await import('/static/next/credential-change.js');
 const ns = await import('/static/next/stages/native-surveys.js');
 const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
@@ -44,13 +45,30 @@ test('without a refused login the dialog has no save choice', () => {
   assert.equal(d.querySelector('[data-run-override-failure]'), null);
 });
 
-test('once: the login goes to the run and nothing is saved', () => {
+test('running with this login is the first and highlighted choice; saving says before the press that it replaces everyone\'s login', () => {
+  const d = open({ failure: WORDS, onSaved: () => {} });
+  const [first, second] = [...d.querySelectorAll('[data-act="go"], [data-act="save"]')];
+  assert.equal(text(first), 'Run with this login');
+  assert.match(first.className, /border-accent/);
+  assert.equal(text(second), "Replace everyone's login, then run");
+  assert.doesNotMatch(second.className, /border-accent/);
+  assert.match(text(d.querySelector('[data-run-override-save-note]')),
+    /replaces the login everyone uses for this database, including its schedules and Egeria's own surveys\./);
+  assert.equal(open({}).querySelector('[data-run-override-save-note]'), null, 'nothing about saving where it is not offered');
+});
+
+test('changing the stored login says the same', () => {
+  const d = draw(cred.credentialChangeHtml({ slug: 'shop', db_user: 'erin' }));
+  assert.match(text(d), /This replaces the login everyone uses for this database, including its schedules and Egeria's own surveys\./);
+});
+
+test('once: the login goes to the run and nothing is saved', async () => {
   const calls = fetchWith(200, {}); let got = null;
   const d = open({ failure: WORDS, onSaved: () => assert.fail('not saved'), onGo: (c) => { got = c; } });
   assert.match(text(d), new RegExp(`The last run ${WORDS}\\.`));
-  type(d); d.querySelector('[data-act="go"]').click();
+  type(d); d.querySelector('[data-act="go"]').click(); await tick();
   assert.deepEqual(got, { user: 'dana', password: PW });
-  assert.equal(calls.length, 0);
+  assert.equal(calls.filter((c) => c.method !== 'GET').length, 0);
 });
 
 test('save: tested and stored by the one credentials route, then the plain run', async () => {
@@ -58,10 +76,11 @@ test('save: tested and stored by the one credentials route, then the plain run',
   const d = open({ failure: WORDS, onSaved: () => { saved += 1; }, onGo: () => assert.fail('not a one-run start') });
   type(d); const b = d.querySelector('[data-act="save"]'); b.click(); b.click();
   await tick();
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].method, 'PATCH');
-  assert.match(calls[0].url, /\/api\/databases\/shop\/credentials$/);
-  assert.deepEqual(calls[0].body, { db_user: 'dana', db_password: PW });
+  const changes = calls.filter((c) => c.method !== 'GET');
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].method, 'PATCH');
+  assert.match(changes[0].url, /\/api\/databases\/shop\/credentials$/);
+  assert.deepEqual(changes[0].body, { db_user: 'dana', db_password: PW });
   assert.equal(saved, 1);
   assert.equal(app.state.databases[0].db_user, 'dana');
 });

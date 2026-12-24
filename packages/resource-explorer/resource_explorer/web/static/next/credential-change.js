@@ -34,7 +34,7 @@ export function driftLine(d) {
  *  With no opts the markup is exactly what it always was. */
 export function credentialChangeHtml(db, opts = {}) {
   const titleHtml = opts.titleHtml || `Change the stored credential for <span class="font-mono">${esc(db.slug)}</span>`;
-  const noteHtml = opts.noteHtml || 'It is tested against the database first; if the database refuses it, nothing is saved.';
+  const noteHtml = opts.noteHtml || 'This replaces the login everyone uses for this database, including its schedules and Egeria\'s own surveys. It is tested against the database first; if the database refuses it, nothing is saved.';
   const prefill = opts.prefill === false ? '' : (db.db_user || '');
   return `<div data-cred-change="${esc(db.slug)}" class="text-caveat text-ink">
     <div class="mb-s1 text-ink">${titleHtml}</div>

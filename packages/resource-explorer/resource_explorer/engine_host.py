@@ -2032,7 +2032,23 @@ def _one_run_credential(registry, target: dict):
 
     held = run_credential_holder.take(instance)
     if held is not None:
-        return held, ""
+        if not held.login_id:
+            return held, ""
+        # A named login: may the person who started the run still use it? Removed or no longer shared: this step stops.
+        from dataclasses import replace
+
+        from resource_explorer import database_logins
+
+        try:
+            db = registry.get_database(target.get("slug") or "", allow_unreadable=True)
+            if db is None:
+                raise database_logins.LoginRefused(404, database_logins.NOT_AVAILABLE)
+            login = database_logins.resolve(registry, db, held.login_id, held.starter)
+        except database_logins.LoginRefused as exc:
+            return None, str(exc)
+        except Exception as exc:  # noqa: BLE001 -- unknown is refused, never guessed
+            return None, f"could not check that this run may still use its login ({_short(exc, 200)})"
+        return replace(held, user=login.user, password=login.password, record=login.ran_as()), ""
     slug = target.get("slug") or ""
     try:
         rows = _instance_rows(registry, slug, definition, instance)
@@ -2217,17 +2233,19 @@ def _decide_steps(registry, target: dict, cancelled=None, on_publish=None, *, us
         return _outcome(SURVEY_INVALID, f"Resource Explorer did not run {request_type} on {slug}: "
                         + "; ".join(checked.invalid))
 
+    from resource_explorer.database_logins import recorded_as
     from resource_explorer.run_credential_holder import SCOPE as ONE_RUN_SCOPE
     from resource_explorer.secret_redaction import redacting_logs
     from resource_explorer.surveyors.survey_definition_executor import _redactable
 
-    scope = ONE_RUN_SCOPE if ran_as else ""
+    scope = (ran_as.get("scope") or ONE_RUN_SCOPE) if ran_as else ""
     # Item 4: a step run with a one-run credential is never stamped with the stored login's capability.
     not_assessed = {"capability": RUN_CREDENTIAL_CAPABILITY_NOT_ASSESSED} if ran_as else {}
     try:
         # The password used (stored, or a one-run credential at any length) is kept out of every log line about the
         # run's own failures.
-        with redacting_logs(_redactable(runner_kwargs.get("db_pwd"), scope)):
+        with redacting_logs(_redactable(runner_kwargs.get("db_pwd"), scope)), \
+                recorded_as(ran_as):
             ran = SurveyDefinitionExecutor(registry).run_synthetic_step(
                 entity_type=kind, slug=slug, re_analysis_step=step_key, executes_at="resource-explorer",
                 # In this process, never Prefect (Prefect-only steps are not in the slice, §5.4).
@@ -2508,7 +2526,7 @@ def _record_ran_as(registry, target: dict, outcome: dict) -> None:
         return
     try:
         registry.merge_native_survey_declared(instance, {"ran_as": {
-            "user": ran_as.get("user", ""), "scope": ran_as.get("scope", ""),
+            **ran_as, "user": ran_as.get("user", ""), "scope": ran_as.get("scope", ""),
             "capability": str(outcome.get("capability") or RUN_CREDENTIAL_CAPABILITY_NOT_ASSESSED)}})
     except Exception as exc:  # noqa: BLE001 -- a proof row, not the work
         log.warning("engine host: process run %s: ran_as not recorded (%s)", instance, _short(exc, 200))

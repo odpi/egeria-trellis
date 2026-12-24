@@ -23,6 +23,7 @@ NULL stays NULL: a table with no established row count is counted and named
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 
 STATE_MEASURED = "measured"
@@ -46,7 +47,7 @@ def valid_runs(registry, slug: str, limit: int | None = None) -> list[dict]:
     for a heavily surveyed database); the chart routes never need it now.
     """
     sql = (
-        "SELECT id, surveyed_at, source, surveyed_as FROM database_surveys "
+        "SELECT id, surveyed_at, source, surveyed_as, login_json FROM database_surveys "
         "WHERE database_slug = ? AND invalid_at IS NULL "
         "ORDER BY surveyed_at DESC"
     )
@@ -68,6 +69,7 @@ def run_ref(run: dict | None) -> dict | None:
         "surveyed_at": run.get("surveyed_at"),
         "source": run.get("source") or "local",
         "surveyed_as": run.get("surveyed_as") or "",
+        "login": json.loads(run.get("login_json") or "{}").get("login", ""),      # a named login it was made with
     }
 
 

@@ -6,7 +6,7 @@ import logging
 import os
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from resource_explorer import decision_log
 from resource_explorer.web.routes._annotation_items import build_annotation_items
@@ -697,9 +697,11 @@ class AnalysisRunResult(BaseModel):
 class AnalysisRunRequest(BaseModel):
     """Optional body of `POST /{slug}/analyses/{analysis_id}/run`. Both fields empty (or no body)
     is the ordinary enqueue with the stored credential. A password makes it a single in-process run
-    with that credential, kept in memory for the call (never queued, never stored)."""
+    with that credential, kept in memory for the call (never queued, never stored). `login_id` names one of the person's
+    saved logins, or a shared one (`database_logins`): an ordinary queued run, whose row carries the id."""
     db_user: str = ""
-    db_pwd: str = ""
+    db_pwd: str = Field(default="", repr=False)
+    login_id: str = ""
 
 
 @router.post("/{slug}/analyses/{analysis_id}/run", response_model=AnalysisRunResult)
@@ -759,6 +761,8 @@ async def run_single_database_analysis(slug: str, analysis_id: str,
         raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
     await authorize_resource_write(registry, "database", slug, write="start_action")     # the file systems' start rule
 
+    if body is not None and body.login_id and (body.db_user or body.db_pwd):
+        raise HTTPException(status_code=422, detail="Choose a saved login or type one for this run, not both.")
     if body is not None and body.db_pwd:
         return await asyncio.to_thread(_start_override_analysis, registry, db, slug, analysis_id, body)
 
@@ -773,6 +777,17 @@ async def run_single_database_analysis(slug: str, analysis_id: str,
                    "either it's Egeria-native/publish (use the appropriate dedicated "
                    "action instead) or an unknown id.",
         )
+    login = None
+    if body is not None and body.login_id:
+        if not database_analysis_needs_credentials(analysis_id):
+            raise HTTPException(status_code=400, detail=f"Analysis '{analysis_id}' opens no connection, so a login would be "
+                                                        "used for nothing; run it without one.")
+        from resource_explorer import database_logins
+
+        try:
+            login = await asyncio.to_thread(database_logins.for_start, registry, db, body.login_id, _requested_by())
+        except database_logins.LoginRefused as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from None
     elif database_analysis_needs_credentials(analysis_id) and (not db.db_user or not db.db_password):
         # A db_derived analysis (stored rows) and a library step (credential_tier none) open no connection.
         raise HTTPException(
@@ -783,10 +798,11 @@ async def run_single_database_analysis(slug: str, analysis_id: str,
 
     activity_id = log_analysis_run(
         registry, "database", slug, db.display_name, "running",
-        f"Running '{analysis_id}' on {slug}…", analysis_id, published=None,
+        f"Running '{analysis_id}' on {slug}{f' with the login {login.name}' if login else ''}…", analysis_id, published=None,
+        **({"extra": {"ran_as": login.ran_as()}} if login else {}),
     )
     run_id = registry.enqueue_run(
-        "database_analysis_run", {"slug": slug, "analysis_id": analysis_id,
+        "database_analysis_run", {"slug": slug, "analysis_id": analysis_id, **({"login_id": login.id} if login else {}),
                                   **({"pressed_on": pressed_on[:40]} if pressed_on else {})},
         result_ref=activity_id, requested_by=_requested_by(),
     )
@@ -795,13 +811,15 @@ async def run_single_database_analysis(slug: str, analysis_id: str,
 
     return AnalysisRunResult(
         status="started", slug=slug, analysis_id=analysis_id,
-        activity_id=activity_id, run_id=run_id,
+        activity_id=activity_id, run_id=run_id, ran_as=login.ran_as() if login else None,
     )
 
 
 class DatabaseChainBody(BaseModel):
     #: "scouting" (Start's quick overview: its Scouting analyses) or "match" (Match data classes).
     name: str
+    #: Refused when given: a named login (`database_logins`) is only for a single run or a survey somebody starts.
+    login_id: str = ""
 
 
 @router.post("/{slug}/chain")
@@ -818,6 +836,9 @@ def run_database_chain(slug: str, body: DatabaseChainBody) -> dict:
     if not _get_database_for_use(registry, slug):
         raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
     require_resource_write(registry, "database", slug, "start_action")      # the single Run's rule, once, before anything is queued
+    if body.login_id:
+        raise HTTPException(status_code=422, detail="This run of several analyses uses the database's shared login. It cannot use a "
+                                                    "saved one.")
     if body.name not in database_chain.CHAINS_WORDS:
         raise HTTPException(status_code=422, detail=f"name must be one of: {', '.join(database_chain.CHAINS_WORDS)}; not {body.name!r}")
     return database_chain.enqueue(registry, slug, body.name)
@@ -1033,7 +1054,7 @@ def publish_database_survey(slug: str) -> None:
 
 @router.get("/{slug}/diff")
 async def get_database_diff(slug: str) -> dict:
-    """Compare the two most recent database survey runs.
+    """Compare the latest database survey run with the one before it made with the same login.
 
     Reads the structured `database_tables` rows (design §5.7), not the
     `survey_data` JSON blob. Until 2026-09-20 this function re-parsed the blob
@@ -1057,8 +1078,15 @@ async def get_database_diff(slug: str) -> dict:
     if len(surveys) < 2:
         return {}
 
+    from resource_explorer.survey_logins import cannot_compare_words, login_of
+
     curr = surveys[0]
-    prev = surveys[1]
+    prev = next((s for s in surveys[1:] if login_of(s) == login_of(curr)), None)
+    if prev is None:
+        # Another login sees other things: the difference would not be a change in the database.
+        return {"prev_date": surveys[1]["surveyed_at"], "curr_date": curr["surveyed_at"],
+                "deltas": {"schemas": None, "tables": None, "columns": None}, "new_tables": [], "removed_tables": [],
+                "table_diff_state": "not_comparable", "table_diff_note": cannot_compare_words(login_of(curr))}
 
     def _tables_for(survey: dict) -> tuple[set[str], str, str]:
         """Qualified table names for one run, plus how well we know them.

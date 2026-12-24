@@ -359,7 +359,7 @@ def test_a_repeat_publish_does_not_mistake_the_stored_database_guid_for_the_serv
     s._warn_if_database_has_no_connection = lambda *a, **k: None
     created = []
     s._create_postgres_element_from_template = lambda tech, ph: (created.append(tech) or "x")
-    res = s._catalog_and_survey(ent, "u", "p", registry=None, survey_after_catalog=False)
+    res = s._catalog_and_survey(ent, registry=None, survey_after_catalog=False)
     assert res["database_guid"] == "db-guid-0000" and res["server_guid"] == "server-guid-0000"
     assert created == []
 
@@ -456,7 +456,7 @@ def _publish(real, matches):
     g._clients["surveyor"] = MagicMock()
     g._clients["surveyor"].catalog_and_survey.return_value = {"server_guid": "dbguid", "database_guid": "dbguid"}
     c["MetadataExpert"].find_metadata_elements_with_string.return_value = matches
-    return g.publish_database(ent, "u", "p")
+    return g.publish_database(ent)
 
 
 SERVER_QN = "PostgreSQL Server::host.docker.internal:5442"

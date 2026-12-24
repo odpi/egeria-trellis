@@ -644,10 +644,13 @@ def record(registry, slug: str, obs: Observation, surveyed_at: str | None = None
     # entity-type-agnostic thing this whole section exists to store — was
     # never attempted, which is how the first live database run produced no
     # row at all.
+    from resource_explorer.database_logins import current_record
+
     vector_recorded = True
     try:
         if obs.questions_answered < 0:
             obs.questions_answered = count_questions_answered(obs.step_key, entity_type)
+        login = current_record()
         scope = _RECORDED.get()
         if scope is not None:
             scope.append((obs.step_key, obs.demanded_by or ""))
@@ -657,7 +660,9 @@ def record(registry, slug: str, obs: Observation, surveyed_at: str | None = None
             source=obs.source, executor=obs.executor,
             executor_ref=obs.executor_ref, demanded_by=obs.demanded_by,
             # TR-132 C1: which repository ref this run read (surveyed_ref, ref_kind, surveyed_commit); nothing added when it read none.
-            metrics={**obs.vector(), **(survey_ref or {})}, declared=obs.declared_vector(),
+            metrics={**obs.vector(), **(survey_ref or {})},
+            # The login of a database run that did not use the stored one (no password): the step's result is labelled with it.
+            declared={**obs.declared_vector(), **({"ran_as": login} if login else {})},
             disagreement=obs.disagreement,
             flow_run_id=obs.flow_run_id, dispatch_failed=obs.dispatch_failed,
             survey_commit_sha=survey_commit_sha,

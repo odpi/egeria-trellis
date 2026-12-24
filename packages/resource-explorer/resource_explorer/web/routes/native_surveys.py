@@ -36,6 +36,8 @@ class RunRequest(BaseModel):
     #: stored. The password is left out of the model's own repr.
     db_user: str = ""
     db_pwd: str = Field(default="", repr=False)
+    #: Or one of the person's saved logins for this database, or a shared one (`database_logins`).
+    login_id: str = ""
 
 
 def _port() -> nsr.EgeriaSurveyPort:
@@ -111,6 +113,26 @@ def _run_credential(body: RunRequest, submitted_by: str) -> tuple[str, str] | No
     return user, pwd
 
 
+def _named_login(registry, entity_type: str, slug: str, body: RunRequest, submitted_by: str):
+    """The saved login chosen for this run (`database_logins.Login`), tested. Blocking."""
+    from resource_explorer import database_logins
+    from resource_explorer.egeria_clients import Caller
+
+    if body.db_user or body.db_pwd:
+        raise HTTPException(status_code=422, detail="Choose a saved login or type one for this run, not both.")
+    Caller()                                  # as for a typed one: nobody signed in is a 401
+    database = registry.get_database(slug, allow_unreadable=True) if entity_type == "database" else None
+    if database is None:
+        raise HTTPException(status_code=422, detail="Saved logins are for databases only.")
+    try:
+        login = database_logins.for_start(registry, database, body.login_id, submitted_by)
+    except database_logins.LoginRefused as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+    if len(login.password) < nsr.RUN_CREDENTIAL_MIN_LENGTH:
+        raise HTTPException(status_code=400, detail=nsr.RUN_CREDENTIAL_TOO_SHORT)
+    return login
+
+
 def _refuse_lab(registry, entity_type: str, slug: str, what: str) -> None:
     """409 before any Egeria session is opened when a lab file system would be sent something (lab_mode). The deeper
     checks (`submit_native_survey`, `register_with_egeria`) refuse again for any other caller."""
@@ -138,7 +160,11 @@ async def run_native_survey(entity_type: str, slug: str, body: RunRequest, reque
     from resource_explorer.web.routes.curate import authorize_resource_write
     await authorize_resource_write(registry, entity_type, slug, write="start_action")    # Brief Z2
     _refuse_lab(registry, entity_type, slug, "Egeria survey")
-    if run_credential is not None and entity_type == "database":
+    login = None
+    if body.login_id:
+        login = await asyncio.to_thread(_named_login, registry, entity_type, slug, body, submitted_by)
+        run_credential = (login.user, login.password)
+    elif run_credential is not None and entity_type == "database":
         # Tested before Egeria hears of the run, like a login that is to be saved.
         from resource_explorer.credential_check import CredentialCheckError, check_run_credential
 
@@ -157,7 +183,8 @@ async def run_native_survey(entity_type: str, slug: str, body: RunRequest, reque
         with nsr.port_session(_port()) as port:
             return nsr.submit_native_survey(
                 registry, port, entity_type, slug, body.process_qualified_name,
-                technology_type=tech, submitted_by=submitted_by, run_credential=run_credential)
+                technology_type=tech, submitted_by=submitted_by, run_credential=run_credential,
+                **({"login": login} if login else {}))
 
     try:
         state = await asyncio.to_thread(_do)
@@ -180,12 +207,13 @@ async def run_native_survey(entity_type: str, slug: str, body: RunRequest, reque
         from resource_explorer.run_credential_holder import SCOPE
 
         # Who it runs as and the scope; never the password.
-        detail["run_credential"] = {"user": run_credential[0], "scope": SCOPE}
+        detail["run_credential"] = login.ran_as() if login else {"user": run_credential[0], "scope": SCOPE}
     _log_activity(
         registry, entity_type, slug, body.process_qualified_name, status="triggered",
         summary=(f"Submitted Egeria survey {body.process_qualified_name} on {slug}: "
                  f"engine action {state['engine_action_guid']}"
-                 + (f" · as {run_credential[0]} (this run)" if run_credential is not None else "")),
+                 + (f" · with the login {login.name}" if login else
+                    f" · as {run_credential[0]} (this run)" if run_credential is not None else "")),
         detail=detail)
     # Fix round 2, F3: Egeria has started the run. A registry that fails while the rows are read must not turn that into
     # a 500 the page reads as "not started": the answer says started, with no rows (the page reads them again).

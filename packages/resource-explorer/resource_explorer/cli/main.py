@@ -2243,6 +2243,8 @@ def database_survey(
 
     # Show survey source
     source = results.get("source", "unknown")
+    if results.get("egeria_login_note"):
+        console.print(f"[yellow]{results['egeria_login_note']}[/yellow]")
     if source == "egeria":
         console.print(f"[green]✓ Survey completed (source: Egeria)[/green]")
         
@@ -2583,13 +2585,14 @@ def database_info(
     surveys = registry.get_database_surveys(slug)
     if surveys:
         console.print(f"\n[bold]Survey History:[/bold] ({len(surveys)} surveys)")
-        table = Table("Date", "Schemas", "Tables", "Columns")
+        table = Table("Date", "Schemas", "Tables", "Columns", "Login")
         for survey in surveys[:5]:  # Show last 5
             table.add_row(
                 survey["surveyed_at"][:10],
                 str(survey["schema_count"]),
                 str(survey["table_count"]),
                 str(survey["column_count"]),
+                survey.get("surveyed_as") or "not recorded",
             )
         console.print(table)
     else:
