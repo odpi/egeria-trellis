@@ -75,7 +75,7 @@ export function noMainSurveyHtml(stage, unchecked = []) {
   const name = (STAGE_MAIN_SURVEY[stage] || {}).name || 'This stage\'s survey';
   const asked = !unchecked.includes((STAGE_MAIN_SURVEY[stage] || {}).ref);
   return `<div data-no-main-survey class="max-w-[70ch] rounded-sm border border-rule-strong p-s3 text-caveat text-ink">
-    ${asked ? `The ${esc(name)} survey isn't in this Egeria yet, so this stage has no single press.`
+    ${asked ? `The ${esc(name)} survey isn't in this Egeria yet, so there is no Run button for the whole stage.`
     : `Couldn't check whether this Egeria has the ${esc(name)} survey. Open this tab again in a minute to retry.`} Each analysis can be run on its own,
     from the list below. The results already stored are shown here.</div>`;
 }

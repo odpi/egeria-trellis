@@ -9229,7 +9229,8 @@ export function boardRunWords(board) {
  *  than a box: space above, a strong top rule, name-size heading. */
 export function byAnalysisCardHtml(slug, boardId, catalogTitle, catalogDescription, entry, disagreeing, defaultOpen, asRow = false, early = '') {
   const board = entry.status === 'done' ? entry.board : null;
-  const open = byAnalysisCardOpen(slug, boardId, defaultOpen);
+  // A row remembers on its own: By analysis opened its first card unasked, and that was remembered as a choice.
+  const open = byAnalysisCardOpen(slug, asRow ? `row:${boardId}` : boardId, defaultOpen);
   const glyphKey = boardStateKey(entry);
   const glyph = glyphKey ? stateEntry(glyphKey)
     : entry.status === 'timeout' ? { glyph: '⏸', tone: 'text-state-warn', word: 'still reading' }
@@ -9473,7 +9474,7 @@ async function drawBoards({ slug, stage, entityType, live, group = null, onDrawn
       i === 0 || orderedBoards.length <= 3,
     )).join('');
     cardsEl.querySelectorAll('[data-by-analysis-card]').forEach((card) => {
-      card.addEventListener('toggle', () => setByAnalysisCardOpen(slug, card.dataset.byAnalysisCard, card.open));
+      card.addEventListener('toggle', () => setByAnalysisCardOpen(slug, `${group ? 'row:' : ''}${card.dataset.byAnalysisCard}`, card.open));
     });
     // Brief section 3: the dependencies board carries ONE table with a kind column (read-only here;
     // confirming a runtime row happens under Curate's "how it relates").

@@ -81,6 +81,8 @@ test('the survey on top, and each analysis once under the step that feeds it', a
 test('a row says its result closed, and opens to the full one; no stored result is never "nothing found"', async () => {
   const { root } = await pane();
   await until(done(root));
+  const kept = Object.keys(globalThis.localStorage).filter((k) => /row:/.test(k));
+  assert.deepEqual(kept, [], 'nothing is remembered as opened until someone opens it');
   const row = (id) => root.querySelector(`[data-by-analysis-card="${id}"]`);
   assert.equal(row('schema_inventory').open, false);
   assert.match(norm(row('schema_inventory').querySelector('summary')), /Name of schema_inventory found by schema_inventory run /);
