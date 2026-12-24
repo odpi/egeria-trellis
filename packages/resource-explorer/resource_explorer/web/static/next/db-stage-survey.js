@@ -71,8 +71,10 @@ export function groupBySteps(survey, boards) {
 
 /** A repository's boards in their own order, each with `from`: the survey's steps that feed it, each by the name of the analysis
  *  it runs (the name used everywhere else on the page), and the analyses on it that the survey does not run. Then what the survey runs that is on no board here: `also` (results of other stages, or with no board)
- *  and `quiet` (steps with no result of their own: only that they ran, and when). `nameOf(analysis_id)` gives a name. */
-export function boardsWithSteps(survey, boards, nameOf = (id) => id) {
+ *  and `quiet` (steps with no result of their own: only when they were last tried, because a step that failed is on record too).
+ *  A survey whose definition could not be read (`error`) says nothing about any board. `nameOf(analysis_id)` gives a name. */
+export function boardsWithSteps(offered, boards, nameOf = (id) => id) {
+  const survey = offered && !offered.error ? offered : null;
   const steps = (survey && survey.steps) || [];
   const fedBy = (s) => [...((s.analyses || {}).own || []), ...((s.analyses || {}).also || [])];
   const here = new Set(boards.flatMap((b) => b.analysis_ids || []));
@@ -92,7 +94,7 @@ const fromHtml = (f) => (f ? `<div class="mb-s2 max-w-[80ch] text-provenance tex
   [f.steps.length ? `From this survey: ${esc(f.steps.join(', '))}` : '',
     f.outside.length ? `${f.steps.length ? 'not' : 'Not'} from this survey: ${esc(f.outside.join(', '))}` : ''].filter(Boolean).join(' · ')}</div>` : '');
 const quietHtml = (quiet, when) => (quiet.length ? `<div class="mt-s2 max-w-[80ch] text-provenance text-ink-muted" data-quiet-steps>The survey also runs steps
-  with no result of their own: ${quiet.map((q) => `${esc(q.name)} (${q.at ? `ran ${esc(when(q.at))}` : 'no run recorded'})`).join(', ')}</div>` : '');
+  with no result of their own: ${quiet.map((q) => `${esc(q.name)} (${q.at ? `last tried ${esc(when(q.at))}` : 'no run recorded'})`).join(', ')}</div>` : '');
 
 /** One group: its heading, what else the step refreshes, and its rows (`rowHtml` draws one board). */
 export function stepGroupHtml(g, rowHtml, when = (at) => at) {

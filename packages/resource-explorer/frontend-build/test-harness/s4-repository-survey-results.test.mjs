@@ -1,6 +1,6 @@
 /** Behavior: "Survey & Results" for repositories. SYNTHETIC data only.
  *  The stage's own survey is on top; under it each results board of the stage is one whole row, never split or shortened, with a
- *  line saying which of the survey's steps feed it; a step with no result of its own says only that it ran, and when. */
+ *  line saying which of the survey's steps feed it; a step with no result of its own says only when it was last tried. */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -22,6 +22,7 @@ const BOARDS = [{ id: 'security_overview', title: 'Security overview', descripti
 const DATA = (id, word = 'found') => { const b = BOARDS.find((x) => x.id === id); return { ...b, has_results: true, result_state: 'has_results', last_run_at: '2026-12-20T10:00:00Z',
   analyses: b.analysis_ids.map((a) => ({ analysis_id: a, headline: { label: `${word} by ${a}` }, results: { items: 12 } })) }; };
 
+let lastApp = null;
 async function pane({ candidates = [SURVEY, FOLDED], stage = 'assessment', word = () => 'found' } = {}) {
   const env = makeDomEnvironment();
   globalThis.CSS ||= { escape: (s) => String(s) };
@@ -37,6 +38,8 @@ async function pane({ candidates = [SURVEY, FOLDED], stage = 'assessment', word 
     return json({});
   };
   const app = await loadAppModule();
+  if (lastApp) lastApp.state.selectedSlug = '';       // an earlier test's copy of the app must not draw here
+  lastApp = app;
   env.document.body.innerHTML = readFileSync(new URL('../../resource_explorer/web/static/next/index.html', import.meta.url), 'utf8')
     .split(/<body[^>]*>/)[1].split('</body>')[0].replace(/<script[\s\S]*?<\/script>/g, '');
   Object.assign(app.state, { resourceType: 'repo', selectedSlug: 'tool', stage, subTab: 'survey',
@@ -64,10 +67,10 @@ test('the survey is on top, and every board is one whole row under it with the s
   assert.match(norm(root.querySelector('#by-analysis-contents')), /^3 results shown here · 3 ran/);
 });
 
-test('a step with no result of its own says only that it ran and when; results that are not shown here are named', async () => {
+test('a step with no result of its own says only when it was last tried, because a failed one is on record too; results that are not shown here are named', async () => {
   const { root } = await pane();
   const quiet = norm(root.querySelector('[data-quiet-steps]'));
-  assert.match(quiet, /^The survey also runs steps with no result of their own: Git statistics \(ran .+\), Homepage \(no run recorded\)$/);
+  assert.match(quiet, /^The survey also runs steps with no result of their own: Git statistics \(last tried .+\), Homepage \(no run recorded\)$/);
   assert.doesNotMatch(quiet, /nothing found/i);
   assert.equal(norm(root.querySelector('[data-step-also]')), 'The survey also refreshes, with no results shown here: Name of rag_ingestion');
 });
@@ -75,6 +78,12 @@ test('a step with no result of its own says only that it ran and when; results t
 test('the survey is not in this Egeria: said, and the boards still show', async () => {
   const { root } = await pane({ candidates: [FOLDED] });
   assert.match(norm(root.querySelector('[data-no-main-survey]')), /The Assessment Survey isn't in this Egeria yet/);
+  assert.equal(root.querySelectorAll('[data-by-analysis-card]').length, 3);
+  assert.equal(root.querySelectorAll('[data-board-from], [data-quiet-steps]').length, 0);
+});
+
+test('a survey whose definition could not be read says nothing about which results are its own', async () => {
+  const { root } = await pane({ candidates: [{ ...SURVEY, steps: [], error: 'the definition could not be read' }, FOLDED] });
   assert.equal(root.querySelectorAll('[data-by-analysis-card]').length, 3);
   assert.equal(root.querySelectorAll('[data-board-from], [data-quiet-steps]').length, 0);
 });

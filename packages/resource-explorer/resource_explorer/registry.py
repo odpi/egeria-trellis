@@ -17575,7 +17575,8 @@ class ProjectRegistry:
         return found
 
     def last_step_runs(self, entity_type: str, slug: str) -> dict[str, str]:
-        """{step_key: when it last ran}, for the steps on record; a step that is not in it has no run recorded."""
+        """{step_key: when it was last tried}, for the steps on record: a step that failed is there too. One that is not
+        in it has no run recorded."""
         newest: dict[str, str] = {}
         for key, at in self._step_run_times(entity_type, slug):
             newest[key] = max(at, newest.get(key, ""))
