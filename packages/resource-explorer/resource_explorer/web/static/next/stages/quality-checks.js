@@ -33,7 +33,7 @@ export const QC_COLS = {
 };
 
 export const NO_PROPOSALS_SENTENCE =
-  'No quality checks have been proposed for this database yet. Run the DatabaseQualitySurvey from Survey & analyses.';
+  'No quality checks have been proposed for this database yet. Run the Database Quality Survey, on Assessment under Survey & Results.';
 
 /** A cue's glyph and tone come from the one glyph table; the WORDS are this module's (a verdict is not a survey state). */
 const GLYPH_OF = { proposed: 'undecided_count', accepted: 'measured', rejected: 'cancelled', retired: 'cancelled',

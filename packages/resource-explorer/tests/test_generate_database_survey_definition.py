@@ -138,3 +138,14 @@ class TestQuestionScopingStaysPerSurveyGroup:
         assessment = (DEFS / "database-survey-definition-assessment.md").read_text()
         assert "Who can read and write what" in analysis
         assert "Who can read and write what" in assessment
+
+
+def test_database_discovery_is_one_step_that_opens_no_connection():
+    """S4: `db_derived` only. `sql_analysis` stays out: it re-runs the whole default survey (owner decision 2026-10-16)."""
+    from resource_explorer.surveyors.survey_definition_docs import documented_definitions
+
+    doc = documented_definitions()["DatabaseDiscoverySurvey"]
+    assert (doc.display_name, doc.survey_kind, doc.steps) == ("Database Discovery", "discovery", ["db_derived"])
+    files = json.loads((REAL_DEFS / "_batch.json").read_text())["files"]
+    assert "database-survey-definition-discovery.md" in files
+    assert files[-1] == "database-survey-definition-analysis.md", "the canary is published last"

@@ -589,6 +589,14 @@ async def list_candidates(
                     step_info["egeria_produced_annotation_types"] = produced_annotation_types
                 steps.append(step_info)
 
+            def _runs(step_keys: list[str], kind: str = survey_def.survey_kind or "") -> dict:
+                """{own, also} with names: the analyses these steps produce, of the survey's own stage and of others."""
+                return {k: [{"analysis_id": a, "name": _analysis_names.get(a, a)} for a in v]
+                        for k, v in analyses_run_by_definition({"kind": kind, "steps": step_keys},
+                                                               _catalog_entries, _source_steps).items()}
+
+            for s in steps:
+                s["analyses"] = _runs([s["re_analysis_step"]] if s.get("re_analysis_step") else [])
             last_activity = last_activity_by_ref.get(c["qualified_name"], {})
             detailed.append({
                 **c, "description": strip_generator_provenance(survey_def.description), "error": None, "steps": steps,
@@ -639,12 +647,7 @@ async def list_candidates(
                 # carried on each so the button that reads it has it.
                 "auto_publishes": auto_publishes,
                 "run_time": get_survey_definition_speed_tag(steps),
-                "runs_analyses": {
-                    k: [{"analysis_id": a, "name": _analysis_names.get(a, a)} for a in v]
-                    for k, v in analyses_run_by_definition(
-                        {"kind": survey_def.survey_kind or "",
-                         "steps": [s["re_analysis_step"] for s in steps if s.get("re_analysis_step")]},
-                        _catalog_entries, _source_steps).items()},
+                "runs_analyses": _runs([s["re_analysis_step"] for s in steps if s.get("re_analysis_step")]),
                 # A Survey Definition has no perspectives of its own in Egeria,
                 # so the Survey tab's perspective filter could only ever filter
                 # the local half of the list -- a live-looking control acting on
@@ -796,6 +799,8 @@ async def list_candidates(
             # for the technology type, whatever phase was asked for.
             "scoping": scoping,
             "scoping_reason": scoping_reason,
+            # Authored definitions whose lookup in Egeria failed: missing from the list, but not known to be absent.
+            "unchecked_definitions": reader.unchecked_definitions(adapter.technology_type),
             "scoping_question_count": len(questions),
             "phase": phase or "",
         }

@@ -7,7 +7,7 @@ is repo-*; "PostgreSQL Database" has none, so the `/next` Survey & analyses
 pane for a database resource shows only Egeria's two native processes and no
 RE-authored candidate at all.
 
-Three documents, one per `survey_kind`, matching the three
+Five documents. The first three, one per `survey_kind`, matched the three
 `analysis_catalog.yaml` `intent` tiers `DATABASE_STEP_REGISTRY`'s steps
 actually back:
 
@@ -40,6 +40,9 @@ document's own ScopedBy links only claim the questions its own analyses
 actually answer (see `_build_step_key_to_questions()` below — the
 step→question join is per (survey_group, step_key), not per bare
 step_key, for exactly this reason).
+
+- **discovery** — "Database Discovery": `db_derived` only, for the discovery-tier analyses it derives from stored rows. It opens
+  no connection. `sql_analysis` stays out (NOT_IN_ANY_DEFINITION).
 
 - **quality**   — "Database Quality Survey" (survey_kind assessment, quality slice Q2): `postgres_value_profile`,
   `propose_quality_checks`, `run_quality_checks`, in that order. No other definition chains these steps.
@@ -249,6 +252,11 @@ SPEC_ANALYSIS_SCOPE: dict[str, set[str]] = {
         "db_external_dependencies",
     },
     "DatabaseAssessmentSurvey": {"privilege_audit"},
+    # `sql_analysis` is a discovery analysis too, but no definition runs it, so its questions are not claimed.
+    "DatabaseDiscoverySurvey": {
+        "db_classification", "db_relationship_graph", "grain_determination", "db_fingerprint", "subject_signals",
+        "coverage_signals", "db_hub_tables",
+    },
     # Quality slice Q2: value profile -> propose -> run, authored once (DESIGN-QUALITY-AT-SCALE-AND-TESTGEN.md 2.2).
     # Q-0096 and Q-0097 (added 2026-10-21) name `quality_checks` in their `answering.analysis_ids`, so this document
     # carries their two "Link Element To Scope" blocks. A question that names `value_profile` or `quality_checks`

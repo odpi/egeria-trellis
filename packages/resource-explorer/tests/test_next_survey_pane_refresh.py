@@ -37,4 +37,4 @@ class TestLaunchSurveyRefreshesThePane:
     def test_reloads_the_survey_pane_when_still_on_it(self):
         fn = _launch_survey_fn()
         assert "state.subTab === 'survey'" in fn
-        assert "await loadSurveyPane();" in fn
+        assert "await reloadAfterLaunch(slug);" in fn      # loadSurveyPane, with the folds and the scroll kept

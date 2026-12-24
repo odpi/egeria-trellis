@@ -181,6 +181,33 @@ class TestFastPathAvoidsRecompute:
         assert mock_reader.call_count == 0
         assert result["dashboards"][0]["has_results"] is True
 
+    @pytest.mark.parametrize("opened", ["before any run", "while it runs"])
+    def test_results_opened_too_early_do_not_hide_the_runs_own(self, registry, monkeypatch, opened):
+        """The page was open before the first run ended: what it stored is not taken for that run's result."""
+        from resource_explorer.registry import ActivityEntry
+
+        mock_reader, _ = _wire_one_analysis(monkeypatch)
+        found = mock_reader.return_value
+        mock_reader.return_value = None
+
+        def read():
+            return analysis_mod.build_survey_results(
+                registry, "database", "mydb", include_empty=True, board_id="db_classification")["dashboards"][0]
+        run = ActivityEntry(id="r1", ts="2026-12-20T10:00:00+00:00", intent="discovery", entity_type="database", entity_slug="mydb",
+                            operation="analysis_run", status="running",
+                            detail='{"analysis_id": "db_classification"}')
+        if opened == "before any run":
+            assert read()["has_results"] is False
+        registry.write_activity(run)
+        if opened == "while it runs":
+            assert read()["has_results"] is False
+        mock_reader.return_value = found
+        registry.update_activity_status(run.id, "ok", summary="done", detail='{"analysis_id": "db_classification"}')
+        analysis_mod._refresh_board_summaries_after_run(registry, "database", "mydb", "db_classification")
+        assert read()["has_results"] is True
+        before = mock_reader.call_count
+        assert read()["has_results"] is True and mock_reader.call_count == before, "and it is kept, not worked out each time"
+
     def test_a_summary_another_version_wrote_is_worked_out_again_once(self, registry, monkeypatch):
         """The words are the readers' own: a row other code wrote (or one from before rows said which) is not shown."""
         mock_reader, _ = _wire_one_analysis(monkeypatch)

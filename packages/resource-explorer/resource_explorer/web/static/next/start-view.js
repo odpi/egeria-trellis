@@ -228,7 +228,7 @@ export async function scrollToSection(doc, section, { tries = 20, intervalMs = 2
     const el = [...doc.querySelectorAll(sel)].find(shownEl);
     if (el) {
       // What the link names is opened, with every closed section around it: never a jump to a closed line.
-      if (section === 'patterned-columns') for (let p = el; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;
+      if (section === 'patterned-columns' || section === 'match-run') for (let p = el; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;
       el.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
       return true;
     }

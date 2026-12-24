@@ -91,6 +91,10 @@ _fetch_cache: dict[tuple, tuple[float, object]] = {}  # (reader, process_guid) -
 # round trips back that the local lookup below removed.
 _process_guid_cache: dict[tuple, tuple[float, str | None]] = {}   # (reader, qualified_name) -> ...
 _PROCESS_GUID_CACHE_TTL_SECONDS = 3600
+#: "Not in this Egeria" is asked again sooner, so a definition published meanwhile is offered; a lookup that failed, sooner still.
+_PROCESS_GUID_ABSENT_TTL_SECONDS = 300
+_PROCESS_GUID_FAILED_TTL_SECONDS = 60
+_process_guid_failed: set[tuple] = set()       # the keys above whose None is "could not look up", not "not found"
 
 
 def _bust_fetch_cache(process_guid: str) -> None:
@@ -106,6 +110,7 @@ def clear_caches() -> None:
     _candidates_cache.clear()
     _fetch_cache.clear()
     _process_guid_cache.clear()
+    _process_guid_failed.clear()
 
 
 # pyegeria's lookup helpers signal "nothing matched" by returning a human
@@ -1001,11 +1006,24 @@ class SurveyDefinitionReader:
         now = time.monotonic()
         key = (self._reader_key(), qualified_name)
         hit = _process_guid_cache.get(key)
-        if hit is not None and now - hit[0] < _PROCESS_GUID_CACHE_TTL_SECONDS:
+        ttl = (_PROCESS_GUID_CACHE_TTL_SECONDS if hit and hit[1]
+               else _PROCESS_GUID_FAILED_TTL_SECONDS if key in _process_guid_failed else _PROCESS_GUID_ABSENT_TTL_SECONDS)
+        if hit is not None and now - hit[0] < ttl:
             return hit[1]
+        self.last_lookup_errors = []
         guid = self.find_process_guid_by_name(qualified_name)
         _process_guid_cache[key] = (now, guid)
+        (_process_guid_failed.add if not guid and self.last_lookup_errors else _process_guid_failed.discard)(key)
         return guid
+
+    def unchecked_definitions(self, technology_type: str) -> list[str]:
+        """The authored definitions Egeria could not be asked about (a lookup that failed): not offered, and not "not there"."""
+        from resource_explorer.surveyors.survey_definition_docs import _PROCESS_PREFIX, documented_definitions
+
+        if not _process_guid_failed:
+            return []
+        names = [f"{_PROCESS_PREFIX}{n}" for n, d in sorted(documented_definitions().items()) if d.technology_type == technology_type]
+        return [n for n in names if (self._reader_key(), n) in _process_guid_failed]
 
     def _find_candidates_via_egeria(
         self, questions: list[str], technology_type: str, survey_kind: str | None = None,

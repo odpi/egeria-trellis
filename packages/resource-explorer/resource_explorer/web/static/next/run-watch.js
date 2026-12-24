@@ -87,12 +87,14 @@ const foldKey = (d) => {
   const data = Object.entries(d.dataset).map(([k, v]) => `${k}=${v}`).sort().join('&');
   return data || (d.id ? `#${d.id}` : (d.querySelector('summary')?.textContent || '').replace(/[\d\s]+/g, ' ').trim());
 };
-/** Draw again and keep the person's place: the scroll, and the folds they had open or closed. */
-export async function keepingPlace(root, draw) {
+/** Draw again and keep the person's place: the scroll, and the folds they had open or closed. `still()` false after the
+ *  draw: they have gone elsewhere, and that page is left alone. */
+export async function keepingPlace(root, draw, still = () => true) {
   const scroller = root.ownerDocument.scrollingElement;
   const tops = [[root, root.scrollTop], ...(scroller ? [[scroller, scroller.scrollTop]] : [])];
   const folds = new Map([...root.querySelectorAll('details')].map((d) => [foldKey(d), d.open]));
   await draw();
+  if (!still()) return;
   root.querySelectorAll('details').forEach((d) => { const k = foldKey(d); if (k && folds.has(k)) d.open = folds.get(k); });
   tops.forEach(([el, top]) => { el.scrollTop = top; });
 }
