@@ -125,6 +125,13 @@ def test_findings_name_their_paths_and_withhold_a_secret_looking_name_anywhere_i
     assert v == {"violationType": "UNEXPECTED", "offendingPath": record.WITHHELD_PATH, "ruleId": "R"}
 
 
+def test_s3_storage_sends_the_same_result(world):
+    world.reach(file_reach.REMOTE)
+    assert world.row()["goes"] is True
+    (a,) = world.sent()
+    assert a.json_properties["cannotSurveyReason"] == "remote" and "violations" not in a.json_properties
+
+
 def test_keep_sends_nothing(world):
     assert world.choose("keep")["goes"] is False and world.sent() == []
 
@@ -187,7 +194,7 @@ def test_a_private_layouts_name_is_in_no_field(world, monkeypatch):
     (file_reach.EGERIA, layout_result.EGERIA_SURVEYS_WORDS), (file_reach.EXPECTED, layout_result.EGERIA_EXPECTED_WORDS),
     (file_reach.CONNECTION_BROKEN, layout_result.CONNECTION_BROKEN_WORDS), (file_reach.MOUNTS_UNKNOWN, layout_result.SET_MAPPING_WORDS),
     (file_reach.NOT_CHECKED, layout_result.CHECK_REACH_WORDS), (file_reach.UNDECIDED, layout_result.CHECK_REACH_WORDS),
-    (file_reach.REMOTE, layout_result.S3_WORDS), (file_reach.REMOTE_UNREACHABLE, layout_result.S3_WORDS),
+    (file_reach.REMOTE_UNREACHABLE, layout_result.STORAGE_UNREACHABLE_WORDS),
     (file_reach.NOBODY, "the nobody sentence"), (file_reach.LAB, None), (file_reach.LAB_UNREADABLE, None)])
 def test_no_other_reach_sends_a_layout_result(world, state, words):
     world.reach(state)

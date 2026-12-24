@@ -965,6 +965,7 @@ def _root_folder_view(registry: ProjectRegistry, slug: str) -> dict:
         "read_back_at": proof.get("read_at", ""),
         "by": proof.get("recorded_by", ""),
         "why": "" if attached else str(detail.get("why", "")),
+        "note": str(detail.get("note", "")) if attached else "",
         "reset_at": reset_at,
     }
 
@@ -1143,7 +1144,8 @@ def attach_root_folder(slug: str, req: AttachRootRequest | None = None) -> dict:
             slug,
             proof=registry.FS_ROOT_ATTACHED if out["matched"] else "folder_not_confirmed",
             element_guid=out["guid"], qualified_name=out.get("qualified_name", ""),
-            detail={"why": out.get("why", ""), "type_name": out.get("type_name", ""), "created": out["created"]},
+            detail={"why": out.get("why", ""), "type_name": out.get("type_name", ""), "created": out["created"],
+                    **({"note": out["note"]} if out.get("note") else {})},
             recorded_by=who)
         reach = None
         reach_error = ""       # set when the probe could not run: the attach itself still succeeded

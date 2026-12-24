@@ -206,13 +206,13 @@ def _port_self(surveyor):
 
 
 def test_file_profiles_reads_the_file_system_name_by_a_prefixed_root_guid():
-    from resource_explorer.surveyors.filesystem.file_profiles import ROOT_FOLDER_TYPE, pyegeria_port_class
+    from resource_explorer.surveyors.filesystem.file_profiles import ROOT_FOLDER_TYPES, pyegeria_port_class
 
     surveyor = MagicMock()
     surveyor._read_back_by_guid.return_value = {"matched": True, "qualified_name": "FileFolder::egfs:/data/fs1"}
     fs = SimpleNamespace(egeria_asset_guid=PREFIXED, canonical_mount_point="/data/fs1", local_mount_point="/mnt/fs1")
     assert pyegeria_port_class().egeria_file_system_name(_port_self(surveyor), fs) == "egfs"
-    surveyor._read_back_by_guid.assert_called_once_with(PREFIXED, expect_type=ROOT_FOLDER_TYPE)
+    surveyor._read_back_by_guid.assert_called_once_with(PREFIXED, expect_type=ROOT_FOLDER_TYPES)
 
 
 def test_file_profiles_keeps_a_prefixed_guid_for_a_created_csv_asset(monkeypatch):

@@ -25,9 +25,9 @@ CHOICES = (
 )
 
 #: Reaches that say Egeria can't survey the folder and Resource Explorer does.
-SENDS_FOR = frozenset({file_reach.RE_ONLY, file_reach.EGERIA_CANNOT})
+SENDS_FOR = frozenset({file_reach.RE_ONLY, file_reach.EGERIA_CANNOT, file_reach.REMOTE})
 
-S3_WORDS = "not available for S3 storage yet"
+STORAGE_UNREACHABLE_WORDS = "Resource Explorer can't reach this storage now · check again who can read it"
 EGERIA_SURVEYS_WORDS = "Egeria surveys this folder, so the layout result there is Egeria's own"
 EGERIA_EXPECTED_WORDS = "Egeria is expected to survey this folder · run its folder survey for the layout result"
 CONNECTION_BROKEN_WORDS = "Egeria's connection to this folder is broken · fix it, then run its folder survey"
@@ -90,10 +90,10 @@ def _blocked_by_reach(registry, fs) -> tuple[str, str]:
     if is_lab(fs, registry):
         return LAB_WORDS, file_reach.LAB
     fork = file_reach.fork_for(registry, fs)
-    if (getattr(fs, "protocol", "") or "") == "s3" or fork.state in (file_reach.REMOTE, file_reach.REMOTE_UNREACHABLE):
-        return S3_WORDS, fork.state
     if fork.state in SENDS_FOR:
         return "", fork.state
+    if fork.state == file_reach.REMOTE_UNREACHABLE:
+        return STORAGE_UNREACHABLE_WORDS, fork.state
     egeria_leads = {file_reach.EGERIA: EGERIA_SURVEYS_WORDS, file_reach.EXPECTED: EGERIA_EXPECTED_WORDS,
                     file_reach.CONNECTION_BROKEN: CONNECTION_BROKEN_WORDS}
     if fork.state in egeria_leads:

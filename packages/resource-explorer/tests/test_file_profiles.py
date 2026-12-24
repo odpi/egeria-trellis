@@ -883,7 +883,7 @@ def test_an_existing_egeria_csvfile_of_the_live_shape_is_found_and_nothing_is_cr
     made = fake._create_data_file_asset.call_args_list
     assert [c.args[1] for c in made] == [f"{PROBE_DIR}/week2.csv"]          # only the file Egeria does not hold
     assert made[0].args[2] == "egeria-deployment" and made[0].kwargs["fallback"] is False
-    fake._read_back_by_guid.assert_called_with(ASSET, expect_type="FileFolder")
+    fake._read_back_by_guid.assert_called_with(ASSET, expect_type=("FileFolder", "DataFolder"))
 
 
 def test_a_qualified_name_miss_is_read_again_by_typed_exact_path_name_and_a_hit_creates_nothing(registry, tmp_path):

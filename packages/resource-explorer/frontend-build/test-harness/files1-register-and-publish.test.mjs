@@ -407,3 +407,11 @@ test('a queued Publish that fails says why, and can be pressed again', async () 
   assert.match(text(host.querySelector('[data-publish-feedback]')), /not published · Egeria is unreachable/);
   assert.equal(host.querySelector('[data-fs-publish-go]').disabled, false);
 });
+
+test('what lineage had already listed is said under the attached root folder, escaped, and only when there is something to say', async () => {
+  await publishBand({});
+  const { fsRootStateHtml } = await import('/static/next/stages/publish.js');
+  const v = { state: 'attached', guid: 'g', read_back_at: '2026-12-23T10:00:00', note: 'Lineage already listed <b>this</b>' };
+  assert.match(fsRootStateHtml(v), /data-fs-root-note>Lineage already listed &lt;b&gt;this/);
+  assert.doesNotMatch(fsRootStateHtml({ ...v, note: '' }), /data-fs-root-note/);
+});

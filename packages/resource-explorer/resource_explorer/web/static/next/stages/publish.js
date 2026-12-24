@@ -675,7 +675,8 @@ export function fsRootStateHtml(v, failed = '') {
     const at = readBackWhen(v.read_back_at);
     return `<span data-fs-root="attached">${cue('measured', FS_PUBLISH_WORDS.attached)}
       ${at ? `<span class="text-provenance text-ink-muted" data-publish-read-back>· read back ${esc(at)}</span>` : ''}
-      <span class="text-provenance text-ink-muted">· asset</span> ${guidHtml(v.guid)}</span>`;
+      <span class="text-provenance text-ink-muted">· asset</span> ${guidHtml(v.guid)}${
+  v.note ? `<span class="mt-s1 block text-provenance text-ink-muted" data-fs-root-note>${esc(v.note)}</span>` : ''}</span>`;
   }
   if (v.state === 'not_confirmed') {
     return `<span data-fs-root="not_confirmed">${cue('partial', FS_PUBLISH_WORDS.notConfirmed, v.why || '')}

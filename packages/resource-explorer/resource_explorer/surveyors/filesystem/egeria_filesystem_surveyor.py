@@ -81,6 +81,11 @@ def _published_count(made):
     return sum(1 for g in made if g) if isinstance(made, list) else None
 
 
+#: Said once, when the folder is made beside an entry lineage had already made for it.
+LISTED_BY_LINEAGE_WORDS = ("Lineage already listed this folder in Egeria as {what}. Resource Explorer added a folder entry with the "
+                           "same names. A steward can decide what to do with the two.")
+
+
 class EgeriaFileSystemSurveyor:
     """Catalog filesystems and files in Egeria and publish survey reports."""
 
@@ -166,7 +171,90 @@ class EgeriaFileSystemSurveyor:
     # (live test 2026-10-21). tests/test_files_placeholder_workaround.py pins that all seven reach the request.
     # path_name stays the canonical mount, so the qualifiedName (FileFolder::<fs>:<canonical>) is unchanged.
 
-    def _find_or_create_root_folder(self, fs_entity: FileSystemEntity) -> tuple[str, bool]:
+    #: Egeria's template for a folder in S3 storage (FileStoreTemplateType.AMAZON_S3_FOLDER_TEMPLATE, Egeria 6.4). It makes a
+    #: DataFolder, a subtype of FileFolder, named `Amazon S3 Folder::<namespacePath>::<resourceName>`.
+    S3_FOLDER_TECHNOLOGY = "Amazon S3 Folder"
+    S3_FOLDER_TEMPLATE_GUID = "edfff2d9-3b4a-4908-8cd1-193dce4069b1"
+    #: What a root folder may be when it is read back. A bucket attached before the S3 template is a FileFolder, and stays.
+    ROOT_FOLDER_TYPES = (ROOT_FOLDER_TYPE, "DataFolder")
+
+    @staticmethod
+    def _s3(fs_entity: FileSystemEntity):
+        """The S3 settings of a file system in S3 storage, else None."""
+        if (getattr(fs_entity, "protocol", "") or "") != "s3":
+            return None
+        from resource_explorer.reach_mechanisms.s3 import S3Settings
+
+        return S3Settings.from_filesystem(fs_entity)
+
+    @classmethod
+    def s3_folder_qualified_name(cls, s3) -> str:
+        return f"{cls.S3_FOLDER_TECHNOLOGY}::{s3.namespace}::{s3.resource_name}"
+
+    def _refuse_same_bucket_elsewhere(self, fs_entity: FileSystemEntity, s3, registry: ProjectRegistry | None) -> None:
+        """One entry in Egeria stands for a bucket and folder, with no place for the server that holds it. So when another
+        file system of ours with that bucket and folder, on a different server, is already in Egeria, its entry would be
+        taken for this one's: refused, before anything is looked up. An entry no file system of ours explains (a lineage
+        event made it, say) is used."""
+        if registry is None:
+            from resource_explorer.registry import ProjectRegistry as Registry
+
+            registry = Registry()
+        for other in registry.list_filesystems():
+            theirs = self._s3(other)
+            if (other.slug != fs_entity.slug and theirs and (other.egeria_asset_guid or "").strip()
+                    and (theirs.bucket, theirs.resource_name) == (s3.bucket, s3.resource_name) and theirs.store != s3.store):
+                raise EgeriaFileSystemSurveyorError(
+                    f"{s3.location} is already in Egeria for the file system '{other.display_name or other.slug}', which is on a "
+                    "different server. Egeria names a bucket without its server, so the two could not be told apart. "
+                    "Nothing was sent.")
+
+    def _find_root_folder(self, fs_entity: FileSystemEntity, registry: ProjectRegistry | None = None) -> str:
+        """The GUID of the file system's root folder in Egeria, or "" when it is not there. See
+        `_find_or_create_root_folder` for the order. Only looks."""
+        canonical_mount = (fs_entity.canonical_mount_point or fs_entity.local_mount_point).rstrip("/")
+        s3 = self._s3(fs_entity)
+        found = ""
+        if s3:
+            self._refuse_same_bucket_elsewhere(fs_entity, s3, registry)
+            found = self._find_element_guid(self.s3_folder_qualified_name(s3), type_name=self.ROOT_FOLDER_TYPE, qualified_name=True)
+        found = found or self._find_element_guid(self.root_folder_qualified_name(fs_entity.slug, canonical_mount),
+                                                 type_name=self.ROOT_FOLDER_TYPE, qualified_name=True)
+        found = found or self._find_element_guid(canonical_mount, type_name=self.ROOT_FOLDER_TYPE)
+        if s3 and not found:
+            found = self._find_element_guid(s3.resource_name, type_name=self.ROOT_FOLDER_TYPE, property_name="resourceName",
+                                            where={"namespacePath": s3.namespace})
+        return found
+
+    def _root_folder_name(self, fs_entity: FileSystemEntity, guid: str) -> str:
+        """The qualifiedName of the root folder RE holds. A bucket's entry may have any of three names (its template's, the one
+        given before that template, or lineage's own), so Egeria is asked; a name that could not be read is refused, not guessed."""
+        s3 = self._s3(fs_entity)
+        if s3:
+            read = self._read_back_by_guid(guid)
+            if not read["qualified_name"]:
+                raise EgeriaFileSystemSurveyorError(f"The name of {s3.location} in Egeria could not be read ({read['why']}). Nothing was sent.")
+            return read["qualified_name"]
+        return self.root_folder_qualified_name(
+            fs_entity.slug, (fs_entity.canonical_mount_point or fs_entity.local_mount_point or "").rstrip("/"))
+
+    def _listed_by_lineage(self, s3) -> str:
+        """The type of an entry that is not a folder and holds this folder's two names, or "". Egeria's lineage cataloguer uses
+        its folder template only for a name that ends with "/", and OpenLineage takes that slash off, so a folder under a bucket
+        is listed as a DataFile. That entry is never changed. A look-up that fails raises: nothing is created."""
+        guid = self._find_element_guid(s3.resource_name, type_name="Asset", property_name="resourceName",
+                                       where={"namespacePath": s3.namespace})
+        return (self._read_back_by_guid(guid)["type_name"] or "Asset") if guid else ""
+
+    def _create_s3_folder(self, fs_entity: FileSystemEntity, s3) -> str:
+        return self._automated_curation.create_element_from_generic_template(
+            self.S3_FOLDER_TECHNOLOGY, self.S3_FOLDER_TEMPLATE_GUID,
+            {"displayName": fs_entity.display_name or fs_entity.slug, "resourceName": s3.resource_name,
+             "namespacePath": s3.namespace, "directoryPathName": s3.location,
+             "description": fs_entity.description or f"The folder {s3.location} in S3 storage", "versionIdentifier": "1.0"},
+            is_own_anchor=True)
+
+    def _find_or_create_root_folder(self, fs_entity: FileSystemEntity, registry: ProjectRegistry | None = None) -> tuple[str, bool]:
         """Find the file system's root folder in Egeria, else create it from the "File System Directory"
         template. The one place this is done: `catalog_and_survey` and `attach_root_folder` both call it.
         Returns `(guid, created)`; `created` is True only when this call made the element.
@@ -176,7 +264,11 @@ class EgeriaFileSystemSurveyor:
         uses). The second finds a folder made outside RE, by hand, by Dr.Egeria or by another tool, whose
         qualifiedName is its own: reusing it keeps one element per folder, where creating would add a second
         one for the same path (found on the laz trial folders, 2026-12-07). Two FileFolders with that
-        pathName, or a look-up that could not be made, raise: nothing is created."""
+        pathName, or a look-up that could not be made, raise: nothing is created.
+
+        A folder in S3 storage is made from the "Amazon S3 Folder" template instead. Its own name is looked for first, then
+        the two above (a bucket attached before keeps its entry), then an entry with its resourceName and namespacePath,
+        which is how Egeria's OpenLineage cataloguer knows a dataset."""
         from resource_explorer.egeria_ids import is_guid_reference
 
         local_mount = fs_entity.local_mount_point.rstrip("/")
@@ -188,16 +280,18 @@ class EgeriaFileSystemSurveyor:
         fs_name = fs_entity.display_name or fs_entity.slug
 
         log.info(f"Cataloging FileSystem root folder in Egeria: name={fs_name}, path={canonical_mount}")
-        fs_guid = self._find_element_guid(self.root_folder_qualified_name(fs_entity.slug, canonical_mount),
-                                          type_name=self.ROOT_FOLDER_TYPE, qualified_name=True)
-        if not fs_guid:
-            fs_guid = self._find_element_guid(canonical_mount, type_name=self.ROOT_FOLDER_TYPE)
-            if fs_guid:
-                log.info(f"Reusing the FileFolder already in Egeria for {canonical_mount}: {fs_guid}")
+        s3 = self._s3(fs_entity)
+        fs_guid = self._find_root_folder(fs_entity, registry)
+        if fs_guid:
+            log.info(f"Reusing the folder already in Egeria for {canonical_mount}: {fs_guid}")
         created = False
+        self._attach_note = ""
         if not fs_guid:
+            listed = self._listed_by_lineage(s3) if s3 else ""
+            if listed:
+                self._attach_note = LISTED_BY_LINEAGE_WORDS.format(what={"DataFile": "a file", "Asset": "another kind of entry"}.get(listed, f"a {listed}"))
             try:
-                fs_guid = self._automated_curation.create_folder_element_from_template(
+                fs_guid = self._create_s3_folder(fs_entity, s3) if s3 else self._automated_curation.create_folder_element_from_template(
                     canonical_mount, fs_name, fs_entity.slug,
                     description=fs_entity.description or f"FileSystem root mapping: {local_mount} -> {canonical_mount}",
                     version="1.0",
@@ -212,7 +306,7 @@ class EgeriaFileSystemSurveyor:
                     f"Egeria did not return an element GUID for the root folder of {canonical_mount} "
                     f"(it answered {fs_guid!r:.60}); nothing was recorded.")
             created = True
-            log.info(f"Created FileSystem root FileFolder in Egeria: {fs_guid}")
+            log.info(f"Created the file system's root folder in Egeria: {fs_guid}")
         return fs_guid, created
 
     def attach_root_folder(self, fs_entity: FileSystemEntity, registry: ProjectRegistry | None = None) -> dict:
@@ -224,7 +318,7 @@ class EgeriaFileSystemSurveyor:
         look-up-then-create runs once and the GUID is cached. When the read-back says Egeria holds NO element with
         the cached GUID, the cache is stale: the same look-up-then-create runs and its GUID replaces it, so a bad
         cache cannot keep the next press failing. Returns `{guid, created, matched, why, qualified_name,
-        type_name}`; `matched` is True only when Egeria's answer for that GUID names that GUID and is a FileFolder.
+        type_name}`; `matched` is True only when Egeria's answer for that GUID names that GUID and is a folder.
         A read-back that raised (Egeria down, or the GUID unknown) is `matched: False` with `why`, never an
         exception, so the caller records what was observed.
         """
@@ -240,22 +334,22 @@ class EgeriaFileSystemSurveyor:
         created = False
         if cached and is_guid_reference(cached):
             guid = cached
-            read = self._read_back_by_guid(guid, expect_type=self.ROOT_FOLDER_TYPE)
+            read = self._read_back_by_guid(guid, expect_type=self.ROOT_FOLDER_TYPES)
             if not read["matched"] and read.get("unknown_guid"):
-                guid, created = self._find_or_create_root_folder(fs_entity)
+                guid, created = self._find_or_create_root_folder(fs_entity, registry)
                 if registry and guid:
                     registry.set_filesystem_egeria_guid(fs_entity.slug, guid)
-                read = self._read_back_by_guid(guid, expect_type=self.ROOT_FOLDER_TYPE)
+                read = self._read_back_by_guid(guid, expect_type=self.ROOT_FOLDER_TYPES)
         else:
-            guid, created = self._find_or_create_root_folder(fs_entity)
+            guid, created = self._find_or_create_root_folder(fs_entity, registry)
             if registry and guid:
                 registry.set_filesystem_egeria_guid(fs_entity.slug, guid)
-            read = self._read_back_by_guid(guid, expect_type=self.ROOT_FOLDER_TYPE)
-        return {"guid": guid, "created": created, **read}
+            read = self._read_back_by_guid(guid, expect_type=self.ROOT_FOLDER_TYPES)
+        return {"guid": guid, "created": created, "note": self._attach_note if created else "", **read}
 
-    def _read_back_by_guid(self, guid: str, expect_type: str | None = None) -> dict:
+    def _read_back_by_guid(self, guid: str, expect_type: str | tuple[str, ...] | None = None) -> dict:
         """Read one element back from Egeria BY GUID. `matched` only when the answer's own header names that GUID
-        and, when `expect_type` is given, its type is exactly that. `unknown_guid` is True when Egeria said it
+        and, when `expect_type` is given, its type is exactly that, or one of those. `unknown_guid` is True when Egeria said it
         holds no such element."""
         from resource_explorer.egeria_linkage import is_unknown_guid_error
 
@@ -276,9 +370,10 @@ class EgeriaFileSystemSurveyor:
             return {**base, "matched": False,
                     "why": (f"Egeria answered with a different element ({got})" if got
                             else "Egeria's answer did not name an element")}
-        if expect_type and type_name != expect_type:
+        wanted = (expect_type,) if isinstance(expect_type, str) else expect_type
+        if wanted and type_name not in wanted:
             return {**base, "matched": False,
-                    "why": f"the element in Egeria is a {type_name or 'unnamed type'}, not a {expect_type}"}
+                    "why": f"the element in Egeria is a {type_name or 'unnamed type'}, not a {wanted[0]}"}
         return {**base, "matched": True, "why": ""}
 
     def catalog_and_survey(
@@ -302,7 +397,7 @@ class EgeriaFileSystemSurveyor:
         fs_name = fs_entity.display_name or fs_entity.slug
 
         # 1. Catalog/find the filesystem root folder (the File System Directory template; a FileFolder)
-        fs_guid, _created = self._find_or_create_root_folder(fs_entity)
+        fs_guid, _created = self._find_or_create_root_folder(fs_entity, registry)
 
         # Update registry GUID
         if registry and fs_guid:
@@ -523,10 +618,7 @@ class EgeriaFileSystemSurveyor:
         fs_name = fs_entity.display_name or fs_entity.slug
         # The GUID RE holds first; else the root folder's own qualifiedName (the unique-name read, exact for THIS
         # file system); else a FileFolder whose pathName is the mount (a typed search). Two folders = unreadable.
-        fs_guid = (fs_entity.egeria_asset_guid
-                   or self._find_element_guid(self.root_folder_qualified_name(fs_entity.slug, canonical_mount),
-                                              type_name=self.ROOT_FOLDER_TYPE, qualified_name=True)
-                   or self._find_element_guid(canonical_mount, type_name=self.ROOT_FOLDER_TYPE))
+        fs_guid = fs_entity.egeria_asset_guid or self._find_root_folder(fs_entity, registry)
         if not fs_guid:
             raise EgeriaFileSystemSurveyorError(
                 f"FileSystem '{fs_name}' is not yet published to Egeria — cannot "
@@ -1217,8 +1309,7 @@ class EgeriaFileSystemSurveyor:
                 summary=f"{count:,} {spec.unit} on {fs_name} ({spec.step_name}, run {run})",
                 analysis_step=spec.step, annotation_type_name="FileSystemFindingRequest", confidence=100,
                 check_name=f"fs_finding_rfa::{spec.finding}", item_key=key,
-                action_requested=spec.action, action_target_name=self.root_folder_qualified_name(
-                    fs_entity.slug, (fs_entity.canonical_mount_point or fs_entity.local_mount_point or "").rstrip("/")),
+                action_requested=spec.action, action_target_name=self._root_folder_name(fs_entity, fs_guid),
                 explanation=(f"Requested by {requested_by} on {at} from Resource Explorer's {spec.step} run {run}"
                              + (f"; {spec.list_words}" if spec.list_words else "")),
                 json_properties=props)
@@ -1426,7 +1517,8 @@ class EgeriaFileSystemSurveyor:
         from resource_explorer.surveyors.annotation_props import to_string_map
 
         return to_string_map(d)
-    def _find_element_guid(self, name: str, type_name: str | None = None, *, qualified_name: bool = False) -> str:
+    def _find_element_guid(self, name: str, type_name: str | None = None, *, qualified_name: bool = False,
+                           property_name: str = "pathName", where: dict[str, str] | None = None) -> str:
         """Return the GUID of an existing Egeria element by qualifiedName or by pathName, or '' if not found.
 
         '' is the callers' cue to create, so only a real miss returns it ("No elements found", or a typed
@@ -1446,8 +1538,8 @@ class EgeriaFileSystemSurveyor:
         try:
             if qualified_name:
                 return guid_by_qualified_name(self._metadata_expert, name, type_name=type_name) or ""
-            return guid_by_exact_value(self._metadata_expert, name, property_name="pathName",
-                                       type_name=type_name) or ""
+            return guid_by_exact_value(self._metadata_expert, name, property_name=property_name,
+                                       type_name=type_name, where=where) or ""
         except Exception as exc:
             if lookup_exception_is_absent(exc):
                 return ""
