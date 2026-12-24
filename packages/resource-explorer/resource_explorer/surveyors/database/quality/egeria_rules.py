@@ -69,7 +69,7 @@ CREATED, ADOPTED, UPDATED, UNCHANGED, REACTIVATED = "created", "adopted", "updat
 EDITED_IN_EGERIA = "edited_in_egeria"
 #: A person deprecated the rule in Egeria. Not one of PUBLISHED_OUTCOMES, but the check run still reads the rule.
 LEFT_ALONE = "left_alone"
-LEFT_ALONE_SHORT = "left alone: deprecated in Egeria"
+LEFT_ALONE_SHORT = "left alone: withdrawn by someone in Egeria"
 RETIRED = "retired"
 UNVERIFIED, REFUSED, DUPLICATE, NAME_TAKEN = "unverified", "refused", "duplicate", "name_taken"
 MISSING_IN_EGERIA, NOT_IN_EGERIA, UNREADABLE = "missing_in_egeria", "not_in_egeria", "unreadable"
@@ -81,7 +81,7 @@ OUTCOME_WORDS = {
     UPDATED: "in Egeria · updated · read back", UNCHANGED: "in Egeria · DataQualityRule · read back",
     REACTIVATED: "in Egeria · reactivated · read back",
     EDITED_IN_EGERIA: "edited in Egeria · Egeria's threshold is used",
-    LEFT_ALONE: "Someone deprecated this rule in Egeria, so it is left alone. To use it again, change it in Egeria.",
+    LEFT_ALONE: "Someone withdrew this rule in Egeria, so it is left alone. To use it again, change it in Egeria.",
     RETIRED: "retired in Egeria", UNVERIFIED: "unverified", REFUSED: "refused by Egeria",
     DUPLICATE: "not published · two rules hold this name in Egeria",
     NAME_TAKEN: "not published · another element holds this name in Egeria",

@@ -41,7 +41,7 @@ LEFT_ALONE, OTHERS_LINK = "left_alone", "others_link"
 PUT_BACK = "put_back"
 #: The states a confirmed match is in when the next Publish has nothing to change for it.
 SETTLED = (SENT_VALIDATED, LEFT_ALONE)
-LEFT_ALONE_WORDS = "Someone deprecated this link in Egeria, so it is left alone. To use it again, change it in Egeria."
+LEFT_ALONE_WORDS = "Someone withdrew this link in Egeria, so it is left alone. To use it again, change it in Egeria."
 OTHERS_LINK_WORDS = "Someone else linked it in Egeria, so it is left alone"
 
 
@@ -219,7 +219,7 @@ def egeria_words(verdict: dict | None, sent: dict | None, blocked: str = "") -> 
         if state == OTHERS_LINK or (state == SENT_VALIDATED and sent.get("ours") is False):
             return OTHERS_LINK_WORDS
         if state == LEFT_ALONE:
-            return "deprecated in Egeria"
+            return "withdrawn by someone in Egeria"
         if state == SENT_VALIDATED:
             return "withdrawn in Egeria on the next Publish"
         if state == SENT_DEPRECATED:
@@ -364,7 +364,7 @@ def step_outcome(proof: dict) -> tuple[str, str]:
         words.append(f"{n} put back as {'it was' if n == 1 else 'they were'}: linked by someone else in Egeria")
     left = [r for r in rows if r["state"] in (LEFT_ALONE, OTHERS_LINK)]
     if n := sum(1 for r in left if r["state"] == LEFT_ALONE):
-        words.append(f"{n} left alone: deprecated in Egeria")
+        words.append(f"{n} left alone: withdrawn by someone in Egeria")
     if n := sum(1 for r in left if r["state"] == OTHERS_LINK):
         words.append(f"{n} left alone: linked by someone else in Egeria")
     if later:

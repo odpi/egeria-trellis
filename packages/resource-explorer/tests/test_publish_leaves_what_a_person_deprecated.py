@@ -12,8 +12,8 @@ from tests import test_dva_db_data_value_assignment as dc
 from tests import test_quality_q5_data_quality_rule as qr
 
 KEY, SLUG = dc.EMAIL_KEY, dc.SLUG
-LINK_WORDS = "Someone deprecated this link in Egeria, so it is left alone. To use it again, change it in Egeria."
-RULE_WORDS = "Someone deprecated this rule in Egeria, so it is left alone. To use it again, change it in Egeria."
+LINK_WORDS = "Someone withdrew this link in Egeria, so it is left alone. To use it again, change it in Egeria."
+RULE_WORDS = "Someone withdrew this rule in Egeria, so it is left alone. To use it again, change it in Egeria."
 
 
 # ── a data class on a column ────────────────────────────────────────────────────────────────────────────────────
@@ -54,7 +54,7 @@ def test_a_link_a_person_deprecated_is_left_alone_however_often_it_is_published(
         proof, row = match.publish()
         assert row["state"] == "left_alone" and match.link()[1]["assignmentStatus"] == "DEPRECATED"
         assert (proof["left_alone"], proof["validated"], proof["failed"], proof["updated"]) == (1, 0, 0, 0)
-        assert db_review.step_outcome(proof) == ("skipped", "1 left alone: deprecated in Egeria")
+        assert db_review.step_outcome(proof) == ("skipped", "1 left alone: withdrawn by someone in Egeria")
         assert match.words() == LINK_WORDS
         assert db_review.waiting(match.registry, SLUG) == 0, "not \"1 to publish\" for ever"
         match.say("confirm")                                    # confirming again does not override it
@@ -220,11 +220,11 @@ def test_a_rule_a_person_deprecated_is_left_alone_and_its_check_does_not_run(reg
     gw = _deprecated_by_a_person(registry, entity)
     for _ in range(2):
         out = qr._publish(registry, entity, gw)
-        assert out["counts"] == {"left_alone": 1} and out["line"] == "quality rules: 1 left alone: deprecated in Egeria"
-        assert out["state_words"] == "nothing to publish · 1 left alone: deprecated in Egeria"
+        assert out["counts"] == {"left_alone": 1} and out["line"] == "quality rules: 1 left alone: withdrawn by someone in Egeria"
+        assert out["state_words"] == "nothing to publish · 1 left alone: withdrawn by someone in Egeria"
         states = er.rule_states(registry, qr.SLUG)
         assert states["rules"][qr.UNIQUE]["words"] == RULE_WORDS
-        assert states["preview"]["words"] == "1 left alone: deprecated in Egeria"
+        assert states["preview"]["words"] == "1 left alone: withdrawn by someone in Egeria"
         assert _the_run(registry, gw) == "rule deprecated in Egeria"
         qr._accept(registry, qr.UNIQUE, "Unique", threshold_value=5)       # accepting again does not override it
     assert not gw.made("update") and not gw.made("create") and not gw.made("link") and _status(gw) == "DEPRECATED"
