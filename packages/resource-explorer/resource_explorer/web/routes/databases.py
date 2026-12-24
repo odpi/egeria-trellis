@@ -502,7 +502,9 @@ async def register_database(req: DatabaseRegistration) -> DatabaseSummary:
 
     note = _project_credential_to_omsecrets(req.slug, req.db_user, req.db_password)
 
-    return _to_summary(database).model_copy(update={"secrets_file_note": note})
+    # `database` is what was sent, not a row read back, so it does not know that its login is saved now.
+    return _to_summary(database).model_copy(update={
+        "secrets_file_note": note, "credential_status": "ok" if req.db_password else "none"})
 
 
 @router.get("/{slug}/registration")

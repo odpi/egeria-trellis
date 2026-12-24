@@ -44,6 +44,9 @@ import base64
 import binascii
 import json
 import logging
+import ssl
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
@@ -455,6 +458,39 @@ def login_with_password(user_id: str, password: str, config: AuthConfig) -> Opti
             user_id, type(exc).__name__, exc,
         )
         return None
+
+
+#: Answers a gateway gives when what is behind it does not.
+_NOT_BEHIND_THE_GATEWAY = (502, 503, 504)
+
+SIGN_IN_NO_ADDRESS = "Egeria's address is not set here, so nobody can sign in. Ask an administrator to set it."
+SIGN_IN_UNREACHABLE = ("Egeria can't be reached, so nobody can sign in. Your user id and password were not checked. "
+                       "Ask an administrator whether Egeria is running.")
+SIGN_IN_NOT_ACCEPTED = ("Egeria did not sign you in. Check your user id and password. If they are right, Egeria may "
+                        "still be starting: try again in a few minutes.")
+
+
+def egeria_answers(config: AuthConfig, timeout: float = 5.0) -> bool:
+    """Whether anything answers at Egeria's address. Any HTTP answer counts, a refusal too; a gateway's 502, 503 or 504
+    does not. No user id, password or token is sent, which is why the certificate is not checked."""
+    try:
+        with urllib.request.urlopen(config.egeria_platform_url, timeout=timeout,
+                                    context=ssl._create_unverified_context()):
+            return True
+    except urllib.error.HTTPError as exc:
+        return exc.code not in _NOT_BEHIND_THE_GATEWAY
+    except (OSError, ValueError):
+        return False
+    except Exception:  # noqa: BLE001  something answered, but not in HTTP urllib can read
+        return True
+
+
+def sign_in_failure_words(config: AuthConfig) -> str:
+    """What to tell a person after `login_with_password` returned None: a wrong password and an Egeria that is down
+    need different things from them. Blocking (one request): run it in an executor."""
+    if not config.egeria_view_server or not config.egeria_platform_url:
+        return SIGN_IN_NO_ADDRESS
+    return SIGN_IN_NOT_ACCEPTED if egeria_answers(config) else SIGN_IN_UNREACHABLE
 
 
 def validate_egeria_token(token: str, config: AuthConfig) -> bool:

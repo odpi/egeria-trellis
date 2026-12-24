@@ -106,7 +106,7 @@ def login_command(
     `runs enqueue`) use this session; read-only commands keep working without
     one.
     """
-    from resource_explorer.auth import login_with_password
+    from resource_explorer.auth import login_with_password, sign_in_failure_words
     from resource_explorer.cli import session as cli_session
 
     from resource_explorer.egeria_clients import DaemonSignInRefused, is_daemon_user, refuse_daemon_sign_in
@@ -127,13 +127,9 @@ def login_command(
     egeria_token = login_with_password(user, password)
     del password
     if not egeria_token:
-        # One message for three causes (bad credentials, Egeria unreachable,
-        # pyegeria missing): `login_with_password` cannot tell them apart, and
-        # guessing one would be worse than naming all three.
-        console.print(
-            "[red]✗ Sign-in failed.[/red] Check the user id and password, and that the "
-            "Egeria platform in .env (EGERIA_PLATFORM_URL/EGERIA_VIEW_SERVER) is reachable."
-        )
+        console.print("[red]✗ Sign-in failed.[/red]")
+        console.print(f"{sign_in_failure_words()} Its address is EGERIA_PLATFORM_URL and EGERIA_VIEW_SERVER in .env.",
+                      markup=False, highlight=False)
         raise typer.Exit(1)
 
     # The same check web login makes (routes/auth.py): Egeria can hand back a token it then
@@ -1263,7 +1259,9 @@ def repair_move_saved_logins(
             console.print(f"  {words}: {kind} {name}", markup=False, highlight=False)
     console.print(report.summary(), markup=False, highlight=False)
     if report.unreadable:
-        console.print("Logins that could not be moved have to be entered again.", markup=False, highlight=False)
+        console.print("If those logins were saved on a computer or container with another name, run this again with "
+                      "--former-host and that name. Otherwise they have to be entered again.",
+                      markup=False, highlight=False)
     if any(kind == "database server" for kind, _ in report.unreadable):
         console.print(SERVER_REMOVAL_NOTE, markup=False, highlight=False)
     if report.moved and not dry_run:

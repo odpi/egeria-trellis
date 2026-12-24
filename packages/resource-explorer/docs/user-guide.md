@@ -425,6 +425,15 @@ Everything in sections 3 and 4 was written for a repository first: **＋ Find re
 
 **What to supply when you register a database.** A read-only account that can see the catalog and statistics. Table data access is not needed yet: Scouting and Discovery work from the catalog alone (structure, keys, comments, row estimates, activity), and Resource Explorer asks for a broader account only when a specific survey needs to read rows, telling you which one and why. Passwords are encrypted at rest and never shown back.
 
+**Logins saved under a name.** Besides the login that everyone uses for a database, you can save one of your own under a name, for example to see what a payroll account can read.
+
+- Choose **with options** on an analysis, or **Use another login for this run** on a survey. Type a login there, for this run only or to save as yours. The same choice appears when a database refuses a login.
+- A saved login is yours alone until you press **share**. Then anyone who can run a survey on the database can use it. Nobody is ever shown the password.
+- Results say which login they were made with when it was not the one everyone uses. The login's name, its owner and its user are shown to everyone who can see those results.
+- Surveys made with different logins are not compared, because each login sees only what it was granted.
+- Schedules, publishing and Egeria's own surveys always use the login that everyone uses.
+- Saving a login needs an encryption key, which an administrator sets (see the [configuration guide](configuration-guide.md)).
+
 **The credential banner.** After registration Resource Explorer probes what the account can see and shows it persistently on the database, for example *"Connected as egeria_user — sees 6 of 8 schemas; can read 3 of 26 tables; no write access."* Every answer on that database then says whether it was measured completely or **measured within what this account can see**. A count of "3 tables" from an account that can read 3 of 26 is reported as "3 of 26", never as "3". (The banner was not on the header of the databases opened on 2026-10-28, which read "never surveyed · not published to Egeria"; not re-verified on 2026-10-28.)
 
 **When a survey needs more.** A survey that must read rows (column profiling, data-class matching, coverage checks) is not run silently with an account that cannot. Its row says what it needs and offers three choices: run only the parts the current account can answer, pick a broader account already registered for this database, or send a request to the database owner naming the exact grant. Retry appears only when retrying could change the answer.

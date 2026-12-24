@@ -21,7 +21,7 @@ This guide was called the Admin Guide; `admin-guide.md` now points here.
 | PostgreSQL/pgvector | pg17 | RE's own vector store + registry — required for RAG; shared with Egeria Advisor's `egeria_advisor` database in a Trellis checkout, or a standalone instance for a from-scratch environment |
 | SQLite | 3.35+ | ships with Python; optional fallback for the registry only, via `REGISTRY_DATABASE_URL` |
 | Ollama | any | default LLM backend; can use OpenAI/Anthropic instead |
-| Egeria | 6.3 or later | required: surveys and the catalog use it, and signing in needs it because Egeria is the identity provider |
+| Egeria | 6.4 | required (if you are on Egeria 6.3, upgrade Egeria first): surveys and the catalog use it, and signing in needs it because Egeria is the identity provider |
 | PostgreSQL (target databases) | 12+ | only needed for surveying *external* databases via the database surveyor — unrelated to RE's own storage backend above |
 | `ast-grep-cli` | ≥0.45.1 | **not** a system prerequisite — a `uv sync` dependency, same as any Python package. It's wheel-distributed with prebuilt binaries for macOS arm64/x86_64, manylinux aarch64/x86_64, and Windows, so `uv sync` provisions the binary and `uv.lock` pins its version; there's nothing to `brew install`. Backs Architecture Recovery's code-marker detection (see below). |
 
@@ -925,13 +925,21 @@ Separately, each sidebar row has a working-set toggle (👁/🚫) — a personal
 
 ```bash
 uv run --package resource-explorer resource-explorer database register production \
+  --type postgresql \
   --host db.example.com \
   --port 5432 \
   --database production \
   --name "Production DB"
 ```
 
-Or use the web UI: select **Databases** in the left sidebar → **+ Add Database**.
+This command stores no login. Add one with `database update-credentials`, which asks for the password and tries the
+login first:
+
+```bash
+uv run --package resource-explorer resource-explorer database update-credentials production --user reader
+```
+
+Or use the web UI, which takes the login too: select **Databases** in the left sidebar → **+ Add Database**.
 
 **Which account to register.** The *catalog identity* only — a read-only
 account that can see the catalog and statistics with no table `SELECT`
@@ -957,26 +965,67 @@ saved on. A container that is made again usually gets a new name and can't read
 it, so set the key before you add a database or a server there.
 
 **Moving saved logins to a new key.** After you set an encryption key for the
-first time, run this command to move the logins you have already saved to it:
-`resource-explorer repair move-saved-logins`.
+first time, move the logins you have already saved to it:
 
 1. Stop the web and worker processes, before you set the key for them.
-2. Copy the rows of the tables `databases`, `db_servers` and `database_logins`.
-   That copy is the only way back: removing the key later does not make the
-   moved logins readable.
+2. Copy the saved logins, with the commands under "Copying the saved logins"
+   below. That copy is the only way back: removing the key later does not make
+   the moved logins readable.
 3. Set the key for the web and worker processes, and where you run the command.
-4. Run it with `--dry-run` first, then without. It prints names and counts,
-   never a password. If something goes wrong while moving, nothing is changed.
+4. Run the command with `--dry-run` first, then without:
+
+   ```bash
+   uv run --package resource-explorer resource-explorer repair move-saved-logins --dry-run
+   ```
+
+   It prints names and counts, never a password. If something goes wrong while moving, nothing is changed.
    Running it twice changes nothing more.
 5. Start the web and worker processes.
 
-If a login can't be read, it is listed and left as it is, and has to be entered
-again. The others are still moved, and the command ends with exit code 3. Use
-`--former-host` if the logins were saved on a computer or container with another
-name. Removing a server entry also removes its databases, so don't do that to
+If a login can't be read, it is listed and left as it is. The others are still
+moved, and the command ends with exit code 3. If the logins were saved on a
+computer or container with another name, run the command again with
+`--former-host` and that name. Otherwise they have to be entered again. Removing a server entry also removes its databases, so don't do that to
 correct a password.
 
 Saving a login under a name needs this key to be set.
+
+**Copying the saved logins, and putting them back.** These commands are for the
+PostgreSQL registry. Use the name of your own Postgres container. The copy is
+kept in a schema of its own, in the same database:
+
+```bash
+docker exec -i egeria-shared-postgres psql -v ON_ERROR_STOP=1 -U egeria_advisor -d egeria_advisor <<'SQL'
+BEGIN;
+CREATE SCHEMA saved_logins_copy;
+CREATE TABLE saved_logins_copy.databases AS SELECT slug, db_user, db_password FROM resource_explorer.databases;
+CREATE TABLE saved_logins_copy.db_servers AS SELECT slug, db_user, db_password FROM resource_explorer.db_servers;
+CREATE TABLE saved_logins_copy.database_logins AS SELECT id, db_user, db_password FROM resource_explorer.database_logins;
+COMMIT;
+SQL
+```
+
+Resource Explorer 6.3 has no table `database_logins`. If you copy before you have
+started 6.4, leave that line out here, and the line for it below.
+
+To put the logins back, stop the web and worker processes, then:
+
+```bash
+docker exec -i egeria-shared-postgres psql -v ON_ERROR_STOP=1 -U egeria_advisor -d egeria_advisor <<'SQL'
+BEGIN;
+UPDATE resource_explorer.databases t SET db_user = c.db_user, db_password = c.db_password FROM saved_logins_copy.databases c WHERE t.slug = c.slug;
+UPDATE resource_explorer.db_servers t SET db_user = c.db_user, db_password = c.db_password FROM saved_logins_copy.db_servers c WHERE t.slug = c.slug;
+UPDATE resource_explorer.database_logins t SET db_user = c.db_user, db_password = c.db_password FROM saved_logins_copy.database_logins c WHERE t.id = c.id;
+COMMIT;
+SQL
+```
+
+Remove the key from the settings, then start the web and worker processes. Only
+the logins go back: your databases, results and history stay as they are. Logins
+that you saved or changed after the copy have to be entered again.
+
+When you no longer need the copy, remove it with
+`DROP SCHEMA saved_logins_copy CASCADE;`, because it holds saved logins.
 
 The same credential is written, in one operation, to Resource Explorer's own secrets file for Egeria's engine host
 (`EGERIA_SECRETS_STORE_LOCAL_PATH`, normally
@@ -1227,12 +1276,11 @@ Both commands write RE's registry only, and never Egeria. On a shared registry e
   - Proof rows read before that time then read "published before the <date> reset · not in Egeria now".
   - It refuses a time in the future, or one not newer than the latest recorded reset.
   - A mistyped reset is corrected with `--supersedes <id>`.
-- **`resource-explorer registry reattach-egeria-by-name`: coming, not on main yet.**
-  - It is branch `re/reattach-egeria-by-name`.
+- **`resource-explorer registry reattach-egeria-by-name`**
   - It re-attaches stored Egeria GUIDs by the qualifiedName kept beside them.
   - It is a dry run by default, and its apply carries the clear script's guards.
   - It runs **after** `scripts/clear_egeria_pointers_after_reset.py`, never before.
-  - This entry will be completed from the CLI help once the branch merges.
+  - `--help` lists its options and what each answer means.
 
 The clear script itself, `scripts/clear_egeria_pointers_after_reset.py`, is a script and not a CLI command. Its
 use is in `egeria-operations.md` §2.0 step 3.
@@ -1287,11 +1335,29 @@ Visit `http://localhost:6006` to see LLM traces, token usage, and agent spans. I
 
 ## Upgrading
 
-```bash
-git pull
-uv sync
-uv run resource-explorer web   # schema migrations run automatically on startup
-```
+1. Read the upgrade notes in [`RELEASE_NOTES.md`](../../../RELEASE_NOTES.md). Resource Explorer 6.4 needs Egeria 6.4:
+   if you are on Egeria 6.3, upgrade Egeria first.
+2. Stop the web and worker processes.
+3. Back up Resource Explorer's tables, with the name of your own Postgres container:
+
+   ```bash
+   (umask 077; docker exec egeria-shared-postgres pg_dump -U egeria_advisor -d egeria_advisor -n resource_explorer -Fc > resource-explorer-backup.dump)
+   ```
+
+   The file holds saved logins, so keep it private.
+4. If you set an encryption key for the first time, follow "Moving saved logins to a new key", under "PostgreSQL
+   databases" above.
+5. Get the new version and start it, from the top folder of the repository:
+
+   ```bash
+   git pull
+   uv sync
+   uv run --package resource-explorer resource-explorer web   # the tables are updated at the first start
+   ```
+
+**Going back.** Stop the web and worker processes. If you moved saved logins, put them back first, as described above.
+Then check out the older version, run `uv sync` and start it. It was tried from 6.4 back to the 6.3 Tech Preview: 6.3 works
+with the tables that 6.4 added.
 
 The registry schema uses `CREATE TABLE IF NOT EXISTS` guards — new tables are added transparently. No manual migration steps are needed for additive changes.
 

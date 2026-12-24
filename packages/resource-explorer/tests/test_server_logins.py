@@ -243,7 +243,8 @@ def test_the_command_prints_names_and_counts_and_no_value(reg, monkeypatch, capl
     assert asked.exit_code == 1 and "only way back" in " ".join(asked.output.split())
     assert "moved: 2 databases, 2 database servers, 1 named login" in done.output
     assert "could not be moved: database d_lost" in done.output and "copy of the" in done.output
-    assert "have to be entered again" in done.output and "also removes its databases" not in done.output
+    said_why = " ".join(done.output.split())
+    assert "--former-host" in said_why and "have to be entered again" in said_why and "also removes its databases" not in done.output
     assert (dry.exit_code, done.exit_code) == (3, 3), "one was left, so a script stops"
     assert refused.exit_code == 1 and "No encryption key is set" in refused.output
     said = dry.output + asked.output + done.output + refused.output + caplog.text
@@ -287,3 +288,59 @@ def test_the_inventory_leaves_logins_out_and_says_which_to_enter_again(reg, monk
         ("database", s) for s in ("d_former", "d_host", "d_lost", "d_new", "d_plain")} | {("server", "s_host"), ("server", "s_plain")}
     assert "server s_host" in notes(payload)[0] and "d_none" not in notes(payload)[0]
     assert verify(payload) == []
+
+
+# -- what the start of the web and worker processes says -------------------------------------------------------------
+
+def _said_at_start(reg, monkeypatch, caplog):
+    monkeypatch.setattr(registry_module, "ProjectRegistry", lambda *a, **k: reg)
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        credential_rekey.log_at_startup(logging.getLogger("t"))
+    assert not any(s in caplog.text for s in SECRETS)
+    return [r.getMessage() for r in caplog.records if r.name == "t"]
+
+
+def test_the_start_says_when_no_key_is_set(reg, monkeypatch, caplog):
+    _key(monkeypatch)
+    assert _said_at_start(reg, monkeypatch, caplog) == [credential_rekey.NO_KEY_AT_START]
+
+
+def test_the_start_names_the_command_until_every_login_is_moved(reg, monkeypatch, caplog):
+    _key(monkeypatch)
+    _server(reg, "one")
+    _key(monkeypatch, "key-one")
+    [said] = _said_at_start(reg, monkeypatch, caplog)
+    assert said.startswith("1 saved login(s) not yet under") and "repair move-saved-logins" in said
+    move_saved_logins(reg)
+    assert _said_at_start(reg, monkeypatch, caplog) == []
+
+
+def test_the_start_counts_logins_no_key_reads_and_never_stops(reg, monkeypatch, caplog):
+    _key(monkeypatch, "key-lost")
+    _server(reg, "one")
+    _key(monkeypatch, "key-one")
+    [said] = _said_at_start(reg, monkeypatch, caplog)
+    assert said.startswith("1 saved login(s) can't be read")
+    monkeypatch.setattr(credential_rekey, "move_saved_logins", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("made-up-new")))
+    [said] = _said_at_start(reg, monkeypatch, caplog)
+    assert said.startswith("could not check") and said.endswith("RuntimeError")
+
+
+def test_the_web_and_the_worker_say_it():
+    import inspect
+
+    from resource_explorer import worker
+    from resource_explorer.web import app as web_app
+
+    assert "log_saved_login_key_at_startup" in inspect.getsource(web_app._lifespan)
+    assert "log_saved_login_key_at_startup" in inspect.getsource(worker.run_worker)
+
+
+def test_the_guide_copies_and_puts_back_the_tables_the_command_changes():
+    from pathlib import Path
+
+    guide = (Path(__file__).resolve().parents[1] / "docs" / "configuration-guide.md").read_text(encoding="utf-8")
+    for _kind, table, key, _names in credential_rekey._TABLES:
+        assert f"CREATE TABLE saved_logins_copy.{table} AS SELECT {key}, db_user, db_password FROM resource_explorer.{table};" in guide
+        assert f"UPDATE resource_explorer.{table} t SET" in guide and f"FROM saved_logins_copy.{table} c WHERE t.{key} = c.{key};" in guide

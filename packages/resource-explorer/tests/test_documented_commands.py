@@ -30,7 +30,7 @@ def commands_in(text: str) -> list[str]:
 
 
 def problem(arguments: str) -> str | None:
-    command, path = get_command(app), []
+    command, path, given = get_command(app), [], []
     for word in arguments.split():
         if hasattr(command, "commands"):
             if word.startswith("-"):
@@ -43,15 +43,28 @@ def problem(arguments: str) -> str | None:
             return None  # it hands its options to a script, which checks them
         elif word.startswith("--") and word != "--help":
             option = word.split("=")[0]
+            given.append(option)
             if not any(option in [*p.opts, *p.secondary_opts] for p in command.params):
                 return f"{' '.join(path)!r} has no option {option}"
-    return None
+        elif re.fullmatch("-[a-zA-Z]", word):
+            given.append(word)
+    if hasattr(command, "commands") or "--help" in arguments.split() or not given:
+        return None  # a command named without its options is a mention of it
+    missing = [p.opts[0] for p in command.params if p.param_type_name == "option" and p.required and p.prompt is None
+               and not set(given) & {*p.opts, *p.secondary_opts}]
+    return f"{' '.join(path)!r} lacks {', '.join(missing)}" if missing else None
 
 
 @pytest.mark.parametrize("guide", GUIDES, ids=lambda p: str(p.relative_to(REPO)))
 def test_every_command_a_guide_shows_exists(guide):
     wrong = [f"resource-explorer {a}: {p}" for a in commands_in(guide.read_text(encoding="utf-8")) if (p := problem(a))]
     assert not wrong, "\n".join(wrong)
+
+
+def test_the_check_catches_an_option_that_was_left_out():
+    whole = "database register a --type postgresql --host h --port 1 --database d"
+    assert problem(whole) is None and problem("database register") is None
+    assert problem(whole.replace("--type postgresql ", "")) == "'database register' lacks --type"
 
 
 def test_the_check_reads_commands_and_catches_a_wrong_one():

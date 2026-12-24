@@ -60,8 +60,8 @@ package boundary.
 
 ## Getting started
 
-**→ [QUICKSTART.md](QUICKSTART.md) takes you from a clone to a running app in about fifteen
-minutes.** The rest of this section is the reference version: what each step is doing and why,
+**→ [QUICKSTART.md](QUICKSTART.md) takes you from a clone to a running app: allow about three
+hours for everything, or ten minutes for Resource Explorer alone if Egeria and Ollama are already running.** The rest of this section is the reference version: what each step is doing and why,
 for when the quickstart's defaults are not what you want.
 
 **An Egeria platform is required.** Both apps require login and authenticate against Egeria, so

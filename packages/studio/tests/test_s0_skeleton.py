@@ -101,8 +101,9 @@ def test_password_login_mints_a_jwt_that_verifies_with_the_shared_secret(client,
 
 def test_password_login_failure_is_401_in_words(client, monkeypatch):
     monkeypatch.setattr(trellis_auth, "login_with_password", lambda *a: None)
+    monkeypatch.setattr(trellis_auth, "sign_in_failure_words", lambda cfg: "why it failed")
     r = client.post("/api/auth/login", json={"username": "x", "password": "y"})
-    assert r.status_code == 401 and "Egeria did not sign you in" in r.json()["detail"]
+    assert r.status_code == 401 and r.json()["detail"] == "why it failed"
 
 
 def _portal_token(**over):

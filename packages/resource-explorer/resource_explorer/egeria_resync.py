@@ -1793,7 +1793,12 @@ def _loop(interval: int, stop: threading.Event) -> None:
         except Exception as exc:
             # Never let a bad pass kill the loop — the next tick should still
             # get a chance, same discipline bootstrap.py's loop uses.
-            log.exception("egeria_resync: scheduled scan-and-clear pass failed")
+            from resource_explorer.egeria_clients import NoServiceAccount
+
+            if isinstance(exc, NoServiceAccount):
+                log.warning("egeria_resync: scheduled scan-and-clear pass skipped: %s", exc)
+            else:
+                log.exception("egeria_resync: scheduled scan-and-clear pass failed")
             with _status_lock:
                 _status["last_run_at"] = _now()
                 _status["last_error"] = str(exc)

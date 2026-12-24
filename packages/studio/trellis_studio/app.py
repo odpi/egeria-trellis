@@ -127,8 +127,8 @@ def create_app(settings: Optional[StudioSettings] = None) -> FastAPI:
         # The password is used once, here, for an Egeria bearer token, and never stored or signed into the JWT.
         token = await asyncio.to_thread(trellis_auth.login_with_password, req.username, req.password, cfg)
         if not token:
-            raise HTTPException(status_code=401, detail="Egeria did not sign you in: wrong user id or password, "
-                                                        "or Egeria could not be reached.")
+            raise HTTPException(status_code=401,
+                                detail=await asyncio.to_thread(trellis_auth.sign_in_failure_words, cfg))
         return sessions.start_session(app, req.username, token, cfg, settings)
 
     @app.post("/api/auth/portal")

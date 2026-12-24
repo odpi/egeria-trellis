@@ -108,7 +108,8 @@ uv run --package resource-explorer resource-explorer --help
 
 # Add resources
 resource-explorer add https://github.com/org/repo      # a repository
-resource-explorer database register mydb --host localhost --port 5432 --database mydb
+resource-explorer database register mydb --type postgresql --host localhost --port 5432 --database mydb
+resource-explorer database update-credentials mydb --user reader   # asks for the password
 
 # Survey
 resource-explorer survey <slug>          # full local survey
