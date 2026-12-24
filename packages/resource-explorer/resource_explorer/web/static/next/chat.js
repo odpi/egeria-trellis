@@ -42,7 +42,7 @@
  */
 import {
   ask, askStream, sendFeedback, submitAnswerFeedback, compileContext, runAnalysis, pollActivity,
-  activityFailure, failureText, getSchedules, saveSchedule, addAlias, listAliases, writeJournalTurn,
+  activityFailure, failureText, getSchedules, saveSchedule, addAlias, listAliases, writeJournalTurn, answerProposal,
 } from '/static/re-api.js';
 import { stateEntry } from '/static/next/glyphs.js';
 import { showMarkdown } from '/static/trellis-ui/markdown.js';
@@ -621,13 +621,13 @@ export function turnAsMarkdown(t) {
 
 /** Which stored chat turn to add: the session and the exchange id the query reply carried. No text travels: the
  *  entry is DERIVED on the server from the stored exchange (journal.derive_turn_entry), the same source the chat's
- *  `write_journal` tool reads. The person's only addition is the optional note. */
+ *  own proposal is made from. The person's only addition is the optional note. */
 function journalPayload(t, note = '') {
   return { sessionId: sessionId(), exchangeId: t.exchangeId, note };
 }
 
 /** "Add to investigation journal": the derived entry shown read-only, with [Add] [Not now] and one optional note
- *  kept apart from it. Add writes the same row the chat's `write_journal` tool writes. Local until the investigation
+ *  kept apart from it. Add writes the same row a confirmed chat proposal writes. Local until the investigation
  *  is promoted (it has no Egeria Project to hold a Note before that). */
 async function openJournalForm(turn, host) {
   const form = host.querySelector('[data-journal-form]');
@@ -684,7 +684,7 @@ async function openJournalForm(turn, host) {
 /** The per-turn control: a button until the turn is in the journal, then the state on the element. */
 function journalTriggerHtml(turn) {
   // A journal exchange (the chat's own "Add this turn?") is never itself a turn to add.
-  if (turn.journalProposal) return '';
+  if ((turn.proposals || []).some((p) => p.kind === 'journal')) return '';
   if (turn.journalSaved) return `<span data-act="journal-turn" data-journal-state="saved">${cue('measured', 'in the journal', "This turn is an entry in the current investigation's journal.")}</span>`;
   const can = Boolean(state.investigation) && turn.exchangeId != null;
   return `<button data-act="journal-turn" ${can ? '' : 'disabled'}
@@ -693,46 +693,83 @@ function journalTriggerHtml(turn) {
         >add to investigation journal</button>`;
 }
 
-/** The chat's own "Add this turn to the investigation journal?" with [Add] [Not now], drawn from the journal tool's
- *  proposal. Add writes through the same route as the per-turn control. */
-function journalProposalHtml(turn) {
-  const st = turn.jpState || { state: 'asking' };
-  const head = '<span data-jp-sentence>Add this turn to the investigation journal?</span>';
+/** What chat proposes, for the person to confirm: a journal entry or a request for action, exactly as it would be written,
+ *  with [Add] [Not now]. A press names the proposal and sends no text; the server writes what it stored when this was shown.
+ *  `turn.proposals` is chat_proposals.keep's list; `p.ui` is this pane's own state for one of them. */
+const PROPOSAL_WORDS = {
+  journal: { ask: 'Add this turn to the investigation journal?', added: 'added to the journal', title: "Written to this investigation's journal." },
+  rfa: { ask: 'Add this request for action?', added: 'request added', title: 'It is in the requests for action.' },
+};
+
+function proposalTextHtml(p) {
+  const inner = p.kind === 'journal' ? esc(p.body)
+    : `<div class="text-ink-muted">${esc(p.entity_type)} · ${esc(p.entity_name)}${
+      p.entity_name === p.resource_slug ? '' : ` (${esc(p.resource_slug)})`} · ${esc(p.analysis_name)}</div><div>${esc(p.summary)}</div>${
+      p.detail ? `<div class="mt-s1">${esc(p.detail)}</div>` : ''}`;
+  return `<div data-proposal-text class="mt-s1 min-w-0 whitespace-pre-wrap break-words rounded-sm border border-rule bg-paper p-s2 text-caveat text-ink">${inner}</div>`;
+}
+
+function proposalHtml(p) {
+  const w = PROPOSAL_WORDS[p.kind];
+  const msg = p.ui?.msg || '';
   let tail;
-  if (st.state === 'saving') tail = cue('running', 'adding', 'Writing the entry.');
-  else if (st.state === 'saved') tail = cue('measured', 'added to the journal', "Written to this investigation's journal.");
-  else if (st.state === 'dismissed') tail = cue('optional', 'not added', 'Nothing was written.');
+  if (p.ui?.busy) tail = cue('running', 'saving', 'Sending your answer.');
+  else if (p.state === 'added') tail = cue('measured', w.added, w.title);
+  else if (p.state === 'closed') tail = `${cue('optional', 'not added', 'Nothing was written.')}${msg ? ` <span>${esc(msg)}</span>` : ''}`;
+  else if (!p.id) tail = `${cue('error', 'cannot be added', p.cannot)} <span class="text-state-warn">${esc(p.cannot)}</span>`;
   else {
-    tail = `${st.state === 'error' ? `${cue('error', 'not added', st.msg)} <span class="text-state-warn">${esc(st.msg)}</span> ` : cue('human', 'asks you', 'Nothing is written until you press Add.')}
-      <button type="button" data-jp-add class="cursor-pointer rounded-sm border border-accent bg-transparent px-[8px] py-[1px] text-caveat text-accent-ink">Add</button>
-      <button type="button" data-jp-no class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-[8px] py-[1px] text-caveat text-ink">Not now</button>`;
+    tail = `${msg ? `${cue('error', 'not added', msg)} <span class="text-state-warn">${esc(msg)}</span>` : cue('human', 'asks you', 'Nothing is written until you press Add.')}
+      <button type="button" data-proposal-add class="cursor-pointer rounded-sm border border-accent bg-transparent px-[8px] py-[1px] text-caveat text-accent-ink">Add</button>
+      <button type="button" data-proposal-no class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-[8px] py-[1px] text-caveat text-ink">Not now</button>`;
   }
-  return `<div data-journal-proposal-box class="mb-s3 flex flex-wrap items-baseline gap-s2 text-caveat text-ink-muted">${head} ${tail}</div>`;
+  const made = new Date(p.made_at);
+  const when = Number.isNaN(made.getTime()) ? '' : made.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  return `<div data-proposal="${esc(p.id || '')}" data-proposal-kind="${esc(p.kind)}" class="mb-s3 text-caveat text-ink-muted">
+    <div><span data-proposal-ask>${w.ask}</span>${when ? ` <span data-proposal-made>Proposed ${esc(when)}.</span>` : ''}</div>
+    ${proposalTextHtml(p)}
+    <div class="mt-s1 flex flex-wrap items-baseline gap-s2" data-proposal-answer role="status" tabindex="-1">${tail}</div></div>`;
 }
 
-function redrawJournalProposal(turn) {
-  const box = document.querySelector('#chat-turn-footer [data-journal-proposal-box]');
+const proposalsHtml = (turn) => (turn.proposals || []).map((p) => proposalHtml(p)).join('');
+
+/** Found by the proposal's own id, so an answer that arrives after the person opened another turn draws nothing there. */
+const proposalBox = (p) => (p.id ? document.querySelector(`#chat-turn-footer [data-proposal="${p.id}"]`) : null);
+
+function redrawProposal(p) {
+  const box = proposalBox(p);
   if (!box) return;
-  box.outerHTML = journalProposalHtml(turn);
-  wireJournalProposal(turn);
+  box.outerHTML = proposalHtml(p);
+  wireProposal(p);
+  proposalBox(p).querySelector('[data-proposal-answer]').focus();     // the pressed button is gone
 }
 
-function wireJournalProposal(turn) {
-  const box = document.querySelector('#chat-turn-footer [data-journal-proposal-box]');
-  box?.querySelector('[data-jp-no]')?.addEventListener('click', () => { turn.jpState = { state: 'dismissed' }; redrawJournalProposal(turn); });
-  box?.querySelector('[data-jp-add]')?.addEventListener('click', async () => {
-    const p = turn.journalProposal;
-    turn.jpState = { state: 'saving' }; redrawJournalProposal(turn);
+function wireProposal(p) {
+  const box = proposalBox(p);
+  if (!box) return;
+  if (p.kind === 'journal') showMarkdown(box.querySelector('[data-proposal-text]'), p.body);
+  const answer = async (which) => {
+    if (p.ui?.busy) return;
+    p.ui = { busy: true }; redrawProposal(p);
     try {
-      await writeJournalTurn(p.investigation, { sessionId: sessionId(), exchangeId: p.exchange_id, note: '' }, { confirm: true });
-      turn.jpState = { state: 'saved' };
-      const earlier = state.chat.find((t) => t.exchangeId != null && t.exchangeId === p.exchange_id);
-      if (earlier) earlier.journalSaved = true;
+      const res = await answerProposal(p.id, which);
+      p.state = res.state;
+      p.ui = { msg: res.words || '' };
+      if (p.kind === 'journal' && p.state === 'added') {
+        const earlier = state.chat.find((t) => t.exchangeId != null && t.exchangeId === p.exchange_id);
+        if (earlier) earlier.journalSaved = true;
+      }
+      if (p.kind === 'rfa' && res.written && state.counts?.rfas != null) {
+        state.counts.rfas += 1;
+        const count = document.getElementById('rfa-count');
+        if (count) count.textContent = state.counts.rfas;
+      }
     } catch (err) {
-      turn.jpState = { state: 'error', msg: err.loginRequired ? 'Sign in to write in the journal.' : err.message };
+      p.ui = { msg: err.loginRequired ? 'Sign in to add this.' : err.message };
     }
-    redrawJournalProposal(turn);
-  });
+    redrawProposal(p);
+  };
+  box.querySelector('[data-proposal-add]')?.addEventListener('click', () => answer('add'));
+  box.querySelector('[data-proposal-no]')?.addEventListener('click', () => answer('close'));
 }
 
 /** A state cue for this file's two grounds: the glyph from the one glyph table plus a short word, the full
@@ -1048,7 +1085,7 @@ function structuredTableHtml(turn) {
         </div>`).join('')}
       </div></div>`);
   }
-  if (turn.journalProposal) out.push(journalProposalHtml(turn));
+  out.push(proposalsHtml(turn));
   if (turn.resourceQuestion) out.push(otherResourceHtml(turn));
   if (turn.aliasSuggestion) out.push(aliasHtml(turn));
   if (turn.resourceCheckError) {
@@ -1394,7 +1431,7 @@ function renderPromotedFooter(turn, i) {
   footer.querySelector('[data-act="open-compile"]')?.addEventListener('click', () => openCompile(turn));
   wireAlias(turn);
   wireResourceQuestion(turn);
-  wireJournalProposal(turn);
+  (turn.proposals || []).forEach(wireProposal);
   wireRunnable(turn);
   // Read the schedules once per turn (the footer redraws on a vote; the rows keep what they read).
   if ((turn.runnable || []).some((r) => (r.sched || {}).state === 'unread')) loadRunnableSchedules(turn);
@@ -1435,15 +1472,10 @@ function applyAnswer(turn, body) {
   // A scoped question that named ANOTHER resource: held, not answered (see aliasHtml / otherResourceHtml).
   turn.resourceQuestion = body.resource_question || null;
   turn.held = Boolean(body.held);
-  // The journal tool's question: the pane draws [Add] [Not now] for it, so the bracketed words are not left in the text.
-  turn.journalProposal = body.journal_proposal || null;
+  // What chat proposes: the pane draws [Add] [Not now] for each, so the bracketed words are not left in the text.
+  turn.proposals = body.proposals || [];
   turn.exchangeId = body.exchange_id ?? null;
-  // Turns the chat's journal tool just put in the journal: their per-turn control shows the saved cue.
-  for (const id of body.journal_written || []) {
-    const earlier = state.chat.find((t) => t.exchangeId != null && t.exchangeId === id);
-    if (earlier) earlier.journalSaved = true;
-  }
-  if (turn.journalProposal) turn.answer = String(turn.answer || '').replace(/\s*\[Add\]\s*\[Not now\]\s*$/, '');
+  if (turn.proposals.length) turn.answer = String(turn.answer || '').replace(/\s*\[Add\]\s*\[Not now\]\s*$/, '');
   turn.resourceCheckError = body.resource_check_error || '';
   turn.runnable = gapRunnable(turn.compiled);
 }
@@ -1500,7 +1532,7 @@ export async function submitAsk({ question = '', skipResourceCheck = false } = {
           response: turn.answer, intent: evt.intent, query_hash: evt.hash, cached: evt.cached,
           chart: evt.chart, compiled: evt.compiled, symbol_table: evt.symbol_table,
           compare_symbols: evt.compare_symbols, alias_suggestion: evt.alias_suggestion,
-          resource_question: evt.resource_question, held: evt.held, journal_proposal: evt.journal_proposal, exchange_id: evt.exchange_id, journal_written: evt.journal_written, resource_check_error: evt.resource_check_error,
+          resource_question: evt.resource_question, held: evt.held, proposals: evt.proposals, exchange_id: evt.exchange_id, resource_check_error: evt.resource_check_error,
           work_list: evt.work_list, work_list_error: evt.work_list_error,
         });
       }

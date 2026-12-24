@@ -7,6 +7,7 @@ from rich.console import Console
 from rich.prompt import Confirm, Prompt
 
 from resource_explorer.agents.conversation_agent import ConversationAgent
+from resource_explorer.chat_proposals import terminal_words
 
 
 class InteractiveSession:
@@ -72,6 +73,9 @@ class InteractiveSession:
             response = self.agent.handle(query, effective_slug)
             self._save_turn(query, response)
             self.console.print(f"\n[green]Assistant:[/green] {response}\n")
+            proposed = terminal_words(getattr(self.agent, "_turn_drafts", None))
+            if proposed:
+                self.console.print(proposed + "\n", style="yellow", markup=False)
             import hashlib
             from resource_explorer.observability.feedback_collector import FeedbackCollector
             query_hash = hashlib.sha256(query.encode()).hexdigest()[:16]

@@ -37,6 +37,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 import uuid
 from datetime import datetime, timezone
 
@@ -163,8 +164,8 @@ class Journal:
 # ── the entry IS the chat turn ──────────────────────────────────────────────────────────────────────────────
 # The journal entry is derived from the turn alone: the question as typed, the answer as shown, the evidence the
 # compile packed, its as-of and confidence words, and the scope. The person adds a confirmation and, optionally,
-# one free-text note kept apart from the derived text. The pane's per-turn control and the chat's `write_journal`
-# tool both end in `write_turn_entry`, so they cannot write different rows for the same turn.
+# one free-text note kept apart from the derived text. The pane's per-turn control and a confirmed chat proposal
+# both end in `write_turn_entry`, so they cannot write different rows for the same turn.
 
 NO_INVESTIGATION = "no investigation is open · choose one on the rail"
 PROPOSAL_WORDS = "Add this turn to the investigation journal? [Add] [Not now]"
@@ -366,20 +367,26 @@ def find_turn_entry(registry, *, investigation: str, author: str, key: str) -> d
     return None
 
 
+#: "Is it there already?" and the write that follows are one step, whichever of the ways in was used.
+ONE_WRITE_AT_A_TIME = threading.RLock()
+
+
 def write_turn_entry(registry, *, investigation: str, author: str, question: str, answer: str,
-                     compile_id: str | None, resource_slug: str | None, note: str | None = None) -> dict:
-    """The one write for a chat-turn entry. Called by the route behind the pane's control and by the chat tool.
-    Idempotent per (investigation, author, turn): a second call writes no second row and returns the first entry
-    with `already: True`."""
+                     compile_id: str | None, resource_slug: str | None, note: str | None = None,
+                     derived: dict | None = None) -> dict:
+    """The one write for a chat-turn entry. Called by the route behind the pane's control and when a person confirms
+    what chat proposed. Idempotent per (investigation, author, turn): a second call writes no second row and returns
+    the first entry with `already: True`. `derived`: the entry as it was shown to the person, written as it is."""
     if not (investigation or "").strip():
         raise ValueError(NO_INVESTIGATION)
     if not (answer or "").strip():
         raise ValueError(NO_EARLIER_ANSWER)
-    derived = derive_turn_entry(registry, question=question, answer=answer, compile_id=compile_id,
-                                investigation=investigation, resource_slug=resource_slug)
-    existing = find_turn_entry(registry, investigation=investigation, author=author, key=derived["turn"]["turn_key"])
-    if existing is not None:
-        return {**existing, "already": True}
-    entry = Journal(registry).write("investigation", investigation, author=author, body=derived["body"],
-                                    compile_id=compile_id, turn=derived["turn"], note=note)
+    derived = derived or derive_turn_entry(registry, question=question, answer=answer, compile_id=compile_id,
+                                           investigation=investigation, resource_slug=resource_slug)
+    with ONE_WRITE_AT_A_TIME:
+        existing = find_turn_entry(registry, investigation=investigation, author=author, key=derived["turn"]["turn_key"])
+        if existing is not None:
+            return {**existing, "already": True}
+        entry = Journal(registry).write("investigation", investigation, author=author, body=derived["body"],
+                                        compile_id=compile_id, turn=derived["turn"], note=note)
     return {**entry, "already": False}

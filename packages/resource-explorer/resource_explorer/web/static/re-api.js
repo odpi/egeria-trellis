@@ -794,6 +794,10 @@ export const writeJournalTurn = (investigation, { sessionId, exchangeId, note = 
   post(`/api/journal/investigation/${encodeURIComponent(investigation)}/turn`,
     { session_id: sessionId, exchange_id: exchangeId, note, confirm });
 
+/** The person's answer to what chat proposed: 'add' or 'close' (not now). No text travels: the server writes what it stored
+ *  when the proposal was shown. {state, written, result_id, words}. */
+export const answerProposal = (id, answer) => post(`/api/chat-proposals/${encodeURIComponent(id)}/${answer}`, {});
+
 /* ── Curate: tags, ratings (resource feedback) and Classic's curator notes ─
  * CURATE-UI-DATABASES-IMPLEMENTED.md. Every row from tags-detail, feedback
  * and notes carries `author`, `authored` and `author_label` (never blank).

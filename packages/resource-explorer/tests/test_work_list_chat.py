@@ -93,20 +93,16 @@ def _dispatch(tool, args):
 
 
 def test_the_agents_own_rfa_tool_refuses_off_list_through_real_dispatch(registry, monkeypatch):
-    from resource_explorer.agents import rfa_tools
     from resource_explorer.agents.conversation_agent import ConversationAgent
 
-    written = []
-    monkeypatch.setattr("resource_explorer.activity_logger.log_rfa", lambda *a, **k: written.append((a, k)))
     agent = ConversationAgent(resource_slug=None)
     [rfa] = [t for t in agent.tools() if t.name == "create_rfa_from_finding"]
-    assert rfa is not rfa_tools.create_rfa_from_finding, "the agent's RFA tool is its own, bound to the agent"
     agent._turn_work_list = wlc.list_scope(_make(registry, _members(2)), registry)
-    out = _dispatch(rfa, {"resource_slug": "someone-else", "summary": "a gap", "confirm": True})
+    out = _dispatch(rfa, {"resource_slug": "someone-else", "summary": "a gap"})
     assert "not on the work list Trial list" in out
-    out = _dispatch(rfa, {"resource_slug": "trial-list", "summary": "a gap", "confirm": True})
+    out = _dispatch(rfa, {"resource_slug": "trial-list", "summary": "a gap"})
     assert "never the list" in out
-    assert written == []
+    assert agent._turn_drafts == []
     # The next turn has no list: the same tool no longer refuses on list grounds.
     agent._turn_work_list = None
     assert "work list" not in _dispatch(rfa, {"resource_slug": "someone-else", "summary": "a gap"})

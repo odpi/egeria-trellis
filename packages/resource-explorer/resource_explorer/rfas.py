@@ -70,6 +70,14 @@ def flatten_rfas(
     return rfas
 
 
+def _from_chat(entry: dict, ann: dict) -> bool:
+    """Chat's requests are marked. The older ones are the only local requests that point at nothing else: every other
+    writer of a local request gives the finding it came from (`log_rfa` callers)."""
+    return bool(ann.get("from_chat")) or (
+        entry.get("operation") == "rfa" and entry.get("status") == "local"
+        and not entry.get("items") and not ann.get("finding_key"))
+
+
 def _emit_rfa(rfas, entry, ann, idx, sub, member, n_members,
               overrides, dismissals, registry) -> None:
     """One RFA row. `member` is this request's own text when the group
@@ -109,6 +117,9 @@ def _emit_rfa(rfas, entry, ann, idx, sub, member, n_members,
         # An action the drawer can take for the reader (log_rfa's `offer`): today, Automate's schedule proposal.
         "offer": ann.get("offer") or None,
         "status": ann.get("status", "local"),
+        # Raised in chat, and by whose press. One filed before that was kept has no name: the drawer says so.
+        "from_chat": _from_chat(entry, ann),
+        "confirmed_by": ann.get("confirmed_by") or "",
         "rfa_status": override["rfa_status"] if override else "open",
         "assignee": override["assignee"] if override else "",
         "defer_until": override["defer_until"] if override else "",

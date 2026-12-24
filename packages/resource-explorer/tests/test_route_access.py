@@ -310,8 +310,10 @@ GET /api/work-lists/column-types
 GET /health/hardware
 """
 
-#: The caller's own: their session, the login they hold, the reason they gave.
+#: The caller's own: their session, the login they hold, the reason they gave, what chat proposed to them.
 OWN = """
+POST /api/chat-proposals/{proposal_id}/add
+POST /api/chat-proposals/{proposal_id}/close
 POST /api/databases/{slug}/preview
 DELETE /api/databases/{slug}/preview/credential
 GET /api/databases/{slug}/preview/credential

@@ -37,8 +37,8 @@ class BaseExplorerAgent(ABC):
     #: "resource_slug", "analysis_id", "dependencies"}; None otherwise. The route puts it on the done event.
     _answered_from = None
 
-    #: Whether this agent may be given the tool that files a RequestForAction. The in-app chat does;
-    #: the A2A surface sets it False because its tools are read-only (see agents/rfa_tools.py).
+    #: Whether this agent may be given the tools that propose a RequestForAction or a journal entry. The in-app chat does;
+    #: the A2A surface sets it False because no person is there to confirm one (see agents/rfa_tools.py).
     allow_writes = True
 
     #: Appended to a prompt that names the RFA tool when ``allow_writes`` is False.
@@ -48,13 +48,13 @@ class BaseExplorerAgent(ABC):
     )
 
     def _write_tools(self) -> list:
-        """The tools that write, or none when this agent is read-only."""
+        """The tools that propose something for a person to confirm, or none when this agent is read-only."""
         if not self.allow_writes:
             return []
         from resource_explorer.agents.journal_tool import write_journal
-        from resource_explorer.agents.rfa_tools import create_rfa_from_finding
+        from resource_explorer.agents.rfa_tools import rfa_tool_for
 
-        return [create_rfa_from_finding, write_journal]
+        return [rfa_tool_for(self), write_journal]
 
     def __init__(self, config: ExplorerConfig | None = None) -> None:
         self.config = config or get_config()

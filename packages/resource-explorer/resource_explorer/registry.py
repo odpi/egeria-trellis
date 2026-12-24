@@ -4845,6 +4845,22 @@ class ProjectRegistry:
                          "ON database_logins(database_slug, owner, name_key)")
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_database_logins_shared_name "
                          "ON database_logins(database_slug, name_key) WHERE shared = 1")
+            # chat_proposals: what chat proposed and a person has yet to answer (`chat_proposals.py`). It lives with the
+            # chat turn it was made in: ON DELETE CASCADE takes it when the turn goes.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS chat_proposals (
+                    id           TEXT PRIMARY KEY,
+                    exchange_id  INTEGER NOT NULL REFERENCES conversation_history(id) ON DELETE CASCADE,
+                    owner        TEXT NOT NULL,
+                    kind         TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    state        TEXT NOT NULL,
+                    made_at      TEXT NOT NULL,
+                    settled_at   TEXT NOT NULL DEFAULT '',
+                    result_id    TEXT NOT NULL DEFAULT ''
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_proposals_exchange ON chat_proposals(exchange_id)")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS architecture_materialized_components (
                     id             TEXT PRIMARY KEY,

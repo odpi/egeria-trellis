@@ -145,37 +145,12 @@ class ConversationAgent(BaseExplorerAgent):
         #: already uses to treat this agent as a stateful, reused object.
         self._last_compiled = None
         #: The work list this turn is about (a ListScope), or None. Set by handle() every turn; read by this agent's
-        #: own RFA tool (_write_tools).
+        #: own RFA tool (rfa_tools.rfa_tool_for).
         self._turn_work_list = None
+        #: What this turn proposed for a person to confirm (chat_proposals drafts). A new list every turn.
+        self._turn_drafts: list = []
         #: What a list turn's answer rests on (work_list_chat.outcome), for the route's `work_list`; None otherwise.
         self.work_list_read = None
-
-    def _write_tools(self) -> list:
-        """The write tools, with the RFA tool bound to THIS agent: it refuses an RFA that names the open work list or a
-        resource off it, reading the list from the agent. Never from a ContextVar: a tool BeeAI runs on another thread
-        would not see one, and the guard would fail open (review of header/chat PR 2)."""
-        tools = super()._write_tools()
-        if not tools:
-            return tools
-        from beeai_framework.tools import tool
-
-        from resource_explorer.agents import rfa_tools
-
-        agent = self
-
-        @tool(description=rfa_tools.RFA_TOOL_DESCRIPTION)
-        def create_rfa_from_finding(
-            resource_slug: str,
-            summary: str,
-            detail: str = "",
-            analysis_name: str = "",
-            confirm: bool = False,
-        ) -> str:
-            return rfa_tools.create_rfa_from_finding_raw(
-                resource_slug, summary, detail, analysis_name, confirm=confirm,
-                work_list=getattr(agent, "_turn_work_list", None))
-
-        return [create_rfa_from_finding if t is rfa_tools.create_rfa_from_finding else t for t in tools]
 
     def system_prompt(self) -> str:
         scope = f" for the {self.resource_slug} project/resource" if self.resource_slug else ""
@@ -326,21 +301,22 @@ class ConversationAgent(BaseExplorerAgent):
         # The journal tool resolves the session and the open investigation from here, never from model arguments.
         from resource_explorer.agents import journal_tool
 
-        journal_tool.set_journal_context(getattr(self, "session_id", None), getattr(self, "investigation", None))
-        self._journal_proposal = None
-        self._journal_written = []
+        self._turn_drafts = []
+        if turn_log is not None:
+            turn_log["drafts"] = self._turn_drafts       # the route keeps THIS turn's, as with the rest of the log
+        journal_tool.set_journal_context(getattr(self, "session_id", None), getattr(self, "investigation", None),
+                                         self._turn_drafts)
         self._answered_from = None
         # A work list open on the page: the turn is about the list (header/chat PR 2). Set on THIS agent for every
         # turn, cleared when there is none, so one turn's list never reaches the next turn's tools. The agent's own
-        # RFA tool reads it from here (_write_tools), not from ambient state a tool thread might not see.
+        # RFA tool reads it from here (rfa_tools.rfa_tool_for), not from ambient state a tool thread might not see.
         work_list = kwargs.get("work_list")
         self._turn_work_list = work_list
         self.work_list_read = None
         if self.allow_writes and journal_tool.is_journal_request(query):
             # A verb the pane has a control for goes to the tool, not to the model: a small model answered "I don't
             # know" to "save this to the journal". Confirm stays with the person.
-            words = journal_tool.write_journal_raw(confirm=False)
-            self._journal_proposal = journal_tool.turn_proposal()
+            words = journal_tool.propose_journal_entry()
             self._last_compiled = None
             return words
         if work_list is not None:
@@ -412,8 +388,6 @@ class ConversationAgent(BaseExplorerAgent):
 
         try:
             answer = self._run_persistent(prompt)
-            # Turns the model's write_journal call put in the journal (the list is shared with the tool's tasks).
-            self._journal_written = journal_tool.turn_written()
         except Exception:
             if self._rag is None:
                 from resource_explorer.rag_system import RAGSystem
@@ -460,9 +434,6 @@ class ConversationAgent(BaseExplorerAgent):
         lines.append(f"Question: {query}")
         try:
             answer = self._run_persistent("\n".join(lines))
-            from resource_explorer.agents import journal_tool
-
-            self._journal_written = journal_tool.turn_written()
         except Exception as exc:
             # The agent failed: the answer comes from document search, which did NOT read the members' evidence, so
             # the turn must not say it did.
