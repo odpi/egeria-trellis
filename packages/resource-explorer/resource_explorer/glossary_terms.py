@@ -283,7 +283,7 @@ def row_words(choice: str, proof: dict | None, already: bool = False) -> str:
     if choice == REJECT:
         if state == FAILED and link:
             return f"The link could not be withdrawn: {why} · tried again on the next Publish"
-        said = [] if not link else ["The link was already deprecated in Egeria" if link.get("elsewhere") else "Link withdrawn" if link.get("withdrawn") else "The link is withdrawn on the next Publish" if link.get("mine")
+        said = [] if not link else ["The link was already withdrawn in Egeria" if link.get("elsewhere") else "Link withdrawn" if link.get("withdrawn") else "The link is withdrawn on the next Publish" if link.get("mine")
                                     else "Someone else linked it in Egeria, so it is left alone"]
         return ". ".join(said + (["The earlier note stays in Egeria"] if note else []))
     if choice == CONFIRM:
@@ -480,7 +480,7 @@ def _link(proof: _Proof, surveyor, expert, c: dict, column_guid: str, source: st
                                        **({"sent": True} if ours else {})}], why=str(exc)[:400])
     else:
         if done["outcome"] == semantic_assignment.OTHERS_DEPRECATED:
-            proof.note(c["key"], NOT_SENT, why="someone deprecated this link in Egeria")
+            proof.note(c["key"], NOT_SENT, why="someone withdrew this link in Egeria")
         else:
             proof.note(c["key"], PUBLISHED, [{"kind": LINK, "element": column_guid, "term": c["term_guid"], "guid": done["relationship_guid"],
                                               "mine": done["mine"]}], outcome=done["outcome"])

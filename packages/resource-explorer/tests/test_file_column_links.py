@@ -320,7 +320,7 @@ def test_a_link_a_person_deprecated_later_is_no_longer_called_linked(world, whic
     props[sa.STATUS if which == "term" else "assignmentStatus"] = "DEPRECATED"
     world.press()
     assert world.expert.links() == [("c-mail", target, "DEPRECATED")]
-    assert world.words(which) == "Noted on the file. Someone deprecated this link in Egeria"
+    assert world.words(which) == "Noted on the file. Someone withdrew this link in Egeria"
 
 
 @pytest.mark.parametrize("broken", ["list_fails", "schema_fails"])
@@ -427,7 +427,7 @@ def test_a_person_who_deprecated_the_link_is_not_overruled(world):
     world.expert.add("c-mail", "dc-1", {"steward": "sam", "source": fcl.CLASS_SOURCE, "assignmentStatus": "DEPRECATED"})
     world.verdict("class", "confirm")
     world.press()
-    assert world.words("class") == "Noted on the file. Someone deprecated this link in Egeria" and world.expert.writes() == []
+    assert world.words("class") == "Noted on the file. Someone withdrew this link in Egeria" and world.expert.writes() == []
 
 
 # ── the preview ─────────────────────────────────────────────────────────────────────────────────────────────────
