@@ -93,12 +93,40 @@ _OWN_SECRETS_STORE_QUALIFIED_NAME = "Resource Explorer:SecretsStoreConnector:YAM
 LINEAGE_MAPPING_TARGET_END = 2
 
 
+def _properties(expert, guid: str) -> dict:
+    """An element's properties as Egeria holds them, by name."""
+    element = expert.get_metadata_element_by_guid(guid, output_format="JSON")
+    return ((element.get("elementProperties") or {}).get("propertyValueMap") or {}) if isinstance(element, dict) else {}
+
+
 def _secrets_collection_name(db_slug: str) -> str:
     """The per-database secrets collection name written to RE's own secrets
     store and referenced back via the "secretsCollectionName" placeholder --
     one collection per database, named for its slug so it's unambiguous which
     database a collection belongs to inside the shared file."""
     return f"{db_slug}::PostgreSQL Secret"
+
+
+#: What Egeria's PostgreSQL templates hold where a login's place goes, left as they are when nothing was given for them.
+_NO_COLLECTION, _NO_PATH = "~{secretsCollectionName}~", "~{secretsStorePathName}~"
+
+
+def point_egeria_at_the_login(db_entity) -> str:
+    """After a database's login is saved: make Egeria's copy of the database point at the place it is kept
+    (`fill_login_place`). The sentence to show, or "" when there is nothing to say. Never raises: the login is saved."""
+    if not getattr(db_entity, "egeria_asset_guid", ""):
+        return ""                                       # not in Egeria: it is pointed there when it is catalogued
+    try:
+        surveyor = EgeriaDatabaseSurveyor()
+        surveyor.connect()
+        outcome = surveyor.fill_login_place(db_entity)
+    except Exception as exc:  # noqa: BLE001 - said to the person
+        log.warning("database %r: could not check where Egeria's copy takes its login from", db_entity.slug, exc_info=True)
+        return ("The login is stored, but Resource Explorer could not check that Egeria's copy of this database points at it "
+                f"({' '.join(str(exc).split())[:200] or type(exc).__name__}). Publishing the database again tries once more.")
+    return {"filled": "Egeria's copy of this database did not say where its login is kept. Now it does.",
+            "other": "In Egeria, this database takes its login from somewhere else. That was left as it is, so Egeria does not "
+                     "use this login."}.get(outcome, "")
 
 
 def _build_secrets_collection_body(collection_name: str, db_user: str, db_pwd: str) -> dict:
@@ -468,6 +496,47 @@ class EgeriaDatabaseSurveyor:
             return "", ""
         return collection_name, get_config().egeria.secrets_store_path_name
 
+    def fill_login_place(self, db_entity: "DatabaseEntity") -> str:
+        """Name the place of this database's login on Egeria's copies that were made without one: "filled", "other" (the
+        database's connection names another place), or "" (nothing to do).
+
+        The database's and its server's secrets connection hold the name of a collection, and that connection's endpoint the
+        path of the file. Only the template's own unfilled marker is replaced: what a person or another tool set there is
+        never changed. An endpoint is filled only beside a connection that names this database's collection."""
+        from pyegeria import ConnectionMaker
+
+        from resource_explorer.catalogue_gateway import database_qualified_name, server_name_for, server_qualified_name
+        from resource_explorer.config import get_config
+
+        mine, server = _secrets_collection_name(db_entity.slug), server_name_for(db_entity)
+        path = get_config().egeria.secrets_store_path_name
+        expert, maker = self._metadata_expert_client(), self._clients().of(ConnectionMaker)
+        filled = other = False
+        for of in (database_qualified_name(server, db_entity.database_name), server_qualified_name(server)):
+            connection = self._find_by_qualified_name(f"{of}::SecretsStoreConnection")
+            if not connection:
+                continue
+            held = _properties(expert, connection).get("configurationProperties")
+            held = dict((held.get("mapValues") or {}).get("propertiesAsStrings") or {}) if isinstance(held, dict) else {}
+            names = held.get("secretsCollectionName", "")
+            if names not in (_NO_COLLECTION, mine):
+                other = other or of.startswith("PostgreSQL Relational Database")
+                continue
+            endpoint = self._find_by_qualified_name(f"{of}::SecretStoreEndpoint")
+            address = _properties(expert, endpoint).get("networkAddress") if endpoint else None
+            if isinstance(address, dict) and address.get("primitiveValue") == _NO_PATH:
+                maker.update_endpoint(endpoint, {
+                    "class": "UpdateElementRequestBody", "mergeUpdate": True,
+                    "properties": {"class": "EndpointProperties", "networkAddress": path}})
+                filled = True
+            if names == _NO_COLLECTION:
+                maker.update_connection(connection, {
+                    "class": "UpdateElementRequestBody", "mergeUpdate": True,
+                    "properties": {"class": "ConnectionProperties",
+                                   "configurationProperties": {**held, "secretsCollectionName": mine}}})
+                filled = True
+        return "other" if other else "filled" if filled else ""
+
     def _warn_if_database_has_no_connection(self, db_entity: "DatabaseEntity", server_name: str, db_guid: str) -> None:
         """Non-fatal visibility check: does this database element actually have
         a Connection attached?
@@ -633,6 +702,7 @@ class EgeriaDatabaseSurveyor:
 
         # ── 2. Create / find PostgreSQL Database element ───────────────────────
         db_guid = db_guid_lookup
+        login_place_error = ""
 
         if not db_guid:
             try:
@@ -665,6 +735,11 @@ class EgeriaDatabaseSurveyor:
             # Found by name rather than just created — this is exactly the case
             # that can't be repaired by this fix (see docstring above).
             self._warn_if_database_has_no_connection(db_entity, server_name, db_guid)
+            try:
+                self.fill_login_place(db_entity)
+            except Exception as exc:  # noqa: BLE001 - publishing goes on, and its result says so
+                login_place_error = ("could not check where Egeria takes this database's login from "
+                                     f"({' '.join(str(exc).split())[:200] or type(exc).__name__})")
 
         # Persist database GUID to registry
         if registry and db_guid:
@@ -715,6 +790,7 @@ class EgeriaDatabaseSurveyor:
             "survey_action_guid": survey_action_guid,
             "survey_submissions": survey_submissions,
             "created_without_login": created_without_login,
+            "login_place_error": login_place_error,
         }
 
     _last_survey_process_qn: str = ""
