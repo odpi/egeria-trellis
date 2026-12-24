@@ -51,6 +51,8 @@ PROPERTIES_CLASS = "DataQualityRuleProperties"
 QUALITY_SEGMENT = "Quality"
 QUALITY_ENGINE = "resource-explorer"
 ACTIVE, DEPRECATED = "ACTIVE", "DEPRECATED"
+#: The statuses that take a rule out of use. Resource Explorer only ever sets DEPRECATED.
+OUT_OF_USE = (DEPRECATED, "OBSOLETE", "REJECTED")
 #: The rule's end of GovernedBy (end 1 is the governed element; probe of 2026-10-28, call 10).
 RULE_END = 2
 
@@ -293,7 +295,7 @@ def _left_alone(proof: dict | None) -> str:
 def _keep_who_withdrew(proof: dict | None, row: dict) -> None:
     """A press that did not get as far as the rule must not lose who withdrew it: the next one needs it, and so does the
     check run."""
-    if row["outcome"] in (UNREADABLE, UNVERIFIED, NOT_IN_EGERIA, REFUSED):
+    if row["outcome"] in (UNREADABLE, UNVERIFIED, NOT_IN_EGERIA, REFUSED, DUPLICATE, NAME_TAKEN):
         kept = {"retired_here": _retired_here(proof), "left_alone": _left_alone(proof)}
         row["detail_json"] = {**row["detail_json"], **{k: v for k, v in kept.items() if v}}
 
@@ -376,8 +378,9 @@ def _publish_one(action: RuleAction, gateway: RuleGateway, row: dict, qn: str) -
         outcome = CREATED
     else:
         guid = current.guid
-        reactivate = current.properties.get("contentStatus") == DEPRECATED
-        if reactivate and _retired_here(proof) != guid:
+        status = current.properties.get("contentStatus")
+        reactivate = status in OUT_OF_USE
+        if reactivate and not (status == DEPRECATED and _retired_here(proof) == guid):
             # Withdrawn by a person in Egeria: nothing is written, and accepting the check again does not override it.
             row.update(rule_guid=guid, outcome=LEFT_ALONE, read_at=_now(), re_proof_hash=proof.get("re_proof_hash") or "",
                        detail_json={**({"sent": sent_before} if sent_before else {}),
@@ -428,7 +431,7 @@ def _retire(action: RuleAction, gateway: RuleGateway, row: dict) -> None:
     if current is None:
         row.update(outcome=MISSING_IN_EGERIA, read_at=_now(), detail_json={"why": "already gone from Egeria"})
         return
-    if current.properties.get("contentStatus") == DEPRECATED:
+    if current.properties.get("contentStatus") in OUT_OF_USE:
         row["detail_json"]["already_deprecated"] = True         # a person withdrew it, not this press
     else:
         gateway.update(guid, {"class": PROPERTIES_CLASS, "typeName": TYPE_NAME, "contentStatus": DEPRECATED})
@@ -443,7 +446,7 @@ def _retire(action: RuleAction, gateway: RuleGateway, row: dict) -> None:
             row["detail_json"]["unlink_error"] = str(exc)[:400]
     read = gateway.read(guid)
     row["read_at"] = _now()
-    if read is None or read.properties.get("contentStatus") != DEPRECATED:
+    if read is None or read.properties.get("contentStatus") not in OUT_OF_USE:
         row.update(outcome=UNVERIFIED, detail_json={**row["detail_json"], "why": "the retire did not read back"})
         return
     row.update(outcome=RETIRED, detail_json={**row["detail_json"], "unlinked_from": unlinked})

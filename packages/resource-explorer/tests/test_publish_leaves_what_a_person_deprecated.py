@@ -145,6 +145,51 @@ def test_the_first_publish_finds_the_link_egeria_gave_no_id_for(match, shown):
         assert row["state"] == "failed" and row["why"] == "the link was sent, but Egeria does not show it"
 
 
+@pytest.mark.parametrize("status", ["DISCOVERED", "PROPOSED", "IMPORTED"])
+def test_rejecting_puts_a_link_somebody_else_proposed_back_as_it_was(match, status):
+    guid = match.egeria.add("col-email", "dc-email", {"assignmentStatus": status, "steward": "erin"})
+    match.say("confirm")
+    assert match.publish()[1]["outcome"] == "updated to validated"
+    match.publish()                                             # "already assigned" does not lose what it was
+    match.publish(lookup_fails=True)
+    match.publish(columns={})
+    assert match.publish()[1]["outcome"] == "already assigned"
+    match.say("reject")
+    assert match.words() == f"goes back to '{status.lower()}' in Egeria on the next Publish"
+    assert db_review.waiting(match.registry, SLUG) == 1
+    proof, row = match.publish()
+    assert row["state"] == "put_back" and match.link() == (guid, {"assignmentStatus": status, "steward": "erin"})
+    assert (proof["updated"], proof["deprecated"], proof["left_alone"], proof["failed"]) == (1, 0, 0, 0)
+    assert db_review.step_outcome(proof) == ("done", "1 put back as it was: linked by someone else in Egeria")
+    assert match.words() == f"back to '{status.lower()}' in Egeria" and db_review.waiting(match.registry, SLUG) == 0
+    match.say("confirm")                                        # and round again
+    assert match.publish()[1]["outcome"] == "updated to validated"
+    match.say("reject")
+    assert match.publish()[1]["state"] == "put_back"
+
+
+@pytest.mark.parametrize("now, state", [("PROPOSED", "others_link"), ("DEPRECATED", "deprecated"), ("OBSOLETE", "deprecated")])
+def test_somebody_elses_link_changed_since_our_confirm_is_left_alone_on_a_reject(match, now, state):
+    match.egeria.add("col-email", "dc-email", {"assignmentStatus": "DISCOVERED", "steward": "erin"})
+    match.say("confirm")
+    match.publish()
+    match.link()[1]["assignmentStatus"] = now
+    match.say("reject")
+    assert match.publish()[1]["state"] == state
+    assert len(match.egeria.writes()) == 1 and match.link()[1]["assignmentStatus"] == now, "only our confirm wrote"
+
+
+def test_a_failed_publish_that_did_land_does_not_lose_what_the_link_was(match):
+    match.egeria.add("col-email", "dc-email", {"assignmentStatus": "PROPOSED", "steward": "erin"})
+    match.say("confirm")
+    match.egeria.update_mode = "replace"                        # the write lands, and its read-back does not match
+    assert match.publish()[1]["state"] == "failed"
+    match.egeria.update_mode = "merge"
+    assert match.link()[1]["assignmentStatus"] == "VALIDATED"
+    match.say("reject")
+    assert match.publish()[1]["state"] == "put_back" and match.link()[1]["assignmentStatus"] == "PROPOSED"
+
+
 # ── a quality rule ──────────────────────────────────────────────────────────────────────────────────────────────
 
 registry, entity = qr.registry, qr.entity
@@ -154,11 +199,11 @@ def _status(gw):
     return gw.rules["rule-1"].properties["contentStatus"]
 
 
-def _deprecated_by_a_person(registry, entity):
+def _deprecated_by_a_person(registry, entity, status="DEPRECATED"):
     qr._accept(registry, qr.UNIQUE, "Unique")
     gw = qr._gateway(entity)
     qr._publish(registry, entity, gw)
-    gw.rules["rule-1"].properties["contentStatus"] = "DEPRECATED"
+    gw.rules["rule-1"].properties["contentStatus"] = status
     gw.calls.clear()
     return gw
 
@@ -213,3 +258,27 @@ def test_a_rule_already_deprecated_when_it_was_rejected_is_the_persons(registry,
     assert qr._publish(registry, entity, gw)["counts"] == {"retired": 1} and not gw.made("update")
     qr._accept(registry, qr.UNIQUE, "Unique")
     assert qr._publish(registry, entity, gw)["counts"] == {"left_alone": 1} and _status(gw) == "DEPRECATED"
+
+
+@pytest.mark.parametrize("status", ["OBSOLETE", "REJECTED"])
+def test_a_rule_a_person_made_obsolete_or_rejected_is_withdrawn_too(registry, entity, status):
+    gw = _deprecated_by_a_person(registry, entity, status)
+    assert _the_run(registry, gw) == f"rule {status.lower()} in Egeria"
+    assert qr._publish(registry, entity, gw)["counts"] == {"left_alone": 1}
+    assert _the_run(registry, gw) == f"rule {status.lower()} in Egeria"
+    registry.record_quality_verdict(qr.SLUG, qr.UNIQUE, "rejected", {}, decided_by="steward")
+    qr._publish(registry, entity, gw)
+    qr._accept(registry, qr.UNIQUE, "Unique")
+    assert qr._publish(registry, entity, gw)["counts"] == {"left_alone": 1}
+    assert not gw.made("update") and _status(gw) == status
+
+
+def test_a_rule_we_retired_that_a_person_then_made_obsolete_is_theirs(registry, entity):
+    qr._accept(registry, qr.UNIQUE, "Unique")
+    gw = qr._gateway(entity)
+    qr._publish(registry, entity, gw)
+    registry.record_quality_verdict(qr.SLUG, qr.UNIQUE, "rejected", {}, decided_by="steward")
+    qr._publish(registry, entity, gw)
+    gw.rules["rule-1"].properties["contentStatus"] = "OBSOLETE"
+    qr._accept(registry, qr.UNIQUE, "Unique")
+    assert qr._publish(registry, entity, gw)["counts"] == {"left_alone": 1} and _status(gw) == "OBSOLETE"
