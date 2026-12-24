@@ -2466,8 +2466,9 @@ class EgeriaDatabaseSurveyor:
                     note(key, db_review.NOT_SENT, why="couldn't check whether the column is in Egeria", action="assign")
                     continue
                 if not col_guid:
+                    choose = {"choose_schema": item["schema"]} if db_review.not_chosen(registry, db_entity.slug, [item["schema"]]) else {}
                     note(key, db_review.NOT_SENT, why="Egeria does not list the column yet",
-                         waiting=True, column_gone=True, action="assign")
+                         waiting=True, column_gone=True, action="assign", **choose)
                     continue
                 try:
                     state, detail = dva.class_state(expert, cls_guid)

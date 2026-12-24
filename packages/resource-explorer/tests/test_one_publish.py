@@ -24,6 +24,7 @@ from tests.test_files1_register_attach_root import _zone_access_open, fs, reg  #
 from tests.test_publish_sends_saved_items import as_me, egeria  # noqa: F401
 
 ME = commit.ME
+ARCHIVE_KEY = dva.EMAIL_KEY.replace("sales.", "archive.", 1)
 
 
 # ── a database ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -66,6 +67,27 @@ class Database:
 @pytest.fixture
 def database(world, monkeypatch, egeria, as_me):  # noqa: F811
     return Database(world, monkeypatch)
+
+
+def test_a_confirmed_match_in_a_schema_nobody_chose_says_to_choose_it(database):
+    db = database
+    db.registry.write_detail_rows("database_column_matches", "db", dva.BATCH,
+                                  rows=[{**r, "schema_name": "archive"} for r in dva.ROWS])
+    db.verdict(ARCHIVE_KEY, "confirm")
+    words = "goes once the schema archive is in Egeria · choose it on Contents, then Publish"
+    assert db.egeria_says(ARCHIVE_KEY) == words, "before the first Publish too"
+    _, rec = db.press()
+    assert commit.step(rec, "data_values")["detail"] == f"1 {words}"
+    assert db.egeria_says(ARCHIVE_KEY) == words
+    commit.choose(db.world, "archive", "catalogue")
+    assert db.egeria_says(ARCHIVE_KEY) == db_review.WAITING_WORDS, "chosen: now the next Publish does send it"
+
+
+def test_the_words_name_every_schema_once():
+    rows = [{"state": db_review.NOT_SENT, "waiting": True, "choose_schema": s} for s in ("b", "a", "b")]
+    rows.append({"state": db_review.NOT_SENT, "waiting": True})
+    assert db_review.step_outcome({"results": rows}) == ("skipped", (
+        f"1 {db_review.WAITING_WORDS} · 3 go once the schemas a, b are in Egeria · choose them on Contents, then Publish"))
 
 
 def test_a_confirmed_match_waits_for_its_column_then_goes_once_and_is_withdrawn_when_rejected(database):

@@ -153,3 +153,26 @@ test('the bar offers only what would change something', async () => {
   assert.equal(norm(bar.querySelector('[data-db-selection-verdict="reject"]')), 'reject 2');
   assert.deepEqual(bands.dbRowsToChange(new Set(['k0', 'k1']), mixed, 'confirm'), ['k1'], 'and sends only that one');
 });
+
+test('a ticked row that already has the verdict is not left ticked after the press', async () => {
+  const { document, puts } = await review();
+  const inner = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => {            // the re-read review: the first row is confirmed already
+    const r = await inner(url, opts);
+    if ((opts.method || 'GET') !== 'GET' || !/\/review$/.test(String(url))) return r;
+    const body = await r.json();
+    for (const it of body.items) if (it.key === 'sales.t6.c6::DC1') it.verdict = { verdict: 'confirm', by: 'someone', at: '2026-12-24' };
+    return { ok: true, status: 200, json: async () => body };
+  };
+  await tick(document, 'sales.t6.c6::DC1');
+  document.querySelector('[data-db-selection-verdict="confirm"]').click();
+  await wait(300);
+  puts.length = 0;
+  await tick(document, 'sales.t6.c6::DC1');
+  await tick(document, 'sales.t7.c7::DC2');
+  assert.equal(norm(document.querySelector('[data-db-selection-verdict="confirm"]')), 'confirm 1');
+  document.querySelector('[data-db-selection-verdict="confirm"]').click();
+  await wait(300);
+  assert.deepEqual(puts.map((p) => p.key), ['sales.t7.c7::DC2']);
+  assert.equal(document.querySelector('[data-db-selection-bar]'), null, 'nothing is left selected');
+});

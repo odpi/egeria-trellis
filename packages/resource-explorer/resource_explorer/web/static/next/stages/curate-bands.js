@@ -510,11 +510,13 @@ export async function renderDatabaseReview(sectionEl, slug, { onCount = () => {}
   const pressBulk = async (b) => {
     if (running || b.disabled) return;
     running = true;
-    draw();                                            // the bar redraws held
     const verdict = b.dataset.dbSelectionVerdict;
+    const todo = dbRowsToChange(selected, (review || {}).items || [], verdict);
+    for (const key of [...selected]) if (!todo.includes(key)) selected.delete(key);   // nothing to do for these
+    draw();                                            // the bar redraws held
     const failed = new Map();                          // key -> the server's reason, as a row's own press shows it
     try {
-      for (const key of dbRowsToChange(selected, (review || {}).items || [], verdict)) {
+      for (const key of todo) {
         try { await putDatabaseReviewVerdict(slug, key, verdict); selected.delete(key); }
         catch (err) { failed.set(key, err.message || 'the verdict was refused'); }
       }
