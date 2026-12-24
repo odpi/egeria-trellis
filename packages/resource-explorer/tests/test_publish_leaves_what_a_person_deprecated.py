@@ -132,6 +132,19 @@ def test_rejecting_does_not_withdraw_a_link_somebody_else_made(match, older):
     assert match.egeria.writes() == [] and match.link()[1]["assignmentStatus"] == "VALIDATED"
 
 
+@pytest.mark.parametrize("shown", [True, False])
+def test_the_first_publish_finds_the_link_egeria_gave_no_id_for(match, shown):
+    """Egeria makes the link and answers without its id: that is not a failure, unless the link is not there."""
+    real = match.designer.link_data_value_assignment
+    match.designer.link_data_value_assignment = lambda *a: real(*a) and None if shown else None
+    match.say("confirm")
+    row = match.publish()[1]
+    if shown:
+        assert (row["state"], row["outcome"], row["relationship_guid"]) == ("validated", "assigned", match.link()[0])
+    else:
+        assert row["state"] == "failed" and row["why"] == "the link was sent, but Egeria does not show it"
+
+
 # ── a quality rule ──────────────────────────────────────────────────────────────────────────────────────────────
 
 registry, entity = qr.registry, qr.entity

@@ -233,6 +233,17 @@ def _update_status(expert, rel_guid: str, *, column_guid: str, class_guid: str, 
     return after
 
 
+def _just_made(expert, column_guid: str, class_guid: str) -> str:
+    """The new link's GUID, found the way an earlier one is: Egeria's attach call answers without one (seen live)."""
+    try:
+        made = existing(expert, column_guid, class_guid)
+    except CouldNotCheck as exc:
+        raise AssignmentFailed(f"the link was sent, but could not be read back: {exc}") from exc
+    if not made:
+        raise AssignmentFailed("the link was sent, but Egeria does not show it")
+    return _rel_of(made[0])
+
+
 def assign(designer, expert, *, column_guid: str, class_guid: str, properties: dict, withdrawn_here: str = "") -> dict:
     """Make the column's assignment to the class VALIDATED, once. `{outcome, relationship_guid, existing, ours}`.
 
@@ -246,9 +257,7 @@ def assign(designer, expert, *, column_guid: str, class_guid: str, properties: d
             rel = designer.link_data_value_assignment(column_guid, class_guid, link_body(properties))
         except Exception as exc:
             raise AssignmentFailed(f"Egeria refused the assignment: {' '.join(str(exc).split())[:300]}") from exc
-        rel = str(rel or "")
-        if not rel:
-            raise AssignmentFailed("Egeria returned no relationship GUID for the assignment")
+        rel = str(rel or "") or _just_made(expert, column_guid, class_guid)
         got = read_assignment(expert, rel)
         check_read_back(got, column_guid=column_guid, class_guid=class_guid, expected=expected_strings(properties))
         return {"outcome": ASSIGNED, "relationship_guid": rel, "existing": 0, "ours": True}

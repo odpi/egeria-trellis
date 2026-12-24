@@ -870,7 +870,7 @@ def preview_words(tally: dict) -> str:
     parts = [(tally["to_publish"], "to publish"), (tally["to_retire"], "to retire"),
              (tally["waiting"], "waiting for Contents (schema not committed)"), (tally["unchanged"], "unchanged"),
              (tally["edited"], "edited in Egeria, left as Egeria has it"),
-             (tally["left_alone"], LEFT_ALONE_SHORT),
+             (tally.get("left_alone", 0), LEFT_ALONE_SHORT),
              (tally["retry"], "not published last time, will be tried again")]
     said = " · ".join(f"{n} {w}" for n, w in parts if n)
     if not tally["accepted"] and not said:
