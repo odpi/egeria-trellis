@@ -112,6 +112,14 @@ def test_a_folder_that_cannot_be_written_is_refused(folder):
         kept_key("app")
 
 
+def test_a_folder_that_depends_on_where_the_app_was_started_is_refused(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRELLIS_KEY_DIR", "keys")
+    with pytest.raises(KeyUnavailable, match="keys is not a full path"):
+        kept_key("app")
+    assert not (tmp_path / "keys").exists()
+
+
 def test_without_the_variable_it_is_kept_beside_the_command_lines_session(monkeypatch, tmp_path):
     monkeypatch.delenv("TRELLIS_KEY_DIR")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))

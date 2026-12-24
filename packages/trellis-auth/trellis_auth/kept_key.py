@@ -34,7 +34,10 @@ class KeyUnavailable(RuntimeError):
 
 def key_path(app_name: str, root: str = "") -> Path:
     root = (root or os.environ.get(KEY_DIR_VARIABLE, "")).strip()
-    return (Path(root).expanduser() if root else config_root()) / app_name / KEY_FILENAME
+    folder = Path(root).expanduser() if root else config_root()
+    if not folder.is_absolute():                # processes started in different folders would each keep their own
+        raise ValueError(f"{folder} is not a full path")
+    return folder / app_name / KEY_FILENAME
 
 
 def kept_key(app_name: str, root: str = "") -> str:

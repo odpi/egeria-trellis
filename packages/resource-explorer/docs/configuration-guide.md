@@ -627,7 +627,7 @@ value in the environment wins over `.env`. Nested settings use two underscores b
 | Key | Meaning | Default |
 |---|---|---|
 | `RE_JWT_SECRET` (or `TRELLIS_JWT_SECRET`) | Signs session tokens. Use the same value in every Trellis app. Unset, RE makes one and keeps it. | made once, kept in `TRELLIS_KEY_DIR` |
-| `TRELLIS_KEY_DIR` | The folder for the sign-in key RE makes when none is set. In a container, a folder on a persistent volume. | `~/.config/trellis`; `/app/data/keys` in the image |
+| `TRELLIS_KEY_DIR` | The folder, as a full path, for the sign-in key RE makes when none is set. In a container, a folder on a persistent volume. | `~/.config/trellis`; `/app/data/keys` in the image |
 | `RE_PORTAL_SECRET` (or `TRELLIS_PORTAL_SECRET`) | The Egeria Portal's sign-on secret. Empty turns Portal sign-on off. | empty: set a value of your own |
 | `RE_JWT_TTL_HOURS` | Longest session, in hours. Egeria's own token usually ends it sooner. | `8` |
 | `EXPLORER_REQUIRE_LOGIN`, `EXPLORER_ANONYMOUS_READ`, `EXPLORER_PUBLIC_PATHS`, `EXPLORER_EXPOSE_OPENAPI` (or `TRELLIS_…`) | The login policy. See [Authentication](#authentication). | `true`, `false`, none, `false` |
