@@ -141,7 +141,7 @@ export function publishDisabledReason(pub, me) {
 /** The words before a press. "N unchanged" alone says nothing to a person who wonders what a press does: say it. */
 export function publishPreviewWords(preview) {
   const t = preview || {};
-  if (t.to_publish || t.to_retire || t.waiting || t.edited || t.retry || !t.unchanged) return t.words || '';
+  if (t.to_publish || t.to_retire || t.waiting || t.edited || t.retry || t.left_alone || !t.unchanged) return t.words || '';
   return `${t.unchanged} data quality rule${t.unchanged === 1 ? '' : 's'} already in Egeria · a press changes nothing`;
 }
 

@@ -38,6 +38,8 @@ test('2 By-analysis header: run time only when the card has its own result; the 
   // has a result: its own run time wins over the resource's survey time
   const own = '2026-10-10T10:00:00Z';
   assert.equal(app.boardRunWords({ has_results: true, last_surveyed_at: surveyed, last_run_at: own }), `run ${ago(own)}`);
+  assert.equal(app.boardRunWords({ has_results: true, last_surveyed_at: surveyed, last_run_at: '' }), `no run on record · last survey ${ago(surveyed)}`);
+  assert.equal(app.boardRunWords({ has_results: true, last_surveyed_at: '', last_run_at: '' }), 'no run on record');
   // and the card never says "run <when>" beside the not-run body
   const html = app.byAnalysisCardHtml('s', 'activity_signals', 'Activity Signals', '',
     { status: 'done', board: { id: 'activity_signals', has_results: false, result_state: 'not_requested', analyses: [], last_surveyed_at: surveyed } }, new Set(), true);

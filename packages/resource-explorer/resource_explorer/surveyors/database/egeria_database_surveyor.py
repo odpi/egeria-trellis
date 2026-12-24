@@ -2486,16 +2486,19 @@ class EgeriaDatabaseSurveyor:
                 props = dva.link_properties(confidence=item.get("confidence") or 0, evidence=item.get("evidence") or "",
                                             steward=str(verdict.get("by") or ""), source=source)
                 try:
-                    done = dva.assign(designer, expert, column_guid=col_guid, class_guid=cls_guid, properties=props)
+                    done = dva.assign(designer, expert, column_guid=col_guid, class_guid=cls_guid, properties=props,
+                                      withdrawn_here=db_review.withdrawn_link(held.get(key)))
                 except dva.CouldNotCheck as exc:
                     note(key, db_review.NOT_SENT, why=f"couldn't check: {exc}", action="assign")
                     continue
                 except dva.AssignmentFailed as exc:
                     note(key, db_review.SEND_FAILED, why=str(exc)[:400], action="assign", column_guid=col_guid,
-                         class_guid=cls_guid)
+                         class_guid=cls_guid, **({"was": exc.was} if exc.was else {}))
                     continue
-                note(key, db_review.SENT_VALIDATED, outcome=done["outcome"], relationship_guid=done["relationship_guid"],
-                     existing=done["existing"], action="assign", column_guid=col_guid, class_guid=cls_guid)
+                note(key, db_review.LEFT_ALONE if done["outcome"] == dva.LEFT_DEPRECATED else db_review.SENT_VALIDATED,
+                     outcome=done["outcome"], relationship_guid=done["relationship_guid"], existing=done["existing"],
+                     ours=done["ours"], action="assign", column_guid=col_guid, class_guid=cls_guid,
+                     **({"was": done["was"]} if done.get("was") else {}))
             for item in to_deprecate:
                 key, col_guid, cls_guid = item["key"], item["column_guid"], item["data_class_guid"]
                 if not (col_guid and cls_guid):
@@ -2503,14 +2506,17 @@ class EgeriaDatabaseSurveyor:
                          action="deprecate", column_guid=col_guid, class_guid=cls_guid)
                     continue
                 try:
-                    done = dva.deprecate(expert, column_guid=col_guid, class_guid=cls_guid)
+                    done = dva.deprecate(expert, column_guid=col_guid, class_guid=cls_guid, was=item.get("was"))
                 except (dva.CouldNotCheck, dva.AssignmentFailed) as exc:
                     note(key, db_review.SEND_FAILED, why=str(exc)[:400], action="deprecate", column_guid=col_guid,
                          class_guid=cls_guid)
                     continue
-                state = "none" if done["outcome"] == dva.NOTHING_TO_DEPRECATE else db_review.SENT_DEPRECATED
+                state = {dva.NOTHING_TO_DEPRECATE: "none", dva.OTHERS_LINK: db_review.OTHERS_LINK,
+                         dva.PUT_BACK: db_review.PUT_BACK}.get(
+                    done["outcome"], db_review.SENT_DEPRECATED)
                 note(key, state, outcome=done["outcome"], relationship_guid=done["relationship_guid"],
-                     action="deprecate", column_guid=col_guid, class_guid=cls_guid)
+                     action="deprecate", column_guid=col_guid, class_guid=cls_guid,
+                     **({"back_to": item["was"]["status"]} if state == db_review.PUT_BACK else {}))
 
         def count(state: str) -> int:
             return sum(1 for r in results if r["state"] == state)
@@ -2518,11 +2524,13 @@ class EgeriaDatabaseSurveyor:
         proof = {"run": run, "source": report_qn or (evidence or {}).get("source") or "", "at": at, "results": results, "assignments": held,
                  "validated": count(db_review.SENT_VALIDATED),
                  "created": sum(1 for r in results if r.get("outcome") == dva.ASSIGNED),
-                 "updated": sum(1 for r in results if r.get("outcome") in (dva.UPDATED, dva.DEPRECATED_NOW)),
+                 "updated": sum(1 for r in results if r.get("outcome") in (dva.UPDATED, dva.DEPRECATED_NOW, dva.PUT_BACK)),
                  "deprecated": count(db_review.SENT_DEPRECATED),
+                 "left_alone": count(db_review.LEFT_ALONE) + count(db_review.OTHERS_LINK),
                  "not_sent": count(db_review.NOT_SENT), "failed": count(db_review.SEND_FAILED),
                  "nothing_new": bool(results) and all(r.get("outcome") in (dva.ALREADY, dva.ALREADY_DEPRECATED,
-                                                                           dva.NOTHING_TO_DEPRECATE) for r in results)}
+                                                                           dva.NOTHING_TO_DEPRECATE, dva.LEFT_DEPRECATED,
+                                                                           dva.OTHERS_LINK) for r in results)}
         if registry is not None:
             registry.record_step_run(db_entity.slug, db_review.STEP_KEY, at, entity_type="database",
                                      source="egeria-published", executor="local", metrics=proof)
