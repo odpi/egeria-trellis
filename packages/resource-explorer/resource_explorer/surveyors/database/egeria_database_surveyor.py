@@ -587,14 +587,21 @@ class EgeriaDatabaseSurveyor:
         has_login = bool(db_entity.db_user)
         created_without_login = bool(not server_guid or not db_guid_lookup) and not has_login
         if not server_guid or not db_guid_lookup:
-            secrets_collection_name, secrets_store_path = (
-                self._save_database_secret(db_entity) if has_login else ("", ""))
+            if has_login:
+                secrets_collection_name, secrets_store_path = self._save_database_secret(db_entity)
+            else:
+                # Nothing is written: only where this database's login WOULD be (a name and a path), so the element already
+                # points at it when a login is saved later. An element's connection is never bound again after its creation.
+                from resource_explorer.config import get_config
+
+                secrets_collection_name = _secrets_collection_name(db_entity.slug)
+                secrets_store_path = get_config().egeria.secrets_store_path_name
             if secrets_collection_name:
                 secret_placeholders = {
                     "secretsCollectionName": secrets_collection_name,
                     "secretsStorePathName": secrets_store_path,
                 }
-            else:
+            if not has_login or not secrets_collection_name:
                 log.warning(f"Database {db_entity.slug!r}: {'secrets-store save failed' if has_login else 'no stored login'}; element created "
                             "without credentials, so Egeria's native survey cannot connect")
 
