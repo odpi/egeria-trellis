@@ -402,6 +402,7 @@ def test_a_link_made_and_not_read_back_is_kept_so_a_reject_withdraws_it(world, m
     state, _ = world.press()
     assert state == single_publish.PARTLY_SENT and len(world.expert.rels) == 1, "Egeria has the link"
     assert "permission" not in world.words(which) and "tried again on the next Publish" in world.words(which)
+    assert "Link not confirmed: " in world.words(which) and "Not linked" not in world.words(which)
     monkeypatch.setattr(world.expert, name, real)
     world.verdict(which, "reject")
     assert fcl.to_withdraw(world.reg, FS, which) == 1
