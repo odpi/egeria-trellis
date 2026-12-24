@@ -238,6 +238,7 @@ import {
 } from '/static/re-api.js';
 import { CREDENTIAL_UNREADABLE_TEXT, credentialMarkHtml, isCredentialUnreadable } from '/static/next/credential.js';
 import { rememberedCredential, setRemembered } from '/static/next/run-credential.js';
+import { mountLoginChoice, ranAsHtml } from '/static/next/login-choice.js';
 import { mountDependencyTable } from '/static/next/stages/dependencies.js';
 import { mountDeclaredTopology } from '/static/next/stages/declared-topology.js';
 import { openCredentialForm } from '/static/next/credential-change.js';
@@ -6805,7 +6806,7 @@ export function analysisCredentialHtml(row) {
 export function analysisRanAsHtml(row) {
   const a = row.last_run_ran_as;
   if (!a || !a.user) return '';
-  return `<span data-analysis-ran-as class="text-ink-muted">· ran as <span class="font-mono">${esc(a.user)}</span> (${esc(a.scope || 'this run')})${
+  return `<span data-analysis-ran-as class="text-ink-muted">· ${ranAsHtml(a)}${
     row.last_run_not_retried ? ` · ${esc(row.last_run_not_retried)}` : ''}</span>`;
 }
 
@@ -7198,71 +7199,49 @@ async function renderAnalysesIndexSection(slug, stage) {
  *  definition card's copy is unchanged. `opts.failure` is why the dialog is open (a refused login), and `opts.onSaved`
  *  offers the second choice, saving the login for this database: tested first, and nothing is saved if it is refused. */
 export function openAnalysisOverrideDialog(row, slug, onGo, opts = {}) {
-  const el = openDialog(row.name || row.analysis_id, `${slug} · run once with another credential`);
+  const el = openDialog(row.name || row.analysis_id, `${slug} · run once with another login`);
   const body = el.querySelector('#wl-detail-body');
   const lead = opts.subtitle
     ? `<p class="max-w-[70ch]" data-run-override-subtitle>${esc(opts.subtitle)}</p>`
-    : `<p class="max-w-[70ch]">Runs <span class="font-mono">${esc(row.analysis_id)}</span> once, here, with the credential below
-      instead of the one saved for this database. It is not queued and not retried, and nothing is stored.</p>`;
+    : `<p class="max-w-[70ch]">Runs <span class="font-mono">${esc(row.analysis_id)}</span> once, with the login
+      below instead of the one everyone uses for this database.</p>`;
   const notes = (opts.notes || []).map((n) => `<p class="max-w-[70ch] text-caveat text-ink-muted" data-run-override-note>${esc(n)}</p>`).join('');
   body.innerHTML = `
     ${opts.failure ? `<p class="max-w-[70ch] text-state-warn" data-run-override-failure>The last run ${esc(opts.failure)}.</p>` : ''}
     ${lead}${notes}
-    <div class="mt-s2 flex flex-wrap items-center gap-s2">
-      <input data-run-override-user type="text" autocomplete="off" placeholder="user"
-        class="rounded-sm border border-rule bg-transparent px-2 py-[3px] text-caveat text-ink">
-      <input data-run-override-password type="password" autocomplete="off" placeholder="password"
-        class="rounded-sm border border-rule bg-transparent px-2 py-[3px] text-caveat text-ink">
-    </div>
-    <label class="mt-s1 flex items-baseline gap-s2 text-caveat text-ink-muted">
-      <input type="checkbox" data-run-override-remember>
-      <span>remember for this session</span>
-    </label>
-    <div class="text-caveat text-ink-muted">Used for this run only; never written to the registry. It is forgotten when this tab reloads.</div>
-    ${opts.onSaved ? `<div class="mt-s2 max-w-[70ch] text-caveat text-state-warn" data-run-override-save-note>Saving instead
+    <div data-run-login class="mt-s2"></div>
+    ${opts.onSaved ? `<div class="mt-s2 max-w-[70ch] text-caveat text-state-warn" data-run-override-save-note>The last button
       replaces the login everyone uses for this database, including its schedules and Egeria's own surveys.</div>` : ''}
-    <div data-run-override-error class="text-caveat text-state-warn"></div>
     <div class="mt-s3 flex flex-wrap gap-s3 border-t border-rule pt-s2">
       <button type="button" data-act="go"
-        class="cursor-pointer rounded-sm border border-accent px-2 py-[2px] text-accent-ink">Use for this run only</button>
+        class="cursor-pointer rounded-sm border border-accent px-2 py-[2px] text-accent-ink">Run with this login</button>
       ${opts.onSaved ? `<button type="button" data-act="save"
         title="Tests this login, then saves it for this database in place of the stored one. If the database refuses it, nothing is saved."
         class="cursor-pointer rounded-sm border border-rule-strong px-2 py-[2px] text-ink">Replace everyone's login, then run</button>` : ''}
       <button type="button" data-act="close"
         class="cursor-pointer bg-transparent text-ink-muted underline">Cancel</button>
     </div>`;
-  // Values go in as PROPERTIES: a password is never an attribute or markup.
-  const mem = rememberedCredential(slug);
-  if (mem) {
-    body.querySelector('[data-run-override-user]').value = mem.user;
-    body.querySelector('[data-run-override-password]').value = mem.password;
-    body.querySelector('[data-run-override-remember]').checked = true;
-  }
-  const typed = () => {
-    const user = body.querySelector('[data-run-override-user]').value.trim();
-    const password = body.querySelector('[data-run-override-password]').value;
-    if (!user || !password) {
-      body.querySelector('[data-run-override-error]').textContent =
-        'A credential for this run needs both a user and a password.';
-      return null;
-    }
-    return { user, password };
-  };
+  const login = mountLoginChoice(body.querySelector('[data-run-login]'), slug);
   const go = body.querySelector('[data-act="go"]');
   const save = body.querySelector('[data-act="save"]');
-  go.addEventListener('click', () => {
+  go.addEventListener('click', async () => {
     if (go.disabled) return;                       // a pressed control ignores a second press
-    const credential = typed();
-    if (!credential) return;
-    setRemembered(slug, credential, body.querySelector('[data-run-override-remember]').checked);
     go.disabled = true;
+    if (save) save.disabled = true;
     go.textContent = 'Starting…';
+    const { credential, error } = await login.read();
+    if (error) {                                   // the dialog said why; nothing is sent
+      go.disabled = false;
+      if (save) save.disabled = false;
+      go.textContent = 'Run with this login';
+      return;
+    }
     closeCellDetail();
     onGo(credential);
   });
   save?.addEventListener('click', async () => {
     if (save.disabled) return;
-    const credential = typed();
+    const credential = login.typed();
     if (!credential) return;
     const label = save.textContent;
     const error = body.querySelector('[data-run-override-error]');
@@ -7324,13 +7303,18 @@ export function planSurveyRun(c, slug) {
         class="cursor-pointer bg-transparent text-ink-muted underline">Cancel</button>
     </div>`;
   const options = state.resourceType === 'db' ? bindRunOptions(body, slug) : null;
-  body.querySelector('[data-act="go"]').addEventListener('click', (ev) => {
+  body.querySelector('[data-act="go"]').addEventListener('click', async (ev) => {
     const go = ev.currentTarget;
     if (go.disabled) return;                       // a pressed control ignores a second press
-    const chosen = options ? options.read() : { credential: null, forceCustom: false };
-    if (chosen.error) return;                      // the dialog said why; nothing is sent
+    const words = go.innerHTML;
     go.disabled = true;
     go.textContent = 'Starting…';
+    const chosen = options ? await options.read() : { credential: null, forceCustom: false };
+    if (chosen.error) {                            // the dialog said why; nothing is sent
+      go.disabled = false;
+      go.innerHTML = words;
+      return;
+    }
     closeCellDetail();
     launchSurvey(slug, c.qualified_name || c.guid, chosen);
   });
@@ -7356,7 +7340,7 @@ function runOptionsHtml(slug) {
     <div data-run-hybrid-note class="ml-s5 max-w-[70ch] text-caveat text-ink-muted"></div>
     <label class="mt-s2 flex items-baseline gap-s2 text-caveat text-ink">
       <input type="checkbox" data-run-override>
-      <span>Use different credentials for this run</span>
+      <span>Use another login for this run</span>
     </label>
     <div data-run-override-fields class="ml-s5"></div>
   </div>`;
@@ -7381,47 +7365,20 @@ function bindRunOptions(body, slug) {
   hybrid.addEventListener('change', sayHybrid);
   sayHybrid();
 
+  let login = null;
   const showFields = () => {
-    if (!override.checked) { fields.innerHTML = ''; return; }
-    fields.innerHTML = `
-      <div class="mt-s1 flex flex-wrap items-center gap-s2">
-        <input data-run-override-user type="text" autocomplete="off" placeholder="user"
-          class="rounded-sm border border-rule bg-transparent px-2 py-[3px] text-caveat text-ink">
-        <input data-run-override-password type="password" autocomplete="off" placeholder="password"
-          class="rounded-sm border border-rule bg-transparent px-2 py-[3px] text-caveat text-ink">
-      </div>
-      <label class="mt-s1 flex items-baseline gap-s2 text-caveat text-ink-muted">
-        <input type="checkbox" data-run-override-remember>
-        <span>remember for this session</span>
-      </label>
-      <div class="text-caveat text-ink-muted">Used for this run only; never written to the registry. It is forgotten when this tab reloads.</div>
-      <div data-run-override-error class="text-caveat text-state-warn"></div>`;
-    const mem = rememberedCredential(slug);
-    if (mem) {
-      // Values go in as PROPERTIES: a password is never an attribute or markup.
-      fields.querySelector('[data-run-override-user]').value = mem.user;
-      fields.querySelector('[data-run-override-password]').value = mem.password;
-      fields.querySelector('[data-run-override-remember]').checked = true;
-    }
+    if (!override.checked) { fields.innerHTML = ''; login = null; return; }
+    login = mountLoginChoice(fields, slug);
   };
   override.addEventListener('change', showFields);
   if (rememberedCredential(slug)) { override.checked = true; showFields(); }
 
   return {
-    read() {
+    async read() {
       const forceCustom = !(cataloged && hybrid.checked);
       if (!override.checked) { setRemembered(slug, null, false); return { credential: null, forceCustom }; }
-      const user = fields.querySelector('[data-run-override-user]').value.trim();
-      const password = fields.querySelector('[data-run-override-password]').value;
-      const keep = fields.querySelector('[data-run-override-remember]').checked;
-      if (!user || !password) {
-        fields.querySelector('[data-run-override-error]').textContent =
-          'A credential for this run needs both a user and a password.';
-        return { error: true };
-      }
-      const credential = { user, password };
-      setRemembered(slug, credential, keep);
-      return { credential, forceCustom };
+      const { credential, error } = await login.read();
+      return error ? { error: true } : { credential, forceCustom };
     },
   };
 }
@@ -7528,7 +7485,7 @@ export async function launchSurvey(slug, ref, { credential = null, forceCustom =
     // "ran as" is the SERVER's statement about the run, never this browser's
     // belief that it sent a credential.
     const ranAs = res && res.ran_as && res.ran_as.user
-      ? ` · ran as <span class="font-mono">${esc(res.ran_as.user)}</span> (${esc(res.ran_as.scope || 'this run')}).` : '';
+      ? ` · ${ranAsHtml(res.ran_as)}.` : '';
     let html = `Launched <span class="font-mono">${esc(ref)}</span>${ranAs || '.'}
       ${res && (res.guid || res.engine_action_guid)
         ? `Egeria action <span class="font-mono">${esc(res.guid || res.engine_action_guid)}</span>.` : ''}
@@ -7951,7 +7908,7 @@ export function stepSourceHtml(s, preReset = null) {
   const publish = stepPublishHtml(s, preReset);
   if (!word) return publish;
   const ranAs = s.ran_as && s.ran_as.user
-    ? ` · ran as ${esc(s.ran_as.user)} (${esc(s.ran_as.scope || 'this run')})` : '';
+    ? ` · ${ranAsHtml(s.ran_as)}` : '';
   return `<span class="text-provenance text-ink-muted" data-step-source>answered by ${esc(word)}${ranAs}</span>${publish}`;
 }
 

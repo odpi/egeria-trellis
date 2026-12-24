@@ -87,10 +87,12 @@ test('section 8 (optional slice): the dialog sends the credential only on Run on
   assert.equal(pw.getAttribute('value'), null, 'a password is never an attribute');
   pw.value = 'fake-not-real';
   body.querySelector('[data-act="go"]').click();
+  await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(sent, [], 'a password with no user sends nothing');
   assert.match(body.querySelector('[data-run-override-error]').textContent, /needs both a user and a password/);
   user.value = 'one_off_user';
   body.querySelector('[data-act="go"]').click();
+  await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(sent, [{ user: 'one_off_user', password: 'fake-not-real' }]);
 });
 
