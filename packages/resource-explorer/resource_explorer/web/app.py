@@ -268,6 +268,13 @@ async def _http_exception_or_token_refused(request, exc):
     return await http_exception_handler(request, exc)
 
 
+def _database_busy(request, exc):
+    """No database connection was free in time: the request can be made again. `pool_watch` has logged what holds them."""
+    from resource_explorer.pool_watch import BUSY_WORDS
+
+    return JSONResponse(status_code=503, content={"detail": BUSY_WORDS}, headers={"Retry-After": "5"})
+
+
 def _unhandled_or_token_refused(request, exc):
     """F60: an unhandled exception that carries the person's token refusal answers the 401 marker; anything else
     is the plain 500 Starlette would have sent (and Starlette still re-raises it to the server log)."""
@@ -297,6 +304,9 @@ def _install_egeria_identity_handlers() -> None:
     from resource_explorer.lab_mode import LabNoEgeria
 
     app.add_exception_handler(LabNoEgeria, _lab_refused)
+    from sqlalchemy.exc import TimeoutError as PoolTimeout
+
+    app.add_exception_handler(PoolTimeout, _database_busy)
     # F60: the refusal is answered the same way when a route wrapped it (see `_token_refusal_in`).
     app.add_exception_handler(StarletteHTTPException, _http_exception_or_token_refused)
     app.add_exception_handler(Exception, _unhandled_or_token_refused)
@@ -388,6 +398,9 @@ async def _phase_timing_middleware(request, call_next):
     """
     import time
 
+    from resource_explorer import pool_watch
+
+    pool_watch.on_server_thread()
     t0 = time.perf_counter()
     response = await call_next(request)
     elapsed_ms = (time.perf_counter() - t0) * 1000
@@ -604,24 +617,52 @@ async def health_hardware() -> dict:
 _BOOT_ID = uuid.uuid4().hex
 
 
+#: How long the readiness check waits for the database. It answers "not ready" after that, whatever the database does.
+READY_SECONDS = 2.0
+_ready_probe = None
+
+
+def _ask_database(answer) -> None:
+    from resource_explorer.registry import ProjectRegistry
+
+    try:
+        with ProjectRegistry()._conn() as conn:
+            conn.execute("SELECT 1")
+    except BaseException as exc:  # noqa: BLE001 -- the reader of the answer says it
+        answer.set_exception(exc)
+    else:
+        answer.set_result(None)
+
+
 @app.get("/health/ready")
 async def health_ready() -> JSONResponse:
     """Readiness check — actually exercises the registry's database
     connection, so it fails the same way real /api/ routes do rather than
     reporting healthy while they 500. Backs the frontend's startup +
-    periodic connectivity banner (see the shell's health check in next/shell-status.js)."""
-    from resource_explorer.registry import ProjectRegistry
+    periodic connectivity banner (see the shell's health check in next/shell-status.js).
 
-    try:
-        registry = ProjectRegistry()
-        with registry._conn() as conn:
-            conn.execute("SELECT 1")
-    except Exception as exc:
-        return JSONResponse(
-            status_code=503,
-            content={"status": "error", "database": "unreachable", "detail": str(exc), "boot_id": _BOOT_ID},
-        )
-    return JSONResponse(content={"status": "ok", "database": "ok", "boot_id": _BOOT_ID})
+    The question is asked on a thread of its own, one at a time: this route runs on the web server's own thread, and
+    waiting there for a connection stops every other request."""
+    import asyncio
+    import concurrent.futures
+    import threading
+
+    global _ready_probe
+    if _ready_probe is None or _ready_probe.done():
+        _ready_probe = concurrent.futures.Future()
+        threading.Thread(target=_ask_database, args=(_ready_probe,), name="health-ready", daemon=True).start()
+    probe = _ready_probe
+    # Waited for in short steps, so that a probe that ends after the answer was given has no one left waiting on it.
+    until = asyncio.get_running_loop().time() + READY_SECONDS
+    while not probe.done() and asyncio.get_running_loop().time() < until:
+        await asyncio.sleep(0.01)
+    if not probe.done():
+        what, detail = "no answer", f"The database gave no answer within {READY_SECONDS:g} seconds, or every connection to it is in use."
+    elif (exc := probe.exception()) is not None:
+        what, detail = "unreachable", str(exc)
+    else:
+        return JSONResponse(content={"status": "ok", "database": "ok", "boot_id": _BOOT_ID})
+    return JSONResponse(status_code=503, content={"status": "error", "database": what, "detail": detail, "boot_id": _BOOT_ID})
 
 
 _NEXT_SHELL = _STATIC / "next" / "index.html"

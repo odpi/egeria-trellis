@@ -40,6 +40,7 @@ import contextlib
 import dataclasses
 import functools
 import logging
+import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -58,6 +59,15 @@ if TYPE_CHECKING:
     from resource_explorer.registry import ProjectRegistry
 
 log = logging.getLogger(__name__)
+
+#: The results each thread is reading now. A reader that comes back to itself never ends: every level catches the error
+#: of the one below and goes on to its next analysis.
+_READING = threading.local()
+
+
+class ReaderReadsItself(RuntimeError):
+    """A results reader asked, on its way to an answer, for its own result."""
+
 
 #: A run happened but covered only part of what the analysis owns. Its own
 #: state rather than a flag on `measured`: a partial result is usable, and
@@ -1660,7 +1670,16 @@ class FactLayer:
             reader = getattr(entry, "results_reader", None)
         if not callable(reader):
             return None
-        return reader(self._registry, slug) or {}
+        me = (id(self._registry), slug, analysis_id)
+        reading = _READING.__dict__.setdefault("now", set())
+        if me in reading:
+            log.error("the results reader of %s reads itself; stopped", analysis_id)
+            raise ReaderReadsItself(f"the results reader of {analysis_id} reads itself")
+        reading.add(me)
+        try:
+            return reader(self._registry, slug) or {}
+        finally:
+            reading.discard(me)
 
     @staticmethod
     def _state_for(value: dict, run: dict) -> str:

@@ -455,6 +455,9 @@ export function goesOutHtml(s) {
     const n = g.glossary_terms.count;
     parts.push(goesItem('data-goes-out="glossary_terms"', `${n} glossary term${n === 1 ? '' : 's'}`, 'saved', g.glossary_terms.word));
   }
+  if (g.columns) {
+    parts.push(`<span class="mr-s2 inline-block text-ink-muted" data-goes-out="columns">${esc(g.columns.words)}</span>`);
+  }
   if (g.match_again) {
     const n = g.match_again.count;
     parts.push(goesItem('data-goes-out="match_again"', `${n} data-class match${n === 1 ? '' : 'es'}`, 'saved', g.match_again.words), matchAgainHtml(g.match_again.words));

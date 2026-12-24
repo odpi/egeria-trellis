@@ -229,6 +229,16 @@ def test_a_later_run_that_could_not_check_everything_takes_nothing_away(db, monk
     assert Egeria(db, monkeypatch).press() == ("done", "1 glossary term in Egeria")
 
 
+def test_a_run_with_no_columns_read_no_glossary_and_takes_nothing_away(db, monkeypatch):
+    suggest(db, *TERMS)
+    say(db, EMAIL, "confirm")
+    monkeypatch.setattr(gt, "_now", lambda: "2099-01-01T00:00:00")
+    monkeypatch.setattr(gt, "_database_columns", lambda *a: [])
+    suggest(db, *TERMS)
+    r = gt.build_review(db, "database", SLUG)
+    assert len(r["items"]) == 2 and r["words"].startswith("No columns to compare yet") and gt.waiting(db, "database", SLUG) == 1
+
+
 def test_with_no_whole_read_yet_the_part_that_was_read_is_reviewed_and_said(db, monkeypatch):
     suggest(db, term("Email"), partial=True, reason="down")
     monkeypatch.setattr(gt, "_now", lambda: "2099-01-01T00:00:00")
@@ -336,6 +346,17 @@ def test_a_link_that_is_gone_is_nothing_to_withdraw(db, egeria):
     assert egeria.press() == ("done", "1 glossary term withdrawn") and egeria.expert.writes() == []
 
 
+def test_a_link_a_person_made_obsolete_after_our_withdrawal_stays_so(db, egeria):
+    egeria.press()
+    say(db, EMAIL, "reject")
+    egeria.press()
+    rel = next(iter(egeria.expert.rels.values()))
+    rel["props"][sa.STATUS] = "OBSOLETE"
+    say(db, EMAIL, "confirm")
+    egeria.press()
+    assert rel["props"][sa.STATUS] == "OBSOLETE" and "someone deprecated this link" in row(db, EMAIL)["egeria"]
+
+
 def test_a_column_whose_entry_is_gone_has_nothing_to_withdraw(db, egeria):
     egeria.press()
     say(db, EMAIL, "reject")
@@ -376,6 +397,39 @@ def test_a_steward_who_deprecated_resource_explorers_link_is_not_overruled(db, e
     rel["props"][sa.STATUS] = "DEPRECATED"
     assert egeria.press()[0] == "partly sent" and rel["props"][sa.STATUS] == "DEPRECATED"
     assert "someone deprecated this link" in row(db, EMAIL)["egeria"]
+
+
+@pytest.mark.parametrize("restore_fails_first", [False, True])
+def test_a_withdrawal_that_was_not_read_back_is_restored_by_a_new_confirm(db, egeria, restore_fails_first):
+    egeria.press()
+    (rel,) = egeria.expert.rels.values()
+    say(db, EMAIL, "reject")
+    read, asked = egeria.expert.get_relationship_by_guid, []
+
+    def second_read_fails(guid):
+        asked.append(guid)
+        if len(asked) == 2:
+            raise RuntimeError("read timed out")
+        return read(guid)
+    egeria.expert.get_relationship_by_guid = second_read_fails
+    assert egeria.press()[0] == "partly sent" and rel["props"][sa.STATUS] == "DEPRECATED"
+    say(db, EMAIL, "confirm")
+    if restore_fails_first:
+        def down(guid):
+            raise RuntimeError("down")
+        egeria.expert.get_relationship_by_guid = down
+        assert egeria.press()[0] == "partly sent"
+    egeria.expert.get_relationship_by_guid = read
+    egeria.press()
+    assert rel["props"][sa.STATUS] == "VALIDATED" and row(db, EMAIL)["egeria"] == "Linked to the column in Egeria"
+
+
+def test_a_link_that_was_never_made_is_not_called_withdrawn(db, egeria):
+    egeria.classifier.refuse = RuntimeError("no room")
+    assert egeria.press()[0] == "partly sent"
+    say(db, EMAIL, "reject")
+    assert egeria.press()[0] == "skipped" and row(db, EMAIL)["egeria"] == ""
+    assert not gt.has_work(db, "database", SLUG)
 
 
 def test_a_column_egeria_does_not_list_waits_and_goes_when_it_does(db, egeria):
@@ -474,7 +528,7 @@ def test_a_file_columns_term_is_an_annotation_on_the_files_entry(files):
     said = json.dumps(ann["body"])
     assert "people.csv" not in said and "/x/walkme" not in said and ME not in said and "Confirmed on" in p["explanation"] and "confidence" not in p
     assert files.links == [(ann["guid"], "df-people")]
-    assert files.words() == "Recorded on the file's entry in Egeria"
+    assert files.words() == "Noted on the file"
     assert gt.waiting(files.reg, "filesystem", "walkme") == 0
     assert files.press() == ("skipped", "nothing new") and len(files.fake.annotation_creates) == 1
 
@@ -483,7 +537,7 @@ def test_without_an_entry_for_the_file_the_report_names_it_by_its_relative_path(
     files.press()
     (ann,) = files.fake.annotations.values()
     assert json.loads(ann["body"]["properties"]["jsonProperties"])["file"] == "data/people.csv" and "/x/walkme" not in json.dumps(ann["body"])
-    assert files.words() == "Recorded in the report in Egeria, with the file's path" and files.links == []
+    assert files.words() == "Noted in the report, with the file's path" and files.links == []
     assert "::glossary_terms::" in files.fake.report_creates[0]
 
 

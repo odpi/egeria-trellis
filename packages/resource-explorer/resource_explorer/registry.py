@@ -17,6 +17,7 @@ from pathlib import Path
 from collections.abc import Callable, Collection
 from typing import Any, ClassVar, NamedTuple
 from sqlalchemy import create_engine
+from resource_explorer import pool_watch
 from resource_explorer.credential_check import run_login_failure
 from resource_explorer.survey_time import now_utc_iso
 
@@ -2447,7 +2448,8 @@ class ProjectRegistry:
                         # nowhere near a real ceiling.
                         engine = create_engine(
                             self.database_url, pool_pre_ping=True, pool_recycle=1800,
-                            pool_size=15, max_overflow=25,
+                            pool_size=15, max_overflow=25, poolclass=pool_watch.RegistryPool,
+                            connect_args=pool_watch.connect_args(self.database_url),
                         )
                         ProjectRegistry._pg_engine_cache[self.database_url] = engine
             self.engine = engine
@@ -2511,7 +2513,7 @@ class ProjectRegistry:
                 yield conn
             return
         is_postgres = self.database_url.startswith("postgresql")
-        raw_conn = self.engine.raw_connection()
+        raw_conn, held = pool_watch.take(self.engine)
         if not is_postgres:
             raw_conn.row_factory = sqlite3.Row
             raw_conn.execute("PRAGMA foreign_keys=ON")
@@ -2535,8 +2537,13 @@ class ProjectRegistry:
             raise
         finally:
             amb.open = False
-            _AMBIENT_TX.reset(token)
-            conn.close()
+            try:
+                _AMBIENT_TX.reset(token)
+            finally:
+                try:
+                    conn.close()
+                finally:
+                    pool_watch.returned(held)
 
     @contextmanager
     def _conn(self):
@@ -2554,7 +2561,7 @@ class ProjectRegistry:
             amb.conn.execute(f"RELEASE SAVEPOINT {sp}")
             return
         is_postgres = self.database_url.startswith("postgresql")
-        raw_conn = self.engine.raw_connection()
+        raw_conn, held = pool_watch.take(self.engine)
         if not is_postgres:
             raw_conn.row_factory = sqlite3.Row
             # SQLite ships with foreign-key enforcement OFF. Production is
@@ -2579,7 +2586,10 @@ class ProjectRegistry:
             yield conn
             conn.commit()
         finally:
-            conn.close()
+            try:
+                conn.close()
+            finally:
+                pool_watch.returned(held)
 
     def _add_author_column(self, conn, table_name: str) -> None:
         """Idempotent `author TEXT DEFAULT NULL` on a Curate table.

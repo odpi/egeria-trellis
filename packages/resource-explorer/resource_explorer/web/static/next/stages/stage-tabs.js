@@ -84,6 +84,7 @@ export const TAB_OF_SECTION = {
   'curate-fold-people': 'curate_describe',
   'curate-db-scope': 'curate_contents',
   'curate-fs-review': 'curate_structure',
+  'curate-db-structure': 'curate_structure',
 };
 
 export const tabOfSection = (sectionId) => TAB_OF_SECTION[sectionId] || null;
