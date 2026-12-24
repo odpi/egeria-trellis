@@ -152,7 +152,7 @@ import { mountFolderSurvey, reloadWhenFolderSurveySettles } from '/static/next/f
 // stage is active rather than one of the eight itself. See next/chat.js's
 // own header comment for the placement rule this follows and why it (unlike
 // rfa.js) imports state/esc/$ back from app.js.
-import { renderRail, renderRailScope, openQuestionTurn } from '/static/next/chat.js';
+import { renderRail, renderRailScope, openQuestionTurn, investigationChanged } from '/static/next/chat.js';
 import {
   ApiError,
   setDecisionRootSource,
@@ -3247,6 +3247,7 @@ export async function setInvestigation(slug) {
   }
   renderTopBar();
   renderSidebar();
+  investigationChanged();
 }
 
 /** Re-fetch the investigations list and repaint anything that shows it (the

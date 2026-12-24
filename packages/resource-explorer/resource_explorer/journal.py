@@ -167,7 +167,9 @@ class Journal:
 # one free-text note kept apart from the derived text. The pane's per-turn control and a confirmed chat proposal
 # both end in `write_turn_entry`, so they cannot write different rows for the same turn.
 
-NO_INVESTIGATION = "no investigation is open · choose one on the rail"
+NO_INVESTIGATION = "No investigation is chosen. Choose one under Investigation in the left panel, then ask again."
+#: The same in the words of turns stored before.
+_NO_INVESTIGATION_BEFORE = "no investigation is open · choose one on the rail"
 PROPOSAL_WORDS = "Add this turn to the investigation journal? [Add] [Not now]"
 NO_EARLIER_ANSWER = "There is no earlier answer in this chat to add."
 SIGN_IN_WORDS = "Sign in to write in the journal — an entry needs an author."
@@ -192,7 +194,8 @@ JOURNAL_VERB = re.compile(
 
 #: What the chat says when it only handled a journal request. A stored exchange carrying one of these answers is a
 #: journal exchange, never "this" (see `last_turn_exchange`).
-SERVICE_ANSWERS = (PROPOSAL_WORDS, SAVED_WORDS, ALREADY_WORDS, NO_EARLIER_ANSWER, SIGN_IN_WORDS, NO_INVESTIGATION)
+SERVICE_ANSWERS = (PROPOSAL_WORDS, SAVED_WORDS, ALREADY_WORDS, NO_EARLIER_ANSWER, SIGN_IN_WORDS, NO_INVESTIGATION,
+                   _NO_INVESTIGATION_BEFORE)
 
 
 def is_journal_request(query: str) -> bool:
