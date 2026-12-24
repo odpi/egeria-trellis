@@ -155,6 +155,8 @@ RUN chmod +x /usr/local/bin/entrypoint.sh
 # config; the arbitrary UID has no passwd entry, so HOME is set explicitly), and the model cache. Compose and
 # docker run keep running as trellis (1000:1000) unchanged.
 ENV HOME=/home/trellis
+# Where the app keeps the sign-in key it makes when TRELLIS_JWT_SECRET is not set: on the data volume.
+ENV TRELLIS_KEY_DIR=/app/data/keys
 RUN mkdir -p /app/data /home/trellis/.cache \
     && chown -R trellis:0 /app/data /home/trellis \
     && chmod -R g=u /app/data /home/trellis \

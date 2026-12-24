@@ -288,13 +288,6 @@ def run_a2a(
             "only; never set this where the port is reachable by anything you "
             "would not hand an Egeria login to."
         )
-    elif not settings.auth_configured:
-        log.warning(
-            "No RE_JWT_SECRET/TRELLIS_JWT_SECRET is set — trellis app JWTs "
-            "cannot be verified, so this service accepts only raw Egeria "
-            "bearer tokens validated against %s.",
-            settings.egeria_platform_url or "(no Egeria configured)",
-        )
 
     app = build_app(host=host, port=port, settings=settings)
 
