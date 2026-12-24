@@ -68,7 +68,8 @@ function anotherHtml() {
         ${field('data-login-name maxlength="60"', 'text', 'name of the login', 'name, such as Payroll')}
         ${field('data-login-purpose maxlength="200"', 'text', 'what it is for (optional)')}
       </div>
-      <div>Only you can use it until you share it. It is tested first, and not saved if the database refuses it.</div>
+      <div>Only you can use it until you share it. Its name and its user are shown beside the results it makes, never the
+        password. It is tested first, and not saved if the database refuses it.</div>
       <div data-login-key-warning class="text-state-warn"></div>
     </div>
   </div>`;

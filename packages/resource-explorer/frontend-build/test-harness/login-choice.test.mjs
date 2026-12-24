@@ -84,7 +84,7 @@ test('another login can be saved as one\'s own and used; the password leaves the
   const { d, $, got, pick, type, go } = await open();
   pick('another'); type();
   $('input[name="login-keep"][value="save"]').click();
-  assert.match(text($('[data-login-save]')), /Only you can use it until you share it\..*no encryption key set/);
+  assert.match(text($('[data-login-save]')), /Only you can use it until you share it\. Its name and its user are shown beside the results it makes, never the password\..*no encryption key set/);
   $('[data-login-name]').value = 'Month end';
   await go();
   assert.deepEqual(changes(), [{ url: '/api/databases/shop/logins', method: 'POST', body: { name: 'Month end', user: 'dana', password: PW, purpose: '' } }]);
