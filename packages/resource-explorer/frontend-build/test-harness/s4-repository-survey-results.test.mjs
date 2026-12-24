@@ -12,7 +12,7 @@ async function until(ok) { for (let i = 0; i < 200 && !ok(); i += 1) await wait(
 const A = (analysis_id) => ({ analysis_id, name: `Name of ${analysis_id}` });
 const STEP = (name, own, also = [], last_ran_at = '') => ({ qualified_name: `S::${name}`, display_name: name, re_analysis_step: `repo_${name}`, analyses: { own, also }, last_ran_at });
 const SURVEY = { qualified_name: 'GovActionProcess::RepoAssessmentSurvey', display_name: 'Assessment Survey', survey_kind: 'assessment', description: 'The scored pass.', steps: [
-  STEP('Git statistics', [], [], '2026-12-20T10:00:00Z'), STEP('Homepage', []),
+  STEP('Scan — Repo Git statistics', [], [], '2026-12-20T10:00:00Z'), STEP('Homepage', []),
   STEP('Security', [A('security_scan')]), STEP('CI quality', [A('ci_quality')]),
   STEP('Documentation', [A('documentation_coverage')]), STEP('Text index', [], [A('rag_ingestion')])] };
 const FOLDED = { qualified_name: 'GovActionProcess::RepoComplianceSurvey', display_name: 'Compliance Survey', survey_kind: 'assessment', steps: [] };
@@ -59,8 +59,8 @@ test('the survey is on top, and every board is one whole row under it with the s
     assert.deepEqual([...card(root, b.id).querySelectorAll('[data-measure]')].map((n) => n.dataset.measure).filter((x, i, l) => l.indexOf(x) === i).sort(), [...b.analysis_ids].sort(), `${b.id}: every analysis on it`);
   }
   const from = [...root.querySelectorAll('[data-board-from]')].map(norm);
-  assert.deepEqual(from, ['From this survey: Security, CI quality · not from this survey: Name of cve_scan', 'From this survey: Documentation',
-    'This survey does not feed it · not from this survey: Name of maturity']);
+  assert.deepEqual(from, ['From this survey: Name of security_scan, Name of ci_quality · not from this survey: Name of cve_scan', 'From this survey: Name of documentation_coverage',
+    'Not from this survey: Name of maturity']);
   assert.match(norm(root.querySelector('#by-analysis-contents')), /^3 results shown here · 3 ran/);
 });
 

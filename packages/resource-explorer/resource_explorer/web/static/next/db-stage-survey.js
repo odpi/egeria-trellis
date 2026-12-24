@@ -37,7 +37,7 @@ const STEP_WORDS = {
   postgres_nested_columns: 'Columns that hold nested data',
 };
 const stepWords = (s) => STEP_WORDS[s.re_analysis_step]
-  || String(s.display_name || s.qualified_name || '').split(' — ').pop();
+  || String(s.display_name || s.qualified_name || '').split(' — ').pop().replace(/^Repo (?=\S)/, '');
 
 export const OTHER_WORDS = {
   single: 'Steps with one result each',
@@ -69,8 +69,8 @@ export function groupBySteps(survey, boards) {
   return groups;
 }
 
-/** A repository's boards in their own order, each with `from`: the survey's steps that feed it, and the analyses on it that the
- *  survey does not run. Then what the survey runs that is on no board here: `also` (results of other stages, or with no board)
+/** A repository's boards in their own order, each with `from`: the survey's steps that feed it, each by the name of the analysis
+ *  it runs (the name used everywhere else on the page), and the analyses on it that the survey does not run. Then what the survey runs that is on no board here: `also` (results of other stages, or with no board)
  *  and `quiet` (steps with no result of their own: only that they ran, and when). `nameOf(analysis_id)` gives a name. */
 export function boardsWithSteps(survey, boards, nameOf = (id) => id) {
   const steps = (survey && survey.steps) || [];
@@ -82,15 +82,15 @@ export function boardsWithSteps(survey, boards, nameOf = (id) => id) {
     title: '', also: [...also.values()],
     quiet: steps.filter((s) => !fedBy(s).length).map((s) => ({ name: stepWords(s), at: s.last_ran_at || '' })),
     boards: boards.map((b) => ({ ...b, from: survey ? {
-      steps: steps.filter((s) => fedBy(s).some((a) => (b.analysis_ids || []).includes(a.analysis_id))).map(stepWords),
+      steps: [...new Set(steps.flatMap(fedBy).filter((a) => (b.analysis_ids || []).includes(a.analysis_id)).map((a) => a.name || a.analysis_id))],
       outside: (b.analysis_ids || []).filter((id) => !run.has(id)).map(nameOf),
     } : null })),
   }];
 }
 
 const fromHtml = (f) => (f ? `<div class="mb-s2 max-w-[80ch] text-provenance text-ink-muted" data-board-from>${
-  f.steps.length ? `From this survey: ${esc(f.steps.join(', '))}` : 'This survey does not feed it'}${
-  f.outside.length ? ` · not from this survey: ${esc(f.outside.join(', '))}` : ''}</div>` : '');
+  [f.steps.length ? `From this survey: ${esc(f.steps.join(', '))}` : '',
+    f.outside.length ? `${f.steps.length ? 'not' : 'Not'} from this survey: ${esc(f.outside.join(', '))}` : ''].filter(Boolean).join(' · ')}</div>` : '');
 const quietHtml = (quiet, when) => (quiet.length ? `<div class="mt-s2 max-w-[80ch] text-provenance text-ink-muted" data-quiet-steps>The survey also runs steps
   with no result of their own: ${quiet.map((q) => `${esc(q.name)} (${q.at ? `ran ${esc(when(q.at))}` : 'no run recorded'})`).join(', ')}</div>` : '');
 
