@@ -83,7 +83,7 @@ class TestDbChangeRatesComparator:
     def test_no_snapshots_is_not_established_and_not_changed(self, tmp_path):
         registry = _registry(tmp_path)
         result = detect_database_change(registry, "coco_ods", "db_change_rates")
-        assert result == ChangeResult(changed=False, established=False, summary=result.summary)
+        assert result == ChangeResult(changed=False, established=False, summary=result.summary, reason="insufficient_history")
         assert not result.changed
         assert not result.established
 

@@ -91,6 +91,7 @@ def _compare_change_rates(registry, slug: str) -> ChangeResult:
             changed=False,
             established=False,
             summary=result.get("explanation", result.get("reason", "")),
+            reason=result.get("reason", ""),
         )
 
     active_tables = [e for e in result["per_table"] if e.get("change") == "active"]
@@ -141,6 +142,7 @@ def _compare_schema_diff(registry, slug: str) -> ChangeResult:
             changed=False,
             established=False,
             summary=result.get("explanation", result.get("reason", "")),
+            reason=result.get("reason", ""),
         )
 
     changed = bool(result["columns_added"] or result["columns_dropped"] or result["columns_retyped"])
@@ -166,6 +168,7 @@ def _compare_grant_change(registry, slug: str) -> ChangeResult:
             changed=False,
             established=False,
             summary=result.get("explanation", result.get("reason", "")),
+            reason=result.get("reason", ""),
         )
 
     changed = bool(result["grants_added"] or result["grants_revoked"])
