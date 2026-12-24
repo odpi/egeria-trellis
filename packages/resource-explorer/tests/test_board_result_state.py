@@ -113,3 +113,37 @@ def test_a_step_with_no_results_view_is_its_own_state_not_a_missing_board(make):
     _survey(reg, AFTER_STORE, [("postgres_schema_and_stats", "ok")])
     b = _board(reg, "nested_column_profile")
     assert b["result_state"] == "no_results_view" and b["has_results"] is False
+
+
+def _own_run(reg, ts, step):
+    """The row one analysis leaves when it is run on its own (`run_synthetic_step`)."""
+    reg.write_activity(ActivityEntry(
+        id=f"o-{ts}", ts=ts, operation="survey", intent="discovery", entity_type="database", entity_slug="mydb",
+        detail=json.dumps({"survey_definition_ref": f"synthetic::database::mydb::{step}", "process_guid": "", "steps": [
+            {"step": f"synthetic::database::mydb::{step}", "re_analysis_step": step, "status": "ok"}]})))
+
+
+def test_one_analysis_run_on_its_own_is_not_the_last_survey(make):
+    reg = make(AFTER_STORE)
+    _survey(reg, AFTER_STORE, [("postgres_column_profile", "ok")])
+    _own_run(reg, "2026-10-20T20:00:00+00:00", "glossary_term_suggestions")
+    assert analysis_mod._latest_survey_record(reg, "database", "mydb")["ts"] == AFTER_STORE
+    assert _board(reg, "data_class_match")["result_state"] == "ran_no_rows", "the survey did run its step"
+
+
+def test_only_an_analysis_run_on_its_own_leaves_the_others_never_run(make):
+    reg = make("")
+    _own_run(reg, AFTER_STORE, "glossary_term_suggestions")
+    assert _board(reg, "data_class_match")["result_state"] == "never_surveyed"
+
+
+def test_a_publish_is_not_the_last_survey(make):
+    """The walk of 2026-12-24: the survey, then one analysis on its own, then Publish. The publish's row has no step
+    list, so the analysis run just before it was read as the steps of "the last survey"."""
+    reg = make(AFTER_STORE)
+    _survey(reg, AFTER_STORE, [("postgres_column_profile", "ok")])
+    _own_run(reg, "2026-10-20T20:00:00+00:00", "glossary_term_suggestions")
+    reg.write_activity(ActivityEntry(id="p", ts="2026-10-20T20:05:00+00:00", operation="survey", intent="curate",
+                                     entity_type="database", entity_slug="mydb", detail=json.dumps({"_runner": {"pid": 1}})))
+    assert analysis_mod._latest_survey_record(reg, "database", "mydb")["ts"] == AFTER_STORE
+    assert _board(reg, "data_class_match")["result_state"] == "ran_no_rows"

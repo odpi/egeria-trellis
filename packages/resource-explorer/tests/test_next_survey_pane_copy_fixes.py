@@ -83,7 +83,7 @@ class TestEmptyStateCopyDoesNotBlameTheResource:
 
     def test_the_new_body_explains_survey_definitions_bundle_analyses(self):
         src = _load_survey_pane_source()
-        assert "The analyses below still run individually" in src
+        assert "Each analysis still runs on its own" in src
         assert "a Survey Definition only bundles them into an" in src
         assert "The adapter registered none for this technology type." not in src
 

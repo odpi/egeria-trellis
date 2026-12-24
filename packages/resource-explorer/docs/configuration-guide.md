@@ -867,7 +867,7 @@ The `resource-explorer` command has more; `resource-explorer --help` lists them 
 | `survey`, `survey-definition` | Run a survey, or run a Survey Definition. |
 | `database …`, `filesystem …` | Register and survey databases and file systems, including their sampling settings. |
 | `group …`, `aliases …` | Group related resources; manage name aliases. |
-| `registry …`, `repair …` | Registry records; repair a repository's registration (rename, URL, collection, investigation membership). |
+| `registry …`, `repair …` | Registry records; repair a repository's registration (rename, URL, collection, investigation membership); `repair update-surveys` updates the surveys in Egeria after an upgrade (see "Upgrading"). |
 | `egeria-reset`, `egeria-recheck`, `egeria-reports` | Clear a project's cached Egeria ids after an Egeria reset; check every cached Egeria id against Egeria; show a project's latest survey annotations. |
 | `prefect …` | Prefect flows, workers and deployments. |
 | `export-resources`, `import-resources` | Export or import the resource inventory. |
@@ -1360,10 +1360,22 @@ Visit `http://localhost:6006` to see LLM traces, token usage, and agent spans. I
    uv run --package resource-explorer resource-explorer web   # the tables are updated at the first start
    ```
 
+8. Update the surveys in Egeria. Resource Explorer keeps its surveys there, and an Egeria that kept its data has the
+   older ones: until you update them, new steps don't run and new surveys aren't offered.
+
+   ```bash
+   uv run --package resource-explorer resource-explorer repair update-surveys --check   # says what is missing; writes nothing
+   uv run --package resource-explorer resource-explorer repair update-surveys
+   ```
+
+   It writes to Egeria as Resource Explorer's service account, and sends only what is missing, so running it again is
+   safe. Run it once for each Egeria, not once for each Resource Explorer that uses it. The web process sees the change
+   within about five minutes.
+
 **Going back.** Stop the web and worker processes, and leave them stopped. If you moved saved logins, put them back with
 the second set of commands under "Copying the saved logins", and remove the key from the settings. Then check out the
 older version, run `uv sync` and start it. It was tried from 6.4 back to the 6.3 Tech Preview: 6.3 works
-with the tables that 6.4 added.
+with the tables that 6.4 added. Surveys updated in step 8 stay updated in Egeria.
 
 The registry schema uses `CREATE TABLE IF NOT EXISTS` guards — new tables are added transparently. No manual migration steps are needed for additive changes.
 

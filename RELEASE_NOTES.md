@@ -117,6 +117,10 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
   publish it. After the upgrade, a file system or database that is already published offers the results its report doesn't
   hold yet. Look through the list before you press Publish, and choose **Keep in RE** for what should stay. Choices made
   earlier are kept.
+- **Update the surveys in Egeria after you upgrade**, if your Egeria kept its data. Resource Explorer keeps its surveys in
+  Egeria, and the older ones don't have the new steps: Glossary Term Suggestions doesn't run with the Analysis survey, and
+  the Database Discovery survey isn't offered. Run `resource-explorer repair update-surveys --check` to see what is
+  missing, then the same command without `--check`. Until then, each survey says which steps it leaves out.
 - **pyegeria 6.3.18 or later is required** by Resource Explorer, Egeria Advisor and Studio. Run `uv sync` from the
   workspace root.
 - **Publish Lakehouse and BIDS layouts again** if you published them with an earlier pyegeria. On the file system's

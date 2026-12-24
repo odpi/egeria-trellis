@@ -97,7 +97,7 @@ configureLook({ recordUrl: '/api/activity/look-change', feedback: true });
 import { coverageHtml } from '/static/next/stages/curate-coverage.js';
 // Stage-specific leading tabs (Brief S0, dormant): the gate and ids are a leaf module, the label counts and the
 // running-commit line need `state`.
-import { boardsWithSteps, groupBySteps, mainSurvey, noMainSurveyHtml, stepGroupHtml } from '/static/next/db-stage-survey.js';
+import { behindHtml, boardsWithSteps, groupBySteps, mainSurvey, noMainSurveyHtml, stepGroupHtml, stepsInEgeria } from '/static/next/db-stage-survey.js';
 import { STAGE_TAB_ENTRIES, STAGE_TAB_IDS, isStageTabId, stageTabsOn, stageTabIds, surveyHoldsResults, tabThatHolds, JOINED_LABEL } from '/static/next/stages/stage-tabs.js';
 import { tabCountsHtml, commitLineHtml, currentCommitLine, bindCommitLine, paintTabSummaries } from '/static/next/stages/curate-tabs.js';
 import { RESULT_GLYPH } from '/static/next/fs-step-results.js';
@@ -171,7 +171,7 @@ import {
   getNativeSurveys,
   listSurveyDefinitions,
   getAnalysesIndex,
-  getSurveyDashboards,
+  getSurveyDashboards, getDatabaseReview, getGlossaryReview,
   listSurveyResultBoards,
   getCurationCoverage,
   runSurveyDefinition,
@@ -3582,6 +3582,16 @@ export function openCurateStage() {
   return openCurate({ tab: 'curate_describe' });
 }
 
+/** Go to a stage's Survey & Results: what a page that shows a result sends a person to when the result has not been made. */
+export function openStageSurvey(stage) {
+  leaveStart();
+  state.stage = stage;
+  state.subTab = 'survey';
+  writeUrl();
+  renderIntentNav();
+  return loadPane();
+}
+
 /** Go to Curate, on a tab and optionally a section. While the stage-tabs gate is off for this kind the tab is
  *  ignored and Curate opens as it always has (on the Questions frame); with it on, an unknown tab opens tab 1.
  *  A section is jumped to once the pane is drawn (jumpToCurateSection queues it if the plan is still loading). */
@@ -5897,7 +5907,11 @@ export function bindSurveyRowActions(el, all, slug) {
  *  credentials for this run"), so the word ends in an ellipsis, the opener cue every other dialog
  *  opener uses; "Re-run →" stays on the analyses rows below, whose button runs at once (brief
  *  section 8: same word, same effect). */
-export const DEFINITION_RUN_WORD = (c) => (c.last_run_at ? 'Re-run…' : 'Run…');
+export const DEFINITION_RUN_WORD = (c) => {      // the results under a survey have their own Run: this one says that it runs them all
+  const n = stepsInEgeria(c).length;
+  const what = n < 2 ? '' : n === (c.steps || []).length ? ` all ${n} steps` : ` ${n} steps`;
+  return `${c.last_run_at ? 'Re-run' : 'Run'}${what}…`;
+};
 
 /** "runs 5 analyses" beside the step count (brief section 9): every analysis its steps produce, another stage's included,
  *  since each of those says on its own row that it also runs with this survey. From the definition's own steps mapped
@@ -5928,6 +5942,7 @@ function definitionRunBlockHtml(c) {
 export function surveyRowHtml(c) {
   // null: not known (the definition could not be read, and the catalog gave no count). Never "0 steps".
   const steps = (c.steps || []).length || (c.step_count ?? null);
+  const runs = stepsInEgeria(c).length;            // fewer than `steps` when Egeria's copy of the survey is older
   const produces = producesTypes(c);
   // One survey definition is one card (PLAN-CARDS-AND-TILES.md): the title and the step count in the header, the
   // buttons at the top right, the run line and the rest in the body, the definition's name and history as the footer.
@@ -5944,7 +5959,7 @@ export function surveyRowHtml(c) {
     attrs: `data-def-row="${esc(c.qualified_name || '')}"`,
     title: esc(c.display_name || c.qualified_name),
     meta: `<span class="tnum">${steps === null ? (c.error ? 'its steps could not be read' : 'step count not known')
-      : `${steps} step${steps === 1 ? '' : 's'}`}${
+      : `${(c.steps || []).length && runs < steps ? `${runs} of ` : ''}${steps} step${steps === 1 ? '' : 's'}${(c.steps || []).length && runs < steps ? ' in this Egeria' : ''}`}${
       // Point 2 (SPEC-THE-STAGE-PAGE.md): the axis tiering itself turns on --
       // "4 steps · 2 fetch" beside "7 steps · none fetch" reads as peers with
       // one that fetches twice and one that doesn't. `fetch_steps` is not on
@@ -5955,6 +5970,7 @@ export function surveyRowHtml(c) {
     body: `<div data-def-text class="min-w-0">
       ${c.description ? `<div class="text-caveat text-ink-muted">${esc(onePurpose(c.description))}</div>` : ''}
       ${c.no_catalog_question ? `<div data-def-no-question class="mt-[2px] text-provenance text-ink-muted"><span class="font-glyph" aria-hidden="true">${GLYPH_STATES.undecided_count.glyph}</span> ${esc(c.no_catalog_question)}</div>` : ''}
+      ${behindHtml(c)}
       ${engineNoteHtml(c)}
       ${definitionRunBlockHtml(c)}
       ${coordinatedRunShown(c) ? '' : `<div class="tnum mt-[2px] text-caveat">${lastRunHtml(c)}${notRunHtml(c)}</div>`}
@@ -6558,14 +6574,16 @@ export async function loadSurveyPane() {
   const fsFold = state.resourceType === 'filesystem';
   const moreKey = rowsJoined ? ROWS_SURVEY_MORE_KEY : SURVEY_MORE_KEY;
   const folded = fsFold || rowsJoined;
-  const foldOpen = folded && (() => { try { return localStorage.getItem(moreKey) === '1'; } catch { return false; } })();
+  const kept = (key) => { try { return localStorage.getItem(key) === '1'; } catch { return false; } };
+  const foldOpen = folded && kept(moreKey);
   const noteHtml = `<div id="survey-note" class="mt-s3 text-caveat text-ink">${launchNoteHtml(slug)}</div>`;
   const top = rowsJoined ? `<div data-stage-survey>${main ? surveyRowHtml(main) : noMainSurveyHtml(state.stage, data.unchecked_definitions, state.resourceType)}</div>
     ${noteHtml}${STAGE_RESULTS_HOSTS}` : '<div data-fs-folder-survey-host="1"></div>';
   const foldStart = folded ? `
     ${top}
-    <details class="mt-s4 border-t border-rule pt-s2" data-survey-more ${foldOpen ? 'open' : ''}>
-      <summary class="cursor-pointer text-caps uppercase tracking-caps text-ink-muted">${esc(surveyMoreWords(all.length - (main ? 1 : 0), !!main))}</summary>` : '';
+    <details class="mt-s4 border-t border-rule pt-s2" data-survey-more="${esc(moreKey)}" ${foldOpen ? 'open' : ''}>
+      <summary class="cursor-pointer text-caps uppercase tracking-caps text-ink-muted">${esc(rowsJoined ? otherSurveysWords(all.length - (main ? 1 : 0), !!main)
+    : surveyMoreWords(all.length))}</summary>${rowsJoined ? `<p class="m-0 mt-s1 max-w-[80ch] text-caveat text-ink-muted" data-fold-help>${OTHER_SURVEYS_HELP}</p>` : ''}` : '';
   const foldEnd = folded ? '</details>' : '';
   const definitionsHead = `<div class="mb-s3 flex flex-wrap items-baseline gap-s3">
       <span class="text-caps uppercase tracking-caps text-ink-muted">Survey definitions ·
@@ -6619,10 +6637,14 @@ export async function loadSurveyPane() {
 
     ${!all.length ? paneNoteHtml(
         `No Survey Definitions have been authored for ${data.technology_type || 'this technology'} yet`,
-        'The analyses below still run individually; a Survey Definition only bundles them into an '
+        'Each analysis still runs on its own; a Survey Definition only bundles them into an '
         + 'Egeria-launchable process.') : ''}
     ${rowsJoined ? '' : noteHtml}
 
+    ${rowsJoined ? `${foldEnd}
+    <details class="mt-s4 border-t border-rule pt-s2" data-survey-more="${ROWS_ANALYSES_KEY}" ${kept(ROWS_ANALYSES_KEY) ? 'open' : ''}>
+      <summary class="cursor-pointer text-caps uppercase tracking-caps text-ink-muted">${EVERY_ANALYSIS_WORDS}</summary>
+      <p class="m-0 mt-s1 max-w-[80ch] text-caveat text-ink-muted" data-fold-help>${EVERY_ANALYSIS_HELP}</p>` : ''}
     <div class="mt-s5 border-t border-rule-strong pt-s3" id="analyses-index-section">
       <div class="text-caveat text-ink-muted">Reading the analyses…</div>
     </div>
@@ -6630,9 +6652,9 @@ export async function loadSurveyPane() {
   if (results) results.place(main);
   placeLaunchNote();
   bindSubTabs();
-  el.querySelector('[data-survey-more]')?.addEventListener('toggle', (ev) => {
-    try { localStorage.setItem(moreKey, ev.currentTarget.open ? '1' : '0'); } catch { /* not remembered */ }
-  });
+  el.querySelectorAll('[data-survey-more]').forEach((d) => d.addEventListener('toggle', (ev) => {
+    try { localStorage.setItem(d.dataset.surveyMore, ev.currentTarget.open ? '1' : '0'); } catch { /* not remembered */ }
+  }));
 
   bindNativeSurveysPane(el, slug, nativeRes, () => loadSurveyPane());
   followRunningDefinitions(all, slug);
@@ -6686,11 +6708,24 @@ function startStageResults(slug, stage) {
   let reread = () => {};             // before the first draw there is nothing old on screen
   const nameOf = (id) => (state.analyses || []).find((a) => a.id === id)?.name || id;
   const repo = state.resourceType === 'repo';
+  /** The other surveys that run an analysis, by name: known once the analyses list has been read. */
+  const elsewhere = (id) => {
+    const d = stageResults?.rows.get(id)?.definitions || {};
+    return [...(d.runs_in || []), ...(d.also_in || [])].map((x) => x.display_name);
+  };
   drawBoards({ slug, stage, entityType: apiEntityType(state.resourceType), live,
-    group: (boards) => (repo ? boardsWithSteps(survey, boards, nameOf) : groupBySteps(survey, boards)),
+    group: (boards) => (repo ? boardsWithSteps(survey, boards, nameOf) : groupBySteps(survey, boards, elsewhere)),
     onDrawn: (paint, again) => { repaint = paint; reread = again; } });
   stageResults = {
     live,
+    /** The analyses list's rows by id, the word of each press under way, and the two presses (set when the list is drawn). */
+    rows: new Map(),
+    going: new Map(),
+    failed: (id) => state.analysisRunFailures.get(`${slug}|${id}`) || '',
+    run: () => {},
+    login: () => {},
+    repaint: () => repaint(),
+    say(id, words) { if (words) this.going.set(id, words); else this.going.delete(id); repaint(); },
     /** A run ended: read every row again, `first` before the others (one step feeds several, and some are worked out from others). */
     reread: (first) => reread(first),
     place(s) {
@@ -6704,9 +6739,18 @@ function startStageResults(slug, stage) {
 
 /** T71-6 wording (f): the file-system Survey & analyses fold, remembered for this viewer. */
 const SURVEY_MORE_KEY = 're-next.fsSurveyMore';
-const ROWS_SURVEY_MORE_KEY = 're-next.dbSurveyMore';
-export const surveyMoreWords = (defs, others = false) => (others && !defs ? "Egeria's own surveys and the analyses"
-  : `Egeria's own surveys, ${defs ? `${defs} ${others ? 'other ' : ''}Survey Definition${defs === 1 ? '' : 's'}` : 'Survey Definitions'} and the analyses`);
+const ROWS_SURVEY_MORE_KEY = 're-next.otherSurveys';
+const ROWS_ANALYSES_KEY = 're-next.everyAnalysis';
+export const surveyMoreWords = (defs) =>
+  `Egeria's own surveys, ${defs ? `${defs} Survey Definition${defs === 1 ? '' : 's'}` : 'Survey Definitions'} and the analyses`;
+/** The two folds under a database's or a repository's results, each with a line that says what it is for. */
+export const otherSurveysWords = (defs, others = true) => (defs
+  ? `Egeria's own surveys, and ${defs} ${others ? 'other ' : ''}survey${defs === 1 ? '' : 's'} of Resource Explorer` : "Egeria's own surveys");
+const OTHER_SURVEYS_HELP = `Surveys that Egeria runs itself, and Resource Explorer's surveys beside this stage's own. The results above
+  don't need them.`;
+const EVERY_ANALYSIS_WORDS = 'Every analysis, one by one';
+const EVERY_ANALYSIS_HELP = `The analyses behind the results above, and those of the other stages: what each costs, which questions it
+  answers, and a run with another login.`;
 
 /* ── Survey & analyses: the analyses half (SPEC-THE-STAGE-PAGE.md, points
  * 1-3, "AnalysesIndex") ────────────────────────────────────────────────────
@@ -7110,7 +7154,13 @@ async function renderAnalysesIndexSection(slug, stage) {
     subresToggle.textContent = opening ? '🗂 select & publish ▲' : '🗂 select & publish';
     if (opening) await mountSubResourcePanel(slug, subresPanel);
   });
+  const results = stageResults?.live() ? stageResults : null;
   const startRun = async (b, aid, credential = null, force = false) => {
+    if (results?.going.has(aid)) return;                 // pressed on the result row and here: one run
+    results?.say(aid, 'Queueing\u2026');
+    try { await runOne(b, aid, credential, force); } finally { results?.say(aid, ''); }
+  };
+  const runOne = async (b, aid, credential, force) => {
     const errEl = host.querySelector(`[data-analysis-run-error="${CSS.escape(aid)}"]`);
     if (errEl) { errEl.classList.add('hidden'); errEl.textContent = ''; }
     b.disabled = true;
@@ -7136,13 +7186,16 @@ async function renderAnalysesIndexSection(slug, stage) {
       // once so a slow run's real state (whatever it reaches) is on screen
       // instead of the stale pre-run row.
       b.textContent = 'Running…';
+      results?.say(aid, 'Running\u2026');
       const failKey = `${slug}|${aid}`;
       state.analysisRunFailures.delete(failKey);
       try {
         const finished = await pollActivity(started.activity_id, {
           onTick: (e) => {
             const s = (e?.status || '').toLowerCase();
-            b.textContent = s === 'queued' || s === 'pending' ? 'Queued…' : 'Running…';
+            const words = s === 'queued' || s === 'pending' ? 'Queued…' : 'Running…';
+            b.textContent = words;
+            if (results && results.going.get(aid) !== words) results.say(aid, words);
           },
         });
         // pollActivity resolves with the finished row whatever it ended as;
@@ -7172,8 +7225,16 @@ async function renderAnalysesIndexSection(slug, stage) {
       // "the button works but doesn't do anything", because Queueing… reverts
       // to run → the instant the request fails, with nothing else on screen.
       if (errEl) { errEl.textContent = msg; errEl.classList.remove('hidden'); }
+      if (results) state.analysisRunFailures.set(`${slug}|${aid}`, msg);
     }
   };
+  if (results) {
+    results.rows = new Map(rows.map((r) => [r.analysis_id, r]));
+    const inList = (attr, aid) => host.querySelector(`[${attr}="${CSS.escape(aid)}"]`);
+    results.run = (aid) => { const b = inList('data-analysis-run', aid); if (b) startRun(b, aid); };
+    results.login = (aid) => inList('data-analysis-login', aid)?.click();
+    results.repaint();
+  }
   host.querySelectorAll('[data-analysis-run]').forEach((b) => b.addEventListener('click', () =>
     startRun(b, b.dataset.analysisRun)));
   host.querySelectorAll('[data-analysis-override]').forEach((b) => b.addEventListener('click', () => {
@@ -9248,7 +9309,7 @@ export function boardRunWords(board) {
 /** One card's body -- headline first, description collapsed, findings,
  *  grouped COUNTS, and (REPLY §2's card-anatomy) a band boundary rather
  *  than a box: space above, a strong top rule, name-size heading. */
-export function byAnalysisCardHtml(slug, boardId, catalogTitle, catalogDescription, entry, disagreeing, defaultOpen, asRow = false, early = '') {
+export function byAnalysisCardHtml(slug, boardId, catalogTitle, catalogDescription, entry, disagreeing, defaultOpen, asRow = false, early = '', extra = {}) {
   const board = entry.status === 'done' ? entry.board : null;
   // A row remembers on its own: By analysis opened its first card unasked, and that was remembered as a choice.
   const open = byAnalysisCardOpen(slug, asRow ? `row:${boardId}` : boardId, defaultOpen);
@@ -9281,6 +9342,7 @@ export function byAnalysisCardHtml(slug, boardId, catalogTitle, catalogDescripti
         ${closedLine ? `<span data-card-summary-line title="${esc(closedLine)}"
           class="min-w-0 max-w-[60ch] flex-1 truncate text-caveat text-ink-muted group-open:hidden">${esc(closedLine)}</span>` : ''}
         <span class="ml-auto text-provenance text-ink-muted">${esc(runWhen)}${board && board.made_with ? ` <span data-made-with>· ${madeWithHtml(board.made_with)}</span>` : ''}</span>
+        ${extra.run || ''}${extra.review || ''}
       </summary>
       <div class="mt-s2 max-w-[70ch] text-answer text-ink">${headline}</div>
       ${catalogDescription ? `
@@ -9295,6 +9357,33 @@ export function byAnalysisCardHtml(slug, boardId, catalogTitle, catalogDescripti
       ${board ? boardCountsHtml(board, disagreeing) : ''}
       ${diagramHtml}
     </details>`;
+}
+
+/** The Run of one result row, from its row in the analyses list: the same press, so a result can be run where it is shown.
+ *  `row` null (the list has not been read): nothing. `going` is the word of a press under way, `failed` why one did not end well. */
+export function resultRunHtml(row, going = '', failed = '') {
+  if (!row || analysisNoRunHtml(row)) return '';
+  const off = going || !row.runnable;
+  const login = going ? '' : loginFailureHtml(row.last_run_login_failure, `data-result-login="${esc(row.analysis_id)}"`);
+  return `<button type="button" data-result-run="${esc(row.analysis_id)}" ${off ? 'disabled' : ''} title="${esc(row.runnable ? analysisRunTitle() : row.runnable_reason || '')}"
+      class="shrink-0 rounded-sm border bg-transparent px-2 py-[1px] text-caveat ${off ? 'cursor-not-allowed border-rule-strong text-ink-muted' : 'cursor-pointer border-accent text-accent-ink'}"
+      >${esc(going || `${row.last_run_at ? 'Re-run' : 'Run'} \u2192`)}</button>${
+    login || (failed && !going ? `<span data-result-run-failed role="alert" class="w-full text-provenance text-state-warn">${esc(failed)}</span>` : '')}`;
+}
+
+/** The results a person confirms on Curate, under Structure, and how to read what is waiting there. */
+const REVIEWED_ON_STRUCTURE = {
+  semantic_suggestions: (slug) => getGlossaryReview('database', slug),
+  data_class_match: (slug) => getDatabaseReview(slug),
+};
+
+/** "9 to review · see and confirm them on Curate, under Structure ›": this page shows a count only. '' with nothing to confirm. */
+export function reviewPointerHtml(review) {
+  if (!review || !(review.items || []).length) return '';
+  const said = [[review.to_review, 'to review'], [review.confirmed, 'confirmed'], [review.rejected, 'rejected']]
+    .filter(([n]) => n).map(([n, w]) => `<span class="tnum">${n}</span> ${w}`).join(' \u00b7 ');
+  return `<span data-review-pointer class="w-full pl-s4 text-caveat text-ink-muted">${said} \u00b7 <button type="button" data-goto-structure
+    class="cursor-pointer bg-transparent p-0 text-accent-ink underline">${review.to_review ? 'see and confirm them' : 'see them'} on Curate, under Structure \u203a</button></span>`;
 }
 
 /** The Shared Names block (REPLY-DESIGNER-ROUND2-DATABASE-SCREENS.md §2.3):
@@ -9480,6 +9569,20 @@ async function drawBoards({ slug, stage, entityType, live, group = null, onDrawn
   // nothing to look up yet, same as any other board with no matching
   // question.
   let boardQuestions = new Map();
+  // A database's rows only: there a board is one analysis, so its Run is that analysis's own.
+  const runsHere = !!group && entityType === 'database';
+  const reviews = new Map();
+  const readReviews = () => {
+    if (!runsHere) return;
+    for (const b of catalogBoards.filter((x) => REVIEWED_ON_STRUCTURE[x.id])) {
+      REVIEWED_ON_STRUCTURE[b.id](slug).then((r) => { if (live()) { reviews.set(b.id, r); paintAll(); } })
+        .catch(() => { /* the result's own words stand without the count */ });
+    }
+  };
+  const rowExtra = (id) => (runsHere ? {
+    run: resultRunHtml(stageResults?.rows.get(id), stageResults?.going.get(id), stageResults?.failed(id)),
+    review: reviewPointerHtml(reviews.get(id)),
+  } : {});
   const paintAll = (final = false) => {
     if (!live()) return;
     const { shared, disagreeing } = collectMeasures(orderedBoards, boardState);
@@ -9489,11 +9592,16 @@ async function drawBoards({ slug, stage, entityType, live, group = null, onDrawn
     $('by-analysis-shared').innerHTML = sharedNamesHtml(shared, disagreeing);
     const cardsEl = $('by-analysis-cards');
     cardsEl.innerHTML = group ? group(orderedBoards).map((g) => stepGroupHtml(g, (b) => byAnalysisCardHtml(
-      slug, b.id, b.title, b.description, boardState.get(b.id), disagreeing, false, true, envelopeHeadlineText(boardQuestions.get(b.id), state.answers),
+      slug, b.id, b.title, b.description, boardState.get(b.id), disagreeing, false, true, envelopeHeadlineText(boardQuestions.get(b.id), state.answers), rowExtra(b.id),
     ), ago)).join('') : orderedBoards.map((b, i) => byAnalysisCardHtml(
       slug, b.id, b.title, b.description, boardState.get(b.id), disagreeing,
       i === 0 || orderedBoards.length <= 3,
     )).join('');
+    // Inside a row's summary: the press is the button's own, and does not open or close the row.
+    const press = (sel, act) => cardsEl.querySelectorAll(sel).forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); act(b); }));
+    press('[data-result-run]', (b) => stageResults?.run(b.dataset.resultRun));
+    press('[data-result-login]', (b) => stageResults?.login(b.dataset.resultLogin));
+    press('[data-goto-structure]', () => openCurate({ tab: 'curate_structure' }));
     cardsEl.querySelectorAll('[data-by-analysis-card]').forEach((card) => {
       card.addEventListener('toggle', () => setByAnalysisCardOpen(slug, `${group ? 'row:' : ''}${card.dataset.byAnalysisCard}`, card.open));
     });
@@ -9542,7 +9650,8 @@ async function drawBoards({ slug, stage, entityType, live, group = null, onDrawn
       n.addEventListener('click', () => retryBoard(n.dataset.retryBoard));
     });
   };
-  if (onDrawn) onDrawn(paintAll, (first) => reread(first));
+  if (onDrawn) onDrawn(paintAll, (first) => { reread(first); readReviews(); });
+  readReviews();
   paintAll();   // visible now -- no dashboards call has been made yet.
 
   // Refine the order in the background (question order, per the brief's

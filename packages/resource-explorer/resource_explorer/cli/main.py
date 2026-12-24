@@ -1319,6 +1319,20 @@ def repair_enable_collection(
     console.print(f"[green]Enabled '{result['collection']}' — {result['chunks_inserted']} chunk(s) inserted.[/green]")
 
 
+@repair_app.command(name="update-surveys")
+def repair_update_surveys(
+    check: bool = typer.Option(False, "--check", help="Only say what is missing from Egeria. Writes nothing."),
+):
+    """Bring the surveys in Egeria up to this version of Resource Explorer. Run it once after an upgrade.
+
+    It compares each survey with Egeria and sends only what is missing, as Resource Explorer's service account.
+    Running it again is safe. With --check, the exit code is 1 when something is missing.
+    """
+    from resource_explorer.workflows.survey_update import update_surveys
+
+    raise typer.Exit(update_surveys(check=check, say=lambda line: console.print(line, markup=False, soft_wrap=True)))
+
+
 @repair_app.command(name="list-memberships")
 def repair_list_memberships(slug: str = typer.Argument(help="Repo slug")):
     """Which investigations this repo is a Folio member of."""

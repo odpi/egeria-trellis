@@ -139,3 +139,22 @@ def test_the_index_row_survives_a_run_info_without_the_override_keys(reg, monkey
         "last_run_at": "x", "last_run_status": "ok", "last_run_via": "v"})
     row = _row(build_analyses_index(reg, "aw", entity_type="database"), "schema_inventory")
     assert row["last_run_ran_as"] is None and row["last_run_not_retried"] == ""
+
+
+def test_a_step_egerias_copy_lacks_is_not_said_to_run_with_the_survey():
+    from resource_explorer.surveyors import survey_definition_reader as reader
+
+    name = "DatabaseAnalysisSurvey"
+    steps = next(d for d in documented_definition_steps("database") if d["name"] == name)["steps"]
+    assert "glossary_term_suggestions" in steps, "said to run until Egeria's copy has been read"
+    reader.clear_caches()
+    try:
+        reader._steps_seen[f"GovActionProcess::{name}"] = {
+            "steps": {f"GovActionProcessStep::{name}::{k}" for k in steps[:-1]}, "at": reader.time.monotonic(), "guid": "g"}
+        defs = [d for d in documented_definition_steps("database") if d["name"] == name]
+        assert defs[0]["steps"] == steps[:-1]
+        cov = coverage_for_analysis("glossary_term_suggestions", "analysis",
+                                    {"glossary_term_suggestions": ["glossary_term_suggestions"]}, defs)
+        assert not cov["runs_in"] and [d["name"] for d in cov["not_in"]] == [name]
+    finally:
+        reader.clear_caches()

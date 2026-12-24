@@ -519,6 +519,7 @@ async def list_candidates(
         from resource_explorer.surveyors.survey_definition_docs import (
             _PROCESS_PREFIX, documented_definitions,
         )
+        from resource_explorer.surveyors.survey_definition_reader import steps_not_in_egeria
         docs_by_qn = {f"{_PROCESS_PREFIX}{n}": d for n, d in documented_definitions().items()}
 
         # Brief section 9: which analyses each definition runs, read from the definition's own
@@ -591,6 +592,13 @@ async def list_candidates(
                     # Technology Type is documented to produce.
                     step_info["egeria_produced_annotation_types"] = produced_annotation_types
                 steps.append(step_info)
+
+            # A step this version has that Egeria's copy of the survey does not: a run reads Egeria's copy, so it will
+            # not run. Only for a survey listed from its document; one read from Egeria is Egeria's copy.
+            behind = (steps_not_in_egeria(c["qualified_name"], [s["qualified_name"] for s in steps], reader=reader)
+                      if doc is not None else [])
+            for s in steps:
+                s["in_egeria"] = s["qualified_name"] not in behind
 
             def _runs(step_keys: list[str], kind: str = survey_def.survey_kind or "") -> dict:
                 """{own, also} with names: the analyses these steps produce, of the survey's own stage and of others."""

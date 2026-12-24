@@ -182,7 +182,8 @@ test('an analysis whose last run failed is said above the fold, and opens there'
   assert.equal(norm(line), "1 analysis's last run failed ›");
   assert.equal(line.closest('details'), null);
   line.click();
-  assert.equal(root.querySelector('[data-survey-more]').open, true);
+  assert.equal(root.querySelector('[data-needs-you]').closest('[data-survey-more]').open, true);
+  assert.equal(root.querySelectorAll('[data-survey-more][open]').length, 1, 'the other fold stays shut');
   await until(done(root));
 });
 
@@ -324,4 +325,104 @@ test('nothing lost: every database analysis of each stage has one row, and its r
       }
     }
   }
+});
+
+test('two folds under the results, each shut and each saying what it is for', async () => {
+  const { root } = await pane({ index: [INDEX_ROW('row_count_snapshot')] });
+  await until(done(root));
+  const folds = [...root.querySelectorAll('[data-survey-more]')];
+  assert.deepEqual(folds.map((d) => [norm(d.querySelector('summary')), d.open]),
+    [["Egeria's own surveys, and 1 other survey of Resource Explorer", false], ['Every analysis, one by one', false]]);
+  for (const d of folds) assert.ok(norm(d.querySelector('[data-fold-help]')).length > 40);
+  assert.ok(folds[1].querySelector('#analyses-index-section') && !folds[0].querySelector('#analyses-index-section'));
+});
+
+test('a step that Egeria\'s copy of the survey lacks is counted out, named, and grouped apart', async () => {
+  const behind = { ...SCAN, steps: SCAN.steps.map((s) => ({ ...s, in_egeria: s.re_analysis_step !== 'credential_capability' })) };
+  const { root } = await pane({ candidates: [behind] });
+  await until(done(root));
+  const top = norm(root.querySelector('[data-stage-survey]'));
+  assert.match(top, /2 of 3 steps in this Egeria/);
+  assert.match(top, /so a run leaves out: credential_capability\. An administrator can update it with resource-explorer repair update-surveys/);
+  const group = root.querySelector('[data-by-analysis-card="credential_capability"]').closest('[data-survey-step-group]');
+  assert.equal(norm(group.querySelector('h3')), "Not in Egeria's copy of this survey yet");
+  const whole = await pane();
+  await until(done(whole.root));
+  assert.match(norm(whole.root.querySelector('[data-stage-survey]')), /3 steps/);
+  assert.equal(whole.root.querySelector('[data-def-behind]'), null, 'a survey that is up to date says nothing');
+});
+
+test('a result is run where it is shown: one press, one run, the row stays shut, and the word goes when it ends', async () => {
+  let presses = 0; let ended = false;
+  const { root } = await pane({ index: [{ ...INDEX_ROW('row_count_snapshot') }, { ...INDEX_ROW('lone_wolf'), last_run_at: '' }],
+    run: () => { presses += 1; return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ activity_id: 'a7' }), text: async () => '' }; },
+    activity: () => ({ id: 'a7', status: ended ? 'ok' : 'running' }) });
+  const button = (id) => root.querySelector(`[data-by-analysis-card="${id}"] [data-result-run]`);
+  await until(() => done(root)() && button('lone_wolf'));
+  assert.equal(norm(button('lone_wolf')), 'Run →');
+  assert.equal(norm(button('row_count_snapshot')), 'Re-run →');
+  assert.equal(button('schema_inventory'), null, 'nothing is offered for a row the list does not have');
+  button('lone_wolf').click();
+  await until(() => /Queueing|Running/.test(norm(button('lone_wolf'))));
+  assert.equal(button('lone_wolf').disabled, true);
+  assert.equal(root.querySelector('[data-by-analysis-card="lone_wolf"]').open, false);
+  root.querySelector('[data-analysis-run="lone_wolf"]').click();
+  await wait(20);
+  assert.equal(presses, 1);
+  ended = true;
+  for (let i = 0; i < 80 && /ing/.test(norm(button('lone_wolf'))); i += 1) await wait(100);
+  assert.doesNotMatch(norm(button('lone_wolf')), /ing/);
+  await until(done(root));
+});
+
+test('a run that could not start is said on the result, not only in the list', async () => {
+  const { root } = await pane({ index: [INDEX_ROW('row_count_snapshot')],
+    run: () => ({ ok: false, status: 500, headers: { get: () => null }, json: async () => ({ detail: 'no room' }), text: async () => '{"detail":"no room"}' }) });
+  const card = () => root.querySelector('[data-by-analysis-card="row_count_snapshot"]');
+  await until(() => done(root)() && card().querySelector('[data-result-run]'));
+  card().querySelector('[data-result-run]').click();
+  await until(() => card().querySelector('[data-result-run-failed]'));
+  assert.match(norm(card().querySelector('[data-result-run-failed]')), /Could not start: .*no room/);
+  assert.equal(card().querySelector('[data-result-run]').disabled, false);
+});
+
+test('suggestions that are confirmed on Curate say so, with the count and the way there', async () => {
+  const { app, root } = await pane();
+  await until(done(root));
+  assert.equal(app.reviewPointerHtml(null), '');
+  assert.equal(app.reviewPointerHtml({ items: [], to_review: 0 }), '');
+  const words = (r) => { const d = globalThis.document.createElement('div'); d.innerHTML = app.reviewPointerHtml(r); return norm(d); };
+  assert.equal(words({ items: [1, 2, 3], to_review: 3, confirmed: 0, rejected: 0 }), '3 to review · see and confirm them on Curate, under Structure ›');
+  assert.equal(words({ items: [1, 2, 3], to_review: 0, confirmed: 2, rejected: 1 }), '2 confirmed · 1 rejected · see them on Curate, under Structure ›');
+});
+
+test('what another survey runs is under that survey\'s name, and what none runs is said to run on its own', async () => {
+  const { root } = await pane();
+  await until(done(root));
+  const { groupBySteps } = await import('/static/next/db-stage-survey.js');
+  const boards = ['q', 'value_profile', 'quality_checks', 'alone'].map((id) => ({ id }));
+  const quality = (id) => (/^(value|quality)_/.test(id) ? ['Database Quality Survey'] : []);
+  const got = groupBySteps({ steps: [STEP('one', [A('q')])] }, boards, quality).map((g) => [g.title, g.help, g.boards.map((b) => b.id)]);
+  assert.deepEqual(got.slice(1), [
+    ['Run by the Database Quality Survey', 'Not part of this survey. It reads whole tables, so it can take a while.', ['value_profile', 'quality_checks']],
+    ['Not part of this survey', 'Each runs on its own.', ['alone']]]);
+});
+
+test('the names of the other surveys come from the analyses list, once it is read', async () => {
+  const definitions = { runs_in: [], also_in: [{ name: 'DatabaseQualitySurvey', display_name: 'Database Quality Survey', step: 's' }], not_in: [] };
+  const { root } = await pane({ index: [{ ...INDEX_ROW('lone_wolf'), definitions }] });
+  await until(() => done(root)() && /Run by the Database Quality Survey/.test(norm(root.querySelector('[data-stage-results]'))));
+  const group = root.querySelector('[data-by-analysis-card="lone_wolf"]').closest('[data-survey-step-group]');
+  assert.equal(norm(group.querySelector('h3')), 'Run by the Database Quality Survey');
+});
+
+test('the survey\'s own button says that it runs every step, and never "all" when Egeria\'s copy lacks one', async () => {
+  const { app, root } = await pane();
+  await until(done(root));
+  const steps = [{}, {}, {}];
+  assert.equal(app.DEFINITION_RUN_WORD({ steps }), 'Run all 3 steps…');
+  assert.equal(app.DEFINITION_RUN_WORD({ steps, last_run_at: 'x' }), 'Re-run all 3 steps…');
+  assert.equal(app.DEFINITION_RUN_WORD({ steps: [{}, {}, { in_egeria: false }], last_run_at: 'x' }), 'Re-run 2 steps…');
+  assert.equal(app.DEFINITION_RUN_WORD({ steps: [{}], last_run_at: 'x' }), 'Re-run…');
+  assert.equal(app.DEFINITION_RUN_WORD({}), 'Run…');
 });

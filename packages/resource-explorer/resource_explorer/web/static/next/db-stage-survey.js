@@ -42,16 +42,35 @@ const stepWords = (s) => STEP_WORDS[s.re_analysis_step]
 export const OTHER_WORDS = {
   single: 'Steps with one result each',
   outside: 'Not part of this survey',
-  outsideHelp: 'Each runs on its own, from the list of analyses below.',
+  outsideHelp: 'Each runs on its own.',
+  behind: "Not in Egeria's copy of this survey yet",
+  behindHelp: "The survey doesn't run these until an administrator updates the surveys in Egeria. Each runs on its own.",
 };
 
-/** [{title, also, help, boards}] for the stage's boards, in the survey's own step order. Every board is in exactly one. */
-export function groupBySteps(survey, boards) {
+/** The survey's steps that a run will do: the ones Egeria's copy of the survey has. A server that does not say has them all. */
+export const stepsInEgeria = (survey) => ((survey && survey.steps) || []).filter((s) => s.in_egeria !== false);
+const stepsBehind = (survey) => ((survey && survey.steps) || []).filter((s) => s.in_egeria === false);
+
+/** "Egeria's copy of this survey is older …", naming the steps it lacks. '' when it has them all. */
+export function behindHtml(survey) {
+  const names = stepsBehind(survey).map((s) => String(s.display_name || s.qualified_name || '').split(' \u2014 ').pop());
+  if (!names.length) return '';
+  return `<div data-def-behind class="mt-[2px] text-caveat text-state-warn">Egeria's copy of this survey is older than this version of
+    Resource Explorer, so a run leaves out: ${esc(names.join(', '))}. An administrator can update it with
+    <span class="font-mono">resource-explorer repair update-surveys</span>.</div>`;
+}
+
+/** What to know before running a survey that others' results come from. */
+const SURVEY_COST = { 'Database Quality Survey': ' It reads whole tables, so it can take a while.' };
+
+/** [{title, also, help, boards}] for the stage's boards, in the survey's own step order. Every board is in exactly one.
+ *  `elsewhere(id)`: the names of the other surveys that run an analysis this one does not. */
+export function groupBySteps(survey, boards, elsewhere = () => []) {
   const byId = new Map(boards.map((b) => [b.id, b]));
   const placed = new Set();
   const groups = [];
   const single = [];
-  for (const s of (survey && survey.steps) || []) {
+  for (const s of stepsInEgeria(survey)) {
     const fed = [...((s.analyses || {}).own || []), ...((s.analyses || {}).also || [])];
     const also = fed.filter((a) => !byId.has(a.analysis_id)).map((a) => a.name || a.analysis_id);
     const ids = new Set(fed.map((a) => a.analysis_id).filter((id) => byId.has(id) && !placed.has(id)));
@@ -61,6 +80,23 @@ export function groupBySteps(survey, boards) {
     else if (mine.length || also.length) groups.push({ title: stepWords(s), also, boards: mine });
   }
   if (single.length) groups.push({ title: OTHER_WORDS.single, also: [], boards: single });
+  const late = new Set(stepsBehind(survey).flatMap((s) => [...((s.analyses || {}).own || []), ...((s.analyses || {}).also || [])])
+    .map((a) => a.analysis_id).filter((id) => byId.has(id) && !placed.has(id)));
+  if (late.size) {
+    groups.push({ title: OTHER_WORDS.behind, help: OTHER_WORDS.behindHelp, also: [], boards: boards.filter((b) => late.has(b.id)) });
+    late.forEach((id) => placed.add(id));
+  }
+  if (placed.size) {
+    const others = new Map();
+    for (const b of boards) {
+      const names = placed.has(b.id) ? '' : elsewhere(b.id).join(' and the ');
+      if (names) others.set(names, [...(others.get(names) || []), b]);
+    }
+    for (const [names, mine] of others) {
+      groups.push({ title: `Run by the ${names}`, help: `Not part of this survey.${SURVEY_COST[names] || ''}`, also: [], boards: mine });
+      mine.forEach((b) => placed.add(b.id));
+    }
+  }
   const rest = boards.filter((b) => !placed.has(b.id));
   if (rest.length) {
     groups.push(placed.size ? { title: OTHER_WORDS.outside, help: OTHER_WORDS.outsideHelp, also: [], boards: rest }
@@ -75,7 +111,7 @@ export function groupBySteps(survey, boards) {
  *  A survey whose definition could not be read (`error`) says nothing about any board. `nameOf(analysis_id)` gives a name. */
 export function boardsWithSteps(offered, boards, nameOf = (id) => id) {
   const survey = offered && !offered.error ? offered : null;
-  const steps = (survey && survey.steps) || [];
+  const steps = stepsInEgeria(survey);
   const fedBy = (s) => [...((s.analyses || {}).own || []), ...((s.analyses || {}).also || [])];
   const here = new Set(boards.flatMap((b) => b.analysis_ids || []));
   const run = new Set(steps.flatMap((s) => fedBy(s).map((a) => a.analysis_id)));
@@ -116,6 +152,6 @@ export function noMainSurveyHtml(stage, unchecked = [], kind = 'db') {
   const asked = !unchecked.includes(mainOf(stage, kind).ref);
   return `<div data-no-main-survey class="max-w-[70ch] rounded-sm border border-rule-strong p-s3 text-caveat text-ink">
     ${asked ? `The ${esc(survey)} isn't in this Egeria yet, so there is no Run button for the whole stage.`
-    : `Couldn't check whether this Egeria has the ${esc(survey)}. Open this tab again in a minute to retry.`} Each analysis can be run on its own,
-    from the list below. The results already stored are shown here.</div>`;
+    : `Couldn't check whether this Egeria has the ${esc(survey)}. Open this tab again in a minute to retry.`} Each analysis can be run on its own.
+    The results already stored are shown here.</div>`;
 }

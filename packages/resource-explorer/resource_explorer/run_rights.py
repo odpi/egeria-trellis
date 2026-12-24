@@ -54,7 +54,7 @@ RESOURCE_OF_KIND = {
 ON_NO_RESOURCE = {
     "ui": "a person's change of look",
     "registry": "an Egeria Alignment step over the whole registry",
-    "egeria": "what RE set up in Egeria for itself (data classes, investigation purposes)",
+    "egeria": "what RE set up in Egeria for itself (data classes, investigation purposes, its surveys)",
     "governance_engine": "which engine runs a kind of work",
     "open_data_portal": "a portal being added or read, not a dataset of it",
     "dr_egeria_document": "a Dr.Egeria document run on this host",

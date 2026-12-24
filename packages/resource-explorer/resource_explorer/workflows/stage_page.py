@@ -551,14 +551,18 @@ def documented_definition_steps(entity_type: str) -> list[dict]:
     Read from the same documents the survey pane lists definitions from
     (`survey_definition_docs.documented_definitions`), so the analyses list and the definition
     row cannot disagree about what a definition contains. `re_analysis_step` is the step's own
-    property; a step without one contributes nothing (it cannot be mapped to an analysis)."""
-    from resource_explorer.surveyors.survey_definition_docs import documented_definitions
+    property; a step without one contributes nothing (it cannot be mapped to an analysis). A step that Egeria's copy
+    of the survey is known not to have is left out: a run of the survey does not run it."""
+    from resource_explorer.surveyors.survey_definition_docs import _PROCESS_PREFIX, documented_definitions
+    from resource_explorer.surveyors.survey_definition_reader import steps_not_in_egeria
 
     out = []
     for name, doc in documented_definitions().items():
         if doc.resource_type != entity_type:
             continue
-        keys = [(doc.step_info.get(k, {}) or {}).get("re_analysis_step") for k in doc.steps]
+        named = {f"GovActionProcessStep::{name}::{k}": k for k in doc.steps}
+        behind = {named[q] for q in steps_not_in_egeria(f"{_PROCESS_PREFIX}{name}", list(named))}
+        keys = [(doc.step_info.get(k, {}) or {}).get("re_analysis_step") for k in doc.steps if k not in behind]
         out.append({"name": name, "display_name": doc.display_name or name,
                     "kind": doc.survey_kind or "", "steps": [k for k in keys if k]})
     return out
