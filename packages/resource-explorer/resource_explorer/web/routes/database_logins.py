@@ -59,7 +59,7 @@ def _said(exc: database_logins.LoginRefused) -> HTTPException:
 def list_logins(slug: str) -> dict:
     registry, db, person = _open(slug, signed_in=False)
     return {"signed_in": bool(person), "logins": database_logins.list_for(registry, db, person),
-            "key_warning": database_logins.key_warning() if person else ""}
+            "cannot_save": database_logins.cannot_save() if person else ""}
 
 
 @router.post("/{slug}/logins", status_code=201)

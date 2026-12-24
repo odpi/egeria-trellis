@@ -22,7 +22,7 @@ let calls; let answer;
 beforeEach(() => {
   forgetAllCredentials();
   calls = [];
-  answer = { logins: [MINE, THEIRS], signed_in: true, key_warning: '' };
+  answer = { logins: [MINE, THEIRS], signed_in: true, cannot_save: '' };
   globalThis.fetch = async (url, o = {}) => {
     const method = o.method || 'GET';
     const body = o.body ? JSON.parse(o.body) : null;
@@ -80,16 +80,29 @@ test('before a run with a private or a typed login, the page says everyone will 
 });
 
 test('another login can be saved as one\'s own and used; the password leaves the page', async () => {
-  answer.key_warning = 'This Resource Explorer has no encryption key set.';
   const { d, $, got, pick, type, go } = await open();
   pick('another'); type();
   $('input[name="login-keep"][value="save"]').click();
-  assert.match(text($('[data-login-save]')), /Only you can use it until you share it\. Its name and its user are shown beside the results it makes, never the password\..*no encryption key set/);
+  assert.match(text($('[data-login-save]')), /Only you can use it until you share it\. Its name and its user are shown beside the results it makes, never the password\./);
   $('[data-login-name]').value = 'Month end';
   await go();
   assert.deepEqual(changes(), [{ url: '/api/databases/shop/logins', method: 'POST', body: { name: 'Month end', user: 'dana', password: PW, purpose: '' } }]);
   assert.deepEqual(got, [{ login_id: 'new' }]);
   assert.ok(!d.outerHTML.includes(PW));
+});
+
+test('when a login cannot be saved here, the page says why and it can still be used for this run', async () => {
+  answer.cannot_save = 'Saving a login needs an encryption key to be set. An administrator can make a key.';
+  const { $, got, pick, type, go } = await open();
+  pick('another'); type();
+  const save = $('input[name="login-keep"][value="save"]');
+  assert.equal(save.disabled, true);
+  assert.equal(text($('[data-login-cannot-save]')), answer.cannot_save, 'read without choosing anything');
+  save.click();
+  assert.ok($('[data-login-save]').classList.contains('hidden'));
+  await go();
+  assert.deepEqual(got, [{ user: 'dana', password: PW }]);
+  assert.deepEqual(changes(), []);
 });
 
 test('cancelled while the login is being tested, nothing runs', async () => {

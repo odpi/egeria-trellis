@@ -63,6 +63,7 @@ function anotherHtml() {
     </div>
     <label class="mt-s1 flex items-baseline gap-s2 text-ink">
       <input type="radio" name="login-keep" value="save"><span>Save it as a login of mine, then run</span></label>
+    <div data-login-cannot-save class="ml-s5 text-ink-muted"></div>
     <div data-login-save class="ml-s5 hidden text-ink-muted">
       <div class="flex flex-wrap items-center gap-s2">
         ${field('data-login-name maxlength="60"', 'text', 'name of the login', 'name, such as Payroll')}
@@ -70,7 +71,6 @@ function anotherHtml() {
       </div>
       <div>Only you can use it until you share it. Its name and its user are shown beside the results it makes, never the
         password. It is tested first, and not saved if the database refuses it.</div>
-      <div data-login-key-warning class="text-state-warn"></div>
     </div>
   </div>`;
 }
@@ -132,7 +132,10 @@ export function mountLoginChoice(host, slug) {
     try {
       const res = await listLogins(slug);
       logins = (res && res.logins) || [];
-      q('[data-login-key-warning]').textContent = (res && res.key_warning) || '';
+      const cannot = (res && res.cannot_save) || '';
+      q('[data-login-cannot-save]').textContent = cannot;
+      q('input[value="save"]').disabled = !!cannot;
+      if (cannot) q('input[value="once"]').checked = true;
       const busy = mem || user.value || password.value;                  // they already started on another login
       if (logins.length && !busy) another.checked = false;
       show(!!busy);
