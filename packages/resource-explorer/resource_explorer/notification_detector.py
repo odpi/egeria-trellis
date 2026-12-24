@@ -30,8 +30,12 @@ class ChangeResult:
     # that wants to report *why* nothing fired (the Automate UI, a test)
     # needs the distinction, so it is carried here rather than collapsed.
     established: bool = True
-    #: Why nothing was compared, when that is known (`insufficient_history`, `survey_logins.DIFFERENT_LOGIN`).
+    #: Why nothing was compared, when that is known (`insufficient_history`, `NO_RATE`, `survey_logins.DIFFERENT_LOGIN`).
     reason: str = ""
+
+
+#: Two surveys exist, but some tables' activity counters can't be compared between them: they were reset or not recorded.
+NO_RATE = "no_rate"
 
 
 #: Fewer than two runs of this kind are stored: there is nothing to compare, which is not "no change".

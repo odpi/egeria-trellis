@@ -707,6 +707,7 @@ def _changes(compare, analysis_ids, last_surveyed_at) -> tuple:
     Only an analysis with two results that could be compared is counted. "Nothing has changed" is the answer only when nothing
     was left out for a reason: `not_compared` is "could_not_tell", with the reason, when some or all of them could not be
     compared, and "no_earlier_survey" when nothing has been measured twice yet."""
+    from resource_explorer.notification_detector import NO_RATE
     from resource_explorer.survey_logins import DIFFERENT_LOGIN
 
     changed, unchanged, why, unreadable = [], 0, "", 0
@@ -718,7 +719,7 @@ def _changes(compare, analysis_ids, last_surveyed_at) -> tuple:
             unreadable += 1
             continue
         if not res.established:
-            if res.reason == DIFFERENT_LOGIN:
+            if res.reason in (DIFFERENT_LOGIN, NO_RATE):
                 why = why or res.summary
         elif res.changed:
             changed.append({"analysis_id": analysis_id, "summary": res.summary})
