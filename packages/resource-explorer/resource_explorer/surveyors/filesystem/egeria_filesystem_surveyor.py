@@ -151,7 +151,6 @@ class ConfirmedColumns:
     item_key: Callable[[dict, str], str]
     annotation: Callable[[dict, str, str], object]
     #: Whether the answer names the data file each annotation is on.
-    keep_file: bool = False
 
 
 DATA_CLASS_COLUMNS = ConfirmedColumns(
@@ -161,7 +160,7 @@ DATA_CLASS_COLUMNS = ConfirmedColumns(
 TERM_COLUMNS = ConfirmedColumns(
     what="glossary terms", guid_field="term_guid", no_guid_words="no GUID was recorded for this term", report_part="glossary_terms",
     title="Glossary terms", one="A glossary term", run_word="run", step="glossary_term_suggestions", check="glossary_term",
-    link_label="glossary term", link_what="glossary term", item_key=_term_item, annotation=_term_annotation, keep_file=True)
+    link_label="glossary term", link_what="glossary term", item_key=_term_item, annotation=_term_annotation)
 
 
 class EgeriaFileSystemSurveyor:
@@ -1176,7 +1175,8 @@ class EgeriaFileSystemSurveyor:
         `database/column_profile_step._data_class_annotation` writes for a database column, created with pyegeria's
         `DataDiscovery.create_annotation`) under RE's own SurveyReport for the match run,
         `SurveyReport::FileSystem::<slug>::class_match::<run>`, "surveyed by Resource Explorer". It is NOT a
-        classification or a DataClassDefinition link: a file's column is no element of Egeria's.
+        classification or a DataClassDefinition link: the link from the column itself, once Egeria lists it, is
+        `file_column_links`'.
 
         The annotation's shape:
 
@@ -1279,7 +1279,7 @@ class EgeriaFileSystemSurveyor:
                 [(g, f) for g, f in zip(guids, linked_to) if g and f], label=kind.link_label,
                 description=f"{kind.one} a person confirmed for a column of this data file",
                 what=f"from a data file to its confirmed {kind.link_what}")
-            per = [{"key": sendable[i]["key"], "guid": guids[i], **({"data_file": linked_to[i]} if kind.keep_file and linked_to[i] else {}),
+            per = [{"key": sendable[i]["key"], "guid": guids[i], "data_file": linked_to[i],
                     **({"why": PUBLISHED_UNDER_PATH} if i in earlier else {})} for i in range(len(sendable))]
             n_earlier = len(earlier)
             proof = {"report_guid": report_guid, "report_reused": reused, "confirmed": len(confirmed),
@@ -1415,6 +1415,11 @@ class EgeriaFileSystemSurveyor:
             registry.record_step_run(fs_entity.slug, "fs_finding_rfa", f"{key}", entity_type="filesystem",
                                      source="egeria-published", executor="local", metrics=proof)
         return proof
+
+    def signed_in_clients(self):
+        """The clients `connect` opened, for a manager this surveyor does not hold itself: the same person, one sign-in."""
+        self.connect()
+        return self._clients_for_run
 
     def _metadata_expert_client(self):
         """The MetadataExpert for the paged read of a report's annotations."""

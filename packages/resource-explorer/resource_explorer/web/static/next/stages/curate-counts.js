@@ -55,8 +55,10 @@ export function contentsUndecided(kind, view, failed = false) {
 
 /** Structure . N awaiting you. Repo: the plan's `awaiting` total. The plan is read lazily and can take a
  *  long time, so until it arrives this is "reading", and a plan from a server that does not send `awaiting`
- *  is "unknown" (not 0). Database Structure is placeholders today: "none yet", not "0 awaiting". */
-export function structureAwaiting(kind, plan, failed = false, review = null, reviewFailed = false) {
+ *  is "unknown" (not 0). A database's Structure counts the data classes and glossary terms to review, once its tab has read them;
+ *  before that, and with none, it is "none yet", not "0 awaiting". */
+export function structureAwaiting(kind, plan, failed = false, review = null, reviewFailed = false, dbToReview = 0) {
+  if (kind === 'db' && isNum(dbToReview) && dbToReview > 0) return count(dbToReview);
   if (kind === 'filesystem') {
     // File system Structure = the proposals to review. `review` is the server's review once read (null until then).
     if (review && isNum(review.to_review)) return count(review.to_review);
@@ -95,11 +97,11 @@ export const TAB_COUNTS = {
     { fn: (ctx) => contentsUndecided(ctx.kind, ctx.view, ctx.viewFailed), noun: 'undecided', cue: 'undecided_count' },
   ],
   curate_structure: [
-    { fn: (ctx) => structureAwaiting(ctx.kind, ctx.plan, ctx.planFailed, ctx.review, ctx.reviewFailed), noun: 'awaiting you',
+    { fn: (ctx) => structureAwaiting(ctx.kind, ctx.plan, ctx.planFailed, ctx.review, ctx.reviewFailed, ctx.dbToReview), noun: 'awaiting you',
       // A file system's Structure holds proposals to review, not items awaiting a plan: its own words.
-      nounFor: { filesystem: 'to review' }, zeroFor: { filesystem: 'none to review' },
+      nounFor: { filesystem: 'to review', db: 'to review' }, zeroFor: { filesystem: 'none to review' },
       // "N to review" is work still to do, so it must not wear the tick that means measured: the muted "undecided" cue.
-      cueFor: { filesystem: 'undecided_count' } },
+      cueFor: { filesystem: 'undecided_count', db: 'undecided_count' } },
   ],
 };
 

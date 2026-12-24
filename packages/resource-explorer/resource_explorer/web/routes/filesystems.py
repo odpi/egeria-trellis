@@ -1029,7 +1029,8 @@ def _stored_measures(registry, slug: str, *, beside_egeria: bool) -> dict | None
 
 def _publish_the_rest(registry, slug: str, root_guid: str, who: str) -> dict:
     """The parts of a file system's one Publish that follow its root folder, each on its own: the survey report with its
-    chosen measures, the confirmed data classes, then what is saved on the page. A part that fails is said and the next
+    chosen measures, the confirmed data classes and glossary terms, the links to the columns Egeria lists, then what is saved
+    on the page. A part that fails is said and the next
     one is still tried. Answers `sent_state`, `sent_words`, `sent_failures` and `sent_parts` (one row per part)."""
     from resource_explorer import file_reach, fs_review, single_publish
 
@@ -1065,10 +1066,16 @@ def _publish_the_rest(registry, slug: str, root_guid: str, who: str) -> dict:
     def terms() -> tuple[str, str]:
         from resource_explorer import glossary_terms
 
-        if not glossary_terms.waiting(registry, "filesystem", slug):
+        if not glossary_terms.to_note(registry, slug):
             return "skipped", "no new confirmed glossary term"
         fs = registry.get_filesystem(slug)
         return glossary_terms.publish_outcome(glossary_terms.publish_files(_file_surveyor(fs), fs, registry))
+
+    def columns() -> tuple[str, str]:
+        from resource_explorer import file_column_links
+
+        fs = registry.get_filesystem(slug)
+        return file_column_links.outcome(file_column_links.publish(_file_surveyor(fs), fs, registry))
 
     def saved() -> tuple[str, str]:
         res = single_publish.send_with_publish(registry, "filesystem", slug, root_guid, who)
@@ -1077,7 +1084,7 @@ def _publish_the_rest(registry, slug: str, root_guid: str, who: str) -> dict:
 
     from resource_explorer.filesystem_press import say_progress
 
-    for what, send in (("survey report", measures), ("data classes", classes), ("glossary terms", terms), ("saved items", saved)):
+    for what, send in (("survey report", measures), ("data classes", classes), ("glossary terms", terms), ("links to columns", columns), ("saved items", saved)):
         say_progress(f"sending the {what}")
         said = len(failed)
         try:

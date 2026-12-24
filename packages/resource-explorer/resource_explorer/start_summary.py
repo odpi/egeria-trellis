@@ -779,7 +779,7 @@ def _from_parent(registry, slug: str, surveyed_at: str) -> str:
 
 
 def _filesystem(registry, slug: str) -> dict:
-    from resource_explorer import fs_review
+    from resource_explorer import file_column_links, fs_review
     from resource_explorer.surveyors.filesystem import file_class_match as fcm
 
     fs = registry.get_filesystem(slug)
@@ -874,6 +874,13 @@ def _filesystem(registry, slug: str) -> dict:
         if to_review:
             needs.append(_need(to_review, "data class to review", "data classes to review",
                                _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
+        # a link of a match rejected since goes with the next Publish too
+        withdraw = _read("the column links", lambda: file_column_links.to_withdraw(registry, slug, file_column_links.CLASS), "filesystem", slug)
+        if withdraw == COULD_NOT_READ:
+            unread.append("the column links")
+        elif withdraw:
+            to_send = withdraw
+            needs.append(_need(withdraw, "rejected data class to withdraw", "rejected data classes to withdraw", _link("filesystem", slug, section="publish")))
         if confirmed:
             sent = _read("the data-class publish", lambda: registry.query_step_runs(
                 slug=slug, step_key="file_data_class_match_publish", entity_type="filesystem", limit=1),
@@ -883,9 +890,10 @@ def _filesystem(registry, slug: str) -> dict:
             else:
                 held = {a.get("key") for a in ((sent[0].get("metrics") or {}).get("annotations") or [])
                         if a.get("guid")} if sent else set()
-                to_send = sum(1 for k in confirmed if k not in held)
-                if to_send:
-                    needs.append(_need(to_send, "confirmed data class to publish",
+                new = sum(1 for k in confirmed if k not in held)
+                to_send += new
+                if new:
+                    needs.append(_need(new, "confirmed data class to publish",
                                        "confirmed data classes to publish",
                                        _link("filesystem", slug, section="publish")))
     # S8e: columns with a pattern no data class has are a need: a person may make a new data class for them. The link is

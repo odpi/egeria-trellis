@@ -118,6 +118,20 @@ def test_a_file_systems_terms_that_fail_are_named_and_the_saved_items_still_go(n
     assert [f["what"] for f in j["sent_failures"]] == ["glossary terms"] and parts.calls[-1] == "saved"
 
 
+@pytest.mark.parametrize("answer, state, words", [([{"id": "term|x", "state": "linked"}], "done", "links to columns: 1 linked"),
+                                                  (RuntimeError("500 down"), one.single_publish.PARTLY_SENT, "links to columns: not sent")])
+def test_every_publish_looks_for_columns_even_with_nothing_else_new(nas, parts, monkeypatch, answer, state, words):  # noqa: F811
+    from resource_explorer import file_column_links
+
+    def publish(*a):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(file_column_links, "publish", publish)
+    j = parts()
+    assert j["sent_state"] == state and words in j["sent_words"] and parts.calls[-1] == "saved"
+
+
 # ── the routes ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_file_system_routes_read_suggest_and_record_a_verdict(nas, parts, monkeypatch):  # noqa: F811
@@ -162,8 +176,10 @@ def app_client(tmp_path, monkeypatch):
 
 @pytest.mark.usefixtures("signed_in_caller")
 def test_the_press_is_queued_runs_with_the_persons_session_and_is_in_the_activity_log(app_client, monkeypatch):
-    from resource_explorer import filesystem_press, run_queue
+    from resource_explorer import filesystem_press, run_queue, run_reconciler
 
+    # A run is queued only where this process can say when it started, which it asks `ps`: not every sandbox allows that.
+    monkeypatch.setattr(run_reconciler, "process_identity", lambda me=run_reconciler.process_identity(): {**me, "started_at": "Wed Dec 23 10:00:00 2026"})
     monkeypatch.setattr(run_queue, "consumes_kind_here", lambda kind: True)
     r = app_client.post("/api/filesystems/one/glossary-terms", json={"queued": True})
     assert r.status_code == 200, r.text

@@ -204,8 +204,10 @@ def newest_run(registry, entity_type: str, slug: str) -> dict:
 
 def review_run(registry, entity_type: str, slug: str) -> dict:
     """The run the review and Publish work from: the newest that read the whole glossary, so a later run that could not check
-    takes nothing away. With none, the newest that read part of it."""
+    takes nothing away. With none, the newest that read part of it. A run that had no columns read no glossary, so it does not
+    count while an earlier one had some."""
     runs = [m for r in _runs(registry, entity_type, slug, STEP_KEY, RUNS_READ) if (m := r.get("metrics") or {}).get("ran_at") and "suggestions" in m]
+    runs = [m for m in runs if m["columns"]] or runs
     return next((m for m in runs if m["available"] and not m["partial"]), next((m for m in runs if m["available"]), runs[0] if runs else {}))
 
 
@@ -288,8 +290,7 @@ def row_words(choice: str, proof: dict | None, already: bool = False) -> str:
         if state == PUBLISHED:
             if link:
                 return "Linked to the column in Egeria" if link.get("mine") else f"{ALREADY_WORDS} by someone else"
-            return ("Recorded on the file's entry in Egeria" if (note or {}).get("on") == "file"
-                    else "Recorded in the report in Egeria, with the file's path")
+            return "Noted on the file" if (note or {}).get("on") == "file" else "Noted in the report, with the file's path"
         if state == NOT_SENT:
             return "Waits until Egeria lists the column" if proof.get("waiting") else f"Not published: {why}"
         if state == FAILED:
@@ -302,13 +303,29 @@ def _verdict_view(ev: dict | None) -> dict | None:
     return {"verdict": ev["choice"], "by": ev["author"], "at": ev["changed_at"]} if ev else None
 
 
-def _items(m: dict, held: dict, proof: dict) -> list[dict]:
+def _words(registry, entity_type: str, slug: str):
+    """(key, choice, proof, already) -> the row's words about Egeria. A file's column has its note, and perhaps a link too."""
+    if entity_type != "filesystem":
+        return lambda key, choice, proof, already=False: row_words(choice, proof, already)
+    from resource_explorer import file_column_links
+
+    links = file_column_links.held(registry, slug)
+
+    def said(key: str, choice: str, proof: dict | None, already: bool = False) -> str:
+        entry, note = links.get(f"{file_column_links.TERM}|{key}"), _place(proof, ANNOTATION)
+        if (entry and entry["places"]) or (note and (choice == REJECT or (proof or {}).get("state") == PUBLISHED)):
+            return file_column_links.row_words(entry, choice, note)
+        return row_words(choice, proof, already)
+    return said
+
+
+def _items(m: dict, held: dict, proof: dict, words) -> list[dict]:
     out = []
     for s in m.get("suggestions") or []:
         ev = held.get(s["key"])
         choice = (ev or {}).get("choice") or ""
         already = bool(s["already"] and not ev and not proof.get(s["key"]))
-        out.append({**s, "already": already, "verdict": _verdict_view(ev), "egeria": row_words(choice, proof.get(s["key"]), already)})
+        out.append({**s, "already": already, "verdict": _verdict_view(ev), "egeria": words(s["key"], choice, proof.get(s["key"]), already)})
     return out
 
 
@@ -323,13 +340,13 @@ def build_review(registry, entity_type: str, slug: str) -> dict:
     """The newest run's suggestions with each one's verdict and Egeria words. RE's own rows: no Egeria call."""
     m, held, proof = review_run(registry, entity_type, slug), verdicts(registry, entity_type, slug), proof_of(registry, entity_type, slug)
     latest = newest_run(registry, entity_type, slug)
-    words = run_words(latest)
+    said, words = _words(registry, entity_type, slug), run_words(latest)
     if latest and latest["ran_at"] != m["ran_at"]:
         words += f" · showing the terms suggested on {m['ran_at'][:10]}: {run_words(m)}"
-    items = _items(m, held, proof)
+    items = _items(m, held, proof, said)
     here = {i["key"] for i in items}
     gone = [{"key": k, "path": k.rpartition(SEP)[0], "term": k.rpartition(SEP)[2], "words": GONE_WORDS, "verdict": _verdict_view(ev),
-             "egeria": "" if ev["choice"] == CONFIRM and not proof.get(k) else row_words(ev["choice"], proof.get(k))}
+             "egeria": "" if ev["choice"] == CONFIRM and not proof.get(k) else said(k, ev["choice"], proof.get(k))}
             for k, ev in held.items() if k not in here]
     return {"kind": KINDS[entity_type], "state": run_state(latest), "words": words, "run": m.get("ran_at") or "", "items": items,
             "gone": gone, "stays": STAYS_WORDS, **_counts(items)}
@@ -340,14 +357,15 @@ def save_verdict(registry, entity_type: str, slug: str, *, key: str, verdict: st
     if verdict not in (CONFIRM, REJECT):
         raise ReviewRefused("a verdict is confirm or reject")
     m = review_run(registry, entity_type, slug)
-    before = next((i for i in _items(m, verdicts(registry, entity_type, slug), proof_of(registry, entity_type, slug)) if i["key"] == key), None)
+    before = next((i for i in _items(m, verdicts(registry, entity_type, slug), proof_of(registry, entity_type, slug),
+                                          _words(registry, entity_type, slug)) if i["key"] == key), None)
     if before is None:
         raise ReviewRefused(f"'{key}' is not suggested now")
     if before["already"]:
         raise ReviewRefused("Egeria already links this column to this term")
     registry.append_resource_scope_event(entity_type, slug, locator=key, kind=KINDS[entity_type], choice=verdict, source="proposal",
                                          proposal_rule=m["ran_at"], author=author)
-    items = _items(m, verdicts(registry, entity_type, slug), proof_of(registry, entity_type, slug))
+    items = _items(m, verdicts(registry, entity_type, slug), proof_of(registry, entity_type, slug), _words(registry, entity_type, slug))
     return {"kind": KINDS[entity_type], "item": next(i for i in items if i["key"] == key), **_counts(items)}
 
 
@@ -372,9 +390,19 @@ def has_work(registry, entity_type: str, slug: str) -> bool:
 
 def waiting(registry, entity_type: str, slug: str) -> int:
     """How many terms the next Publish would send or withdraw."""
+    from resource_explorer import file_column_links
+
     confirmed, withdraw = send_plan(registry, entity_type, slug)
     proof = proof_of(registry, entity_type, slug)
-    return sum(1 for c in confirmed if (proof.get(c["key"]) or {}).get("state") != PUBLISHED) + len(withdraw)
+    n = sum(1 for c in confirmed if (proof.get(c["key"]) or {}).get("state") != PUBLISHED) + len(withdraw)
+    return n + (file_column_links.to_withdraw(registry, slug, file_column_links.TERM) if entity_type == "filesystem" else 0)
+
+
+def to_note(registry, slug: str) -> bool:
+    """Whether a file system has a confirmed term that no Publish has noted yet."""
+    confirmed, _ = send_plan(registry, "filesystem", slug)
+    proof = proof_of(registry, "filesystem", slug)
+    return any((proof.get(c["key"]) or {}).get("state") != PUBLISHED for c in confirmed)
 
 
 def _term_refused(expert, term_guid: str) -> str:
@@ -466,15 +494,16 @@ def _withdraw(proof: _Proof, expert, w: dict) -> None:
     try:
         done = semantic_assignment.withdraw(expert, column_guid=w["column_guid"], term_guid=w["term_guid"])
     except (semantic_assignment.CouldNotCheck, semantic_assignment.AssignmentFailed) as exc:
-        proof.note(w["key"], FAILED, why=str(exc)[:400])
+        sent = {"sent": True} if isinstance(exc, semantic_assignment.NotReadBack) else {}
+        proof.note(w["key"], FAILED, [({**p, **sent} if p["kind"] == LINK else p) for p in proof.terms[w["key"]]["places"]], why=str(exc)[:400])
         return
-    done_here = {"withdrawn": True, **({"elsewhere": True} if done["outcome"] == semantic_assignment.ALREADY_WITHDRAWN else {})}
-    places = [({**p, **done_here} if p["kind"] == LINK else p) for p in proof.terms[w["key"]]["places"]]
+    places = [(semantic_assignment.withdrawn_place(p, done["outcome"]) if p["kind"] == LINK else p) for p in proof.terms[w["key"]]["places"]]
     proof.note(w["key"], WITHDRAWN, places, outcome=done["outcome"])
 
 
 def publish_files(surveyor, fs, registry) -> dict:
-    """One `SemanticAnnotation` for each confirmed term of a file's column that no earlier Publish wrote."""
+    """One `SemanticAnnotation` for each confirmed term of a file's column that no earlier Publish wrote. The link to the column
+    itself is `file_column_links'."""
     confirmed, _ = send_plan(registry, "filesystem", fs.slug)
     proof = _Proof(registry, "filesystem", fs.slug)
     todo, report = [], {}

@@ -103,7 +103,8 @@ export function databaseScopeHtml() {
 /** A database's Structure tab (Brief S2): the term and logical-schema proposals (placeholders until their readers
  *  exist), the data-class rules block inside the glossary section, and the dependencies line. */
 export function databaseStructureHtml() {
-  return DB_WORK_SECTIONS.map((s) => `<div data-curate-work="${s.id}" class="mb-s2">
+  // The tab's "N to review" links to the anchor: the data-class review is put in under it once it has been read.
+  return '<div id="curate-db-structure"></div>' + DB_WORK_SECTIONS.map((s) => `<div data-curate-work="${s.id}" class="mb-s2">
     <div class="text-answer text-ink">${esc(s.title)}</div>
     <div class="text-caveat text-ink-muted"${s.id === 'glossary' ? ' data-glossary-review' : ''}>${esc(s.waits)}</div>${s.id === 'glossary' ? rulesBlockShellHtml() : ''}</div>`).join('')
     + `<div data-curate-work="quality-checks" class="mb-s2">
@@ -214,13 +215,14 @@ function reviewItemHtml(list, it, signedIn) {
   return `<div class="flex flex-wrap items-baseline gap-x-s2 py-[2px] text-caveat" data-review-item="${esc(it.key)}">
     <span class="min-w-0 text-ink">${what}</span>${half('confirm', 'Confirm')}${half('reject', 'Reject')}
     <span class="text-provenance text-ink-muted" data-review-verdict-words>${esc(verdictWords(it.verdict))}</span>
+    <span class="text-provenance text-ink-muted" data-review-egeria>${esc(it.egeria || '')}</span>
     <span class="text-provenance text-state-warn" data-review-feedback></span></div>`;
 }
 
 function reviewGoneHtml(list, it) {
   const what = list.kind === 'fs_data_class' ? `${esc(it.file)} › ${esc(it.column)} · ${esc(it.data_class)}` : esc(it.file);
   return `<div class="py-[2px] text-caveat text-ink-muted" data-review-gone="${esc(it.key)}">${what}
-    <span class="text-provenance">· ${esc(it.words)} · ${esc(verdictWords(it.verdict))}${it.verdict && it.verdict.run ? ` · proposed by the run of ${esc(day(it.verdict.run))}` : ''}</span></div>`;
+    <span class="text-provenance">· ${esc(it.words)} · ${esc(verdictWords(it.verdict))}${it.verdict && it.verdict.run ? ` · proposed by the run of ${esc(day(it.verdict.run))}` : ''}${it.egeria ? ` · ${esc(it.egeria)}` : ''}</span></div>`;
 }
 
 /** One list: its heading with the count, the first `shown` proposals, "more (N)" for the rest, then the verdicts whose
@@ -357,6 +359,20 @@ export async function renderFilesystemReview(el, slug) {
     return details;
   };
   draw(false);
+  // A Publish ended: each data-class row says what Egeria holds now.
+  const doc = el.ownerDocument;
+  const onPublished = async (ev) => {
+    if (!el.isConnected || !terms.isConnected) { doc.removeEventListener('re:published', onPublished); return; }
+    if (!ev.detail || ev.detail.slug !== slug) return;
+    try {
+      const got = await getFilesystemReview(slug);
+      if (stale(el, slug)) return;
+      review = got;
+      announce();
+      draw(!!el.querySelector('[data-fs-review-details]')?.open);
+    } catch { /* the rows drawn stay; the Publish line says what happened */ }
+  };
+  doc.addEventListener('re:published', onPublished);
   await renderGlossaryReview(terms.querySelector('[data-glossary-review]'), 'filesystem', slug,
     { onCount: (n) => { termsToReview = n || 0; announce(); } });
 }
@@ -436,7 +452,7 @@ export function databaseReviewHtml(review, shown, signedIn, selected = new Set()
 
 /** Draw the data-class review as its own section just before the glossary section `sectionEl`. Nothing is inserted
  *  while nothing is proposed and no verdict is held; a review that cannot be read says so in that place. */
-export async function renderDatabaseReview(sectionEl, slug) {
+export async function renderDatabaseReview(sectionEl, slug, { onCount = () => {} } = {}) {
   if (!sectionEl) return;
   const signedIn = !!whoAmI();
   const shown = { n: REVIEW_PAGE };
@@ -501,7 +517,9 @@ export async function renderDatabaseReview(sectionEl, slug) {
   };
   const reread = async () => {
     review = await getDatabaseReview(slug);
-    return !stale(sectionEl, slug);
+    if (stale(sectionEl, slug)) return false;
+    onCount(review.to_review || 0);
+    return true;
   };
   const wireVerdict = (b) => b.addEventListener('click', async () => {
     if (b.disabled || b.dataset.pending) return;                   // a second press is ignored
