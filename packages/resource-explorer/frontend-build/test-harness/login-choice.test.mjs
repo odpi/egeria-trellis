@@ -147,10 +147,23 @@ test('a login the database refuses is not saved, nothing runs, and what was type
   assert.equal($('[data-run-override-user]').value, 'dana');
 });
 
-test('sharing says what it allows and needs a second press; to stop needs one', async () => {
+test('each box to type in keeps its label once something is typed', async () => {
+  const { $, type } = await open();
+  type();
+  const labels = ['run-override-user', 'run-override-password', 'login-name', 'login-purpose'].map((a) => text($(`[data-${a}]`).closest('label')));
+  assert.deepEqual(labels, ['database user', 'password', 'name to save it under', 'what it is for (optional)']);
+});
+
+test('sharing asks first; to stop does not', async () => {
   const { $ } = await open();
   $('[data-login-row="l1"] [data-login-share]').click(); await tick();
-  assert.match(text($('[data-login-row="l1"] [data-login-ask]')), /^Anyone who can run a survey on this database will be able to use it\. They will not see the password\. Share it Cancel$/);
+  assert.match(text($('[data-login-row="l1"] [data-login-ask]')), /^Let anyone who can run a survey on this database use this login\? They will not see the password\. Yes No$/);
+  assert.equal($('[data-login-yes]').getAttribute('aria-label'), 'Yes, share Payroll');
+  assert.ok($('[data-login-row="l1"] [data-login-acts]').classList.contains('hidden'), 'the question stands in place of the links');
+  $('[data-login-no]').click();
+  assert.ok(!$('[data-login-row="l1"] [data-login-acts]').classList.contains('hidden'));
+  assert.equal(text($('[data-login-row="l1"] [data-login-ask]')), '');
+  $('[data-login-row="l1"] [data-login-share]').click(); await tick();
   assert.equal(changes().length, 0);
   $('[data-login-yes]').click(); await tick();
   assert.deepEqual(changes()[0], { url: '/api/databases/shop/logins/l1/shared', method: 'PUT', body: { shared: true } });
@@ -162,7 +175,7 @@ test('sharing says what it allows and needs a second press; to stop needs one', 
 test('removing needs a second press and takes the row away', async () => {
   const { $ } = await open();
   $('[data-login-row="l1"] [data-login-remove]').click();
-  assert.match(text($('[data-login-row="l1"] [data-login-ask]')), /^A run waiting to start with it will stop\./);
+  assert.match(text($('[data-login-row="l1"] [data-login-ask]')), /^Remove this login\? A run waiting to start with it will stop\. Results already made keep its name\. Yes No$/);
   $('[data-login-yes]').click(); await tick();
   assert.equal(changes()[0].method, 'DELETE');
   assert.equal($('[data-login-row="l1"]'), null);

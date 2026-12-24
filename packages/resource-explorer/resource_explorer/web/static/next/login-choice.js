@@ -8,12 +8,14 @@ import { listLogins, removeLogin, saveLogin, shareLogin } from '/static/re-api.j
 import { rememberedCredential, setRemembered } from '/static/next/run-credential.js';
 
 const link = (attr, words) => `<button type="button" ${attr} class="cursor-pointer bg-transparent p-0 text-ink underline">${words}</button>`;
-const field = (attr, type, label, placeholder = label) => `<input ${attr} type="${type}" autocomplete="off" aria-label="${label}" placeholder="${placeholder}"
-  class="min-w-0 max-w-full rounded-sm border border-rule bg-transparent px-2 py-[3px] text-caveat text-ink">`;
+/** The label stays on view: the user the database knows and the name to save under are easy to mix up once both are typed. */
+const field = (attr, type, label, example = '') => `<label class="flex min-w-0 max-w-full flex-col text-ink-muted"><span>${label}</span>
+  <input ${attr} type="${type}" autocomplete="off" placeholder="${example}"
+    class="min-w-0 max-w-full rounded-sm border border-rule bg-transparent px-2 py-[3px] text-caveat text-ink"></label>`;
 
 const SEEN_BY_ALL = 'Everyone who can see this database will see the results of this run, labelled with the login used.';
-const SHARING_MEANS = 'Anyone who can run a survey on this database will be able to use it. They will not see the password.';
-const REMOVING_MEANS = 'A run waiting to start with it will stop.';
+const SHARING_MEANS = 'Let anyone who can run a survey on this database use this login? They will not see the password.';
+const REMOVING_MEANS = 'Remove this login? A run waiting to start with it will stop. Results already made keep its name.';
 
 /** "ran as <user> (login Payroll, saved by ann)", or the scope for a login typed for one run. From what the run recorded. */
 export function ranAsHtml(a) {
@@ -38,8 +40,8 @@ function loginRow(login) {
         <span class="min-w-0 break-words">${esc(login.name)} · <span class="font-mono">${esc(login.user)}</span>
           <span class="text-ink-muted">· ${esc(whose)}</span></span>
       </label>
-      ${login.mine ? `${link('data-login-share', login.shared ? 'stop sharing' : 'share…')}
-      ${link('data-login-remove', 'remove…')}` : ''}
+      ${login.mine ? `<span data-login-acts class="flex gap-x-s2">${link('data-login-share', login.shared ? 'stop sharing' : 'share…')}
+      ${link('data-login-remove', 'remove…')}</span>` : ''}
     </div>
     ${login.purpose ? `<div class="ml-s5 text-ink-muted">${esc(login.purpose)}</div>` : ''}
     ${off ? `<div class="ml-s5 text-state-warn">The database's address has changed since this login was saved. ${login.mine
@@ -51,7 +53,7 @@ function loginRow(login) {
 function anotherHtml() {
   return `<div data-login-another-fields class="hidden">
     <div class="mt-s1 flex flex-wrap items-center gap-s2">
-      ${field('data-run-override-user', 'text', 'user')}
+      ${field('data-run-override-user', 'text', 'database user')}
       ${field('data-run-override-password', 'password', 'password')}
     </div>
     <label class="mt-s1 flex items-baseline gap-s2 text-ink">
@@ -59,14 +61,14 @@ function anotherHtml() {
     <div data-login-once class="ml-s5 text-ink-muted">
       <label class="flex items-baseline gap-s2"><input type="checkbox" data-run-override-remember>
         <span>remember for this session</span></label>
-      <div>Used for this run only; never written to the registry. It is forgotten when this tab reloads.</div>
+      <div>It is not saved. If remembered, it is forgotten when this tab reloads.</div>
     </div>
     <label class="mt-s1 flex items-baseline gap-s2 text-ink">
       <input type="radio" name="login-keep" value="save"><span>Save it as a login of mine, then run</span></label>
     <div data-login-cannot-save class="ml-s5 text-ink-muted"></div>
     <div data-login-save class="ml-s5 hidden text-ink-muted">
       <div class="flex flex-wrap items-center gap-s2">
-        ${field('data-login-name maxlength="60"', 'text', 'name of the login', 'name, such as Payroll')}
+        ${field('data-login-name maxlength="60"', 'text', 'name to save it under', 'such as Payroll')}
         ${field('data-login-purpose maxlength="200"', 'text', 'what it is for (optional)')}
       </div>
       <div>Only you can use it until you share it. Its name and its user are shown beside the results it makes, never the
@@ -144,7 +146,7 @@ export function mountLoginChoice(host, slug) {
     }
   };
 
-  /** Sharing and removing say what they do and need a second press; to stop sharing does not. */
+  /** Sharing and removing ask first, in place of the two links; to stop sharing does not. */
   function bindRow(row, login) {
     const ask = row.querySelector('[data-login-ask]');
     const act = async (b, change) => {
@@ -161,17 +163,19 @@ export function mountLoginChoice(host, slug) {
       const now = await shareLogin(slug, login.id, shared);
       logins = logins.map((l) => (l.id === login.id ? { ...l, ...now } : l));
     };
-    const askFirst = (words, label, change) => {
+    const acts = row.querySelector('[data-login-acts]');
+    const askFirst = (words, yes, no, change) => {
+      acts.classList.replace('flex', 'hidden');
       ask.innerHTML = `<div class="text-ink-muted">${esc(words)}
-        ${link('data-login-yes', esc(label))}
-        ${link('data-login-no', 'Cancel')}</div>`;
+        ${link(`data-login-yes aria-label="${esc(yes)}"`, 'Yes')}
+        ${link(`data-login-no aria-label="${esc(no)}"`, 'No')}</div>`;
       ask.querySelector('[data-login-yes]').addEventListener('click', (e) => act(e.currentTarget, change));
-      ask.querySelector('[data-login-no]').addEventListener('click', () => { ask.innerHTML = ''; });
+      ask.querySelector('[data-login-no]').addEventListener('click', () => { ask.innerHTML = ''; acts.classList.replace('hidden', 'flex'); });
     };
     row.querySelector('[data-login-share]')?.addEventListener('click', (e) => (login.shared
       ? act(e.currentTarget, () => replace(false))
-      : askFirst(SHARING_MEANS, 'Share it', () => replace(true))));
-    row.querySelector('[data-login-remove]')?.addEventListener('click', () => askFirst(REMOVING_MEANS, 'Remove it', async () => {
+      : askFirst(SHARING_MEANS, `Yes, share ${login.name}`, `No, do not share ${login.name}`, () => replace(true))));
+    row.querySelector('[data-login-remove]')?.addEventListener('click', () => askFirst(REMOVING_MEANS, `Yes, remove ${login.name}`, `No, keep ${login.name}`, async () => {
       await removeLogin(slug, login.id);
       logins = logins.filter((l) => l.id !== login.id);
     }));
@@ -180,7 +184,7 @@ export function mountLoginChoice(host, slug) {
   const typed = () => {
     const u = user.value.trim();
     if (chosen() === 'another' && u && password.value) return { user: u, password: password.value };
-    error.textContent = chosen() === 'another' ? 'A credential for this run needs both a user and a password.'
+    error.textContent = chosen() === 'another' ? 'Type both a database user and a password.'
       : 'Type the login to use under "Another login".';
     return null;
   };
