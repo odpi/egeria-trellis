@@ -93,9 +93,31 @@ def test_a_half_filled_copy_is_finished(egeria):
     assert sorted(fake.updates) == sorted(f"{of}::SecretStoreEndpoint" for of in (DATABASE, SERVER))
 
 
-def test_a_copy_without_a_connection_and_a_database_not_in_egeria(egeria, monkeypatch):
-    fake = egeria()
+@pytest.mark.parametrize("linked, hidden, told", [([], False, True), ([{"any": "connection"}], False, False), ([], True, False)])
+def test_a_copy_with_no_connection_of_any_name_is_said_with_what_to_do_and_what_is_lost(egeria, monkeypatch, linked, hidden, told):
+    fake, asked = egeria(), []
     fake.held.clear()
+    fake.held[DATABASE] = "an element"
+
+    def links(expert, kind, guid, end, *, on_filtered):
+        asked.append((kind, guid, end))
+        if hidden:
+            on_filtered()
+        return linked
+
+    monkeypatch.setattr("resource_explorer.egeria_link_once.related_entries", links)
+    said = eds.point_egeria_at_the_login(_entity())
+    assert said == (eds.NO_CONNECTION if told else "") and asked == [("ResourceConnection", DATABASE, 1)] and fake.updates == []
+    monkeypatch.setattr(eds.EgeriaDatabaseSurveyor, "_warn_if_database_has_no_connection", lambda *a, **k: None)
+    fake.held[SERVER] = "an element"
+    made = eds.EgeriaDatabaseSurveyor(platform_url="http://x")._catalog_and_survey(_entity(), registry=None, survey_after_catalog=False)
+    assert made["login_place_note"] == said
+    assert "publish the database again" in eds.NO_CONNECTION and "survey reports included" in eds.NO_CONNECTION
+
+
+def test_a_database_that_is_not_in_egeria(egeria, monkeypatch):
+    fake = egeria()
+    fake.held.clear()                                  # RE holds a guid, and Egeria has nothing under the database's name
     assert eds.point_egeria_at_the_login(_entity()) == ""
     monkeypatch.setattr(eds.EgeriaDatabaseSurveyor, "connect", lambda self: pytest.fail("Egeria was asked"))
     assert eds.point_egeria_at_the_login(_entity(guid="")) == ""
@@ -123,4 +145,4 @@ def test_publishing_again_fills_the_places_too_and_never_fails_for_it(egeria, mo
         monkeypatch.setattr(S, "fill_login_place", lambda *a: (_ for _ in ()).throw(RuntimeError("no answer")))
     made = S(platform_url="http://x")._catalog_and_survey(_entity(), registry=None, survey_after_catalog=False)
     assert made["database_guid"] == DATABASE and len(fake.updates) == (0 if fails else 4)
-    assert ("(no answer)" in made["login_place_error"]) is fails
+    assert ("(no answer)" in made["login_place_note"]) is fails

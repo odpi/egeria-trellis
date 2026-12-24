@@ -111,6 +111,13 @@ def _secrets_collection_name(db_slug: str) -> str:
 _NO_COLLECTION, _NO_PATH = "~{secretsCollectionName}~", "~{secretsStorePathName}~"
 
 
+#: Egeria's copy of the database has no connection of any name: nothing to fill in, and Resource Explorer cannot add one.
+NO_CONNECTION = (
+    "Egeria's copy of this database has no connection, so Egeria cannot survey it; Resource Explorer's own surveys still work. To put "
+    "it right, delete the copy in Egeria, then publish the database again. The new copy starts without what belongs to the old one "
+    "in Egeria, its survey reports included.")
+
+
 def point_egeria_at_the_login(db_entity) -> str:
     """After a database's login is saved: make Egeria's copy of the database point at the place it is kept
     (`fill_login_place`). The sentence to show, or "" when there is nothing to say. Never raises: the login is saved."""
@@ -126,7 +133,8 @@ def point_egeria_at_the_login(db_entity) -> str:
                 f"({' '.join(str(exc).split())[:200] or type(exc).__name__}). Publishing the database again tries once more.")
     return {"filled": "Egeria's copy of this database did not say where its login is kept. Now it does.",
             "other": "In Egeria, this database takes its login from somewhere else. That was left as it is, so Egeria does not "
-                     "use this login."}.get(outcome, "")
+                     "use this login.",
+            "none": NO_CONNECTION}.get(outcome, "")
 
 
 def _build_secrets_collection_body(collection_name: str, db_user: str, db_pwd: str) -> dict:
@@ -498,7 +506,7 @@ class EgeriaDatabaseSurveyor:
 
     def fill_login_place(self, db_entity: "DatabaseEntity") -> str:
         """Name the place of this database's login on Egeria's copies that were made without one: "filled", "other" (the
-        database's connection names another place), or "" (nothing to do).
+        database's connection names another place), "none" (the database has no connection at all), or "" (nothing to do).
 
         The database's and its server's secrets connection hold the name of a collection, and that connection's endpoint the
         path of the file. Only the template's own unfilled marker is replaced: what a person or another tool set there is
@@ -511,10 +519,11 @@ class EgeriaDatabaseSurveyor:
         mine, server = _secrets_collection_name(db_entity.slug), server_name_for(db_entity)
         path = get_config().egeria.secrets_store_path_name
         expert, maker = self._metadata_expert_client(), self._clients().of(ConnectionMaker)
-        filled = other = False
+        filled = other = none = False
         for of in (database_qualified_name(server, db_entity.database_name), server_qualified_name(server)):
             connection = self._find_by_qualified_name(f"{of}::SecretsStoreConnection")
             if not connection:
+                none = none or (of.startswith("PostgreSQL Relational Database") and self._has_no_connection(expert, of))
                 continue
             held = _properties(expert, connection).get("configurationProperties")
             held = dict((held.get("mapValues") or {}).get("propertiesAsStrings") or {}) if isinstance(held, dict) else {}
@@ -535,7 +544,16 @@ class EgeriaDatabaseSurveyor:
                     "properties": {"class": "ConnectionProperties",
                                    "configurationProperties": {**held, "secretsCollectionName": mine}}})
                 filled = True
-        return "other" if other else "filled" if filled else ""
+        return "none" if none else "other" if other else "filled" if filled else ""
+
+    def _has_no_connection(self, expert, qualified_name: str) -> bool:
+        """The database is in Egeria and no connection of ANY name is linked to it. A link this person is not shown counts as
+        one, and a list that cannot be read to its end raises."""
+        from resource_explorer.egeria_link_once import related_entries
+
+        database, hidden = self._find_by_qualified_name(qualified_name), []
+        return bool(database) and not related_entries(
+            expert, "ResourceConnection", database, 1, on_filtered=lambda: hidden.append(1)) and not hidden
 
     def _warn_if_database_has_no_connection(self, db_entity: "DatabaseEntity", server_name: str, db_guid: str) -> None:
         """Non-fatal visibility check: does this database element actually have
@@ -702,7 +720,7 @@ class EgeriaDatabaseSurveyor:
 
         # ── 2. Create / find PostgreSQL Database element ───────────────────────
         db_guid = db_guid_lookup
-        login_place_error = ""
+        login_place_note = ""
 
         if not db_guid:
             try:
@@ -736,9 +754,9 @@ class EgeriaDatabaseSurveyor:
             # that can't be repaired by this fix (see docstring above).
             self._warn_if_database_has_no_connection(db_entity, server_name, db_guid)
             try:
-                self.fill_login_place(db_entity)
+                login_place_note = NO_CONNECTION if self.fill_login_place(db_entity) == "none" else ""
             except Exception as exc:  # noqa: BLE001 - publishing goes on, and its result says so
-                login_place_error = ("could not check where Egeria takes this database's login from "
+                login_place_note = ("could not check where Egeria takes this database's login from "
                                      f"({' '.join(str(exc).split())[:200] or type(exc).__name__})")
 
         # Persist database GUID to registry
@@ -790,7 +808,7 @@ class EgeriaDatabaseSurveyor:
             "survey_action_guid": survey_action_guid,
             "survey_submissions": survey_submissions,
             "created_without_login": created_without_login,
-            "login_place_error": login_place_error,
+            "login_place_note": login_place_note,
         }
 
     _last_survey_process_qn: str = ""

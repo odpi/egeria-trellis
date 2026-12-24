@@ -91,7 +91,7 @@ def test_curate_says_that_egeria_was_given_no_login(world, fake, monkeypatch, wi
 
     publish = fake.publish_database
     monkeypatch.setattr(fake, "publish_database", lambda *a, **k: dataclasses.replace(publish(*a, **k), created_without_login=without,
-                                                                                               login_place_error="" if without else "not checked (x)"))
+                                                                                               login_place_note="" if without else "not checked (x)"))
     choose(world, "sales", "catalogue")
     _, rec = press(world, fake)
     done = step(rec, "publish_elements")

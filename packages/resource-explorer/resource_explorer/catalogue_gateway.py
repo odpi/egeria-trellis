@@ -323,8 +323,8 @@ class PublishedDatabase:
     survey_submissions: list[dict] = field(default_factory=list)
     #: An element was created and the database has no stored login: Curate says so.
     created_without_login: bool = False
-    #: Why it could not be checked where Egeria's copy takes its login from ("" when it was).
-    login_place_error: str = ""
+    #: What to say about where Egeria's copy takes its login from: it has no connection, or that could not be checked.
+    login_place_note: str = ""
 
 
 @dataclass
@@ -1046,7 +1046,7 @@ class PyegeriaCatalogueGateway:
             server_guid=server_guid, database_guid=res.get("database_guid", ""),
             server_name=server, database_qualified_name=database_qualified_name(server, db_entity.database_name),
             created_without_login=res.get("created_without_login") is True,
-            login_place_error=str(res.get("login_place_error") or ""))
+            login_place_note=str(res.get("login_place_note") or ""))
 
     def find_server(self, server_name: str) -> str:
         """The one SoftwareServer whose qualifiedName is exactly `PostgreSQL Server::<host:port>` (as RE's
