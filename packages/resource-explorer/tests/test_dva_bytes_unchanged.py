@@ -11,6 +11,8 @@ runs as if on another host (`other_host`: `socket.gethostname` replaced for the 
 (`other_day`), and must pass the same way. Resource Explorer's clock is frozen while the answers render (DAY, or
 FROZEN_DAY for other_day), and that one instant, in the forms the render writes it, is replaced by `<NOW>`: the
 survey-results answer stamps the time it was derived. Nothing else is normalised.
+
+The recording was updated once since, for the "Engine and Version" analysis: its card, and the question it answers.
 """
 from __future__ import annotations
 

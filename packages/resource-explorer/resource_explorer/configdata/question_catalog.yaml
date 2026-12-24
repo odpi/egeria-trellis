@@ -2117,11 +2117,12 @@ database_questions:
   levels:
   - resource
   answering:
-    kind: gap
-    analysis_ids: []
+    kind: partial
+    analysis_ids:
+    - db_server_profile
     checks: []
-    note: 'GAP: db_server_profile (proposed, server-level) — no analysis reads pg_settings, pg_extension
-      or the version support window.'
+    note: 'PARTIAL: db_server_profile reads the engine, its version and the installed extensions. Whether
+      that version is still supported is not checked: no source for the support window is read.'
   answering_mechanism: Database Catalog Query
   rationale: 'Server-level rather than database-level — design §5 makes server, database, schema and table
     each addressable, and this row belongs to the server subset. Sources: version(), pg_settings, pg_extension,

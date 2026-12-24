@@ -196,6 +196,10 @@ class FakeEgeria:
         maker.add_capability_asset_use.side_effect = add
         return expert, maker
 
+    def record_server_version(self, server_guid, version):
+        self.server_versions = {**getattr(self, "server_versions", {}), server_guid: version}
+        return f"server version {version} recorded" if version else "server version not measured yet"
+
     def link_database_to_server(self, server_guid, database_guid, *, server_name="", write=True):
         from resource_explorer import database_server_link as dsl
 

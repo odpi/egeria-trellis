@@ -114,6 +114,8 @@ class EngineCapabilities:
     #: which is why it is the first capability put behind this seam. False for every engine that has
     #: not written them: the preview then refuses in words rather than guessing a dialect.
     row_preview: bool = False
+    #: Whether this engine can say what it is and which version (`get_server_version`, Q-0064).
+    server_version: bool = False
 
     def as_dict(self) -> dict[str, bool]:
         return asdict(self)
@@ -1302,6 +1304,7 @@ class PostgreSQLConnection(DatabaseConnection):
             replication_status=True,
             resilience=True,
             external_dependencies=True,
+            server_version=True,
             privileges=True,
             # Phase 1 slice 10: `TABLESAMPLE SYSTEM`/`BERNOULLI` with
             # `REPEATABLE (seed)`, which is what `sampling.py` builds and what
@@ -2005,6 +2008,18 @@ class PostgreSQLConnection(DatabaseConnection):
         result["citus_detected"] = citus_detected
         result["citus_version"] = citus_version
         return result
+
+    def get_server_version(self) -> dict:
+        """The engine and its version, from its own `version()` sentence. Any role can read it. A failed read, or a sentence that is
+        not in the known form, is on `_errors` (the collector-honesty rule), never an empty version."""
+        from resource_explorer.database_server_version import parse_version
+
+        try:
+            rows = self.execute_query("SELECT version() AS version")
+        except Exception as exc:  # noqa: BLE001 -- said, not raised, like every other read of this step
+            return {"_errors": {"version": str(exc)}}
+        return parse_version(str(rows[0].get("version") or "") if rows else "") or {
+            "_errors": {"version": "the engine's answer did not name a version"}}
 
     def get_external_dependencies(self) -> dict:
         """What this database depends on outside itself (design §5.4):

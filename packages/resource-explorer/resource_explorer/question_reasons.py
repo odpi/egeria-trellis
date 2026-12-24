@@ -28,7 +28,6 @@ _BY_QUESTION: dict[str, str | dict[str, str]] = {
     "Q-0057": "Resource Explorer does not read restrictions such as governance zones back from Egeria for this yet.",
     "Q-0058": "Resource Explorer does not check readiness as a data product yet.",
     "Q-0059": "Resource Explorer does not read subscriptions or requests for this yet.",
-    "Q-0064": "No analysis reads the server's version, settings and extensions for this yet.",
     "Q-0066": "When it was last backed up, and whether a restore was tested, are for a person to record, in Enrichment.",
     "Q-0069": "Resource Explorer does not work out what one row of each table stands for here yet.",
     "Q-0070": "Resource Explorer can tell this for databases, not yet for this kind of resource.",

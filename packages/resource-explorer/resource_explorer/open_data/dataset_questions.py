@@ -1,8 +1,8 @@
 """The open data questions of one dataset page (BRIEF-OPEN-DATA-QUESTIONS).
 
-Three catalogue questions, each led by an analysis that is declared and not built. So the honest state of a row is
-`no_reader` (◌), not "not run yet" (which would claim a runnable analysis). Where the publisher's own record already
-states a field that answers part of the question, the row is `partial` (◐) and says it comes from that record.
+Each open data question is led by an analysis of its own (`_WILL`), run from its row. A generic question that no reader
+answers for a dataset yet is `no_reader` (◌), not "not run yet" (which would claim a runnable analysis). Where the publisher's
+own record already states a field that answers part of the question, the row is `partial` (◐) and says it comes from that record.
 """
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ _GENERIC_WILL = {
     "direct": "a field RE does not hold for a dataset yet",
     "mixed": "no reader combines the sources for a dataset yet",
     "gap": "named as a gap; no reader yet",
-    "analysis": "an analysis that is declared and not built for datasets",
+    "analysis": "answered by an analysis for other kinds of resource, not yet for a dataset",
     "partial": "only part of it can be read, and not yet for a dataset",
 }
 

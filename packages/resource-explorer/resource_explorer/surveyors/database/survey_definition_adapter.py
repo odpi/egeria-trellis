@@ -1165,6 +1165,7 @@ def _build_database_analysis_re_step_map() -> dict[str, list[str]]:
         "db_activity_signals": ["postgres_operations"],
         "db_resilience": ["postgres_operations"],
         "db_external_dependencies": ["postgres_operations"],
+        "db_server_profile": ["postgres_operations"],
         "data_class_match": ["postgres_column_profile"],
         "reference_data_match": ["postgres_column_profile"],
         "nested_column_profile": ["postgres_nested_columns"],
@@ -2745,6 +2746,41 @@ def _db_activity_signals_headline(registry, slug: str) -> dict | None:
     return {"label": label, "status": "info"}
 
 
+def _db_server_profile_results(registry, slug: str) -> dict:
+    """The engine, its version and the extensions installed in this database (Q-0064), from the newest survey's operations
+    step. {} until a survey has read the version: extensions alone (an older survey) do not answer it."""
+    version = _operations_section_reader("server_version")(registry, slug)
+    if not version or version.get("state"):
+        return version
+    deps = _operations_section_reader("external_dependencies")(registry, slug)
+    failed = (deps.get("_errors") or {}).get("extensions")
+    out = {**version, "extensions": None if failed or "extensions" not in deps else deps["extensions"]}
+    if failed:
+        out["_errors"] = {**(version.get("_errors") or {}), "extensions": failed}
+    return out
+
+
+def _db_server_profile_headline(registry, slug: str) -> dict | None:
+    value = _db_server_profile_results(registry, slug)
+    if not value:
+        return None
+    unsupported = _not_supported_headline(value, "The server's version")
+    if unsupported:
+        return unsupported
+    if not value.get("version"):
+        return _collection_failed_headline(value.get("_errors") or {"version": "not read"})
+    extensions = value["extensions"]
+    if extensions is None:
+        words = "The installed extensions could not be read."
+    elif not extensions:
+        words = "No extensions installed."
+    else:
+        words = f"{_n(len(extensions), 'extension')} installed: " + ", ".join(
+            f"{e.get('extname')} {e.get('extversion') or ''}".strip() for e in extensions) + "."
+    return {"label": f"{value['engine']} {value['version']}. {words} Whether this version is still supported is not checked.",
+            "status": "info"}
+
+
 def _db_external_dependencies_headline(registry, slug: str) -> dict | None:
     """Every field `get_external_dependencies()` returns is a list, so
     `scalarMeasures()` — which skips list/object values by design — can
@@ -3124,6 +3160,7 @@ DATABASE_ANALYSIS_RESULTS_MAP: dict[str, tuple] = {
     "db_activity_signals": (_operations_section_reader("activity_signals"), None),
     "db_resilience": (_operations_section_reader("resilience"), None),
     "db_external_dependencies": (_operations_section_reader("external_dependencies"), None),
+    "db_server_profile": (_db_server_profile_results, None),
     "db_classification": (_db_derived_field_reader("db_classification"), None),
     "db_relationship_graph": (_db_derived_field_reader("db_relationship_graph"), None),
     "grain_determination": (_db_derived_field_reader("grain_determination"), None),
@@ -3193,6 +3230,7 @@ DATABASE_ANALYSIS_HEADLINE_MAP: dict = {
     "db_resilience": _db_resilience_headline,
     "db_activity_signals": _db_activity_signals_headline,
     "db_external_dependencies": _db_external_dependencies_headline,
+    "db_server_profile": _db_server_profile_headline,
     "privilege_audit": _db_privilege_audit_headline,
     "db_classification": _db_derived_explanation_headline("db_classification"),
     "db_relationship_graph": _db_derived_explanation_headline("db_relationship_graph"),

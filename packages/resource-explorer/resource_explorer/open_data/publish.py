@@ -15,8 +15,8 @@ publish is resumable because the asset is read first by its qualifiedName):
   5. the read-back by GUID: the type, the qualifiedName, the classifications and the licence property come back.
 
 Everything the publisher stated is marked `stated by the publisher`; what RE measured is marked `measured by Resource
-Explorer` with the day it was measured. Nothing else of the profile is published here. The Egeria calls go through a port: tests use a fake; `PyegeriaPort` is the real one and has NOT been run
-against a live Egeria by the build. The first live publish is the check, on the project owner's word.
+Explorer` with the day it was measured. Nothing else of the profile is published here. The Egeria calls go through a
+port: tests use a fake, and `PyegeriaPort` is the real one.
 """
 from __future__ import annotations
 
@@ -279,7 +279,7 @@ def latest_proof(registry, slug: str) -> dict | None:
 # ── the real port ───────────────────────────────────────────────────────────────────────────────────────────────
 
 class PyegeriaPort:
-    """The Egeria calls over pyegeria, as the signed-in person (a Caller). NOT run against a live Egeria by the build."""
+    """The Egeria calls over pyegeria, as the signed-in person (a Caller)."""
 
     def __init__(self, identity=None, *, platform_url: str | None = None, view_server: str | None = None):
         from pyegeria import AssetMaker, ClassificationExplorer, GovernanceOfficer, MetadataExpert

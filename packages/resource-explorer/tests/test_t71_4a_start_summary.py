@@ -333,11 +333,11 @@ def test_the_survey_line_carries_its_times_for_the_page(reg):
     assert fresh["status"] == [{"words": "not surveyed yet", "at": None}]
 
 
-def test_a_database_gets_its_quick_overview_its_five_scouting_analyses():
+def test_a_database_gets_its_quick_overview_its_six_scouting_analyses():
     b = ss.button("db", surveyed=False, to_review=0, to_send=0, published=None, in_flight=False)
     assert b["enabled"] is True and b["run"] == "database_scouting_survey" and "why" not in b
-    assert [s["analysis_id"] for s in b["steps"]] == ["schema_inventory", "row_count_snapshot", "db_activity_signals",
-                                                      "credential_capability", "db_resilience"]
+    assert [s["analysis_id"] for s in b["steps"]] == ["db_server_profile", "schema_inventory", "row_count_snapshot",
+                                                      "db_activity_signals", "credential_capability", "db_resilience"]
     assert all(s["kind"] == "analysis" and s["label"] for s in b["steps"])
 
 
@@ -730,7 +730,7 @@ def test_a_count_no_survey_took_is_not_counted_yet_never_none_found(reg):
 
 
 def test_a_failed_middle_step_of_a_database_overview_stays_on_the_card():
-    """Review of #1205: the overview is five runs; reading only the newest row lost a failed middle step once the last
+    """Review of #1205: the overview is one run per step; reading only the newest row lost a failed middle step once the last
     step succeeded."""
     def row(aid, status, why="", ts="2026-12-08T10:00:00"):
         d = {"analysis_id": aid, **({"error": why} if why else {})}
@@ -738,7 +738,7 @@ def test_a_failed_middle_step_of_a_database_overview_stays_on_the_card():
 
     newest_first = [row("db_resilience", "ok"), row("credential_capability", "ok"), row("db_activity_signals", "ok"),
                      row("row_count_snapshot", "error", "permission denied for table orders"),
-                     row("schema_inventory", "error", "timeout"),
+                     row("schema_inventory", "error", "timeout"), row("db_server_profile", "ok"),
                      row("db_resilience", "error", "an older overview's failure")]
 
     class Reg:
@@ -746,12 +746,12 @@ def test_a_failed_middle_step_of_a_database_overview_stays_on_the_card():
             return newest_first
 
     got = ss._activity(Reg(), "db", "aw")["last_run_failed"]
-    assert got == ("2 of 5 steps failed: Schema inventory: timeout; "
+    assert got == ("2 of 6 steps failed: Schema inventory: timeout; "
                    "Row counts: permission denied for table orders")
     assert "older overview" not in got                       # the newest overview only
     newest_first[3] = row("row_count_snapshot", "ok")
     newest_first[4] = row("schema_inventory", "ok")
-    assert ss._activity(Reg(), "db", "aw")["last_run_failed"] == ""      # all five green: no failure
+    assert ss._activity(Reg(), "db", "aw")["last_run_failed"] == ""      # all six green: no failure
 
 
 def test_a_newly_registered_file_system_has_no_counts_not_zero(reg):

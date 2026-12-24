@@ -495,7 +495,8 @@ name is withheld) and **Keep in RE**. It goes as a `DirectoryStructureAnnotation
 `Resource Explorer Layout Check`, so it is never taken for Egeria's own check. The type needs Egeria 6.4: an older one
 refuses this result only, and the row says it was not read back. A folder Egeria can survey never gets it, and a
 private layout's name is never sent. Each layout has one result in Egeria, and the next Publish updates it, for the same
-walk too: Summary after Findings with paths takes the paths out of the current result, though they stay in Egeria's history.
+walk too: Summary after Findings with paths takes the paths out of the current result, but not out of Egeria's history,
+where anyone who can see the result can still read them. Only a permanent delete (Egeria's purge) removes them.
 The code is `layout_result.py` and `layout_result_record.py`; the step's own annotation, which names files, is never sent.
 
 **A folder in S3 storage** is made in Egeria from its "Amazon S3 Folder" template (Egeria 6.4), with the names OpenLineage

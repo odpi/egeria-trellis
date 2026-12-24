@@ -108,7 +108,8 @@ class TestDatabaseResultsMapCoverage:
         # read from database_column_matches.
         # Twenty-nine (2026-10-20): value_profile and quality_checks, read from
         # database_value_profiles and database_quality_results/_proposals.
-        assert len(DATABASE_ANALYSIS_RESULTS_MAP) == 29
+        # Thirty (2026-12-23): db_server_profile, the engine and its version.
+        assert len(DATABASE_ANALYSIS_RESULTS_MAP) == 30
 
     def test_every_entry_is_a_reader_pair(self):
         from resource_explorer.surveyors.database.survey_definition_adapter import (

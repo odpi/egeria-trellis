@@ -80,7 +80,7 @@ def test_an_already_linked_database_is_read_and_not_linked_again(world, fake):
     out, rec = press(world, fake, refresh=False)
     assert adds(fake) == [] and len(fake.capability_links) == 1
     detail = step(rec, "publish_elements")["detail"]
-    assert detail.endswith("already linked") and "linked to " not in detail
+    assert " · already linked · " in detail and "linked to " not in detail
 
 
 def test_a_second_commit_never_makes_a_second_link__and_the_check_bites(world, fake, monkeypatch):

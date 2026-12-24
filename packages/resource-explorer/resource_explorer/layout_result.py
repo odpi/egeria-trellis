@@ -20,7 +20,8 @@ SUMMARY_CHOICE, PATHS_CHOICE, KEEP_CHOICE = "publish", "paths", "keep"
 CHOICES = (
     {"value": SUMMARY_CHOICE, "label": "Summary", "help": "The layout, its score and the problems by kind. No file names"},
     {"value": PATHS_CHOICE, "label": "Findings with paths",
-     "help": "File names will be visible to anyone who can see this folder's survey report."},
+     "help": "File paths will be visible to anyone in Egeria who can see this result. Publishing a summary later takes them out of the "
+             "current result, but not out of Egeria's history, where the same people can still read them."},
     {"value": KEEP_CHOICE, "label": "Keep in RE", "help": "Nothing about this check goes to Egeria"},
 )
 
@@ -42,6 +43,9 @@ NOT_KEPT_WORDS = f"the findings were not kept · {CHECK_AGAIN_WORDS}"
 #: Said once something of this check is in Egeria.
 ONE_RESULT_WORDS = ("Each layout has one result in Egeria. Publishing updates it, and earlier reports show the newest. Paths already "
                     "published stay in Egeria's history.")
+#: Said in its place once a summary has replaced paths, and was read back.
+PATHS_IN_HISTORY_WORDS = ("This result no longer lists file paths. Earlier versions in Egeria's history still do, and anyone who can "
+                          "see this result can read them.")
 KEEP_AFTER_WORDS = ("What was already published stays. To take the paths out of the current result, choose Summary and publish "
                     "first.")
 
@@ -174,6 +178,26 @@ def measure_of(measure: str, profile_id: str) -> str:
     return f"{measure}#{profile_id}"
 
 
+def _paths_only_in_history(registry, slug: str, loc: str) -> bool:
+    """Some layout's current result in Egeria listed paths once, and each such result was read back since as a summary. Only
+    the result each layout's newest proof names counts: one removed for good and made again has a new GUID and no such past."""
+    from resource_explorer import publish_table as pt
+
+    had_paths, now, current = set(), {}, {}
+    for p in registry.list_catalogue_commit_proofs(slug):          # oldest first
+        layout = pt.locator(p["schema_name"], p["table_name"])
+        if (p.get("node_kind") != pt.node_kind("filesystem") or p.get("proof") != pt.P_MEASURE_READ_BACK
+                or not layout.startswith(f"{loc}#")):
+            continue
+        level = (p.get("detail") or {}).get("detail_level")
+        now[p["element_guid"]] = level
+        current[layout] = p["element_guid"]
+        if level == record.PATHS:
+            had_paths.add(p["element_guid"])
+    had_paths &= set(current.values())
+    return bool(had_paths) and all(now[g] == record.SUMMARY for g in had_paths)
+
+
 def decorate(registry, slug: str, row: dict, result: dict | None, proofs: dict[str, dict], *, walk_run: str = "") -> None:
     """Make the check's row of the publish table the curator's three-way choice, in place."""
     choice = (row["choice"] or row["default"])["choice"]
@@ -185,7 +209,8 @@ def decorate(registry, slug: str, row: dict, result: dict | None, proofs: dict[s
     if not p.blocked:
         row["choices"] = [dict(c) for c in CHOICES]
         row["choice_note"] = " · ".join(x for x in (
-            (KEEP_AFTER_WORDS if choice == KEEP_CHOICE else ONE_RESULT_WORDS) if mine else "",
+            (PATHS_IN_HISTORY_WORDS if _paths_only_in_history(registry, slug, row["locator"]) else
+             KEEP_AFTER_WORDS if choice == KEEP_CHOICE else ONE_RESULT_WORDS) if mine else "",
             f"{len(p.held_back)} of {len(p.held_back) + len(p.sends)} layouts stay: {NOT_KEPT_WORDS}"
             if p.held_back and p.sends else "",
             record.TOO_MANY_WORDS if any(t for _b, _f, t in p.sends) else "") if x)

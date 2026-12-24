@@ -622,6 +622,7 @@ class CatalogueGateway(Protocol):
     def mark_on_behalf(self, guid: str, requester: str, owner: str) -> str: ...
     def link_database_to_server(self, server_guid: str, database_guid: str, *, server_name: str = "",
                                 write: bool = True) -> "ServerLink": ...
+    def record_server_version(self, server_guid: str, version: str) -> str: ...
     def link_published_database(self, db_entity, *, write: bool = True) -> "ServerLink": ...
     def list_catalog_targets(self) -> list[CatalogTarget]: ...
     def add_catalog_target(self, element_guid: str, name: str) -> str: ...
@@ -1279,6 +1280,16 @@ class PyegeriaCatalogueGateway:
             return dsl.ServerLink(dsl.COULD_NOT_CHECK, f"could not check ({_short(exc)}) · not linked")
         return dsl.link_database_to_server(expert, maker, server_guid=server_guid, database_guid=database_guid,
                                            server_label=server_name, write=write)
+
+    def record_server_version(self, server_guid: str, version: str) -> str:
+        """The measured version on the server's entry (`database_server_version`). Never raises; the words say what happened."""
+        from resource_explorer import database_server_version as dsv
+
+        try:
+            maker = self._client("AssetMaker")
+        except Exception as exc:  # noqa: BLE001 -- no client: said, like any other failure here
+            return f"server version not recorded ({type(exc).__name__})"
+        return dsv.record_on_server(maker, server_guid, version)
 
     def link_published_database(self, db_entity, *, write: bool = True) -> "ServerLink":
         """The heal's one door: find the server and the database by their EXACT qualifiedNames
