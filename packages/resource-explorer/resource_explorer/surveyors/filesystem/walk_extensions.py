@@ -1086,7 +1086,9 @@ def run_alongside_egeria(fs_entity, registry, *, egeria_report_guid: str = "",
     out = {
         "surveyed_at": sd["surveyed_at"], "total_files": sd["total_files"], "total_data_files": sd["total_data_files"],
         "total_size_bytes": sd["total_size_bytes"], "walk_limits": sd["walk_limits"],
-        "walk_extensions": sd["walk_extensions"], "folder_narratives": sd["folder_narratives"],
+        "walk_extensions": sd["walk_extensions"],
+        # Absent when this walk read no head (hashes only): not looked is not "found none", and the newest walk that looked stands.
+        **{k: sd[k] for k in ("folder_narratives",) if k in sd},
         "report_sentence": "measured by Resource Explorer · beside Egeria's Folder Survey",
         "beside_egeria_report": egeria_report_guid,
     }
