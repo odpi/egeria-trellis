@@ -83,7 +83,7 @@ class TestDbChangeRatesComparator:
     def test_no_snapshots_is_not_established_and_not_changed(self, tmp_path):
         registry = _registry(tmp_path)
         result = detect_database_change(registry, "coco_ods", "db_change_rates")
-        assert result == ChangeResult(changed=False, established=False, summary=result.summary)
+        assert result == ChangeResult(changed=False, established=False, summary=result.summary, reason="insufficient_history")
         assert not result.changed
         assert not result.established
 
@@ -99,6 +99,30 @@ class TestDbChangeRatesComparator:
         assert result.changed is False
         assert result.established is False
         assert "insufficient" in result.summary.lower() or "snapshot" in result.summary.lower()
+
+    def test_counters_reset_between_the_surveys_is_not_no_change(self, tmp_path):
+        """A restore or a failover resets the counters: nothing was compared, and the page says so."""
+        from resource_explorer.facts import NOT_ESTABLISHED, _changes
+
+        for name, idle in (("all", []), ("some", ["customers"])):
+            (tmp_path / name).mkdir()
+            registry = _registry(tmp_path / name)
+            for at, ins in ((EARLIER, 100), (NOW, 5)):
+                _store(registry, "coco_ods", at, tables=[_table(t) for t in ["orders", *idle]],
+                       activity=[_activity("orders", ins=ins, reset=at), *[_activity(t, ins=7) for t in idle]])
+            result = detect_database_change(registry, "coco_ods", "db_change_rates")
+            assert (result.changed, result.established, result.reason) == (False, False, "no_rate"), name
+            value, state = _changes(lambda _a, r=result: r, ["db_change_rates"], NOW)
+            assert state == NOT_ESTABLISHED and value["not_compared"] == "could_not_tell"
+            assert value["not_compared_words"].startswith("Couldn't tell what changed: the activity counters of 1 of ")
+
+    def test_counters_reset_but_a_table_was_added_is_a_change(self, tmp_path):
+        registry = _registry(tmp_path)
+        _store(registry, "coco_ods", EARLIER, tables=[_table("orders")], activity=[_activity("orders", ins=100)])
+        _store(registry, "coco_ods", NOW, tables=[_table("orders"), _table("returns")],
+               activity=[_activity("orders", ins=5), _activity("returns")])
+        result = detect_database_change(registry, "coco_ods", "db_change_rates")
+        assert result.changed and result.established and "returns" in result.summary
 
     def test_two_idle_snapshots_are_measured_no_change(self, tmp_path):
         """A real negative: two comparable snapshots, nothing moved. Must be
@@ -164,7 +188,7 @@ class TestDbChangeRatesComparator:
                activity=[_activity("orders", ins=10_000, reset="2026-09-20T00:00:00")])
         result = detect_database_change(registry, "coco_ods", "db_change_rates")
         assert result.changed is False
-        assert result.established is True
+        assert result.established is False, "nothing was compared, so this is not \"nothing has changed\""
 
 
 class TestSchemaDiffComparator:

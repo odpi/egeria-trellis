@@ -122,7 +122,7 @@ def database_changes(registry: "ProjectRegistry", database_slug: str) -> str:
     new = measured[0]
     old = next((s for s in measured[1:] if login_of(s) == login_of(new)), None)
     if old is None:
-        return f"Database '{slug}' cannot be compared with its earlier surveys. {cannot_compare_words(login_of(new))}"
+        return f"Database '{slug}'. {cannot_compare_words(login_of(new))}"
     diff = schema_diff(_survey_schema_info(old), _survey_schema_info(new))
     header = (
         f"Schema changes for `{slug}`. Latest survey: {new['surveyed_at']}. "
