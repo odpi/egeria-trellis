@@ -2243,6 +2243,8 @@ def database_survey(
 
     # Show survey source
     source = results.get("source", "unknown")
+    if results.get("egeria_login_note"):
+        console.print(f"[yellow]{results['egeria_login_note']}[/yellow]")
     if source == "egeria":
         console.print(f"[green]✓ Survey completed (source: Egeria)[/green]")
         

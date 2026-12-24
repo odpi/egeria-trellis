@@ -699,7 +699,7 @@ def test_the_catalogue_kinds_are_self_resolving_so_an_existing_element_does_not_
     without ever attaching the target, the half that matters."""
     from resource_explorer import egeria_outbox as ob
     choose(world, "sales", "catalogue")
-    fake.publish_database(entity(world), "", "")
+    fake.publish_database(entity(world))
     # the element already exists in Egeria under that qualified name
     eg = fake.create_schema_element(entity(world), "sales", fake.db_guid)
     row = {"id": 1, "element_kind": cc.KIND_ATTACH, "qualified_name": "...", "egeria_guid": "",
@@ -712,7 +712,7 @@ def test_the_catalogue_kinds_are_self_resolving_so_an_existing_element_does_not_
 def test_the_default_drain_gives_the_catalogue_kinds_the_registry(world, fake, monkeypatch):
     from resource_explorer import egeria_outbox as ob
     choose(world, "sales", "catalogue")
-    fake.publish_database(entity(world), "", "")
+    fake.publish_database(entity(world))
     world["registry"].enqueue_outbox_element(
         "database", "db", cc.KIND_ATTACH, "q", {"slug": "db", "schema": "sales", "database_guid": fake.db_guid}, run_id="r")
     seen = {}
@@ -962,7 +962,7 @@ def test_the_database_template_gets_database_description_and_version_so_no_place
     calls = []
     s._create_postgres_element_from_template = lambda tech, ph: (calls.append((tech, ph)) or f"guid-{len(calls)}")
     s._warn_if_database_has_no_connection = lambda *a, **k: None
-    s._catalog_and_survey(entity_stub(), "u", "p", registry=None, survey_after_catalog=False)
+    s._catalog_and_survey(entity_stub(), registry=None, survey_after_catalog=False)
     ph = dict(calls)["PostgreSQL Relational Database"]
     assert ph["databaseDescription"] and ph["versionIdentifier"] and ph["description"]
 
@@ -1148,14 +1148,13 @@ def test_the_report_comes_from_the_measured_survey_not_a_newer_empty_row(world, 
     world["registry"].record_database_survey("db", 0, 0, 0, {"schema_info": {}}, source="egeria-published",
                                              surveyed_at="2026-10-05T00:00:00")
     got = []
-    monkeypatch.setattr(fake, "publish_local_report", lambda db, user, pwd, measured, **k: got.append(
-        (user, pwd, measured)) or {"report_guid": "r1", "annotation_count": 3, "annotations_in_egeria": 3})
+    monkeypatch.setattr(fake, "publish_local_report", lambda db, measured, **k: got.append(
+        measured) or {"report_guid": "r1", "annotation_count": 3, "annotations_in_egeria": 3})
     choose(world, "sales", "catalogue")
     press(world, fake)
-    [(user, pwd, m)] = got
+    [m] = got
     assert (m["schema_count"], m["table_count"], m["column_count"]) == (2, 5, 9)
     assert m["surveyed_at"] == "2026-10-03T18:07:08"
-    assert (user, pwd) == (entity(world).db_user, entity(world).db_password), "only the stored login is used"
 
 
 def test_with_nothing_measured_no_report_is_published_and_the_step_says_so(world, fake):

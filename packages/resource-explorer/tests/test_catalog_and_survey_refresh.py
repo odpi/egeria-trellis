@@ -36,6 +36,8 @@ def db_entity():
         host="localhost",
         port=5442,
         database_name="coco_ods",
+        db_user="postgres",
+        db_password="corrected-pw",
     )
 
 
@@ -111,7 +113,7 @@ class TestCatalogAndSurveyFreshCatalog:
         ]
         surveyor._initiate_survey = MagicMock(return_value="survey-guid")
 
-        result = surveyor._catalog_and_survey(db_entity, db_user="postgres", db_pwd="egeria")
+        result = surveyor._catalog_and_survey(db_entity)
 
         assert result["server_guid"] == "server-guid-new"
         assert result["database_guid"] == "db-guid-new"
@@ -128,7 +130,7 @@ class TestCatalogAndSurveyFreshCatalog:
         surveyor._initiate_survey = MagicMock(return_value="survey-guid")
 
         surveyor._secrets_store_guid = "store-guid"  # RE's own secrets store, already found (no lookup here)
-        surveyor._catalog_and_survey(db_entity, db_user="postgres", db_pwd="corrected-pw")
+        surveyor._catalog_and_survey(db_entity)
 
         # The CURRENT credentials reach Egeria only through RE's secrets store (owner decision 2026-10-21: no
         # plaintext databaseUserId/databasePassword placeholders -- Egeria's templates declare neither).
@@ -165,7 +167,7 @@ class TestCatalogAndSurveyExistingElement:
         surveyor._find_by_qualified_name = _by_qn("")   # connection-presence check finds none
         surveyor._initiate_survey = MagicMock(return_value="survey-guid")
 
-        result = surveyor._catalog_and_survey(db_entity, db_user="postgres", db_pwd="corrected-pw")
+        result = surveyor._catalog_and_survey(db_entity)
 
         assert result["server_guid"] == "existing-server-guid"
         assert result["database_guid"] == "existing-db-guid"
@@ -176,7 +178,7 @@ class TestCatalogAndSurveyExistingElement:
         surveyor._initiate_survey = MagicMock(return_value="survey-guid")
 
         with caplog.at_level("WARNING"):
-            surveyor._catalog_and_survey(db_entity, db_user="postgres", db_pwd="corrected-pw")
+            surveyor._catalog_and_survey(db_entity)
 
         assert any("has no Connection attached" in r.message for r in caplog.records)
         assert any("delete-and-recatalog" in r.message for r in caplog.records)
@@ -186,6 +188,6 @@ class TestCatalogAndSurveyExistingElement:
         surveyor._initiate_survey = MagicMock(return_value="survey-guid")
 
         with caplog.at_level("WARNING"):
-            surveyor._catalog_and_survey(db_entity, db_user="postgres", db_pwd="corrected-pw")
+            surveyor._catalog_and_survey(db_entity)
 
         assert not any("has no Connection attached" in r.message for r in caplog.records)

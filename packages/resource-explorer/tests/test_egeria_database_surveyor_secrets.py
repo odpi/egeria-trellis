@@ -10,6 +10,7 @@ credentials into it as a named collection before cataloging.
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from tests.qn_lookup_bridge import expert_from_legacy
 
@@ -232,6 +233,10 @@ class TestEnsureOwnSecretsStoreGuid:
         )
 
 
+#: What the store is given is read from the database itself.
+SHOP = SimpleNamespace(slug="coco_pharma", db_user="u", db_password="p")
+
+
 class TestSaveDatabaseSecret:
     def _surveyor(self):
         surveyor = EgeriaDatabaseSurveyor(
@@ -247,7 +252,7 @@ class TestSaveDatabaseSecret:
         surveyor._secrets_store_guid = "store-guid"
         with patch("resource_explorer.config.get_config") as mock_get_config:
             mock_get_config.return_value.egeria.secrets_store_path_name = "/deployments/secrets/resource-explorer.omsecrets"
-            collection_name, path = surveyor._save_database_secret("coco_pharma", "u", "p")
+            collection_name, path = surveyor._save_database_secret(SHOP)
         assert collection_name == _secrets_collection_name("coco_pharma")
         assert path == "/deployments/secrets/resource-explorer.omsecrets"
         surveyor._automated_curation.save_client_side_secret.assert_called_once()
@@ -263,5 +268,5 @@ class TestSaveDatabaseSecret:
         surveyor = self._surveyor()
         surveyor._automated_curation.save_client_side_secret.side_effect = Exception("boom")
         surveyor._secrets_store_guid = "store-guid"
-        collection_name, path = surveyor._save_database_secret("coco_pharma", "u", "p")
+        collection_name, path = surveyor._save_database_secret(SHOP)
         assert (collection_name, path) == ("", "")

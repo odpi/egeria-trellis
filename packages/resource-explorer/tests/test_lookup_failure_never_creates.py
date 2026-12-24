@@ -86,7 +86,7 @@ def test_database_secrets_store_failed_lookup_creates_nothing(caplog):
         with pytest.raises(EgeriaDatabaseSurveyorError, match="could not be made") as info:
             s._ensure_own_secrets_store_guid()
         # The step that calls it is non-fatal by design: no secret saved, nothing created, words logged.
-        assert s._save_database_secret("db1", "u", "p") == ("", "")
+        assert s._save_database_secret(SimpleNamespace(slug="db1", db_user="u", db_password="p")) == ("", "")
     finally:
         p.stop()
     assert "nothing was created" in str(info.value)
