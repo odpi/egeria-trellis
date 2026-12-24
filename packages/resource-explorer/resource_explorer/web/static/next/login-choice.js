@@ -158,24 +158,31 @@ export function mountLoginChoice(host, slug) {
         return;
       }
       show(true);
+      const now = [...root.querySelectorAll('[data-login-row]')].find((r) => r.dataset.loginRow === login.id);
+      (now?.querySelector('[data-login-share]') || root.querySelector('input[name="login-choice"]')).focus();     // the pressed button is gone
     };
     const replace = async (shared) => {
       const now = await shareLogin(slug, login.id, shared);
       logins = logins.map((l) => (l.id === login.id ? { ...l, ...now } : l));
     };
     const acts = row.querySelector('[data-login-acts]');
-    const askFirst = (words, yes, no, change) => {
+    const askFirst = (pressed, words, yes, no, change) => {
       acts.classList.replace('flex', 'hidden');
-      ask.innerHTML = `<div class="text-ink-muted">${esc(words)}
+      ask.innerHTML = `<div data-login-question role="group" tabindex="-1" aria-label="${esc(words)}" class="text-ink-muted">${esc(words)}
         ${link(`data-login-yes aria-label="${esc(yes)}"`, 'Yes')}
         ${link(`data-login-no aria-label="${esc(no)}"`, 'No')}</div>`;
       ask.querySelector('[data-login-yes]').addEventListener('click', (e) => act(e.currentTarget, change));
-      ask.querySelector('[data-login-no]').addEventListener('click', () => { ask.innerHTML = ''; acts.classList.replace('hidden', 'flex'); });
+      ask.querySelector('[data-login-no]').addEventListener('click', () => {
+        ask.innerHTML = '';
+        acts.classList.replace('hidden', 'flex');
+        pressed.focus();
+      });
+      ask.querySelector('[data-login-question]').focus();          // the question, not "Yes": a second Enter must not answer it
     };
     row.querySelector('[data-login-share]')?.addEventListener('click', (e) => (login.shared
       ? act(e.currentTarget, () => replace(false))
-      : askFirst(SHARING_MEANS, `Yes, share ${login.name}`, `No, do not share ${login.name}`, () => replace(true))));
-    row.querySelector('[data-login-remove]')?.addEventListener('click', () => askFirst(REMOVING_MEANS, `Yes, remove ${login.name}`, `No, keep ${login.name}`, async () => {
+      : askFirst(e.currentTarget, SHARING_MEANS, `Yes, share ${login.name}`, `No, do not share ${login.name}`, () => replace(true))));
+    row.querySelector('[data-login-remove]')?.addEventListener('click', (e) => askFirst(e.currentTarget, REMOVING_MEANS, `Yes, remove ${login.name}`, `No, keep ${login.name}`, async () => {
       await removeLogin(slug, login.id);
       logins = logins.filter((l) => l.id !== login.id);
     }));

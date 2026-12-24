@@ -160,7 +160,10 @@ test('sharing asks first; to stop does not', async () => {
   assert.match(text($('[data-login-row="l1"] [data-login-ask]')), /^Let anyone who can run a survey on this database use this login\? They will not see the password\. Yes No$/);
   assert.equal($('[data-login-yes]').getAttribute('aria-label'), 'Yes, share Payroll');
   assert.ok($('[data-login-row="l1"] [data-login-acts]').classList.contains('hidden'), 'the question stands in place of the links');
+  const focused = () => $('[data-login-list]').ownerDocument.activeElement;
+  assert.equal(focused(), $('[data-login-question]'), 'the keyboard goes to the question, not to an answer');
   $('[data-login-no]').click();
+  assert.equal(focused(), $('[data-login-row="l1"] [data-login-share]'), 'and back');
   assert.ok(!$('[data-login-row="l1"] [data-login-acts]').classList.contains('hidden'));
   assert.equal(text($('[data-login-row="l1"] [data-login-ask]')), '');
   $('[data-login-row="l1"] [data-login-share]').click(); await tick();
@@ -168,6 +171,7 @@ test('sharing asks first; to stop does not', async () => {
   $('[data-login-yes]').click(); await tick();
   assert.deepEqual(changes()[0], { url: '/api/databases/shop/logins/l1/shared', method: 'PUT', body: { shared: true } });
   assert.match(text($('[data-login-row="l1"]')), /yours, shared stop sharing/);
+  assert.equal(focused(), $('[data-login-row="l1"] [data-login-share]'));
   $('[data-login-row="l1"] [data-login-share]').click(); await tick();
   assert.deepEqual(changes()[1].body, { shared: false });
 });
