@@ -34,7 +34,7 @@ RUN_KIND = "filesystem_press_run"
 
 #: press id (the card's `data-fs-act`) -> the press's label in the activity log.
 WHAT = {"discovery-contents": "Kinds of content and layouts", "survey": "Detail every file", "measure": "Detail every file", "read-narratives": "Read narrative files",
-        "profile": "Profile data files", "match-classes": "Match data classes", "fingerprints": "Publish fingerprints",
+        "profile": "Profile data files", "match-classes": "Match data classes", "suggest-terms": "Suggest glossary terms", "fingerprints": "Publish fingerprints",
         "layout-publish": "Publish layout to Egeria", "layout-compare": "Compare layout with Egeria",
         "publish": "Publish", "stage-survey": "Stage survey", "derive": "Derive", "with-prerequisites": "Steps"}
 #: The presses that are a chain of steps run in turn by ONE queued run (T71-1 server chain runs, filesystem_chain.py):
@@ -44,7 +44,7 @@ WHAT = {"discovery-contents": "Kinds of content and layouts", "survey": "Detail 
 CHAIN_PRESSES = frozenset({"stage-survey", "derive", "with-prerequisites"})
 #: The presses that need the person's own Egeria session while they run. "layout-compare" is not one: it reads only what
 #: Resource Explorer holds and walks the folder (layout_compare_run), and calls no Egeria.
-NEEDS_SESSION = frozenset({"profile", "match-classes", "fingerprints", "layout-publish", "publish"})
+NEEDS_SESSION = frozenset({"profile", "match-classes", "suggest-terms", "fingerprints", "layout-publish", "publish"})
 #: A walk press's content work, said in its label: the walk that reads heads (Discovery) or hashes (Assessment).
 CONTENT_WORDS = {"heads": "narrative heads", "hashes": "content hashes"}
 
@@ -295,7 +295,7 @@ def _route_function(press: str):
 
     return {"survey": r.run_filesystem_folder_survey, "measure": r.run_filesystem_walk_extensions,
             "read-narratives": r.run_filesystem_narrative_docs, "profile": r.run_filesystem_file_profiles,
-            "match-classes": r.run_filesystem_class_match, "fingerprints": r.publish_filesystem_fingerprints,
+            "match-classes": r.run_filesystem_class_match, "suggest-terms": r.run_filesystem_glossary_terms, "fingerprints": r.publish_filesystem_fingerprints,
             "layout-publish": r.queued_layout_publish, "layout-compare": r.queued_layout_compare,
             "discovery-contents": r.run_filesystem_discovery_contents, "publish": r.attach_root_folder}[press]
 

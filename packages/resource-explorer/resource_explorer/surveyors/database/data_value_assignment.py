@@ -259,8 +259,9 @@ def deprecate(expert, *, column_guid: str, class_guid: str) -> dict:
 
 # ── the class ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-def class_state(expert, class_guid: str) -> tuple[str, str]:
-    """('ok' | 'absent' | 'not_a_class' | 'not_active', the class's contentStatus or the reason), read at Send.
+def class_state(expert, class_guid: str, type_name: str = "DataClass", what: str = "data class") -> tuple[str, str]:
+    """('ok' | 'absent' | 'not_a_class' | 'not_active', the class's contentStatus or the reason), read at Send. The same
+    for a glossary term, with its `type_name` and `what` to call it.
     Raises `CouldNotCheck` when the read fails. Only a DataClass whose contentStatus is ACTIVE, or unset, is assigned;
     a DRAFT, or any other status, waits.
 
@@ -275,14 +276,13 @@ def class_state(expert, class_guid: str) -> tuple[str, str]:
     except Exception as exc:
         if lookup_exception_is_absent(exc):
             return "absent", ""
-        raise CouldNotCheck(f"the data class could not be read: {' '.join(str(exc).split())[:200]}") from exc
+        raise CouldNotCheck(f"the {what} could not be read: {' '.join(str(exc).split())[:200]}") from exc
     if isinstance(el, str) or not el:
         return "absent", ""
     if not isinstance(el, dict):
-        raise CouldNotCheck(f"the data class read gave an unreadable answer ({type(el).__name__})")
-    type_name = _type_of(el)
-    if type_name != "DataClass":
-        return "not_a_class", type_name
+        raise CouldNotCheck(f"the {what} read gave an unreadable answer ({type(el).__name__})")
+    if (found := _type_of(el)) != type_name:
+        return "not_a_class", found
     status = str(_strings_of(el).get("contentStatus") or "")
     if not status:
         pv = ((el.get("elementProperties") or {}).get("propertyValueMap") or {}).get("contentStatus")

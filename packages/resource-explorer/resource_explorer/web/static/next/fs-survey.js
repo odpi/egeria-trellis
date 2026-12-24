@@ -193,6 +193,9 @@ export const FOLDER_SURVEY_WORDS = {
   classPress: 'Match data classes',
   classPressHelp: "Matches the profiled columns to Egeria's data classes. Reads the stored profiles; stores the matches here as proposals; publishes nothing.",
   classMatching: 'Matching…',
+  termsPress: 'Suggest glossary terms',
+  termsPressHelp: "Compares the profiled columns with Egeria's glossary terms. Opens no file; keeps the suggestions here for Curate; publishes nothing.",
+  termsSuggesting: 'Comparing…',
   classNotRun: 'not matched yet',
   classAt: (date) => `matched${date ? ` · ${date}` : ''}`,
   classStale: 'newer profiles exist · match again to bring this up to date',
@@ -773,7 +776,7 @@ export const STAGE_ACTS = {
   scouting: ['check', 'type-key', 'attach', 'survey', 'publish'],
   discovery: ['measure', 'publish-measures', 'discovery-contents'],
   assessment: ['derive'],
-  analysis: ['profile', 'read-egeria', 'publish-profiles', 'read-narratives', 'match-classes', 'derive'],
+  analysis: ['profile', 'read-egeria', 'publish-profiles', 'read-narratives', 'match-classes', 'suggest-terms', 'derive'],
 };
 
 /** S8e: each result section's home stage (BRIEF-T71-3's stage surveys: Scouting walks; Discovery reads narrative heads;
@@ -890,6 +893,7 @@ export function folderSurveyCardHtml(view, { busy = '', error = '', open = null,
     derivable(view).length && ['derive', btn('derive', busy === 'derive' ? W.deriving : W.derivePress, !busy, W.deriveHelp)],
     view && view.narrative_docs && view.narrative_docs.price && view.narrative_docs.price.files && ['read-narratives', btn('read-narratives', busy === 'read-narratives' ? W.narrativeReading : W.narrativePress, !busy, W.narrativePressHelp)],
     view && view.class_match && view.class_match.price && view.class_match.price.columns && ['match-classes', btn('match-classes', busy === 'match-classes' ? W.classMatching : W.classPress, !busy, W.classPressHelp)],
+    view && view.class_match && view.class_match.price && view.class_match.price.columns && ['suggest-terms', btn('suggest-terms', busy === 'suggest-terms' ? W.termsSuggesting : W.termsPress, !busy, W.termsPressHelp)],
     view && view.discovery_contents && view.discovery_contents.ready && ['discovery-contents', btn('discovery-contents', busy === 'discovery-contents' ? W.contentsReading : W.contentsPress, !busy, W.contentsHelp)],
   ].filter(Boolean).map(([act, html]) => ({ act, html }));
   const mine = own ? presses.filter((p) => own.includes(p.act) && !covered.has(p.act)) : presses;
@@ -1359,7 +1363,7 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
       }
       else if (act === 'publish-profiles') await publishFileProfiles(slug);
       else if (act === 'read-narratives') await queueIt(act);
-      else if (act === 'match-classes') await queueIt(act);
+      else if (act === 'match-classes' || act === 'suggest-terms') await queueIt(act);
       else if (act === 'with-prerequisites') {
         // T71-8a: Match with its missing step first (the Assessment line's press), said before it starts, ONE run.
         const both = el && el.dataset && el.dataset.fsStepBoth;

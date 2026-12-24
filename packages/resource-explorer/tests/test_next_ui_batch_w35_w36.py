@@ -40,7 +40,7 @@ def test_hover_help_every_folder_survey_press_carries_its_words():
     assert 'const btn = (act, label, on, help) => `<button type="button" data-fs-act="${act}" ${on ? \'\' : \'disabled\'} title="${esc(help)}"' in FS
     calls = re.findall(r"btn\('([a-z-]+)', .*?, (W\.\w+|surveyHelp)\)", FS)
     assert {act for act, _ in calls} == {"check", "attach", "survey", "publish", "measure", "publish-measures", "profile",
-                                          "read-egeria", "publish-profiles", "derive", "read-narratives", "match-classes",
+                                          "read-egeria", "publish-profiles", "derive", "read-narratives", "match-classes", "suggest-terms",
                                           "discovery-contents"}       # T71-8d
     helps = set(re.findall(r"W\.(\w+Help)\b", FS))
     assert len(helps) >= 12

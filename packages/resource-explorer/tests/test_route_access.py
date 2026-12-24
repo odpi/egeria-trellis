@@ -86,6 +86,7 @@ GET /api/databases/{slug}/credential-drift
 GET /api/databases/{slug}/diff
 GET /api/databases/{slug}/egeria-surveys
 GET /api/databases/{slug}/egeria-surveys/{report_guid}/annotations
+GET /api/databases/{slug}/glossary-review
 GET /api/databases/{slug}/questions
 GET /api/databases/{slug}/registration
 GET /api/databases/{slug}/review
@@ -165,6 +166,7 @@ GET /api/filesystems/{slug}/layout-compare
 GET /api/filesystems/{slug}/layout-drift
 GET /api/filesystems/{slug}/layout-profiles
 GET /api/filesystems/{slug}/layout-publish
+GET /api/filesystems/{slug}/glossary-review
 GET /api/filesystems/{slug}/layout-units
 GET /api/filesystems/{slug}/narrative-docs
 GET /api/filesystems/{slug}/questions
@@ -396,6 +398,7 @@ POST /api/databases/{slug}/chain
 PATCH /api/databases/{slug}/credentials
 PATCH /api/databases/{slug}/description
 PATCH /api/databases/{slug}/egeria-host
+PUT /api/databases/{slug}/glossary-review/verdict
 POST /api/databases/{slug}/review/send-data-classes
 PUT /api/databases/{slug}/review/verdict
 DELETE /api/db-servers/{slug}
@@ -427,6 +430,8 @@ POST /api/filesystems/{slug}/findings/request-action
 POST /api/filesystems/{slug}/folder-links
 POST /api/filesystems/{slug}/folder-survey
 POST /api/filesystems/{slug}/folder-survey/publish
+PUT /api/filesystems/{slug}/glossary-review/verdict
+POST /api/filesystems/{slug}/glossary-terms
 POST /api/filesystems/{slug}/hash-beyond-limits
 POST /api/filesystems/{slug}/hash-beyond-limits/cancel
 POST /api/filesystems/{slug}/layout-compare

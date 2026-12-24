@@ -173,6 +173,31 @@ true
 
 ___
 
+## Create Governance Action Process Step
+### Display Name
+Filesystem Analysis Survey — Glossary Term Suggestions
+
+### Qualified Name
+GovActionProcessStep::FilesystemAnalysisSurvey::glossary_term_suggestions
+
+### Description
+Compares the profiled columns' names and matched data classes with the glossary terms Egeria holds. Every suggestion waits for a person to confirm it in Curate; nothing is published or created in Egeria.
+
+### Produced Guards
+survey-completed, survey-invalid, survey-failed, Any
+
+### Ignore Multiple Triggers
+true
+
+### Additional Properties
+| Parameter Name | Parameter Value |
+|---|---|
+| executes_at | resource-explorer |
+| supported_technology_type | File System Directory |
+| re_analysis_step | glossary_term_suggestions |
+
+___
+
 ## Create Governance Action Process
 ### Display Name
 Filesystem Analysis Survey
@@ -181,7 +206,7 @@ Filesystem Analysis Survey
 GovActionProcess::FilesystemAnalysisSurvey
 
 ### Description
-Walks the folder, then goes deeper. It profiles the columns of the tabular data files, reads README-style narrative files in full and indexes them for search inside Resource Explorer, and proposes matches between columns or file names and Egeria's data classes (proposals only; nothing is created in Egeria). It also reports which files nobody has touched for a long time, which files are duplicates, and who can read what (counts of owners, groups and modes, and secret-looking names that anyone can read). Costs more than scouting: it opens data and narrative files and hashes files to find duplicates. Nothing is written into the folder. This definition is Resource Explorer's own walk and does not run Egeria's Folder Survey. If Egeria can read the folder, run Egeria's Folder Survey from the file system's folder-survey card instead; this definition's walk then stops and says so. A step that has not run shows "Not yet run", never an empty answer.
+Walks the folder, then goes deeper. It profiles the columns of the tabular data files, reads README-style narrative files in full and indexes them for search inside Resource Explorer, and proposes matches between columns or file names and Egeria's data classes (proposals only; nothing is created in Egeria). Last, it suggests glossary terms for the profiled columns, for a person to confirm. It also reports which files nobody has touched for a long time, which files are duplicates, and who can read what (counts of owners, groups and modes, and secret-looking names that anyone can read). Costs more than scouting: it opens data and narrative files and hashes files to find duplicates. Nothing is written into the folder. This definition is Resource Explorer's own walk and does not run Egeria's Folder Survey. If Egeria can read the folder, run Egeria's Folder Survey from the file system's folder-survey card instead; this definition's walk then stops and says so. A step that has not run shows "Not yet run", never an empty answer.
 
 ### Additional Properties
 | Parameter Name | Parameter Value |
@@ -266,6 +291,18 @@ GovActionProcessStep::FilesystemAnalysisSurvey::fs_duplicates
 
 ### Next Governance Action Process Step
 GovActionProcessStep::FilesystemAnalysisSurvey::fs_permissions
+
+### Guard
+Any
+
+___
+
+## Link Next Process Step
+### Governance Action Process Step
+GovActionProcessStep::FilesystemAnalysisSurvey::fs_permissions
+
+### Next Governance Action Process Step
+GovActionProcessStep::FilesystemAnalysisSurvey::glossary_term_suggestions
 
 ### Guard
 Any
@@ -377,6 +414,21 @@ Egeria dispatches GovActionProcessStep::FilesystemAnalysisSurvey::fs_permissions
 
 ___
 
+## Link Action to Action Executor
+### Governance Action Type
+GovActionProcessStep::FilesystemAnalysisSurvey::glossary_term_suggestions
+
+### Governance Engine
+ResourceExplorerSurvey
+
+### Request Type
+re-glossary-term-suggestions
+
+### Description
+Egeria dispatches GovActionProcessStep::FilesystemAnalysisSurvey::glossary_term_suggestions to Resource Explorer's engine, which claims it and runs RE step glossary_term_suggestions.
+
+___
+
 ## Link Element To Scope
 ### Target Element
 Filesystem Analysis Survey
@@ -446,4 +498,13 @@ Filesystem Analysis Survey
 
 ### Scope Reference
 Who owns or can read what, and are there world-readable sensitive files?
+
+___
+
+## Link Element To Scope
+### Target Element
+Filesystem Analysis Survey
+
+### Scope Reference
+Which glossary terms do these columns probably mean?
 

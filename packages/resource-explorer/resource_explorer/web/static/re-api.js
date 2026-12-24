@@ -334,6 +334,11 @@ export const getDatabaseReview = (slug) => get(`/api/databases/${encodeURICompon
 /** One signed verdict (`confirm` | `reject`) on one database data-class match. Nothing goes to Egeria. */
 export const putDatabaseReviewVerdict = (slug, key, verdict) =>
   put(`/api/databases/${encodeURIComponent(slug)}/review/verdict`, { kind: 'db_data_class', key, verdict });
+/** The glossary terms suggested for a database's or a file system's columns, and one signed verdict on one of them. */
+const glossaryAt = (kind, slug) => `/api/${kind === 'database' ? 'databases' : 'filesystems'}/${encodeURIComponent(slug)}/glossary-review`;
+export const getGlossaryReview = (kind, slug) => get(glossaryAt(kind, slug));
+export const putGlossaryVerdict = (kind, slug, key, verdict) =>
+  put(`${glossaryAt(kind, slug)}/verdict`, { kind: kind === 'database' ? 'db_glossary_term' : 'fs_glossary_term', key, verdict });
 /** TR-87: a person's "Request action" on one file-system finding of one step run; its own endpoint, never the publish
  *  choice's. Answers `{ nothing_new, annotation_guid, report_guid, words }`. */
 export const requestFilesystemFindingAction = (slug, step, finding, run_id) =>
@@ -388,7 +393,7 @@ export const runNarrativeDocs = (slug) => post(`/api/filesystems/${encodeURIComp
 export const queueFilesystemPress = (slug, press, body = {}) => post(
   `/api/filesystems/${encodeURIComponent(slug)}/${{ survey: 'folder-survey', measure: 'walk-extensions', profile: 'file-profiles',
     'match-classes': 'class-match', 'read-narratives': 'narrative-docs', fingerprints: 'walk-extensions/publish-fingerprints',
-    'discovery-contents': 'discovery-contents' }[press]}`,
+    'discovery-contents': 'discovery-contents', 'suggest-terms': 'glossary-terms' }[press]}`,
   { ...body, queued: true });
 /** T71-1: one stage's survey as ONE queued server run (its steps in turn in the worker; leaving the page stops nothing).
  *  Answers `{ status: 'started' | 'running', activity_id, run_id }`: 'running' is the same survey already going. */

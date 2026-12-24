@@ -303,6 +303,14 @@ def _run_propose_quality_checks(db_entity, registry, scan_surveyed_at: str | Non
                        review_link=resource_explorer_url(db_entity.slug, "database"))
 
 
+def _run_glossary_term_suggestions(db_entity, registry, **_) -> dict:
+    """Suggest glossary terms for the stored columns (`glossary_terms.run`). Reads the glossary from Egeria, not the
+    database, so it takes no credential. A glossary that can't be read is a finding of the run, never a failed survey."""
+    from resource_explorer import glossary_terms
+
+    return {"step": glossary_terms.STEP_KEY, **glossary_terms.run("database", db_entity, registry)}
+
+
 def _run_run_quality_checks(
     db_entity, registry, db_user: str = "", db_pwd: str = "",
     scan_surveyed_at: str | None = None, **_,
@@ -871,6 +879,13 @@ DATABASE_STEP_REGISTRY: dict[str, StepInfo] = {
         },
         fetch_cost="none", compute_cost="low",
     ),
+    "glossary_term_suggestions": StepInfo(
+        "glossary_term_suggestions", None,
+        "Suggests glossary terms for the stored columns, from Egeria's glossary. Reads nothing from the database.",
+        [],
+        requires_context={"has_schema_inventory": "compares the columns a stored inventory names"},
+        fetch_cost="api", compute_cost="low",
+    ),
     "run_quality_checks": StepInfo(
         "run_quality_checks", None,
         "The accepted quality checks, run with the vendored Postgres SQL against the database.",
@@ -930,6 +945,7 @@ _ADAPTER = ResourceTypeAdapter(
         "postgres_value_profile": _run_postgres_value_profile,
         "propose_quality_checks": _run_propose_quality_checks,
         "run_quality_checks": _run_run_quality_checks,
+        "glossary_term_suggestions": _run_glossary_term_suggestions,
     },
     get_entity=_get_database_entity,
     publish=_publish,
@@ -1076,6 +1092,13 @@ _ADAPTER = ResourceTypeAdapter(
             ),
             "annotation_types": ["RequestForActionAnnotation", "ResourceMeasureAnnotation"],
         },
+        "glossary_term_suggestions": {
+            "description": (
+                "Compares column names, table names and matched data classes with the glossary terms Egeria holds. "
+                "Every suggestion waits for a person to confirm it in Curate; nothing is published or created in Egeria."
+            ),
+            "annotation_types": [],
+        },
         "run_quality_checks": {
             "description": (
                 "Runs the accepted quality checks with the vendored Postgres SQL, one aggregate SELECT per "
@@ -1179,6 +1202,7 @@ def _build_database_analysis_re_step_map() -> dict[str, list[str]]:
         # analysis that owns two steps: proposing is zero-fetch, running reads the tables).
         "value_profile": ["postgres_value_profile"],
         "quality_checks": ["propose_quality_checks", "run_quality_checks"],
+        "semantic_suggestions": ["glossary_term_suggestions"],
     }
     # Every db_derived-backed id, derived rather than hand-listed — see this
     # constant's own docstring above for the bug this specifically closes.
@@ -3153,6 +3177,18 @@ def _format_bytes(n: int) -> str:
     return format_bytes(n, bytes_word="bytes")
 
 
+def _glossary_terms_results(registry, slug: str) -> dict:
+    from resource_explorer import glossary_terms
+
+    return glossary_terms.results(registry, "database", slug)
+
+
+def _glossary_terms_headline(registry, slug: str) -> dict | None:
+    from resource_explorer import glossary_terms
+
+    return glossary_terms.headline(registry, "database", slug)
+
+
 DATABASE_ANALYSIS_RESULTS_MAP: dict[str, tuple] = {
     "schema_inventory": (_schema_inventory_results, None),
     "row_count_snapshot": (_row_count_snapshot_results, None),
@@ -3192,6 +3228,7 @@ DATABASE_ANALYSIS_RESULTS_MAP: dict[str, tuple] = {
     # the latest database_quality_proposals.
     "value_profile": (_value_profile_results, None),
     "quality_checks": (_quality_checks_results, None),
+    "semantic_suggestions": (_glossary_terms_results, None),
 }
 
 #: Headline readers (Tier 1 stat tiles) — an additional, optional
@@ -3224,6 +3261,7 @@ DATABASE_ANALYSIS_RESULTS_MAP: dict[str, tuple] = {
 #: docstring for why relaying `explanation` verbatim is the right choice
 #: here rather than a bespoke per-field summary.
 DATABASE_ANALYSIS_HEADLINE_MAP: dict = {
+    "semantic_suggestions": _glossary_terms_headline,
     "schema_inventory": _schema_inventory_headline,
     "database_owner": _database_owner_headline,
     "row_count_snapshot": _row_count_snapshot_headline,

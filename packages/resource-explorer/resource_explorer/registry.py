@@ -18358,6 +18358,9 @@ class ProjectRegistry:
         "fs_data_class": ("confirm", "reject"),
         # DVA: a person's verdict on a database column's data-class match (db_review.py). Sent to Egeria only on Publish.
         "db_data_class": ("confirm", "reject"),
+        # A person's verdict on a glossary term suggested for a column (glossary_terms.py). Sent to Egeria only on Publish.
+        "db_glossary_term": ("confirm", "reject"),
+        "fs_glossary_term": ("confirm", "reject"),
         # F1 step 2: the layout profiles a file system's owner chose (layout_profile_choice.py); one row per profile.
         "fs_layout_profile": ("chosen",),
         # RE layout L4: a person's publish or withdraw of a chosen profile to Egeria (layout_publish.py). RE's record of

@@ -315,13 +315,13 @@ def test_where_the_session_cannot_be_held_its_steps_say_so_and_the_rest_run(worl
     assert target["session"] == "not held" and "presser" not in target
     assert _execute_one(registry) is not None
     rows = {row["summary"].split(" (")[0]: row for row in _rows(registry, "one")}
-    for label in ("Profile data files", "Match data classes"):
+    for label in ("Profile data files", "Match data classes", "Suggest glossary terms"):
         assert rows[label]["status"] == "error"
         assert "needs your own Egeria session" in rows[label]["summary"] and f"press '{label}' on its own" in rows[label]["summary"]
     assert rows["Read narrative files"]["status"] == "ok", "the step after them still ran"
     assert ran == ["fs_layout_signals", "fs_change_rates"], "the derived steps after them still ran"
     d = _detail(registry.get_activity(body["activity_id"]))
-    assert len(d["failed"]) == 2 and d["steps_run"] == 5
+    assert len(d["failed"]) == 3 and d["steps_run"] == 6
 
 
 def test_an_unknown_stage_is_refused_and_nothing_is_queued(world):

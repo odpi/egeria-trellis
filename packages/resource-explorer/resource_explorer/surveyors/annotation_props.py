@@ -110,6 +110,7 @@ EGERIA_PROPERTIES_CLASSES = {
     AnnotationType.CLASSIFICATION:     "ClassificationAnnotationProperties",
     AnnotationType.QUALITY_SCORE:      "QualityAnnotationProperties",
     AnnotationType.DATA_CLASS:         "DataClassAnnotationProperties",
+    AnnotationType.SEMANTIC:           "SemanticAnnotationProperties",
     AnnotationType.REQUEST_FOR_ACTION: "RequestForActionProperties",
     AnnotationType.SCHEMA_ANALYSIS:    "SchemaAnalysisAnnotationProperties",
     AnnotationType.RELATIONSHIP:       "RelationshipAdviceAnnotationProperties",
@@ -160,6 +161,7 @@ SUBJECT_KINDS: dict[AnnotationType, str] = {
     AnnotationType.CLASSIFICATION:           FINDING,
     AnnotationType.QUALITY_SCORE:            FINDING,
     AnnotationType.DATA_CLASS:               FINDING,
+    AnnotationType.SEMANTIC:                 FINDING,
     AnnotationType.REQUEST_FOR_ACTION:       FINDING,
     AnnotationType.RELATIONSHIP:             FINDING,
 }
@@ -512,7 +514,7 @@ def build_annotation_props(ann, qualified_name: str) -> dict:
         ANNOTATION_SUBJECT_KEY: annotation_subject(ann, qualified_name),
         "summary": ann.summary,
         "analysisStep": ann.analysis_step,
-        "confidence": ann.confidence,
+        **({} if ann.confidence is None else {"confidence": ann.confidence}),
         **measurement_fields(ann, qualified_name),
     }
     if ann.explanation:
@@ -597,6 +599,10 @@ def build_annotation_props(ann, qualified_name: str) -> dict:
         dc = getattr(ann, "candidate_data_class_names", [])
         if dc:
             props["candidateDataClassGUIDs"] = dc  # field name per Egeria type
+
+    elif atype == AnnotationType.SEMANTIC:
+        if terms := getattr(ann, "candidate_glossary_term_guids", []):
+            props["candidateGlossaryTermGUIDs"] = terms
 
     elif atype == AnnotationType.REQUEST_FOR_ACTION:
         action_req = getattr(ann, "action_requested", "")

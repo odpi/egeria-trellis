@@ -279,9 +279,10 @@ STATE_PROOFS = (P_ATTACH_REQUESTED, P_TARGET, P_ELEMENTS, P_REMOVED, P_ARCHIVED,
 #: The curation record's steps, in the manifest's order.
 #: `zone_membership` is LAST among the writes (and absent unless zones are configured): a zone
 #: written earlier locks the identity out of the element for every step that follows.
-#: `data_values` follows `refresh`, so a column the cataloger has just listed takes its confirmed match in the same press.
+#: `data_values` and `glossary_terms` follow `refresh`, so a column the cataloger has just listed takes its confirmed match
+#: and its confirmed term in the same press.
 STEPS_DB = ("publish_elements", "owner", "schema_targets", "leave_outs", "survey_report",
-            "survey", "refresh", "data_values", "saved_items", "zone_membership", "read_back")
+            "survey", "refresh", "data_values", "glossary_terms", "saved_items", "zone_membership", "read_back")
 
 KIND_ATTACH = "catalogue_schema_attach"
 KIND_LEAVE_OUT = "catalogue_schema_leave_out"
@@ -1598,8 +1599,15 @@ def build_preview(registry, slug: str, view: dict, gateway: CatalogueGateway | N
         lines.append({"id": "data_values", "mechanism": 0, "count": values, "text": (
             f"{values} data-class match{'es' if values != 1 else ''} you confirmed or withdrew go{'es' if values == 1 else ''} "
             "to Egeria; one whose column Egeria doesn't list yet waits for the next Publish")})
+    from resource_explorer import glossary_terms
+
+    terms = glossary_terms.waiting(registry, "database", slug)
+    if terms:
+        lines.append({"id": "glossary_terms", "mechanism": 0, "count": terms, "text": (
+            f"{terms} glossary term{'s' if terms != 1 else ''} you confirmed or withdrew go{'es' if terms == 1 else ''} "
+            "to Egeria; one whose column Egeria doesn't list yet waits for the next Publish")})
     something = bool(attach or [r for r in leave if r["form"] in (SOFT_DELETE, ARCHIVE)]
-                     or (values and db_entity is not None and db_entity.egeria_asset_guid))
+                     or ((values or terms) and db_entity is not None and db_entity.egeria_asset_guid))
     all_refused = bool(not something and not_permitted)
     # Round 2 (LOW 7): what ELSE holds this commit, each as a short word with its reason on demand, so a refusal
     # never hides another blocker (a name collision, a leave-out the archive-cascade block keeps).
@@ -3512,6 +3520,23 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
             log.warning("catalog commit %s: the confirmed data-class matches were not published: %s", curation_id, exc)
             state, words = "partly sent", f"not published · {type(exc).__name__}: {exc}"[:300]
         cur.set_step(curation_id, "data_values", state, words)
+
+    # 5a, continued ── the glossary terms a person confirmed, or rejected after Resource Explorer linked them: the same rules.
+    from resource_explorer import glossary_terms
+
+    if not db_guid:
+        cur.set_step(curation_id, "glossary_terms", "skipped", "no database element: nothing to link")
+    elif not glossary_terms.has_work(registry, "database", slug):
+        cur.set_step(curation_id, "glossary_terms", "skipped", "no confirmed glossary term to publish", not_needed=True)
+    else:
+        cur.set_step(curation_id, "glossary_terms", "running")
+        try:
+            state, words = glossary_terms.publish_outcome(
+                gateway.publish_glossary_terms(registry.get_database(slug, allow_unreadable=True), registry=registry))
+        except Exception as exc:  # noqa: BLE001 - the publish itself is done; this step says what happened
+            log.warning("catalog commit %s: the confirmed glossary terms were not published: %s", curation_id, exc)
+            state, words = "partly sent", f"not published · {type(exc).__name__}: {exc}"[:300]
+        cur.set_step(curation_id, "glossary_terms", state, words)
 
     # 5b ── what is saved on the page: tags and group, documentation sources, the presser's own rating and notes. Before
     # the zone, which could keep the presser out. An item that did not go is said on its own step: it never fails the

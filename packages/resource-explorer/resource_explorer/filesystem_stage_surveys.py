@@ -101,6 +101,8 @@ def _steps() -> dict[str, tuple[Step, ...]]:
             Step("narratives", "Read narrative files in full", "press", "narrative_docs", press="read-narratives"),
             Step("signals", "Layout signals", "analysis", "fs_layout_signals", analysis_id="fs_layout_signals"),
             Step("change", "File system change", "analysis", "fs_change_rates", analysis_id="fs_change_rates"),
+            # Last: it reads the profiled columns and their data classes.
+            Step("terms", "Suggest glossary terms", "press", "semantic_suggestions", press="suggest-terms"),
         ),
     }
 
@@ -147,6 +149,8 @@ def _caps_words(step: Step) -> str:
     if step.press == "match-classes":
         return (f"reads at most {format_bytes(fcm.SAMPLE_BYTES)} of each profiled file and {fcm.MAX_VALUES} values "
                 "per column; reads Egeria's data classes")
+    if step.press == "suggest-terms":
+        return "reads the profiled column names and Egeria's glossary terms; opens no file"
     if step.press == "discovery-contents":
         return "reads the names and sizes in the newest file detail; opens no file"
     if step.press == "read-narratives":

@@ -650,6 +650,24 @@ def _review_counts(proposals: list[dict], verdicts: dict, confirm: str, reject: 
     return to_review, confirmed
 
 
+def _glossary_needs(registry, kind: str, slug: str, needs: list[dict], unread: list[str]) -> tuple[int, int]:
+    """Adds the glossary terms waiting for a person to `needs`. Returns (to review, to publish)."""
+    from resource_explorer import glossary_terms
+
+    entity_type = "database" if kind == "db" else kind
+    got = _read("the glossary terms", lambda: (glossary_terms.build_review(registry, entity_type, slug)["to_review"],
+                                               glossary_terms.waiting(registry, entity_type, slug)), kind, slug)
+    if got == COULD_NOT_READ:
+        unread.append("the glossary terms")
+        return 0, 0
+    if got[0]:
+        needs.append(_need(got[0], "glossary term to review", "glossary terms to review",
+                           _link(kind, slug, tab=DATA_CLASSES_TAB, section="glossary-terms")))
+    if got[1]:
+        needs.append(_need(got[1], "glossary term to publish", "glossary terms to publish", _link(kind, slug, section="publish")))
+    return got
+
+
 def _published(registry, kind: str, slug: str, guid: str) -> bool:
     from resource_explorer.egeria_linkage import describe_publish_status
 
@@ -891,6 +909,7 @@ def _filesystem(registry, slug: str) -> dict:
         else:
             needs.append({**_need(patterned, "column may need a new data class", "columns may need a new data class",
                                   patterned_link), "press": "Look at the columns"})
+    terms = _glossary_needs(registry, "filesystem", slug, needs, unread)
     attach = _read("the reach check", lambda: needs_root_attach(registry, fs), "filesystem", slug)
     # T71-8a: Match's own input (data-file profiles) may be missing: then the button runs the missing step first.
     prereq = None
@@ -898,9 +917,10 @@ def _filesystem(registry, slug: str) -> dict:
         from resource_explorer.filesystem_stage_surveys import match_prerequisite
 
         prereq = match_prerequisite(registry, slug, getattr(fs, "file_count", None))
-    return {"match_prerequisite": prereq, "surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
+    return {"match_prerequisite": prereq, "surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review + terms[0],
+            "only_terms": bool(terms[0]) and not to_review,
             "attach_first": attach is True, "lab": _read("the lab flag", lambda: _is_lab(registry, fs), "filesystem", slug) is True,
-            "to_send": to_send, "guid": _attr(fs, "egeria_asset_guid"), "description": _attr(fs, "description"),
+            "to_send": to_send + terms[1], "guid": _attr(fs, "egeria_asset_guid"), "description": _attr(fs, "description"),
             "surveyed_at": surveyed_at, "surveyed_by": "egeria" if by_egeria else ("re" if surveyed else ""),
             "unread": unread,
             "matched": None if match == COULD_NOT_READ else bool(ran_at) and not match_older}
@@ -969,8 +989,10 @@ def _database(registry, slug: str) -> dict:
                     if to_send:
                         needs.append(_need(to_send, "confirmed data class to publish", "confirmed data classes to publish",
                                            _link("db", slug, section="publish")))
-    return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
-            "to_send": to_send, "guid": _attr(db, "egeria_asset_guid"), "description": _attr(db, "description"),
+    terms = _glossary_needs(registry, "db", slug, needs, unread)
+    return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review + terms[0],
+            "only_terms": bool(terms[0]) and not to_review,
+            "to_send": to_send + terms[1], "guid": _attr(db, "egeria_asset_guid"), "description": _attr(db, "description"),
             "surveyed_at": _attr(db, "last_surveyed_at"), "unread": unread,
             "matched": None if proposals == COULD_NOT_READ else bool(proposals[0]) and not db_match_older}
 
@@ -1282,6 +1304,8 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
                match_prerequisite=got.get("match_prerequisite"), read_again=read_again)
     if "link" in b:
         b["link"]["resource"] = slug
+        if b["state"] == REVIEW and got.get("only_terms"):
+            b["link"]["section"] = "glossary-terms"            # nothing else waits, so Review opens on them
     if start_refusal is not None and kind == "repo" and b["enabled"] and b["state"] in (OVERVIEW, SURVEY_AGAIN):
         refused = _read("who may start a survey", lambda: start_refusal(ENTITY_TYPE[kind], slug), kind, slug)
         if refused:

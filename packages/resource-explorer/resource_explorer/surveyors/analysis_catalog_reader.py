@@ -115,8 +115,8 @@ class AnalysisCatalogEntry:
     #: analysis runs there; the owner's correction is that a class does,
     #: gated on something a person supplies rather than something a survey
     #: measures. `requires_input` names that field/source kind in words
-    #: ("lens", "documentation_source", "ingested_documentation",
-    #: "confirmed_glossary_term") — empty for every analysis unaffected by
+    #: ("lens", "documentation_source", "ingested_documentation")
+    #: — empty for every analysis unaffected by
     #: this ruling. The prerequisite resolver's new human-input precondition
     #: kind (`surveyors/step_preconditions.py`) reads this value indirectly,
     #: through the catalog id -> requires_input mapping it declares itself,

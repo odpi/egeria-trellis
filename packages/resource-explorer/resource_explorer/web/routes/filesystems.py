@@ -1062,6 +1062,14 @@ def _publish_the_rest(registry, slug: str, root_guid: str, who: str) -> dict:
             return single_publish.PARTLY_SENT, f"{len(kept_back)} not published: {kept_back[0]['why']} · {words}"
         return "done", words
 
+    def terms() -> tuple[str, str]:
+        from resource_explorer import glossary_terms
+
+        if not glossary_terms.waiting(registry, "filesystem", slug):
+            return "skipped", "no new confirmed glossary term"
+        fs = registry.get_filesystem(slug)
+        return glossary_terms.publish_outcome(glossary_terms.publish_files(_file_surveyor(fs), fs, registry))
+
     def saved() -> tuple[str, str]:
         res = single_publish.send_with_publish(registry, "filesystem", slug, root_guid, who)
         failed.extend(single_publish.failures(res))
@@ -1069,7 +1077,7 @@ def _publish_the_rest(registry, slug: str, root_guid: str, who: str) -> dict:
 
     from resource_explorer.filesystem_press import say_progress
 
-    for what, send in (("survey report", measures), ("data classes", classes), ("saved items", saved)):
+    for what, send in (("survey report", measures), ("data classes", classes), ("glossary terms", terms), ("saved items", saved)):
         say_progress(f"sending the {what}")
         said = len(failed)
         try:
@@ -1761,14 +1769,17 @@ def put_filesystem_review_verdict(slug: str, body: ReviewVerdictBody, request: R
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-def _send_data_classes(registry, fs, run: str, confirmed: list[dict]) -> dict:
-    """The confirmed data-class matches, written as the signed-in person: the one Publish and the route below."""
+def _file_surveyor(fs):
+    """The file system's Egeria surveyor, as the signed-in person."""
     from resource_explorer.egeria_clients import Caller
     from resource_explorer.surveyors.filesystem.egeria_filesystem_surveyor import EgeriaFileSystemSurveyor
 
-    surveyor = EgeriaFileSystemSurveyor(platform_url=fs.egeria_url or None, view_server=fs.egeria_server or None,
-                                        identity=Caller())
-    return surveyor.publish_confirmed_data_classes(fs, run, confirmed, registry)
+    return EgeriaFileSystemSurveyor(platform_url=fs.egeria_url or None, view_server=fs.egeria_server or None, identity=Caller())
+
+
+def _send_data_classes(registry, fs, run: str, confirmed: list[dict]) -> dict:
+    """The confirmed data-class matches, written as the signed-in person: the one Publish and the route below."""
+    return _file_surveyor(fs).publish_confirmed_data_classes(fs, run, confirmed, registry)
 
 
 @router.post("/{slug}/review/publish-data-classes")
@@ -2855,6 +2866,60 @@ def run_filesystem_class_match(slug: str, req: QueuedPress = QueuedPress()) -> d
         raise HTTPException(status_code=409, detail=str(exc))
     return {"columns": summary["columns"], "established": summary["established"],
             "view": file_class_match.view(registry, slug)}
+
+
+@router.post("/{slug}/glossary-terms")
+@_logged_press("Suggest glossary terms", outcome=lambda r: r.get("words") or "", cost_press="suggest-terms")
+def run_filesystem_glossary_terms(slug: str, req: QueuedPress = QueuedPress()) -> dict:
+    """Compare the newest profiled columns with the glossary terms Egeria holds, read as the signed-in person. Every
+    suggestion waits for a person to confirm it in Curate; opens no file and writes nothing to Egeria."""
+    from resource_explorer import glossary_terms
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    registry = ProjectRegistry()
+    fs = registry.get_filesystem(slug)
+    if not fs:
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "start_action")
+    if req.queued:
+        from resource_explorer import filesystem_press
+
+        queued = filesystem_press.enqueue(registry, slug, "suggest-terms", chain=req.chain)
+        if queued is not None:
+            return queued
+    out = glossary_terms.run("filesystem", fs, registry)
+    return {k: out[k] for k in ("columns", "terms", "found", "words")}
+
+
+@router.get("/{slug}/glossary-review")
+def get_filesystem_glossary_review(slug: str) -> dict:
+    """The suggested glossary terms, each with its signed verdict and what Egeria holds for it. RE's own rows."""
+    from resource_explorer import glossary_terms
+
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    return glossary_terms.build_review(registry, "filesystem", slug)
+
+
+@router.put("/{slug}/glossary-review/verdict")
+@decision_log.route("proposal", lambda kw: decision_log.verdict_action(kw["body"].verdict),
+                    entity_type="filesystem", stage="review", choice=lambda kw, r: decision_log.body_of(kw))
+def put_filesystem_glossary_verdict(slug: str, body: ReviewVerdictBody, request: Request) -> dict:
+    """One signed confirm or reject on one suggested glossary term. Nothing leaves Resource Explorer until Publish."""
+    from resource_explorer import glossary_terms
+    from resource_explorer.web.routes.catalogue_scope import _require_author
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    author = _require_author(request, "confirm or reject a glossary term")
+    registry = ProjectRegistry()
+    if not registry.filesystem_exists(slug):
+        raise HTTPException(status_code=404, detail=f"FileSystem '{slug}' not found.")
+    require_resource_write(registry, "filesystem", slug, "decision")
+    try:
+        return glossary_terms.save_verdict(registry, "filesystem", slug, key=body.key, verdict=body.verdict, author=author)
+    except glossary_terms.ReviewRefused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 # ── Files build step 5: file_profiles (column profiles of the walk's data files, priced before the run) ──────────────

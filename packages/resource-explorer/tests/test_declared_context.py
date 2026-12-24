@@ -295,7 +295,7 @@ def test_a_not_built_analysis_is_said_as_planned_in_a_compile(facts):
     c = compile_context(_registry(), "coco", "What does the documentation say about this database?",
                         resource_type="database", budget=12000)
     gaps = {g["key"]: g for g in c.manifest["gaps"]}
-    planned = {"doc_evidence_check", "semantic_suggestions"} & set(gaps)
+    planned = {"doc_evidence_check"} & set(gaps)
     assert planned
     for aid in planned:
         assert gaps[aid]["absence"] == "not_built"

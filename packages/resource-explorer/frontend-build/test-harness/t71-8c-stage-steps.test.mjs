@@ -51,12 +51,12 @@ const ownRow = (host) => host.querySelector('[data-fs-stage-steps-row]');
 const others = (host) => [...host.querySelectorAll('[data-fs-other-press]')].map((li) => [li.dataset.fsOtherPress,
   li.querySelector('[data-fs-go-stage]').dataset.fsGoStage]);
 // Each other press and the stage it links to (its home in STAGE_ACTS; Derive's first home is Assessment).
-const HOME = { check: 'scouting', survey: 'scouting', profile: 'analysis', derive: 'assessment', 'read-narratives': 'analysis', 'match-classes': 'analysis' };
+const HOME = { check: 'scouting', survey: 'scouting', profile: 'analysis', derive: 'assessment', 'read-narratives': 'analysis', 'match-classes': 'analysis', 'suggest-terms': 'analysis' };
 const EXPECT = {
-  scouting: { own: ['check', 'survey'], rest: ['profile', 'derive', 'read-narratives', 'match-classes'] },
-  discovery: { own: [], rest: ['check', 'survey', 'profile', 'derive', 'read-narratives', 'match-classes'] },
-  assessment: { own: ['derive'], rest: ['check', 'survey', 'profile', 'read-narratives', 'match-classes'] },
-  analysis: { own: ['profile', 'derive', 'read-narratives', 'match-classes'], rest: ['check', 'survey'] },
+  scouting: { own: ['check', 'survey'], rest: ['profile', 'derive', 'read-narratives', 'match-classes', 'suggest-terms'] },
+  discovery: { own: [], rest: ['check', 'survey', 'profile', 'derive', 'read-narratives', 'match-classes', 'suggest-terms'] },
+  assessment: { own: ['derive'], rest: ['check', 'survey', 'profile', 'read-narratives', 'match-classes', 'suggest-terms'] },
+  analysis: { own: ['profile', 'derive', 'read-narratives', 'match-classes', 'suggest-terms'], rest: ['check', 'survey'] },
 };
 
 for (const [stage, want] of Object.entries(EXPECT)) {
@@ -97,5 +97,5 @@ test('with no stage, the card is one row as before, with no fold', async () => {
   const host = await mount('');
   assert.equal(host.querySelector('[data-fs-one-step]'), null);
   assert.equal(host.querySelector('[data-fs-other-press]'), null);
-  assert.deepEqual(acts(ownRow(host)).sort(), ['check', 'derive', 'match-classes', 'profile', 'read-narratives', 'survey']);
+  assert.deepEqual(acts(ownRow(host)).sort(), ['check', 'derive', 'match-classes', 'profile', 'read-narratives', 'suggest-terms', 'survey']);
 });

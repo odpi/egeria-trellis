@@ -599,7 +599,11 @@ def run_database_analysis(slug: str, analysis_id: str, *, registry=None,
         # Each registry step in order, through the executor (prerequisites, step_runs); the first that does not
         # run stops the rest, since each reads what the one before stored. `run_synthetic_step` has no stored-
         # credential fallback, so the credential is passed here: this run's when one was typed, else the stored one.
-        if credentials is None and (not db.db_user or not db.db_password):
+        # An analysis that opens no connection (glossary terms) needs none.
+        from resource_explorer.surveyors.database.database_surveyor import database_analysis_needs_credentials
+
+        if (database_analysis_needs_credentials(analysis_id) and credentials is None
+                and (not db.db_user or not db.db_password)):
             return DatabaseAnalysisRunResult(
                 status="error",
                 error="No stored database credentials — register the database with "

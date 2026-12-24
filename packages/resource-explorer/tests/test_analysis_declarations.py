@@ -187,5 +187,4 @@ def test_no_hand_written_entry_in_the_catalog_carries_answers():
 
 def test_the_not_built_analyses_are_declared_as_planned():
     built = {e.id: e.declaration.built for e in _entries()}
-    assert {k for k, v in built.items() if not v} == {"doc_source_ingestion", "doc_evidence_check",
-                                                      "semantic_suggestions"}
+    assert {k for k, v in built.items() if not v} == {"doc_source_ingestion", "doc_evidence_check"}

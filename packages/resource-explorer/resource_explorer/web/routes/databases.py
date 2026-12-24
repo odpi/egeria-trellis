@@ -1185,6 +1185,39 @@ def put_database_review_verdict(slug: str, body: DbReviewVerdictBody, request: R
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.get("/{slug}/glossary-review")
+def get_database_glossary_review(slug: str) -> dict:
+    """The suggested glossary terms, each with its signed verdict and what Egeria holds for it. RE's own rows."""
+    from resource_explorer import glossary_terms
+    from resource_explorer.registry import ProjectRegistry
+
+    registry = ProjectRegistry()
+    if not registry.database_exists(slug):
+        raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
+    return glossary_terms.build_review(registry, "database", slug)
+
+
+@router.put("/{slug}/glossary-review/verdict")
+@decision_log.route("proposal", lambda kw: decision_log.verdict_action(kw["body"].verdict),
+                    entity_type="database", stage="review", choice=lambda kw, r: decision_log.body_of(kw))
+def put_database_glossary_verdict(slug: str, body: DbReviewVerdictBody, request: Request) -> dict:
+    """One signed confirm or reject on one suggested glossary term. Nothing leaves Resource Explorer until Publish."""
+    from resource_explorer import glossary_terms
+    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.web.routes.catalogue_scope import _require_author
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    author = _require_author(request, "confirm or reject a glossary term")
+    registry = ProjectRegistry()
+    if not registry.database_exists(slug):
+        raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
+    require_resource_write(registry, "database", slug, "decision")
+    try:
+        return glossary_terms.save_verdict(registry, "database", slug, key=body.key, verdict=body.verdict, author=author)
+    except glossary_terms.ReviewRefused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.post("/{slug}/review/send-data-classes")
 @decision_log.route("publish", "publish", entity_type="database", stage="review")
 def send_database_data_classes(slug: str, request: Request) -> dict:

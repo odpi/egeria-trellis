@@ -32,7 +32,6 @@ _BY_QUESTION: dict[str, str | dict[str, str]] = {
     "Q-0069": "Resource Explorer does not work out what one row of each table stands for here yet.",
     "Q-0070": "Resource Explorer can tell this for databases, not yet for this kind of resource.",
     "Q-0081": "Resource Explorer does not match these columns to reference data yet.",
-    "Q-0087": "Resource Explorer does not suggest glossary terms yet.",
     "Q-0098": "Whether it fits is for a person to say, in Enrichment. No survey reads it.",
     "Q-0110": "This is about two databases, not one. Put both in a work list to compare their schemas.",
     "Q-0111": "This is about two databases, not one, and Resource Explorer does not compare their data yet.",
