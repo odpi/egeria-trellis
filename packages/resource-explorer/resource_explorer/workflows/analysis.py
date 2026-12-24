@@ -1454,6 +1454,9 @@ def build_survey_results(
                 _stamp_own_run(registry, entity_type, slug, _board)
                 _stamp_result_state(registry, entity_type, slug, _board)
             return fast
+    # Which run the results about to be read belong to. Working a board out can take a minute: a run that starts and ends
+    # meanwhile must not lend its time to the results from before it.
+    run_before = _board_run(registry, entity_type, slug, board_id) if board_id else ("", False)
 
     from resource_explorer.catalogue_commit import _ts
     from resource_explorer.surveyors.analysis_catalog_reader import get_analyses
@@ -1516,7 +1519,7 @@ def build_survey_results(
             _stamp_own_run(registry, entity_type, slug, _d)
             _stamp_result_state(registry, entity_type, slug, _d)
         if board_id and dashboards:
-            _persist_board_summary(registry, entity_type, slug, board_id, dashboards[0])
+            _persist_board_summary(registry, entity_type, slug, board_id, dashboards[0], run_before)
         return {"slug": slug, "stage": stage, "dashboards": dashboards}
 
     # database / filesystem: one synthesized dashboard per analysis_id that
@@ -1588,7 +1591,7 @@ def build_survey_results(
         _stamp_own_run(registry, entity_type, slug, _d)
         _stamp_result_state(registry, entity_type, slug, _d)
     if board_id and dashboards and not dashboards[0].get("no_results_view"):
-        _persist_board_summary(registry, entity_type, slug, board_id, dashboards[0])
+        _persist_board_summary(registry, entity_type, slug, board_id, dashboards[0], run_before)
     return {"slug": slug, "stage": stage, "dashboards": dashboards}
 
 
@@ -1837,7 +1840,16 @@ def _read_board_summary_if_fresh(
 _RUN_GOING = frozenset({"running", "queued", "pending", "claimed", "submitted"})
 
 
-def _persist_board_summary(registry, entity_type: str, slug: str, board_id: str, board: dict) -> None:
+def _board_run(registry, entity_type: str, slug: str, board_id: str) -> tuple[str, bool]:
+    """(when the newest run of the board's analyses started, whether one of them is going now)."""
+    last_run = registry.get_analysis_last_run(entity_type, slug)
+    runs = [last_run.get(a, {}) for a in _board_analysis_ids(entity_type, board_id) or [board_id]]
+    return (max((r.get("last_run_at") or "" for r in runs), default=""),
+            any((r.get("last_run_status") or "").lower() in _RUN_GOING for r in runs))
+
+
+def _persist_board_summary(registry, entity_type: str, slug: str, board_id: str, board: dict,
+                           run_before: tuple[str, bool]) -> None:
     """Write `board` (one dashboard dict, exactly as returned to a caller)
     as this board's fast-read row. Never raises — a persist failure must not
     turn a successful read into an error; the next read just falls back to
@@ -1845,13 +1857,12 @@ def _persist_board_summary(registry, entity_type: str, slug: str, board_id: str,
     if entity_type in READ_LIVE:
         return
     try:
-        analysis_ids = _board_analysis_ids(entity_type, board_id) or [board_id]
         # A run's time is when it STARTED. While one is going the results are still the earlier ones: kept under its time
-        # they would pass for its own when it ends.
-        last_run = registry.get_analysis_last_run(entity_type, slug)
-        if any((last_run.get(a, {}).get("last_run_status") or "").lower() in _RUN_GOING for a in analysis_ids):
+        # they would pass for its own when it ends. Kept under the time from before they were read, they are stale once
+        # a newer run is on record.
+        source_run_at, going = run_before
+        if going:
             return
-        source_run_at = _latest_run_at(registry, entity_type, slug, analysis_ids)
         registry.write_board_summary(entity_type, slug, board_id, {**board, WORDS_FROM: _readers_version()},
                                      source_run_at=source_run_at)
     except Exception:
