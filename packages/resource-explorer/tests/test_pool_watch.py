@@ -149,3 +149,11 @@ def test_a_place_nobody_holds_is_counted_apart(small):
 def test_opening_a_connection_has_a_time_limit():
     assert pool_watch.connect_args("postgresql://h/d")["connect_timeout"] > 0
     assert pool_watch.connect_args("postgresql://h/d?connect_timeout=3") == {}, "the address's own limit stands"
+
+
+def test_a_pool_made_again_on_the_servers_thread_keeps_the_real_wait(small, monkeypatch):
+    monkeypatch.setattr(pool_watch, "_server_thread", threading.get_ident())
+    assert small.engine.pool._timeout == pool_watch.SERVER_WAIT_SECONDS
+    small.engine.dispose()
+    monkeypatch.setattr(pool_watch, "_server_thread", None)
+    assert small.engine.pool._timeout == 30

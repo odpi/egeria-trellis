@@ -184,7 +184,7 @@ def row_words(entry: dict | None, choice: str, note: dict | None, *, partial: bo
     if partial:
         return f"{noted}. {PARTIAL_WORDS}"
     if state == FAILED:
-        return f"{noted}. Not linked: {why} · tried again on the next Publish"
+        return f"{noted}. {'Link not confirmed' if entry.get('unconfirmed') else 'Not linked'}: {why} · tried again on the next Publish"
     if state == NOT_READY:
         return f"{noted}. Not linked: {why}"
     return f"{noted}. {WORDS[state]}" if state in WORDS else noted
@@ -303,7 +303,8 @@ def _link(look: _Look, clients, w: dict, entry: dict, at: str) -> dict | None:
                 return {"state": REFUSED, "places": places, "at": at}
             why = str(exc)[:400]                         # the link was allowed; only reading it back was not
         # It may have landed, so where it would be is kept: a later reject looks for it there. One we withdrew stays ours to restore.
-        return {"state": FAILED, "why": why, "places": others + [{**place, "guid": "", "mine": True, **({"sent": True} if ours else {})}], "at": at}
+        return {"state": FAILED, "why": why, "places": others + [{**place, "guid": "", "mine": True, **({"sent": True} if ours else {})}], "at": at,
+                **({"unconfirmed": True} if isinstance(exc, semantic_assignment.NotReadBack) else {})}
     if done["outcome"] == semantic_assignment.OTHERS_DEPRECATED:
         return {"state": OTHERS_DEPRECATED, "places": places, "at": at}
     return {"state": LINKED, "places": others + [{**place, "guid": done["relationship_guid"], "mine": done["mine"]}], "at": at}
