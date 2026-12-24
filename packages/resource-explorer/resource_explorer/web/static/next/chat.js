@@ -660,9 +660,11 @@ async function openJournalForm(turn, host) {
   try {
     preview = await writeJournalTurn(inv, journalPayload(turn), { confirm: false });
   } catch (err) {
+    if (inv !== state.investigation) return;
     form.innerHTML = `<span class="text-caveat text-state-warn">${cue('error', 'not shown', err.message)} ${esc(err.message)}</span>`;
     return;
   }
+  if (inv !== state.investigation) return;         // another one was chosen meanwhile: `investigationChanged` cleared this
   if (preview.already) {
     turn.journalSaved = inv;
     form.innerHTML = `<span class="text-caveat" data-journal-saved>${cue('measured', 'already in the journal', "This turn is already an entry in this investigation's journal; nothing was added.")}</span>`;

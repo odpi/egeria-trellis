@@ -318,3 +318,21 @@ test('Ask brings the entry box back into view; someone reading further up is not
   await wait(350);
   assert.equal(top, 200);
 });
+
+test('an entry that arrives after another investigation was chosen is not shown', async () => {
+  const t = await setUp();
+  await ask(t, 'Who are the main contributors?');
+  const answer = globalThis.fetch;
+  let let_go;
+  const held = new Promise((r) => { let_go = r; });
+  globalThis.fetch = async (url, options) => { if (String(url).includes('/turn')) await held; return answer(url, options); };
+  t.document.querySelector('[data-act="journal-turn"]').click();
+  await wait(50);
+  assert.match(text(t.document.querySelector('[data-journal-form]')), /reading/);
+  await t.app.setInvestigation('other');
+  let_go();
+  await wait(200);
+  assert.equal(previews(t.server).length, 1, 'the entry was asked for');
+  assert.equal(text(t.document.querySelector('[data-journal-form]')), '');
+  assert.equal(t.document.querySelector('[data-journal-add]'), null);
+});
