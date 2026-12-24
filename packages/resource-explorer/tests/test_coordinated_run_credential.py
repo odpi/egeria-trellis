@@ -1616,6 +1616,7 @@ def _named_run(reg, egeria, monkeypatch, *, shared=True):
     from resource_explorer.native_survey_run import port_session, submit_native_survey
 
     monkeypatch.setattr("resource_explorer.credential_check.check_database_credential", lambda *a, **k: None)
+    monkeypatch.setattr("resource_explorer.credential_crypto.key_is_set", lambda: True)
     db = reg.get_database("coco_pharma", allow_unreadable=True)
     login_id = dl.save(reg, db, "ann", "Payroll", "payroll_reader", ROUTE_PASSWORD)["id"]
     dl.set_shared(reg, db, "ann", login_id, shared)
