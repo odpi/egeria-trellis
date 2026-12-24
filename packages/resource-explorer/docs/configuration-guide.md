@@ -952,13 +952,15 @@ with a key that you set. Set it before you add your first database:
    again.
 
 The same key is used for databases, database servers and logins saved under a
-name.
+name. Without a key, a login can be read only on the computer or container it was
+saved on. A container that is made again usually gets a new name and can't read
+it, so set the key before you add a database or a server there.
 
 **Moving saved logins to a new key.** After you set an encryption key for the
 first time, run this command to move the logins you have already saved to it:
 `resource-explorer repair move-saved-logins`.
 
-1. Stop the web and worker processes.
+1. Stop the web and worker processes, before you set the key for them.
 2. Copy the rows of the tables `databases`, `db_servers` and `database_logins`.
    That copy is the only way back: removing the key later does not make the
    moved logins readable.
