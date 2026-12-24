@@ -387,6 +387,30 @@ def test_a_link_egeria_refused_is_partly_sent_and_tried_again(world):
 
 
 @BOTH
+@pytest.mark.parametrize("read, trouble", [("list", "down"), ("list", 403), ("link", "down"), ("link", 403)])
+def test_a_link_made_and_not_read_back_is_kept_so_a_reject_withdraws_it(world, monkeypatch, which, target, read, trouble):
+    world.expert.columns = [("c-mail", "e_mail")]
+    name = "get_related_metadata_elements" if read == "list" else "get_relationship_by_guid"
+    real = getattr(world.expert, name)
+
+    def fails_once_the_link_is_made(*a, **k):
+        if world.client.sent and (read == "link" or a[1] not in ("Schema", "AttributeForSchema")):
+            raise RuntimeError("down") if trouble == "down" else _refusal(trouble)
+        return real(*a, **k)
+    monkeypatch.setattr(world.expert, name, fails_once_the_link_is_made)
+    world.verdict(which, "confirm")
+    state, _ = world.press()
+    assert state == single_publish.PARTLY_SENT and len(world.expert.rels) == 1, "Egeria has the link"
+    assert "permission" not in world.words(which) and "tried again on the next Publish" in world.words(which)
+    assert "Link not confirmed: " in world.words(which) and "Not linked" not in world.words(which)
+    monkeypatch.setattr(world.expert, name, real)
+    world.verdict(which, "reject")
+    assert fcl.to_withdraw(world.reg, FS, which) == 1
+    world.press()
+    assert [s for _, _, s in world.expert.links()] == ["DEPRECATED"]
+
+
+@BOTH
 def test_a_link_someone_else_made_is_never_changed(world, which, target):
     props = {"steward": "sam", "source": "by hand", sa.STATUS if which == "term" else "assignmentStatus": "VALIDATED"}
     world.expert.columns = [("c-mail", "e_mail")]

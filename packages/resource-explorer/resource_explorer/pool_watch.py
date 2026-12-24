@@ -83,6 +83,13 @@ class RegistryPool(QueuePool):
     def _timeout(self, seconds: float) -> None:
         self._wait = seconds
 
+    def recreate(self) -> RegistryPool:
+        """SQLAlchemy builds the new pool with `timeout=self._timeout`, which on the server's own thread is its short wait:
+        the new pool gets the real one."""
+        new = super().recreate()
+        new._wait = self._wait
+        return new
+
 
 def _where() -> str:
     """The code that asked for the connection: `file:line function`, and the registry method it went through."""

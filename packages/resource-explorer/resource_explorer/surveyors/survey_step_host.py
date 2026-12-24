@@ -378,7 +378,8 @@ def _open_read_only(database_url: str):
 
         from resource_explorer.surveyors.database.connection import CONNECTION_NAME
 
-        conn = psycopg2.connect(database_url, fallback_application_name=CONNECTION_NAME)
+        # The registry's own form of the address may name SQLAlchemy's driver ("postgresql+psycopg2://"); psycopg2 takes it without.
+        conn = psycopg2.connect("postgresql" + database_url[database_url.index("://"):], fallback_application_name=CONNECTION_NAME)
         conn.set_session(readonly=True, autocommit=False)
         return conn, True
     import sqlite3
@@ -389,6 +390,18 @@ def _open_read_only(database_url: str):
     conn.set_authorizer(_sqlite_authorizer)
     conn.row_factory = sqlite3.Row
     return conn, False
+
+
+def _open_failure_words(exc: Exception, database_url: str) -> str:
+    """Why the registry did not open. A driver can quote the whole address, password and all: then its words are withheld,
+    because this text is stored with the run and shown on the page."""
+    from urllib.parse import unquote
+
+    said = str(exc)
+    secret = database_url.partition("://")[2].rpartition("@")[0].partition(":")[2]
+    if "://" in said or (secret and (secret in said or unquote(secret) in said)):
+        said = "the registry's address could not be used (the details are not shown: they hold the address)"
+    return f"could not open the registry read-only: {type(exc).__name__}: {said}"
 
 
 def _execute_read_only(conn, is_postgres: bool, sql: str, params: tuple) -> list[dict]:
@@ -424,7 +437,7 @@ def _serve(database_url: str, requests, ready) -> None:
     try:
         conn, is_pg = _open_read_only(database_url)
     except Exception as exc:  # noqa: BLE001 - said to the host, which raises it
-        ready.put(f"could not open the registry read-only: {type(exc).__name__}: {exc}")
+        ready.put(_open_failure_words(exc, database_url))
         return
 
     class _ThreadReader(OdsReader):

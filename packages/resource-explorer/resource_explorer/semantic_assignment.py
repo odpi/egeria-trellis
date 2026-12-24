@@ -171,13 +171,20 @@ def link(classifier, expert, *, column_guid: str, term_guid: str, properties: di
         getattr(classifier, kind.create)(*ends, {"class": "NewRelationshipRequestBody", "properties": properties})
     except Exception as exc:
         raise AssignmentFailed(f"Egeria refused the link: {_one_line(exc)}") from exc
-    # pyegeria's call for a term answers nothing, so the new link is found the way an earlier one is.
-    made, _ = _split(existing(expert, column_guid, term_guid, kind), kind)
+    # pyegeria's call for a term answers nothing, so the new link is found the way an earlier one is. From here on Egeria has
+    # taken the link, so a read that fails is never "nothing was written": the caller keeps where the link would be.
+    try:
+        made, _ = _split(existing(expert, column_guid, term_guid, kind), kind)
+        rel = _guid(made[0][0]) if made else ""
+    except CouldNotCheck as exc:
+        raise NotReadBack(f"the link was sent, but could not be read back: {exc}") from exc
     if not made:
-        raise AssignmentFailed("the link was sent, but Egeria does not show it")
-    rel = _guid(made[0][0])
-    _read_back(expert, rel, kind, column_guid=column_guid, term_guid=term_guid,
-               expected={k: str(v) for k, v in properties.items() if k not in ("class", "typeName")})
+        raise NotReadBack("the link was sent, but Egeria does not show it")
+    try:
+        _read_back(expert, rel, kind, column_guid=column_guid, term_guid=term_guid,
+                   expected={k: str(v) for k, v in properties.items() if k not in ("class", "typeName")})
+    except AssignmentFailed as exc:
+        raise NotReadBack(str(exc)) from exc
     return {"outcome": LINKED, "relationship_guid": rel, "mine": True}
 
 
