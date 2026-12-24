@@ -35,6 +35,9 @@ PURPOSE_LIMIT = 200
 NOT_AVAILABLE = ("That login is not available to you for this database. It may have been removed, or may no longer be shared. "
                  "Choose another login.")
 SIGN_IN = "Sign in to use saved logins."
+NEEDS_A_KEY = ("Saving a login needs an encryption key to be set. You can still use one for this run only. An administrator can make "
+               "a key with openssl rand -hex 32, set it as TRELLIS_DB_CREDENTIAL_KEY, restart Resource Explorer's web and worker "
+               "processes, and then enter the saved database passwords again.")
 
 
 class LoginRefused(Exception):
@@ -138,6 +141,8 @@ def save(registry, db, person: str, name: str, user: str, password: str, *, purp
     from resource_explorer.credential_crypto import encrypt_db_password
 
     person = _signed_in(person)
+    if cannot_save():
+        raise LoginRefused(409, cannot_save())
     name, purpose, user = " ".join((name or "").split()), (purpose or "").strip(), (user or "").strip()
     if not name or len(name) > NAME_LIMIT:
         raise LoginRefused(422, f"Give the login a name of at most {NAME_LIMIT} characters.")
@@ -274,10 +279,8 @@ def worked(registry, login_id: str) -> None:
         conn.execute("UPDATE database_logins SET last_worked_at = ? WHERE id = ?", (_now(), login_id))
 
 
-def key_warning() -> str:
-    """What to tell a person before they save a login, when RE has no encryption key of its own; "" when it has."""
+def cannot_save() -> str:
+    """Why nobody can save a login on this Resource Explorer, and what an administrator does about it; "" when they can."""
     from resource_explorer.credential_crypto import key_is_set
 
-    return "" if key_is_set() else (
-        "This Resource Explorer has no encryption key set, so saved passwords are only weakly protected: someone "
-        "who can read its registry could work out the key. The logins may also stop working when it moves to another machine. An administrator can set RE_DB_CREDENTIAL_KEY.")
+    return "" if key_is_set() else NEEDS_A_KEY
