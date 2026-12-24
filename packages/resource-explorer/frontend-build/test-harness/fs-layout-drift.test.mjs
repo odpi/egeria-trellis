@@ -91,7 +91,7 @@ test('which two checks are compared and the retention are said', async () => {
   const d = drift(host);
   assert.ok(d, 'the block is drawn');
   assert.match(text(d), /^Since the earlier check/);
-  assert.match(text(d), /the check of 2026-12-01 to the check of 2026-12-02 · compares the latest two checks; older ones are not kept · paths stay in Resource Explorer · nothing published/);
+  assert.match(text(d), /the check of 2026-12-01 to the check of 2026-12-02 · compares the latest two checks; older ones are not kept · this comparison stays in Resource Explorer/);
 });
 
 test('a compared profile shows its counts in words and its lists, capped with the rest counted', async () => {

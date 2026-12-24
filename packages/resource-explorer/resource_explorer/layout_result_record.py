@@ -17,6 +17,8 @@ ANNOTATION_TYPE_NAME = "Resource Explorer Layout Check"
 STEP = "fs_layout_conformance"
 SURVEYED_BY = "Resource Explorer"
 MAX_PATHS = 100
+#: How many rules that could not be checked the summary names; the rest are counted.
+RULES_NAMED = 5
 
 SUMMARY, PATHS = "summary", "paths"
 
@@ -46,6 +48,19 @@ def by_kind(by_kind_status: dict | None) -> dict[str, int]:
             word = kind_word(kind, status)
             out[word] = out.get(word, 0) + int(n)
     return out
+
+
+def not_checked_words(block: dict, *, private: bool = False) -> str:
+    """The rules no folder could be checked against, as one sentence for beside the score: '' when there are none. A
+    private layout's rule ids are its own, so only their number is said."""
+    ids = [str(r.get("rule_id") or "") for r in block.get("uncheckable_rules") or []]
+    if not ids:
+        return ""
+    lead = f"{len(ids):,} rule{'' if len(ids) == 1 else 's'} couldn't be checked"
+    if private:
+        return lead
+    more = f" and {len(ids) - RULES_NAMED:,} more" if len(ids) > RULES_NAMED else ""
+    return f"{lead}: {', '.join(ids[:RULES_NAMED])}{more}"
 
 
 def percent(score: float, findings_total: int) -> int:
@@ -108,11 +123,13 @@ def annotation(block: dict, *, detail: str, findings: list[dict] | None, too_man
         props["detail"] = PATHS
         props["violations"] = [violation(f, private=private) for f in findings[:MAX_PATHS]]
     score = percent(float(block["score"]), total)
+    unchecked = not_checked_words(block, private=private)
     kinds = ", ".join(f"{n:,} {w.replace('_', ' ').lower()}" for w, n in counts.items())
     key = private_id or block["profile_id"]             # without the version: a new version updates the same result
     return DirectoryStructureAnnotation(
         summary=(f"{SURVEYED_BY}'s layout check · {name}: score {score} · {props['checkedCount']:,} checked, "
                  f"{total:,} problem{'' if total == 1 else 's'}{f' ({kinds})' if kinds else ''}"
+                 f"{f' · {unchecked}' if unchecked else ''}"
                  f"{f' · {scope}' if scope == WALKED_PART else ''} · {CANNOT_SURVEY_WORDS}"),
         analysis_step=STEP, annotation_type_name=ANNOTATION_TYPE_NAME, conformance_score=score,
         explanation="Checked by Resource Explorer from file names and sizes. This is not Egeria's own layout check.",

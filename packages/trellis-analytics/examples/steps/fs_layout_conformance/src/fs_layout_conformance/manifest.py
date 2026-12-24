@@ -12,7 +12,7 @@ MANIFEST = StepManifest(
     description=("Whether the file system's names follow the layout profiles its owner chose, from the names and sizes "
                  "on Resource Explorer's newest walk: per profile, how many checked items conform, which checks found "
                  "something, and a few example paths. A profile that declares no conformance checks is recognised "
-                 "only, never scored, and a layout that does not start at this folder is not checked here. Opens no file and publishes no name. With no profile chosen, or no walk, it is "
+                 "only, never scored, and a layout that does not start at this folder is not checked here. Opens no file, and running it publishes nothing. With no profile chosen, or no walk, it is "
                  "shown as \"not measured\", never as conforming."),
     returns="a ResourceProfileAnnotation of the conformance per chosen profile, with its envelope",
     source="ods",

@@ -431,3 +431,24 @@ def test_a_new_walk_updates_the_same_result(world, publisher):
 def test_the_row_sent_to_the_browser_holds_no_path(world):
     world.choose("paths")
     assert "copy_of_dp" not in json.dumps(world.row(), default=str)
+
+
+@pytest.mark.parametrize("ids, private, said", [
+    ([], False, ""),
+    (["RQ-s"], False, "1 rule couldn't be checked: RQ-s"),
+    (["RQ-s", "AO-s-run"], False, "2 rules couldn't be checked: RQ-s, AO-s-run"),
+    ([f"RQ-{i}" for i in range(7)], False, "7 rules couldn't be checked: RQ-0, RQ-1, RQ-2, RQ-3, RQ-4 and 2 more"),
+    (["RQ-s"], True, "1 rule couldn't be checked"),
+])
+def test_the_summary_says_beside_the_score_which_rules_were_not_checked(ids, private, said):
+    block = {"profile_id": "x", "score": 1.0, "findings_total": 0, "checked": 3, "conformant": 3}
+    send = lambda b: record.annotation(b, detail="summary", findings=None, too_many=False, cannot_survey="re_only", as_of="t",  # noqa: E731
+                                       root_path="/r", private_id="private-1" if private else "")
+    a = send({**block, "uncheckable_rules": [{"rule_id": i, "kind": "required", "patterns": ["PG-s"], "names": ["s"]} for i in ids]})
+    plain = send(block)
+    assert a.json_properties == plain.json_properties, "said in the summary only"
+    if said:
+        assert f"0 problems · {said} · " in a.summary
+        assert not private or "RQ-s" not in f"{a}"
+    else:
+        assert a.summary == plain.summary and "couldn't be checked" not in a.summary

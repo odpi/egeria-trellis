@@ -215,7 +215,7 @@ test('a scored profile: headline, counts, the rules that fired with their exampl
   assert.match(text(b), /and 3 more finding groups not shown/);
   assert.match(text(b), /content fields not checked: no file content is read/);
   assert.match(text(r), /from the file detail of 2026-12-02 · 120 files detailed/);
-  assert.match(text(r), /names and sizes only · no file opened · nothing published/);
+  assert.match(text(r), /names and sizes only · no file opened · checking publishes nothing/);
   assert.match(text(r), /name and depth checks are unaffected by reach/);
 });
 
@@ -373,6 +373,41 @@ test('a profile that does not load is listed with its reason and has no tick box
   assert.match(text(clash.querySelector('[data-fs-layout-reason]')), /also a shipped profile/);
   assert.ok(sec.querySelector('[data-fs-layout-profile-row="alpha-sweep"][data-fs-layout-source="shipped"] [data-fs-layout-pick="alpha-sweep"]'),
     'the shipped profile of that id can still be ticked');
+});
+
+test('a layout with rules that cannot be checked has no tick box, except where it was chosen earlier, so it can be taken off', async () => {
+  const reason = "a rule can't be checked, because no folder can be given the pattern needed: RQ-notes needs the pattern PG-site (site_{n})";
+  const available = [PROFILES[0], { ...PROFILES[1], id: 'my-layout', source: 'user', ok: false, reason }];
+  const free = open((await setUp({ layouts: [{ ...DATA(), available, profiles_dir: DIR_OK }] })).host);
+  assert.equal(free.querySelector('[data-fs-layout-pick="my-layout"]'), null);
+  assert.equal(text(free.querySelector('[data-fs-layout-profile-row="my-layout"] [data-fs-layout-reason]')), reason);
+  const held = open((await setUp({ layouts: [{ ...DATA(['my-layout'], '2026-12-02'), available, profiles_dir: DIR_OK }] })).host);
+  const pick = held.querySelector('[data-fs-layout-pick="my-layout"]');
+  assert.ok(pick.checked && !pick.disabled);
+  assert.match(text(held.querySelector('[data-fs-layout-profile-row="my-layout"]')), /cannot be chosen/);
+  pick.checked = false;
+  pick.dispatchEvent(new globalThis.window.Event('change', { bubbles: true }));
+  assert.equal(held.querySelector('[data-fs-act="layout-save"]').disabled, false, 'taking it off can be saved');
+  const reused = [PROFILES[0], { ...PROFILES[0], source: 'user', ok: false, reason: 'also a shipped profile' }];
+  const both = open((await setUp({ layouts: [{ ...DATA(['alpha-sweep'], '2026-12-02'), available: reused, profiles_dir: DIR_OK }] })).host);
+  assert.equal(both.querySelectorAll('[data-fs-layout-pick="alpha-sweep"]').length, 1, 'one tick box per id');
+});
+
+test('a result says which rules were not checked, beside the score; one without them says nothing', async () => {
+  const { layoutResultHtml } = await import('/static/next/fs-layout-profiles.js');
+  const draw = (b) => { const el = globalThis.document.createElement('div');
+    el.innerHTML = layoutResultHtml(STEP({ results: [RESULT({ values: { ...RESULT().values, Profiles: JSON.stringify([b]) } })] })); return el; };
+  const said = draw(checkedBlock({ uncheckable_rules: [{ rule_id: 'RQ-notes', kind: 'required', patterns: ['PG-site'], names: ['site_{n}'] }] }))
+    .querySelector('[data-fs-layout-uncheckable]');
+  assert.match(text(said), /RQ-notes can't be checked: no folder can be given the pattern PG-site \(site_\{n\}\)/);
+  assert.match(text(said), /The score says nothing about these rules/);
+  assert.equal(draw(checkedBlock()).querySelector('[data-fs-layout-uncheckable]'), null);
+});
+
+test('the words do not say the result is never published', async () => {
+  const { LAYOUT_WORDS } = await import('/static/next/fs-layout-profiles.js');
+  assert.doesNotMatch(LAYOUT_WORDS.basis, /never published|stays here/);
+  assert.match(LAYOUT_WORDS.basis, /If Egeria can't survey this folder, the result can be published from Curate/);
 });
 
 test('the folder of the owner\'s own profiles is said in words: unset, missing, in use', async () => {
