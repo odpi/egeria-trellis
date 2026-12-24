@@ -32,7 +32,7 @@ def logins(registry, slug: str) -> dict[Key, str]:
 
 
 def cannot_compare_words(login: str) -> str:
-    return (f"The latest survey was made with {login_words(login)}, and no earlier one was made with the same login. Different "
+    return (f"Couldn't tell what changed: the latest survey was made with {login_words(login)}, and no earlier one was made with the same login. Different "
             f"logins can see different things, so this is not a finding that the database changed, or that it did not.")
 
 

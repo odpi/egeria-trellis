@@ -178,8 +178,8 @@ make dev        # RE and EA, concurrently, in one terminal — Ctrl-C stops both
 ```
 
 `make up` wraps `make dev` with the two things it does not do: it makes sure a shared
-`TRELLIS_JWT_SECRET` exists in each app's `.env` (without one, each app derives a secret
-from its hostname — no error, but sessions do not survive a restart or a container recreate),
+`TRELLIS_JWT_SECRET` exists in each app's `.env` (without one, each app makes a sign-in
+key of its own and keeps it, and one sign-in does not work in all of them),
 and it reports up front when Egeria, Postgres or Ollama is unreachable. If an app fails to start,
 it names it with its first error line (log in `logs/trellis-up/<app>.log`), stops the others and
 exits non-zero. `./trellis-up --help` covers the rest: `--re` / `--ea` / `--studio` (additive) to

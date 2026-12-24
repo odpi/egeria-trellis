@@ -143,6 +143,33 @@ def test_an_older_walk_that_read_heads_still_stands_beside_a_newer_one_that_did_
     assert narrative_docs.newest_narratives(registry, "walkme") == older
 
 
+def test_hashes_beside_an_egeria_led_survey_run_and_leave_the_earlier_descriptions_standing(registry, tmp_path, install_steps):
+    """TR-153: asked for hashes only, this walk reads no head, so it has no `folder_narratives` to store."""
+    import time
+
+    from resource_explorer.workflows.analysis import run_filesystem_analysis
+
+    root = _tree(tmp_path)
+    (root / "copy.txt").write_text("top")                     # the same content as top.txt
+    fs = _register(registry, root)
+    we.run_alongside_egeria(fs, registry, egeria_report_guid="report-1", content_work=we.ContentWork(heads=True))
+    described = narrative_docs.newest_narratives(registry, "walkme")
+    assert described and described[1]
+    time.sleep(1.1)
+    out = we.run_alongside_egeria(fs, registry, egeria_report_guid="report-1", content_work=we.ContentWork(hash=True))
+    assert "folder_narratives" not in out
+    assert out["walk_extensions"]["narratives"]["heads_read"] is False
+    assert narrative_docs.newest_narratives(registry, "walkme") == described
+    install_steps("fs_duplicates")
+    duplicates = run_filesystem_analysis("walkme", "fs_duplicates", registry=registry)
+    assert duplicates.status == "ok", duplicates
+    from resource_explorer.surveyors.filesystem import walk_derived
+
+    steps = {s["step"]: s for s in walk_derived.derived_view(registry, "walkme")["steps"]}
+    found = next(r for r in steps["fs_duplicates"]["results"] if r["measure"] == "fs_duplicates")
+    assert found["state"] == "measured" and found["values"]["Redundant Files"] == "1"
+
+
 # ── the steps' words ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 def _row(path, size=10, modified="2026-11-01T00:00:00", state="hashing_off", digest=""):
     return {"file_path": path, "size_bytes": size, "modified_at": modified, "hash_state": state, "content_hash": digest}

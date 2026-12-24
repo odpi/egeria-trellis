@@ -22,6 +22,7 @@ real EA production tables are also present in the same schema.
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -42,6 +43,9 @@ PG_PASSWORD_SKIP_REASON = "PGVECTOR_PASSWORD not set (TR-12)"
 #: TR-12 R1: the gate sets this (with the secret sourced). Then a missing password or an unreachable Postgres FAILS
 #: the run instead of skipping the requires_pgvector tier, so that tier can never be lost silently.
 _REQUIRE_PG = os.environ.get("TRELLIS_REQUIRE_PG") == "1"
+
+#: Advisor makes a sign-in key when none is set: in a folder of the test session's own, never in the developer's.
+os.environ["TRELLIS_KEY_DIR"] = tempfile.mkdtemp(prefix="ea-test-keys-")
 
 # Add project root to path
 project_root = Path(__file__).parent.parent

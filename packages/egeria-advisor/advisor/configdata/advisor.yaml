@@ -216,7 +216,7 @@ auth:
   # unauthenticated GET/HEAD only. Setting either key here again does nothing
   # except produce a deprecation warning at startup.
   # See docs/runtime-architecture-plan.md §4.
-  jwt_secret: ""          # override with ADVISOR_JWT_SECRET env var; auto-derived from hostname if blank
+  jwt_secret: ""          # override with ADVISOR_JWT_SECRET env var; blank and no variable set: EA makes one and keeps it
   jwt_ttl_hours: 8        # token lifetime — one workday; re-login when expired
   portal:
     enabled: false

@@ -104,7 +104,7 @@ def test_the_chat_answer_does_not_list_what_another_login_cannot_see_as_removed(
     survey(registry, 1, "wide")
     survey(registry, 2, "narrow", **NARROW)
     said = history_diff.database_changes(registry, SLUG)
-    assert "cannot be compared" in said and "customers" not in said
+    assert "Couldn't tell what changed" in said and "customers" not in said
     survey(registry, 3, "wide")
     assert "No differences" in history_diff.database_changes(registry, SLUG)
 

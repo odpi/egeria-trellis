@@ -3,30 +3,23 @@
 The trellis compose overlay
 (egeria-workspaces-fs compose-configs/optional-associated-runtimes/trellis)
 sets TRELLIS_JWT_SECRET on all three services, with a comment stating why:
-a session minted by one container has to stay valid in another, because each
-otherwise derives a secret from its own hostname -- which under Docker is
-per-container.
+a session minted by one container has to stay valid in another.
 
 Until 2026-09-06 EA read only ADVISOR_JWT_SECRET, so it never saw that
-variable and every EA container fell through to the per-hostname derivation.
+variable.
 Nothing errored; sessions simply stopped being portable, and on the reference
 dev box .env carried a TRELLIS_JWT_SECRET that nothing consumed.
 
 These pin the precedence rather than the values: ADVISOR_* wins, TRELLIS_* is
-the shared fallback, and the derivation is last. Same order as
+the shared fallback, and a key EA keeps itself is last. Same order as
 resource_explorer/auth.py's RE_* / TRELLIS_* pair.
 """
 from __future__ import annotations
 
-import hashlib
+import pytest
+from trellis_auth import kept_key
 
 import advisor.auth as auth
-
-
-def _derived(monkeypatch) -> str:
-    machine = "a-fixed-test-host"
-    monkeypatch.setenv("HOSTNAME", machine)
-    return hashlib.sha256(f"egeria-advisor-{machine}".encode()).hexdigest()
 
 
 def _clear(monkeypatch):
@@ -36,6 +29,7 @@ def _clear(monkeypatch):
     # advisor.yaml is a real file on disk and is the layer *below* the env
     # vars; blank it so these test the env precedence and not the shipped yaml.
     monkeypatch.setattr(auth, "_auth_cfg", lambda: {})
+    kept_key.forget_kept_keys()
 
 
 class TestJwtSecret:
@@ -48,28 +42,30 @@ class TestJwtSecret:
     def test_trellis_name_is_the_shared_fallback(self, monkeypatch):
         """The regression this file exists for: with only the workspace-wide
         name set -- which is exactly what the compose overlay provides -- EA
-        must use it rather than deriving one."""
+        must use it rather than a key of its own."""
         _clear(monkeypatch)
         monkeypatch.setenv("TRELLIS_JWT_SECRET", "from-trellis")
         assert auth._jwt_secret() == "from-trellis"
 
-    def test_derives_only_when_neither_is_set(self, monkeypatch):
-        """Known-negative for the two above: the derivation must still happen
-        when nothing is configured, or they would pass against a stub."""
+    @pytest.mark.parametrize("empty", [None, "", "  "])
+    def test_with_none_set_advisor_keeps_a_key_of_its_own(self, monkeypatch, tmp_path, empty):
+        """An empty one counts as not set. Every process gets the same key."""
         _clear(monkeypatch)
-        expected = _derived(monkeypatch)
-        assert auth._jwt_secret() == expected
+        if empty is not None:
+            monkeypatch.setenv("ADVISOR_JWT_SECRET", empty)
+            monkeypatch.setenv("TRELLIS_JWT_SECRET", empty)
+        monkeypatch.setenv("TRELLIS_KEY_DIR", str(tmp_path))
+        got = auth._base_config().jwt_secret
+        assert got == (tmp_path / "egeria-advisor" / "sign-in.key").read_text().strip()
+        kept_key.forget_kept_keys()                     # another process
+        assert auth._jwt_secret() == got
 
-    def test_a_configured_secret_is_not_the_derived_one(self, monkeypatch):
-        """Guards the check itself. An openssl-generated secret is 64 hex
-        characters and so is the sha256 derivation, so 'looks like hex' cannot
-        tell them apart -- compare against the actual derived value."""
+    def test_a_key_that_cannot_be_kept_stops_the_start(self, monkeypatch, tmp_path):
         _clear(monkeypatch)
-        derived = _derived(monkeypatch)
-        monkeypatch.setenv("TRELLIS_JWT_SECRET", "0" * 64)
-        got = auth._jwt_secret()
-        assert got != derived
-        assert got == "0" * 64
+        (tmp_path / "a-file").write_text("")
+        monkeypatch.setenv("TRELLIS_KEY_DIR", str(tmp_path / "a-file"))
+        with pytest.raises(kept_key.KeyUnavailable, match="Set TRELLIS_JWT_SECRET"):
+            auth._base_config()
 
 
 class TestPortalSecret:
