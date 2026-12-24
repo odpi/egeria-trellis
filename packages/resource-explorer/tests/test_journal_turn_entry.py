@@ -263,9 +263,16 @@ class TestTool:
     def test_no_investigation_says_so_and_writes_nothing(self, registry):
         _exchange(registry)
         self._ctx(inv=None)
-        assert journal_tool.propose_journal_entry(registry=registry) == \
-            "no investigation is open · choose one on the rail"
-        assert NO_INVESTIGATION == "no investigation is open · choose one on the rail"
+        assert journal_tool.propose_journal_entry(registry=registry) == NO_INVESTIGATION == \
+            "No investigation is chosen. Choose one under Investigation in the left panel, then ask again."
+
+    @pytest.mark.parametrize("words", [NO_INVESTIGATION, "no investigation is open · choose one on the rail"])
+    def test_a_turn_that_only_said_no_investigation_is_chosen_is_never_the_turn_to_add(self, registry, investigation, words):
+        _exchange(registry)
+        _exchange(registry, q="keep that for me", a=words, compile_id=None)
+        self._ctx(inv=investigation)
+        journal_tool.propose_journal_entry(registry=registry)
+        assert f"Question: {QUESTION}" in journal_tool.turn_drafts()[0]["shown"]["body"]
 
     def test_no_earlier_answer_says_so(self, registry, investigation):
         self._ctx(inv=investigation)

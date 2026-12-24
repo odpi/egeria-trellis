@@ -152,7 +152,7 @@ import { mountFolderSurvey, reloadWhenFolderSurveySettles } from '/static/next/f
 // stage is active rather than one of the eight itself. See next/chat.js's
 // own header comment for the placement rule this follows and why it (unlike
 // rfa.js) imports state/esc/$ back from app.js.
-import { renderRail, renderRailScope, openQuestionTurn } from '/static/next/chat.js';
+import { renderRail, renderRailScope, openQuestionTurn, investigationChanged } from '/static/next/chat.js';
 import {
   ApiError,
   setDecisionRootSource,
@@ -956,9 +956,11 @@ export function renderTopBar() {
   if (scopeEl) {
     scopeEl.textContent = inv
       ? (inv.is_private_investigation ? '· private investigation · not in Egeria'   // F56: local + creator-only only
-        : inv.egeria_binding === 'egeria' ? '· bound to Egeria Project' : '· ad hoc')
+        : inv.egeria_project_words ? '· Egeria Project not created yet'             // TR-120: meant to have one, has none
+          : inv.egeria_context?.status === 'unbound' ? '· unbound by reset'
+            : inv.egeria_binding === 'egeria' ? '· bound to Egeria Project' : '· ad hoc')
       : '';
-    scopeEl.title = inv?.egeria_project_qualified_name || '';
+    scopeEl.title = inv?.egeria_project_qualified_name || inv?.egeria_project_words || '';
   }
   markStartButton();
   $('whoami').textContent =
@@ -3247,6 +3249,7 @@ export async function setInvestigation(slug) {
   }
   renderTopBar();
   renderSidebar();
+  investigationChanged();
 }
 
 /** Re-fetch the investigations list and repaint anything that shows it (the

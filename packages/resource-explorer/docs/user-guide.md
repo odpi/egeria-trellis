@@ -163,6 +163,8 @@ An **investigation** says *why* you are looking at a set of resources. It has a 
 
 The **Investigation** stage, at the left of the stage strip, is where you start one and see its scope. The screen reads: "An investigation is the frame a body of work runs inside — why it exists, not what kind of work it is. Resources can belong to several at once; closing one keeps its findings queryable, it just drops out of the default scope." Its table has the columns INVESTIGATION, PURPOSES, STATUS, SCOPE and EGERIA, with **Show closed** and **+ New investigation**. The current investigation is marked ★. The EGERIA column reads **☁ Egeria** (bound to a Project), **🏠 local** (RE only) or **unbound by reset**; the last one's tooltip reads "unbound by reset · rebind to recreate". The word dates from the 2026-10-23 reset.
 
+Opening an open investigation from the list, or creating one, makes it the **current investigation**: the left panel, the chat and its journal use it. A closed or suspended one is only shown; **Make current** chooses it. You can also choose one under **Investigation** in the left panel.
+
 Once an investigation is *current*, the sidebar shows **Scope · N** and **Work lists for <name> · N** under it, and a resource that is in the scope says so ("already in <name>'s scope"); otherwise the act reads "add to <name>".
 
 An investigation is a way of framing your work. The investigation says what a piece of work is for.
@@ -397,7 +399,7 @@ The rail reads "ASK · scoped to <resource>", with an **Ask** button and "what w
 
 #### What chat proposes
 
-Chat can propose a journal entry or a request for action (RFA). The proposal is shown under the answer, exactly as it would be saved, with the time it was made and two buttons:
+Chat can propose a journal entry or a request for action (RFA). The proposal is shown under the answer, exactly as it would be saved, with the time it was made and two buttons. The chat rail says that it is waiting, with a link to it:
 
 - **Add** saves it, as you. A request for action goes to the RFA drawer, which shows who confirmed it.
 - **Not now** closes the proposal. It can't be added later; ask again to get a new one.

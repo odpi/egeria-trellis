@@ -222,7 +222,7 @@ test('no investigation open: the control is disabled with the words, and nothing
   await ask(t, 'Who are the main contributors?');
   const btn = t.document.querySelector('[data-act="journal-turn"]');
   assert.equal(btn.disabled, true);
-  assert.equal(btn.title, 'no investigation is open · choose one on the rail');
+  assert.equal(text(t.document.querySelector('[data-journal-why]')), 'choose an investigation first', 'said on the page, not only on hover');
   btn.click();
   await wait(100);
   assert.equal(t.server.calls.filter((c) => c.url.includes('/api/journal/')).length, 0);
@@ -260,4 +260,79 @@ test('an answer that also came with a journal proposal keeps its own journal con
   await ask(t, 'which tests fail, and keep the last one');
   assert.ok(boxOf(t, 'p1'));
   assert.equal(t.document.querySelector('[data-act="journal-turn"]').disabled, false);
+});
+
+test('choosing an investigation makes the journal control of the open answer usable, and none disables it again', async () => {
+  const t = await setUp({ investigation: '' });
+  await ask(t, 'Who are the main contributors?');
+  const control = () => t.document.querySelector('[data-act="journal-turn"]');
+  assert.equal(control().disabled, true);
+  await t.app.setInvestigation('study');
+  assert.equal(control().disabled, false);
+  assert.equal(t.document.querySelector('[data-journal-why]'), null);
+  control().click();
+  await wait(200);
+  assert.ok(t.document.querySelector('[data-journal-entry]'));
+  await t.app.setInvestigation('');
+  assert.equal(control().disabled, true);
+  assert.equal(t.document.querySelector('[data-journal-entry]'), null, 'the entry shown for the investigation before is put away');
+});
+
+test('"in the journal" is about the investigation it was added to, not the next one chosen', async () => {
+  const t = await setUp();
+  await ask(t, 'Who are the main contributors?');
+  t.document.querySelector('[data-act="journal-turn"]').click();
+  await wait(200);
+  t.document.querySelector('[data-journal-add]').click();
+  await wait(200);
+  assert.equal(t.document.querySelector('[data-act="journal-turn"]').dataset.journalState, 'saved');
+  await t.app.setInvestigation('other');
+  assert.equal(t.document.querySelector('[data-act="journal-turn"]').tagName, 'BUTTON');
+});
+
+test('the chat column says a proposal is waiting, opens it, and then says how it ended', async () => {
+  const t = await setUp();
+  await ask(t, 'save this to the journal');
+  const line = () => text(t.document.querySelector('#chat-log [data-turn-proposal]'));
+  assert.match(line(), /asks you Add or Not now/);
+  t.app.state.promoted = null;
+  t.document.querySelector('[data-turn-to-box]').closest('[data-open-turn]').click();
+  await wait(200);
+  assert.equal(t.document.activeElement, boxOf(t, 'p1').querySelector('[data-proposal-add]'));
+  boxOf(t, 'p1').querySelector('[data-proposal-add]').click();
+  await wait(200);
+  assert.match(line(), /added to the journal/);
+});
+
+test('Ask brings the entry box back into view; someone reading further up is not moved by an answer arriving', async () => {
+  const t = await setUp();
+  const rail = t.document.getElementById('rail');
+  Object.defineProperty(rail, 'scrollHeight', { value: 2000, configurable: true });
+  Object.defineProperty(rail, 'clientHeight', { value: 500, configurable: true });
+  let top = 100;
+  Object.defineProperty(rail, 'scrollTop', { get: () => top, set: (v) => { top = Math.min(v, 1500); }, configurable: true });
+  t.document.getElementById('ask-input').value = 'Who are the main contributors?';
+  t.document.getElementById('ask-submit').click();
+  assert.equal(top, 1500);
+  top = 200;
+  await wait(350);
+  assert.equal(top, 200);
+});
+
+test('an entry that arrives after another investigation was chosen is not shown', async () => {
+  const t = await setUp();
+  await ask(t, 'Who are the main contributors?');
+  const answer = globalThis.fetch;
+  let let_go;
+  const held = new Promise((r) => { let_go = r; });
+  globalThis.fetch = async (url, options) => { if (String(url).includes('/turn')) await held; return answer(url, options); };
+  t.document.querySelector('[data-act="journal-turn"]').click();
+  await wait(50);
+  assert.match(text(t.document.querySelector('[data-journal-form]')), /reading/);
+  await t.app.setInvestigation('other');
+  let_go();
+  await wait(200);
+  assert.equal(previews(t.server).length, 1, 'the entry was asked for');
+  assert.equal(text(t.document.querySelector('[data-journal-form]')), '');
+  assert.equal(t.document.querySelector('[data-journal-add]'), null);
 });

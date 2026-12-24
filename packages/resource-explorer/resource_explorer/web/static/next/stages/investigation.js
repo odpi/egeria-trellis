@@ -85,6 +85,8 @@ const memberLine = (m) => {
 // whether the list includes closed ones. Not on `state`: nothing outside
 // this pane reads it, same reasoning as automate.js's `_tab`.
 let _detailSlug = null;
+/** Opened from the list, or just created: it becomes the current investigation once it has loaded. */
+let _selectSlug = null;
 // Bumped by every renderDetail(); a response that arrives after a newer
 // render, a different investigation, or leaving the stage is dropped.
 let _detailSeq = 0;
@@ -284,7 +286,7 @@ async function renderList() {
   el.innerHTML = listHeaderHtml() + body;
   bindListHeader();
   el.querySelectorAll('[data-open-inv]').forEach((tr) => tr.addEventListener('click', () => {
-    _detailSlug = tr.dataset.openInv;
+    _detailSlug = _selectSlug = tr.dataset.openInv;
     renderInvestigation();
   }));
   if (!purposeNames.length) {
@@ -431,7 +433,7 @@ export async function openCreateDialog({ onCreated = null } = {}) {
       closeCellDetail();
       await refreshInvestigationsAndSidebar();
       if (onCreated) { await onCreated(inv); return; }
-      _detailSlug = inv.slug;
+      _detailSlug = _selectSlug = inv.slug;
       await renderInvestigation();
     } catch (err) {
       btn.disabled = false;
@@ -491,6 +493,12 @@ async function renderDetail(slug) {
   const { classifications, purposes: purposeNames } = await investigationVocab();
   if (stale()) return;
 
+  const select = _selectSlug === inv.slug;
+  _selectSlug = null;
+  if (select && inv.status === 'open' && inv.slug !== state.investigation) {   // a closed or suspended one is only looked at
+    await setInvestigation(inv.slug);
+    if (stale()) return;
+  }
   const isCurrent = inv.slug === state.investigation;
   // What this caller may change, asked once by the server from the rule every write route uses. An older server
   // sends no `rights`: everything stays offered and a refusal still shows the server's words after the press.
