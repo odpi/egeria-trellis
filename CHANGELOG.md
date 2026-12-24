@@ -121,6 +121,8 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 - **A database's owner is published only when it is signed** on the Context tab (#1335).
 - **Surveys made with different logins are not compared** (#1377).
 - **A failed sign-in says whether Egeria could be reached**, in Resource Explorer, Egeria Advisor and Studio.
+- **Confirm and Reject on a short list of data-class matches** are always in view. A longer list says how to reach them, and
+  the bar for several rows offers only what would change something.
 - **Resource Explorer says at the start** when no encryption key is set, or when saved logins still have to be moved to it.
 - **Publish on a database or file system also sends what is saved on its page**: tags and group, documentation sources, and
   your own rating and notes. The page lists them before the press, and says afterwards what went and what didn't.

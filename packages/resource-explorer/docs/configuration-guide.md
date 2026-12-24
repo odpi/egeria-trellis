@@ -960,9 +960,7 @@ with a key that you set. Set it before you add your first database:
    again.
 
 The same key is used for databases, database servers and logins saved under a
-name. Without a key, a login can be read only on the computer or container it was
-saved on. A container that is made again usually gets a new name and can't read
-it, so set the key before you add a database or a server there.
+name. Set this key before you save a login.
 
 **Moving saved logins to a new key.** After you set an encryption key for the
 first time, move the logins you have already saved to it:
@@ -1345,18 +1343,26 @@ Visit `http://localhost:6006` to see LLM traces, token usage, and agent spans. I
    ```
 
    The file holds saved logins, so keep it private.
-4. If you set an encryption key for the first time, follow "Moving saved logins to a new key", under "PostgreSQL
-   databases" above.
-5. Get the new version and start it, from the top folder of the repository:
+4. If you will set an encryption key for the first time, copy the saved logins, with the commands under "Copying the
+   saved logins", in "PostgreSQL databases" above.
+5. Get the new version, from the top folder of the repository, but don't start it yet:
 
    ```bash
    git pull
    uv sync
+   ```
+
+6. If you copied the saved logins in step 4, set the key and move them now: steps 3 and 4 of "Moving saved logins to a
+   new key". The command that moves them comes with 6.4, so it can't be run before step 5.
+7. Start the web process, and the worker process if you run one:
+
+   ```bash
    uv run --package resource-explorer resource-explorer web   # the tables are updated at the first start
    ```
 
-**Going back.** Stop the web and worker processes. If you moved saved logins, put them back first, as described above.
-Then check out the older version, run `uv sync` and start it. It was tried from 6.4 back to the 6.3 Tech Preview: 6.3 works
+**Going back.** Stop the web and worker processes, and leave them stopped. If you moved saved logins, put them back with
+the second set of commands under "Copying the saved logins", and remove the key from the settings. Then check out the
+older version, run `uv sync` and start it. It was tried from 6.4 back to the 6.3 Tech Preview: 6.3 works
 with the tables that 6.4 added.
 
 The registry schema uses `CREATE TABLE IF NOT EXISTS` guards — new tables are added transparently. No manual migration steps are needed for additive changes.

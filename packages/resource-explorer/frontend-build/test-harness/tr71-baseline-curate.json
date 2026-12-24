@@ -194,32 +194,35 @@
     },
     "structure": {
      "folded": {
-      "controls": 2,
+      "controls": 5,
       "by_type": {
-       "button": 1,
-       "input": 1,
+       "button": 3,
+       "input": 2,
        "select": 0,
        "textarea": 0,
        "summary": 0,
        "link": 0
       },
-      "on_hover": 3,
+      "on_hover": 0,
       "names": [
        "curate-summary-goto",
-       "db-select-all-shown"
+       "db-select-all-shown",
+       "db-review-select",
+       "db-review-verdict",
+       "db-review-verdict"
       ]
      },
      "opened": {
-      "controls": 2,
+      "controls": 5,
       "by_type": {
-       "button": 1,
-       "input": 1,
+       "button": 3,
+       "input": 2,
        "select": 0,
        "textarea": 0,
        "summary": 0,
        "link": 0
       },
-      "on_hover": 3
+      "on_hover": 0
      }
     }
    }
@@ -309,7 +312,7 @@
   "database": {
    "describe": 5,
    "contents": 3,
-   "structure": 2
+   "structure": 5
   },
   "file_system": {
    "describe": 5,
