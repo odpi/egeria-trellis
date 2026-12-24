@@ -35,6 +35,8 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 - **One Publish.** For a repository, one press publishes the report, what you curated and the architecture, in order. It
   keeps going if you leave the page.
 - **Pages update themselves** when a run ends.
+- **Chat proposes, you confirm.** Chat can propose a journal entry or a request for action. You see exactly what would be
+  saved, and confirm it with a button.
 - **Your choices are recorded**, with the change each one made, and you can say why you made them.
 
 ## File systems and their layouts

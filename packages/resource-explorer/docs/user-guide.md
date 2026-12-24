@@ -226,6 +226,8 @@ Lists that start with `suggested-to-` are not work lists. They are inboxes for e
 
 With an investigation chosen, an answer's footer has **add to investigation journal**. Since #841 the entry is derived from the chat turn, not an editable entry seeded with a citation; it joins that investigation's journal, shown at the foot of the investigation page. Entries stay in RE until the investigation is promoted to Egeria. Once it is, **Publish my entries** on the investigation page sends your own entries to the Project as Notes in its note log; each entry shows its state. A person publishes only their own.
 
+You can also ask for it in the chat: "save this to the journal". Chat shows the entry, and **Add** saves it (see "What chat proposes" in section 4).
+
 **Not built yet in this section:** the winnowing columns on a work list, and mixed-kind lists; see section 10.
 
 
@@ -392,6 +394,17 @@ If the account for a database can only see part of it, the choice reads **Run it
 ### Asking in the chat rail
 
 The rail reads "ASK · scoped to <resource>", with an **Ask** button and "what would answer this?". The scope shown on the rail replaces the old slug prefix: you do not type the resource's name to scope a question. Since #899 the answer is compiled from the declared extents of the analyses, by question id, so an answer cites the rows of the analysis that produced it. (Not re-verified on 2026-10-28: it needs a question asked, which was not done.)
+
+#### What chat proposes
+
+Chat can propose a journal entry or a request for action (RFA). The proposal is shown under the answer, exactly as it would be saved, with the time it was made and two buttons:
+
+- **Add** saves it, as you. A request for action goes to the RFA drawer, which shows who confirmed it.
+- **Not now** closes the proposal. It can't be added later; ask again to get a new one.
+
+Nothing is saved until you press **Add**. The checks are made again when you press: for example, if somebody has filed the same request in the meantime, nothing is added and the box says why. Only you can answer a proposal made for you.
+
+`resource-explorer chat` in a terminal has no buttons. It shows the proposal and says that nothing was saved; ask again in the chat rail to add it.
 
 **Not built yet in this section:** an Artifacts tab on Understanding, and renderers for seven result kinds; see section 10.
 

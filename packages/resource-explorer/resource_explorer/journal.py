@@ -37,6 +37,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 import uuid
 from datetime import datetime, timezone
 
@@ -163,8 +164,8 @@ class Journal:
 # ── the entry IS the chat turn ──────────────────────────────────────────────────────────────────────────────
 # The journal entry is derived from the turn alone: the question as typed, the answer as shown, the evidence the
 # compile packed, its as-of and confidence words, and the scope. The person adds a confirmation and, optionally,
-# one free-text note kept apart from the derived text. The pane's per-turn control and the chat's `write_journal`
-# tool both end in `write_turn_entry`, so they cannot write different rows for the same turn.
+# one free-text note kept apart from the derived text. The pane's per-turn control and a confirmed chat proposal
+# both end in `write_turn_entry`, so they cannot write different rows for the same turn.
 
 NO_INVESTIGATION = "no investigation is open · choose one on the rail"
 PROPOSAL_WORDS = "Add this turn to the investigation journal? [Add] [Not now]"
@@ -203,15 +204,23 @@ def is_service_exchange(ex: dict) -> bool:
     return (ex.get("answer") or "").strip() in SERVICE_ANSWERS or is_journal_request(ex.get("question") or "")
 
 
+#: A question that is only an answer to "Add this turn?": "yes", "ok, add it", "no thanks", "not now".
+_BARE_REPLY = re.compile(
+    r"^\W*(?:(?:yes|yep|yeah|y|ok|okay|sure|fine|please|thanks|thank you|go ahead|do it|do that|do so|confirm|confirmed|"
+    r"(?:add|save|keep) (?:it|this|that)|add|save|no|nope|n|not now|later|cancel|don'?t)\W*)+$", re.IGNORECASE)
+
+
 def exchange_is_skipped(exchanges: list[dict], i: int) -> bool:
     """Whether exchange `i` of a NEWEST-FIRST list is one "this" can never mean: a journal exchange, or the person's
-    reply to a proposal. After "yes" the model answers in its own words, which are no service answer, so the
-    exchange right after a proposal is skipped by position. The chat tool and the pane's route both ask this."""
+    reply to a proposal typed instead of pressed ("yes"), which the model answers in words that are no service answer.
+    Any other question asked right after a proposal is a turn like the rest. The chat tool and the pane's route both ask
+    this."""
     ex = exchanges[i]
     if is_service_exchange(ex):
         return True
     older = exchanges[i + 1] if i + 1 < len(exchanges) else None
-    return older is not None and (older.get("answer") or "").strip() == PROPOSAL_WORDS
+    return (older is not None and (older.get("answer") or "").strip() == PROPOSAL_WORDS
+            and bool(_BARE_REPLY.match(ex.get("question") or "")))
 
 
 def last_turn_exchange(exchanges: list[dict]) -> dict | None:
@@ -366,20 +375,26 @@ def find_turn_entry(registry, *, investigation: str, author: str, key: str) -> d
     return None
 
 
+#: "Is it there already?" and the write that follows are one step, whichever of the ways in was used.
+ONE_WRITE_AT_A_TIME = threading.RLock()
+
+
 def write_turn_entry(registry, *, investigation: str, author: str, question: str, answer: str,
-                     compile_id: str | None, resource_slug: str | None, note: str | None = None) -> dict:
-    """The one write for a chat-turn entry. Called by the route behind the pane's control and by the chat tool.
-    Idempotent per (investigation, author, turn): a second call writes no second row and returns the first entry
-    with `already: True`."""
+                     compile_id: str | None, resource_slug: str | None, note: str | None = None,
+                     derived: dict | None = None) -> dict:
+    """The one write for a chat-turn entry. Called by the route behind the pane's control and when a person confirms
+    what chat proposed. Idempotent per (investigation, author, turn): a second call writes no second row and returns
+    the first entry with `already: True`. `derived`: the entry as it was shown to the person, written as it is."""
     if not (investigation or "").strip():
         raise ValueError(NO_INVESTIGATION)
     if not (answer or "").strip():
         raise ValueError(NO_EARLIER_ANSWER)
-    derived = derive_turn_entry(registry, question=question, answer=answer, compile_id=compile_id,
-                                investigation=investigation, resource_slug=resource_slug)
-    existing = find_turn_entry(registry, investigation=investigation, author=author, key=derived["turn"]["turn_key"])
-    if existing is not None:
-        return {**existing, "already": True}
-    entry = Journal(registry).write("investigation", investigation, author=author, body=derived["body"],
-                                    compile_id=compile_id, turn=derived["turn"], note=note)
+    derived = derived or derive_turn_entry(registry, question=question, answer=answer, compile_id=compile_id,
+                                           investigation=investigation, resource_slug=resource_slug)
+    with ONE_WRITE_AT_A_TIME:
+        existing = find_turn_entry(registry, investigation=investigation, author=author, key=derived["turn"]["turn_key"])
+        if existing is not None:
+            return {**existing, "already": True}
+        entry = Journal(registry).write("investigation", investigation, author=author, body=derived["body"],
+                                        compile_id=compile_id, turn=derived["turn"], note=note)
     return {**entry, "already": False}

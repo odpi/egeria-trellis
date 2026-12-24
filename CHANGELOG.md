@@ -28,6 +28,8 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 - **Decision trace**: each choice a person makes is recorded with the change it made, and a disposition can carry a
   reason. `resource-explorer decisions backfill` derives older ones; try it with `--dry-run` first (#1257, #1259, #1268, #1273).
 - **Chat on a work list answers about the list** (#1222, #1223).
+- **Chat proposes, you confirm.** Chat can propose a journal entry or a request for action. You see exactly what would be
+  saved, and it is saved when you press Add (#1389).
 
 #### Resource Explorer: file systems
 - **One survey for each stage** (Scouting, Discovery, Assessment and Analysis), with its cost before it starts. Any step

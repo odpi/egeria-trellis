@@ -340,62 +340,27 @@ def test_contributor_tier_reads_the_widest_window_not_the_latest(tmp_path, monke
         )
 
 
-def test_create_rfa_from_finding_tool(db):
-    from resource_explorer.agents.rfa_tools import create_rfa_from_finding_raw
+def test_the_rfa_tool_proposes_and_files_nothing(db):
+    from resource_explorer.agents.rfa_tools import propose_rfa
     from resource_explorer.registry import Project
 
+    db.add(Project(slug="test-repo", display_name="Test Repo", github_url="https://github.com/test/repo"))
+    db.register_database(DatabaseEntity(slug="prod-db", display_name="Production Database", db_type="postgresql",
+                                        host="db.example.com", port=5432, database_name="prod"))
+    drafts = []
     with patch("resource_explorer.registry.ProjectRegistry", return_value=db):
-        # Empty summary error
-        err = create_rfa_from_finding_raw("test-repo", "")
-        assert "Error: summary must not be empty" in err
-
-        # Create RFA for repo
-        db.add(
-            Project(
-                slug="test-repo",
-                display_name="Test Repo",
-                github_url="https://github.com/test/repo",
-            )
-        )
-        res_repo = create_rfa_from_finding_raw(
-            resource_slug="test-repo",
-            summary="Missing API reference documentation",
-            detail="The OpenAPI schema has no endpoints documented for /users.",
-            analysis_name="doc_coverage",
-        )
-        assert "Successfully created RequestForAction (RFA)" in res_repo
-        assert "test_repo" in res_repo
-        assert "Missing API reference documentation" in res_repo
-
-        # Verify activity entry exists in registry
-        entries = db.list_activity(limit=10)
-        assert len(entries) >= 1
-        rfa_entry = next(e for e in entries if e["operation"] == "rfa")
-        assert rfa_entry["entity_slug"] == "test_repo"
-        assert rfa_entry["intent"] == "enrichment"
-        assert rfa_entry["summary"] == "Missing API reference documentation"
-        assert len(rfa_entry["annotations"]) == 1
-        assert rfa_entry["annotations"][0]["annotation_type"] == "RequestForActionAnnotation"
-
-        # Create RFA for database
-        db_ent = DatabaseEntity(
-            slug="prod-db",
-            display_name="Production Database",
-            db_type="postgresql",
-            host="db.example.com",
-            port=5432,
-            database_name="prod",
-        )
-        db.register_database(db_ent)
-        res_db = create_rfa_from_finding_raw(
-            resource_slug="prod-db",
-            summary="Schema mismatch with staging",
-            detail="Column 'is_active' missing from 'accounts' table.",
-            analysis_name="schema_diff",
-        )
-        assert "Successfully created RequestForAction (RFA)" in res_db
-        assert "database" in res_db
-        assert "prod_db" in res_db
+        assert "summary must not be empty" in propose_rfa("test-repo", "", drafts=drafts)
+        out = propose_rfa("test-repo", "Missing API reference documentation", "No endpoints documented for /users.",
+                          "doc_coverage", drafts=drafts)
+        assert "NOT FILED" in out and "test_repo" in out and "Missing API reference documentation" in out
+        assert "database 'prod_db'" in propose_rfa("prod-db", "Schema mismatch with staging", drafts=drafts)
+    assert [d["shown"] for d in drafts] == [
+        {"resource_slug": "test_repo", "entity_type": "repo", "entity_name": "Test Repo",
+         "summary": "Missing API reference documentation", "detail": "No endpoints documented for /users.",
+         "analysis_name": "doc_coverage"},
+        {"resource_slug": "prod_db", "entity_type": "database", "entity_name": "Production Database",
+         "summary": "Schema mismatch with staging", "detail": "", "analysis_name": "Agent Finding"}]
+    assert [e for e in db.list_activity(limit=10) if e["operation"] == "rfa"] == []
 
 
 def test_compare_database_schemas_tool(db):
@@ -963,53 +928,40 @@ def test_compare_and_integration_agents_use_multi_resource_evidence(db):
 
 
 def test_rfa_guardrails(db):
-    from resource_explorer.agents.rfa_tools import create_rfa_from_finding_raw
+    from resource_explorer.activity_logger import log_rfa
+    from resource_explorer.agents.conversation_agent import ConversationAgent
+    from resource_explorer.agents.rfa_tools import propose_rfa
     from resource_explorer.registry import Project
 
     db.add(Project(slug="rfa-repo", display_name="RFA Repo", github_url="https://github.com/o/r"))
-
-    def _rfas():
-        return [e for e in db.list_activity(limit=50) if e["operation"] == "rfa"]
-
+    drafts = []
     with patch("resource_explorer.registry.ProjectRegistry", return_value=db):
-        # Unknown resource is refused, not filed as a repo.
-        assert "not a registered" in create_rfa_from_finding_raw("nowhere", "Something")
-        # Delivery status is not the agent's to choose.
-        assert "not allowed" in create_rfa_from_finding_raw("rfa-repo", "Gap", status="pending")
+        # Unknown resource is refused, not proposed as a repo.
+        assert "not a registered" in propose_rfa("nowhere", "Something", drafts=drafts)
         # Size limits.
-        assert "keep it under" in create_rfa_from_finding_raw("rfa-repo", "x" * 201)
-        assert "limit is" in create_rfa_from_finding_raw("rfa-repo", "Gap", detail="d" * 4001)
-        assert _rfas() == []
+        assert "keep it under" in propose_rfa("rfa-repo", "x" * 201, drafts=drafts)
+        assert "limit is" in propose_rfa("rfa-repo", "Gap", detail="d" * 4001, drafts=drafts)
+        assert "limit is" in propose_rfa("rfa-repo", "Gap", analysis_name="a" * 201, drafts=drafts)
+        assert drafts == []
 
-        # Unconfirmed: preview only, nothing written.
-        preview = create_rfa_from_finding_raw("rfa-repo", "Missing docs", confirm=False)
-        assert "NOT FILED YET" in preview
-        assert _rfas() == []
+        # The same thing twice in one turn (any case or spacing) is one proposal, the later text.
+        propose_rfa("rfa-repo", "Missing docs", drafts=drafts)
+        propose_rfa("rfa-repo", "  missing   DOCS ", "more", drafts=drafts)
+        assert [d["shown"]["detail"] for d in drafts] == ["more"]
+        for i in range(10):
+            last = propose_rfa("rfa-repo", f"Gap {i}", drafts=drafts)
+        assert len(drafts) == 5 and "already has 5" in last
 
-        # Confirmed: written once, as a local RFA.
-        assert "Successfully created" in create_rfa_from_finding_raw("rfa-repo", "Missing docs")
-        assert len(_rfas()) == 1 and _rfas()[0]["status"] == "local"
+        # One that is already open is not proposed; once a person has completed it, it may be.
+        entry_id = log_rfa(db, "repo", "rfa_repo", "RFA Repo", "local", "No tests")
+        assert "already exists" in propose_rfa("rfa-repo", "no TESTS", drafts=[])
+        db.upsert_rfa_action(rfa_id=f"{entry_id}::0", entry_id=entry_id, annotation_index=0,
+                             status="completed", activity_status="completed")
+        assert "PROPOSED" in propose_rfa("rfa-repo", "No tests", drafts=[])
 
-        # Same summary again (any case/whitespace) is not duplicated.
-        again = create_rfa_from_finding_raw("rfa-repo", "  missing   DOCS ")
-        assert "Not filed" in again
-        assert len(_rfas()) == 1
-
-        # Once a person has completed it, the same finding may be filed again.
-        entry = _rfas()[0]
-        db.upsert_rfa_action(
-            rfa_id=f"{entry['id']}::0", entry_id=entry["id"], annotation_index=0,
-            status="completed", activity_status="completed",
-        )
-        assert "Successfully created" in create_rfa_from_finding_raw("rfa-repo", "Missing docs")
-        assert len(_rfas()) == 2
-
-        # The agent-facing tool previews by default and does not expose delivery status.
-        from resource_explorer.agents.rfa_tools import create_rfa_from_finding
-
-        props = create_rfa_from_finding.input_schema.model_json_schema()["properties"]
-        assert props["confirm"]["default"] is False
-        assert "status" not in props
+    # The agent-facing tool has no argument that files, and does not expose delivery status.
+    [tool] = [t for t in ConversationAgent().tools() if t.name == "create_rfa_from_finding"]
+    assert set(tool.input_schema.model_json_schema()["properties"]) == {"resource_slug", "summary", "detail", "analysis_name"}
 
 
 def _matcher_fixture(db, repo_slug, class_names, function_names=(), deps=()):
@@ -1356,15 +1308,15 @@ def test_rank_databases(db):
 
 
 def test_list_rfas_is_read_only_and_honest(db):
-    from resource_explorer.agents.rfa_tools import create_rfa_from_finding_raw
+    from resource_explorer.activity_logger import log_rfa
     from resource_explorer.agents.tools import list_rfas_raw
     from resource_explorer.registry import Project
 
     db.add(Project(slug="rfa_repo", display_name="RFA Repo", github_url="https://github.com/o/r"))
     with patch("resource_explorer.registry.ProjectRegistry", return_value=db):
         assert "No open RequestForAction" in list_rfas_raw("rfa_repo")
-        create_rfa_from_finding_raw("rfa_repo", "Missing docs", analysis_name="doc_coverage")
-        create_rfa_from_finding_raw("rfa_repo", "No tests")
+        log_rfa(db, "repo", "rfa_repo", "RFA Repo", "local", "Missing docs", analysis_name="doc_coverage")
+        log_rfa(db, "repo", "rfa_repo", "RFA Repo", "local", "No tests")
         out = list_rfas_raw("rfa_repo")
         assert "2 RequestForAction entries for 'rfa_repo' not yet completed (2 open;" in out
         assert "[open]" in out and "Missing docs" in out and "No tests" in out
@@ -1491,7 +1443,7 @@ def test_the_links_tool_applies_the_floor_from_the_turns_question():
         tools.set_current_question("")
 
 
-def test_only_the_conversation_agent_can_file_an_rfa(db):
+def test_only_the_conversation_agent_can_propose_an_rfa(db):
     """A traced comparison called create_rfa_from_finding unprompted; the specialists never carry it."""
     from resource_explorer.agents.compare_agent import CompareAgent
     from resource_explorer.agents.conversation_agent import ConversationAgent

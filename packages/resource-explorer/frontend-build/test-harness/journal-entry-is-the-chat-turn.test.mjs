@@ -1,5 +1,5 @@
 /** The journal entry IS the chat turn (owner 2026-10-22). Two ways in, one row out:
- *    - the chat answers "save this to the journal" with the journal tool's question and draws [Add] [Not now];
+ *    - the chat answers "save this to the journal" with the journal tool's question and draws the entry it would add, with [Add] [Not now];
  *    - the pane's per-turn control shows the entry DERIVED from the turn, read-only, with [Add] [Not now] and one
  *      optional note kept apart from it.
  *  Real app.js, real chat.js. ONLY `fetch` is replaced. Writes are asserted from the requests the page sent
@@ -15,7 +15,7 @@ const SCOPED = 'docling_core';
 const QUESTION_WORDS = 'Add this turn to the investigation journal? [Add] [Not now]';
 const DERIVED = 'Per chat\n\nQuestion: Who are the main contributors?\n\nAnswer:\n\nalice 120\n\n- Scope: investigation study - resource docling_core\n- Evidence: contributor_stats';
 
-function makeServer({ writeFails = false, already = false } = {}) {
+function makeServer({ writeFails = false, already = false, closedElsewhere = false } = {}) {
   const s = { calls: [] };
   const enc = new TextEncoder();
   globalThis.fetch = async (url, opts = {}) => {
@@ -28,12 +28,24 @@ function makeServer({ writeFails = false, already = false } = {}) {
       if (body.confirm) return ok(already ? { written: false, already: true, id: 'e1' } : { written: true, already: false, id: 'e1' });
       return ok({ written: false, already, body: DERIVED, turn: {} });
     }
+    const pressed = u.match(/^\/api\/chat-proposals\/(\w+)\/(add|close)$/);
+    if (pressed) {
+      if (writeFails && pressed[2] === 'add') return { ok: false, status: 409, json: async () => ({ detail: 'Not added: why' }), text: async () => 'Not added: why' };
+      if (closedElsewhere) return ok({ state: 'closed', written: false, result_id: '', words: 'Not now was chosen for this proposal.' });
+      return ok({ state: pressed[2] === 'add' ? 'added' : 'closed', written: pressed[2] === 'add', result_id: 'e1', words: '' });
+    }
     if (u === '/api/query/stream') {
       let frames;
-      if (/journal/.test(body.query)) {
-        frames = [{ t: 'chunk', v: QUESTION_WORDS },
-          { t: 'done', intent: '', hash: '', cached: false, compiled: null, journal_proposal: {
-            investigation: 'study', exchange_id: 41, question: 'Who are the main contributors?', answer: 'alice 120', compile_id: 'abcdef1234567890', resource_slug: SCOPED }, exchange_id: 43 }];
+      if (/journal|keep/.test(body.query)) {
+        frames = [{ t: 'chunk', v: /keep/.test(body.query) ? 'Three fail.' : QUESTION_WORDS },
+          { t: 'done', intent: '', hash: '', cached: false, compiled: null, proposals: [{ id: 'p1', kind: 'journal', state: 'open', cannot: '', made_at: '2026-12-24T15:02:00+00:00',
+            investigation: 'study', investigation_name: 'Study', exchange_id: 41, body: DERIVED }], exchange_id: 43 }];
+      } else if (/licence/.test(body.query)) {
+        const rfa = { kind: 'rfa', state: 'open', cannot: '', made_at: '2026-12-24T15:02:00+00:00', resource_slug: SCOPED, entity_type: 'repo',
+          entity_name: 'Docling <b>core</b>', summary: 'No licence <img src=x onerror=alert(1)>', detail: 'Add a LICENSE file.', analysis_name: 'licence' };
+        frames = [{ t: 'chunk', v: 'There is no licence.' },
+          { t: 'done', intent: 'lookup', hash: 'h', cached: false, exchange_id: 44, proposals: [{ ...rfa, id: 'r1' }, { ...rfa, id: 'r2', summary: 'Second' },
+            { ...rfa, id: null, summary: 'Third', cannot: 'Sign in, then ask again, to add this.' }] }];
       } else {
         frames = [{ t: 'chunk', v: 'alice 120' },
           { t: 'done', intent: 'lookup', hash: 'h', cached: false, exchange_id: 41, compiled: { text: 't', manifest: { compile_id: 'abcdef1234567890', packed: [{ key: 'contributor_stats' }], gaps: [] } } }];
@@ -50,10 +62,10 @@ function makeServer({ writeFails = false, already = false } = {}) {
   return s;
 }
 
-async function setUp({ investigation = 'study', writeFails = false, already = false } = {}) {
+async function setUp({ investigation = 'study', writeFails = false, already = false, closedElsewhere = false } = {}) {
   const { document, window } = makeDomEnvironment();
   window.localStorage.clear();
-  const server = makeServer({ writeFails, already });
+  const server = makeServer({ writeFails, already, closedElsewhere });
   ensureLoaderRegistered();
   globalThis.location = window.location; globalThis.history = window.history;
   globalThis.getComputedStyle = window.getComputedStyle.bind(window);
@@ -81,56 +93,90 @@ async function ask(t, q) {
 const writes = (server) => server.calls.filter((c) => c.url === '/api/journal/investigation/study/turn' && c.body.confirm);
 const previews = (server) => server.calls.filter((c) => c.url === '/api/journal/investigation/study/turn' && !c.body.confirm);
 
-test('"save this to the journal": the chat asks in its words, sends the open investigation, and draws Add / Not now', async () => {
+const presses = (server) => server.calls.filter((c) => c.url.startsWith('/api/chat-proposals/'));
+const boxOf = (t, id) => t.document.querySelector(`[data-proposal="${id}"]`);
+
+test('"save this to the journal": the chat shows the entry it would add, when it was proposed, and Add / Not now', async () => {
   const t = await setUp();
   await ask(t, 'save this to the journal');
   const stream = t.server.calls.find((c) => c.url === '/api/query/stream');
   assert.equal(stream.body.investigation, 'study', 'the tool is told which investigation is open');
-  const box = t.document.querySelector('[data-journal-proposal-box]');
-  assert.ok(box, 'the question is on the turn');
-  assert.equal(text(box.querySelector('[data-jp-sentence]')), 'Add this turn to the investigation journal?');
-  assert.equal(text(box.querySelector('[data-jp-add]')), 'Add');
-  assert.equal(text(box.querySelector('[data-jp-no]')), 'Not now');
+  const box = boxOf(t, 'p1');
+  assert.equal(text(box.querySelector('[data-proposal-ask]')), 'Add this turn to the investigation journal?');
+  assert.match(text(box.querySelector('[data-proposal-made]')), /^Proposed .*2026/);
+  assert.equal(box.querySelector('[data-proposal-text]').dataset.raw, DERIVED, 'the entry itself is on screen');
+  assert.equal(text(box.querySelector('[data-proposal-add]')), 'Add');
+  assert.equal(text(box.querySelector('[data-proposal-no]')), 'Not now');
   assert.ok(box.querySelector('[data-cue="human"]'), 'a visual cue, not only a sentence');
   assert.doesNotMatch(text(t.document.getElementById('promoted-body')), /\[Add\]|\[Not now\]/, 'the bracketed words become controls');
-  assert.equal(writes(t.server).length, 0, 'asking writes nothing');
+  assert.equal(presses(t.server).length + writes(t.server).length, 0, 'asking writes nothing');
   assert.ok(!/\$\{|undefined/.test(box.outerHTML));
 });
 
-test('Add on the chat question writes once, with the turn the tool named, and shows the saved cue', async () => {
+test('Add names the proposal, sends no text, and shows it as done', async () => {
   const t = await setUp();
   await ask(t, 'save this to the journal');
-  t.document.querySelector('[data-jp-add]').click();
+  const add = t.document.querySelector('[data-proposal-add]');
+  add.click(); add.click();
   await wait(200);
-  const w = writes(t.server);
-  assert.equal(w.length, 1);
-  const stream = t.server.calls.find((c) => c.url === '/api/query/stream');
-  assert.deepEqual(w[0].body, { session_id: stream.body.session_id, exchange_id: 41, note: '', confirm: true },
-    'only the session and the stored exchange travel; no question or answer text');
-  const box = t.document.querySelector('[data-journal-proposal-box]');
+  assert.deepEqual(presses(t.server).map((c) => [c.method, c.url, c.body]), [['POST', '/api/chat-proposals/p1/add', {}]]);
+  const box = boxOf(t, 'p1');
   assert.ok(box.querySelector('[data-cue="measured"]'));
   assert.match(text(box), /added to the journal/);
-  assert.equal(box.querySelector('[data-jp-add]'), null, 'no second press');
+  assert.equal(box.querySelector('[data-proposal-add]'), null, 'no second press');
+  assert.equal(t.document.activeElement, box.querySelector('[data-proposal-answer]'));
 });
 
-test('Not now writes nothing and says so on the element', async () => {
+test('Not now closes it on the server and says so', async () => {
   const t = await setUp();
   await ask(t, 'save this to the journal');
-  t.document.querySelector('[data-jp-no]').click();
+  t.document.querySelector('[data-proposal-no]').click();
   await wait(100);
-  assert.equal(writes(t.server).length, 0);
-  assert.ok(t.document.querySelector('[data-journal-proposal-box] [data-cue="optional"]'));
+  assert.deepEqual(presses(t.server).map((c) => c.url), ['/api/chat-proposals/p1/close']);
+  assert.ok(boxOf(t, 'p1').querySelector('[data-cue="optional"]'));
+  assert.equal(boxOf(t, 'p1').querySelector('[data-proposal-add]'), null);
 });
 
-test('a failed write is a cue and a reason, and Add stays usable', async () => {
+test('Add on one closed in another tab says it was closed, and offers no buttons', async () => {
+  const t = await setUp({ closedElsewhere: true });
+  await ask(t, 'save this to the journal');
+  t.document.querySelector('[data-proposal-add]').click();
+  await wait(200);
+  const box = boxOf(t, 'p1');
+  assert.match(text(box), /not added Not now was chosen/);
+  assert.equal(box.querySelector('[data-proposal-add]'), null);
+});
+
+test('a refused press is a cue and the reason, and Add stays usable', async () => {
   const t = await setUp({ writeFails: true });
   await ask(t, 'save this to the journal');
-  t.document.querySelector('[data-jp-add]').click();
+  t.document.querySelector('[data-proposal-add]').click();
   await wait(200);
-  const box = t.document.querySelector('[data-journal-proposal-box]');
+  const box = boxOf(t, 'p1');
   assert.ok(box.querySelector('[data-cue="error"]'));
-  assert.match(text(box), /registry down/);
-  assert.ok(box.querySelector('[data-jp-add]'));
+  assert.match(text(box), /Not added: why/);
+  assert.ok(box.querySelector('[data-proposal-add]'));
+});
+
+test('a request for action shows all it would file, as text, and each one is answered on its own', async () => {
+  const t = await setUp();
+  t.app.state.counts = { ...t.app.state.counts, rfas: 3 };
+  t.document.body.insertAdjacentHTML('beforeend', '<span id="rfa-count">3</span>');
+  await ask(t, 'is there a licence?');
+  const box = boxOf(t, 'r1');
+  assert.equal(text(box.querySelector('[data-proposal-ask]')), 'Add this request for action?');
+  const shown = text(box.querySelector('[data-proposal-text]'));
+  for (const part of ['repo', 'Docling <b>core</b>', SCOPED, 'licence', 'No licence <img src=x onerror=alert(1)>', 'Add a LICENSE file.']) assert.ok(shown.includes(part), part);
+  assert.equal(box.querySelector('img, b'), null, 'text from the model is never markup');
+  boxOf(t, 'r2').querySelector('[data-proposal-add]').click();
+  await wait(200);
+  assert.deepEqual(presses(t.server).map((c) => c.url), ['/api/chat-proposals/r2/add']);
+  assert.match(text(boxOf(t, 'r2')), /request added/);
+  assert.equal(t.document.getElementById('rfa-count').textContent, '4', 'the count in the header follows');
+  assert.ok(boxOf(t, 'r1').querySelector('[data-proposal-add]'), 'the other still waits');
+  const third = [...t.document.querySelectorAll('[data-proposal]')].at(-1);
+  assert.match(text(third), /Third.*Sign in, then ask again/);
+  assert.equal(third.querySelector('button'), null, 'one that was not stored has no button');
 });
 
 test('the pane control shows the DERIVED entry read-only with Add / Not now and an optional note; Add writes it', async () => {
@@ -203,8 +249,15 @@ test('Add on the chat question marks the EARLIER turn it named as in the journal
   const t = await setUp();
   await ask(t, 'Who are the main contributors?');
   await ask(t, 'save this to the journal');
-  t.document.querySelector('[data-jp-add]').click();
+  t.document.querySelector('[data-proposal-add]').click();
   await wait(200);
   const earlier = t.app.state.chat.find((x) => x.exchangeId === 41);
   assert.ok(earlier && earlier.journalSaved, 'the answered turn is marked saved');
+});
+
+test('an answer that also came with a journal proposal keeps its own journal control', async () => {
+  const t = await setUp();
+  await ask(t, 'which tests fail, and keep the last one');
+  assert.ok(boxOf(t, 'p1'));
+  assert.equal(t.document.querySelector('[data-act="journal-turn"]').disabled, false);
 });

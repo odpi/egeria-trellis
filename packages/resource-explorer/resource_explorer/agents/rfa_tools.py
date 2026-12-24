@@ -1,19 +1,20 @@
-"""The one chat tool that writes: filing a RequestForAction.
+"""The chat tool that proposes a RequestForAction. It writes nothing: a person confirms it (``chat_proposals``).
 
-Kept out of ``agents.tools`` on purpose. That module is what the A2A surface exposes, and the A2A tools are
-read-only (tests/test_zone_access_remaining_routes.py guards it). Only the in-app chat agents import this
-module; an agent served over A2A is built with ``allow_writes = False`` and never gets the tool.
+Kept out of ``agents.tools`` on purpose. That module is what the A2A surface exposes, where there is no person to
+confirm (tests/test_zone_access_remaining_routes.py guards it). Only the in-app chat agents import this module; an
+agent served over A2A is built with ``allow_writes = False`` and never gets the tool.
 """
 from __future__ import annotations
 
 from beeai_framework.tools import tool
 
-#: `status` on an RFA is its delivery state (the drawer reads it as `status`, default "local"), not
-#: its workflow state -- that is `rfa_status` ("open"/"deferred"/...), kept in rfa_actions and set by
-#: a person. An agent may only file a local RFA; "pending" is for the publish pipeline.
-_AGENT_RFA_STATUSES = frozenset({"local"})
 _RFA_SUMMARY_MAX = 200
 _RFA_DETAIL_MAX = 4000
+_RFA_ANALYSIS_MAX = 200
+
+
+class RfaRefused(ValueError):
+    """Why this request may not be filed, in words."""
 
 
 def _normalize_rfa_summary(summary: str) -> str:
@@ -40,118 +41,100 @@ def _existing_open_rfa(registry, slug: str, summary: str) -> str | None:
     return None
 
 
-def create_rfa_from_finding_raw(
-    resource_slug: str,
-    summary: str,
-    detail: str = "",
-    analysis_name: str = "",
-    status: str = "local",
-    confirm: bool = True,
-    work_list=None,
-) -> str:
-    """`work_list`: the ListScope of the chat this RFA is raised from, if it is about a work list (passed by the
-    agent's own bound tool, ConversationAgent._write_tools); None for a resource chat or a direct call."""
-    from resource_explorer.registry import ProjectRegistry
-    from resource_explorer.activity_logger import log_rfa
+def _resource(registry, slug: str) -> tuple[str, str] | None:
+    """(entity type, name) of a registered resource, or None."""
+    proj = registry.get(slug)
+    if proj:
+        return "repo", proj.display_name or proj.slug
+    db = registry.get_database(slug, allow_unreadable=True)
+    if db:
+        return "database", db.display_name or db.slug
+    fs = registry.get_filesystem(slug)
+    if fs:
+        return "filesystem", fs.display_name or fs.slug
+    return None
+
+
+def check_rfa(registry, resource_slug: str, summary: str, detail: str = "", analysis_name: str = "", *,
+              work_list=None, may_see=None) -> dict:
+    """The request as it would be filed, or `RfaRefused`. Asked when chat proposes it and again when the person confirms.
+
+    `work_list`: the ListScope of the chat it is raised from, if that is about a work list. `may_see`: whether the person
+    may know about a row (`run_rights.Viewer.may_see_row`); None when no person is behind the call. A resource they may
+    not see is refused in the words of one that does not exist."""
     from resource_explorer.work_list_chat import refusal_for_rfa
 
     # In a work-list chat an RFA names one member: never the list, never a resource off it (header/chat PR 2).
     refused = refusal_for_rfa(resource_slug, work_list)
     if refused:
-        return refused
-    if not summary or not summary.strip():
-        return "Error: summary must not be empty when filing a RequestForAction."
-    summary = summary.strip()
+        raise RfaRefused(refused.removeprefix("Error: "))
+    summary, detail = (summary or "").strip(), (detail or "").strip()
+    analysis_name = (analysis_name or "").strip() or "Agent Finding"
+    if not summary:
+        raise RfaRefused("summary must not be empty when filing a RequestForAction.")
     if len(summary) > _RFA_SUMMARY_MAX:
-        return (
-            f"Error: summary is {len(summary)} characters; keep it under {_RFA_SUMMARY_MAX} "
-            "and put the rest in detail."
-        )
-    if detail and len(detail) > _RFA_DETAIL_MAX:
-        return f"Error: detail is {len(detail)} characters; the limit is {_RFA_DETAIL_MAX}."
-    if status not in _AGENT_RFA_STATUSES:
-        return (
-            f"Error: status '{status}' is not allowed; an agent files RFAs as "
-            f"{', '.join(sorted(_AGENT_RFA_STATUSES))} only."
-        )
+        raise RfaRefused(f"summary is {len(summary)} characters; keep it under {_RFA_SUMMARY_MAX} "
+                         "and put the rest in detail.")
+    if len(detail) > _RFA_DETAIL_MAX:
+        raise RfaRefused(f"detail is {len(detail)} characters; the limit is {_RFA_DETAIL_MAX}.")
+    if len(analysis_name) > _RFA_ANALYSIS_MAX:
+        raise RfaRefused(f"analysis_name is {len(analysis_name)} characters; the limit is {_RFA_ANALYSIS_MAX}.")
 
-    registry = ProjectRegistry()
     slug = registry._normalize_slug(resource_slug)
-
-    entity_type = None
-    entity_name = slug
-
-    proj = registry.get(slug)
-    if proj:
-        entity_type = "repo"
-        entity_name = proj.display_name or proj.slug
-    else:
-        db = registry.get_database(slug, allow_unreadable=True)
-        if db:
-            entity_type = "database"
-            entity_name = db.display_name or db.slug
-        else:
-            fs = registry.get_filesystem(slug)
-            if fs:
-                entity_type = "filesystem"
-                entity_name = fs.display_name or fs.slug
-    if entity_type is None:
-        # Previously this fell through as a "repo", filing an RFA against a slug that exists nowhere.
-        return f"Error: '{resource_slug}' is not a registered repository, database or filesystem."
-
+    found = _resource(registry, slug)
+    if found is None or (may_see is not None and not may_see({"entity_type": found[0], "entity_slug": slug})):
+        raise RfaRefused(f"'{resource_slug}' is not a registered repository, database or filesystem.")
+    entity_type, entity_name = found
     existing = _existing_open_rfa(registry, slug, summary)
     if existing:
-        return (
-            f"Not filed: an open RequestForAction with this summary already exists for "
-            f"{entity_type} '{slug}' (entry {existing}). Tell the user about it instead of filing another."
-        )
+        raise RfaRefused(f"an open request for action with this summary already exists for {entity_type} '{slug}' "
+                         f"(entry {existing}).")
+    return {"resource_slug": slug, "entity_type": entity_type, "entity_name": entity_name, "summary": summary,
+            "detail": detail, "analysis_name": analysis_name}
 
-    if not confirm:
-        return (
-            f"NOT FILED YET. Proposed RequestForAction for {entity_type} '{slug}': {summary}\n"
-            f"{detail.strip()}\n"
-            "Show this to the user and ask whether to file it. Only if they agree, call "
-            "create_rfa_from_finding again with the same arguments and confirm=true."
-        )
 
+def propose_rfa(resource_slug: str, summary: str, detail: str = "", analysis_name: str = "", *,
+                work_list=None, drafts: list | None = None) -> str:
+    """Put a proposal on the turn's `drafts` and return the words for the model. Nothing is filed."""
+    from resource_explorer import chat_proposals
+    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.run_rights import rows_for_the_person_asking
+
+    registry = ProjectRegistry()
     try:
-        entry_id = log_rfa(
-            registry=registry,
-            entity_type=entity_type,
-            entity_slug=slug,
-            entity_name=entity_name,
-            status=status,
-            summary=summary,
-            detail=detail.strip() if detail else "",
-            analysis_name=analysis_name.strip() if analysis_name else "Agent Finding",
-        )
-        return (
-            f"Successfully created RequestForAction (RFA) #{entry_id} for {entity_type} '{slug}': "
-            f"{summary}"
-        )
-    except Exception as e:
-        return f"Error creating RequestForAction: {e}"
+        shown = check_rfa(registry, resource_slug, summary, detail, analysis_name, work_list=work_list,
+                          may_see=rows_for_the_person_asking(registry))
+    except RfaRefused as exc:
+        return f"Error: not proposed, {exc} Tell the user."
+    draft = {"kind": chat_proposals.RFA, "key": [shown["resource_slug"], _normalize_rfa_summary(shown["summary"])],
+             "shown": shown, "kept": {"asked": resource_slug, "work_list": work_list.slug if work_list is not None else ""}}
+    if not chat_proposals.add_draft(drafts, draft):
+        return f"Error: not proposed, this answer already has {chat_proposals.MOST_PER_TURN} proposals."
+    return (
+        f"PROPOSED, NOT FILED: a RequestForAction for {shown['entity_type']} '{shown['resource_slug']}': "
+        f"{shown['summary']}\nIt is shown to the user with your answer. Only the user can file it, by pressing Add. "
+        "Do not say it has been filed, and do not call this tool again for it."
+    )
 
 
 RFA_TOOL_DESCRIPTION = (
-        "Propose or file a Request For Action (RFA) in the RFA drawer for a registered resource (repo, "
-        "database, or filesystem) when an architectural gap, schema mismatch, missing documentation, or "
-        "governance action item is discovered. summary is a concise title (max 200 chars); detail gives "
-        "context/remediation steps; analysis_name is the category or origin. This writes a persistent record "
-        "a person must handle, so it is two-step: with confirm=false (the default) nothing is written and "
-        "you get a preview to show the user; call again with confirm=true only after the user agrees. "
+        "Propose a Request For Action (RFA) for a registered resource (repo, database, or filesystem) when an "
+        "architectural gap, schema mismatch, missing documentation, or governance action item is discovered. summary "
+        "is a concise title (max 200 chars); detail gives context/remediation steps; analysis_name is the category or "
+        "origin. This files nothing: the user is shown the proposal with your answer and decides whether to add it. "
         "An open RFA with the same summary on the same resource is never duplicated."
 )
 
 
-@tool(description=RFA_TOOL_DESCRIPTION)
-def create_rfa_from_finding(
-    resource_slug: str,
-    summary: str,
-    detail: str = "",
-    analysis_name: str = "",
-    confirm: bool = False,
-) -> str:
-    return create_rfa_from_finding_raw(
-        resource_slug, summary, detail, analysis_name, confirm=confirm
-    )
+def rfa_tool_for(agent):
+    """The tool bound to THIS agent, which reads the turn's work list and drafts from the agent. Never from a ContextVar:
+    a tool BeeAI runs on another thread would not see one, and the work-list check would be missed (review of
+    header/chat PR 2)."""
+
+    @tool(description=RFA_TOOL_DESCRIPTION)
+    def create_rfa_from_finding(resource_slug: str, summary: str, detail: str = "", analysis_name: str = "") -> str:
+        return propose_rfa(resource_slug, summary, detail, analysis_name,
+                           work_list=getattr(agent, "_turn_work_list", None),
+                           drafts=getattr(agent, "_turn_drafts", None))
+
+    return create_rfa_from_finding

@@ -59,6 +59,8 @@ def _write_env(tmp_path, monkeypatch, contents: str):
             continue
         key, _, value = line.partition("=")
         given[key.strip()] = value
+    if "TRELLIS_KEY_DIR" not in given:          # a key made here is kept with the test, never in the developer's own folder
+        monkeypatch.setenv("TRELLIS_KEY_DIR", str(tmp_path / "keys"))
     full = {key: given.get(key, "") for key in _AUTH_ENV_KEYS}
     env_file = tmp_path / ".env"
     env_file.write_text("\n".join(f"{k}={v}" for k, v in full.items()) + "\n")
