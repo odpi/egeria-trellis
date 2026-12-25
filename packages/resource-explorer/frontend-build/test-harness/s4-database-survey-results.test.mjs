@@ -25,6 +25,8 @@ async function until(ok) { for (let i = 0; i < 200 && !ok(); i += 1) await wait(
 
 let lastApp = null;
 async function pane({ candidates = [SCAN, OTHER], stage = 'scouting', run = null, catalog = null, hold = null, index = [], unchecked = [], board = null, activity = null, wait: waitForIt = true } = {}) {
+  // Each test has its own copy of the app: an earlier one that still reads must stop before the page is swapped under it.
+  if (lastApp) lastApp.state.selectedSlug = '';
   const env = makeDomEnvironment();
   globalThis.CSS ||= { escape: (s) => String(s) };
   const asked = [];
@@ -50,7 +52,6 @@ async function pane({ candidates = [SCAN, OTHER], stage = 'scouting', run = null
     return json({});
   };
   const app = await loadAppModule();
-  if (lastApp) lastApp.state.selectedSlug = '';       // each test has its own copy of the app: an earlier one that still follows a run must not draw here
   lastApp = app;
   env.document.body.innerHTML = readFileSync(new URL('../../resource_explorer/web/static/next/index.html', import.meta.url), 'utf8')
     .split(/<body[^>]*>/)[1].split('</body>')[0].replace(/<script[\s\S]*?<\/script>/g, '');
