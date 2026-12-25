@@ -271,7 +271,8 @@ prints these commands, rather than answering from the model alone; that is not a
 - Logs: `docker logs -f trellis-re-web`, `trellis-re-worker`, `trellis-ea-web`.
 - Stop: the same compose command with `stop` (keeps data) or `down` (keeps named volumes).
 - Upgrade: pull or rebuild the images, then `up -d` again. Both apps migrate their own Postgres
-  schemas at start.
+  schemas at start. If Egeria kept its data, also update Resource Explorer's surveys in it, once: run
+  `resource-explorer repair update-surveys` in the Resource Explorer container.
 - Data lives in the named volumes mounted at `/app/data` and in the shared Postgres. Nothing is
   written into the image.
 

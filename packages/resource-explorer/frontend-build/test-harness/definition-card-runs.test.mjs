@@ -96,7 +96,7 @@ test('the card keeps the one run control beside Re-run…: "Re-run · coordinate
   const { app, document } = await setUp();
   const box = document.createElement('div');
   box.innerHTML = app.surveyRowHtml(cand());
-  assert.equal(box.querySelector('[data-run-survey]').textContent.trim(), 'Re-run…');
+  assert.equal(box.querySelector('[data-run-survey]').textContent.trim(), 'Re-run all 8 steps…');
   assert.equal(box.querySelector('[data-coordinate-egeria]').textContent.trim(), 'Re-run · coordinated by Egeria →');
   assert.doesNotMatch(norm(box), /Run again in Egeria/);
   // a definition Egeria can't start: shown off on the card, with its reason

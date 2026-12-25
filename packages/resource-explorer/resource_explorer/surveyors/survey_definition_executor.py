@@ -224,6 +224,27 @@ def steps_summary(steps_report: list[dict], errors: list) -> str:
     return head
 
 
+def behind_words(survey_def) -> str:
+    """"1 step not in Egeria's copy of this survey: Glossary Term Suggestions", or "" when Egeria has every step the
+    survey's document has (or there is no document). Without it a run of an older copy read "8 steps: all ran" beside
+    a page that lists nine."""
+    from resource_explorer.surveyors.survey_definition_docs import document_for
+
+    try:
+        doc = document_for(str(survey_def.qualified_name or "").rsplit("::", 1)[-1])
+        if doc is None:
+            return ""
+        have = {s.qualified_name for s in survey_def.steps}
+        names = [i["display_name"].split(" — ")[-1] or k for k, i in doc.step_info.items()
+                 if i["qualified_name"] not in have]
+    except Exception:  # noqa: BLE001 - the run's own words still stand
+        log.warning("could not compare %s with its document", getattr(survey_def, "qualified_name", ""), exc_info=True)
+        return ""
+    if not names:
+        return ""
+    return f"{len(names)} step{'' if len(names) == 1 else 's'} not in Egeria's copy of this survey: {', '.join(names)}"
+
+
 def _redactable(password, credential_scope: str) -> str:
     """The password to keep out of stored and logged text, or "".
 
@@ -1524,6 +1545,9 @@ class SurveyDefinitionExecutor:
             summary = f"{survey_def.display_name}: {steps_summary(steps_report, errors)}"
             if status == "cancelled":
                 summary += ", nothing measured"
+            behind = behind_words(survey_def)
+            if behind:
+                summary += f" · {behind}"
             survey_entry = log_survey(
                 self.registry, entity_type, slug,
                 getattr(entity, "display_name", "") or slug,

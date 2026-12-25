@@ -28,8 +28,9 @@ def _rerun() -> str:
 
 
 def _run_button_handler() -> str:
-    # The click handler's body is `startRun` (brief section 8 shares it with the credential dialog).
-    return _slice(_app(), "const startRun = async (", "\n  };\n")
+    # The click handler's body is `runOne`, which `startRun` calls for one press at a time (the credential dialog and a
+    # result's own Run button share it).
+    return _slice(_app(), "const runOne = async (", "\n  };\n")
 
 
 def _helper() -> str:

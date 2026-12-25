@@ -167,6 +167,15 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 
 ### Fixed
 
+- **Surveys in an Egeria that kept its data through an upgrade can be updated**: `resource-explorer repair update-surveys`
+  sends only what is missing. Until then, a survey and its run say which steps Egeria's copy doesn't have; before, the page
+  listed nine steps and the run said "8 steps: all ran".
+- **Survey & Results**: a database's result has its own Run button. The lists under the results are two folds, each
+  saying what it is for. Running one analysis on its own, or a Publish, no longer makes the others read "not in the
+  last survey". The survey's button says how many steps it runs, and results that another survey runs are listed under
+  its name. Glossary term suggestions and data class matches say how many wait for review, with a link to Structure.
+- **Curate**: Structure says that choices are saved, and links to Publish. An archived schema that is included again asks for
+  its Re-include beside Publish.
 - **A page that could use up every database connection**, so that Resource Explorer had to be restarted (#1371).
 - **A database catalogued before it had a login**: saving its login, or publishing it again, now lets Egeria use it (#1382).
 - **Two databases with the same name on different servers** are no longer taken for one another when publishing (#1354).

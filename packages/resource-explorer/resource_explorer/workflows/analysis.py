@@ -1743,15 +1743,19 @@ def _parse_ts(value):
 
 
 def _latest_survey_record(registry, entity_type: str, slug: str) -> dict | None:
-    """The newest `survey` activity row: {"ts", "steps"}. `steps` is the set of step keys that EXECUTED, read from the
+    """The newest `survey` activity row of a whole survey: {"ts", "steps"}. One analysis run on its own also leaves a
+    `survey` row, and so does each Publish on Curate; neither is the resource's last survey (read as one, it made every
+    other analysis "not in the last survey"). `steps` is the set of step keys that EXECUTED, read from the
     row's own recorded list, else from the step_runs snapshot that ended at it; None when neither names any (the
     survey is on record, its steps are not)."""
     with registry._conn() as conn:
         # A survey that was not run (`survey_refusal`) started no step, so it is not the latest survey.
         row = conn.execute(
             "SELECT ts, detail FROM activity_log WHERE entity_type = ? AND entity_slug = ? "
-            "AND operation = 'survey' AND COALESCE(detail, '') NOT LIKE ? ORDER BY ts DESC LIMIT 1",
-            (entity_type, slug, '{"not_run": %')).fetchone()
+            "AND operation = 'survey' AND COALESCE(intent, '') <> 'curate' "
+            "AND COALESCE(detail, '') NOT LIKE ? AND COALESCE(detail, '') NOT LIKE ? "
+            "ORDER BY ts DESC LIMIT 1",
+            (entity_type, slug, '{"not_run": %', '{"survey_definition_ref": "synthetic::%')).fetchone()
     if row is None:
         return None
     try:

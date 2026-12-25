@@ -3,7 +3,7 @@
  * mean something else. Every word and state drawn is the server's review, re-read after each verdict and after a Publish.
  * A verdict is recorded here only; the page's one Publish writes to Egeria. */
 import { getGlossaryReview, putGlossaryVerdict } from '/static/re-api.js';
-import { state, esc } from '/static/next/app.js';
+import { state, esc, openCurate, openStageSurvey } from '/static/next/app.js';
 
 const PAGE = 20;
 const signedIn = () => !!(state.me && (state.me.user_id || state.me.username || state.me.egeria_user));
@@ -43,6 +43,16 @@ export function glossaryReviewHtml(r, shown = PAGE, canSign = false) {
     ${gone.length ? `<div class="mt-s1 text-provenance text-ink-muted">${gone.length} no longer suggested</div>${gone.map(goneHtml).join('')}` : ''}`;
 }
 
+/** What to do after confirming: this tab has no Save and no Publish, because a verdict is kept as it is pressed and the page's one
+ *  Publish is on another tab. '' while nothing is confirmed or rejected. */
+export function thenPublishHtml(r, kind) {
+  if (!((r && r.confirmed) || (r && r.rejected))) return '';
+  return `<div class="mt-s1 text-provenance text-ink" data-then-publish>Your choices are saved. To send what you confirmed to Egeria, <button type="button"
+    data-goto-publish class="cursor-pointer bg-transparent p-0 text-accent-ink underline">go to Publish on ${kind === 'database' ? 'Contents' : 'Describe'} \u203a</button></div>`;
+}
+export const bindThenPublish = (root, kind) => root.querySelector('[data-goto-publish]')?.addEventListener('click', () =>
+  openCurate({ tab: kind === 'database' ? 'curate_contents' : 'curate_describe' }));
+
 /** Fill `slot` with the resource's suggested terms. `kind` is 'database' | 'filesystem'; `onCount` is told how many wait for a
  *  verdict after each read (null when they could not be read). It fails inside itself. */
 export async function renderGlossaryReview(slot, kind, slug, { onCount = () => {} } = {}) {
@@ -52,7 +62,11 @@ export async function renderGlossaryReview(slot, kind, slug, { onCount = () => {
   let shown = PAGE;
   const left = () => slug !== state.selectedSlug;
   const draw = () => {
-    slot.innerHTML = glossaryReviewHtml(review, shown, signedIn());
+    slot.innerHTML = glossaryReviewHtml(review, shown, signedIn())
+      + (review.state === 'not_run' ? `<button type="button" data-goto-run class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">run Glossary Term Suggestions on Analysis \u203a</button>` : '')
+      + thenPublishHtml(review, kind);
+    bindThenPublish(slot, kind);
+    slot.querySelector('[data-goto-run]')?.addEventListener('click', () => openStageSurvey('analysis'));
     slot.querySelector('[data-glossary-more]')?.addEventListener('click', () => { shown += PAGE; draw(); });
     slot.querySelectorAll('[data-glossary-verdict]').forEach((b) => b.addEventListener('click', () => press(b)));
   };

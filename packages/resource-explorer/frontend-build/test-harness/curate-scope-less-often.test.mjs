@@ -1,9 +1,10 @@
-/** Behavior: T71-6 S4, a database's rarely used scope presses are on one folded "less often" line (2026-12-12).
+/** Behavior: T71-6 S4, a database's rarely used scope press is on one folded "less often" line (2026-12-12); a schema that
+ *  was archived and chosen again asks for its Re-include in the commit panel, in the open (2026-12-24: folded away, a
+ *  person who had chosen the schema again published twice without it and could not see why).
  *  Real app.js and router, the scope test kit's stub server. What is pinned:
- *    - "Start a new baseline" and the Re-include presses are on ONE folded line at the END of the scope section, and
- *      nothing of them shows until it is opened; the line says what it holds;
- *    - the new-since words stay where they were, and the manifest still says (in words, with the archived cue) that
- *      the commit would re-include an archived element only on confirmation: nothing is hidden, only the presses move;
+ *    - "Start a new baseline" is on ONE folded line at the END of the scope section, and does not show until it is opened;
+ *    - the new-since words stay where they were, and the commit panel says (in words, with the archived cue) that an
+ *      archived schema chosen again is not sent until it is confirmed, with the press beside it;
  *    - both presses still do what they did: one POST /redeclare; one commit naming the archived GUID;
  *    - with nothing rare to offer, the line is not drawn. */
 import assert from 'node:assert/strict';
@@ -43,7 +44,7 @@ function visible(el) {
   return root;
 }
 
-test('the rare presses are on one folded line at the end of the scope section, and say what it holds', async () => {
+test('the rare press is on one folded line at the end of the scope section', async () => {
   const { document } = await open(viewWithNew(), PREVIEW());
   const body = document.querySelector('[data-scope-body]');
   const fold = body.querySelector('[data-scope-less-often]');
@@ -51,22 +52,22 @@ test('the rare presses are on one folded line at the end of the scope section, a
   assert.equal(body.querySelectorAll('[data-scope-less-often]').length, 1, 'one line');
   assert.equal(body.lastElementChild, fold, 'at the end of the section');
   assert.equal(fold.open, false, 'folded');
-  assert.equal(flat(fold.querySelector('summary')), 'less often ▸ start a new baseline · 1 to re-include');
+  assert.equal(flat(fold.querySelector('summary')), 'less often ▸ start a new baseline');
   assert.ok(fold.querySelector('[data-scope-redeclare]'), 'Start a new baseline is on it');
-  assert.ok(fold.querySelector('[data-scope-reinclude="sales"] [data-scope-reinclude-btn]'), 'Re-include is on it');
   const seen = visible(body);
   assert.equal(seen.querySelector('[data-scope-redeclare]'), null, 'not shown until the line is opened');
-  assert.equal(seen.querySelector('[data-scope-reinclude-btn]'), null, 'not shown until the line is opened');
 });
 
-test('nothing is hidden: the new-since words stay, and the manifest says the archived element needs confirmation', async () => {
+test('nothing is hidden: the new-since words stay, and the archived schema asks for its Re-include in the open', async () => {
   const { document } = await open(viewWithNew(), PREVIEW());
   assert.match(flat(document.querySelector('[data-scope-new-since]')), /^1 new schema \(3 tables\) not in your scope/);
-  const note = document.querySelector('[data-scope-commit-panel] [data-scope-reinclude-note="sales"]');
-  assert.ok(note, 'the manifest keeps a line for it');
+  const note = document.querySelector('[data-scope-commit-panel] [data-scope-reinclude="sales"]');
+  assert.ok(note, 'the panel has a line for it');
   assert.ok(note.querySelector('[data-cue="archived"]'), 'with the archived cue');
-  assert.match(flat(note), /re-included only on confirmation/);
-  assert.equal(note.querySelector('button'), null, 'words, not a second press');
+  assert.match(flat(note), /sales · chosen again, and not sent until you confirm it: Re-include$/);
+  assert.equal(note.querySelector('button').disabled, false);
+  assert.equal(document.querySelectorAll('[data-scope-reinclude-btn]').length, 1, 'one press');
+  assert.ok(visible(document.querySelector('[data-scope-commit-panel]')).querySelector('[data-scope-reinclude-btn]'), 'in the open');
 });
 
 test('both presses still do what they did', async () => {
@@ -90,11 +91,4 @@ test('with nothing rare to offer the line is not drawn', async () => {
   const { document } = await open(viewWithNew({ fresh: false }), PREVIEW({ needs_confirmation: [] }));
   const fold = document.querySelector('[data-scope-less-often]');
   assert.ok(!fold || fold.hidden, 'no empty "less often" line');
-});
-
-test('only the archived rows: the line says just that', async () => {
-  const { document } = await open(viewWithNew({ fresh: false }), PREVIEW());
-  const fold = document.querySelector('[data-scope-less-often]');
-  assert.equal(fold.hidden, false);
-  assert.equal(flat(fold.querySelector('summary')), 'less often ▸ 1 to re-include');
 });

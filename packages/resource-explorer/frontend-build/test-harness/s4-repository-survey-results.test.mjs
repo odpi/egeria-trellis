@@ -24,6 +24,8 @@ const DATA = (id, word = 'found') => { const b = BOARDS.find((x) => x.id === id)
 
 let lastApp = null;
 async function pane({ candidates = [SURVEY, FOLDED], stage = 'assessment', word = () => 'found' } = {}) {
+  // Each test has its own copy of the app: an earlier one that still reads must stop before the page is swapped under it.
+  if (lastApp) lastApp.state.selectedSlug = '';
   const env = makeDomEnvironment();
   globalThis.CSS ||= { escape: (s) => String(s) };
   const asked = [];
@@ -38,7 +40,6 @@ async function pane({ candidates = [SURVEY, FOLDED], stage = 'assessment', word 
     return json({});
   };
   const app = await loadAppModule();
-  if (lastApp) lastApp.state.selectedSlug = '';       // an earlier test's copy of the app must not draw here
   lastApp = app;
   env.document.body.innerHTML = readFileSync(new URL('../../resource_explorer/web/static/next/index.html', import.meta.url), 'utf8')
     .split(/<body[^>]*>/)[1].split('</body>')[0].replace(/<script[\s\S]*?<\/script>/g, '');

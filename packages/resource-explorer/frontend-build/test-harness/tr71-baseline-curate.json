@@ -540,9 +540,9 @@
      },
      "structure": {
       "folded": {
-       "controls": 3,
+       "controls": 4,
        "by_type": {
-        "button": 2,
+        "button": 3,
         "input": 1,
         "select": 0,
         "textarea": 0,
@@ -552,14 +552,15 @@
        "on_hover": 60,
        "names": [
         "curate-summary-goto",
+        "goto-publish",
         "db-select-all-shown",
         "db-review-more"
        ]
       },
       "opened": {
-       "controls": 3,
+       "controls": 4,
        "by_type": {
-        "button": 2,
+        "button": 3,
         "input": 1,
         "select": 0,
         "textarea": 0,
@@ -658,7 +659,7 @@
    "database": {
     "describe": 5,
     "contents": 3,
-    "structure": 3
+    "structure": 4
    },
    "file_system": {
     "describe": 5,

@@ -250,6 +250,9 @@ def headline_reader(entity_type: str, analysis_step: str, annotation_type: str) 
         counts = value["state_counts"]
         order = [*STATE_WORDS.values(), NO_ENVELOPE]
         parts = [f"{counts[w]} {w}" for w in order if counts.get(w)]
-        n = len(rows)
-        return {"label": f"{n} results: " + " · ".join(parts), "status": "info", "categories": legend}
+        if set(counts) == {STATE_WORDS["nothing_found"]}:
+            parts = [STATE_WORDS["nothing_found"]]        # "5 results: 5 nothing found" counts what isn't there
+        elif len(parts) > 1:
+            parts[0] = f"{len(rows)} results: {parts[0]}"
+        return {"label": " · ".join(parts), "status": "info", "categories": legend}
     return headline

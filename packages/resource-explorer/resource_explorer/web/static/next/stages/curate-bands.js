@@ -48,7 +48,7 @@ import {
   getFilesystemReview, putFilesystemReviewVerdict,
   getDatabaseReview, putDatabaseReviewVerdict,
 } from '/static/re-api.js';
-import { renderGlossaryReview } from '/static/next/stages/glossary-review.js';
+import { bindThenPublish, renderGlossaryReview, thenPublishHtml } from '/static/next/stages/glossary-review.js';
 import { mountQualityChecks } from '/static/next/stages/quality-checks.js';
 import { setTabSummary } from '/static/next/stages/curate-tabs.js';
 import {
@@ -457,7 +457,7 @@ export function databaseReviewHtml(review, shown, signedIn, selected = new Set()
   return `<div data-curate-work="data-classes" data-db-review class="mb-s2 text-caveat">
     <div class="text-answer text-ink">Data-class matches on columns</div>
     <div class="text-caps uppercase tracking-caps text-ink-muted" data-db-review-line>${esc(dbReviewLine(r, items.length))}</div>
-    <div class="text-provenance text-ink-muted" data-db-review-stays>${esc(r.stays || '')}</div>
+    <div class="text-provenance text-ink-muted" data-db-review-stays>${esc(r.stays || '')}</div>${thenPublishHtml(r, 'database')}
     ${r.match_again ? `<div class="mt-s1 text-provenance text-ink" data-db-review-match-again><span class="tnum">${esc(r.match_again.count)}</span> confirmed · ${esc(r.match_again.words)}${matchAgainHtml(r.match_again.words)}</div>` : ''}
     <div class="mt-s1 flex flex-wrap items-baseline gap-s3" data-db-review-tools><span class="text-provenance text-state-warn" data-db-review-note></span>
       ${signedIn && items.length ? `<label class="flex cursor-pointer items-baseline gap-[5px] text-provenance text-ink-muted"><input type="checkbox" data-db-select-all-shown ${
@@ -491,6 +491,7 @@ export async function renderDatabaseReview(sectionEl, slug, { onCount = () => {}
     place(fresh);
     if (feedback) { const fb = fresh.querySelector('[data-db-review-note]'); if (fb) fb.textContent = feedback; }
     fresh.querySelectorAll('[data-db-review-verdict]').forEach(wireVerdict);
+    bindThenPublish(fresh, 'database');
     const more = fresh.querySelector('[data-db-review-more]');
     if (more) more.addEventListener('click', () => { shown.n += REVIEW_PAGE; draw(); });
     fresh.querySelectorAll('[data-db-review-select]').forEach((c) => c.addEventListener('change', () => {

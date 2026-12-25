@@ -16,12 +16,12 @@ const refuse = (status, detail) => ({ ok: false, status, statusText: detail, jso
 const item = (n, over = {}) => ({ key: `sales.customers.c${n} › Term::${n}`, path: `sales.customers.c${n}`, term: `Term ${n}`, glossary: 'Sales words',
   reasons: ['same name as the term'], already: false, verdict: null, egeria: '', ...over });
 
-async function setUp({ kind = 'database', items = [], gone = [], words = '1 term suggested', signedIn = true, readFails = false, refuses = '', drops = false } = {}) {
+async function setUp({ kind = 'database', items = [], gone = [], words = '1 term suggested', state = 'found', signedIn = true, readFails = false, refuses = '', drops = false } = {}) {
   const { document, window } = makeDomEnvironment();
   const server = { calls: [], published: false };
   const review = () => {
     const to_review = items.filter((i) => !i.verdict && !i.already).length;
-    return { words, gone, items: items.map((i) => ({ ...i, egeria: i.verdict ? (server.published ? 'Linked to the column in Egeria' : 'Goes with the next Publish') : i.egeria })),
+    return { words, state, gone, items: items.map((i) => ({ ...i, egeria: i.verdict ? (server.published ? 'Linked to the column in Egeria' : 'Goes with the next Publish') : i.egeria })),
       to_review, confirmed: items.filter((i) => i.verdict).length, rejected: 0, already: items.filter((i) => i.already).length, stays: 'A verdict is recorded here.' };
   };
   globalThis.fetch = async (url, o = {}) => {
@@ -106,4 +106,17 @@ test('a long list is drawn 20 at a time, and a decided term that is no longer su
   assert.match(text(slot), /1 no longer suggested ?sales\.customers\.c99 · Term 99 · no longer suggested · confirmed by pat 2026-12-20/);
   slot.querySelector('[data-glossary-more]').click();
   assert.equal(slot.querySelectorAll('[data-glossary-item]').length, 23);
+});
+
+test('the way there and the way on: not run yet links to where it is run, and a verdict says it is saved and where Publish is', async () => {
+  const none = await setUp({ words: 'Not run yet', state: 'not_run' });
+  assert.match(text(none.slot), /Not run yet ?run Glossary Term Suggestions on Analysis ›$/);
+  assert.equal(none.slot.querySelector('[data-then-publish]'), null);
+  const { slot } = await setUp({ items: [item(1)] });
+  assert.equal(slot.querySelector('[data-then-publish]'), null, 'nothing to send yet');
+  assert.equal(slot.querySelector('[data-goto-run]'), null);
+  verdicts(slot)[0].click(); await tick();
+  assert.equal(text(slot.querySelector('[data-then-publish]')), 'Your choices are saved. To send what you confirmed to Egeria, go to Publish on Contents ›');
+  const fs = await setUp({ kind: 'filesystem', items: [item(1, { verdict: { verdict: 'confirm', by: 'pat', at: '2026-12-23T10:00:00' } })] });
+  assert.match(text(fs.slot.querySelector('[data-then-publish]')), /go to Publish on Describe ›$/);
 });
