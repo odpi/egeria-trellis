@@ -4,6 +4,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
+from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from resource_explorer.registry import DatabaseEntity, Project, ProjectRegistry
@@ -136,9 +137,16 @@ class TestListCandidates:
         assert sorted(a["analysis_id"] for a in runs["own"]) == [
             "credential_capability", "row_count_snapshot", "schema_inventory"]
         assert runs["also"] == []          # no operations step in this edited definition
+        # S4: each step says its own, so the page can put a result under the step that feeds it.
+        by_step = {s["re_analysis_step"]: s["analyses"] for s in resp.json()["candidates"][0]["steps"]}
+        assert sorted(a["analysis_id"] for a in by_step["postgres_schema_and_stats"]["own"]) == ["row_count_snapshot", "schema_inventory"]
+        assert [a["analysis_id"] for a in by_step["credential_capability"]["own"]] == ["credential_capability"]
 
     def test_survey_kind_query_param_threaded_to_reader(self, client):
-        with patch(
+        with patch(        # nothing scoped to a question, so the full scan is reached whatever definitions are authored
+            "resource_explorer.surveyors.survey_definition_reader.SurveyDefinitionReader.find_candidate_process_guids_by_questions",
+            return_value=[],
+        ), patch(
             "resource_explorer.surveyors.survey_definition_reader.SurveyDefinitionReader.find_candidate_process_guids",
             return_value=[],
         ) as mock_find:
@@ -652,3 +660,42 @@ class TestUnscopedDefinitions:
             client.get("/api/survey-definitions/database/mydb/candidates?phase=scouting")
         assert [c.kwargs for c in mock_q.call_args_list] == [
             {"resource_type": "database", "phase": "scouting"}, {"resource_type": "database", "phase": None}]
+
+
+class TestADefinitionThatCouldNotBeLookedUp:
+    """S4: "not in this Egeria" is said only when Egeria said so. A lookup that failed is reported apart, and asked again soon."""
+
+    @pytest.fixture
+    def reader(self, monkeypatch):
+        from resource_explorer.surveyors import survey_definition_reader as mod
+
+        mod.clear_caches()
+        now = SimpleNamespace(t=1000.0)
+        monkeypatch.setattr(mod, "time", SimpleNamespace(monotonic=lambda: now.t))
+        r = mod.SurveyDefinitionReader()
+        monkeypatch.setattr(r, "_reader_key", lambda: "me")
+        asked = []
+
+        def lookup(name):
+            asked.append(name)
+            guid, errors = r.answer
+            return mod.ProcessLookup(guid, [name], errors)
+        monkeypatch.setattr(r, "lookup_process", lookup)
+        r.now, r.asked = now, asked
+        yield r
+        mod.clear_caches()
+
+    QN = "GovActionProcess::DatabaseDiscoverySurvey"
+
+    @pytest.mark.parametrize("answer, unchecked, again_after", [((None, []), False, 300), ((None, ["down"]), True, 60), (("g1", []), False, 3600)])
+    def test_absent_failed_and_found_are_kept_apart(self, reader, answer, unchecked, again_after):
+        reader.answer = answer
+        assert reader._process_guid_cached(self.QN) == answer[0]
+        assert (self.QN in reader.unchecked_definitions("PostgreSQL Database")) is unchecked
+        reader.now.t += again_after - 1
+        reader._process_guid_cached(self.QN)
+        assert len(reader.asked) == 1
+        reader.now.t += 2
+        reader.answer = ("g2", [])
+        assert reader._process_guid_cached(self.QN) == "g2" and len(reader.asked) == 2
+        assert reader.unchecked_definitions("PostgreSQL Database") == []

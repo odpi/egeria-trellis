@@ -34,7 +34,9 @@ PRICE_FOLDERS = 3
 #: not (the others are counts only). {step: why}. Also read by `analysis_catalog_reader.publishable`, so the publish table and
 #: the declared context leave these steps out while their own page lists them.
 NEVER_PUBLISHED: dict[str, str] = {
-    "fs_layout_conformance": "its example paths stay in Resource Explorer: they are not published",
+    "fs_layout_conformance": (
+        "it is left out of the survey report; when Egeria can't survey the folder, you can publish this result from Curate, "
+        "with or without its paths"),
     "fs_layout_suggest": "its suggestions and their reasons (folder names among them) stay in Resource Explorer: they are not published",
 }
 

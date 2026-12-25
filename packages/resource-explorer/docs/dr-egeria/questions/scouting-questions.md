@@ -5884,7 +5884,7 @@ User Questions
 Which glossary terms do these columns probably mean?
 
 ### Description
-Suggestions rather than assignments, drawn from column names, any matched Data Classes and any matched reference-data sets, and published as Egeria SemanticAnnotations for a steward to accept or reject.
+Suggestions rather than assignments, drawn from column names, table names and matched data classes. A person confirms or rejects each one in Curate. Publish links a confirmed term to the column in Egeria (SemanticAssignment), or records it on the file as a SemanticAnnotation.
 
 ### Summary
 Columns bound to agreed terms are the difference between a catalogued database and an understandable one.

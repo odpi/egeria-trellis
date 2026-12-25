@@ -170,8 +170,9 @@ def is_deprecated(answer: dict) -> bool:
 
 
 def guid_by_exact_value(expert, value: str, *, property_name: str, type_name: str,
-                        exclude_deprecated: bool = False) -> str | None:
-    """The GUID of the ONE element of `type_name` (or a subtype) whose `property_name` is EXACTLY `value`.
+                        exclude_deprecated: bool = False, where: dict[str, str] | None = None) -> str | None:
+    """The GUID of the ONE element of `type_name` (or a subtype) whose `property_name` is EXACTLY `value` (and whose other
+    properties named in `where` are exactly those values).
 
       * one element               -> its GUID;
       * none (Egeria's "No elements found", a typed not-found, or no element with the property exactly equal)
@@ -228,6 +229,8 @@ def guid_by_exact_value(expert, value: str, *, property_name: str, type_name: st
                                            f"{sorted(_type_names(element)) or 'unknown'}")
         if _property_of(element, property_name) != value:
             continue                      # the value sits in another property (a description, a resourceName)
+        if any(_property_of(element, k) != v for k, v in (where or {}).items()):
+            continue
         if exclude_deprecated and is_deprecated(element):
             continue
         if guid not in held:              # one element listed twice is still one element

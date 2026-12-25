@@ -1,7 +1,7 @@
 """The journal entry IS the chat turn: derived from the turn alone, one write function behind both paths.
 
-Covers the derivation, the chat's confirm-gated `write_journal` tool, the pane's route, and that the tool and the
-route write the SAME row for the same turn. No live calls: a sqlite registry and fakes that bind real signatures.
+Covers the derivation, the chat's `write_journal` tool (which only proposes), the pane's route, and that a confirmed
+proposal and the route write the SAME row for the same turn. No live calls: a sqlite registry and fakes that bind real signatures.
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from unittest import mock
 import pytest
 from fastapi.testclient import TestClient
 
+from resource_explorer import chat_proposals
 from resource_explorer.agents import journal_tool
 from resource_explorer.journal import (
     ALREADY_WORDS, NO_EARLIER_ANSWER, NO_INVESTIGATION, PROPOSAL_WORDS, Journal, derive_turn_entry, write_turn_entry,
@@ -193,51 +194,59 @@ class TestPromotion:
         assert payload["body"].endswith("Note (alice): n1") and "Question: q" in payload["body"]
 
 
+def _confirm(registry, person="peterprofile"):
+    """Keep what the tool proposed with a stored turn, and press Add as `person`."""
+    from types import SimpleNamespace
+
+    drafts = journal_tool.turn_drafts()
+    registry.append_turn("s1", "user", "save this to the journal", user_id=person)
+    eid = registry.append_turn("s1", "assistant", PROPOSAL_WORDS, user_id=person)
+    with mock.patch("resource_explorer.registry.current_user_id", lambda: person):
+        [p] = chat_proposals.keep(drafts, eid, registry=registry)
+    return chat_proposals.add(registry, p["id"], person, SimpleNamespace(may_see_row=lambda row: True))
+
+
 class TestTool:
     def _ctx(self, session="s1", inv=None):
         journal_tool.set_journal_context(session, inv)
 
-    def test_confirm_false_asks_in_the_exact_words_and_writes_nothing(self, registry, investigation):
+    def test_it_asks_in_the_exact_words_and_writes_nothing(self, registry, investigation):
         _exchange(registry)
         self._ctx(inv=investigation)
-        assert journal_tool.write_journal_raw(confirm=False, registry=registry) == \
+        assert journal_tool.propose_journal_entry(registry=registry) == \
             "Add this turn to the investigation journal? [Add] [Not now]"
         assert Journal(registry).entries("investigation", investigation) == []
-        prop = journal_tool.turn_proposal()
-        assert prop["question"] == QUESTION and prop["answer"] == ANSWER and prop["investigation"] == investigation
-        assert isinstance(prop["exchange_id"], int)
+        [draft] = journal_tool.turn_drafts()
+        assert QUESTION in draft["shown"]["body"] and ANSWER in draft["shown"]["body"]
+        assert draft["shown"]["investigation"] == investigation and draft["shown"]["investigation_name"] == "Contributors study"
+        assert isinstance(draft["shown"]["exchange_id"], int)
 
-    def test_confirm_true_writes_one_row_authored_by_the_signed_in_user(self, registry, investigation):
+    def test_a_confirmed_proposal_writes_one_row_authored_by_the_signed_in_user(self, registry, investigation):
         _exchange(registry)
         self._ctx(inv=investigation)
-        assert journal_tool.write_journal_raw(confirm=True, note="n", registry=registry) == "Added to the investigation journal."
+        journal_tool.propose_journal_entry(registry=registry)
+        shown = journal_tool.turn_drafts()[0]["shown"]["body"]
+        assert _confirm(registry)["written"] is True
         rows = Journal(registry).entries("investigation", investigation)
-        assert len(rows) == 1
+        assert len(rows) == 1 and rows[0]["body"] == shown
         assert rows[0]["author"] == "peterprofile" and rows[0]["compile_id"] == "abcdef1234567890"
-        assert rows[0]["note"] == "n"
-        assert len(journal_tool.turn_written()) == 1
 
-    def test_a_second_add_says_already_and_writes_no_second_row(self, registry, investigation):
+    def test_a_turn_already_in_the_journal_is_not_proposed_again(self, registry, investigation):
         _exchange(registry)
         self._ctx(inv=investigation)
-        journal_tool.write_journal_raw(confirm=True, registry=registry)
-        assert journal_tool.write_journal_raw(confirm=True, registry=registry) == ALREADY_WORDS
-        assert journal_tool.write_journal_raw(confirm=False, registry=registry) == ALREADY_WORDS
-        assert len(Journal(registry).entries("investigation", investigation)) == 1
-
-    def test_anonymous_is_refused_and_nothing_is_written(self, registry, investigation):
-        _exchange(registry)
+        journal_tool.propose_journal_entry(registry=registry)
+        _confirm(registry)
         self._ctx(inv=investigation)
-        assert journal_tool.write_journal_raw(confirm=True, registry=registry, author="").startswith("Sign in")
-        assert Journal(registry).entries("investigation", investigation) == []
+        assert journal_tool.propose_journal_entry(registry=registry) == ALREADY_WORDS
+        assert journal_tool.turn_drafts() == []
 
     def test_this_is_the_last_turn_never_the_proposal_or_the_request(self, registry, investigation):
         _exchange(registry, q="older question", a="older answer", compile_id=None)
         _exchange(registry)
         _exchange(registry, q="save this to the journal", a=PROPOSAL_WORDS, compile_id=None)
         self._ctx(inv=investigation)
-        journal_tool.write_journal_raw(confirm=True, registry=registry, author="u")
-        body = Journal(registry).entries("investigation", investigation)[0]["body"]
+        journal_tool.propose_journal_entry(registry=registry)
+        body = journal_tool.turn_drafts()[0]["shown"]["body"]
         assert f"Question: {QUESTION}" in body and "older question" not in body and "save this" not in body
 
     def test_the_confirmation_exchange_is_never_this(self, registry, investigation):
@@ -247,21 +256,27 @@ class TestTool:
         _exchange(registry, q="save this to the journal", a=PROPOSAL_WORDS, compile_id=None)
         _exchange(registry, q="yes", a="Done, I have put that in your journal for you.", compile_id=None)
         self._ctx(inv=investigation)
-        journal_tool.write_journal_raw(confirm=True, registry=registry)
-        body = Journal(registry).entries("investigation", investigation)[0]["body"]
+        journal_tool.propose_journal_entry(registry=registry)
+        body = journal_tool.turn_drafts()[0]["shown"]["body"]
         assert f"Question: {QUESTION}" in body and "Question: yes" not in body
 
     def test_no_investigation_says_so_and_writes_nothing(self, registry):
         _exchange(registry)
         self._ctx(inv=None)
-        for confirm in (False, True):
-            assert journal_tool.write_journal_raw(confirm=confirm, registry=registry) == \
-                "no investigation is open · choose one on the rail"
-        assert NO_INVESTIGATION == "no investigation is open · choose one on the rail"
+        assert journal_tool.propose_journal_entry(registry=registry) == NO_INVESTIGATION == \
+            "No investigation is chosen. Choose one under Investigation in the left panel, then ask again."
+
+    @pytest.mark.parametrize("words", [NO_INVESTIGATION, "no investigation is open · choose one on the rail"])
+    def test_a_turn_that_only_said_no_investigation_is_chosen_is_never_the_turn_to_add(self, registry, investigation, words):
+        _exchange(registry)
+        _exchange(registry, q="keep that for me", a=words, compile_id=None)
+        self._ctx(inv=investigation)
+        journal_tool.propose_journal_entry(registry=registry)
+        assert f"Question: {QUESTION}" in journal_tool.turn_drafts()[0]["shown"]["body"]
 
     def test_no_earlier_answer_says_so(self, registry, investigation):
         self._ctx(inv=investigation)
-        assert journal_tool.write_journal_raw(confirm=False, registry=registry) == NO_EARLIER_ANSWER
+        assert journal_tool.propose_journal_entry(registry=registry) == NO_EARLIER_ANSWER
 
     def test_another_persons_private_investigation_is_words_and_no_write(self, registry, monkeypatch):
         monkeypatch.setattr("resource_explorer.registry.current_user_id", lambda: "owner-a")
@@ -271,22 +286,22 @@ class TestTool:
         assert registry.get_investigation(slug) is None            # control: B cannot see it
         _exchange(registry)
         self._ctx(inv=slug)
-        for confirm in (False, True):
-            assert journal_tool.write_journal_raw(confirm=confirm, registry=registry) == NO_INVESTIGATION
-        assert journal_tool.turn_proposal() is None
+        assert journal_tool.propose_journal_entry(registry=registry) == NO_INVESTIGATION
+        assert journal_tool.turn_drafts() == []
         assert Journal(registry).entries("investigation", slug) == []
 
     def test_the_callers_own_private_investigation_works(self, registry, monkeypatch):
         slug = registry.create_investigation("My study", project_classification="PersonalProject")["slug"]
         _exchange(registry)
         self._ctx(inv=slug)
-        assert journal_tool.write_journal_raw(confirm=True, registry=registry) == "Added to the investigation journal."
+        assert journal_tool.propose_journal_entry(registry=registry) == PROPOSAL_WORDS
+        assert _confirm(registry)["written"] is True
 
     def test_a_shared_bucket_exchange_is_not_this_for_a_signed_in_caller(self, registry, investigation):
         registry.append_turn("s9", "user", "anon q", "x", user_id="", compile_id=None)
         registry.append_turn("s9", "assistant", "anon a", "x", user_id="", compile_id=None)
         self._ctx(session="s9", inv=investigation)
-        assert journal_tool.write_journal_raw(confirm=False, registry=registry) == NO_EARLIER_ANSWER
+        assert journal_tool.propose_journal_entry(registry=registry) == NO_EARLIER_ANSWER
 
     @pytest.mark.parametrize("q", ["save this to the journal", "Add that to the investigation journal", "put it in the journal",
                                    "add this to the journal", "journal this", "note this in the journal",
@@ -306,9 +321,8 @@ class TestTool:
     def test_other_questions_do_not(self, q):
         assert not journal_tool.is_journal_request(q)
 
-    def test_the_tool_binds_the_real_signature(self):
-        assert list(inspect.signature(journal_tool.write_journal_raw).parameters)[:2] == ["confirm", "note"]
-        mock.create_autospec(journal_tool.write_journal_raw, spec_set=True)(confirm=False, note="")
+    def test_the_tool_takes_no_argument(self):
+        assert journal_tool.write_journal.input_schema.model_json_schema().get("properties", {}) == {}
 
 
 class TestConversationAgentRouting:
@@ -323,7 +337,8 @@ class TestConversationAgentRouting:
         with mock.patch("resource_explorer.registry.ProjectRegistry", return_value=registry):
             words = agent.handle("save this to the journal")
         assert words == "Add this turn to the investigation journal? [Add] [Not now]"
-        assert agent._journal_proposal["investigation"] == investigation
+        [draft] = agent._turn_drafts
+        assert draft["kind"] == "journal" and draft["shown"]["investigation"] == investigation
 
     def test_the_a2a_agent_without_writes_is_not_routed(self):
         from resource_explorer.agents.conversation_agent import ConversationAgent
@@ -377,16 +392,20 @@ class TestRouteAndToolWriteTheSameRow:
         body = Journal(registry).entries("investigation", investigation)[0]["body"]
         assert "FORGED" not in body and f"Question: {QUESTION}" in body
 
-    def test_the_route_and_the_tool_write_identical_rows(self, client, registry, investigation, monkeypatch):
+    def test_the_route_and_a_confirmed_proposal_write_identical_rows(self, client, registry, investigation, monkeypatch):
         _exchange(registry)
         r = client.post(f"/api/journal/investigation/{investigation}/turn",
-                        json=self._body(registry, note="same note", confirm=True))
+                        json=self._body(registry, confirm=True))
         assert r.status_code == 200 and r.json()["written"] is True
-        # the tool by a second author, so the dedupe does not hide the comparison
+        # the proposal by a second person, so the dedupe does not hide the comparison
+        for role, text in (("user", QUESTION), ("assistant", ANSWER)):
+            registry.append_turn("s1", role, text, "docling_core", user_id="peterprofile2", compile_id="abcdef1234567890")
+        monkeypatch.setattr("resource_explorer.registry.current_user_id", lambda: "peterprofile2")
         journal_tool.set_journal_context("s1", investigation)
-        journal_tool.write_journal_raw(confirm=True, note="same note", registry=registry, author="peterprofile2")
+        journal_tool.propose_journal_entry(registry=registry)
+        _confirm(registry, "peterprofile2")
         a, b = sorted(Journal(registry).entries("investigation", investigation), key=lambda e: e["author"])
-        for key in ("body", "compile_id", "suggested_to", "turn", "note"):
+        for key in ("body", "compile_id", "suggested_to", "turn"):
             assert a[key] == b[key], key
         assert a["id"] != b["id"] and a["suggested_to"] == []
 

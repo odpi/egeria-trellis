@@ -46,6 +46,7 @@ EXTERNAL_BY_NAME = {("projects", "curate_commit"), ("projects", "promote_members
 
 #: Choice-like routes D0 does not record, each with its reason. The PR body lists them as uncovered.
 EXEMPT = {
+    ("databases", "publish_database_survey"): "retired: answers 410 and does nothing; the scoped commit records the choice",
     ("investigations", "relink_members"): "operational: re-points existing members after a rename, no person's choice",
     ("investigations", "sync_egeria_project"): "operational: reads the linked Egeria project back, nothing is chosen",
     ("work_lists", "enqueue_batch"): "a run of analyses over a list (a run, not a definition of the list)",

@@ -72,7 +72,6 @@
   "resource_explorer/web/routes/activity.py::update_rfa_action": 1,
   "resource_explorer/web/routes/activity.py::update_rfa_note": 1,
   "resource_explorer/web/routes/context.py::get_enrichment_analyses": 1,
-  "resource_explorer/web/routes/databases.py::publish_database_survey": 3,
   "resource_explorer/web/routes/doc_sources.py::add_doc_source": 1,
   "resource_explorer/web/routes/egeria.py::_lookup": 1,
   "resource_explorer/web/routes/egeria.py::get_survey_report": 2,

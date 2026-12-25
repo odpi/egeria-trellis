@@ -303,6 +303,14 @@ def _run_propose_quality_checks(db_entity, registry, scan_surveyed_at: str | Non
                        review_link=resource_explorer_url(db_entity.slug, "database"))
 
 
+def _run_glossary_term_suggestions(db_entity, registry, **_) -> dict:
+    """Suggest glossary terms for the stored columns (`glossary_terms.run`). Reads the glossary from Egeria, not the
+    database, so it takes no credential. A glossary that can't be read is a finding of the run, never a failed survey."""
+    from resource_explorer import glossary_terms
+
+    return {"step": glossary_terms.STEP_KEY, **glossary_terms.run("database", db_entity, registry)}
+
+
 def _run_run_quality_checks(
     db_entity, registry, db_user: str = "", db_pwd: str = "",
     scan_surveyed_at: str | None = None, **_,
@@ -871,6 +879,13 @@ DATABASE_STEP_REGISTRY: dict[str, StepInfo] = {
         },
         fetch_cost="none", compute_cost="low",
     ),
+    "glossary_term_suggestions": StepInfo(
+        "glossary_term_suggestions", None,
+        "Suggests glossary terms for the stored columns, from Egeria's glossary. Reads nothing from the database.",
+        [],
+        requires_context={"has_schema_inventory": "compares the columns a stored inventory names"},
+        fetch_cost="api", compute_cost="low",
+    ),
     "run_quality_checks": StepInfo(
         "run_quality_checks", None,
         "The accepted quality checks, run with the vendored Postgres SQL against the database.",
@@ -930,6 +945,7 @@ _ADAPTER = ResourceTypeAdapter(
         "postgres_value_profile": _run_postgres_value_profile,
         "propose_quality_checks": _run_propose_quality_checks,
         "run_quality_checks": _run_run_quality_checks,
+        "glossary_term_suggestions": _run_glossary_term_suggestions,
     },
     get_entity=_get_database_entity,
     publish=_publish,
@@ -1076,6 +1092,13 @@ _ADAPTER = ResourceTypeAdapter(
             ),
             "annotation_types": ["RequestForActionAnnotation", "ResourceMeasureAnnotation"],
         },
+        "glossary_term_suggestions": {
+            "description": (
+                "Compares column names, table names and matched data classes with the glossary terms Egeria holds. "
+                "Every suggestion waits for a person to confirm it in Curate; nothing is published or created in Egeria."
+            ),
+            "annotation_types": [],
+        },
         "run_quality_checks": {
             "description": (
                 "Runs the accepted quality checks with the vendored Postgres SQL, one aggregate SELECT per "
@@ -1165,6 +1188,7 @@ def _build_database_analysis_re_step_map() -> dict[str, list[str]]:
         "db_activity_signals": ["postgres_operations"],
         "db_resilience": ["postgres_operations"],
         "db_external_dependencies": ["postgres_operations"],
+        "db_server_profile": ["postgres_operations"],
         "data_class_match": ["postgres_column_profile"],
         "reference_data_match": ["postgres_column_profile"],
         "nested_column_profile": ["postgres_nested_columns"],
@@ -1178,6 +1202,7 @@ def _build_database_analysis_re_step_map() -> dict[str, list[str]]:
         # analysis that owns two steps: proposing is zero-fetch, running reads the tables).
         "value_profile": ["postgres_value_profile"],
         "quality_checks": ["propose_quality_checks", "run_quality_checks"],
+        "semantic_suggestions": ["glossary_term_suggestions"],
     }
     # Every db_derived-backed id, derived rather than hand-listed — see this
     # constant's own docstring above for the bug this specifically closes.
@@ -1187,6 +1212,16 @@ def _build_database_analysis_re_step_map() -> dict[str, list[str]]:
 
 
 DATABASE_ANALYSIS_RE_STEP_MAP: dict[str, list[str]] = _build_database_analysis_re_step_map()
+
+#: The steps that open no connection to the database, each with the scan whose stored rows it reads. What such a step can say
+#: is what that scan's login could see.
+STEPS_THAT_READ_STORED_RESULTS = {
+    "db_derived": "postgres_schema_and_stats",
+    "glossary_term_suggestions": "postgres_schema_and_stats",
+    "propose_quality_checks": "postgres_value_profile",
+    # The installed library steps, over the stored tables, columns and table activity.
+    **dict.fromkeys(("change_rates", "database_staleness", "hub_tables", "statistics_freshness"), "postgres_schema_and_stats"),
+}
 
 
 # ── Results reading — the database equivalent of repo_survey_definition_
@@ -2745,6 +2780,41 @@ def _db_activity_signals_headline(registry, slug: str) -> dict | None:
     return {"label": label, "status": "info"}
 
 
+def _db_server_profile_results(registry, slug: str) -> dict:
+    """The engine, its version and the extensions installed in this database (Q-0064), from the newest survey's operations
+    step. {} until a survey has read the version: extensions alone (an older survey) do not answer it."""
+    version = _operations_section_reader("server_version")(registry, slug)
+    if not version or version.get("state"):
+        return version
+    deps = _operations_section_reader("external_dependencies")(registry, slug)
+    failed = (deps.get("_errors") or {}).get("extensions")
+    out = {**version, "extensions": None if failed or "extensions" not in deps else deps["extensions"]}
+    if failed:
+        out["_errors"] = {**(version.get("_errors") or {}), "extensions": failed}
+    return out
+
+
+def _db_server_profile_headline(registry, slug: str) -> dict | None:
+    value = _db_server_profile_results(registry, slug)
+    if not value:
+        return None
+    unsupported = _not_supported_headline(value, "The server's version")
+    if unsupported:
+        return unsupported
+    if not value.get("version"):
+        return _collection_failed_headline(value.get("_errors") or {"version": "not read"})
+    extensions = value["extensions"]
+    if extensions is None:
+        words = "The installed extensions could not be read."
+    elif not extensions:
+        words = "No extensions installed."
+    else:
+        words = f"{_n(len(extensions), 'extension')} installed: " + ", ".join(
+            f"{e.get('extname')} {e.get('extversion') or ''}".strip() for e in extensions) + "."
+    return {"label": f"{value['engine']} {value['version']}. {words} Whether this version is still supported is not checked.",
+            "status": "info"}
+
+
 def _db_external_dependencies_headline(registry, slug: str) -> dict | None:
     """Every field `get_external_dependencies()` returns is a list, so
     `scalarMeasures()` — which skips list/object values by design — can
@@ -3117,6 +3187,18 @@ def _format_bytes(n: int) -> str:
     return format_bytes(n, bytes_word="bytes")
 
 
+def _glossary_terms_results(registry, slug: str) -> dict:
+    from resource_explorer import glossary_terms
+
+    return glossary_terms.results(registry, "database", slug)
+
+
+def _glossary_terms_headline(registry, slug: str) -> dict | None:
+    from resource_explorer import glossary_terms
+
+    return glossary_terms.headline(registry, "database", slug)
+
+
 DATABASE_ANALYSIS_RESULTS_MAP: dict[str, tuple] = {
     "schema_inventory": (_schema_inventory_results, None),
     "row_count_snapshot": (_row_count_snapshot_results, None),
@@ -3124,6 +3206,7 @@ DATABASE_ANALYSIS_RESULTS_MAP: dict[str, tuple] = {
     "db_activity_signals": (_operations_section_reader("activity_signals"), None),
     "db_resilience": (_operations_section_reader("resilience"), None),
     "db_external_dependencies": (_operations_section_reader("external_dependencies"), None),
+    "db_server_profile": (_db_server_profile_results, None),
     "db_classification": (_db_derived_field_reader("db_classification"), None),
     "db_relationship_graph": (_db_derived_field_reader("db_relationship_graph"), None),
     "grain_determination": (_db_derived_field_reader("grain_determination"), None),
@@ -3155,6 +3238,7 @@ DATABASE_ANALYSIS_RESULTS_MAP: dict[str, tuple] = {
     # the latest database_quality_proposals.
     "value_profile": (_value_profile_results, None),
     "quality_checks": (_quality_checks_results, None),
+    "semantic_suggestions": (_glossary_terms_results, None),
 }
 
 #: Headline readers (Tier 1 stat tiles) — an additional, optional
@@ -3187,12 +3271,14 @@ DATABASE_ANALYSIS_RESULTS_MAP: dict[str, tuple] = {
 #: docstring for why relaying `explanation` verbatim is the right choice
 #: here rather than a bespoke per-field summary.
 DATABASE_ANALYSIS_HEADLINE_MAP: dict = {
+    "semantic_suggestions": _glossary_terms_headline,
     "schema_inventory": _schema_inventory_headline,
     "database_owner": _database_owner_headline,
     "row_count_snapshot": _row_count_snapshot_headline,
     "db_resilience": _db_resilience_headline,
     "db_activity_signals": _db_activity_signals_headline,
     "db_external_dependencies": _db_external_dependencies_headline,
+    "db_server_profile": _db_server_profile_headline,
     "privilege_audit": _db_privilege_audit_headline,
     "db_classification": _db_derived_explanation_headline("db_classification"),
     "db_relationship_graph": _db_derived_explanation_headline("db_relationship_graph"),

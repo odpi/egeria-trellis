@@ -26,15 +26,18 @@ import {
   getCatalogueScope, setCatalogueDepth, setCatalogueNode, confirmCatalogueNode,
   overrideCatalogueNode, clearCatalogueNode, redeclareCatalogueScope,
   setCatalogueNodes, getCatalogueCommitPreview,
-  postCatalogueCommit, getCatalogueCommitRecord, getCatalogueLatestCommit, postCatalogueReadBack, postCatalogueReanchor,
+  postCatalogueCommit, getCatalogueSavedItems, getCatalogueCommitRecord, getCatalogueLatestCommit, postCatalogueReadBack, postCatalogueReanchor,
 } from '/static/re-api.js';
-import { inPageConfirm } from '/static/next/confirm-dialog.js';
+import { inPageConfirm, inPageNotice } from '/static/next/confirm-dialog.js';
 import { shortGuid } from '/static/next/guid-label.js';
-import { state, esc } from '/static/next/app.js';
+import { state, esc, openContext } from '/static/next/app.js';
+import { detailsLink } from '/static/next/details-link.js';
 import { contentsChosen, contentsUndecided } from '/static/next/stages/curate-counts.js';
 import { setCommitLine, commitLineFromRecord } from '/static/next/stages/curate-tabs.js';
 import { glyphSpan, stateEntry } from '/static/next/glyphs.js';
 import { cue } from '/static/next/stages/repo-manifest.js';
+import { matchAgainHtml } from '/static/next/stages/match-again.js';
+import { goesOutHtml } from '/static/next/stages/publish.js';
 import { SCOPE_COLS, MANIFEST_COLS } from '/static/next/stages/scope-columns.js';
 import { cellStyle, handleHtml, innerStyle, headCellStyle, attachColumnResize } from '/static/trellis-ui/colresize.js';
 import { savedLine, stamp } from '/static/next/format.js';
@@ -88,6 +91,14 @@ const needsYou = (node, commit) => {
 export function setSavedNoteMs(ms) { savedNoteMs = ms; }
 /** The last commit pressed on this pane, kept so its steps survive the re-draw that follows it. */
 let commitUi = null;
+/** A press being sent: `{ slug, words }`. The server reads Egeria again before it answers, so the panel can be redrawn
+ *  meanwhile (leaving and coming back, a choice): whichever panel is on screen says "sending…" and takes the answer. */
+let pressing = null;
+/** The last press's refusal, `{ slug, status, message }`: kept beside the button until the next press or choice. */
+let pressFailed = null;
+/** The panel on screen: `{ slug, host, sent(out), failed() }`. The press answers this one, not the one it was pressed on. */
+let livePanel = null;
+const livePanelFor = (slug) => (livePanel && livePanel.slug === slug && !stale(livePanel.host, slug) ? livePanel : null);
 /** How long between reads of a running commit's record (a test shortens it). */
 let commitPollMs = 2000;
 export function setCommitPollMs(ms) { commitPollMs = ms; }
@@ -108,7 +119,7 @@ export function setPreviewDebounceMs(ms) { previewDebounceMs = ms; }
 let pv = { slug: '', seq: 0, run: null, next: null, settle: false };
 /** Something this page did may change what a commit would do: the next preview is read again. `settle` waits for the
  *  clicks to stop first (a choice); a commit or a read-back is one event, read again at once. */
-function previewChanged(slug, settle = true) { if (pv.slug === slug) { pv.seq += 1; pv.settle = settle; } }
+function previewChanged(slug, settle = true) { if (pressFailed && pressFailed.slug === slug) pressFailed = null; if (pv.slug === slug) { pv.seq += 1; pv.settle = settle; } }
 function previewFor(slug) {
   if (pv.slug !== slug) pv = { slug, seq: 0, run: null, next: null, settle: false };
   const cur = pv;
@@ -135,7 +146,7 @@ function previewFor(slug) {
 }
 
 /** Forget which schemas were expanded or ticked (another database, or a fresh pane). */
-export function resetScopeUi() { pv = { slug: '', seq: 0, run: null, next: null, settle: false }; commitUi = null; resumed = null; resumeFor = null; if (pageWatchStop) { pageWatchStop(); pageWatchStop = null; } savedNotes.clear(); pendingRows.clear(); flashRows.clear(); bulkBusy = false; openSchemas.clear(); selected.clear(); selectedTables.clear(); filterText = ''; openFor = ''; sectionOpen = null; commitUi = null; }
+export function resetScopeUi() { refreshChoice = null; pressing = null; pressFailed = null; livePanel = null; pv = { slug: '', seq: 0, run: null, next: null, settle: false }; commitUi = null; resumed = null; resumeFor = null; if (pageWatchStop) { pageWatchStop(); pageWatchStop = null; } savedNotes.clear(); pendingRows.clear(); flashRows.clear(); bulkBusy = false; openSchemas.clear(); selected.clear(); selectedTables.clear(); filterText = ''; openFor = ''; sectionOpen = null; commitUi = null; }
 
 /** Whether the commit panel may read Egeria now. The tabbed pane sets this to "Contents is showing"; the default
  *  (always) is the pane as it has always been. */
@@ -313,7 +324,7 @@ function proposalControls(node, me) {
 
 /** The sentence one gesture away: a disclosure (touch) and the cell's title (hover). */
 const moreHtml = (sentence) => (sentence
-  ? ` <details data-scope-details class="inline text-provenance text-ink-muted"><summary class="inline cursor-pointer">details</summary> ${esc(sentence)}</details>` : '');
+  ? ` <details data-scope-details class="inline text-provenance text-ink-muted">${detailsLink()} ${esc(sentence)}</details>` : '');
 const tagHtml = (kind, text) => `<span data-scope-tag="${kind}" class="border border-rule-strong px-[4px] text-provenance text-ink">${esc(text)}</span>`;
 const who = (by) => (by && by === whoAmI() ? 'you' : by);
 
@@ -333,7 +344,7 @@ function blockedMarkHtml(node, commit) {
   if (node.kind !== 'schema' || node.effective !== 'leave_out') return '';
   const st = ((commit || {}).schemas || {})[node.name];
   if (!st || !CATALOGED.includes(st.state)) return '';
-  return `<div data-scope-blocked class="text-provenance font-semibold text-ink" title="${esc(ISSUE_117_TITLE)}"><span aria-hidden="true">⛔</span> kept · not sent <details data-scope-details class="inline text-provenance text-ink-muted font-normal"><summary class="inline cursor-pointer">why</summary> ${esc(ISSUE_117_TITLE)}</details></div>`;
+  return `<div data-scope-blocked class="text-provenance font-semibold text-ink" title="${esc(ISSUE_117_TITLE)}"><span aria-hidden="true">⛔</span> kept · not sent <details data-scope-details class="inline text-provenance text-ink-muted font-normal">${detailsLink('why')} ${esc(ISSUE_117_TITLE)}</details></div>`;
 }
 
 /** "saved · you · just now" in the cell that was pressed, for a few seconds; the full sentence rides
@@ -769,7 +780,7 @@ export function scopeSectionHtml(view, me, status = '', open = scopeStartsOpen(v
     ${me ? '' : `<div data-scope-signed-out class="mb-s1 text-caveat text-ink-muted">You can read the scope as it stands. ${esc(signInReason)}.</div>`}
     ${nsLine}
     ${depthLineHtml(view, me)}
-    <div data-scope-tree-header class="mb-s1 text-provenance text-ink-muted">${element} · ${esc(treeSourceText(view))}</div>
+    <div data-scope-tree-header class="mb-s1 text-provenance text-ink-muted">${element} · ${esc(treeSourceText(view))} · times are UTC</div>
     <div data-scope-activity-rule class="mb-s1 text-provenance text-ink-muted">activity comes from the cumulative write counters since their last reset: dormant means 0 writes in at least ${esc(String(view.dormancy_days || 90))} days of evidence, and “can't tell” proposes nothing</div>
     ${activitySummaryHtml(view)}
     ${(view.suggested_rules || []).map((r) => `<div data-scope-suggested-rule class="mb-s1 text-caveat text-ink-muted">${esc(r.text)}</div>`).join('')}
@@ -788,21 +799,7 @@ export function scopeSectionHtml(view, me, status = '', open = scopeStartsOpen(v
 export function lessOftenHtml(baseline = '') {
   return `<details data-scope-less-often class="mt-s2 text-caveat"${baseline ? '' : ' hidden'}>
       <summary class="cursor-pointer text-provenance text-ink-muted">less often ▸ <span data-less-often-words>${baseline ? 'start a new baseline' : ''}</span></summary>
-      ${baseline}<div data-less-often-reinclude></div></details>`;
-}
-
-/** Put the commit's Re-include rows (S19) on the "less often" line, and say what that line holds. Returns the slot. */
-function placeReinclude(el, preview, me) {
-  const fold = el.querySelector('[data-scope-less-often]');
-  const slot = el.querySelector('[data-less-often-reinclude]');
-  if (!fold || !slot) return null;
-  const rows = reincludeRowsHtml(preview, me);
-  slot.innerHTML = rows;
-  const n = (preview.needs_confirmation || []).length;
-  const words = [el.querySelector('[data-scope-redeclare]') ? 'start a new baseline' : '', n ? `${n} to re-include` : ''].filter(Boolean);
-  fold.querySelector('[data-less-often-words]').textContent = words.join(' · ');
-  fold.hidden = !words.length;
-  return slot;
+      ${baseline}</details>`;
 }
 
 /* ── wiring ──────────────────────────────────────────────────────────── */
@@ -826,13 +823,15 @@ const STEP_LABEL = {
   publish_elements: 'Publish elements', zone_membership: 'Zone membership',
   owner: 'Set owner', schema_targets: 'Attach schemas', leave_outs: 'Leave outs',
   survey_report: 'Survey report', survey: 'Egeria survey', refresh: 'Refresh cataloger',
-  read_back: 'Read back',
+  data_values: 'Data-class matches', glossary_terms: 'Glossary terms', saved_items: 'Saved items', read_back: 'Read back',
 };
-const STEP_GLYPH = { done: 'catalogued', failed: 'catalogue_failed', running: 'queued', pending: 'queued', submitted: 'queued', requested: 'queued', [NEEDS_READ_BACK]: 'archived' };
+/** `single_publish.PARTLY_SENT`: the publish worked and an item saved on the page did not go. It leads with its words. */
+export const PARTLY_SENT = 'partly sent';
+const STEP_GLYPH = { done: 'catalogued', failed: 'catalogue_failed', running: 'queued', pending: 'queued', submitted: 'queued', requested: 'queued', [NEEDS_READ_BACK]: 'archived', [PARTLY_SENT]: 'catalogue_failed' };
 
 /** Egeria's long tail (the `* Context:` block) folded under "details": the row reads its first sentence. */
 const detailsHtml = (more, attr) => (more
-  ? ` <details ${attr} class="inline text-provenance text-ink-muted"><summary class="inline cursor-pointer">details</summary><div class="whitespace-pre-wrap break-words">${esc(more)}</div></details>` : '');
+  ? ` <details ${attr} class="inline text-provenance text-ink-muted">${detailsLink()}<div class="whitespace-pre-wrap break-words">${esc(more)}</div></details>` : '');
 
 /** How long a real database survey takes (measured on coco_pharma: 15 min for 2 schemas, 22 min for 3). */
 const SURVEY_TYPICAL = 'usually takes about 15-25 minutes';
@@ -848,6 +847,15 @@ const scopeClock = {
 export function setScopeClock(c) { Object.assign(scopeClock, c); }
 
 /** The step now being worked on: the one running, else the first still waiting or submitted. */
+/** "4 done, 6 not needed, 1 skipped": every step in one count, as the server's activity line counts them (`steps_words`). */
+export function stepsWords(steps) {
+  const order = ['done', 'not needed', 'skipped', 'failed'];
+  const n = {};
+  (steps || []).forEach((s) => { const w = stateWord(s); n[w] = (n[w] || 0) + 1; });
+  return [...order, ...Object.keys(n).filter((w) => !order.includes(w))].filter((w) => n[w]).map((w) => `${n[w]} ${w}`).join(', ');
+}
+const stateWord = (s) => (s.state === 'skipped' && s.not_needed ? 'not needed' : s.state || 'pending');
+
 const currentStep = (rec) => {
   const steps = rec.steps || [];
   return steps.find((st) => st.state === 'running') || steps.find((st) => ['pending', 'submitted', 'requested'].includes(st.state)) || null;
@@ -867,11 +875,33 @@ function surveyRunningHtml(rec, st) {
     · <span data-scope-checking-every>checking every ${SURVEY_CHECK_S} s</span></div>`;
 }
 
+/** How long Egeria's last refresh took, in words; '' when no publish has measured one. */
+export const lastRefreshWords = (s) => (Number(s) > 0
+  ? `the last refresh took about ${s < 60 ? `${Math.max(5, Math.round(s / 5) * 5)} seconds` : s < 115 ? `${Math.round(s / 10) * 10} seconds` : `${Math.round(s / 60)} minutes`}` : '');
+
+/** Beside the tick box: what the refresh covers, how long the last one took when known, and what happens without it. */
+const refreshHelp = (s) => `Egeria refreshes everything it catalogs${lastRefreshWords(s) ? `; ${lastRefreshWords(s)}` : ''}. Without this, the tables and columns arrive on Egeria's next regular refresh.`;
+
+const REFRESH_NOT_NEEDED = 'not needed: Egeria already has these schemas. Tick it if you have added tables.';
+
+/** The person's own tick, kept over a redraw until their publish is queued; else ticked unless the server says that Egeria
+ *  has already built every chosen schema. */
+let refreshChoice = null;
+const refreshTicked = (preview) => (refreshChoice && refreshChoice.slug === openFor ? refreshChoice.on : preview.refresh_needed !== false);
+
+/** The refresh step while it runs: what Egeria is doing, how long it took last time when that is known, and that the page
+ *  can be left (the publish runs on the server, and the page shows its newest one on return). */
+function refreshRunningHtml(lastS) {
+  const last = lastRefreshWords(lastS);
+  return `<div data-scope-step-hint data-scope-refresh-hint class="text-provenance text-ink">Egeria is refreshing all the databases and schemas it catalogs, not only this one.${
+    last ? ` ${last.charAt(0).toUpperCase()}${last.slice(1)}.` : ''} You can leave this page: the publish carries on.</div>`;
+}
+
 /** The steps of the curation record as a numbered list: one line each (number, glyph, two-word label,
  *  state word); the running step in normal weight and the rest muted; a failed step gets a left-edge
  *  rule and its first sentence at once; every other sentence is behind "details". The state words and
  *  details are the record's, which the server writes from rows, never a guess. */
-export function commitStepsHtml(rec) {
+export function commitStepsHtml(rec, { lastRefreshS = null } = {}) {
   if (!rec) return '';
   const steps = rec.steps || [];
   const cur = currentStep(rec);
@@ -879,16 +909,21 @@ export function commitStepsHtml(rec) {
   const idx = cur ? steps.indexOf(cur) + 1 : steps.length;
   const head = cur
     ? `Publish · commit ${esc(String(rec.id || '').slice(0, 8))} · step ${idx} of ${steps.length} · running: ${esc(STEP_LABEL[cur.name] || cur.name)} · ${nFailed} failed`
-    : `Publish · commit ${esc(String(rec.id || '').slice(0, 8))} · ${steps.length} of ${steps.length} steps · ${esc(rec.state || '')} · ${nFailed} failed`;
+    : `Publish · commit ${esc(String(rec.id || '').slice(0, 8))} · ${esc(rec.state || '')} · ${steps.length} steps: ${esc(stepsWords(steps))}${nFailed ? '' : ' · 0 failed'}`;
   // The step line already says its state; a detail that starts with the same word would say it twice.
   const bare = (st) => String(st.detail || '').replace(new RegExp(`^${String(st.state).replace(/[^a-z_]/gi, '')} · `, 'i'), '');
   const rows = steps.map((st, i) => {
-    const failed = st.state === 'failed' || st.state === NEEDS_READ_BACK;   // both lead with their first sentence
+    const failed = st.state === 'failed' || st.state === NEEDS_READ_BACK || st.state === PARTLY_SENT;   // each leads with their first sentence
     const running = st === cur;
-    const first = failed ? ` <span data-scope-step-first>${esc(bare(st))}</span>` : (bare(st) ? moreHtml(bare(st)) : '');
-    const hint = running && st.name === 'survey' && st.state === 'submitted' ? surveyRunningHtml(rec, st) : '';
+    // A step skipped for want of something says what on its own line; one with nothing to do keeps its reason in the fold.
+    const lacked = st.state === 'skipped' && !st.not_needed && bare(st);
+    const first = failed ? ` <span data-scope-step-first>${esc(bare(st))}</span>` : lacked
+      ? `: <span data-scope-step-why>${esc(bare(st))}</span>${st.name === 'owner' ? ' · <button type="button" data-goto-context class="cursor-pointer bg-transparent p-0 text-accent-ink underline">Context ›</button>' : ''}`
+      : (bare(st) ? moreHtml(bare(st)) : '');
+    const hint = running && st.name === 'survey' && st.state === 'submitted' ? surveyRunningHtml(rec, st)
+      : running && st.name === 'refresh' && st.state === 'running' ? refreshRunningHtml(lastRefreshS) : '';
     return `<li data-scope-commit-step="${esc(st.name)}" data-state="${esc(st.state)}" class="${failed ? 'border-l-[3px] border-l-ink pl-[4px] text-ink' : running ? 'text-ink' : 'text-ink-muted'} text-provenance">
-      <span class="tnum">${i + 1}.</span> ${STEP_GLYPH[st.state] ? `${glyphSpan(STEP_GLYPH[st.state])} ` : ''}${esc(STEP_LABEL[st.name] || st.name)} · ${esc(st.state)}${first}${detailsHtml(st.more, 'data-scope-step-details')}${hint}</li>`;
+      <span class="tnum">${i + 1}.</span> ${STEP_GLYPH[st.state] ? `${glyphSpan(STEP_GLYPH[st.state])} ` : ''}${esc(STEP_LABEL[st.name] || st.name)} · ${esc(stateWord(st))}${first}${st.name === 'data_values' ? matchAgainHtml(st.detail) : ''}${detailsHtml(st.more, 'data-scope-step-details')}${hint}</li>`;
   }).join('');
   return `<div data-scope-commit-steps class="mt-s1"><div data-scope-steps-head class="text-caveat text-ink">${head}</div><ol class="list-none pl-0">${rows}</ol></div>`;
 }
@@ -906,7 +941,7 @@ function manifestTableHtml(preview, view, notes = '') {
   const forms = (r) => (r.form === 'soft_delete' ? 'will delete' : r.form === 'archive' ? 'will archive' : r.form === 'cannot_check' ? 'not committed' : r.form === 'in_use' ? 'not committed' : r.form === 'not_permitted' ? 'not permitted' : 'nothing to change');
   const row = (id, who, what, howMany, when, more = '') => `<div role="row" data-scope-manifest-row="${id}" class="flex items-start gap-s2 text-ink">
     <div role="cell" class="break-words font-semibold" style="${ms('who')}">${who}</div>
-    <div role="cell" class="break-words" style="${ms('what')}">${what}${more ? `<details data-scope-details class="block text-provenance text-ink-muted"><summary class="inline cursor-pointer">details</summary>${more}</details>` : ''}</div>
+    <div role="cell" class="break-words" style="${ms('what')}">${what}${more ? `<details data-scope-details class="block text-provenance text-ink-muted">${detailsLink()}${more}</details>` : ''}</div>
     <div role="cell" class="tnum break-words" style="${ms('many')}">${howMany}</div><div role="cell" class="break-words text-ink-muted" style="${ms('when')}">${when}</div></div>`;
   const hc = (key, label) => `<div role="columnheader" class="shrink-0" style="${ms(key)};${headCellStyle(MANIFEST_COLS, key)}" title="${esc(label || key)}">${esc(label)}${handleHtml(MANIFEST_COLS, key, label || 'row label')}</div>`;
   // notes under the rows, inside the table: one full-width cell each
@@ -943,7 +978,7 @@ export function lastCommitHtml(latest) {
     : rec.state === 'failed' ? `failed${nFailed ? ` · ${nFailed} step${nFailed === 1 ? '' : 's'} failed` : ''}` : esc(rec.state || 'done');
   return `<div data-scope-last-commit class="mt-s1 text-provenance text-ink-muted">
     <span data-scope-last-commit-line>last commit ${esc(String(rec.id || '').slice(0, 8))} · ${esc(`${md(when)} ${hm(when)}`.trim())} · ${outcome}</span>
-    <details class="inline"><summary class="inline cursor-pointer text-accent-ink underline">show steps</summary>${commitStepsHtml(rec)}</details></div>`;
+    <details class="inline">${detailsLink('show steps')}${commitStepsHtml(rec)}</details></div>`;
 }
 
 /** What pressing Catalog would do: the manifest table with the button at its top right, anything that
@@ -954,9 +989,7 @@ export function commitPanelHtml(preview, me, ui, declared = true, view = null) {
   const refused = (preview.refused || []).map((r) => `<div data-scope-refused="${esc(r.schema)}" class="text-ink">${glyphSpan('human')} ${esc(r.text)}</div>`).join('');
   // S19 (owner ruling 2026-10-14): an archived element is never re-included silently. Its row is a cue and a short
   // word (the sentence on hover) and a Re-include control that re-submits the press naming the archived GUID.
-  // T71-6 S4: the Re-include presses are on the "less often" line (placeReinclude); the manifest still says, in words,
-  // that the press would re-include them only on confirmation.
-  const reinclude = reincludeNoteHtml(preview);
+  const reinclude = reincludeRowsHtml(preview, me);
   const collisions = (preview.all_refused ? [] : preview.collisions || []).map((c) => `<div data-scope-collision-line class="text-right text-ink">${esc(c.text)}</div>`).join('');
   // Brief Z2: a part the person may not change is a cue and a short word; the reason is on demand (hover).
   const notPermitted = (preview.not_permitted || []).map((r) => `<div data-scope-not-permitted="${esc(r.schema)}" data-write="${esc(r.write || '')}" class="text-ink">${cue('no_access', 'not permitted', r.reason)} ${esc(r.schema)}</div>`).join('');
@@ -979,26 +1012,33 @@ export function commitPanelHtml(preview, me, ui, declared = true, view = null) {
         <button type="button" data-scope-commit-btn ${off ? dis(reason) : ''} class="rounded-sm border border-accent bg-accent px-s3 py-[6px] text-resource font-semibold text-chrome ${off ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}">${esc(preview.button || 'Publish')}</button>
         ${off ? `<span data-scope-commit-why class="text-right text-caveat text-ink">⚠ ${esc(reason)}</span>` : ''}
         ${collisions}${blockers}${alsoBlocked}
-        <label class="flex min-w-0 max-w-full cursor-pointer items-start gap-[4px] break-words text-right text-caveat text-ink"><input type="checkbox" data-scope-refresh-now checked ${me ? '' : 'disabled'}> refresh Egeria's cataloger now (about 16 s; RE never restarts a connector)</label>
+        <label class="flex min-w-0 max-w-full cursor-pointer items-start gap-[4px] break-words text-right text-caveat text-ink"><input type="checkbox" data-scope-refresh-now ${refreshTicked(preview) ? 'checked' : ''} ${me ? '' : 'disabled'}> <span>refresh Egeria's cataloger now<span data-scope-refresh-help class="block text-provenance text-ink-muted">${preview.refresh_needed === false ? REFRESH_NOT_NEEDED : refreshHelp(preview.last_refresh_s)}</span></span></label>
+        ${surveyAgainHtml(preview, me)}
       </div>
     </div>
+    <div class="mt-s1 text-caveat" data-scope-goes-out></div>
     ${sent}
-    ${commitStepsHtml(ui && ui.rec)}
+    ${commitStepsHtml(ui && ui.rec, { lastRefreshS: preview.last_refresh_s })}
     ${ui && ui.last ? lastCommitHtml(ui.last) : ''}
     <div class="mt-s1 text-caveat"><button type="button" data-scope-read-back ${me ? '' : dis(signInReason)} class="${me ? 'cursor-pointer text-accent-ink underline' : 'opacity-60 text-ink-muted'} bg-transparent p-0">Read Egeria again</button></div>
     <div data-scope-commit-status class="mt-s1 text-provenance text-ink-muted"></div>
   </div>`;
 }
 
-/** S19: one row per archived element the press would re-include: the archived cue with `archived · <date>`, the
- *  sentence ("archived in Egeria · <date> · re-including creates a new element; the archived record stays") on hover,
- *  and a Re-include control carrying the archived GUID it confirms. Signed out, the control is off and says why. */
-export function reincludeNoteHtml(preview) {
-  return (preview.needs_confirmation || []).map((r) => `<div data-scope-reinclude-note="${esc(r.name || '')}" class="text-ink">${cue('archived', r.words || 'archived', r.text)} ${esc(r.name || 'the database')} <span class="text-provenance text-ink-muted">· re-included only on confirmation: Re-include is under “less often”</span></div>`).join('');
+/** Offered only when Egeria's last survey of exactly these schemas is known to have finished: the press leaves the survey
+ *  out unless this is ticked. */
+export function surveyAgainHtml(preview, me) {
+  const at = (preview.survey || {}).finished_at;
+  if (!at) return '';
+  return `<label class="flex min-w-0 max-w-full cursor-pointer items-start gap-[4px] break-words text-right text-caveat text-ink"><input type="checkbox" data-scope-survey-again ${me ? '' : 'disabled'}> run Egeria's survey again (the one started ${esc(String(at).slice(0, 16).replace('T', ' '))} for these schemas has finished)</label>`;
 }
 
+/** S19: one row per archived element the press would re-include, in the commit panel itself, beside what the press does
+ *  (it was on the folded "less often" line, where nobody who had chosen the schema again found it): the archived cue with
+ *  `archived \u00b7 <date>`, the sentence on hover, what is needed, and a Re-include control carrying the archived GUID it
+ *  confirms. Signed out, the control is off and says why. */
 export function reincludeRowsHtml(preview, me) {
-  return (preview.needs_confirmation || []).map((r) => `<div data-scope-reinclude="${esc(r.name || '')}" data-node="${esc(r.node)}" class="text-ink">${cue('archived', r.words || 'archived', r.text)} ${esc(r.name || 'the database')} <button type="button" data-scope-reinclude-btn data-node="${esc(r.node)}" data-name="${esc(r.name || '')}" data-archived-guid="${esc(r.archived_guid)}" title="${esc(me ? r.text : signInReason)}" ${me ? '' : 'disabled'} class="cursor-pointer bg-transparent p-0 text-accent-ink underline disabled:cursor-not-allowed disabled:opacity-50">Re-include</button></div>`).join('');
+  return (preview.needs_confirmation || []).map((r) => `<div data-scope-reinclude="${esc(r.name || '')}" data-node="${esc(r.node)}" class="text-ink">${cue('archived', r.words || 'archived', r.text)} ${esc(r.name || 'the database')} <span class="text-provenance text-ink-muted">· chosen again, and not sent until you confirm it:</span> <button type="button" data-scope-reinclude-btn data-node="${esc(r.node)}" data-name="${esc(r.name || '')}" data-archived-guid="${esc(r.archived_guid)}" title="${esc(me ? r.text : signInReason)}" ${me ? '' : 'disabled'} class="cursor-pointer bg-transparent p-0 text-accent-ink underline disabled:cursor-not-allowed disabled:opacity-50">Re-include</button></div>`).join('');
 }
 
 /** Column widths of the commit table: wired on the table's own scroll host, which is new with
@@ -1035,7 +1075,7 @@ export function commitWhyNot(preview, declared = true) {
 function commitSummary(rec) {
   const c = {};
   (rec.steps || []).forEach((st) => { c[st.state] = (c[st.state] || 0) + 1; });
-  const bits = ['done', 'submitted', 'requested', 'failed', 'skipped'].filter((k) => c[k]).map((k) => `${c[k]} ${k}`);
+  const bits = ['done', 'submitted', 'requested', 'failed', PARTLY_SENT, 'skipped'].filter((k) => c[k]).map((k) => `${c[k]} ${k}`);
   return `commit ${String(rec.id || '').slice(0, 8)} ${rec.state}: ${bits.join(' · ')}`;
 }
 
@@ -1044,19 +1084,47 @@ const stepSig = (rec) => (rec && rec.steps ? rec.steps.map((st) => `${st.name}=$
 const surveyOpen = (rec) => !!(rec && (rec.steps || []).some((st) => st.name === 'survey' && st.state === 'submitted'));
 
 /** While the preview is read: the Publish control is there, off, saying why; the choices above are already saved. */
-export function commitCheckingHtml() {
-  const why = 'checking what a commit would do…';
+export function commitCheckingHtml(sending = '') {
+  const why = sending || 'checking what a commit would do…';
   return `<div data-scope-commit-loading class="flex flex-wrap items-start justify-between gap-s3">
     <div class="min-w-0 flex-1 text-provenance text-ink-muted" data-scope-commit-checking>Checking what a commit would do: this reads Egeria and writes nothing. Your choices are saved already.</div>
     <div class="flex shrink-0 flex-col items-end gap-s1" style="width:260px">
-      <button type="button" data-scope-commit-btn disabled aria-disabled="true" title="${esc(why)}" class="cursor-not-allowed rounded-sm border border-accent bg-accent px-s3 py-[6px] text-resource font-semibold text-chrome opacity-50">Publish</button>
+      <button type="button" data-scope-commit-btn disabled aria-disabled="true" title="${esc(why)}" class="cursor-not-allowed rounded-sm border border-accent bg-accent px-s3 py-[6px] text-resource font-semibold text-chrome opacity-50">${sending ? 'sending…' : 'Publish'}</button>
       <span data-scope-commit-why class="text-right text-caveat text-ink">${esc(why)}</span></div></div>`;
+}
+
+/** What a press that was not accepted says: a title for the pop-up, and the line kept beside the button. With no answer,
+ *  or a server error, whether it was queued is not known, and the words say so. */
+export function pressFailedWords({ status, message }) {
+  const refused = status >= 400 && status < 500;
+  return refused
+    ? { title: 'Not published', line: `not published · ${message}`, more: message }
+    : { title: 'Publish did not finish', line: `did not finish · ${message}`, more: `${message}\n\nIt may still have been queued. Reload the page to see the last Publish.` };
+}
+
+/** What is saved on the page and goes with the press, read from RE's own rows when the panel is drawn and again when a
+ *  Curate band is redrawn after a save ('re:saved-items'). A read that fails says so; it never stops the panel. */
+let savedItemsListener = null;
+async function paintSavedItems(host, slug, me) {
+  const paint = async () => {
+    const at = host.querySelector('[data-scope-goes-out]');
+    if (!at) return;
+    let html;
+    try { html = goesOutHtml(me ? await getCatalogueSavedItems(slug) : {}); }
+    catch (err) { html = `<div class="text-provenance text-state-warn">could not be read: ${esc(err.message)}</div>`; }
+    if (at.isConnected) at.innerHTML = `<span class="text-ink-muted">saved on this page</span>${html}`;
+  };
+  const doc = host.ownerDocument;
+  if (savedItemsListener) savedItemsListener.doc.removeEventListener('re:saved-items', savedItemsListener.fn);
+  savedItemsListener = { doc, fn: (ev) => { if (ev.detail && ev.detail.slug === slug && host.isConnected) paint(); } };
+  doc.addEventListener('re:saved-items', savedItemsListener.fn);
+  await paint();
 }
 
 async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshScope = null, getView = () => null) {
   const host = el.querySelector('[data-scope-commit]');
   if (!host) return;
-  host.innerHTML = commitCheckingHtml() + (commitUi && commitUi.slug === slug ? commitStepsHtml(commitUi.rec) : '');
+  host.innerHTML = commitCheckingHtml(pressing && pressing.slug === slug ? pressing.words : '') + (commitUi && commitUi.slug === slug ? commitStepsHtml(commitUi.rec) : '');
   let preview;
   try {
     preview = await previewFor(slug);
@@ -1083,7 +1151,9 @@ async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshSco
     }
   }
   host.innerHTML = commitPanelHtml(preview, me, commitUi && commitUi.slug === slug ? commitUi : null, declared, getView());
-  const reincludeSlot = placeReinclude(el, preview, me) || host;
+  host.querySelector('[data-scope-refresh-now]').addEventListener('change', (ev) => { refreshChoice = { slug, on: ev.target.checked }; });
+  host.onclick = (ev) => { if (ev.target.closest('[data-goto-context]')) openContext(); };   // a property: a redraw never binds it twice
+  paintSavedItems(host, slug, me);
   bindManifestResize(host);
   const say = (msg, warn = false) => {
     const e = host.querySelector('[data-scope-commit-status]');
@@ -1104,7 +1174,7 @@ async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshSco
   };
   const paintSteps = () => {
     const old = host.querySelector('[data-scope-commit-steps]');
-    const html = commitStepsHtml(commitUi && commitUi.rec);
+    const html = commitStepsHtml(commitUi && commitUi.rec, { lastRefreshS: preview.last_refresh_s });
     if (old) old.outerHTML = html; else host.querySelector('[data-scope-commit-panel]').insertAdjacentHTML('beforeend', html);
     bindCheckAgain();
   };
@@ -1172,43 +1242,96 @@ async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshSco
       commitUi.polling = false;
       commitUi.sig = stepSig(rec);
       await redraw(commitSummary(rec));          // the tree and header re-read from the proof rows
+      // The tags, documentation sources and feedback it sent re-read their own state, as after a repository's Publish.
+      host.ownerDocument.dispatchEvent(new CustomEvent('re:published', { detail: { slug } }));
       return;
     }
     await onSteps(rec);
     setTimeout(poll, commitPollMs);
   };
-  if (resumedPoll) setTimeout(poll, commitPollMs);        // a commit still running: follow it to its end
+  // A commit still running, found on load or pressed on a panel since redrawn: follow it to its end.
+  if (resumedPoll || (commitUi && commitUi.slug === slug && commitUi.polling)) setTimeout(poll, commitPollMs);
   const btn = host.querySelector('[data-scope-commit-btn]');
-  /** The press: the Publish button, or a Re-include control (S19) that sends the same press with its confirmation. */
-  const press = async (trigger, confirm = []) => {
-    const refreshNow = host.querySelector('[data-scope-refresh-now]').checked;
-    const label = trigger.textContent;
-    trigger.disabled = true;
-    trigger.textContent = confirm.length ? 're-including…' : 'sending…';
-    say(confirm.length ? 'Queuing the commit with the re-include confirmed…' : 'Queuing the commit…');
-    let out;
-    try { out = await postCatalogueCommit(slug, refreshNow, confirm); } catch (err) {
-      trigger.disabled = false; trigger.textContent = label; say(fail(err, 'the commit'), true); offerSignIn(err);
-      if (err.status === 403 && !host.querySelector('[data-scope-commit-refused]')) {
-        btn.insertAdjacentHTML('afterend', `<span data-scope-commit-refused class="text-right text-caveat">${cue('no_access', 'not permitted', err.message)}</span>`);
-      }
-      if (err.status === 401) {
-        const why = host.querySelector('[data-scope-commit-why]');
-        if (!why) btn.insertAdjacentHTML('afterend', '<span data-scope-commit-why class="text-right text-caveat text-ink">⚠ your session expired · sign in again</span>');
-      }
+  const commitOff = !me || commitWhyNot(preview, declared);
+  const showSending = (trigger = btn) => {
+    host.querySelectorAll('[data-scope-commit-btn]').forEach((b) => { b.disabled = true; });
+    host.querySelectorAll('[data-scope-reinclude-btn]').forEach((b) => { b.disabled = true; });
+    if (trigger) { trigger.dataset.idle = trigger.textContent; trigger.textContent = trigger === btn ? 'sending…' : 're-including…'; }
+    say(pressing.words);
+  };
+  const showIdle = () => {
+    host.querySelectorAll('[data-scope-commit-btn]').forEach((b) => { b.disabled = !!commitOff; });
+    host.querySelectorAll('[data-scope-reinclude-btn]').forEach((b) => { b.disabled = !me; });
+    [btn, ...host.querySelectorAll('[data-scope-reinclude-btn]')].forEach((b) => {
+      if (b && b.dataset.idle) { b.textContent = b.dataset.idle; delete b.dataset.idle; }
+    });
+  };
+  /** Beside the button, where the press was made; the line at the foot of the panel says it too. */
+  const showFailed = () => {
+    host.querySelectorAll('[data-scope-commit-refused], [data-scope-commit-expired]').forEach((n) => n.remove());
+    if (!pressFailed || pressFailed.slug !== slug || !btn) return;
+    const { status, message } = pressFailed;
+    say(fail(pressFailed, 'the commit'), true);
+    offerSignIn(pressFailed);
+    if (status === 401) {
+      if (!host.querySelector('[data-scope-commit-why]')) btn.insertAdjacentHTML('afterend', '<span data-scope-commit-why data-scope-commit-expired class="text-right text-caveat text-ink">⚠ your session expired · sign in again</span>');
       return;
     }
-    previewChanged(slug, false);                            // the commit changes what the next one would do
-    commitUi = { slug, id: out.curation.id, rec: out.curation, polling: true, sig: stepSig(out.curation) };
-    setCommitLine(commitLineFromRecord('db', out.curation));   // the one line on the other tabs, from the record, at once
-    trigger.textContent = label;
+    btn.insertAdjacentHTML('afterend', `<span data-scope-commit-refused class="min-w-0 max-w-full break-words text-right text-caveat text-ink">${status === 403 ? cue('no_access', 'not permitted', message) : cue('error', pressFailedWords(pressFailed).line)}</span>`);
+  };
+  /** An accepted press is not offered again while it runs: a second Re-include would queue a second commit. */
+  const holdReinclude = () => host.querySelectorAll('[data-scope-reinclude-btn]').forEach((b) => { b.disabled = true; });
+  const showSent = (out) => {
+    showIdle();
+    if (btn) btn.disabled = true;
+    holdReinclude();
     if (!host.querySelector('[data-scope-commit-sent]')) host.querySelector('[data-scope-commit-row]').insertAdjacentHTML('afterend', '<div data-scope-commit-sent class="mt-s1 text-caveat text-ink">sent · waiting for Egeria</div>');
     say(`queued: commit ${String(out.curation.id).slice(0, 8)} · run ${String(out.run_id || '').slice(0, 8)}`);
     paintSteps();
     setTimeout(poll, commitPollMs);
   };
+  livePanel = { slug, host, sent: showSent, failed: () => { showIdle(); showFailed(); } };
+  /** The press: the Publish button, or a Re-include control (S19) that sends the same press with its confirmation. */
+  const press = async (trigger, confirm = []) => {
+    if (pressing && pressing.slug === slug) return;        // its panel already says "sending…"
+    const refreshNow = host.querySelector('[data-scope-refresh-now]').checked;
+    const surveyAgain = !!host.querySelector('[data-scope-survey-again]:checked');
+    const mine = { slug, words: confirm.length ? 'Queuing the commit with the re-include confirmed…' : 'Queuing the commit…' };
+    pressing = mine;
+    pressFailed = null;
+    showFailed();
+    showSending(trigger);
+    let out;
+    try { out = await postCatalogueCommit(slug, refreshNow, confirm, surveyAgain); } catch (err) {
+      if (pressing === mine) pressing = null;
+      pressFailed = { slug, status: err.status, message: err.message };
+      const now = livePanelFor(slug);
+      if (now) now.failed();
+      // An expired session has its own sign-in; anything else is a pop-up, as for a repository's Publish.
+      if (err.status !== 401) {
+        const w = pressFailedWords(pressFailed);
+        inPageNotice({ title: err.status === 403 ? 'Not permitted' : w.title, message: slug === state.selectedSlug ? w.more : `${slug}: ${w.more}` });
+      }
+      return;
+    }
+    if (pressing === mine) pressing = null;
+    previewChanged(slug, false);                            // the commit changes what the next one would do
+    if (slug !== state.selectedSlug) {                      // another resource is open: read from the registry on return
+      if (resumeFor === slug) resumeFor = null;
+      if (commitUi && commitUi.slug === slug) commitUi = null;
+      return;
+    }
+    refreshChoice = null;                              // the next publish starts from what Egeria holds then
+    commitUi = { slug, id: out.curation.id, rec: out.curation, polling: true, sig: stepSig(out.curation) };
+    setCommitLine(commitLineFromRecord('db', out.curation));   // the one line on the other tabs, from the record, at once
+    const now = livePanelFor(slug);
+    if (now) now.sent(out);                                 // a panel still being drawn follows it once it is
+  };
+  if (pressing && pressing.slug === slug) showSending();
+  else showFailed();
+  if (commitUi && commitUi.slug === slug && commitUi.polling && !commitUi.resumed) holdReinclude();
   if (btn) btn.addEventListener('click', () => press(btn));
-  reincludeSlot.querySelectorAll('[data-scope-reinclude-btn]').forEach((rbtn) => rbtn.addEventListener('click', () => press(rbtn, [{
+  host.querySelectorAll('[data-scope-reinclude-btn]').forEach((rbtn) => rbtn.addEventListener('click', () => press(rbtn, [{
     node: rbtn.getAttribute('data-node'), name: rbtn.getAttribute('data-name') || '', archived_guid: rbtn.getAttribute('data-archived-guid'),
   }])));
   const rb = host.querySelector('[data-scope-read-back]');

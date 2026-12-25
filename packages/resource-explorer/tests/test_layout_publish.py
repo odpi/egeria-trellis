@@ -406,6 +406,12 @@ def test_publishing_again_finishes_a_layout_that_is_only_missing_entries(cae):
     assert (out.parts["segments"]["found"], out.parts["segments"]["created"]) == (10, cae.segment_count() - 10)
 
 
+def test_a_rule_egeria_will_not_check_says_what_it_asks_for(cae):
+    lines = {w.split(":")[0]: w for w in cae.not_carried_words()}
+    assert lines["RQ-point-dated-fvschemes"].endswith(" · an OpenFOAM case holds system/fvSchemes")
+    assert lines["RQ-dp-deck"].endswith(" · a single-attempt design point holds its input deck input_deck.inp")
+
+
 def test_a_folder_egeria_does_not_look_inside_is_named_by_its_path(cae):
     import dataclasses
 
@@ -726,3 +732,51 @@ def test_a_profile_neither_model_can_say_is_not_publishable_on_the_card_without_
     eg.fail["has_specification"] = AssertionError("asked Egeria")
     assert not p.can_publish
     assert lp.profile_state(p, folder_guid=FOLDER, gateway=eg, record=None)["state"] == lp.NOT_PUBLISHABLE
+
+
+# ── "Egeria will not check": the list of the form this Egeria would be sent ──────────────────────────────────────────
+
+def _named(row: dict) -> set[str]:
+    return {w.split(":")[0] for w in row["not_carried"]}
+
+
+def test_with_the_specification_model_the_card_gives_the_specifications_own_list(cae):
+    row = lp.profile_state(cae, folder_guid=FOLDER, gateway=_spec_egeria(), record=None)
+    assert "RQ-point-dated-controldict" in _named(row)
+    assert not {"RQ-dp-deck", "RQ-dp-kpis"} & _named(row), "Egeria does check these two under a specification"
+    out = lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=_spec_egeria())
+    assert row["not_carried"] == out.not_carried, "the card says before the press what the press says after it"
+
+
+def test_an_egeria_without_the_model_is_given_the_older_layouts_list(cae):
+    row = lp.profile_state(cae, folder_guid=FOLDER, gateway=FakeEgeria(), record=None)
+    assert {"RQ-dp-deck", "RQ-dp-kpis"} <= _named(row) and row["not_carried"] == cae.not_carried_words()
+
+
+def test_a_profile_only_a_specification_can_say_has_a_list_too():
+    bids = lp.prepare("bids-dataset", profile_zones=[])
+    assert not bids.not_carried_words(), "the older layout refuses this profile, so its own list is empty"
+    assert lp.profile_state(bids, folder_guid=FOLDER, gateway=_spec_egeria(), record=None)["not_carried"]
+
+
+def test_when_the_model_is_not_known_the_specifications_list_is_given(cae):
+    unsure = FakeEgeria()
+    unsure.fail["has_specification"] = lp.LayoutGatewayError("no answer")
+    want = lp.will_not_check(cae, True)
+    assert want != cae.not_carried_words()
+    assert lp.profile_state(cae, folder_guid=FOLDER, gateway=unsure, record=None)["not_carried"] == want
+    assert lp.profile_state(cae, folder_guid="", gateway=None, record=None)["not_carried"] == want
+    out = lp.publish(cae, mode=lp.ADVISORY, folder_guid=FOLDER, folder_zones=[], gateway=unsure)
+    assert out.state == lp.PARTLY and out.not_carried == want and unsure.writes == []
+
+
+def test_the_lists_of_the_layouts_a_profile_extends_are_given_too_and_each_item_once(cae):
+    import dataclasses
+    from types import SimpleNamespace as Made
+
+    shared = {"gap": 5, "item": "RQ-both", "what": "a reason"}
+    own = Made(publishable=True, not_judged=[], not_carried=[shared])
+    base = Made(publishable=True, not_judged=["runs/"], not_carried=[
+        shared, {"gap": 5, "item": "RQ-base", "what": "a reason"}, {"gap": 9, "item": "PG-run contents", "what": "a reason"}])
+    prep = dataclasses.replace(cae, specification=own, bases=[("base-study", base)])
+    assert lp.will_not_check(prep, True) == [f"runs/: {lp.NOT_INSIDE_WORDS}", "RQ-both: a reason", "RQ-base: a reason"]

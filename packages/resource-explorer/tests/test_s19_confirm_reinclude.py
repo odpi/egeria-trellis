@@ -429,7 +429,7 @@ def test_a_survey_whose_sibling_lookup_cannot_be_made_creates_nothing():
     from resource_explorer.surveyors.database.egeria_database_surveyor import EgeriaDatabaseSurveyorError
     s = _surveyor_over(TimeoutError("read timed out"))
     with pytest.raises(EgeriaDatabaseSurveyorError, match="could not check whether an archived copy exists"):
-        s._catalog_and_survey(_db_entity(), "u", "p", survey_after_catalog=False)
+        s._catalog_and_survey(_db_entity(), survey_after_catalog=False)
     s._automated_curation.create_elem_from_template.assert_not_called()
 
 
@@ -437,10 +437,10 @@ def test_the_commit_s_confirmed_guid_lets_the_surveyor_create_and_a_stale_one_do
     from resource_explorer.surveyors.database.egeria_database_surveyor import ArchivedDatabaseNeedsConfirmation
     s = _surveyor_over([[ARCHIVED_DB], "No elements found"])
     with pytest.raises(ArchivedDatabaseNeedsConfirmation) as err:
-        s._catalog_and_survey(_db_entity(), "u", "p", survey_after_catalog=False, reinclude_guid="older-copy")
+        s._catalog_and_survey(_db_entity(), survey_after_catalog=False, reinclude_guid="older-copy")
     assert err.value.state == "changed"
     s = _surveyor_over([[ARCHIVED_DB], "No elements found"])
-    out = s._catalog_and_survey(_db_entity(), "u", "p", survey_after_catalog=False,
+    out = s._catalog_and_survey(_db_entity(), survey_after_catalog=False,
                                 reinclude_guid=ARCHIVED_DB["elementGUID"])
     assert out["database_guid"] == "new-db"
 

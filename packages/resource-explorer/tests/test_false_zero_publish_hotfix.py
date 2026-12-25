@@ -16,7 +16,6 @@ import json
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi.testclient import TestClient
 
 from resource_explorer.registry import (
     DatabaseEntity,
@@ -316,47 +315,6 @@ def test_failing_survey_then_no_publish_step_and_no_row(registry, monkeypatch):
     assert _all(registry) == []
 
 
-# ── rule 2 at the classic Publish route ──────────────────────────────────────
-
-
-def test_publish_route_pushes_the_measured_counts_not_the_newest_empty_row(registry, monkeypatch):
-    monkeypatch.setattr(
-        "resource_explorer.registry.ProjectRegistry.__init__",
-        lambda self, db_path=None: setattr(self, "__dict__", registry.__dict__) or None)
-    from resource_explorer.web.app import app
-
-    _add(registry, SLUG, "2026-09-28T03:00:00")
-    _add(registry, SLUG, "2026-09-30T12:00:00", "egeria-published", EMPTY, (0, 0, 0))
-    got = {}
-
-    def fake(self, **kw):
-        got.update(kw)
-        return {"server_guid": "s", "asset_guid": "a", "report_guid": "r", "annotation_count": 1}
-
-    with patch("resource_explorer.surveyors.database.egeria_database_surveyor."
-               "EgeriaDatabaseSurveyor.publish_local_survey", fake), patch(
-            "resource_explorer.surveyors.database.egeria_database_surveyor."
-            "EgeriaDatabaseSurveyor.__init__", lambda self, **k: None):
-        from resource_explorer.auth import create_access_token
-
-        # Brief I: Publish runs as a signed-in user with an Egeria token.
-        token = create_access_token(user_id="dan", egeria_token="tok-dan")
-        r = TestClient(app, headers={"Authorization": f"Bearer {token}"}).post(
-            f"/api/databases/{SLUG}/publish", json={})
-    assert r.status_code == 200, r.text
-    assert (got["schema_count"], got["table_count"], got["column_count"]) == (8, 61, 479)
-    assert got["surveyed_at"] == "2026-09-28T03:00:00"
-
-
-def test_publish_route_refuses_when_nothing_is_measured(registry, monkeypatch):
-    monkeypatch.setattr(
-        "resource_explorer.registry.ProjectRegistry.__init__",
-        lambda self, db_path=None: setattr(self, "__dict__", registry.__dict__) or None)
-    from resource_explorer.web.app import app
-
-    _add(registry, SLUG, "2026-09-30T12:00:00", "egeria-published", EMPTY, (0, 0, 0))
-    r = TestClient(app).post(f"/api/databases/{SLUG}/publish", json={})
-    assert r.status_code == 404 and "measured" in r.text
-
+# Rule 2 at the database's Publish: `test_catalogue_commit.py` (the report comes from the measured survey).
 
 # ── classic modal wording (the only control on this path) ────────────────────

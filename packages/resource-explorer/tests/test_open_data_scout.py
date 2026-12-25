@@ -275,6 +275,7 @@ def test_a_global_coverage_statement_covers_any_place_and_a_stated_other_place_s
     assert got["dropped"] == 0
     ds = {"slug": "x", "title": "t", "identifier": "i", "licence": {}, "formats": [], "size": NOT_REPORTED, "licence_id": NOT_REPORTED,
           "record": {"extras": [{"key": "spatial_coverage", "value": "France"}]}}
-    assert fit.fit_row(ds, fit.DataRequest(places=["Texas"]))["cells"]["place"]["status"] == "does_not_fit"
+    assert fit.fit_row(ds, fit.DataRequest(places=["Japan"]))["cells"]["place"]["status"] == "does_not_fit"
+    assert fit.fit_row(ds, fit.DataRequest(places=["Texas"]))["cells"]["place"]["status"] == "could_not_check"      # not a listed name
     ds["record"]["extras"][0]["value"] = "Worldwide"
     assert fit.fit_row(ds, fit.DataRequest(places=["Texas"]))["cells"]["place"]["words"] == "covers Texas (global)"

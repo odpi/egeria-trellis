@@ -73,8 +73,8 @@ afterEach(async () => {
 /* ── gate OFF: byte-identical to main ────────────────────────────────── */
 
 // What main shows: Context on Enrichment only, Schema Inventory and Table preview on a database only.
-// W2c D5: a file system's four survey stages hold their results in the survey tab.
-const joined = (stage, kind) => kind === 'filesystem' && ['scouting', 'discovery', 'assessment', 'analysis'].includes(stage);
+// W2c D5 and S4: the four survey stages hold their results in the survey tab, for every kind.
+const joined = (stage, kind) => ['filesystem', 'db', 'repo'].includes(kind) && ['scouting', 'discovery', 'assessment', 'analysis'].includes(stage);
 const MAIN_IDS = (stage, kind) => [
   ...(stage === 'enrichment' ? ['context'] : []),
   'questions', 'survey', ...(joined(stage, kind) ? [] : ['by_analysis']), 'disposition',
@@ -325,6 +325,20 @@ test('commit line: drawn by the rail on a non-Contents tab, from the record; upd
   document.querySelector('[data-curate-commit-goto]').click();
   await wait();
   assert.equal(app.state.subTab, 'curate_contents');
+});
+
+test('commit line: a database\'s line is not shown on a file system, nor written there by the database\'s poller', async () => {
+  const { app, ct, tabs } = await setUp('db');
+  tabs.setStageTabsKinds('curate', ['db', 'filesystem']);
+  app.state.stage = 'curate';
+  const rec = { id: 'abcd1234', entity_slug: 'adventureworks', state: 'done', steps: [{ state: 'done' }] };
+  assert.equal(ct.setCommitLine(ct.commitLineFromRecord('db', rec)), true);
+  assert.equal(ct.currentCommitLine().id, 'abcd1234');
+  app.state.resourceType = 'filesystem'; app.state.selectedSlug = 'lake';
+  assert.equal(ct.currentCommitLine(), null);
+  assert.equal(ct.setCommitLine(ct.commitLineFromRecord('db', rec)), false);
+  app.state.resourceType = 'db'; app.state.selectedSlug = 'another';
+  assert.equal(ct.currentCommitLine(), null, 'another database');
 });
 
 test('commit line: a failed step says failed with its reason, from the record not the click', async () => {

@@ -93,7 +93,7 @@ test('each stage shows its own survey: the cost before it starts, then one press
   const block = s.host.querySelector('[data-fs-stage-survey="scouting"]');
   assert.ok(block, 'the Scouting survey is drawn');
   assert.equal(text(runBtn(s.host, 'scouting')), 'Run the Scouting survey');   // T71-8c: one survey press per stage
-  assert.match(text(block.querySelector('[data-fs-stage-cost]')), /^before it starts: not measured yet$/);
+  assert.match(text(block.querySelector('[data-fs-stage-cost]')), /^time not measured yet$/);
   assert.equal(s.host.querySelectorAll('[data-fs-stage-survey]').length, 1, 'only this stage\'s survey');
   // W2c D5: a step is pressed on its own row, once: the card draws no second press for it.
   assert.ok(s.host.querySelector('[data-fs-stage-step] [data-fs-step-run]'), 'a step has its own Run');
@@ -160,7 +160,7 @@ test('S8g C1: over a network mount, not measured there, the survey asks once wit
   Object.assign(a, { ask: true, ask_why: 'reads file contents over SMB; how long that takes here is not measured yet',
     estimate: { seconds: null, words: 'reads at most 2.1 GB or 300 s of hashing · not measured yet' } });
   const s = await setUp('assessment', { view });
-  assert.match(text(s.host.querySelector('[data-fs-stage-cost]')), /before it starts: reads at most 2\.1 GB or 300 s of hashing · not measured yet/);
+  assert.match(text(s.host.querySelector('[data-fs-stage-cost]')), /^reads at most 2\.1 GB or 300 s of hashing · time not measured yet/);
   const { asked, stop } = autoAnswerConfirm(s.document, { answer: false });
   runBtn(s.host, 'assessment').click();
   await tick(200);

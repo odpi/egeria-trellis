@@ -61,11 +61,11 @@ export function stageTabDefault(stage, kind) {
 }
 
 /** "Survey & Results" (W2c D5): the stages and kinds whose survey tab also holds each step's results, so there is no By
- *  analysis tab beside it. File systems first; a database and a repository keep both tabs. **Decision (project owner,
- *  2026-12-21).** Curate, Enrichment and Understanding have no stage survey of their own and keep what they have. */
+ *  analysis tab beside it. File systems first, then databases, then repositories. **Decision (project owner,
+ *  2026-12-21; databases 2026-12-23).** Curate, Enrichment and Understanding have no stage survey of their own and keep what they have. */
 export const JOINED_STAGES = ['scouting', 'discovery', 'assessment', 'analysis'];
 export const JOINED_LABEL = 'Survey & Results';
-export const surveyHoldsResults = (stage, kind) => kind === 'filesystem' && JOINED_STAGES.includes(stage);
+export const surveyHoldsResults = (stage, kind) => ['filesystem', 'db', 'repo'].includes(kind) && JOINED_STAGES.includes(stage);
 
 /** The tab an id opens there: an old link to By analysis (or its older id) opens the tab that holds the results now. */
 export const tabThatHolds = (id, stage, kind) => (surveyHoldsResults(stage, kind) && (id === 'by_analysis' || id === 'dashboard') ? 'survey' : id);
@@ -84,6 +84,7 @@ export const TAB_OF_SECTION = {
   'curate-fold-people': 'curate_describe',
   'curate-db-scope': 'curate_contents',
   'curate-fs-review': 'curate_structure',
+  'curate-db-structure': 'curate_structure',
 };
 
 export const tabOfSection = (sectionId) => TAB_OF_SECTION[sectionId] || null;

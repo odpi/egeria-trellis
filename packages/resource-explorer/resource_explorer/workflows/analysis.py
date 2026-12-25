@@ -599,7 +599,11 @@ def run_database_analysis(slug: str, analysis_id: str, *, registry=None,
         # Each registry step in order, through the executor (prerequisites, step_runs); the first that does not
         # run stops the rest, since each reads what the one before stored. `run_synthetic_step` has no stored-
         # credential fallback, so the credential is passed here: this run's when one was typed, else the stored one.
-        if credentials is None and (not db.db_user or not db.db_password):
+        # An analysis that opens no connection (glossary terms) needs none.
+        from resource_explorer.surveyors.database.database_surveyor import database_analysis_needs_credentials
+
+        if (database_analysis_needs_credentials(analysis_id) and credentials is None
+                and (not db.db_user or not db.db_password)):
             return DatabaseAnalysisRunResult(
                 status="error",
                 error="No stored database credentials — register the database with "
@@ -732,6 +736,28 @@ def execute_and_record_database_analysis(slug: str, analysis_id: str, activity_i
     if result.status == "ok":
         _refresh_board_summaries_after_run(registry, "database", slug, analysis_id)
     return result
+
+
+def execute_named_login_database_analysis(slug: str, analysis_id: str, activity_id: str, login_id: str, person: str,
+                                          *, registry=None) -> DatabaseAnalysisRunResult:
+    """One queued database analysis with a named login. The queue row carried only the login's id; whether `person`, who asked,
+    may use it is decided again here, and when they may not, the run ends saying so. Never the shared login instead."""
+    from resource_explorer.database_logins import LoginRefused, resolve
+    from resource_explorer.registry import ProjectRegistry
+
+    registry = registry or ProjectRegistry()
+    try:
+        db = registry.get_database(slug, allow_unreadable=True)
+        if db is None:
+            raise LoginRefused(404, f"Database '{slug}' not found")
+        login = resolve(registry, db, login_id, person)
+    except LoginRefused as exc:
+        msg = f"Not run: {exc}"
+        registry.update_activity_status(activity_id, "error", summary=msg, detail=json.dumps(
+            {"analysis_id": analysis_id, "published": None, "error": msg}))
+        return DatabaseAnalysisRunResult(status="error", error=msg)
+    return execute_override_database_analysis(slug, analysis_id, activity_id, login.user, login.password, registry=registry,
+                                              login=login)
 
 
 def filesystem_library_step_key(analysis_id: str) -> str:
@@ -882,7 +908,7 @@ NOT_RETRIED_WORDS = "not retried · credential was for this run only"
 
 
 def execute_override_database_analysis(slug: str, analysis_id: str, activity_id: str,
-                                       user: str, password: str, *, registry=None
+                                       user: str, password: str, *, registry=None, login=None
                                        ) -> DatabaseAnalysisRunResult:
     """One database analysis run with a credential typed for this run only (brief section 8).
 
@@ -892,13 +918,17 @@ def execute_override_database_analysis(slug: str, analysis_id: str, activity_id:
     memory for the call, and drops it: scrubbed from every string stored (summary, detail,
     annotations summary), kept out of log lines by `redacting_logs`, never returned. The activity
     row names the user it ran as and says it is not retried; it never carries the password.
+
+    `login`: the named login (`database_logins.Login`) `user` and `password` came from, for a queued run made with one.
     """
+    from resource_explorer.database_logins import recorded_as
     from resource_explorer.registry import ProjectRegistry
     from resource_explorer.secret_redaction import redacting_logs, scrub
 
     registry = registry or ProjectRegistry()
-    ran_as = {"user": user, "scope": OVERRIDE_SCOPE}
-    with redacting_logs(password):
+    ran_as = login.ran_as() if login else {"user": user, "scope": OVERRIDE_SCOPE}
+    said = {"ran_as": ran_as} if login else {"ran_as": ran_as, "not_retried": NOT_RETRIED_WORDS}
+    with redacting_logs(password), recorded_as(ran_as):
         try:
             result = run_database_analysis(
                 slug, analysis_id, registry=registry,
@@ -909,12 +939,10 @@ def execute_override_database_analysis(slug: str, analysis_id: str, activity_id:
             log.error("Database analysis override run crashed for %s/%s: %s", slug, analysis_id, msg)
             registry.update_activity_status(
                 activity_id, "error", summary=f"'{analysis_id}' run crashed: {msg}",
-                detail=json.dumps({"analysis_id": analysis_id, "published": None, "error": msg,
-                                   "ran_as": ran_as, "not_retried": NOT_RETRIED_WORDS}),
+                detail=json.dumps({"analysis_id": analysis_id, "published": None, "error": msg, **said}),
             )
             return DatabaseAnalysisRunResult(status="error", error=msg)
-    detail = {"analysis_id": analysis_id, "published": None, "ran_as": ran_as,
-              "not_retried": NOT_RETRIED_WORDS}
+    detail = {"analysis_id": analysis_id, "published": None, **said}
     clean = DatabaseAnalysisRunResult(
         status=result.status, summary=scrub(result.summary, password),
         error=scrub(result.error, password), annotations=scrub(result.annotations, password))
@@ -1425,8 +1453,8 @@ def build_survey_results(
     (`_refresh_board_summaries_after_run` below, called from
     `execute_and_record_analysis`/`execute_and_record_database_analysis` at
     run completion) already computed and persisted. That summary is used as-
-    is when it exists and is at least as new as the board's own analysis_id's
-    most recent recorded run (`registry.get_analysis_last_run`); otherwise
+    is when it exists and is at least as new as the most recent recorded run
+    that can change the board (`_analyses_that_change`); otherwise
     this falls through to the expensive per-call recompute below exactly as
     before PR #346/this change. Whenever board_id is given and this DOES
     recompute (summary missing, stale, or entity_type/board_id combination
@@ -1442,14 +1470,22 @@ def build_survey_results(
         if fast is not None:
             # The persisted summary was written before any reset; the marker is read NOW, every time.
             _status = (registry.get_egeria_linkage(f"{entity_type}_publish", slug) or {}).get("status")
+            # So was its survey time, and a survey that did not touch this board has still happened since.
+            _getter = {"repo": registry.get, "database": registry.get_database}.get(entity_type)
+            _entity = _getter(slug) if _getter else None
             for _board in fast.get("dashboards") or []:
                 _board.update(_reset_fields(registry, slug, _board.get("last_published_at", "")))
                 # the persisted copy's publish flags are corrected the same way: from the linkage row, now
                 _board["publish_stale"] = bool(_board.get("last_published_at")) and _status == "stale"
                 _board["publish_uncatalogued"] = _status == "uncatalogued"
+                if _entity is not None:
+                    _board["last_surveyed_at"] = getattr(_entity, "last_surveyed_at", "") or ""
                 _stamp_own_run(registry, entity_type, slug, _board)
                 _stamp_result_state(registry, entity_type, slug, _board)
             return fast
+    # Which run the results about to be read belong to. Working a board out can take a minute: a run that starts and ends
+    # meanwhile must not lend its time to the results from before it.
+    run_before = _board_run(registry, entity_type, slug, board_id) if board_id else ("", False)
 
     from resource_explorer.catalogue_commit import _ts
     from resource_explorer.surveyors.analysis_catalog_reader import get_analyses
@@ -1512,7 +1548,7 @@ def build_survey_results(
             _stamp_own_run(registry, entity_type, slug, _d)
             _stamp_result_state(registry, entity_type, slug, _d)
         if board_id and dashboards:
-            _persist_board_summary(registry, entity_type, slug, board_id, dashboards[0])
+            _persist_board_summary(registry, entity_type, slug, board_id, dashboards[0], run_before)
         return {"slug": slug, "stage": stage, "dashboards": dashboards}
 
     # database / filesystem: one synthesized dashboard per analysis_id that
@@ -1531,6 +1567,7 @@ def build_survey_results(
     # stage even matched — reading (and discarding) every OTHER stage's
     # boards' full cost for a call that only wanted one stage's.
     catalog_by_id = {a["id"]: a for a in get_analyses(entity_type, include_egeria_live=False)}
+    step_logins: dict | None = None                     # read once for all the boards, and only when one has results
     for analysis_id in results_map:
         if board_id and analysis_id != board_id:
             continue
@@ -1563,6 +1600,12 @@ def build_survey_results(
             "publish_uncatalogued": publish_uncatalogued,
             "last_surveyed_at": last_surveyed_at,
         })
+        # Kept with the stored board: it names the login of THESE results, not of a later run they do not hold. Only there when
+        # it was not the stored login.
+        if has_results and entity_type == "database":
+            step_logins = registry.last_step_logins(entity_type, slug) if step_logins is None else step_logins
+            if login := _made_with(registry, entity_type, slug, [analysis_id], step_logins):
+                dashboards[-1]["made_with"] = login
     # An analysis in the catalog with a step but no results reader has no board above. Asked for by id, it answers
     # with a board that says so (`no_results_view`), not with nothing: the pane read a missing board as an error.
     if board_id and include_empty and board_id not in results_map and board_id in catalog_by_id:
@@ -1584,7 +1627,7 @@ def build_survey_results(
         _stamp_own_run(registry, entity_type, slug, _d)
         _stamp_result_state(registry, entity_type, slug, _d)
     if board_id and dashboards and not dashboards[0].get("no_results_view"):
-        _persist_board_summary(registry, entity_type, slug, board_id, dashboards[0])
+        _persist_board_summary(registry, entity_type, slug, board_id, dashboards[0], run_before)
     return {"slug": slug, "stage": stage, "dashboards": dashboards}
 
 
@@ -1603,6 +1646,29 @@ def _board_analysis_ids(entity_type: str, board_id: str) -> list[str]:
     return [board_id]
 
 
+def _scans_behind(analysis_ids: list[str]) -> set[str]:
+    """The steps whose scan of the database is behind these analyses' results: their own, or, for one that works its answer
+    out from what is stored, the scan it reads."""
+    from resource_explorer.registry import _analysis_step_map
+    from resource_explorer.surveyors.database.survey_definition_adapter import STEPS_THAT_READ_STORED_RESULTS
+
+    if "grant_change" in analysis_ids:
+        return {"postgres_operations"}                  # worked out from the grants, which another scan reads
+    return {STEPS_THAT_READ_STORED_RESULTS.get(s, s) for a in analysis_ids for s in _analysis_step_map("database").get(a, [])}
+
+
+def _analyses_that_change(entity_type: str, board_id: str) -> list[str]:
+    """The analyses whose run can change what this board says: its own, and for a database every one that runs a scan behind
+    it. One scan fills several boards, so a Schema Inventory run also brings new row counts."""
+    own = _board_analysis_ids(entity_type, board_id)
+    if entity_type != "database" or not own:
+        return own
+    from resource_explorer.registry import _analysis_step_map
+
+    scans = _scans_behind(own)
+    return own + [a for a, steps in _analysis_step_map(entity_type).items() if a not in own and scans.intersection(steps)]
+
+
 def _latest_run_at(registry, entity_type: str, slug: str, analysis_ids: list[str]) -> str:
     """The newest `last_run_at` (ISO, lexically comparable) any of these
     analysis_ids has recorded — `""` when none of them has ever run."""
@@ -1611,6 +1677,19 @@ def _latest_run_at(registry, entity_type: str, slug: str, analysis_ids: list[str
         (last_run.get(aid, {}).get("last_run_at") or "" for aid in analysis_ids),
         default="",
     )
+
+
+def _made_with(registry, entity_type: str, slug: str, analysis_ids: list[str], logins: dict | None = None) -> dict | None:
+    """The login a database's result was made with, when it was not the stored one that everyone uses: `Login.ran_as()`, or
+    {user, scope} for one typed for a single run. It is the login of the newest finished run of a step behind the result,
+    however that run was started. A result worked out from what is stored has the login of the scan it was worked out from.
+    `logins`: `registry.last_step_logins`, when the caller has read it already."""
+    if entity_type != "database":
+        return None
+    behind = _scans_behind(analysis_ids)
+    logins = registry.last_step_logins(entity_type, slug) if logins is None else logins
+    found = [logins[s] for s in behind if s in logins]
+    return max(found, key=lambda at_login: at_login[0])[1] if found else None
 
 
 def _stamp_own_run(registry, entity_type: str, slug: str, board: dict) -> None:
@@ -1664,13 +1743,19 @@ def _parse_ts(value):
 
 
 def _latest_survey_record(registry, entity_type: str, slug: str) -> dict | None:
-    """The newest `survey` activity row: {"ts", "steps"}. `steps` is the set of step keys that EXECUTED, read from the
+    """The newest `survey` activity row of a whole survey: {"ts", "steps"}. One analysis run on its own also leaves a
+    `survey` row, and so does each Publish on Curate; neither is the resource's last survey (read as one, it made every
+    other analysis "not in the last survey"). `steps` is the set of step keys that EXECUTED, read from the
     row's own recorded list, else from the step_runs snapshot that ended at it; None when neither names any (the
     survey is on record, its steps are not)."""
     with registry._conn() as conn:
+        # A survey that was not run (`survey_refusal`) started no step, so it is not the latest survey.
         row = conn.execute(
             "SELECT ts, detail FROM activity_log WHERE entity_type = ? AND entity_slug = ? "
-            "AND operation = 'survey' ORDER BY ts DESC LIMIT 1", (entity_type, slug)).fetchone()
+            "AND operation = 'survey' AND COALESCE(intent, '') <> 'curate' "
+            "AND COALESCE(detail, '') NOT LIKE ? AND COALESCE(detail, '') NOT LIKE ? "
+            "ORDER BY ts DESC LIMIT 1",
+            (entity_type, slug, '{"not_run": %', '{"survey_definition_ref": "synthetic::%')).fetchone()
     if row is None:
         return None
     try:
@@ -1795,7 +1880,7 @@ def _read_board_summary_if_fresh(
     registry, entity_type: str, slug: str, board_id: str, stage: str, include_empty: bool,
 ) -> dict | None:
     """The fast path: a persisted `board_summary` row, used as-is when it's
-    at least as new as the board's own analysis_id(s)' latest recorded run —
+    at least as new as the latest recorded run that can change it (`_analyses_that_change`) —
     `None` when there is nothing persisted, it's stale, or `board_id` isn't
     one this reader recognises (any of which means "fall through to the
     expensive recompute", exactly as if this function did not exist).
@@ -1807,17 +1892,15 @@ def _read_board_summary_if_fresh(
     """
     if entity_type in READ_LIVE:
         return None
-    analysis_ids = _board_analysis_ids(entity_type, board_id)
+    analysis_ids = _analyses_that_change(entity_type, board_id)
     if not analysis_ids:
         return None
     persisted = registry.get_board_summary(entity_type, slug, board_id)
     if persisted is None:
         return None
-    source_run_at = persisted["source_run_at"]
-    if source_run_at:
-        latest_run_at = _latest_run_at(registry, entity_type, slug, analysis_ids)
-        if latest_run_at and source_run_at < latest_run_at:
-            return None  # stale — a newer run exists than this summary reflects
+    # A blank `source_run_at` is a summary from before any recorded run: used until there is one, stale after.
+    if (persisted["source_run_at"] or "") < _latest_run_at(registry, entity_type, slug, analysis_ids):
+        return None  # stale — a newer run exists than this summary reflects
     board = persisted["summary"]
     if not isinstance(board, dict) or board.get("id") != board_id:
         return None  # malformed/mismatched row — recompute rather than trust it
@@ -1830,7 +1913,19 @@ def _read_board_summary_if_fresh(
     return {"slug": slug, "stage": stage, "dashboards": [board]}
 
 
-def _persist_board_summary(registry, entity_type: str, slug: str, board_id: str, board: dict) -> None:
+_RUN_GOING = frozenset({"running", "queued", "pending", "claimed", "submitted"})
+
+
+def _board_run(registry, entity_type: str, slug: str, board_id: str) -> tuple[str, bool]:
+    """(when the newest run that can change the board started, whether such a run is going now)."""
+    last_run = registry.get_analysis_last_run(entity_type, slug)
+    runs = [last_run.get(a, {}) for a in _analyses_that_change(entity_type, board_id) or [board_id]]
+    return (max((r.get("last_run_at") or "" for r in runs), default=""),
+            any((r.get("last_run_status") or "").lower() in _RUN_GOING for r in runs))
+
+
+def _persist_board_summary(registry, entity_type: str, slug: str, board_id: str, board: dict,
+                           run_before: tuple[str, bool]) -> None:
     """Write `board` (one dashboard dict, exactly as returned to a caller)
     as this board's fast-read row. Never raises — a persist failure must not
     turn a successful read into an error; the next read just falls back to
@@ -1838,8 +1933,12 @@ def _persist_board_summary(registry, entity_type: str, slug: str, board_id: str,
     if entity_type in READ_LIVE:
         return
     try:
-        analysis_ids = _board_analysis_ids(entity_type, board_id) or [board_id]
-        source_run_at = _latest_run_at(registry, entity_type, slug, analysis_ids)
+        # A run's time is when it STARTED. While one is going the results are still the earlier ones: kept under its time
+        # they would pass for its own when it ends. Kept under the time from before they were read, they are stale once
+        # a newer run is on record.
+        source_run_at, going = run_before
+        if going:
+            return
         registry.write_board_summary(entity_type, slug, board_id, {**board, WORDS_FROM: _readers_version()},
                                      source_run_at=source_run_at)
     except Exception:

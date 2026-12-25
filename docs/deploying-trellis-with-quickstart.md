@@ -84,7 +84,7 @@ platform tokens last one hour; an app session is the shorter of that and the app
 | `RE_DAEMON_USER_ID` / `TRELLIS_SERVICE_ACCOUNTS` | Egeria user ids no human may sign in as (RE's background account; comma-separated list); EA refuses them with 403 because it shares `TRELLIS_JWT_SECRET` with RE | RE's `EGERIA_USER_ID`; unset refuses nobody |
 | `ADVISOR_PORTAL_SECRET` / `TRELLIS_PORTAL_SECRET` | lets the Portal hand a signed-in user to EA and RE | the same value as the QuickStart's `EGERIA_ADVISOR_SSO_SECRET` |
 | `PGVECTOR_PASSWORD` | the `egeria_advisor` Postgres role. Required, no default: compose, RE and EA refuse to start without it | `compose-configs/shared-infra/.env` (`gen-env.sh` generates it on a new install; `init_trellis.sh` creates the role with it). A role still on the old `advisor`: change it first (shared-infra README) |
-| `TRELLIS_DB_CREDENTIAL_KEY` | encrypts the database passwords RE stores. `trellis-re-web`, `trellis-re-worker` and a Prefect worker must share it. The demo compose refuses to start RE without it; natively, RE falls back to a key made from the host name and warns | generate once per box: `openssl rand -hex 32`, and keep it. If `RE_DB_CREDENTIAL_KEY` is also set, it wins, so leave it unset or give it the same value. Passwords stored before you set the key can't be read with it: enter each stored database password again |
+| `TRELLIS_DB_CREDENTIAL_KEY` | encrypts the database passwords RE stores. `trellis-re-web`, `trellis-re-worker` and a Prefect worker must share it. Set this key before you save a login. The demo compose refuses to start RE without it; natively, RE warns | generate once per box: `openssl rand -hex 32`, and keep it. If `RE_DB_CREDENTIAL_KEY` is also set, it wins, so leave it unset or give it the same value. If you set it after logins were saved, move them to it with `resource-explorer repair move-saved-logins` (RE's configuration guide, "Moving saved logins to a new key") |
 | `GITHUB_TOKEN` | RE's GitHub API access for surveys and discovery. Set it: not optional in practice | a personal token with read scope; without it GitHub's 60 calls/hour are gone in one survey and commit history comes back empty or partial. RE warns at startup when it is unset |
 | `EA_DAEMON_USER_ID` / `EA_DAEMON_USER_PASSWORD` | EA's own service account (the app's own account, never a person): the background report-spec sync and anonymous reads, and EA's MCP children. Required for those; no default, unset refuses in words. The old names, `EGERIA_USER` / `EGERIA_PASSWORD`, are still read in 6.4, with a warning | `egeriaadvisornpa`; its password from the QuickStart's user directory |
 | `EGERIA_USER` / `EGERIA_USER_PASSWORD` | CLI only: pyegeria's own names for running its tools as yourself in a shell. Never in a server's `.env`: EA and RE warn at startup if they see them | your own demo user, e.g. `erinoverview` |
@@ -204,6 +204,14 @@ without it the tile still opens the app, which then asks for a login.
 `EGERIA_RESOURCE_EXPLORER_URL` and `EGERIA_ADVISOR_SSO_SECRET` over from the previous file — all
 three survive a re-run and need setting only once.
 
+The script of QuickStart 6.3 also removes any file from Egeria's secrets folder
+(`runtime-volumes/quickstart-platform-data/secrets`) that is not part of the QuickStart. Resource Explorer keeps
+`resource-explorer.omsecrets` there if `EGERIA_SECRETS_STORE_LOCAL_PATH` is set. Before you run that version of the
+script again, copy the file somewhere private, and put it back afterwards. Resource Explorer writes missing database
+logins again by itself, but the keys of S3 storage and open data portals are kept only in this file: without the copy,
+you have to enter them again. A QuickStart whose `CHANGELOG.md` says that the start script keeps files it didn't put
+there doesn't need this.
+
 On a QuickStart predating egeria-workspaces #485 (merged 2026-09-06),
 `EGERIA_RESOURCE_EXPLORER_URL` was *not* carried over: `gen-env.sh`'s rewrite dropped it every run
 and `demo_config.py` fell back to its `http://localhost:8810/` default, which sends every browser
@@ -263,7 +271,8 @@ prints these commands, rather than answering from the model alone; that is not a
 - Logs: `docker logs -f trellis-re-web`, `trellis-re-worker`, `trellis-ea-web`.
 - Stop: the same compose command with `stop` (keeps data) or `down` (keeps named volumes).
 - Upgrade: pull or rebuild the images, then `up -d` again. Both apps migrate their own Postgres
-  schemas at start.
+  schemas at start. If Egeria kept its data, also update Resource Explorer's surveys in it, once: run
+  `resource-explorer repair update-surveys` in the Resource Explorer container.
 - Data lives in the named volumes mounted at `/app/data` and in the shared Postgres. Nothing is
   written into the image.
 
@@ -504,12 +513,13 @@ in the shared Postgres.
 | Symptom | Cause and fix |
 |---|---|
 | Every API call returns 401 | Login is required. Sign in in the browser, or run the app's `login` command for the CLI. |
-| Sessions vanish on every restart | No shared signing secret: set `TRELLIS_JWT_SECRET` (both app `.env` files, or the compose `.env`), or run `./trellis-up`, which generates one into both. Each app warns once when it falls back to a derived secret — grep a log for `deriving a per-host secret`. EA gained that warning on 2026-09-06; before then it derived silently, so an unset secret on EA looked like nothing at all. |
+| People have to sign in again after a restart | The app made its own sign-in key and could not find it again: in a container, `TRELLIS_KEY_DIR` is not on a persistent volume. Set `TRELLIS_JWT_SECRET` (both app `.env` files, or the compose `.env`), or run `./trellis-up`, which generates one into both. |
+| The app does not start and says `No sign-in key is set` | It could not make or read its own key; the message names the file and the reason. Set `TRELLIS_JWT_SECRET`, or set `TRELLIS_KEY_DIR` to a folder it can write to. |
 | Portal tile says "Not configured" | `EGERIA_ADVISOR_SSO_SECRET` (QuickStart) and `ADVISOR_PORTAL_SECRET` (trellis) differ or are unset. |
 | EA start shows `No response from MCP server` | The pyegeria MCP server failed at import; the usual cause is an mcp package below 2.0 (pyegeria declares too loose a floor). Trellis pins `mcp>=2.0`; re-run `uv sync`. |
 | Reports fail with `User ... is not recognized` in the platform log | The view server cannot read the user directory. Check `/deployments/secrets` inside `quickstart-egeria-main` has the `.omsecrets` files; if it is empty, restart that container (a Docker Desktop bind mount went stale after the host directory was rewritten). |
 | Surveys stop with GitHub 403 / rate limit | No `GITHUB_TOKEN`; unauthenticated GitHub allows 60 calls an hour. |
-| RE lists a database as `credential unreadable` | Its password was stored under a different key: before `TRELLIS_DB_CREDENTIAL_KEY` was set (RE then used a key made from the host name), or before the key was changed. Keep the key you have now, and enter that database's password again once. |
+| RE lists a database as `credential unreadable` | Its password was stored under a different key: before `TRELLIS_DB_CREDENTIAL_KEY` was set, or before the key was changed. If the key was set after the password was stored, `resource-explorer repair move-saved-logins` recovers it (RE's configuration guide, "Moving saved logins to a new key"). If one key was replaced by another, keep the key you have now, and enter that database's password again once. |
 | `docker compose` cannot find `egeria_network` | Create it once: `docker network create egeria_network`. |
 | Stack "disappeared", or `docker inspect` says `no such object` for a container that is running | The active context flipped to `desktop-linux` and you are addressing the wrong engine. Desktop may have started itself. `docker context show` to confirm, `docker context use default` to fix, and `export DOCKER_CONTEXT=default` for anything scripted. |
 | A Portal tile shows as reachable but the link is dead in the browser | `advisor_check_urls()` / `resource_explorer_check_urls()` probe a `host.docker.internal` fallback as well as the configured URL, so the server-side check passes whenever the app is up on the box. It says nothing about whether a *browser* can reach the URL you configured. Test the configured URL itself, from where the browser actually runs. |

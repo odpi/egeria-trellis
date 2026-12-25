@@ -61,7 +61,7 @@ test('a row the server offers shows an ENABLED Request action with its title and
   assert.equal(text(b), 'Request action');
   assert.equal(b.disabled, false, 'never rendered disabled');
   assert.equal(b.getAttribute('title'), 'Files a Request For Action in Egeria for this finding, once');
-  assert.match(text(t.host.querySelector('[data-publish-row]')), /A request goes to Egeria only when you press it; no finding files one by itself\./);
+  assert.match(text(t.host.querySelector('[data-publish-row]')), /A request goes to Egeria only when you press it\./);
   // the same row still reads "Keep in RE only" and cannot publish: the request is a different write
   assert.match(text(t.host.querySelector('[data-why-not]')), /^Keep in RE only/);
   // W2b part 5 (F-10): a row that cannot publish has no Publish press at all.

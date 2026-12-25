@@ -118,3 +118,61 @@ test('the Reviewer\'s note 2 on #1237: a refused row shows the server\'s reason,
   assert.equal(norm(document.querySelector('[data-db-review-item="sales.t6.c6::DC1"] [data-db-review-feedback]')), '');
   assert.equal(norm(document.querySelector('[data-db-selection-feedback]')), '1 not saved · refused · still selected');
 });
+
+// 2026-12-24 (project owner, on the 6.4 walk): a short list always shows its buttons, a long one says they are there,
+// and the bar counts and sends only the rows a press would change.
+const bands = await import('../../resource_explorer/web/static/next/stages/curate-bands.js');
+const rowsOf = (n, verdict = null) => Array.from({ length: n }, (_, i) => (
+  { key: `k${i}`, path: `s.t.c${i}`, data_class: 'DC', verdict: verdict && { verdict, by: 'someone', at: '2026-12-24' } }));
+const drawn = (items, selected = new Set()) => {
+  const div = globalThis.document.createElement('div');
+  div.innerHTML = bands.databaseReviewHtml({ items }, { n: 20 }, true, selected);
+  return div;
+};
+
+test('up to five rows always show Confirm, Reject and the box; six hide them and say so', async () => {
+  await review();
+  const short = drawn(rowsOf(5));
+  assert.equal(short.querySelectorAll('[data-db-review-verdict]').length, 10);
+  assert.equal(short.querySelectorAll('[data-reveal]').length, 0);
+  assert.doesNotMatch(short.innerHTML, /opacity-0/);
+  assert.equal(short.querySelector('[data-db-review-hint]'), null);
+  const long = drawn(rowsOf(6));
+  assert.equal(long.querySelectorAll('[data-reveal="hover"]').length, 18);
+  assert.equal(norm(long.querySelector('[data-db-review-hint]')), bands.DB_REVIEW_HOVER_HINT);
+});
+
+test('the bar offers only what would change something', async () => {
+  await review();
+  const two = drawn(rowsOf(2, 'confirm'), new Set(['k0', 'k1']));
+  assert.equal(two.querySelector('[data-db-selection-verdict="confirm"]'), null, 'both are confirmed already');
+  assert.equal(norm(two.querySelector('[data-db-selection-verdict="reject"]')), 'reject 2');
+  const mixed = [...rowsOf(1, 'confirm'), { ...rowsOf(2)[1] }];
+  const bar = drawn(mixed, new Set(['k0', 'k1']));
+  assert.equal(norm(bar.querySelector('[data-db-selection-verdict="confirm"]')), 'confirm 1');
+  assert.equal(norm(bar.querySelector('[data-db-selection-verdict="reject"]')), 'reject 2');
+  assert.deepEqual(bands.dbRowsToChange(new Set(['k0', 'k1']), mixed, 'confirm'), ['k1'], 'and sends only that one');
+});
+
+test('a ticked row that already has the verdict is not left ticked after the press', async () => {
+  const { document, puts } = await review();
+  const inner = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => {            // the re-read review: the first row is confirmed already
+    const r = await inner(url, opts);
+    if ((opts.method || 'GET') !== 'GET' || !/\/review$/.test(String(url))) return r;
+    const body = await r.json();
+    for (const it of body.items) if (it.key === 'sales.t6.c6::DC1') it.verdict = { verdict: 'confirm', by: 'someone', at: '2026-12-24' };
+    return { ok: true, status: 200, json: async () => body };
+  };
+  await tick(document, 'sales.t6.c6::DC1');
+  document.querySelector('[data-db-selection-verdict="confirm"]').click();
+  await wait(300);
+  puts.length = 0;
+  await tick(document, 'sales.t6.c6::DC1');
+  await tick(document, 'sales.t7.c7::DC2');
+  assert.equal(norm(document.querySelector('[data-db-selection-verdict="confirm"]')), 'confirm 1');
+  document.querySelector('[data-db-selection-verdict="confirm"]').click();
+  await wait(300);
+  assert.deepEqual(puts.map((p) => p.key), ['sales.t7.c7::DC2']);
+  assert.equal(document.querySelector('[data-db-selection-bar]'), null, 'nothing is left selected');
+});

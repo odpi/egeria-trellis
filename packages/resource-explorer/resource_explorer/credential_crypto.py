@@ -1,4 +1,5 @@
-"""Encryption at rest for `databases.db_password` (registry.py).
+"""Encryption at rest for the saved passwords of databases, database servers and named logins (registry.py,
+database_logins.py).
 
 Design context
 ---------------
@@ -102,6 +103,12 @@ def reset_credential_key_cache() -> None:
     _DERIVED_KEY_WARNED = False
 
 
+def key_is_set() -> bool:
+    """Whether an administrator set an encryption key. An empty one counts as not set."""
+    cfg = _key_config()
+    return bool((cfg.re_db_credential_key or cfg.trellis_db_credential_key).strip())
+
+
 def _raw_secret() -> str:
     cfg = _key_config()
     secret = cfg.re_db_credential_key or cfg.trellis_db_credential_key
@@ -116,11 +123,18 @@ def _raw_secret() -> str:
             "Encrypted db_password values will not survive a move to "
             "another machine. Set one of those env vars for a real deployment."
         )
-    machine = os.environ.get("HOSTNAME", "resource-explorer-local")
+    return _host_secret(os.environ.get("HOSTNAME", _NO_HOST_NAME))
+
+
+#: The name used by a process with no HOSTNAME variable.
+_NO_HOST_NAME = "resource-explorer-local"
+
+
+def _host_secret(machine: str) -> str:
     return f"resource-explorer-db-credential-{machine}"
 
 
-def _fernet() -> Fernet:
+def _fernet(secret: str | None = None) -> Fernet:
     """Build the Fernet cipher from whatever secret `_raw_secret()` resolves.
 
     Fernet requires a 32-byte urlsafe-base64-encoded key; the configured or
@@ -128,9 +142,22 @@ def _fernet() -> Fernet:
     bytes via SHA-256 first (the same "hash an arbitrary secret into a fixed-
     size key" step `auth.jwt_secret()`'s HS256 usage does implicitly).
     """
-    digest = hashlib.sha256(_raw_secret().encode("utf-8")).digest()
+    digest = hashlib.sha256((_raw_secret() if secret is None else secret).encode("utf-8")).digest()
     key = base64.urlsafe_b64encode(digest)
     return Fernet(key)
+
+
+def decrypt_with_host_key(stored: str, former_hosts: tuple[str, ...] = ()) -> str | None:
+    """The plaintext of a value saved while no key was set, or None. Whatever key is set now is not used. The key of that
+    time came from the HOSTNAME of the process that saved it, which a shell, a service and a container can each have
+    differently: this process's own, the name used without one, and `former_hosts` are tried."""
+    token = stored[len(ENCRYPTED_PREFIX):].encode("ascii", "replace")
+    for machine in dict.fromkeys((os.environ.get("HOSTNAME", _NO_HOST_NAME), _NO_HOST_NAME, *former_hosts)):
+        try:
+            return _fernet(_host_secret(machine)).decrypt(token).decode("utf-8")
+        except InvalidToken:
+            continue
+    return None
 
 
 def encrypt_db_password(plaintext: str) -> str:
@@ -159,9 +186,21 @@ class CredentialUnreadableError(ValueError):
     def __init__(self, slug: str = ""):
         self.slug = slug
         super().__init__(
-            f"credential unreadable: re-enter credentials for {slug}"
-            if slug else "credential unreadable: re-enter credentials"
+            f"credential unreadable: re-enter credentials for {slug}. {MOVE_LOGINS_HINT}"
+            if slug else f"credential unreadable: re-enter credentials. {MOVE_LOGINS_HINT}"
         )
+
+
+#: What may bring an unreadable login back without typing it again.
+MOVE_LOGINS_HINT = ("If an encryption key was set recently, an administrator can recover saved logins with "
+                    "'resource-explorer repair move-saved-logins'.")
+
+#: Said wherever a server's login cannot be used: a server entry's login cannot be changed in place yet.
+SERVER_REMOVAL_NOTE = "Removing a server entry also removes its databases, so do not do that to correct a password."
+
+
+def server_login_unreadable_words(slug: str) -> str:
+    return f"The saved login of server '{slug}' cannot be read, so it was not used. {MOVE_LOGINS_HINT} {SERVER_REMOVAL_NOTE}"
 
 
 #: `DatabaseEntity.credential_status` values.

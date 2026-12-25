@@ -143,3 +143,12 @@ test('the note form says the note also goes to Egeria only when the request alre
   t.rowFor('e1::0::1').querySelector('[data-rfa-note-open]').click();
   assert.equal(t.rowFor('e1::0::1').querySelector('[data-rfa-note-egeria]'), null);
 });
+
+test('a request from chat says who confirmed it, or that this is not recorded; other requests say neither', async () => {
+  const t = await open({ rows: [base('c1::0', 'One', { from_chat: true, confirmed_by: 'a<b' }), base('c2::0', 'Two', { from_chat: true, confirmed_by: '' }),
+    base('c3::0', 'Three', { from_chat: false, confirmed_by: '' })] });
+  const line = (id) => t.rowFor(id).querySelector('[data-rfa-confirmed]');
+  assert.equal(text(line('c1::0')), 'from chat · confirmed by a<b');
+  assert.equal(text(line('c2::0')), 'from chat · who confirmed it is not recorded');
+  assert.equal(line('c3::0'), null);
+});

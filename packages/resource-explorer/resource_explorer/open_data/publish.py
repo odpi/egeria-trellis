@@ -11,12 +11,12 @@ publish is resumable because the asset is read first by its qualifiedName):
      "coverage not reported by this source" is recorded, never a made-up scope. A DataScope already on the asset is
      updated, not added again;
   4. the licence: linked to Egeria's licence type for that id when Egeria holds one, else kept as the property and
-     said so (no licence type is created here: creating a governance definition is its own approved step);
+     said so (no licence type is created here: `licence_types` asks the person first);
   5. the read-back by GUID: the type, the qualifiedName, the classifications and the licence property come back.
 
 Everything the publisher stated is marked `stated by the publisher`; what RE measured is marked `measured by Resource
-Explorer` with the day it was measured. Nothing else of the profile is published here. The Egeria calls go through a port: tests use a fake; `PyegeriaPort` is the real one and has NOT been run
-against a live Egeria by the build. The first live publish is the check, on the project owner's word.
+Explorer` with the day it was measured. Nothing else of the profile is published here. The Egeria calls go through a
+port: tests use a fake, and `PyegeriaPort` is the real one.
 """
 from __future__ import annotations
 
@@ -24,14 +24,13 @@ import re
 from datetime import datetime
 from typing import Protocol
 
-from resource_explorer.open_data import fit
+from resource_explorer.open_data import fit, licence_types
 from resource_explorer.open_data.absence import NOT_REPORTED, NOT_REPORTED_WORDS
 from resource_explorer.open_data.store import OpenDataStore, now
 
 STEP_KEY = "external_data_publish"
 ENTITY_TYPE = "open_data"
 QN_PREFIX = "OpenData::"
-LICENSE_TYPE_QN_PREFIX = "LicenseType::"
 ASSET_TYPE = "DataSet"
 STATED = "stated by the publisher"
 MEASURED = "measured by Resource Explorer from the data"
@@ -51,6 +50,8 @@ class EgeriaPort(Protocol):
     def add_scope(self, guid: str, body: dict) -> None: ...
     def update_scope(self, guid: str, body: dict) -> None: ...
     def link_license(self, license_type_guid: str, guid: str, body: dict) -> str: ...
+    def license_types(self) -> list[dict]: ...
+    def create_license_type(self, body: dict) -> str: ...
     def read_back(self, guid: str) -> dict: ...
 
 
@@ -63,8 +64,7 @@ def _text(v) -> str:
 
 
 def _licence_terms_url(ds: dict) -> str:
-    rec = ds.get("record") or {}
-    return _text(rec.get("license_url") or rec.get("licence_url"))
+    return licence_types.stated_address(ds)
 
 
 def asset_body(ds: dict) -> dict:
@@ -187,16 +187,21 @@ def licence_body(ds: dict) -> dict | None:
                            "licensedBy": _text(ds.get("publisher")), "notes": f"{STATED}; portal {', '.join(ds.get('portals') or [])}"}}
 
 
-def publish_dataset(store: OpenDataStore, ds: dict, port: EgeriaPort, *, registry=None) -> dict:
-    """Publish one dataset. Raises `PublishRefused` before any write (a private investigation). Otherwise returns the
-    proof: every step with its outcome, the GUID, and the read-back. `complete` only when the read-back matched."""
+def refuse_private(registry, ds: dict) -> None:
+    """Raise `PublishRefused` before any write to Egeria when the dataset is in a private investigation."""
     from resource_explorer.private_publish import PrivateKindNotSupported, refuse_unsupported_private
 
-    registry = registry or store.registry
     try:
         refuse_unsupported_private(registry, ENTITY_TYPE, ds["slug"], name=_text(ds.get("title")))
     except PrivateKindNotSupported as exc:
         raise PublishRefused(str(exc)) from exc
+
+
+def publish_dataset(store: OpenDataStore, ds: dict, port: EgeriaPort, *, registry=None) -> dict:
+    """Publish one dataset. Raises `PublishRefused` before any write (a private investigation). Otherwise returns the
+    proof: every step with its outcome, the GUID, and the read-back. `complete` only when the read-back matched."""
+    registry = registry or store.registry
+    refuse_private(registry, ds)
     qn = qualified_name(ds)
     steps: list[dict] = []
 
@@ -240,7 +245,7 @@ def publish_dataset(store: OpenDataStore, ds: dict, port: EgeriaPort, *, registr
     if lic is None:
         step("licence", "not_written", f"license {NOT_REPORTED_WORDS} · nothing linked")
     else:
-        lt = port.find_guid(f"{LICENSE_TYPE_QN_PREFIX}{ds['licence_id']}", "LicenseType")
+        lt = licence_types.find(port, ds)
         if not lt:
             step("licence", "kept_as_property", f"Egeria holds no license type for {ds['licence_id']} · the license is a "
                  "property of the asset, not a link")
@@ -274,10 +279,10 @@ def latest_proof(registry, slug: str) -> dict | None:
 # ── the real port ───────────────────────────────────────────────────────────────────────────────────────────────
 
 class PyegeriaPort:
-    """The Egeria calls over pyegeria, as the signed-in person (a Caller). NOT run against a live Egeria by the build."""
+    """The Egeria calls over pyegeria, as the signed-in person (a Caller)."""
 
     def __init__(self, identity=None, *, platform_url: str | None = None, view_server: str | None = None):
-        from pyegeria import AssetMaker, ClassificationExplorer, MetadataExpert
+        from pyegeria import AssetMaker, ClassificationExplorer, GovernanceOfficer, MetadataExpert
 
         from resource_explorer.config import egeria_platform_url, egeria_view_server
         from resource_explorer.egeria_clients import current_principal, egeria_client
@@ -288,6 +293,7 @@ class PyegeriaPort:
         self._expert = clients.of(MetadataExpert)
         self._assets = clients.of(AssetMaker)
         self._classify = clients.of(ClassificationExplorer)
+        self._officer = clients.of(GovernanceOfficer)
 
     def find_guid(self, qualified_name: str, type_name: str) -> str:
         from resource_explorer.egeria_absence import lookup_could_not_be_made, lookup_exception_is_absent
@@ -313,7 +319,49 @@ class PyegeriaPort:
         self._classify.update_data_scope(guid, body)
 
     def link_license(self, license_type_guid: str, guid: str, body: dict) -> str:
-        return self._classify.add_license_to_element(license_type_guid, guid, body)
+        """Once: Egeria takes a second License link between the same two elements, so what is there is read first."""
+        from resource_explorer.egeria_link_once import link_once
+
+        made = link_once(self._expert, relationship_type="License", read_guid=guid, read_end=1, far_guid=license_type_guid,
+                         what=f"from {guid} to license type {license_type_guid}",
+                         create=lambda: self._classify.add_license_to_element(license_type_guid, guid, body))
+        if not made.linked:
+            raise RuntimeError(made.error or made.outcome)
+        return made.relationship_guid
+
+    def license_types(self) -> list[dict]:
+        """Every license type this person can see. An answer that is not a list raises: it is not "there are none"."""
+        from resource_explorer.egeria_absence import ABSENT, is_absent
+
+        out: list[dict] = []
+        size = 500
+        for start in range(0, 20 * size, size):
+            try:
+                got = self._officer.find_governance_definitions(
+                    search_string="*", metadata_element_type="LicenseType", output_format="JSON", start_from=start,
+                    page_size=size, graph_query_depth=0)
+            except Exception as exc:
+                if is_absent(exc) == ABSENT:
+                    return out
+                raise
+            if isinstance(got, str) and is_absent(got) == ABSENT:
+                return out
+            if not isinstance(got, list):
+                raise RuntimeError(f"unexpected answer listing license types: {got!r:.120}")
+            for el in got:
+                props, guid = el.get("properties") or {}, (el.get("elementHeader") or {}).get("guid")
+                if guid:
+                    out.append({"guid": guid, "qualified_name": props.get("qualifiedName") or "",
+                                "display_name": props.get("displayName") or "", "url": props.get("url") or ""})
+            if len(got) < size:
+                return out
+        raise RuntimeError("too many license types to read")
+
+    def create_license_type(self, body: dict) -> str:
+        guid = self._officer.create_governance_definition(body)
+        if not guid or not isinstance(guid, str):
+            raise RuntimeError(f"the create returned no GUID ({guid!r:.80})")
+        return guid
 
     def read_back(self, guid: str) -> dict:
         """The asset read BY GUID: its header names that GUID, its type is a DataSet, and what it carries."""

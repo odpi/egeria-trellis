@@ -1230,7 +1230,8 @@ def _server_login(registry, entity) -> tuple[str, str]:
     """RE's stored login for this database's server: the server registration's own when it has one for the same address,
     else the database's. ("", "") when neither is stored."""
     server = registry.get_server(entity.server_slug) if getattr(entity, "server_slug", "") else None
-    if server is not None and server.db_user and (server.host, server.port) == (entity.host, entity.port):
+    readable = server is not None and server.credential_status != "unreadable"
+    if readable and server.db_user and (server.host, server.port) == (entity.host, entity.port):
         return server.db_user, server.db_password or ""
     return getattr(entity, "db_user", "") or "", getattr(entity, "db_password", "") or ""
 

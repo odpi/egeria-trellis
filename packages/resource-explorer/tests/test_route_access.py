@@ -86,6 +86,7 @@ GET /api/databases/{slug}/credential-drift
 GET /api/databases/{slug}/diff
 GET /api/databases/{slug}/egeria-surveys
 GET /api/databases/{slug}/egeria-surveys/{report_guid}/annotations
+GET /api/databases/{slug}/glossary-review
 GET /api/databases/{slug}/questions
 GET /api/databases/{slug}/registration
 GET /api/databases/{slug}/review
@@ -142,6 +143,8 @@ GET /api/egeria/{slug}/egeria-surveys/{report_guid}/annotations
 GET /api/egeria/{slug}/file-type-measurements
 GET /api/egeria/{slug}/file-types
 POST /api/egeria/{slug}/file-types/commit
+POST /api/databases/{slug}/publish
+GET /api/catalogue-scope/{slug}/saved-items
 POST /api/egeria/{slug}/materialize-annotations
 GET /api/egeria/{slug}/publish-state
 GET /api/egeria/{slug}/survey-report
@@ -163,6 +166,7 @@ GET /api/filesystems/{slug}/layout-compare
 GET /api/filesystems/{slug}/layout-drift
 GET /api/filesystems/{slug}/layout-profiles
 GET /api/filesystems/{slug}/layout-publish
+GET /api/filesystems/{slug}/glossary-review
 GET /api/filesystems/{slug}/layout-units
 GET /api/filesystems/{slug}/narrative-docs
 GET /api/filesystems/{slug}/questions
@@ -193,6 +197,7 @@ GET /api/open-data/datasets
 GET /api/open-data/datasets/{slug}
 GET /api/open-data/datasets/{slug}/analyses/{analysis_id}/price
 POST /api/open-data/datasets/{slug}/analyses/{analysis_id}/run
+POST /api/open-data/datasets/{slug}/license-type
 GET /api/open-data/datasets/{slug}/publish
 POST /api/open-data/datasets/{slug}/publish
 GET /api/open-data/datasets/{slug}/questions
@@ -305,12 +310,16 @@ GET /api/work-lists/column-types
 GET /health/hardware
 """
 
-#: The caller's own: their session, the login they hold, the reason they gave.
+#: The caller's own: their session, the login they hold, the reason they gave, what chat proposed to them.
 OWN = """
+POST /api/chat-proposals/{proposal_id}/add
+POST /api/chat-proposals/{proposal_id}/close
 POST /api/databases/{slug}/preview
 DELETE /api/databases/{slug}/preview/credential
 GET /api/databases/{slug}/preview/credential
 PUT /api/databases/{slug}/preview/credential
+DELETE /api/databases/{slug}/logins/{login_id}
+GET /api/databases/{slug}/logins
 POST /api/v1/decisions/{decision_id}/reason
 """
 
@@ -393,7 +402,9 @@ POST /api/databases/{slug}/chain
 PATCH /api/databases/{slug}/credentials
 PATCH /api/databases/{slug}/description
 PATCH /api/databases/{slug}/egeria-host
-POST /api/databases/{slug}/publish
+POST /api/databases/{slug}/logins
+PUT /api/databases/{slug}/logins/{login_id}/shared
+PUT /api/databases/{slug}/glossary-review/verdict
 POST /api/databases/{slug}/review/send-data-classes
 PUT /api/databases/{slug}/review/verdict
 DELETE /api/db-servers/{slug}
@@ -425,6 +436,8 @@ POST /api/filesystems/{slug}/findings/request-action
 POST /api/filesystems/{slug}/folder-links
 POST /api/filesystems/{slug}/folder-survey
 POST /api/filesystems/{slug}/folder-survey/publish
+PUT /api/filesystems/{slug}/glossary-review/verdict
+POST /api/filesystems/{slug}/glossary-terms
 POST /api/filesystems/{slug}/hash-beyond-limits
 POST /api/filesystems/{slug}/hash-beyond-limits/cancel
 POST /api/filesystems/{slug}/layout-compare
@@ -506,6 +519,7 @@ POST /api/admin/repair/repos/{slug}/collections/enable
 POST /api/admin/repair/repos/{slug}/github-url
 POST /api/admin/repair/repos/{slug}/memberships/repoint
 POST /api/admin/repair/repos/{slug}/rename
+GET /api/analyses/step-packages
 GET /api/api-reference/policy
 POST /api/bootstrap/dr-egeria/run
 POST /api/bootstrap/run

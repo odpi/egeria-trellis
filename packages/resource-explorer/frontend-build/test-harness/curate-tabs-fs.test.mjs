@@ -99,11 +99,11 @@ test('each file-system control is on exactly its tab; Describe holds no proposal
     ['describe', '[data-curate-band="people"]'], ['describe', '#journal-save'], ['describe', '[data-curate-band="measures"]'],
     ['describe', '[data-curate-band="publish"]'],
     ['structure', '[data-curate-work="filesystem"]'], ['structure', '[data-fs-review]'], ['structure', '[data-fs-review-details]'],
-    ['structure', '[data-fs-send-area]'], ['structure', '[data-fs-send-classes]'], ['structure', '[data-review-verdict="confirm"]'],
+    ['structure', '[data-review-verdict="confirm"]'],
     ['structure', '[data-review-verdict="reject"]'], ['structure', '[data-fs-review-stays]'],
   ];
   for (const [name, sel] of TABLE) assert.deepEqual(where(document, sel), [name], `${sel} is on ${name} and nowhere else`);
-  for (const sel of ['[data-review-verdict]', '[data-fs-send-classes]', '[data-fs-review]', '[data-review-list]']) {
+  for (const sel of ['[data-review-verdict]', '[data-fs-review]', '[data-review-list]']) {
     assert.equal(panels(document).describe.querySelector(sel), null, `Describe has no ${sel}`);
   }
 });
@@ -137,7 +137,7 @@ test('Structure count, state 3: loaded and empty says "none to review"', async (
   assert.equal(summary.querySelector('button'), null, 'a zero count is words, not a link to an empty section');
   const rest = panels(document).structure.cloneNode(true);
   rest.querySelector('[data-curate-tab-summary]').remove();
-  assert.match(norm(rest), /^Nothing to review for file systems yet\./, 'Structure is a short tab when nothing is proposed');
+  assert.match(norm(rest), /^No folder descriptions or data classes to review yet\./, 'Structure is a short tab when nothing is proposed');
 });
 
 test('Structure count, state 4: a failed read says "not read", never none and never reading', async () => {
@@ -148,8 +148,7 @@ test('Structure count, state 4: a failed read says "not read", never none and ne
   assert.match(norm(panels(document).structure), /The proposals could not be read/);
 });
 
-test('confirming a proposal from Structure saves it and moves the label; Send still sends the confirmed classes', async () => {
-  const sent = [];
+test('confirming a proposal from Structure saves it and moves the label; nothing is sent from the tab', async () => {
   const base = REVIEW({ folders: 0, classes: [cls()] });
   const { document, server } = await setUp({
     review: base,
@@ -161,20 +160,12 @@ test('confirming a proposal from Structure saves it and moves the label; Send st
   assert.match(structureWord(document), /1 to review/);
   const st = panels(document).structure;
   st.querySelector('[data-fs-review-details]').open = true;
-  assert.equal(st.querySelector('[data-fs-send-classes]'), null, 'nothing confirmed yet: no Send button');
   st.querySelector('[data-review-verdict="confirm"]').click();
   await wait(200);
   assert.ok(server.calls.some((c) => c.method === 'PUT' && /\/review\/verdict$/.test(c.url)), 'the verdict was PUT');
   assert.match(structureWord(document), /none to review/, 'the label follows the saved verdict');
-  const send = st.querySelector('[data-fs-send-classes]');
-  assert.ok(send, 'the Send button appears in Structure once a data class is confirmed');
-  assert.equal(send.disabled, false);
-  send.click();
-  await wait(200);
-  sent.push(...server.calls.filter((c) => c.method === 'POST' && /\/review\/publish-data-classes$/.test(c.url)));
-  assert.equal(sent.length, 1, 'one Send POST');
-  assert.match(norm(st.querySelector('[data-fs-send-feedback]')), /sent 1 confirmed data classes/);
-  assert.equal(panels(document).describe.querySelector('[data-fs-send-classes]'), null, 'Describe never shows the Send button');
+  assert.doesNotMatch(st.innerHTML, /send-classes|Send confirmed/, 'a confirmed data class goes with the one Publish on Describe');
+  assert.equal(server.calls.filter((c) => c.method === 'POST' && /publish/.test(c.url)).length, 0);
 });
 
 test('a file system opened with no tab, a stale curate_contents, or an unknown tab lands on Describe', async () => {

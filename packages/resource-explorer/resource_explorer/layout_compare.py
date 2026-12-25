@@ -45,11 +45,12 @@ Disagreement (one engine only, with no gap to explain it; never
 hidden); Only Egeria (both engines on the published layout, but not the full check: the published layout leaves out
 something the profile allows, or the profile hides the entry).
 
-**Egeria's 0583 model** (a survey whose conformance names `layoutSpecification`): Resource Explorer's own check
-stays of the older layout model, so it is not run against a specification. Egeria's findings are shown on their own
-(`egeria_alone`), counted by the eight violation types and carrying each broken rule's `ruleId`, and the state says
-plainly that nothing was compared. A layout is "this profile's" in either model by its profile id and version
-(`same_layout`).
+**Egeria's 0583 model** (a survey whose conformance names `layoutSpecification`): the parity path is of the older
+layout model, so Egeria's findings are paired with Resource Explorer's full check of the profile instead
+(`layout_spec_compare`). When that cannot be done (no fingerprint, the folder changed, the full check could not run),
+Egeria's findings are shown on their own (`egeria_alone`), counted by the eight violation types and carrying each broken
+rule's `ruleId`, and the state says why nothing was compared. A layout is "this profile's" in either model by its
+profile id and version (`same_layout`).
 
 **Absence is never agreement** (`STATE_WORDS`): not published, Egeria cannot reach the folder, no Egeria survey yet,
 no layout check in Egeria's newest survey, no change fingerprint (or a report read back before Resource
@@ -117,8 +118,7 @@ STATE_WORDS = {
     TWO_LAYOUT_CHECKS: "Not compared: Egeria's newest folder survey checked this folder against {n} ({rules}), "
                        "and none of them is this profile's",
     SPECIFICATION: "Egeria's findings on their own: Egeria checked this folder against its folder layout "
-                   "specification, and Resource Explorer's own layout check is of the older layout model, so the two "
-                   "are not compared",
+                   "specification. {reason}",
 }
 #: TWO_LAYOUT_CHECKS when more than one of the rules is this profile's: said apart, since no survey would change it.
 TWO_OF_OURS_WORDS = ("Not compared: Egeria's newest folder survey checked this folder against {n} ({rules}), "
@@ -687,27 +687,72 @@ def re_check_of(runs: list[dict], profile_id: str) -> tuple[list[dict], dict]:
 
 
 # ── the comparison ────────────────────────────────────────────────────────────────────────────────────────────────────
-def egeria_alone(egeria: EgeriaLayout) -> dict:
-    """A survey of Egeria's 0583 model: its findings on their own, counted by violation type (all eight are listed:
+FULL_CHECK_NEEDED_WORDS = "Not compared: Resource Explorer's full check of this layout could not run ({reason})"
+
+
+def specification_score(egeria: EgeriaLayout) -> dict:
+    return {"score": egeria.score, "checked": egeria.checked_count, "unchecked": egeria.unchecked_count,
+            "violations": egeria.violation_count,
+            "formula": "Egeria's own score" + (" (computed from Egeria's counts)" if egeria.score_from_counts else "")}
+
+
+def cross_check_note(egeria: EgeriaLayout) -> str:
+    """Said when Egeria's path violation annotations and its conformance list name different findings."""
+    if not egeria.violation_annotations:
+        return ""
+    listed = {pair_key(f)[:2] for f in egeria.findings}
+    annotated = {pair_key(f)[:2] for f in egeria.violation_annotations}
+    return "" if listed == annotated else (f"Egeria's path violation annotations ({len(annotated)}) and its conformance "
+                                           f"list ({len(listed)}) name different findings")
+
+
+def egeria_alone(egeria: EgeriaLayout, reason: str = "", reason_state: str = "") -> dict:
+    """A survey of Egeria's 0583 model that could not be compared: its findings on their own and the `reason` (with the
+    state it is the words of, when it has one), counted by violation type (all eight are listed:
     a specification survey checks every one, so 0 means none found). When Egeria listed fewer than it counted, the
-    kinds are counted over the listed ones only and a kind with none listed is left out, since it may have some. Never "agree" or "disagreement": Resource
-    Explorer's own check is of the older layout model and is not run against it."""
+    kinds are counted over the listed ones only and a kind with none listed is left out, since it may have some. Never
+    "agree" or "disagreement"."""
     from pyegeria.layout.survey_results import count_violations
 
     capped = egeria.list_complete is False
     by_type = count_violations(egeria.findings, None if capped else names.SPECIFICATION_VIOLATION_TYPES)
     total = egeria.violation_count if egeria.violation_count is not None else egeria.listed_count
-    return {"state": SPECIFICATION, "compared": False, "words": STATE_WORDS[SPECIFICATION],
+    return {"state": SPECIFICATION, "compared": False,
+            "words": STATE_WORDS[SPECIFICATION].format(reason=reason).rstrip(), "reason_state": reason_state,
             "report_guid": egeria.report_guid, "surveyed_at": egeria.report_at,
             "layout_specification": egeria.layout_standard, "rule": egeria.rule,
             "enforcement_mode": egeria.enforcement_mode, "findings": egeria.findings,
             "by_violation_type": {str(k) if k is not None else "unreadable": n for k, n in by_type.items()},
             "counts": {"egeria_violations": total, "egeria_listed": egeria.listed_count},
-            "scores": {"egeria": {"score": egeria.score, "checked": egeria.checked_count,
-                                  "unchecked": egeria.unchecked_count, "violations": egeria.violation_count,
-                                  "formula": "Egeria's own score" + (
-                                      " (computed from Egeria's counts)" if egeria.score_from_counts else "")}},
+            "scores": {"egeria": specification_score(egeria)},
             "nested_rules": egeria.nested_rules}
+
+
+def _compare_specification(egeria: EgeriaLayout, root: str, walker, full_check, *, not_carried: list[dict],
+                           patterns: dict, profile_id: str, required_folders: dict | None) -> dict:
+    """A survey of a folder layout specification: paired with Resource Explorer's full check when both saw the same
+    folder, else Egeria's findings on their own with the reason."""
+    from resource_explorer import layout_full_check, layout_spec_compare
+
+    def alone(state: str, **fmt) -> dict:
+        return egeria_alone(egeria, STATE_WORDS[state].format(**fmt), state)
+
+    if not egeria.fingerprint:
+        return alone(FINGERPRINT_NOT_KEPT if egeria.fingerprint_not_kept else NO_FINGERPRINT)
+    try:
+        here = walker(root)
+    except OSError as exc:
+        return alone(RE_UNREADABLE, reason=exc.strerror or type(exc).__name__)
+    if here.fingerprint != egeria.fingerprint:
+        return alone(CHANGED, at=egeria.report_at or "time not recorded")
+    try:
+        if full_check is None:
+            raise layout_full_check.NotRun("it was not asked for")
+        checked = full_check(here.entries)
+    except layout_full_check.NotRun as exc:
+        return egeria_alone(egeria, FULL_CHECK_NEEDED_WORDS.format(reason=exc))
+    return layout_spec_compare.result(egeria, checked, here, not_carried=not_carried, patterns=patterns,
+                                      profile_id=profile_id, required_folders=required_folders)
 
 
 def _absent(state: str, **fmt) -> dict:
@@ -717,7 +762,8 @@ def _absent(state: str, **fmt) -> dict:
 def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_survey: bool, root: str,
             layout_qualified_name: str = "", template_now: str = "", re_kept_findings: list[dict] | None = None,
             not_carried: list[dict] | None = None, hints_for=None, walker=walk, re_check: dict | None = None,
-            full_check=None) -> dict:
+            full_check=None, specification_not_carried: list[dict] | None = None, patterns: dict | None = None,
+            profile_id: str = "", required_folders: dict | None = None) -> dict:
     """The comparison for one bound profile of one folder, or the state that says why there is none.
 
     `egeria` is `read_egeria` of the newest completed survey report (None when that report holds no layout check),
@@ -731,7 +777,11 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
     `full_check.words` says what "agree" then means.
 
     When Egeria listed fewer violations than it counted, a finding of Resource Explorer's that is not in the list is in
-    `not_listed`, never in `disagreement`: Egeria may have found it too."""
+    `not_listed`, never in `disagreement`: Egeria may have found it too.
+
+    `specification_not_carried`, `patterns` (by id), `required_folders` (`Prepared`'s) and `profile_id` are for a survey of a
+    folder layout specification only (`layout_spec_compare`); `not_carried`, `template_now` and the kept findings are for
+    the older layout model only."""
     from resource_explorer import layout_full_check
     from pyegeria.layout.egeria_check import check_layout
 
@@ -749,7 +799,9 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
                                                                              layout_qualified_name):
         return _absent(OTHER_LAYOUT, checked=egeria.layout_standard, ours=layout_qualified_name)
     if egeria.layout_model == "specification":
-        return egeria_alone(egeria)
+        return _compare_specification(egeria, root, walker, full_check, not_carried=specification_not_carried or [],
+                                      patterns=patterns or {}, profile_id=profile_id,
+                                      required_folders=required_folders)
     if not egeria.fingerprint:
         return _absent(FINGERPRINT_NOT_KEPT if egeria.fingerprint_not_kept else NO_FINGERPRINT)
     try:
@@ -804,10 +856,6 @@ def compare(*, published: bool, reach: str, egeria: EgeriaLayout | None, has_sur
     if template_now and template_now.strip() != egeria.expression.strip():
         out["layout_note"] = ("Egeria checked the layout as it was published then; the profile translates "
                               "differently now. Compared on the layout Egeria checked")
-    if egeria.violation_annotations:
-        listed = {pair_key(f)[:2] for f in egeria.findings}
-        annotated = {pair_key(f)[:2] for f in egeria.violation_annotations}
-        if listed != annotated:
-            out["cross_check_note"] = (f"Egeria's path violation annotations ({len(annotated)}) and its conformance "
-                                       f"list ({len(listed)}) name different findings")
+    if note := cross_check_note(egeria):
+        out["cross_check_note"] = note
     return out

@@ -112,9 +112,28 @@ def _measures_pending(registry, slug: str, report_guid: str) -> int:
 
     try:
         return len(publish_table.pending_for_report(registry, slug, report_guid))
+    except RecursionError:   # a defect in the code, never "nothing is pending"
+        raise
     except Exception:  # noqa: BLE001
         log.warning("%s: could not tell which chosen measures are not on the report yet", slug, exc_info=True)
         return 0
+
+
+def published_walk(registry, slug: str, *, beside_egeria: bool) -> dict | None:
+    """The walk a Publish sends, as {report_guid, at, published, measures_pending}: the newest walk beside Egeria's survey
+    where that leads, else Resource Explorer's own. `at` is when its report was read back. None with no such walk."""
+    if beside_egeria:
+        view, source = extensions_view(registry, slug), "egeria-published"
+    else:
+        view, source = _re_candidate(registry, slug), ""
+    if not view:
+        return None
+    guid = view.get("report_guid") or ""
+    row = next((r for r in registry.list_filesystem_surveys(slug) if guid and r.get("egeria_report_guid") == guid
+                and (not source or r.get("source") == source)), None)
+    proof = ((row or {}).get("survey_data") or {}).get("published_to_egeria") or {}
+    return {"report_guid": guid, "at": proof.get("at") or (row or {}).get("surveyed_at") or "",
+            "published": bool(view.get("published")), "measures_pending": view.get("measures_pending") or 0}
 
 
 def _re_candidate(registry, slug: str) -> dict | None:
@@ -202,6 +221,23 @@ def _covered(hashing: dict, registry, slug: str, run: dict | None) -> dict:
         unreadable=registry.filesystem_walk_state_totals(slug, run["run_id"], we.UNREADABLE)[0])}
 
 
+def _newest_extensions(rows: list[dict]) -> tuple[list[dict], dict | None]:
+    """(the stored walks that carry extensions, the newest of them), from a file system's survey rows."""
+    carriers = [r for r in rows if (r.get("survey_data") or {}).get("walk_extensions") and r.get("source") != "egeria-published"]
+    return carriers, max(carriers, key=lambda r: _when(r["survey_data"].get("surveyed_at") or r.get("surveyed_at"))
+                         or datetime.min.replace(tzinfo=timezone.utc), default=None)
+
+
+def walk_folders(registry, slug: str) -> dict:
+    """{surveyed_at, folders} of the newest walk's extensions, {} with none. For the readers of the inventory: they may not
+    read `extensions_view`, whose `measures_pending` reads every measure, the inventory's own among them."""
+    _, newest = _newest_extensions(registry.list_filesystem_surveys(slug))
+    if newest is None:
+        return {}
+    sd = newest["survey_data"]
+    return {"surveyed_at": sd.get("surveyed_at") or newest.get("surveyed_at") or "", "folders": sd["walk_extensions"].get("folders") or {}}
+
+
 def extensions_view(registry, slug: str) -> dict | None:
     """The newest walk's extensions (Files build step 1), whoever led the folder survey, or None when no walk measured them.
 
@@ -210,11 +246,9 @@ def extensions_view(registry, slug: str) -> dict | None:
     ("N of M annotations in Egeria" from the GUIDs Egeria returned). Paths and narrative text are in this view because it is
     Resource Explorer's own screen; the publish carries counts only."""
     rows = registry.list_filesystem_surveys(slug)
-    carriers = [r for r in rows if (r.get("survey_data") or {}).get("walk_extensions") and r.get("source") != "egeria-published"]
-    if not carriers:
+    carriers, newest = _newest_extensions(rows)
+    if newest is None:
         return None
-    newest = max(carriers, key=lambda r: _when(r["survey_data"].get("surveyed_at") or r.get("surveyed_at"))
-                 or datetime.min.replace(tzinfo=timezone.utc))
     sd = newest["survey_data"]
     ext = sd["walk_extensions"]
     run_id = ext.get("run_id") or sd.get("surveyed_at") or newest.get("surveyed_at") or ""

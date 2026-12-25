@@ -37,6 +37,7 @@
  *  - nothing here reads back from Egeria and nothing here writes to it; the
  *    one exception is a person's "retry" of a dead tag or group write.
  */
+import { matchAgainHtml } from '/static/next/stages/match-again.js';
 import { ago, savedLine } from '/static/next/format.js';
 import { stateEntry } from '/static/next/glyphs.js';
 import {
@@ -44,9 +45,10 @@ import {
   getCurateEgeriaState, syncCurateEgeria, getCurateFeedbackState,
   getCurateFeedback, addCurateFeedback, getCurateNotes, deleteCurateNote,
   assignGroup, listGroups, getDataClassRules, getQualityProposals, postQualityVerdict, postQualityTableComparison, getQualityRules, postQualityPublish,
-  getFilesystemReview, putFilesystemReviewVerdict, publishFilesystemDataClasses,
-  getDatabaseReview, putDatabaseReviewVerdict, sendDatabaseDataClasses,
+  getFilesystemReview, putFilesystemReviewVerdict,
+  getDatabaseReview, putDatabaseReviewVerdict,
 } from '/static/re-api.js';
+import { bindThenPublish, renderGlossaryReview, thenPublishHtml } from '/static/next/stages/glossary-review.js';
 import { mountQualityChecks } from '/static/next/stages/quality-checks.js';
 import { setTabSummary } from '/static/next/stages/curate-tabs.js';
 import {
@@ -79,9 +81,8 @@ const bandHead = (title, extra = '') => `<div class="mb-s1 flex flex-wrap items-
 const DB_WORK_SECTIONS = [
   {
     id: 'glossary',
-    title: 'Glossary terms on tables and columns',
-    // T71-6 wording (e): what a person can do, without the analysis's internal id.
-    waits: 'No proposals yet: each column needs a data class (Match data classes, on Resource Explorer Home), there must be a glossary to match against, and the tables must be published first (on Contents).',
+    title: 'Glossary terms on columns',
+    waits: 'Reading the suggested glossary terms…',
   },
   {
     id: 'schema-match',
@@ -102,9 +103,10 @@ export function databaseScopeHtml() {
 /** A database's Structure tab (Brief S2): the term and logical-schema proposals (placeholders until their readers
  *  exist), the data-class rules block inside the glossary section, and the dependencies line. */
 export function databaseStructureHtml() {
-  return DB_WORK_SECTIONS.map((s) => `<div data-curate-work="${s.id}" class="mb-s2">
+  // The tab's "N to review" links to the anchor: the data-class review is put in under it once it has been read.
+  return '<div id="curate-db-structure"></div>' + DB_WORK_SECTIONS.map((s) => `<div data-curate-work="${s.id}" class="mb-s2">
     <div class="text-answer text-ink">${esc(s.title)}</div>
-    <div class="text-caveat text-ink-muted">${esc(s.waits)}</div>${s.id === 'glossary' ? rulesBlockShellHtml() : ''}</div>`).join('')
+    <div class="text-caveat text-ink-muted"${s.id === 'glossary' ? ' data-glossary-review' : ''}>${esc(s.waits)}</div>${s.id === 'glossary' ? rulesBlockShellHtml() : ''}</div>`).join('')
     + `<div data-curate-work="quality-checks" class="mb-s2">
     <div class="text-answer text-ink">Quality checks</div>
     <div data-curate-quality class="mt-s1 min-w-0 max-w-full text-caveat text-ink-muted">Reading the proposed checks…</div></div>`
@@ -180,7 +182,7 @@ export async function renderRulesBlock(slot) {
 }
 
 export const FILESYSTEM_WORK_SENTENCE =
-  'Nothing to review for file systems yet. Group, tags, ratings and notes above and below apply.';
+  'No folder descriptions or data classes to review yet. Tags, group, ratings and notes are on Describe.';
 
 export function filesystemWorkHtml() {
   return `<div data-curate-work="filesystem" class="text-caveat text-ink-muted">${esc(FILESYSTEM_WORK_SENTENCE)}</div>`;
@@ -213,13 +215,14 @@ function reviewItemHtml(list, it, signedIn) {
   return `<div class="flex flex-wrap items-baseline gap-x-s2 py-[2px] text-caveat" data-review-item="${esc(it.key)}">
     <span class="min-w-0 text-ink">${what}</span>${half('confirm', 'Confirm')}${half('reject', 'Reject')}
     <span class="text-provenance text-ink-muted" data-review-verdict-words>${esc(verdictWords(it.verdict))}</span>
+    <span class="text-provenance text-ink-muted" data-review-egeria>${esc(it.egeria || '')}</span>
     <span class="text-provenance text-state-warn" data-review-feedback></span></div>`;
 }
 
 function reviewGoneHtml(list, it) {
   const what = list.kind === 'fs_data_class' ? `${esc(it.file)} › ${esc(it.column)} · ${esc(it.data_class)}` : esc(it.file);
   return `<div class="py-[2px] text-caveat text-ink-muted" data-review-gone="${esc(it.key)}">${what}
-    <span class="text-provenance">· ${esc(it.words)} · ${esc(verdictWords(it.verdict))}${it.verdict && it.verdict.run ? ` · proposed by the run of ${esc(day(it.verdict.run))}` : ''}</span></div>`;
+    <span class="text-provenance">· ${esc(it.words)} · ${esc(verdictWords(it.verdict))}${it.verdict && it.verdict.run ? ` · proposed by the run of ${esc(day(it.verdict.run))}` : ''}${it.egeria ? ` · ${esc(it.egeria)}` : ''}</span></div>`;
 }
 
 /** One list: its heading with the count, the first `shown` proposals, "more (N)" for the rest, then the verdicts whose
@@ -240,7 +243,7 @@ function patternedLineHtml(section) {
   const n = section.patterned || 0;
   if (!n) return '';
   return `<div data-review-patterned class="mt-s1 text-provenance text-ink-muted">${esc(n === 1 ? '1 column looks patterned but matches no data class' : `${n} columns look patterned but match no data class`)}
-    · <button type="button" data-review-patterned-link class="cursor-pointer bg-transparent p-0 text-provenance text-accent-ink underline">see the list on the Survey page</button></div>`;
+    · <button type="button" data-review-patterned-link class="cursor-pointer bg-transparent p-0 text-provenance text-accent-ink underline">see the list on Analysis ›</button></div>`;
 }
 
 function reviewListHtml(list, section, shown, signedIn) {
@@ -259,15 +262,6 @@ function reviewListHtml(list, section, shown, signedIn) {
     ${gone.length ? `<div class="mt-s1 text-provenance text-ink-muted">${esc(section.gone.length)} no longer proposed</div>
       ${gone.slice(0, shown.g).map((it) => reviewGoneHtml(list, it)).join('')}
       ${goneRest ? `<button type="button" data-review-more-gone="${list.key}" class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">more (${goneRest})</button>` : ''}` : ''}</div>`;
-}
-
-/** The send button (only data-class matches are sent to Egeria; folder descriptions stay in RE) and its feedback. */
-function sendAreaHtml(r, signedIn) {
-  const confirmedClasses = (r.classes || {}).confirmed || 0;
-  const sendButton = signedIn && confirmedClasses > 0
-    ? `<button type="button" data-fs-send-classes class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[1px] text-caveat text-accent-ink" title="Sends the ${esc(confirmedClasses)} confirmed data-class matches to Egeria, one DataClassAnnotation each">Send confirmed data classes</button>`
-    : '';
-  return `${sendButton}<span class="text-provenance text-state-warn" data-fs-send-feedback></span>`;
 }
 
 /** TR-107 S3 P3: a verdict's answer is the changed row and its section's counts. Patch the held review: every row of
@@ -289,12 +283,11 @@ export function patchReview(review, listKey, delta) {
 export function filesystemReviewHtml(review, shownBy, signedIn, open = false) {
   const r = review || {};
   const held = REVIEW_LISTS.some((l) => ((r[l.key] || {}).items || []).length || ((r[l.key] || {}).gone || []).length);
-  if (!held) return filesystemWorkHtml();
+  if (!held) return `${filesystemWorkHtml()}${patternedLineHtml(r.classes || {})}`;
   const staysLine = `<div class="mt-s1 text-provenance text-ink-muted" data-fs-review-stays>${esc(r.stays || '')}</div>`;
   return `<div data-curate-work="filesystem" data-fs-review class="text-caveat">
     <details data-fs-review-details${open ? ' open' : ''}><summary class="cursor-pointer text-ink" data-fs-review-line>${esc(reviewLine(r))}</summary>
       ${staysLine}
-      <div class="mt-s1 text-caveat" data-fs-send-area>${sendAreaHtml(r, signedIn)}</div>
       ${REVIEW_LISTS.map((l) => reviewListHtml(l, r[l.key] || {}, shownBy[l.key], signedIn)).join('')}
     </details></div>`;
 }
@@ -306,7 +299,14 @@ export async function renderFilesystemReview(el, slug) {
   const signedIn = !!whoAmI();
   let review = null;
   // Announced after every read and every verdict, so the Structure tab's label follows the review it shows.
-  const announce = (failed = false) => el.ownerDocument.dispatchEvent(new CustomEvent('re:fs-review', { detail: { slug, review: failed ? null : review, failed } }));
+  // The label counts the glossary terms still to review with them; terms that could not be read add nothing.
+  let termsToReview = 0;
+  const announce = (failed = false) => el.ownerDocument.dispatchEvent(new CustomEvent('re:fs-review', { detail: {
+    slug, review: failed || !review ? null : { ...review, to_review: review.to_review + termsToReview }, failed } }));
+  const terms = el.ownerDocument.createElement('div');
+  terms.dataset.curateWork = 'glossary';
+  terms.className = 'mt-s2 text-caveat';
+  terms.innerHTML = '<div class="text-caps uppercase tracking-caps text-ink-muted">Glossary terms on columns</div><div data-glossary-review class="text-caveat text-ink-muted">Reading the suggested glossary terms…</div>';
   try { review = await getFilesystemReview(slug); } catch (err) {
     if (!stale(el, slug)) {
       el.innerHTML = `<div data-curate-work="filesystem" class="text-caveat text-state-warn">The proposals could not be read: ${esc(err.message || 'unreadable')}</div>`;
@@ -317,7 +317,7 @@ export async function renderFilesystemReview(el, slug) {
   if (stale(el, slug)) return;
   announce();
   const shownBy = Object.fromEntries(REVIEW_LISTS.map((l) => [l.key, { n: REVIEW_PAGE, g: REVIEW_PAGE }]));
-  // A verdict patches its row(s), the counts line and (for a data class) the send area; the band is not redrawn
+  // A verdict patches its row(s), and the counts line; the band is not redrawn
   const wireVerdict = (b) => b.addEventListener('click', async () => {
     if (b.disabled || b.dataset.pending) return;                  // a second press is ignored
     b.dataset.pending = '1';
@@ -338,67 +338,51 @@ export async function renderFilesystemReview(el, slug) {
       });
       const line = el.querySelector('[data-fs-review-line]');
       if (line) line.textContent = reviewLine(review);
-      if (list.key === 'classes') {
-        const area = el.querySelector('[data-fs-send-area]');
-        if (area) { area.innerHTML = sendAreaHtml(review, signedIn); wireSend(); }
-      }
     } catch (err) {
       delete b.dataset.pending;
       const fb = row && row.querySelector('[data-review-feedback]');
       if (fb) fb.textContent = `not saved · ${err.message || 'the verdict was refused'}`;
     }
   });
-  // Wire up the send confirmed data classes button
-  const wireSend = () => {
-    const sendBtn = el.querySelector('[data-fs-send-classes]');
-    if (sendBtn) {
-      sendBtn.addEventListener('click', async () => {
-        if (sendBtn.disabled || sendBtn.dataset.pending) return;     // a second press is ignored
-        sendBtn.disabled = true;
-        sendBtn.dataset.pending = '1';
-        const fbEl = el.querySelector('[data-fs-send-feedback]');
-        try {
-          const result = await publishFilesystemDataClasses(slug);
-          if (!el.isConnected) return;
-          if (result.nothing_new) {
-            fbEl.textContent = 'nothing new to send';
-          } else if (result.sent > 0) {
-            fbEl.textContent = `sent ${result.sent} confirmed data classes`;
-          } else {
-            fbEl.textContent = `not sent · ${result.words || 'nothing was sent'}`;
-          }
-        } catch (err) {
-          if (fbEl) fbEl.textContent = `not sent · ${err.message || 'the send was refused'}`;
-        } finally {
-          sendBtn.disabled = false;
-          delete sendBtn.dataset.pending;
-        }
-      });
-    }
-  };
   const draw = (open) => {
     el.innerHTML = filesystemReviewHtml(review, shownBy, signedIn, open);
+    el.append(terms);
     const details = el.querySelector('[data-fs-review-details]');
     el.querySelectorAll('[data-review-more]').forEach((b) => b.addEventListener('click', () => { shownBy[b.dataset.reviewMore].n += REVIEW_PAGE; draw(true); }));
     el.querySelectorAll('[data-review-more-gone]').forEach((b) => b.addEventListener('click', () => { shownBy[b.dataset.reviewMoreGone].g += REVIEW_PAGE; draw(true); }));
-    // TR-107 R1: the patterned columns' list is on the Survey & analyses tab (the data-class match card)
-    el.querySelectorAll('[data-review-patterned-link]').forEach((b) => b.addEventListener('click', () => {
-      const tab = document.querySelector('[data-subtab="survey"]');
-      if (tab) tab.click();
+    // TR-107 R1: the patterned columns' list is in the data-class match on Analysis, opened there
+    el.querySelectorAll('[data-review-patterned-link]').forEach((b) => b.addEventListener('click', async () => {
+      const { openFromStart } = await import('/static/next/app.js');
+      openFromStart({ type: 'filesystem', resource: slug, stage: 'analysis', tab: 'survey', section: 'patterned-columns' });
     }));
     el.querySelectorAll('[data-review-verdict]').forEach(wireVerdict);
-    wireSend();
     return details;
   };
   draw(false);
+  // A Publish ended: each data-class row says what Egeria holds now.
+  const doc = el.ownerDocument;
+  const onPublished = async (ev) => {
+    if (!el.isConnected || !terms.isConnected) { doc.removeEventListener('re:published', onPublished); return; }
+    if (!ev.detail || ev.detail.slug !== slug) return;
+    try {
+      const got = await getFilesystemReview(slug);
+      if (stale(el, slug)) return;
+      review = got;
+      announce();
+      draw(!!el.querySelector('[data-fs-review-details]')?.open);
+    } catch { /* the rows drawn stay; the Publish line says what happened */ }
+  };
+  doc.addEventListener('re:published', onPublished);
+  await renderGlossaryReview(terms.querySelector('[data-glossary-review]'), 'filesystem', slug,
+    { onCount: (n) => { termsToReview = n || 0; announce(); } });
 }
 
-/* ── DVA: a database's data-class matches, Confirm | Reject, and Send ──────
+/* ── DVA: a database's data-class matches, Confirm | Reject ─────────────
  * Its own titled section, placed just BEFORE the Structure tab's glossary section (not under the glossary's "No
  * proposals yet: needs data classes per column …" sentence, which is about glossary terms and would read as contradicting
  * a list of matches; the Architect's F1). Every state drawn comes from the server's review
- * (GET /api/databases/{slug}/review), re-read after each verdict and after Send: never from the click. A verdict
- * records RE's verdict only; Send is the one press that writes to Egeria. A database with no match proposed and no
+ * (GET /api/databases/{slug}/review), re-read after each verdict and after a Publish: never from the click. A verdict
+ * records RE's verdict only; the page's one Publish writes to Egeria. A database with no match proposed and no
  * verdict held gets nothing here: the Structure tab is byte-identical to before. */
 
 /* T71-6 S7 (owner decision 3, 2026-12-12, for the database's Structure tab): a row's Confirm and Reject, and its
@@ -406,14 +390,20 @@ export async function renderFilesystemReview(el, slug) {
  * reaches every row; the row's verdict words stay in view, so nothing about its state is hidden. Bulk is the selection
  * bar, which appears once a row is selected. The classes are written out whole, so Tailwind's scan finds them.
  * Signed out (the Reviewer's note 3 on #1237; owner's word 2026-12-13): the disabled presses hide and show the same way.
- * They are marked disabled by muted colours, not by opacity, which overrode opacity-0 and showed all forty at once. */
-function dbReviewItemHtml(it, signedIn, selected = false) {
-  const half = (verdict, label) => `<button type="button" data-db-review-verdict="${verdict}" data-db-review-key="${esc(it.key)}" data-reveal="hover"
+ * They are marked disabled by muted colours, not by opacity, which overrode opacity-0 and showed all forty at once.
+ * 2026-12-24 (project owner, on the 6.4 walk): with at most DB_REVIEW_ALWAYS_SHOWN rows drawn they are always in view
+ * (`always`), since hiding ten buttons saves nothing; a longer list says in words that they are there. */
+export const DB_REVIEW_ALWAYS_SHOWN = 5;
+export const DB_REVIEW_HOVER_HINT = 'Point at a row to confirm or reject it, or tick several.';
+
+function dbReviewItemHtml(it, signedIn, selected = false, always = false) {
+  const mark = always ? '' : ' data-reveal="hover"';
+  const half = (verdict, label) => `<button type="button" data-db-review-verdict="${verdict}" data-db-review-key="${esc(it.key)}"${mark}
     aria-pressed="${it.verdict && it.verdict.verdict === verdict ? 'true' : 'false'}"${signedIn ? '' : ` disabled title="${esc(signInReason('give a verdict'))}"`}
-    class="opacity-0 group-hover/dbrow:opacity-100 group-focus-within/dbrow:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 cursor-pointer rounded-sm border ${it.verdict && it.verdict.verdict === verdict ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink'} bg-transparent px-2 py-[1px] text-caveat disabled:cursor-default disabled:border-rule disabled:text-ink-muted">${label}</button>`;
+    class="${always ? '' : 'opacity-0 group-hover/dbrow:opacity-100 group-focus-within/dbrow:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100'} cursor-pointer rounded-sm border ${it.verdict && it.verdict.verdict === verdict ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink'} bg-transparent px-2 py-[1px] text-caveat disabled:cursor-default disabled:border-rule disabled:text-ink-muted">${label}</button>`;
   return `<div class="group/dbrow flex flex-wrap items-baseline gap-x-s2 py-[2px] text-caveat" data-db-review-item="${esc(it.key)}">
-    ${signedIn ? `<input type="checkbox" data-db-review-select="${esc(it.key)}" data-reveal="hover" aria-label="select ${esc(it.path)}" ${selected ? 'checked' : ''}
-      class="group-hover/dbrow:opacity-100 group-focus-within/dbrow:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 ${selected ? '' : 'opacity-0'}">` : ''}
+    ${signedIn ? `<input type="checkbox" data-db-review-select="${esc(it.key)}"${mark} aria-label="select ${esc(it.path)}" ${selected ? 'checked' : ''}
+      class="${always ? '' : 'group-hover/dbrow:opacity-100 group-focus-within/dbrow:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100'} ${selected || always ? '' : 'opacity-0'}">` : ''}
     <span class="min-w-0 text-ink">${esc(it.path)} <span class="text-ink-muted">matches</span> ${esc(it.data_class)}${it.privacy_relevant ? ' <span class="text-ink-muted">· privacy-relevant</span>' : ''}</span>${half('confirm', 'Confirm')}${half('reject', 'Reject')}
     <span class="text-provenance text-ink-muted" data-db-review-verdict-words>${esc(verdictWords(it.verdict))}</span>
     <span class="text-provenance text-ink-muted" data-db-review-egeria>${esc(it.egeria || '')}</span>
@@ -430,47 +420,57 @@ export function dbReviewLine(r, n) {
   return `${n} proposed · ${r.confirmed || 0} confirmed · ${r.rejected || 0} rejected · ${r.to_review || 0} to review`;
 }
 
-/** The section for a review answer, or '' when nothing is proposed and no verdict is held. */
+/** The selected rows whose verdict is not `verdict` already. */
+export function dbRowsToChange(selected, items, verdict) {
+  const has = new Set(items.filter((it) => it.verdict && it.verdict.verdict === verdict).map((it) => it.key));
+  return [...selected].filter((key) => !has.has(key));
+}
+
 /** The bulk bar (S7): drawn only once a row is selected; its presses record the same verdict, row by row. While a run
  *  is going (`running`), every press on the bar is held, so a redraw during the run (a row ticked) cannot start a
  *  second run beside it (the Reviewer's note 1 on #1237). */
-export function dbSelectionBarHtml(selected, running = false) {
+export function dbSelectionBarHtml(selected, running = false, items = []) {
   if (!selected.size) return '';
   const n = selected.size;
   const hold = running ? ' disabled aria-busy="true"' : '';
+  // Each press counts, and sends, only the rows it would change; one that would change none is not drawn.
+  const press = (verdict) => {
+    const m = dbRowsToChange(selected, items, verdict).length;
+    return m ? `<button type="button" data-db-selection-verdict="${verdict}"${hold} class="cursor-pointer bg-transparent p-0 ${verdict === 'confirm' ? 'text-accent-ink' : 'text-ink-muted'} underline">${verdict} <span class="tnum">${m}</span></button>` : '';
+  };
   return `<div data-db-selection-bar class="sticky top-0 z-10 mb-s1 flex flex-wrap items-baseline gap-s3 border-b border-rule bg-paper py-s1 text-provenance">
     <span class="text-ink" data-db-selected-count>● <span class="tnum">${n}</span> selected</span>
-    <button type="button" data-db-selection-verdict="confirm"${hold} class="cursor-pointer bg-transparent p-0 text-accent-ink underline">confirm <span class="tnum">${n}</span></button>
-    <button type="button" data-db-selection-verdict="reject"${hold} class="cursor-pointer bg-transparent p-0 text-ink-muted underline">reject <span class="tnum">${n}</span></button>
+    ${press('confirm')}
+    ${press('reject')}
     <button type="button" data-db-selection-clear${hold} class="cursor-pointer bg-transparent p-0 text-ink-muted underline">clear</button>
     <span data-db-selection-feedback class="text-state-warn">${running ? 'saving…' : ''}</span></div>`;
 }
 
+/** The section for a review answer, or '' when nothing is proposed and no verdict is held. */
 export function databaseReviewHtml(review, shown, signedIn, selected = new Set(), running = false) {
   const r = review || {};
   const items = r.items || [];
   const gone = r.gone || [];
   if (!items.length && !gone.length) return '';
   const rest = Math.max(0, items.length - shown.n);
-  const send = signedIn && (r.to_send || 0) > 0
-    ? `<button type="button" data-db-send-classes class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[1px] text-caveat text-accent-ink" title="Writes ${esc(r.to_send)} change${r.to_send === 1 ? '' : 's'} to Egeria: each confirmed match a validated DataValueAssignment, each sent match rejected since deprecated">Send confirmed data classes</button>`
-    : '';
+  const always = Math.min(items.length, shown.n) <= DB_REVIEW_ALWAYS_SHOWN;
   return `<div data-curate-work="data-classes" data-db-review class="mb-s2 text-caveat">
     <div class="text-answer text-ink">Data-class matches on columns</div>
     <div class="text-caps uppercase tracking-caps text-ink-muted" data-db-review-line>${esc(dbReviewLine(r, items.length))}</div>
-    <div class="text-provenance text-ink-muted" data-db-review-stays>${esc(r.stays || '')}</div>
-    <div class="mt-s1 flex flex-wrap items-baseline gap-s3" data-db-send-area>${send}<span class="text-provenance text-state-warn" data-db-send-feedback></span>
+    <div class="text-provenance text-ink-muted" data-db-review-stays>${esc(r.stays || '')}</div>${thenPublishHtml(r, 'database')}
+    ${r.match_again ? `<div class="mt-s1 text-provenance text-ink" data-db-review-match-again><span class="tnum">${esc(r.match_again.count)}</span> confirmed · ${esc(r.match_again.words)}${matchAgainHtml(r.match_again.words)}</div>` : ''}
+    <div class="mt-s1 flex flex-wrap items-baseline gap-s3" data-db-review-tools><span class="text-provenance text-state-warn" data-db-review-note></span>
       ${signedIn && items.length ? `<label class="flex cursor-pointer items-baseline gap-[5px] text-provenance text-ink-muted"><input type="checkbox" data-db-select-all-shown ${
-        items.slice(0, shown.n).every((it) => selected.has(it.key)) ? 'checked' : ''}> select all shown</label>` : ''}</div>
-    ${dbSelectionBarHtml(selected, running)}
-    ${items.slice(0, shown.n).map((it) => dbReviewItemHtml(it, signedIn, selected.has(it.key))).join('')}
+        items.slice(0, shown.n).every((it) => selected.has(it.key)) ? 'checked' : ''}> select all shown</label>${always ? '' : `<span class="text-provenance text-ink-muted" data-db-review-hint>${DB_REVIEW_HOVER_HINT}</span>`}` : ''}</div>
+    ${dbSelectionBarHtml(selected, running, items)}
+    ${items.slice(0, shown.n).map((it) => dbReviewItemHtml(it, signedIn, selected.has(it.key), always)).join('')}
     ${rest ? `<button type="button" data-db-review-more class="cursor-pointer bg-transparent p-0 text-caveat text-accent-ink underline">more (${rest})</button>` : ''}
     ${gone.length ? `<div class="mt-s1 text-provenance text-ink-muted">${esc(gone.length)} no longer proposed</div>${gone.map(dbReviewGoneHtml).join('')}` : ''}</div>`;
 }
 
 /** Draw the data-class review as its own section just before the glossary section `sectionEl`. Nothing is inserted
  *  while nothing is proposed and no verdict is held; a review that cannot be read says so in that place. */
-export async function renderDatabaseReview(sectionEl, slug) {
+export async function renderDatabaseReview(sectionEl, slug, { onCount = () => {} } = {}) {
   if (!sectionEl) return;
   const signedIn = !!whoAmI();
   const shown = { n: REVIEW_PAGE };
@@ -489,12 +489,11 @@ export async function renderDatabaseReview(sectionEl, slug) {
     tpl.innerHTML = html.trim();
     const fresh = tpl.content.firstElementChild;
     place(fresh);
-    if (feedback) { const fb = fresh.querySelector('[data-db-send-feedback]'); if (fb) fb.textContent = feedback; }
+    if (feedback) { const fb = fresh.querySelector('[data-db-review-note]'); if (fb) fb.textContent = feedback; }
     fresh.querySelectorAll('[data-db-review-verdict]').forEach(wireVerdict);
+    bindThenPublish(fresh, 'database');
     const more = fresh.querySelector('[data-db-review-more]');
     if (more) more.addEventListener('click', () => { shown.n += REVIEW_PAGE; draw(); });
-    const send = fresh.querySelector('[data-db-send-classes]');
-    if (send) send.addEventListener('click', () => pressSend(send));
     fresh.querySelectorAll('[data-db-review-select]').forEach((c) => c.addEventListener('change', () => {
       if (c.checked) selected.add(c.dataset.dbReviewSelect); else selected.delete(c.dataset.dbReviewSelect);
       draw();
@@ -512,11 +511,13 @@ export async function renderDatabaseReview(sectionEl, slug) {
   const pressBulk = async (b) => {
     if (running || b.disabled) return;
     running = true;
-    draw();                                            // the bar redraws held
     const verdict = b.dataset.dbSelectionVerdict;
+    const todo = dbRowsToChange(selected, (review || {}).items || [], verdict);
+    for (const key of [...selected]) if (!todo.includes(key)) selected.delete(key);   // nothing to do for these
+    draw();                                            // the bar redraws held
     const failed = new Map();                          // key -> the server's reason, as a row's own press shows it
     try {
-      for (const key of [...selected]) {
+      for (const key of todo) {
         try { await putDatabaseReviewVerdict(slug, key, verdict); selected.delete(key); }
         catch (err) { failed.set(key, err.message || 'the verdict was refused'); }
       }
@@ -526,6 +527,7 @@ export async function renderDatabaseReview(sectionEl, slug) {
     }
     if (stale(sectionEl, slug)) return;
     draw();
+    announceSaved(sectionEl, slug);
     for (const [key, why] of failed) {
       const fb = held && held.querySelector(`[data-db-review-item="${CSS.escape(key)}"] [data-db-review-feedback]`);
       if (fb) fb.textContent = `not saved · ${why}`;
@@ -536,7 +538,9 @@ export async function renderDatabaseReview(sectionEl, slug) {
   };
   const reread = async () => {
     review = await getDatabaseReview(slug);
-    return !stale(sectionEl, slug);
+    if (stale(sectionEl, slug)) return false;
+    onCount(review.to_review || 0);
+    return true;
   };
   const wireVerdict = (b) => b.addEventListener('click', async () => {
     if (b.disabled || b.dataset.pending) return;                   // a second press is ignored
@@ -544,33 +548,22 @@ export async function renderDatabaseReview(sectionEl, slug) {
     const row = b.closest('[data-db-review-item]');
     try {
       await putDatabaseReviewVerdict(slug, b.dataset.dbReviewKey, b.dataset.dbReviewVerdict);
-      if (await reread()) draw();
+      if (await reread()) { draw(); announceSaved(sectionEl, slug); }
     } catch (err) {
       delete b.dataset.pending;
       const fb = row && row.querySelector('[data-db-review-feedback]');
       if (fb && fb.isConnected) fb.textContent = `not saved · ${err.message || 'the verdict was refused'}`;
     }
   });
-  const pressSend = async (btn) => {
-    if (btn.disabled || btn.dataset.pending) return;
-    btn.disabled = true;
-    btn.dataset.pending = '1';
-    let words = '';
-    try {
-      const result = await sendDatabaseDataClasses(slug);
-      words = result.words || 'sent';
-    } catch (err) {
-      words = `not sent · ${err.message || 'the send was refused'}`;
-    }
-    try {
-      if (await reread()) draw(words);
-    } catch (err) {
-      const fb = held && held.querySelector('[data-db-send-feedback]');
-      if (fb) fb.textContent = `${words} · the review could not be read again: ${err.message || 'unreadable'}`;
-      btn.disabled = false;
-      delete btn.dataset.pending;
-    }
+  // A Publish (or its commit) ended: each row says what Egeria holds now.
+  const doc = sectionEl.ownerDocument;
+  const onPublished = async (ev) => {
+    if (!sectionEl.isConnected) { doc.removeEventListener('re:published', onPublished); return; }
+    if (!ev.detail || ev.detail.slug !== slug || running) return;
+    try { if (await reread()) draw(); }
+    catch (err) { draw(`the matches could not be read again: ${err.message || 'unreadable'}`); }
   };
+  doc.addEventListener('re:published', onPublished);
   try {
     if (!(await reread())) return;
   } catch (err) {
@@ -621,8 +614,12 @@ const retryButton = (item) => (item && item.retry
   ? ` <button type="button" data-curate-egeria-retry="${esc(item.kind)}" data-name="${esc(item.name)}" class="cursor-pointer bg-transparent p-0 text-accent-ink underline">retry</button>`
   : '');
 
+/** A band is being drawn, on load or after a save: the database's commit panel reads again what its Publish sends. */
+const announceSaved = (el, slug) => el.ownerDocument.dispatchEvent(new CustomEvent('re:saved-items', { detail: { slug } }));
+
 export async function renderFindableBand(el, slug, entityType, status = '') {
   if (!el) throw new Error('Findable band host missing');
+  announceSaved(el, slug);
   if (status === '') el.innerHTML = `<div class="text-caveat text-ink-muted">Reading tags…</div>`;
   let tags;
   let allTags = [];
@@ -837,6 +834,7 @@ function feedbackEntryHtml(f, item, stateRead = true) {
 }
 
 export async function renderRatingsBand(el, slug, entityType, status = '') {
+  announceSaved(el, slug);
   if (!el) throw new Error('Ratings band host missing');
   if (status === '') el.innerHTML = `<div class="text-caveat text-ink-muted">Reading ratings…</div>`;
   let feedback;
@@ -901,7 +899,7 @@ export async function renderRatingsBand(el, slug, entityType, status = '') {
     await renderRatingsBand(el, slug, entityType,
       (() => {
         const mine = [...rows].reverse().find((x) => x.message === message);
-        return mine ? `${savedLine(mine.author_label || mine.author, mine.created_at)} · saved · will publish`
+        return mine ? `${savedLine(mine.author_label || mine.author, mine.created_at)}${entityType === 'database' ? '' : ' · saved · will publish'}`
           : 'the save returned, but the entry is not in the re-read list';
       })());
   });
@@ -959,6 +957,7 @@ export async function renderClassicNotes(el, slug, entityType, status = '') {
 /** Brief F: each journal entry's state in Egeria (a Note in the asset's NoteLog), drawn into the entry's own
  *  `[data-journal-cue]` slot from the server's plan. A failed read says so on every entry. */
 export async function markJournalCues(root, slug, entityType) {
+  announceSaved(root, slug);
   const slots = [...root.querySelectorAll('[data-journal-cue]')];
   if (!slots.length) return;
   let st = null;

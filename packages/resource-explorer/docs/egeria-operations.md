@@ -172,7 +172,7 @@ step 4.
    - *What it never touches:* Egeria (it reads only), and any row whose answer is not exactly one element.
    - **Why it runs after step 3 and never before:** the clear script blanks **every** pointer, re-attached ones
      included. Run it after the re-attach and the re-attach is undone.
-   - Its details will be filled in here from the merged CLI help.
+   - `--help` lists its options and what each answer means.
 
 5. **Start RE.** **Writes (owner's word):** the Coordinator restarts 8813 with `~/.re-gate/start-8813.sh`
    (the launcher that sets RE's environment), then checks that `/health` answers 200 and that the start log
@@ -285,7 +285,7 @@ or an investigation that was `linked`, becomes `unbound`, which gates a publish 
 | 9 | `republish_survey_results` | Full survey → SurveyReport | Egeria; **slow, downloads archives**, unticked | never |
 | 10 | `relink_investigation_members` | Attaches members to their assets | Egeria | never |
 
-**Coming with re-attach** (branch `re/reattach-egeria-by-name`, not on main yet):
+**Re-attach by name:**
 - A manual step, `reattach_by_name`, placed before `clear_stale_investigations` and `clear_stale_contexts`
   in the ordered pass. Re-attaching first means nothing is left for them to clear. With the same change,
   both steps keep the name (†), so they no longer destroy what a later re-attach needs.

@@ -19,7 +19,7 @@ Never a silent zero (the result's state is the library's four; the words say whi
 - no walk: ``not_established``, "not measured · suggest after a walk";
 - a walk with no files: ``nothing_found``;
 - a walk past `MAX_ROWS` files: ``not_established``, "not measured · too many files to read here", with the count;
-- nothing scores above the fallback: ``nothing_found``, "no profile fits these names; generic hides build output only".
+- nothing scores above the fallback: ``nothing_found``, "the names here do not suggest any known layout".
 """
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ GENERIC = "generic-relevance"
 BASIS = ("the names on the walk's per-file rows, ranked against the layout profiles by pyegeria.layout's suggest "
          "(manifest names, path grammar, what each profile applies to); no file is opened and no content is read")
 SUGGESTED_FROM_NAMES = "suggested from names: nothing is chosen until you choose it"
-NOTHING_FITS = "no profile fits these names; generic hides build output only"
+NOTHING_FITS = "the names here do not suggest any known layout"
 
 
 def _absent(scope: str, reason: str, words: str) -> dict:

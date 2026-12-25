@@ -196,6 +196,10 @@ class FakeEgeria:
         maker.add_capability_asset_use.side_effect = add
         return expert, maker
 
+    def record_server_version(self, server_guid, version):
+        self.server_versions = {**getattr(self, "server_versions", {}), server_guid: version}
+        return f"server version {version} recorded" if version else "server version not measured yet"
+
     def link_database_to_server(self, server_guid, database_guid, *, server_name="", write=True):
         from resource_explorer import database_server_link as dsl
 
@@ -257,7 +261,7 @@ class FakeEgeria:
         return [c for c in self.calls if c[0] == name]
 
     # -- step 1 ----------------------------------------------------------
-    def publish_database(self, db_entity, db_user, db_pwd, *, registry=None, submitted_by="",
+    def publish_database(self, db_entity, *, registry=None, submitted_by="",
                          reinclude_guid="") -> PublishedDatabase:
         self.calls.append(("publish_database",))
         self._boom("publish_database")
@@ -287,7 +291,7 @@ class FakeEgeria:
             registry.set_database_egeria_guid(db_entity.slug, self.db_guid)
         return PublishedDatabase(self.server_guid, self.db_guid, server, qn)
 
-    def publish_local_report(self, db_entity, db_user, db_pwd, measured, *, registry=None, submitted_by="") -> dict:
+    def publish_local_report(self, db_entity, measured, *, registry=None, submitted_by="") -> dict:
         self.calls.append(("publish_local_report", measured.get("surveyed_at")))
         self._boom("publish_local_report")
         return {"report_guid": self._guid("r"), "annotation_count": 3, "annotations_in_egeria": 3}

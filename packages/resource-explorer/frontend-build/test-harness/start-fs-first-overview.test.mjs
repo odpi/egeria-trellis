@@ -53,24 +53,27 @@ const REACH = (over = {}) => ({ state: 'expected', sentence: 'expected reachable
 const ATTACHED = (over = {}) => ({ state: 'attached', guid: 'guid-root-1', read_back_at: '2026-12-10T10:00:01+00:00', by: 'dan', why: '', reset_at: '',
   created: true, qualified_name: 'FileFolder::/data/trial_new', type_name: 'FileFolder', reach: REACH(), reach_error: '', ...over });
 
-function backend({ card = CARD(), attach = ATTACHED(), list = { cards: [ROW] } } = {}) {
+const chainRow = (status, detail) => ({ id: 'act-chain', status, summary: 'Scouting survey · by dan · done', detail: JSON.stringify({ stage: 'finished', press_id: 'stage-survey', ...detail }) });
+// `held`: whether this server can keep the person's session, so that the attach runs in the queued run.
+function backend({ card = CARD(), attach = ATTACHED(), list = { cards: [ROW] }, held = false, chain = chainRow('ok', { steps_run: 2, failed: [] }), stages = STAGES } = {}) {
   const calls = [];
   globalThis.fetch = async (url, options = {}) => {
     const u = String(url);
     const method = (options.method || 'GET').toUpperCase();
-    calls.push({ method, url: u });
+    const body = options.body ? JSON.parse(options.body) : null;
+    calls.push({ method, url: u, body });
     const ok = (b) => ({ ok: true, status: 200, json: async () => b });
     if (method === 'GET' && /\/api\/start(\?|$)/.test(u)) return ok(typeof list === 'function' ? list() : list);
     if (method === 'GET' && /\/api\/start\/filesystem\//.test(u)) return ok(typeof card === 'function' ? card() : card);
     if (method === 'POST' && /\/attach-root$/.test(u)) return ok(attach);
     if (method === 'POST' && /\/reach$/.test(u)) return ok(REACH());
-    if (method === 'GET' && /\/folder-survey$/.test(u)) return ok({ state: 'none', stage_surveys: STAGES });
+    if (method === 'GET' && /\/folder-survey$/.test(u)) return ok({ state: 'none', stage_surveys: stages });
     if (method === 'POST' && /\/folder-survey$/.test(u)) return ok({ status: 'started', activity_id: 'act-walk', run_id: 'r-walk' });
     if (method === 'GET' && /\/api\/activity\/act-walk/.test(u)) return ok({ id: 'act-walk', status: 'ok', summary: 'walked' });
     // T71-1: the Scouting steps are ONE server run; the card follows its row to its end.
+    if (method === 'POST' && /\/stage-survey$/.test(u) && body.attach_first && !held) return ok({ status: 'not_queued' });
     if (method === 'POST' && /\/stage-survey$/.test(u)) return ok({ status: 'started', press: 'stage-survey', activity_id: 'act-chain', run_id: 'r-c' });
-    if (method === 'GET' && /\/api\/activity\/act-chain/.test(u)) return ok({ id: 'act-chain', status: 'ok', summary: 'Scouting survey · by dan · 2 steps run',
-      detail: JSON.stringify({ stage: 'finished', press_id: 'stage-survey', steps_run: 2, failed: [] }) });
+    if (method === 'GET' && /\/api\/activity\/act-chain/.test(u)) return ok(chain);
     return ok({});
   };
   return calls;
@@ -115,11 +118,39 @@ test('a new file system whose survey needs a root folder shows one labelled comb
   assert.equal(b.getAttribute('aria-description'), b.title);
 });
 
-test('one press attaches the root folder, then runs the Scouting steps, in that order', async () => {
+test('one press is one queued run that attaches the root folder first: the page attaches nothing itself', async () => {
+  const { host, calls } = await mount({ held: true });
+  btn(host).click();
+  await tick(300);
+  assert.deepEqual(posts(calls), [`filesystems/${SLUG}/stage-survey`]);
+  assert.deepEqual(calls.find((c) => c.method === 'POST').body, { stage: 'scouting', attach_first: true });
+  assert.equal(cardEl(host).querySelector('[data-start-error]'), null, 'nothing failed');
+});
+
+test('a queued run that stopped at the attach shows why, with the way to the Survey card', async () => {
+  const why = 'The root folder was not confirmed in Egeria: read back a different folder. Nothing was surveyed.';
+  const { host, opened } = await mount({ held: true, chain: chainRow('error', { failed: [why], stopped: true, error: why }) });
+  btn(host).click();
+  await tick(300);
+  assert.equal(text(cardEl(host).querySelector('[data-start-error]')), why);
+  cardEl(host).querySelector('[data-start-step-link]').click();
+  assert.deepEqual(opened.at(-1), { type: 'filesystem', resource: SLUG, stage: 'scouting' });
+});
+
+test('a survey that could take a while is asked about before anything is attached', async () => {
+  const slow = { ...STAGES, stages: [{ ...STAGES.stages[0], ask: true, estimate: { seconds: 1800, words: 'about 30 minutes' } }] };
+  const { host, calls, document } = await mount({ held: true, stages: slow });
+  btn(host).click();
+  await tick(100);
+  assert.deepEqual(posts(calls), [], 'asked first');
+  assert.match(text(document.body), /about 30 minutes/);
+});
+
+test('where the server cannot keep the session, the page attaches, then runs the Scouting steps, in that order', async () => {
   const { host, calls } = await mount();
   btn(host).click();
   await tick(300);
-  assert.deepEqual(posts(calls), [`filesystems/${SLUG}/attach-root`, `filesystems/${SLUG}/stage-survey`],
+  assert.deepEqual(posts(calls), [`filesystems/${SLUG}/stage-survey`, `filesystems/${SLUG}/attach-root`, `filesystems/${SLUG}/stage-survey`],
     'attach, then ONE run of the Scouting steps (Check, then the walk, run by the server)');
   assert.equal(cardEl(host).querySelector('[data-start-error]'), null, 'nothing failed');
 });
@@ -129,7 +160,7 @@ test('a reach check that says nobody can read the path shows its own words and r
   const { host, calls, opened } = await mount({ attach: ATTACHED({ reach: REACH({ state: 'nobody', surveyor: '', sentence }) }) });
   btn(host).click();
   await tick(200);
-  assert.deepEqual(posts(calls), [`filesystems/${SLUG}/attach-root`], 'no reach press, no survey');
+  assert.deepEqual(posts(calls), [`filesystems/${SLUG}/stage-survey`, `filesystems/${SLUG}/attach-root`], 'no reach press, no survey');
   assert.equal(text(cardEl(host).querySelector('[data-start-error]')), `The reach check says: ${sentence}. Nothing was surveyed.`);
   const step = cardEl(host).querySelector('[data-start-step-link]');
   assert.equal(text(step), 'Open the Survey card in the workbench');
@@ -141,12 +172,12 @@ test('an attach Egeria did not confirm says so and runs no survey; a probe that 
   let { host, calls } = await mount({ attach: ATTACHED({ state: 'not_confirmed', why: 'read back a different folder' }) });
   btn(host).click();
   await tick(200);
-  assert.deepEqual(posts(calls), [`filesystems/${SLUG}/attach-root`]);
+  assert.deepEqual(posts(calls), [`filesystems/${SLUG}/stage-survey`, `filesystems/${SLUG}/attach-root`]);
   assert.equal(text(cardEl(host).querySelector('[data-start-error]')), 'The root folder was not confirmed in Egeria: read back a different folder. Nothing was surveyed.');
   ({ host, calls } = await mount({ attach: ATTACHED({ reach: null, reach_error: 'TimeoutError: probe' }) }));
   btn(host).click();
   await tick(200);
-  assert.deepEqual(posts(calls), [`filesystems/${SLUG}/attach-root`]);
+  assert.deepEqual(posts(calls), [`filesystems/${SLUG}/stage-survey`, `filesystems/${SLUG}/attach-root`]);
   assert.match(text(cardEl(host).querySelector('[data-start-error]')), /^The reach check could not run \(TimeoutError: probe\)\. Nothing was surveyed\.$/);
 });
 

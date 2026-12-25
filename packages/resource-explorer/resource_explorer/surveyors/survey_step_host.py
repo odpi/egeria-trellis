@@ -66,9 +66,6 @@ from resource_explorer.survey_time import now_utc_iso
 
 log = logging.getLogger(__name__)
 
-#: Problems found loading manifests, per resource type, for the honest sentence a page or the CLI can show.
-LOAD_ERRORS: dict[str, str] = {}
-
 #: The annotation types the engine host's report path can publish a library step's results as (with the envelope
 #: in `additionalProperties`, the owner's interim carrier). Egeria's own type names. A ClassificationAnnotation is a
 #: PROPOSAL (`contentStatus` DRAFT, its `candidateClassifications`), never a classification on the element: facts come
@@ -227,21 +224,28 @@ def _builtin_refusal(name: str, request_type: str, builtin: frozenset[str]) -> s
 
 
 def _admit(entity_type: str, found: dict, provided_by: dict[str, dict]) -> tuple[dict, dict[str, str]]:
+    from resource_explorer.surveyors import step_packages
+
     builtin = _BUILTIN.get(entity_type, frozenset())
     admitted: dict[str, LibraryStep] = {}
     refused: dict[str, str] = {}
     by_type: dict[str, list[str]] = {}
     for name, m in sorted(found.items()):
-        if why := _builtin_refusal(name, m.request_type, builtin):
+        try:
+            why = _builtin_refusal(name, m.request_type, builtin)
+            emits = _annotation_types(m)
+        except Exception as exc:  # noqa: BLE001 - this step is refused, the others are still admitted
+            refused[name] = f"its description could not be read: {step_packages.reason(exc)}"
+            continue
+        if why:
             refused[name] = why
             continue
         if "connection" in (m.inputs or []):
             refused[name] = ("declares the 'connection' input; the engine host opens no connection to a resource "
                              "(it holds no person's credential), so Egeria is not offered this step")
             continue
-        cannot = [t for t in _annotation_types(m) if t not in PUBLISHABLE_ANNOTATION_TYPES]
+        cannot = [t for t in emits if t not in PUBLISHABLE_ANNOTATION_TYPES]
         if cannot:
-            emits = _annotation_types(m)
             refused[name] = (f"emits {', '.join(emits)}, of which {', '.join(cannot)} cannot be published by the "
                              f"engine host (it publishes {', '.join(PUBLISHABLE_ANNOTATION_TYPES)} only); "
                              f"see {WANTED_TYPES_DOC}")
@@ -372,7 +376,10 @@ def _open_read_only(database_url: str):
     if database_url.startswith("postgresql"):
         import psycopg2
 
-        conn = psycopg2.connect(database_url)
+        from resource_explorer.surveyors.database.connection import CONNECTION_NAME
+
+        # The registry's own form of the address may name SQLAlchemy's driver ("postgresql+psycopg2://"); psycopg2 takes it without.
+        conn = psycopg2.connect("postgresql" + database_url[database_url.index("://"):], fallback_application_name=CONNECTION_NAME)
         conn.set_session(readonly=True, autocommit=False)
         return conn, True
     import sqlite3
@@ -383,6 +390,21 @@ def _open_read_only(database_url: str):
     conn.set_authorizer(_sqlite_authorizer)
     conn.row_factory = sqlite3.Row
     return conn, False
+
+
+def _open_failure_words(exc: Exception, database_url: str) -> str:
+    """Why the registry did not open. A driver can quote the whole address, password and all: then its words are withheld,
+    because this text is stored with the run and shown on the page."""
+    from urllib.parse import unquote
+
+    said = str(exc)
+    secret = database_url.partition("://")[2].rpartition("@")[0].partition(":")[2]
+    # An "@" or "/" not written as %40 or %2F cuts the address in the wrong place: the driver then names a piece of the password
+    # as the host or the port.
+    if "://" in said or "@" in secret or "/" in secret or (secret and (secret in said or unquote(secret) in said)):
+        said = ("the registry's address could not be used (the details are not shown: they can hold the password). "
+                "In a password, write @ as %40 and / as %2F")
+    return f"could not open the registry read-only: {type(exc).__name__}: {said}"
 
 
 def _execute_read_only(conn, is_postgres: bool, sql: str, params: tuple) -> list[dict]:
@@ -418,7 +440,7 @@ def _serve(database_url: str, requests, ready) -> None:
     try:
         conn, is_pg = _open_read_only(database_url)
     except Exception as exc:  # noqa: BLE001 - said to the host, which raises it
-        ready.put(f"could not open the registry read-only: {type(exc).__name__}: {exc}")
+        ready.put(_open_failure_words(exc, database_url))
         return
 
     class _ThreadReader(OdsReader):
@@ -685,8 +707,13 @@ class NotInstalledStep:
 
 
 def not_installed_sentence(step_key: str, provided_by: dict) -> str:
-    """The one sentence for a catalogued step whose package is absent: the run's error and the card's reason."""
+    """The one sentence for a catalogued step that cannot run here: the run's error and the card's reason. A package
+    that is installed and did not load is "not available", with why; installing it again is not the answer."""
+    from resource_explorer.surveyors import step_packages
+
     p = provided_by or {}
+    if broken := step_packages.unavailable_reason(step_key, p.get("package") or ""):
+        return broken
     return (f"step not installed here: '{step_key}' comes from package {p.get('package') or '(unnamed)'} "
             f"{p.get('version', '')}; install it into this environment (and the Prefect worker's, when one runs "
             "steps): installing it is registering it")
@@ -714,18 +741,14 @@ def library_step_missing_reason(step_key: str, entity_type: str = "database") ->
 
 def discover_steps(entity_type: str) -> dict:
     """name -> StepManifest for every installed step that measures `entity_type`. Empty when the Analytic
-    Library is not installed; a broken entry point is logged with its name and recorded in LOAD_ERRORS."""
+    Library is not installed. A package that does not load is left out, the others are returned: `step_packages`
+    logs it and keeps its reason."""
+    from resource_explorer.surveyors import step_packages
+
     try:
-        from trellis_analytics.discovery import discover
+        found = step_packages.load()
     except ImportError:
         return {}
-    try:
-        found = discover()
-    except Exception as exc:  # noqa: BLE001 - one broken package must not stop RE from starting
-        LOAD_ERRORS[entity_type] = str(exc)
-        log.error("user steps not loaded for %s: %s", entity_type, exc)
-        return {}
-    LOAD_ERRORS.pop(entity_type, None)
     return {n: m for n, m in found.items()
             if getattr(m, "kind", "") == "step" and entity_type in (m.resource_types or [])
             and getattr(m, "subject", "resource") != "set"}
@@ -735,11 +758,11 @@ def discover_set_steps(entity_type: str) -> dict:
     """name -> StepManifest for every installed step whose subject is a set of `entity_type` resources (a work list's
     members). They are not per-resource analyses, so `discover_steps` does not return them and the catalogue does not list
     them: the work list's page offers them (`set_step_offers`)."""
+    from resource_explorer.surveyors import step_packages
+
     try:
-        from trellis_analytics.discovery import discover
-        found = discover()
-    except Exception as exc:  # noqa: BLE001 - one broken package must not stop RE from starting
-        log.error("set steps not loaded for %s: %s", entity_type, exc)
+        found = step_packages.load()
+    except ImportError:
         return {}
     return {n: m for n, m in found.items()
             if getattr(m, "kind", "") == "step" and getattr(m, "subject", "resource") == "set"

@@ -58,6 +58,7 @@ import { renderOutbox } from '/static/next/admin/outbox.js';
 import { renderApiFetch } from '/static/next/admin/api_fetch.js';
 import { renderQualitySettings } from '/static/next/admin/quality_settings.js';
 import { renderEgeriaMounts } from '/static/next/admin/egeria_mounts.js';
+import { renderStepPackages } from '/static/next/admin/step_packages.js';
 import { renderDataPortals, renderPortalDirectories, renderOpenData } from '/static/next/admin/open_data.js';
 
 const PANEL_ID = 'admin-panel';
@@ -83,6 +84,7 @@ const GROUPS = [
   ]},
   { name: 'Observe', tabs: [
     { id: 'admin-prefect', label: '⚡ Prefect', render: renderPrefect },
+    { id: 'admin-step-packages', label: '🧩 Analytic steps', render: renderStepPackages },
     { id: 'admin-feedback', label: '💬 Feedback', render: renderFeedback },
     { id: 'admin-logs', label: '📜 Logs', render: renderLogs },
   ]},

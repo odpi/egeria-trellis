@@ -20,7 +20,7 @@ export const STAGE_SURVEY_WORDS = {
   press: (stage, label) => `Run the ${label} survey`,
   running: 'Running…',
   help: (label) => `Runs the ${label} survey's steps in turn, as one run on the server: leaving the page does not stop it. Each step says what it reads before it starts. Any survey can run at any stage.`,
-  before: (words) => `before it starts: ${words}`,
+  before: (words) => (/^(about|under) /.test(words) ? `takes ${words}` : words.replace('not measured yet', 'time not measured yet')),
   // W2b part 3: each of the stage's own steps has its own press, beside the whole survey's.
   stepRun: 'Run',
   // A step that can only say "nothing to read" until another has run offers both, in order.
@@ -175,10 +175,12 @@ function stepPress(s, stage, busy) {
 function stepRowHtml(s, stage, busy, { r, detail = '', open = false, extra = '', off = '' }) {
   const [glyph, said] = RESULT_GLYPH[r.state];
   const when = storedTime(r.at);
+  // Where the press would be says that running it again changes nothing: the sentence does not end with it as well.
+  const says = s.no_run ? r.words.replace(`; ${s.no_run}`, '') : r.words;
   const warn = ['part', 'old', 'failed'].includes(r.state);
   const line = `<span class="font-glyph ${warn ? 'text-state-warn' : 'text-ink'}" role="img" aria-label="${esc(said)}" title="${esc(said)}">${esc(glyph)}</span>
       <span data-fs-step-label class="font-medium text-ink">${esc(s.label)}</span>
-      <span data-fs-step-result class="block break-words ${r.state === 'not_run' ? 'text-ink-muted' : warn ? 'text-state-warn' : 'text-ink'}">${esc(r.words)}</span>
+      <span data-fs-step-result class="block break-words ${r.state === 'not_run' ? 'text-ink-muted' : warn ? 'text-state-warn' : 'text-ink'}">${esc(says)}</span>
       <span class="block text-ink-muted">${when ? `<span data-fs-step-at>${esc(when)}</span> · ` : ''}${esc(s.cost_words)} · <span data-fs-stage-estimate>${esc((s.estimate && s.estimate.words) || '')}</span></span>`;
   return `<li data-fs-stage-step="${esc(s.id)}" data-fs-step-result-state="${esc(r.state)}" class="border-t border-rule py-s2 text-provenance">
       <div class="flex items-start gap-s3">${detail
@@ -250,7 +252,7 @@ export async function runStageSurvey(p, io) {
   const m = ((p && p.steps) || []).length;
   const out = await io.start();
   if (!out || !out.activity_id) throw new Error('the survey could not be started');
-  const { failed, stepsRun } = await followChain(out.activity_id, { onLine: io.onLine });
+  const { failed, stepsRun, stopped } = await followChain(out.activity_id, { onLine: io.onLine });
   io.onLine(stepsRun === undefined && failed.length ? failed[0] : STAGE_SURVEY_WORDS.done(stepsRun ?? m, failed));
-  return { failed };
+  return stopped ? { failed, stopped } : { failed };
 }

@@ -14,19 +14,11 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi.testclient import TestClient
 
 from resource_explorer import native_survey_run as nsr
 from resource_explorer.registry import DatabaseEntity, ProjectRegistry
 from resource_explorer.surveyors.database import egeria_database_surveyor as eds
 
-
-@pytest.fixture(autouse=True)
-def _curation_access_open(monkeypatch):
-    """Brief Z round 2: the publish route checks curation access first; here no zone is in use."""
-    from tests.zone_fakes import permit_publish_routes
-
-    return permit_publish_routes(monkeypatch)
 
 SLUG = "coco"
 SERVER_GUID = "11111111-0000-0000-0000-000000000001"
@@ -98,22 +90,9 @@ def surveyor_with(initiate):
     return cls()
 
 
-@pytest.fixture
-def client(registry, monkeypatch):
-    monkeypatch.setattr(
-        "resource_explorer.registry.ProjectRegistry.__init__",
-        lambda self, db_path=None: setattr(self, "__dict__", registry.__dict__) or None)
-    from resource_explorer.auth import create_access_token
-    from resource_explorer.web.app import app
-    # Brief I: Publish is a person's own action; it runs as a signed-in user with an Egeria token.
-    token = create_access_token(user_id="dan", egeria_token="tok-dan")
-    return TestClient(app, headers={"Authorization": f"Bearer {token}"})
-
-
-def publish(client, initiate):
-    cls = type("S", (StubSurveyor,), {"initiate": initiate})
-    with patch.object(eds, "EgeriaDatabaseSurveyor", cls):
-        return client.post(f"/api/databases/{SLUG}/publish", json={})
+def publish(registry, initiate):
+    """The surveyor's own catalog-and-survey, whose submissions its callers report."""
+    return surveyor_with(initiate).catalog_and_survey(registry.get_database(SLUG), registry=registry)
 
 
 def proof_rows(registry):
@@ -125,9 +104,8 @@ GOOD = {"PostgreSQL Server": SERVER_ACTION, "PostgreSQL Relational Database": DB
 
 
 # (a) one proof row per initiated survey, visible through the list's reader
-def test_publish_records_one_proof_row_per_initiated_survey(client, registry):
-    r = publish(client, GOOD)
-    assert r.status_code == 200 and r.json()["status"] == "ok", r.text
+def test_publish_records_one_proof_row_per_initiated_survey(registry):
+    r = publish(registry, GOOD)
     by_guid = {x["engine_action_guid"]: x for x in proof_rows(registry)}
     assert set(by_guid) == {SERVER_ACTION, DB_ACTION}
     assert by_guid[DB_ACTION]["step_key"] == nsr.NATIVE_SURVEY_STEP_PREFIX + DB_QN
@@ -139,39 +117,38 @@ def test_publish_records_one_proof_row_per_initiated_survey(client, registry):
            nsr.native_survey_rows(registry, "database", SLUG, tech)}[DB_QN]
     assert row["run"]["state"] == nsr.SUBMITTED and row["in_flight"] is True
     # the response claims exactly what was recorded
-    assert {s["engine_action_guid"] for s in r.json()["survey_submissions"]} == {
+    assert {s["engine_action_guid"] for s in r["survey_submissions"]} == {
         SERVER_ACTION, DB_ACTION}
 
 
 # (d) the sweep reads the recorded rows back
-def test_recorded_rows_are_picked_up_by_the_in_flight_sweep(client, registry):
-    publish(client, GOOD)
+def test_recorded_rows_are_picked_up_by_the_in_flight_sweep(registry):
+    publish(registry, GOOD)
     in_flight = {x["engine_action_guid"] for x in registry.list_in_flight_native_survey_runs()}
     assert in_flight == {SERVER_ACTION, DB_ACTION}
 
 
 # (b) a raising initiation records nothing and the response does not claim one
-def test_failed_initiation_records_nothing_and_claims_nothing(client, registry):
-    r = publish(client, {"PostgreSQL Server": RuntimeError("engine host down"),
+def test_failed_initiation_records_nothing_and_claims_nothing(registry):
+    r = publish(registry, {"PostgreSQL Server": RuntimeError("engine host down"),
                          "PostgreSQL Relational Database": RuntimeError("engine host down")})
-    assert r.json()["status"] == "ok"            # the catalog work itself succeeded
-    assert r.json()["survey_submissions"] == []
+    assert r["survey_submissions"] == []
     assert proof_rows(registry) == []
     assert registry.list_in_flight_native_survey_runs() == []
 
 
-def test_one_failed_one_started_records_only_the_started_one(client, registry):
-    r = publish(client, {"PostgreSQL Server": RuntimeError("boom"),
+def test_one_failed_one_started_records_only_the_started_one(registry):
+    r = publish(registry, {"PostgreSQL Server": RuntimeError("boom"),
                          "PostgreSQL Relational Database": DB_ACTION})
-    assert [s["engine_action_guid"] for s in r.json()["survey_submissions"]] == [DB_ACTION]
+    assert [s["engine_action_guid"] for s in r["survey_submissions"]] == [DB_ACTION]
     assert [x["engine_action_guid"] for x in proof_rows(registry)] == [DB_ACTION]
 
 
 # (c) an empty GUID is not proof of anything
 @pytest.mark.parametrize("empty", ["", None, "   "])
-def test_empty_guid_records_nothing(client, registry, empty):
-    r = publish(client, {"PostgreSQL Server": empty, "PostgreSQL Relational Database": empty})
-    assert r.json()["survey_submissions"] == []
+def test_empty_guid_records_nothing(registry, empty):
+    r = publish(registry, {"PostgreSQL Server": empty, "PostgreSQL Relational Database": empty})
+    assert r["survey_submissions"] == []
     assert proof_rows(registry) == []
 
 
@@ -179,7 +156,7 @@ def test_empty_guid_records_nothing(client, registry, empty):
 def test_no_survey_after_catalog_records_nothing(registry):
     s = surveyor_with(GOOD)
     entity = registry.get_database(SLUG)
-    out = s.catalog_and_survey(entity, "u", "p", registry=registry, survey_after_catalog=False)
+    out = s.catalog_and_survey(entity, registry=registry, survey_after_catalog=False)
     assert out["survey_submissions"] == [] and s.calls == []
     assert proof_rows(registry) == []
 
@@ -188,7 +165,7 @@ def test_catalog_and_survey_without_a_registry_still_works_and_claims_nothing():
     s = surveyor_with(GOOD)
     entity = DatabaseEntity(slug=SLUG, display_name=SLUG, db_type="postgresql", host="h",
                             port=1, database_name=SLUG, egeria_asset_guid=SERVER_GUID)
-    out = s.catalog_and_survey(entity, "u", "p", registry=None)
+    out = s.catalog_and_survey(entity, registry=None)
     assert out["survey_action_guid"] == DB_ACTION and out["survey_submissions"] == []
 
 
@@ -197,13 +174,13 @@ def test_a_proof_row_that_cannot_be_written_is_not_claimed(registry):
     entity = registry.get_database(SLUG)
     with patch.object(ProjectRegistry, "record_native_survey_submission",
                       side_effect=RuntimeError("disk full")):
-        out = s.catalog_and_survey(entity, "u", "p", registry=registry)
+        out = s.catalog_and_survey(entity, registry=registry)
     assert out["survey_submissions"] == []          # started in Egeria, unprovable in RE
 
 
 def test_submitted_by_is_passed_through_not_read_from_a_contextvar(registry):
     s = surveyor_with(GOOD)
-    s.catalog_and_survey(registry.get_database(SLUG), "u", "p", registry=registry,
+    s.catalog_and_survey(registry.get_database(SLUG), registry=registry,
                          submitted_by="dan")
     assert {x["submitted_by"] for x in proof_rows(registry)} == {"dan"}
 
@@ -212,7 +189,7 @@ def test_a_discovered_survey_definition_process_is_recorded_under_its_own_name(r
     s = surveyor_with(GOOD)
     s._find_survey_process_name = lambda tech: f"Custom::{tech}"
     s._automated_curation.initiate_gov_action_process.return_value = DB_ACTION
-    s.catalog_and_survey(registry.get_database(SLUG), "u", "p", registry=registry)
+    s.catalog_and_survey(registry.get_database(SLUG), registry=registry)
     keys = {x["step_key"] for x in proof_rows(registry)}
     assert nsr.NATIVE_SURVEY_STEP_PREFIX + "Custom::PostgreSQL Relational Database" in keys
 

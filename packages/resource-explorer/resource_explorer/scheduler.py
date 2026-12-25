@@ -476,6 +476,7 @@ def _defer_while_rebuilding(due: list[dict], registry) -> list[dict]:
 def _run_due() -> None:
     from resource_explorer.activity_logger import log_survey
     from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.surveyors.survey_definition_executor import SurveyDefinitionNotRun
 
     registry = ProjectRegistry()
     due = registry.get_due_schedules()
@@ -505,6 +506,7 @@ def _run_due() -> None:
         batch_result: dict = {}
         survey_report: dict = {}
         check: dict = {}
+        not_run = ""                # the words of a survey Resource Explorer does not run
         try:
             batch_key = (entity_slug, analysis_id)
             if analysis_id == change_check.STEP_KEY:
@@ -539,6 +541,10 @@ def _run_due() -> None:
                 status, _ = _status_and_summary_for_cancelled_steps(
                     errors, survey_report["cancelled_count"], survey_report.get("steps"))
             detail = "; ".join(errors) if errors else ""
+        except SurveyDefinitionNotRun as exc:
+            not_run = str(exc)
+            entity_name, entity_location, status = entity_slug, "", "cancelled"
+            detail = json.dumps({"not_run": not_run, "errors": [], "survey_definition_ref": analysis_id})
         except Exception as exc:
             log.exception("Scheduler: failed %s/%s/%s", entity_type, entity_slug, analysis_id)
             entity_name, entity_location, status, detail = entity_slug, "", "error", str(exc)
@@ -549,6 +555,8 @@ def _run_due() -> None:
             n = f"{n_cancelled} step{'' if n_cancelled == 1 else 's'} cancelled"
             summary = (f"Scheduled run of '{analysis_name}' was cancelled · {n}, nothing measured" if status == "cancelled"
                        else f"{summary} · {n}")
+        if not_run:
+            summary = f"Scheduled run of '{analysis_name}': {not_run}"
         if batch_result:
             # The batch says what it did per member, skips included ("says so", design §2.2): the sentence is the
             # summary and every member's outcome is the detail.
@@ -786,6 +794,7 @@ def _run_scheduled_survey(
     scheduled survey and a hand-started one differ only in what triggered them.
     """
     from resource_explorer.surveyors.survey_definition_executor import (
+        SurveyDefinitionNotRun,
         run_survey_definition,
     )
 
@@ -796,6 +805,8 @@ def _run_scheduled_survey(
     try:
         result = run_survey_definition(
             entity_type, entity_slug, survey_definition_ref=survey_ref)
+    except SurveyDefinitionNotRun:
+        raise                       # recorded as not run by the caller, never as an error
     except Exception as exc:
         log.exception("scheduled survey %s failed for %s", survey_ref, entity_slug)
         return (name, location, [f"Survey '{survey_ref}' failed: {exc}"])
@@ -935,6 +946,7 @@ def _run_repo_survey_definition(project, analysis_id: str, registry) -> tuple[st
     registry, **_)` signature — no credentials to thread through)."""
     from resource_explorer.surveyors.survey_definition_executor import (
         SurveyDefinitionExecutorError,
+        SurveyDefinitionNotRun,
         run_survey_definition,
     )
     from resource_explorer.surveyors.survey_definition_reader import SurveyDefinitionReaderError
@@ -943,6 +955,8 @@ def _run_repo_survey_definition(project, analysis_id: str, registry) -> tuple[st
         result = run_survey_definition(
             "repo", project.slug, registry=registry, survey_definition_ref=analysis_id,
         )
+    except SurveyDefinitionNotRun:
+        raise                       # recorded as not run by the caller, never as an error
     except (SurveyDefinitionExecutorError, SurveyDefinitionReaderError) as exc:
         return (project.display_name, project.github_url, [str(exc)])
     errors = list(result.get("errors") or [])
@@ -974,7 +988,9 @@ def _run_db_survey(slug: str, analysis_id: str, registry, next_run: str = "") ->
     if analysis_id not in DB_DERIVED_ANALYSES and getattr(db, "credential_status", "") == "unreadable":
         # One database with an undecryptable credential fails honestly for
         # itself only; db_derived (no credentials) still runs above.
-        return (db.display_name, db.host, [f"credential unreadable: re-enter credentials for {slug}"])
+        from resource_explorer.credential_crypto import MOVE_LOGINS_HINT
+
+        return (db.display_name, db.host, [f"credential unreadable: re-enter credentials for {slug}. {MOVE_LOGINS_HINT}"])
 
     if analysis_id in DB_DERIVED_ANALYSES:
         try:
@@ -1080,6 +1096,7 @@ def _run_egeria_native_db_survey(db, next_run: str) -> tuple[str, str, list[str]
 def _run_survey_definition(db, analysis_id: str, registry) -> tuple[str, str, list[str]]:
     from resource_explorer.surveyors.survey_definition_executor import (
         SurveyDefinitionExecutorError,
+        SurveyDefinitionNotRun,
         run_survey_definition,
     )
     from resource_explorer.surveyors.survey_definition_reader import SurveyDefinitionReaderError
@@ -1089,6 +1106,8 @@ def _run_survey_definition(db, analysis_id: str, registry) -> tuple[str, str, li
             "database", db.slug, registry=registry,
             survey_definition_ref=analysis_id, db_user=db.db_user, db_pwd=db.db_password,
         )
+    except SurveyDefinitionNotRun:
+        raise                       # recorded as not run by the caller, never as an error
     except (SurveyDefinitionExecutorError, SurveyDefinitionReaderError) as exc:
         return (db.display_name, db.host, [str(exc)])
     errors = list(result.get("errors") or [])

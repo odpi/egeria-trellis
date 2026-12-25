@@ -464,6 +464,8 @@ def test_the_database_declarations_match_the_audit():
         # like db_derived.
         "postgres_value_profile": "read",
         "propose_quality_checks": "",
+        # Compares the stored column names with the glossary in Egeria: opens no connection to the database.
+        "glossary_term_suggestions": "",
         "run_quality_checks": "read",
     }
 

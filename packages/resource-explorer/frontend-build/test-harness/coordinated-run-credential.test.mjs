@@ -38,16 +38,17 @@ test('Go in the existing dialog posts {db_user, db_pwd} in the start call body o
   host.querySelector('[data-coordinate-egeria-options]').click();
   const body = document.querySelector('#wl-detail-body');
   assert.ok(body.querySelector('[data-run-override-user]'), 'the existing credential dialog opened');
-  assert.equal(calls.length, 0, 'nothing is sent until Go');
+  const runs = () => calls.filter((c) => c.url.endsWith('/run'));
+  assert.equal(runs().length, 0, 'nothing is sent until Go');
   body.querySelector('[data-run-override-user]').value = 'one_off_user';
   body.querySelector('[data-run-override-password]').value = 'invented-pw';
   body.querySelector('[data-act="go"]').click();
   await new Promise((r) => setTimeout(r, 0));
   await new Promise((r) => setTimeout(r, 0));
-  assert.equal(calls.length, 1);
-  assert.match(calls[0].url, /\/api\/native-surveys\/database\/coco_pharma\/run$/);
-  assert.doesNotMatch(calls[0].url, /invented-pw|one_off_user/, 'never in the URL');
-  assert.deepEqual(calls[0].body, { process_qualified_name: QN, db_user: 'one_off_user', db_pwd: 'invented-pw' });
+  assert.equal(runs().length, 1);
+  assert.match(runs()[0].url, /\/api\/native-surveys\/database\/coco_pharma\/run$/);
+  assert.doesNotMatch(runs()[0].url, /invented-pw|one_off_user/, 'never in the URL');
+  assert.deepEqual(runs()[0].body, { process_qualified_name: QN, db_user: 'one_off_user', db_pwd: 'invented-pw' });
   assert.doesNotMatch(document.body.innerHTML, /invented-pw/, 'never in the markup');
   assert.match(host.querySelector('[data-coordinate-egeria]').textContent, /● started/);
 
@@ -56,7 +57,7 @@ test('Go in the existing dialog posts {db_user, db_pwd} in the start call body o
   ns.bindCoordinateControls(plain, 'coco_pharma');
   plain.querySelector('[data-coordinate-egeria]').click();
   await new Promise((r) => setTimeout(r, 0));
-  assert.deepEqual(calls[1].body, { process_qualified_name: QN });
+  assert.deepEqual(runs()[1].body, { process_qualified_name: QN });
 });
 
 const line = (over = {}) => ({ state: 'running', line: 'Database Analysis Survey · step 1 postgres_column_profile running',
@@ -103,18 +104,18 @@ test('"with options…" opens the existing dialog with the coordinated subtitle 
   host.querySelector('[data-coordinate-egeria-options]').click();
   const body = document.querySelector('#wl-detail-body');
   assert.equal(body.querySelector('[data-run-override-subtitle]').textContent,
-    "Egeria runs this definition; RE's own steps use this credential once; it is not stored");
+    "Egeria runs this definition; RE's own steps use this login once");
   assert.deepEqual([...body.querySelectorAll('[data-run-override-note]')].map((n) => n.textContent),
     ['step 1 runs in Egeria with the stored credential', 'step 3 runs in Egeria with the stored credential']);
   assert.doesNotMatch(body.textContent, /once, here/, 'not the definition card\'s copy');
   assert.ok(body.querySelector('[data-run-override-user]'), 'the existing inputs');
 });
 
-test('the definition card\'s dialog copy is unchanged; no native step, no note', async () => {
+test('an analysis\'s own dialog has its own lead line; no native step, no note', async () => {
   const { openAnalysisOverrideDialog } = await import('/static/next/app.js');
   openAnalysisOverrideDialog({ name: 'privilege_audit', analysis_id: 'privilege_audit' }, 'coco_pharma', () => {});
   const body = document.querySelector('#wl-detail-body');
-  assert.match(body.textContent, /Runs privilege_audit once, here, with the credential below/);
+  assert.match(body.textContent, /Runs privilege_audit once, with the login\s+below/);
   assert.equal(body.querySelector('[data-run-override-subtitle]'), null);
   assert.equal(body.querySelector('[data-run-override-note]'), null);
   const host = document.createElement('div');
@@ -130,7 +131,7 @@ test('every word is in one block (designer placeholders, Q3 open)', () => {
   assert.equal(w.optionsLabel, 'with options…');
   assert.equal(w.nativeStep(2), 'step 2 runs in Egeria with the stored credential');
   assert.equal(w.lost, 'this Resource Explorer process no longer holds the one-run credential (restarted, timed out, or the step ran in another process)');
-  assert.equal(w.dialogSubtitle, "Egeria runs this definition; RE's own steps use this credential once; it is not stored");
+  assert.equal(w.dialogSubtitle, "Egeria runs this definition; RE's own steps use this login once");
   assert.equal(w.capabilityNotAssessed, "not assessed for this run's credential");
 });
 

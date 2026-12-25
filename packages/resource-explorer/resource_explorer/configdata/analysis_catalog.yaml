@@ -1295,6 +1295,48 @@ database_analyses:
         form: measured
       scope: resource
 
+  - id: db_server_profile
+    name: "Engine and Version"
+    description: "The database engine, its version, and the extensions installed in this database, as the server reports them."
+    resource_types: ["database"]
+    intent: scouting
+    perspectives: ["Security", "Architecture", "Administration"]
+    annotation_types: ["ResourceMeasureAnnotation"]
+    source: local
+    run_time: fast
+    action: survey
+    target_shape: whole_resource_only
+    recommended: true
+    egeria_registration:
+      candidate: false
+      native_process_ref: null
+    declaration:
+      result_kind: measure
+      measures:
+      - name: major_version
+        unit: major version
+        as_of: run.surveyed_at
+        value_field: major_version
+        annotation:
+          type: ResourceMeasureAnnotation
+      absence:
+        not_measured: 'Not measured: no survey has read this server''s version yet, or the read failed.'
+        not_permitted: 'Not permitted: the credential could not read the server''s version.'
+        not_applicable: 'Not applicable: Resource Explorer does not read the version of this engine.'
+        nothing_found: 'Measured: the server named no version.'
+      extents:
+      - name: server
+        fields: [engine, version, major_version, extensions]
+        rows: 1
+        order: the server as a whole
+        truncation: '{shown} of {total} summaries shown'
+        token_cost: 60
+        citation: '{analysis} · {scope} · as of {as_of}'
+        source: ['.']
+      confidence:
+        form: measured
+      scope: resource
+
   - id: db_external_dependencies
     name: "External Dependencies"
     description: "What this database depends on outside itself: extensions, foreign data wrappers/servers/tables, logical replication publications/subscriptions (design §5.4)."
@@ -2685,16 +2727,13 @@ database_analyses:
       scope: resource
 
   - id: semantic_suggestions
-    name: "Semantic Suggestions"
+    name: "Glossary Term Suggestions"
     description: >
-      Not built. Placeholder registration only (ENRICHMENT-E1-CONTEXT-TAB).
-      Suggests glossary-term matches once a person has confirmed at least
-      one term for this resource. Unlocked by a confirmed glossary term — a
-      human input, not a survey read.
+      Suggests which glossary terms the columns probably mean, by comparing column names, table names and matched data classes with the terms Egeria holds. Each suggestion gives its reasons and waits for a person to confirm it in Curate; Publish sends only what was confirmed.
     resource_types: ["database"]
-    intent: enrichment
-    requires_input: confirmed_glossary_term
-    perspectives: ["Data Expert", "Steward"]
+    intent: analysis
+    cost_class: '1+E'
+    perspectives: ["Steward", "Consumer", "Data Expert"]
     annotation_types: []
     source: local
     run_time: fast
@@ -2706,35 +2745,32 @@ database_analyses:
       candidate: false
       native_process_ref: null
     declaration:
-      built: false
       result_kind: proposal
       proposal:
-        candidate_field: term
+        candidate_field: suggestions
         decided_by: curator
       measures:
       - name: terms_suggested
-        unit: glossary terms
-        as_of: run.surveyed_at
-        value_field: suggestions[]
+        unit: suggested glossary terms
+        as_of: run_at
+        value_field: suggested
       absence:
-        not_measured: 'Not built: semantic suggestions have no runner yet, so no term has been suggested.'
+        not_measured: 'Not run yet, or the glossary terms in Egeria could not be read.'
         not_permitted: 'Not permitted: the glossary could not be read with the access supplied.'
-        not_applicable: 'Not applicable: no glossary term has been confirmed for this resource yet, and suggestions
-          start from one.'
-        nothing_found: 'Measured: no further glossary term matches this resource.'
+        not_applicable: 'Not applicable: there is no column to compare yet.'
+        nothing_found: 'Measured: no term matches these columns.'
       extents:
       - name: suggestions
-        fields: [term, basis, confidence]
+        fields: [column, term, why]
         rows: 10
-        order: by confidence, highest first
-        truncation: '{shown} of {total} suggested terms shown, by confidence'
+        order: by column
+        truncation: '{shown} of {total} suggested terms shown, by column'
         token_cost: 280
         citation: '{analysis} · {scope} · as of {as_of}'
       confidence:
         form: inferred
-        basis: suggestions.basis
-        method: 'the glossary term a person already confirmed'
-        score: suggestions.confidence
+        basis: suggestions.why
+        method: 'the same or nearly the same name, or a data class that belongs to the term'
         calibrated: false
       scope: resource
 
@@ -3573,6 +3609,53 @@ filesystem_analyses:
         form: measured
       scope: resource
 
+  - id: semantic_suggestions
+    name: "Glossary Term Suggestions"
+    description: >
+      Suggests which glossary terms the columns probably mean, by comparing the column names of the profiled files and their matched data classes with the terms Egeria holds. Each suggestion gives its reasons and waits for a person to confirm it in Curate; Publish sends only what was confirmed.
+    resource_types: ["filesystem"]
+    intent: analysis
+    cost_class: '1+E'
+    perspectives: ["Steward", "Consumer", "Data Expert"]
+    annotation_types: []
+    source: local
+    run_time: fast
+    action: read
+    target_shape: whole_resource_only
+    recommended: false
+    egeria_registration:
+      candidate: false
+      native_process_ref: null
+    declaration:
+      result_kind: proposal
+      proposal:
+        candidate_field: suggestions
+        decided_by: curator
+      measures:
+      - name: terms_suggested
+        unit: suggested glossary terms
+        as_of: run_at
+        value_field: suggested
+      absence:
+        not_measured: 'Not run yet, or the glossary terms in Egeria could not be read.'
+        not_permitted: 'Not permitted: the glossary could not be read with the access supplied.'
+        not_applicable: 'Not applicable: there is no column to compare yet.'
+        nothing_found: 'Measured: no term matches these columns.'
+      extents:
+      - name: suggestions
+        fields: [column, term, why]
+        rows: 10
+        order: by column
+        truncation: '{shown} of {total} suggested terms shown, by column'
+        token_cost: 280
+        citation: '{analysis} · {scope} · as of {as_of}'
+      confidence:
+        form: inferred
+        basis: suggestions.why
+        method: 'the same or nearly the same name, or a data class that belongs to the term'
+        calibrated: false
+      scope: resource
+
   - id: survey_price
     name: "Survey Price"
     description: >
@@ -3879,8 +3962,8 @@ filesystem_analyses:
       names and sizes on Resource Explorer''s newest walk: per profile, how many checked items conform,
       which checks found something, and a few example paths. A profile that declares no conformance checks
       is recognised only, never scored, and a layout that does not start at this folder is not checked here.
-      Opens no file and publishes no name. With no profile chosen, or no walk, it is shown as "not measured",
-      never as conforming.'
+      Opens no file, and running it publishes nothing. With no profile chosen, or no walk, it is shown as
+      "not measured", never as conforming.'
     resource_types:
     - filesystem
     intent: assessment
@@ -3904,7 +3987,7 @@ filesystem_analyses:
       package: trellis-step-fs-layout-conformance
       entry_point: fs_layout_conformance
       step: fs_layout_conformance
-      version: 0.4.1
+      version: 0.4.2
       kind: step
       source: ods
       credential_tier: none
@@ -4073,8 +4156,8 @@ filesystem_analyses:
           step reads, so there were no names to suggest from.'
         not_permitted: 'Not permitted: the walk could not list these folders, so their names are not held.'
         not_applicable: 'Not applicable: layout suggestions are made for file systems only.'
-        nothing_found: 'Suggested from names: no profile fits these names (generic hides build output only),
-          or the newest walk holds no files.'
+        nothing_found: 'Suggested from names: the names here do not suggest any known layout, or the newest
+          walk holds no files.'
       extents:
       - name: layout_suggestions
         fields:
@@ -4470,7 +4553,7 @@ open_data_analyses:
     name: "Open Data Profile"
     description: >
       Says what is known about a dataset's data itself, one dataset at a time on the run queue: it reads the dataset's tabular
-      distributions (the first three, each capped, with Files step 5's profiler) and reports what was profiled and what was not. A file
+      distributions (the first three, each capped) and reports what was profiled and what was not. A file
       over the cap, in a format not read here, or past the first three is named as not read, never counted as zero rows; a portal that
       does not answer leaves the earlier profile and says so. Portal calls are priced before the press and counted after it.
     resource_types: ["open_data"]

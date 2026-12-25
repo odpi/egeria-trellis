@@ -1,0 +1,109 @@
+{
+ "case": "fea-clean",
+ "note": "a generated study with no faults",
+ "egeria_commit": "605a45297d",
+ "pyegeria_commit": "4548b01ea9",
+ "profile": "fea-sweep",
+ "version": "0.1.0",
+ "files_are_empty": true,
+ "content_checked": false,
+ "entries": 64,
+ "egeria": {
+  "score": 100,
+  "checked": 27,
+  "unchecked": 28,
+  "violations": []
+ },
+ "not_carried": [
+  {
+   "gap": 10,
+   "item": "a folder that holds only hidden files",
+   "what": "files the profile hides, which Egeria may report"
+  },
+  {
+   "gap": 10,
+   "item": "hide rule R-gen-build-output",
+   "what": "files the profile hides, which Egeria may report"
+  },
+  {
+   "gap": 10,
+   "item": "hide rule R-gen-build-output-no-source",
+   "what": "files the profile hides, which Egeria may report"
+  },
+  {
+   "gap": 10,
+   "item": "hide rule R-gen-build-output-gradle-layout",
+   "what": "files the profile hides, which Egeria may report"
+  },
+  {
+   "gap": 10,
+   "item": "hide rule R-gen-build-output-maven-layout",
+   "what": "files the profile hides, which Egeria may report"
+  },
+  {
+   "gap": 10,
+   "item": "hide rule R-gen-build-output-orphaned",
+   "what": "files the profile hides, which Egeria may report"
+  },
+  {
+   "gap": 10,
+   "item": "hide rule R-secret-private-in-cert-dir",
+   "what": "files the profile hides, which Egeria may report"
+  },
+  {
+   "gap": 10,
+   "item": "hide rule R-vend-nested-repo",
+   "what": "files the profile hides, which Egeria may report"
+  }
+ ],
+ "files": [
+  "study-flange/README.md",
+  "study-flange/README.md~",
+  "study-flange/cases/case_E100_t10p0_mesh-coarse/job.12d",
+  "study-flange/cases/case_E100_t10p0_mesh-coarse/job.cvg",
+  "study-flange/cases/case_E100_t10p0_mesh-coarse/job.dat",
+  "study-flange/cases/case_E100_t10p0_mesh-coarse/job.frd",
+  "study-flange/cases/case_E100_t10p0_mesh-coarse/job.inp",
+  "study-flange/cases/case_E100_t10p0_mesh-coarse/job.inp.bak",
+  "study-flange/cases/case_E100_t10p0_mesh-coarse/job.msg",
+  "study-flange/cases/case_E100_t10p0_mesh-coarse/job.rout",
+  "study-flange/cases/case_E100_t10p0_mesh-coarse/job.sta",
+  "study-flange/cases/case_E100_t10p0_mesh-coarse/run.log",
+  "study-flange/cases/case_E100_t7p5_mesh-coarse/job.inp",
+  "study-flange/cases/case_E100_t7p5_mesh-coarse/run.log",
+  "study-flange/cases/case_E70_t10p0_mesh-coarse/job.cvg",
+  "study-flange/cases/case_E70_t10p0_mesh-coarse/job.dat",
+  "study-flange/cases/case_E70_t10p0_mesh-coarse/job.frd",
+  "study-flange/cases/case_E70_t10p0_mesh-coarse/job.inp",
+  "study-flange/cases/case_E70_t10p0_mesh-coarse/job.msg",
+  "study-flange/cases/case_E70_t10p0_mesh-coarse/job.sta",
+  "study-flange/cases/case_E70_t10p0_mesh-coarse/run.log",
+  "study-flange/cases/case_E70_t7p5_mesh-coarse/job.cvg",
+  "study-flange/cases/case_E70_t7p5_mesh-coarse/job.dat",
+  "study-flange/cases/case_E70_t7p5_mesh-coarse/job.frd",
+  "study-flange/cases/case_E70_t7p5_mesh-coarse/job.inp",
+  "study-flange/cases/case_E70_t7p5_mesh-coarse/job.inp.bak",
+  "study-flange/cases/case_E70_t7p5_mesh-coarse/job.msg",
+  "study-flange/cases/case_E70_t7p5_mesh-coarse/job.sta",
+  "study-flange/cases/case_E70_t7p5_mesh-coarse/run.log",
+  "study-flange/materials/steel.inp",
+  "study-flange/mesh/plate_coarse.msh",
+  "study-flange/mesh/rib_coarse.msh",
+  "study-flange/post/case_E100_t10p0_mesh-coarse/plot-displacement.png",
+  "study-flange/post/case_E100_t10p0_mesh-coarse/plot-stress.png",
+  "study-flange/post/case_E100_t10p0_mesh-coarse/summary.csv",
+  "study-flange/post/case_E70_t10p0_mesh-coarse/plot-displacement.png",
+  "study-flange/post/case_E70_t10p0_mesh-coarse/plot-stress.png",
+  "study-flange/post/case_E70_t10p0_mesh-coarse/summary.csv",
+  "study-flange/post/case_E70_t7p5_mesh-coarse/plot-displacement.png",
+  "study-flange/post/case_E70_t7p5_mesh-coarse/plot-stress.png",
+  "study-flange/post/case_E70_t7p5_mesh-coarse/summary.csv",
+  "study-flange/post/sweep-summary.csv",
+  "study-flange/scratch/notes.txt",
+  "study-flange/scratch/try1.inp",
+  "study-flange/sweep.yaml",
+  "study-flange/templates/base.inp",
+  "study-flange/templates/base.inp~",
+  "study-flange/validation/rig-01/reference.csv"
+ ]
+}

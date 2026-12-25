@@ -172,6 +172,13 @@ def _run_file_data_class_match(fs_entity, registry, **_) -> dict:
             "words": _run_words(file_class_match.view, registry, fs_entity.slug)}
 
 
+def _run_glossary_term_suggestions(fs_entity, registry, **_) -> dict:
+    """Suggest glossary terms for the profiled columns: the same press as the glossary-terms Run route."""
+    from resource_explorer import glossary_terms
+
+    return {"step": glossary_terms.STEP_KEY, **glossary_terms.run("filesystem", fs_entity, registry)}
+
+
 def _get_filesystem_entity(registry, slug: str):
     return registry.get_filesystem(slug)
 
@@ -368,6 +375,7 @@ _ADAPTER = ResourceTypeAdapter(
         "file_profiles": _run_file_profiles,
         "narrative_docs": _run_narrative_docs,
         "file_data_class_match": _run_file_data_class_match,
+        "glossary_term_suggestions": _run_glossary_term_suggestions,
     },
     get_entity=_get_filesystem_entity,
     publish=_publish,
@@ -403,6 +411,13 @@ _ADAPTER = ResourceTypeAdapter(
             "description": (
                 "Matches every column of the newest profile run against the data classes Egeria holds, and the file names "
                 "against the personal-data words. Every match is a proposal; nothing is published or created in Egeria."
+            ),
+            "annotation_types": [],
+        },
+        "glossary_term_suggestions": {
+            "description": (
+                "Compares the profiled columns' names and matched data classes with the glossary terms Egeria holds. "
+                "Every suggestion waits for a person to confirm it in Curate; nothing is published or created in Egeria."
             ),
             "annotation_types": [],
         },
@@ -458,6 +473,7 @@ FILESYSTEM_ANALYSIS_STEP_MAP: dict[str, list[str]] = {
     "file_profiles": ["file_profiles"],
     "narrative_docs": ["narrative_docs"],
     "file_data_class_match": ["file_data_class_match"],
+    "semantic_suggestions": ["glossary_term_suggestions"],
 }
 
 
@@ -568,7 +584,7 @@ def _egeria_led_inventory(registry, slug: str) -> dict:
     `detail.source` is "egeria", so every surface says who measured it. A count Egeria's report does not carry stays
     None ("not measured"), never 0: Egeria's survey does not single out data files, so `data_file_count` is None."""
     from resource_explorer import file_reach
-    from resource_explorer.folder_survey_view import _egeria_candidate, extensions_view
+    from resource_explorer.folder_survey_view import _egeria_candidate, walk_folders
     from resource_explorer.surveyors.filesystem.folder_survey_annotations import read_folder_survey
 
     if not _egeria_leads(registry, slug):
@@ -601,7 +617,7 @@ def _egeria_led_inventory(registry, slug: str) -> dict:
         "detail": {"source": "egeria", "report_guid": run["report_guid"], "surveyor": file_reach.SURVEYOR_EGERIA},
     }
     # The shape (how deep, where the bulk sits) is RE's walk beside Egeria's survey, named as such where it ran.
-    ext = extensions_view(registry, slug) or {}
+    ext = walk_folders(registry, slug)
     folders = ext.get("folders") or {}
     if folders:
         out["walk_beside"] = {"surveyed_by": file_reach.SURVEYOR_RE, "surveyed_at": ext.get("surveyed_at", ""),
@@ -634,7 +650,33 @@ def _filesystem_inventory_headline(registry, slug: str) -> dict | None:
     at = str(value.get("surveyed_at") or "")[:16].replace("T", " ")
     if value.get("report_sentence") or at:
         bits.append(value.get("report_sentence") or f"the walk of {at}")
-    return {"label": " · ".join(bits), "status": "measured"}
+    head = {"label": " · ".join(bits), "status": "measured"}
+    data = _data_files_words(registry, slug, value)
+    if data:
+        head["by_question"] = {_DATA_FILES_QUESTION: data}
+    return head
+
+
+#: "Does this filesystem contain recognizable tabular or structured data files, and what do their schemas look like?"
+_DATA_FILES_QUESTION = "Q-0095"
+
+
+def _data_files_words(registry, slug: str, inventory: dict) -> str:
+    """How many data files there are, and how many have been profiled: "323 data files · 103 profiled, with 1,780
+    columns". "" when no count of data files is held (Egeria's survey does not count them apart) and none is profiled."""
+    prof = _file_profiles_results(registry, slug)
+    n = inventory.get("data_file_count")
+    n = prof.get("files") if n is None else n
+    if n is None:
+        return ""
+    if not n:
+        return "no data files found"
+    least = "at least " if inventory.get("capped") else ""
+    said = f"{least}{n:,} data file{'' if n == 1 else 's'}"
+    if "profiled" not in prof:
+        return f"{said} · none profiled yet, so their columns are not known"
+    cols = len(registry.list_filesystem_file_columns(slug, prof["run_at"]))
+    return f"{said} · {prof['profiled']:,} profiled" + (f", with {cols:,} column{'' if cols == 1 else 's'}" if cols else "")
 
 
 # ── C1 (2026-11-19): the questions answer from the runs that answer them ─────────────────────────────────────────────
@@ -739,6 +781,18 @@ def _file_data_class_match_headline(registry, slug: str) -> dict | None:
     return {"label": label, "status": "measured"}
 
 
+def _glossary_terms_results(registry, slug: str) -> dict:
+    from resource_explorer import glossary_terms
+
+    return glossary_terms.results(registry, "filesystem", slug)
+
+
+def _glossary_terms_headline(registry, slug: str) -> dict | None:
+    from resource_explorer import glossary_terms
+
+    return glossary_terms.headline(registry, "filesystem", slug)
+
+
 def _reach_fork(registry, slug: str):
     """The fork state the newest stored probe row proves (never a probe), or None when nothing was ever probed."""
     from resource_explorer import file_reach
@@ -829,18 +883,46 @@ def _survey_price_results(registry, slug: str) -> dict:
     priced = [(n, p["words"]) for n, p in parts if _is_priced(p) and p.get("words")]
     if not priced:
         return {}
-    return {"priced_steps": [n for n, _ in priced], "not_priced_steps": [n for n, p in parts if not _is_priced(p)],
-            "lines": {n: w for n, w in priced}}
+    out = {"priced_steps": [n for n, _ in priced], "not_priced_steps": [n for n, p in parts if not _is_priced(p)],
+           "lines": {n: w for n, w in priced}, **_survey_times(registry, slug)}
+    # The question asks what it would cost: with a step's time not held, this is part of the answer, and says which.
+    return out if out["timed_steps"] and not out["not_timed_steps"] else {**out, "_status": {"state": "partial"}}
+
+
+def _survey_times(registry, slug: str) -> dict:
+    """What every stage survey's steps took when they last ran here: {seconds, timed_steps, not_timed_steps}. Only this
+    file system's own runs; an estimate from others is not a time RE holds for it."""
+    from resource_explorer import filesystem_stage_surveys as fss
+
+    lead = fss.EGERIA_LEADS if _egeria_leads(registry, slug) else fss.RE_LEADS
+    seconds, timed, not_timed, seen = 0.0, [], [], set()
+    for stage in fss.STAGES:
+        for step in fss.steps_for(stage, lead):
+            if (key := fss.history_key(step)) in seen:
+                continue          # one run, listed on two stages
+            seen.add(key)
+            took = fss.own_seconds(registry, slug, step)
+            (not_timed if took is None else timed).append(step.short or step.label)
+            seconds += took or 0.0
+    return {"seconds": round(seconds, 1) if timed else None, "timed_steps": timed, "not_timed_steps": not_timed}
 
 
 def _survey_price_headline(registry, slug: str) -> dict | None:
     value = _survey_price_results(registry, slug)
     if not value:
         return None
-    label = "; ".join(f"{n}: {w}" for n, w in value["lines"].items())
+    from resource_explorer.filesystem_stage_surveys import _minutes_words
+
+    timed, not_timed = value["timed_steps"], value["not_timed_steps"]
+    time = "no step has been timed here yet"
+    if timed:
+        time = f"{_minutes_words(value['seconds'])} for the {len(timed)} step{'' if len(timed) == 1 else 's'} timed here"
+        if not_timed:
+            time += f"; not timed yet: {', '.join(not_timed)}"
+    label = f"{time}. " + "; ".join(f"{n}: {w}" for n, w in value["lines"].items())
     if value["not_priced_steps"]:
         label += f"; not priced: {', '.join(value['not_priced_steps'])}"
-    return {"label": label, "status": "measured"}
+    return {"label": label, "status": (value.get("_status") or {}).get("state") or "measured"}
 
 
 def _has_survey_price(registry, slug: str) -> bool:
@@ -852,6 +934,7 @@ FILESYSTEM_ANALYSIS_RESULTS_MAP: dict[str, tuple] = {
     "file_profiles": (_file_profiles_results, None),
     "narrative_docs": (_narrative_docs_results, None),
     "file_data_class_match": (_file_data_class_match_results, None),
+    "semantic_suggestions": (_glossary_terms_results, None),
     "resource_reachability": (_resource_reachability_results, None),
     "survey_price": (_survey_price_results, None),
     "narrative_heads": (_narrative_heads_results, None),
@@ -864,6 +947,7 @@ FILESYSTEM_ANALYSIS_HEADLINE_MAP: dict = {
     "file_profiles": _file_profiles_headline,
     "narrative_docs": _narrative_docs_headline,
     "file_data_class_match": _file_data_class_match_headline,
+    "semantic_suggestions": _glossary_terms_headline,
     "resource_reachability": _resource_reachability_headline,
     "survey_price": _survey_price_headline,
     "narrative_heads": _narrative_heads_headline,
@@ -897,6 +981,8 @@ FILESYSTEM_ANALYSIS_KINDS: dict[str, AnalysisKind] = {
         live_read=_nothing_to_read)),
     "file_data_class_match": AnalysisKind("file_data_class_match", ["file_data_class_match"], results=AnalysisKindResults(
         _file_data_class_match_results, None, render="metrics", headline_reader=_file_data_class_match_headline)),
+    "semantic_suggestions": AnalysisKind("semantic_suggestions", ["glossary_term_suggestions"], results=AnalysisKindResults(
+        _glossary_terms_results, None, render="metrics", headline_reader=_glossary_terms_headline)),
     "resource_reachability": AnalysisKind("resource_reachability", [], results=AnalysisKindResults(
         _resource_reachability_results, None, render="metrics", headline_reader=_resource_reachability_headline,
         live_read=_has_reach_row)),

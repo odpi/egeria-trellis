@@ -852,9 +852,11 @@ def test_both_analyses_have_a_per_card_runner_that_needs_the_stored_credential()
 
     for analysis_id, steps in DATABASE_REGISTRY_STEP_ANALYSES.items():
         assert list(steps) == DATABASE_ANALYSIS_RE_STEP_MAP[analysis_id], analysis_id
-        assert database_analysis_has_runner(analysis_id) and database_analysis_needs_credentials(analysis_id)
+        # The glossary terms compare stored names with Egeria: the one registry step that opens no connection to the database.
+        stored = analysis_id != "semantic_suggestions"
+        assert database_analysis_has_runner(analysis_id) and database_analysis_needs_credentials(analysis_id) is stored
         assert runnable_and_reason(analysis_id, "database") == (True, "")
-        assert _credential_use("database", analysis_id) == "stored"
+        assert _credential_use("database", analysis_id) == ("stored" if stored else "none")
 
 
 def test_a_per_card_value_profile_run_goes_through_the_executor_and_publishes_nothing(registry, monkeypatch):

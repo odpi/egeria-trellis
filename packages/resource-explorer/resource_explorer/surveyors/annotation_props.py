@@ -110,6 +110,7 @@ EGERIA_PROPERTIES_CLASSES = {
     AnnotationType.CLASSIFICATION:     "ClassificationAnnotationProperties",
     AnnotationType.QUALITY_SCORE:      "QualityAnnotationProperties",
     AnnotationType.DATA_CLASS:         "DataClassAnnotationProperties",
+    AnnotationType.SEMANTIC:           "SemanticAnnotationProperties",
     AnnotationType.REQUEST_FOR_ACTION: "RequestForActionProperties",
     AnnotationType.SCHEMA_ANALYSIS:    "SchemaAnalysisAnnotationProperties",
     AnnotationType.RELATIONSHIP:       "RelationshipAdviceAnnotationProperties",
@@ -118,6 +119,7 @@ EGERIA_PROPERTIES_CLASSES = {
     AnnotationType.FINGERPRINT:        "FingerprintAnnotationProperties",
     AnnotationType.RESOURCE_PROFILE:   "ResourceProfileAnnotationProperties",
     AnnotationType.RESOURCE_PROFILE_LOG: "ResourceProfileLogAnnotationProperties",
+    AnnotationType.DIRECTORY_STRUCTURE: "DirectoryStructureAnnotationProperties",
 }
 
 
@@ -151,6 +153,7 @@ SUBJECT_KINDS: dict[AnnotationType, str] = {
     AnnotationType.RESOURCE_MEASURE:         MEASURE,
     AnnotationType.RESOURCE_PROFILE:         MEASURE,
     AnnotationType.RESOURCE_PROFILE_LOG:     MEASURE,
+    AnnotationType.DIRECTORY_STRUCTURE:      MEASURE,
     AnnotationType.RESOURCE_PHYSICAL_STATUS: MEASURE,
     AnnotationType.FINGERPRINT:              MEASURE,
     AnnotationType.DATA_GRAIN:               MEASURE,
@@ -158,6 +161,7 @@ SUBJECT_KINDS: dict[AnnotationType, str] = {
     AnnotationType.CLASSIFICATION:           FINDING,
     AnnotationType.QUALITY_SCORE:            FINDING,
     AnnotationType.DATA_CLASS:               FINDING,
+    AnnotationType.SEMANTIC:                 FINDING,
     AnnotationType.REQUEST_FOR_ACTION:       FINDING,
     AnnotationType.RELATIONSHIP:             FINDING,
 }
@@ -510,7 +514,7 @@ def build_annotation_props(ann, qualified_name: str) -> dict:
         ANNOTATION_SUBJECT_KEY: annotation_subject(ann, qualified_name),
         "summary": ann.summary,
         "analysisStep": ann.analysis_step,
-        "confidence": ann.confidence,
+        **({} if ann.confidence is None else {"confidence": ann.confidence}),
         **measurement_fields(ann, qualified_name),
     }
     if ann.explanation:
@@ -586,10 +590,19 @@ def build_annotation_props(ann, qualified_name: str) -> dict:
         if ap and (dimension or description or score is not None):
             props["additionalProperties"] = to_string_map(ap)
 
+    elif atype == AnnotationType.DIRECTORY_STRUCTURE:
+        score = getattr(ann, "conformance_score", None)
+        if score is not None:                      # never a made-up 0: no score, nothing sent
+            props["conformanceScore"] = int(score)
+
     elif atype == AnnotationType.DATA_CLASS:
         dc = getattr(ann, "candidate_data_class_names", [])
         if dc:
             props["candidateDataClassGUIDs"] = dc  # field name per Egeria type
+
+    elif atype == AnnotationType.SEMANTIC:
+        if terms := getattr(ann, "candidate_glossary_term_guids", []):
+            props["candidateGlossaryTermGUIDs"] = terms
 
     elif atype == AnnotationType.REQUEST_FOR_ACTION:
         action_req = getattr(ann, "action_requested", "")

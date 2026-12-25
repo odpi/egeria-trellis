@@ -98,12 +98,6 @@ class TestHumanInputState:
             registry, project, "ingested_documentation")
         assert ingested_present is True
 
-    def test_confirmed_glossary_term_locked_when_nothing_confirmed(self, registry):
-        project = types.SimpleNamespace(slug="adventureworks")
-        present, reason = step_preconditions.human_input_state(registry, project, "confirmed_glossary_term")
-        assert present is False
-        assert "no glossary term confirmed" in reason
-
     def test_unrecognized_kind_is_conservative_not_permissive(self, registry):
         project = types.SimpleNamespace(slug="adventureworks")
         present, reason = step_preconditions.human_input_state(registry, project, "something_new")
@@ -117,12 +111,11 @@ class TestCatalogAmendment:
         assert entries["preliminary_fit"]["intent"] == "enrichment"
         assert entries["preliminary_fit"]["requires_input"] == "lens"
 
-    def test_the_three_stub_entries_are_registered(self):
+    def test_the_two_stub_entries_are_registered(self):
         entries = {a["id"]: a for a in acr.get_analyses("database", intent="enrichment",
                                                           include_egeria_live=False)}
         for aid, kind in [("doc_source_ingestion", "documentation_source"),
-                          ("doc_evidence_check", "ingested_documentation"),
-                          ("semantic_suggestions", "confirmed_glossary_term")]:
+                          ("doc_evidence_check", "ingested_documentation")]:
             assert aid in entries, f"{aid} is not registered — the map has nothing to point at"
             assert entries[aid]["requires_input"] == kind
 

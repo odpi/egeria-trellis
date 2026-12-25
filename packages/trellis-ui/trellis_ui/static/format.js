@@ -45,6 +45,7 @@ export function fmtBytesDecimal(n) {
  *  Results saved by an older version keep the words they were saved with, so this is done when they are read. */
 export function plainWords(text) {
   return String(text ?? '')
+    .replace('no profile fits these names; generic hides build output only', 'the names here do not suggest any known layout')
     .replace(/\b(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?/g, '$1 $2')
     .replace(/(?<![\d,.])(\d{1,3}(?:,\d{3})+|\d{4,}) bytes\b/g, (_, n) => fmtBytesDecimal(Number(n.replace(/,/g, ''))));
 }

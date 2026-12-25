@@ -17,6 +17,8 @@ from resource_explorer.web.routes import work_lists as work_lists_routes
 from resource_explorer.web.routes import quality_batch as quality_batch_routes
 from resource_explorer.web.routes import publish_table as publish_table_routes
 from resource_explorer.web.routes import api_reference as api_reference_routes, analytics as analytics_routes, activity, aliases, auth as auth_routes, compile_context as compile_context_routes, analyses, automate, bootstrap as bootstrap_routes, context, catalogue_scope, quality_checks, curate, databases, first_index as first_index_routes, reindex as reindex_routes, db_servers as db_servers_routes, diagrams, discovery, doc_sources, egeria, feedback, investigations, journal, logs as logs_routes, prefect_status, prerequisites as prerequisite_routes, project_context, outbox, projects, query, repair, runs as runs_routes, schedules, stats, webhook, filesystems, survey_definitions, native_surveys, open_data as open_data_routes
+from resource_explorer.web.routes import chat_proposals as chat_proposals_routes
+from resource_explorer.web.routes import database_logins as database_logins_routes
 from resource_explorer.web.routes import table_preview as table_preview_routes
 from resource_explorer.web.routes import value_profile as value_profile_routes
 from resource_explorer.web.routes import table_results as table_results_routes
@@ -132,6 +134,8 @@ async def _lifespan(app: FastAPI):
     log_daemon_identity_at_startup()        # INFO: which source the daemon identity came from (Brief L)
     from resource_explorer.github.token_status import log_at_startup as log_github_token_at_startup
     log_github_token_at_startup(logging.getLogger(__name__))   # TR-53: WARNING when GITHUB_TOKEN is unset (60 requests/hour)
+    from resource_explorer.credential_rekey import log_at_startup as log_saved_login_key_at_startup
+    await _asyncio.to_thread(log_saved_login_key_at_startup, logging.getLogger(__name__))
     from resource_explorer.bootstrap import log_heal_identity_at_startup
     log_heal_identity_at_startup()          # who the heal applies Dr.Egeria as, and from where; warns when unset
     _log_hardware_in_background(logging.getLogger(__name__))   # trellis-accel: device, build, findings
@@ -268,6 +272,13 @@ async def _http_exception_or_token_refused(request, exc):
     return await http_exception_handler(request, exc)
 
 
+def _database_busy(request, exc):
+    """No database connection was free in time: the request can be made again. `pool_watch` has logged what holds them."""
+    from resource_explorer.pool_watch import BUSY_WORDS
+
+    return JSONResponse(status_code=503, content={"detail": BUSY_WORDS}, headers={"Retry-After": "5"})
+
+
 def _unhandled_or_token_refused(request, exc):
     """F60: an unhandled exception that carries the person's token refusal answers the 401 marker; anything else
     is the plain 500 Starlette would have sent (and Starlette still re-raises it to the server log)."""
@@ -297,6 +308,9 @@ def _install_egeria_identity_handlers() -> None:
     from resource_explorer.lab_mode import LabNoEgeria
 
     app.add_exception_handler(LabNoEgeria, _lab_refused)
+    from sqlalchemy.exc import TimeoutError as PoolTimeout
+
+    app.add_exception_handler(PoolTimeout, _database_busy)
     # F60: the refusal is answered the same way when a route wrapped it (see `_token_refusal_in`).
     app.add_exception_handler(StarletteHTTPException, _http_exception_or_token_refused)
     app.add_exception_handler(Exception, _unhandled_or_token_refused)
@@ -388,6 +402,9 @@ async def _phase_timing_middleware(request, call_next):
     """
     import time
 
+    from resource_explorer import pool_watch
+
+    pool_watch.on_server_thread()
     t0 = time.perf_counter()
     response = await call_next(request)
     elapsed_ms = (time.perf_counter() - t0) * 1000
@@ -508,8 +525,10 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 
 app.include_router(auth_routes.router, prefix="/api/auth", tags=["auth"])
 app.include_router(query.router, prefix="/api/query", tags=["query"])
+app.include_router(chat_proposals_routes.router, prefix="/api/chat-proposals", tags=["chat"])
 app.include_router(projects.router, prefix="/api/projects", tags=["projects"])
 app.include_router(databases.router, prefix="/api/databases", tags=["databases"])
+app.include_router(database_logins_routes.router, prefix="/api/databases", tags=["database-logins"])
 app.include_router(table_preview_routes.router, prefix="/api/databases", tags=["table-preview"])
 app.include_router(value_profile_routes.router, prefix="/api/databases", tags=["value-profile"])
 app.include_router(table_results_routes.router, prefix="/api/table-results", tags=["table-results"])
@@ -604,24 +623,52 @@ async def health_hardware() -> dict:
 _BOOT_ID = uuid.uuid4().hex
 
 
+#: How long the readiness check waits for the database. It answers "not ready" after that, whatever the database does.
+READY_SECONDS = 2.0
+_ready_probe = None
+
+
+def _ask_database(answer) -> None:
+    from resource_explorer.registry import ProjectRegistry
+
+    try:
+        with ProjectRegistry()._conn() as conn:
+            conn.execute("SELECT 1")
+    except BaseException as exc:  # noqa: BLE001 -- the reader of the answer says it
+        answer.set_exception(exc)
+    else:
+        answer.set_result(None)
+
+
 @app.get("/health/ready")
 async def health_ready() -> JSONResponse:
     """Readiness check — actually exercises the registry's database
     connection, so it fails the same way real /api/ routes do rather than
     reporting healthy while they 500. Backs the frontend's startup +
-    periodic connectivity banner (see the shell's health check in next/shell-status.js)."""
-    from resource_explorer.registry import ProjectRegistry
+    periodic connectivity banner (see the shell's health check in next/shell-status.js).
 
-    try:
-        registry = ProjectRegistry()
-        with registry._conn() as conn:
-            conn.execute("SELECT 1")
-    except Exception as exc:
-        return JSONResponse(
-            status_code=503,
-            content={"status": "error", "database": "unreachable", "detail": str(exc), "boot_id": _BOOT_ID},
-        )
-    return JSONResponse(content={"status": "ok", "database": "ok", "boot_id": _BOOT_ID})
+    The question is asked on a thread of its own, one at a time: this route runs on the web server's own thread, and
+    waiting there for a connection stops every other request."""
+    import asyncio
+    import concurrent.futures
+    import threading
+
+    global _ready_probe
+    if _ready_probe is None or _ready_probe.done():
+        _ready_probe = concurrent.futures.Future()
+        threading.Thread(target=_ask_database, args=(_ready_probe,), name="health-ready", daemon=True).start()
+    probe = _ready_probe
+    # Waited for in short steps, so that a probe that ends after the answer was given has no one left waiting on it.
+    until = asyncio.get_running_loop().time() + READY_SECONDS
+    while not probe.done() and asyncio.get_running_loop().time() < until:
+        await asyncio.sleep(0.01)
+    if not probe.done():
+        what, detail = "no answer", f"The database gave no answer within {READY_SECONDS:g} seconds, or every connection to it is in use."
+    elif (exc := probe.exception()) is not None:
+        what, detail = "unreachable", str(exc)
+    else:
+        return JSONResponse(content={"status": "ok", "database": "ok", "boot_id": _BOOT_ID})
+    return JSONResponse(status_code=503, content={"status": "error", "database": what, "detail": detail, "boot_id": _BOOT_ID})
 
 
 _NEXT_SHELL = _STATIC / "next" / "index.html"

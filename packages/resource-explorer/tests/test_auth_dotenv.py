@@ -7,7 +7,7 @@ settings in the package that did. Every other setting goes through a
 `config.py`'s `_ENV_FILE_CONFIG` and its own comment about the same bug
 shape happening twice already for GITHUB_TOKEN and friends), so a value
 set only in `.env` was silently invisible to auth: no error, just a
-fallback (a derived per-host JWT secret, or Portal SSO silently and
+fallback (another JWT secret, or Portal SSO silently and
 wrongly reported "disabled"). Found on an install where the operator set
 RE_JWT_SECRET in `.env`, restarted, and the log still said neither var
 was set.
@@ -21,7 +21,7 @@ entry — see `_AuthSecretsConfig`'s docstring for the full reasoning.
 """
 from __future__ import annotations
 
-import hashlib
+import pytest
 
 import resource_explorer.auth as auth
 
@@ -30,7 +30,7 @@ import resource_explorer.auth as auth
 #: test sets them) into every throwaway `.env` below — not just the ones a
 #: given test's `contents` happen to mention.
 _AUTH_ENV_KEYS = (
-    "RE_JWT_SECRET", "TRELLIS_JWT_SECRET",
+    "TRELLIS_KEY_DIR", "RE_JWT_SECRET", "TRELLIS_JWT_SECRET",
     "RE_PORTAL_SECRET", "TRELLIS_PORTAL_SECRET",
     "RE_JWT_TTL_HOURS",
 )
@@ -59,6 +59,8 @@ def _write_env(tmp_path, monkeypatch, contents: str):
             continue
         key, _, value = line.partition("=")
         given[key.strip()] = value
+    if "TRELLIS_KEY_DIR" not in given:          # a key made here is kept with the test, never in the developer's own folder
+        monkeypatch.setenv("TRELLIS_KEY_DIR", str(tmp_path / "keys"))
     full = {key: given.get(key, "") for key in _AUTH_ENV_KEYS}
     env_file = tmp_path / ".env"
     env_file.write_text("\n".join(f"{k}={v}" for k, v in full.items()) + "\n")
@@ -67,12 +69,11 @@ def _write_env(tmp_path, monkeypatch, contents: str):
 
 
 def _reset(monkeypatch):
-    """Every test needs both caches dropped: `_auth_secrets_cache` (this
-    module's own fix) so `.env`/env changes actually take effect, and
-    `_DERIVED_SECRET_WARNED` (module-global, warns only once per process)
-    so the derived-secret warning path is independently testable."""
+    """Every test needs the cached settings and the key read from disk dropped, so that `.env` and env changes take effect."""
+    from trellis_auth.kept_key import forget_kept_keys
+
     auth.reset_auth_secrets_cache()
-    monkeypatch.setattr(auth, "_DERIVED_SECRET_WARNED", False)
+    forget_kept_keys()
 
 
 class TestJwtSecretReadsDotEnv:
@@ -106,32 +107,37 @@ class TestJwtSecretReadsDotEnv:
         _write_env(tmp_path, monkeypatch, "TRELLIS_JWT_SECRET=trellis-only\n")
         assert auth.jwt_secret() == "trellis-only"
 
-    def test_derived_secret_when_neither_is_set(self, tmp_path, monkeypatch, caplog):
-        """Missing entirely (not a .env-visibility bug — the honest fallback)
-        must still derive the per-host secret and log the once-per-process
-        warning, unchanged from before this fix."""
+    @pytest.mark.parametrize("env", ["", "RE_JWT_SECRET=\nTRELLIS_JWT_SECRET=  \n"])
+    def test_with_neither_set_re_keeps_a_key_of_its_own(self, tmp_path, monkeypatch, env):
+        """An empty one counts as not set. Every process gets the same key, and TRELLIS_KEY_DIR is read from `.env` too."""
+        from trellis_auth import kept_key
+
         _reset(monkeypatch)
-        _write_env(tmp_path, monkeypatch, "")
-        monkeypatch.setenv("HOSTNAME", "hedwig")
-        import logging
+        monkeypatch.delenv("TRELLIS_KEY_DIR", raising=False)
+        _write_env(tmp_path, monkeypatch, env + f"TRELLIS_KEY_DIR={tmp_path / 'keys'}\n")
+        got = auth.jwt_secret()
+        assert got == (tmp_path / "keys" / "resource-explorer" / "sign-in.key").read_text().strip()
+        kept_key.forget_kept_keys()                     # another process
+        assert auth.jwt_secret() == got
 
-        with caplog.at_level(logging.WARNING, logger="resource_explorer.auth"):
-            secret = auth.jwt_secret()
+    def test_the_web_and_the_agent_role_use_the_same_key(self, tmp_path, monkeypatch):
+        from resource_explorer.a2a_auth import settings_from_env
 
-        expected = hashlib.sha256(b"resource-explorer-hedwig").hexdigest()
-        assert secret == expected
-        assert "neither RE_JWT_SECRET nor TRELLIS_JWT_SECRET is set" in caplog.text
-
-    def test_derived_secret_warning_logged_once_per_process(self, tmp_path, monkeypatch, caplog):
         _reset(monkeypatch)
-        _write_env(tmp_path, monkeypatch, "")
-        import logging
+        _write_env(tmp_path, monkeypatch, "RE_PORTAL_SECRET=portal-from-dotenv\n")
+        settings = settings_from_env()
+        assert settings.auth_configured and settings.jwt_secret == auth.auth_config().jwt_secret
+        assert settings.portal_secret == "portal-from-dotenv"
 
-        with caplog.at_level(logging.WARNING, logger="resource_explorer.auth"):
-            auth.jwt_secret()
-            auth.jwt_secret()
+    def test_a_key_that_cannot_be_kept_stops_the_start(self, tmp_path, monkeypatch):
+        from trellis_auth.kept_key import KeyUnavailable
 
-        assert caplog.text.count("neither RE_JWT_SECRET nor TRELLIS_JWT_SECRET is set") == 1
+        _reset(monkeypatch)
+        (tmp_path / "a-file").write_text("")
+        _write_env(tmp_path, monkeypatch, f"TRELLIS_KEY_DIR={tmp_path / 'a-file'}\n")
+        monkeypatch.delenv("TRELLIS_KEY_DIR", raising=False)
+        with pytest.raises(KeyUnavailable, match="Set TRELLIS_JWT_SECRET"):
+            auth.auth_config()
 
 
 class TestPortalSecretReadsDotEnv:

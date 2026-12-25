@@ -268,7 +268,11 @@ def egeria_state(entity_type: str, slug: str) -> dict:
     the same function a sync acts on). Read-only: no Egeria call, nothing queued."""
     from resource_explorer.curation_egeria import curation_plan, plan_as_dict
 
-    return plan_as_dict(curation_plan(_registry(), entity_type, slug))
+    from resource_explorer.single_publish import with_waiting_words
+
+    reg = _registry()
+    out = plan_as_dict(curation_plan(reg, entity_type, slug))
+    return {**out, "items": with_waiting_words(reg, entity_type, slug, out["items"])}
 
 
 #: Brief F: what a bare send answers now that tags and the group go with the page's Publish.
@@ -320,7 +324,11 @@ def feedback_state(entity_type: str, slug: str, request: Request) -> dict:
         # Not visible to this caller (or no such slug): the same 404 as every investigation route, so a private
         # investigation's entry ids and authors are not served through this plan.
         raise HTTPException(status_code=404, detail=f"Investigation '{slug}' not found")
-    return plan_as_dict(feedback_plan(_registry(), entity_type, slug, viewer=viewer))
+    from resource_explorer.single_publish import with_waiting_words
+
+    reg = _registry()
+    out = plan_as_dict(feedback_plan(reg, entity_type, slug, viewer=viewer))
+    return {**out, **{k: with_waiting_words(reg, entity_type, slug, out[k]) for k in ("ratings", "notes")}}
 
 
 # ── Feedback ─────────────────────────────────────────────────────────────────

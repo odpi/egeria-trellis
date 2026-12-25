@@ -106,7 +106,7 @@ def login_command(
     `runs enqueue`) use this session; read-only commands keep working without
     one.
     """
-    from resource_explorer.auth import login_with_password
+    from resource_explorer.auth import login_with_password, sign_in_failure_words
     from resource_explorer.cli import session as cli_session
 
     from resource_explorer.egeria_clients import DaemonSignInRefused, is_daemon_user, refuse_daemon_sign_in
@@ -127,13 +127,9 @@ def login_command(
     egeria_token = login_with_password(user, password)
     del password
     if not egeria_token:
-        # One message for three causes (bad credentials, Egeria unreachable,
-        # pyegeria missing): `login_with_password` cannot tell them apart, and
-        # guessing one would be worse than naming all three.
-        console.print(
-            "[red]✗ Sign-in failed.[/red] Check the user id and password, and that the "
-            "Egeria platform in .env (EGERIA_PLATFORM_URL/EGERIA_VIEW_SERVER) is reachable."
-        )
+        console.print("[red]✗ Sign-in failed.[/red]")
+        console.print(f"{sign_in_failure_words()} Its address is EGERIA_PLATFORM_URL and EGERIA_VIEW_SERVER in .env.",
+                      markup=False, highlight=False)
         raise typer.Exit(1)
 
     # The same check web login makes (routes/auth.py): Egeria can hand back a token it then
@@ -1229,6 +1225,52 @@ def repair_link_database_servers(
     console.print(report.summary(), markup=False, highlight=False)
 
 
+@repair_app.command(name="move-saved-logins")
+def repair_move_saved_logins(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Say what would be moved; change nothing."),
+    former_host: list[str] = typer.Option(
+        [], "--former-host", help="Use this if the logins were saved on a computer or container with another name. Can be repeated."),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
+):
+    """Move saved database logins to the encryption key that is set now.
+
+    Covers databases, database servers and named logins. Prints names and counts, never a password. If something goes
+    wrong while moving, nothing is changed. A login that can't be read is listed and left as it is, and has to be entered
+    again; the others are still moved, and the exit code is 3. Running it twice changes nothing more.
+
+    Before: copy the rows of the tables databases, db_servers and database_logins. That copy is the only way back:
+    removing the key later does not make the moved logins readable. Stop the web and worker processes, and give them the
+    same key as this command before starting them again.
+    """
+    from resource_explorer.credential_crypto import SERVER_REMOVAL_NOTE
+    from resource_explorer.credential_rekey import RekeyRefused, move_saved_logins
+    from resource_explorer.registry import ProjectRegistry
+
+    if not dry_run and not yes:
+        typer.confirm("Are the web and worker processes stopped, and are the tables databases, db_servers and "
+                      "database_logins copied? The copy is the only way back.", abort=True)
+    try:
+        report = move_saved_logins(ProjectRegistry(), dry_run=dry_run, former_hosts=tuple(former_host))
+    except RekeyRefused as exc:
+        console.print(str(exc), markup=False, highlight=False)
+        raise typer.Exit(1)
+    for words, rows in (("would move" if dry_run else "moved", report.moved), ("could not be moved", report.unreadable)):
+        for kind, name in rows:
+            console.print(f"  {words}: {kind} {name}", markup=False, highlight=False)
+    console.print(report.summary(), markup=False, highlight=False)
+    if report.unreadable:
+        console.print("If those logins were saved on a computer or container with another name, run this again with "
+                      "--former-host and that name. Otherwise they have to be entered again.",
+                      markup=False, highlight=False)
+    if any(kind == "database server" for kind, _ in report.unreadable):
+        console.print(SERVER_REMOVAL_NOTE, markup=False, highlight=False)
+    if report.moved and not dry_run:
+        console.print("Give the web and worker processes this same key, then start them. The way back is the copy of the "
+                      "rows made beforehand.", markup=False, highlight=False)
+    if report.unreadable:
+        raise typer.Exit(3)                 # for a script: some were left, in a dry run too
+
+
 @repair_app.command(name="set-github-url")
 def repair_set_github_url(
     slug: str = typer.Argument(help="Repo slug"),
@@ -1275,6 +1317,20 @@ def repair_enable_collection(
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(1)
     console.print(f"[green]Enabled '{result['collection']}' — {result['chunks_inserted']} chunk(s) inserted.[/green]")
+
+
+@repair_app.command(name="update-surveys")
+def repair_update_surveys(
+    check: bool = typer.Option(False, "--check", help="Only say what is missing from Egeria. Writes nothing."),
+):
+    """Bring the surveys in Egeria up to this version of Resource Explorer. Run it once after an upgrade.
+
+    It compares each survey with Egeria and sends only what is missing, as Resource Explorer's service account.
+    Running it again is safe. With --check, the exit code is 1 when something is missing.
+    """
+    from resource_explorer.workflows.survey_update import update_surveys
+
+    raise typer.Exit(update_surveys(check=check, say=lambda line: console.print(line, markup=False, soft_wrap=True)))
 
 
 @repair_app.command(name="list-memberships")
@@ -1950,11 +2006,16 @@ def database_update_credentials(
     from resource_explorer.omsecrets_store import project_database_login
 
     note = project_database_login(slug, user, password)
+    from resource_explorer.surveyors.database.egeria_database_surveyor import point_egeria_at_the_login
+
+    egeria_note = point_egeria_at_the_login(registry.get_database(slug, allow_unreadable=True))
 
     console.print(f"[green]✓ Credentials updated for database '{slug}'.[/green]")
     console.print(f"  User: {user}")
     if note:
         console.print(f"[yellow]{escape(note)}[/yellow]", soft_wrap=True)
+    if egeria_note:
+        console.print(escape(egeria_note), soft_wrap=True)
 
 
 @database_app.command(name="reproject-secrets")
@@ -2243,6 +2304,8 @@ def database_survey(
 
     # Show survey source
     source = results.get("source", "unknown")
+    if results.get("egeria_login_note"):
+        console.print(f"[yellow]{results['egeria_login_note']}[/yellow]")
     if source == "egeria":
         console.print(f"[green]✓ Survey completed (source: Egeria)[/green]")
         
@@ -2583,13 +2646,14 @@ def database_info(
     surveys = registry.get_database_surveys(slug)
     if surveys:
         console.print(f"\n[bold]Survey History:[/bold] ({len(surveys)} surveys)")
-        table = Table("Date", "Schemas", "Tables", "Columns")
+        table = Table("Date", "Schemas", "Tables", "Columns", "Login")
         for survey in surveys[:5]:  # Show last 5
             table.add_row(
                 survey["surveyed_at"][:10],
                 str(survey["schema_count"]),
                 str(survey["table_count"]),
                 str(survey["column_count"]),
+                survey.get("surveyed_as") or "not recorded",
             )
         console.print(table)
     else:

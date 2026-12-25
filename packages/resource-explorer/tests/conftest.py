@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 
 import pytest
 
@@ -543,9 +544,10 @@ def pg_registry(pg_test_schema):
 os.environ.setdefault("EXPLORER_REQUIRE_LOGIN", "false")
 
 # A JWT secret for the whole session, so a test that mints a token and a test
-# that verifies one agree. Without it `auth.jwt_secret()` derives one from the
-# hostname and logs a warning per process — correct behaviour, noisy here.
+# that verifies one agree. A test that unsets it gets a key
+# made and kept in a folder of the test session's own, never in the developer's.
 os.environ.setdefault("RE_JWT_SECRET", "resource-explorer-test-secret")
+os.environ["TRELLIS_KEY_DIR"] = tempfile.mkdtemp(prefix="re-test-keys-")
 
 # Import the app ONCE, here, before any test has patched anything. Route modules
 # bind `get_current_user` by name (`from ..auth import get_current_user`) at their
@@ -596,6 +598,15 @@ def identity_context_restored_after_each_test():
     yield
     for var, token in reversed(tokens):
         var.reset(token)
+
+
+@pytest.fixture(autouse=True)
+def report_held_answers_start_empty():
+    """`report_held` keeps Egeria's last answer about a report for some seconds: never across tests."""
+    mod = sys.modules.get("resource_explorer.report_held")
+    if mod is not None:
+        mod.forget()
+    yield
 
 
 @pytest.fixture(autouse=True)

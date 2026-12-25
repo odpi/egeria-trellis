@@ -484,11 +484,23 @@ def _overview_failures(rows: list[dict], steps: tuple) -> str:
     return f"{len(failed)} of {len(steps)} steps failed: " + "; ".join(parts)
 
 
+def _looked(registry, kind: str, slug: str, count: int) -> list[dict]:
+    """The newest `count` activity rows that are not refused surveys, reading further back only when some were."""
+    ask = count
+    while True:
+        rows = registry.list_activity(entity_type=ENTITY_TYPE[kind], entity_slug=slug, limit=ask)
+        kept = [r for r in rows if not _detail_of(r).get("not_run")]
+        if len(kept) >= count or len(rows) < ask:
+            return kept[:count]
+        ask *= 4
+
+
 def _activity(registry, kind: str, slug: str) -> dict:
     """One read of the resource's newest activity rows: whether a run is in flight, when it was last looked at, and,
     when nothing is in flight and the newest run failed, why (`last_run_failed`), so a failure stays on the card after
-    the run ends instead of the card falling back to how it looked before."""
-    rows = registry.list_activity(entity_type=ENTITY_TYPE[kind], entity_slug=slug, limit=10)
+    the run ends instead of the card falling back to how it looked before. A survey refused before any step is not a
+    look at the resource: its row neither dates the card nor hides the failure before it."""
+    rows = _looked(registry, kind, slug, 10)
     live = [r for r in rows if (r.get("status") or "") in LIVE_STATUSES]
     failed = ""
     label = ""
@@ -638,6 +650,24 @@ def _review_counts(proposals: list[dict], verdicts: dict, confirm: str, reject: 
     return to_review, confirmed
 
 
+def _glossary_needs(registry, kind: str, slug: str, needs: list[dict], unread: list[str]) -> tuple[int, int]:
+    """Adds the glossary terms waiting for a person to `needs`. Returns (to review, to publish)."""
+    from resource_explorer import glossary_terms
+
+    entity_type = "database" if kind == "db" else kind
+    got = _read("the glossary terms", lambda: (glossary_terms.build_review(registry, entity_type, slug)["to_review"],
+                                               glossary_terms.waiting(registry, entity_type, slug)), kind, slug)
+    if got == COULD_NOT_READ:
+        unread.append("the glossary terms")
+        return 0, 0
+    if got[0]:
+        needs.append(_need(got[0], "glossary term to review", "glossary terms to review",
+                           _link(kind, slug, tab=DATA_CLASSES_TAB, section="glossary-terms")))
+    if got[1]:
+        needs.append(_need(got[1], "glossary term to publish", "glossary terms to publish", _link(kind, slug, section="publish")))
+    return got
+
+
 def _published(registry, kind: str, slug: str, guid: str) -> bool:
     from resource_explorer.egeria_linkage import describe_publish_status
 
@@ -749,7 +779,7 @@ def _from_parent(registry, slug: str, surveyed_at: str) -> str:
 
 
 def _filesystem(registry, slug: str) -> dict:
-    from resource_explorer import fs_review
+    from resource_explorer import file_column_links, fs_review
     from resource_explorer.surveyors.filesystem import file_class_match as fcm
 
     fs = registry.get_filesystem(slug)
@@ -844,6 +874,13 @@ def _filesystem(registry, slug: str) -> dict:
         if to_review:
             needs.append(_need(to_review, "data class to review", "data classes to review",
                                _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
+        # a link of a match rejected since goes with the next Publish too
+        withdraw = _read("the column links", lambda: file_column_links.to_withdraw(registry, slug, file_column_links.CLASS), "filesystem", slug)
+        if withdraw == COULD_NOT_READ:
+            unread.append("the column links")
+        elif withdraw:
+            to_send = withdraw
+            needs.append(_need(withdraw, "rejected data class to withdraw", "rejected data classes to withdraw", _link("filesystem", slug, section="publish")))
         if confirmed:
             sent = _read("the data-class publish", lambda: registry.query_step_runs(
                 slug=slug, step_key="file_data_class_match_publish", entity_type="filesystem", limit=1),
@@ -853,13 +890,15 @@ def _filesystem(registry, slug: str) -> dict:
             else:
                 held = {a.get("key") for a in ((sent[0].get("metrics") or {}).get("annotations") or [])
                         if a.get("guid")} if sent else set()
-                to_send = sum(1 for k in confirmed if k not in held)
-                if to_send:
-                    needs.append(_need(to_send, "confirmed data class to publish",
+                new = sum(1 for k in confirmed if k not in held)
+                to_send += new
+                if new:
+                    needs.append(_need(new, "confirmed data class to publish",
                                        "confirmed data classes to publish",
-                                       _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
+                                       _link("filesystem", slug, section="publish")))
     # S8e: columns with a pattern no data class has are a need: a person may make a new data class for them. The link is
-    # Curate's data-class review, which already counts them (curate-bands.js patternedLineHtml); no new place.
+    # their list, in the data-class match on Analysis: Curate's review only counts them.
+    patterned_link = _link("filesystem", slug, stage="analysis", tab="survey", section="patterned-columns")
     patterned = int((match[2] or {}).get("patterned") or 0) if match != COULD_NOT_READ and len(match) > 2 else 0
     if patterned:
         # W2b K-7: the count and the columns no data class has are one statement, never "none found" beside "4 columns
@@ -874,11 +913,11 @@ def _filesystem(registry, slug: str) -> dict:
                     f"{'column looks' if patterned == 1 else 'columns look'} like {'it needs' if patterned == 1 else 'they need'} a new one")
             if not found:
                 kinds["words"] = "no known data class matched"
-            needs.append({"count": patterned, "words": said, "press": "Look at the columns", "link": _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")})
+            needs.append({"count": patterned, "words": said, "press": "Look at the columns", "link": patterned_link})
         else:
             needs.append({**_need(patterned, "column may need a new data class", "columns may need a new data class",
-                                  _link("filesystem", slug, tab=DATA_CLASSES_TAB, section="data-classes")),
-                          "press": "Look at the columns"})
+                                  patterned_link), "press": "Look at the columns"})
+    terms = _glossary_needs(registry, "filesystem", slug, needs, unread)
     attach = _read("the reach check", lambda: needs_root_attach(registry, fs), "filesystem", slug)
     # T71-8a: Match's own input (data-file profiles) may be missing: then the button runs the missing step first.
     prereq = None
@@ -886,9 +925,10 @@ def _filesystem(registry, slug: str) -> dict:
         from resource_explorer.filesystem_stage_surveys import match_prerequisite
 
         prereq = match_prerequisite(registry, slug, getattr(fs, "file_count", None))
-    return {"match_prerequisite": prereq, "surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
+    return {"match_prerequisite": prereq, "surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review + terms[0],
+            "only_terms": bool(terms[0]) and not to_review,
             "attach_first": attach is True, "lab": _read("the lab flag", lambda: _is_lab(registry, fs), "filesystem", slug) is True,
-            "to_send": to_send, "guid": _attr(fs, "egeria_asset_guid"), "description": _attr(fs, "description"),
+            "to_send": to_send + terms[1], "guid": _attr(fs, "egeria_asset_guid"), "description": _attr(fs, "description"),
             "surveyed_at": surveyed_at, "surveyed_by": "egeria" if by_egeria else ("re" if surveyed else ""),
             "unread": unread,
             "matched": None if match == COULD_NOT_READ else bool(ran_at) and not match_older}
@@ -953,12 +993,14 @@ def _database(registry, slug: str) -> dict:
                     unread.append("what has been published")
                 else:
                     to_send = sum(1 for k in confirmed
-                                  if (sent.get(k) or {}).get("state") != db_review.SENT_VALIDATED)
+                                  if (sent.get(k) or {}).get("state") not in db_review.SETTLED)
                     if to_send:
                         needs.append(_need(to_send, "confirmed data class to publish", "confirmed data classes to publish",
-                                           _link("db", slug, tab=DATA_CLASSES_TAB, section="data-classes")))
-    return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review,
-            "to_send": to_send, "guid": _attr(db, "egeria_asset_guid"), "description": _attr(db, "description"),
+                                           _link("db", slug, section="publish")))
+    terms = _glossary_needs(registry, "db", slug, needs, unread)
+    return {"surveyed": surveyed, "numbers": numbers, "status": status, "needs": needs, "to_review": to_review + terms[0],
+            "only_terms": bool(terms[0]) and not to_review,
+            "to_send": to_send + terms[1], "guid": _attr(db, "egeria_asset_guid"), "description": _attr(db, "description"),
             "surveyed_at": _attr(db, "last_surveyed_at"), "unread": unread,
             "matched": None if proposals == COULD_NOT_READ else bool(proposals[0]) and not db_match_older}
 
@@ -1031,7 +1073,8 @@ OVERVIEW_RUNS = {"filesystem": "filesystem_scouting_survey", "repo": "repo_scout
 #: A database's quick overview: its Scouting-stage analyses, each its own queued run, in turn, with the registered
 #: connection (project owner, 2026-12-08, Start Part 5: "Scouting analyses"). The same route as the workbench's per-card
 #: Run (`POST /api/databases/{slug}/analyses/{id}/run`); no Survey Definition is chosen and no credential is asked for.
-DATABASE_SCOUTING_STEPS = (("schema_inventory", "Schema inventory"), ("row_count_snapshot", "Row counts"),
+DATABASE_SCOUTING_STEPS = (("db_server_profile", "Engine and version"),
+                           ("schema_inventory", "Schema inventory"), ("row_count_snapshot", "Row counts"),
                            ("db_activity_signals", "Activity signals"),
                            ("credential_capability", "What the credential can do"), ("db_resilience", "Resilience"))
 
@@ -1137,6 +1180,27 @@ def _attend(b: dict, needs: list[dict], problem: dict | None) -> dict:
         return b
     words = first.get("press") or (READ_AGAIN_WORDS if first.get("could_not_read") else OPEN_NEED_WORDS)
     return {**b, "state": ATTEND, "words": words, "link": dict(first["link"]), "enabled": not b["in_flight"]}
+
+
+def _answered_first(b: dict, needs: list[dict]) -> list[dict]:
+    """`needs` with the one the button answers first and marked `for_button`, so the reason beside a button is always the
+    reason for that button, and the card's cut to three lines never drops it. Unchanged when the button answers none of
+    them (a survey, an import and a match have reasons of their own)."""
+    link = b.get("link") or {}
+    if b["state"] == UNREAD:
+        mine = [n for n in needs if n.get("could_not_read")]
+    elif b["state"] in (REVIEW, PUBLISH):
+        mine = [n for n in needs if (n.get("link") or {}).get("section") == link.get("section")
+                and not n.get("could_not_read")]
+        # Its own classes to send come before "not published yet": the same press, the nearer reason.
+        mine.sort(key=lambda n: bool(n.get("not_published")))
+    elif b["state"] == ATTEND and not b.get("from_problem"):
+        mine = [n for n in needs if n["counts"] and n.get("link") == link]
+    else:
+        mine = []
+    if not mine:
+        return needs
+    return [{**mine[0], "for_button": True}] + [n for n in needs if n is not mine[0]]
 
 
 def _disposition(registry, kind: str, slug: str) -> str | None:
@@ -1248,6 +1312,8 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
                match_prerequisite=got.get("match_prerequisite"), read_again=read_again)
     if "link" in b:
         b["link"]["resource"] = slug
+        if b["state"] == REVIEW and got.get("only_terms"):
+            b["link"]["section"] = "glossary-terms"            # nothing else waits, so Review opens on them
     if start_refusal is not None and kind == "repo" and b["enabled"] and b["state"] in (OVERVIEW, SURVEY_AGAIN):
         refused = _read("who may start a survey", lambda: start_refusal(ENTITY_TYPE[kind], slug), kind, slug)
         if refused:
@@ -1268,7 +1334,7 @@ def card(registry, kind: str, slug: str, *, open_data_store=None, now: datetime 
         # confirmed classes to send keeps Survey again: old results are never what is published.
         b = _attend({k: v for k, v in b.items() if k not in ("run", "steps", "reads", "why", "refused", "lab")}, needs, problem)
     return {"kind": kind, "slug": slug, "numbers": got["numbers"][:3], "status": parts,
-            "status_words": " · ".join(f"{x['words']} {_date(x['at'])}" if x["at"] else x["words"] for x in parts), "needs_you": needs[:3], "button": b,
+            "status_words": " · ".join(f"{x['words']} {_date(x['at'])}" if x["at"] else x["words"] for x in parts), "needs_you": _answered_first(b, needs)[:3], "button": b,
             "in_flight": act["in_flight"], "in_flight_words": act["in_flight_words"],
             "in_flight_since": act.get("in_flight_since"),
             "last_activity_at": act["last_activity_at"], "last_run_failed": act.get("last_run_failed", ""),

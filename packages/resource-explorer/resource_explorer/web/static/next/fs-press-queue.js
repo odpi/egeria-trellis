@@ -10,7 +10,7 @@ import { getActivityEntry, listActivity, noteFollowed } from '/static/re-api.js'
 
 /** The presses the card flags `queued`: the card's `data-fs-act` ids. Check again, Publish and Read Egeria's reports are not.
  *  'stage-survey' and 'derive' are the chains (T71-1): ONE queued server run each, its steps in turn in the worker. */
-export const QUEUED_PRESSES = ['survey', 'measure', 'profile', 'match-classes', 'read-narratives', 'fingerprints', 'discovery-contents'];
+export const QUEUED_PRESSES = ['survey', 'measure', 'profile', 'match-classes', 'suggest-terms', 'read-narratives', 'fingerprints', 'discovery-contents'];
 export const CHAIN_PRESSES = ['stage-survey', 'derive', 'with-prerequisites'];
 /** A press still 'queued' after this long was not taken by any worker (the server ends it with the same words on the next press). */
 export const QUEUED_BOUND_MS = 10 * 60 * 1000;
@@ -18,7 +18,7 @@ export const QUEUE_WORDS = {
   unclaimed: 'not started: no worker took it within 10 minutes (the run queue may be off on this host). Nothing was done; press again.',
 };
 
-const detailOf = (entry) => {
+export const detailOf = (entry) => {
   let d = entry && entry.detail;
   if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } }
   return d && typeof d === 'object' ? d : {};
@@ -100,9 +100,15 @@ export async function followChain(entryId, { onLine = () => {}, intervalMs = 100
   if (unclaimed) return { entry, failed: [QUEUE_WORDS.unclaimed], unclaimed: true };
   const d = detailOf(entry);
   const status = String((entry && entry.status) || '').toLowerCase();
-  if (d.stage === 'finished' && Array.isArray(d.failed)) return { entry, failed: d.failed, stepsRun: d.steps_run };
+  if (d.stage === 'finished' && Array.isArray(d.failed)) return { entry, failed: d.failed, stepsRun: d.steps_run, stopped: !!d.stopped };
   if (status && !['ok', 'success', 'succeeded', 'done'].includes(status)) return { entry, failed: [pressLineOf(entry)] };
   return { entry, failed: [] };
+}
+
+/** This file system's Publish still running, whoever pressed it and from wherever, as its activity entry, or null. */
+export async function findRunningPublish(slug) {
+  const rows = await listActivity(20, { entityType: 'filesystem', entitySlug: slug, status: 'running' });
+  return (Array.isArray(rows) ? rows : []).find((r) => detailOf(r).press_id === 'publish') || null;
 }
 
 /** The queued press still running for this file system (the person left and came back), as its activity entry, or null. */

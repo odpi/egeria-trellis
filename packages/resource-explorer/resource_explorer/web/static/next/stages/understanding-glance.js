@@ -44,7 +44,7 @@ function sizeFigure(all, bytes) {
 export function surveyedByWords(run) {
   if (!run) return '';
   const src = String(run.source || 'local');
-  const as = run.surveyed_as ? `, as ${run.surveyed_as}` : '';
+  const as = run.surveyed_as ? `, as ${run.surveyed_as}${run.login ? ` (login ${run.login})` : ''}` : '';
   if (src === 'local') return `RE's own survey${as}`;
   if (src === 'egeria-published') return 'a copy RE published to Egeria (not a measurement)';
   if (/egeria/i.test(src)) return `Egeria's survey${as}`;

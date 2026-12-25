@@ -551,14 +551,18 @@ def documented_definition_steps(entity_type: str) -> list[dict]:
     Read from the same documents the survey pane lists definitions from
     (`survey_definition_docs.documented_definitions`), so the analyses list and the definition
     row cannot disagree about what a definition contains. `re_analysis_step` is the step's own
-    property; a step without one contributes nothing (it cannot be mapped to an analysis)."""
-    from resource_explorer.surveyors.survey_definition_docs import documented_definitions
+    property; a step without one contributes nothing (it cannot be mapped to an analysis). A step that Egeria's copy
+    of the survey is known not to have is left out: a run of the survey does not run it."""
+    from resource_explorer.surveyors.survey_definition_docs import _PROCESS_PREFIX, documented_definitions
+    from resource_explorer.surveyors.survey_definition_reader import steps_not_in_egeria
 
     out = []
     for name, doc in documented_definitions().items():
         if doc.resource_type != entity_type:
             continue
-        keys = [(doc.step_info.get(k, {}) or {}).get("re_analysis_step") for k in doc.steps]
+        named = {f"GovActionProcessStep::{name}::{k}": k for k in doc.steps}
+        behind = {named[q] for q in steps_not_in_egeria(f"{_PROCESS_PREFIX}{name}", list(named))}
+        keys = [(doc.step_info.get(k, {}) or {}).get("re_analysis_step") for k in doc.steps if k not in behind]
         out.append({"name": name, "display_name": doc.display_name or name,
                     "kind": doc.survey_kind or "", "steps": [k for k in keys if k]})
     return out
@@ -711,6 +715,7 @@ def build_analyses_index(registry, slug: str, entity_type: str = "repo", *,
     from; the default reads them from the same documents the survey pane lists (brief section 9).
 
     Raises `LookupError` for an unknown slug — routes translate to 404."""
+    from resource_explorer.filesystem_stage_surveys import own_press
     from resource_explorer.surveyors.analysis_catalog_reader import get_analyses
     from resource_explorer.surveyors.question_catalog_reader import get_questions
     from resource_explorer.surveyors.survey_definition_executor import (
@@ -803,6 +808,9 @@ def build_analyses_index(registry, slug: str, entity_type: str = "repo", *,
             "cost": cost,
             "runnable": runnable,
             "runnable_reason": runnable_reason,
+            # File systems: what the step list says about pressing this one (it needs another step first, or running it
+            # again would say the same), so this list never offers a run that one does not.
+            "own_press": own_press(registry, slug, aid, getattr(entity, "file_count", None)) if entity_type == "filesystem" else {},
             "definitions": coverage_for_analysis(aid, entry.get("intent", ""), source_steps, defs),
             "catalog": entry,
         })

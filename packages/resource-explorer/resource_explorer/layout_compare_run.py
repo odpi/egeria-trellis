@@ -10,7 +10,8 @@ calls Egeria, so the press needs no held Egeria session (`filesystem_press.NEEDS
   * Egeria's side: the newest completed folder survey report RE has read back (`folder_survey_view.newest_egeria_report`)
     and that ONE report's stored annotations (`registry.query_native_survey_annotations`), through
     `layout_compare.read_egeria`, so the fingerprint and the findings come from the same run;
-  * RE's own kept findings: the newest kept layout check run for the profile (`registry.layout_findings_runs`, L3);
+  * RE's own kept findings: the newest kept layout check run for the profile (`registry.layout_findings_runs`, L3), for
+    the older layout model only;
   * RE's full check of the profile, over the same walk (`layout_full_check`);
   * the misnamed hints: pyegeria `misnamed_hints` with the profile's own path and name grammars.
 
@@ -62,6 +63,12 @@ def full_check_for_profile(profile_id: str):
             raise layout_full_check.NotRun("the profile does not load")
         return layout_full_check.run(entry.profile, entries)
     return check
+
+
+def patterns_of_profile(profile_id: str) -> dict:
+    """The profile's path patterns (its bases' included) by id; {} when it does not load."""
+    entry = _profile_entry(profile_id)
+    return {p.id: p for p in (getattr(entry.profile, "path_grammar", None) or ())} if entry is not None else {}
 
 
 def kept_findings(registry, slug: str, profile_id: str) -> tuple[list[dict], dict]:
@@ -123,7 +130,8 @@ def gather_and_compare(registry, slug: str, profile_id: str, *, walker=lc.walk, 
             root=getattr(fs, "local_mount_point", "") or "", layout_qualified_name=layout_qn,
             template_now=prep.template, re_kept_findings=kept, re_check=re_check,
             not_carried=prep.not_carried, hints_for=hints_for or hints_for_profile(profile_id), walker=walk_and_keep,
-            full_check=full_check_for_profile(profile_id))
+            full_check=full_check_for_profile(profile_id), specification_not_carried=prep.specification_not_carried(),
+            patterns=patterns_of_profile(profile_id), profile_id=profile_id, required_folders=prep.required_folders())
     row["re_fingerprint"] = walked.get("fingerprint", "")
     row.update(state=result["state"], compared_at=_now_iso(), counts=result.get("counts") or {}, result=result)
     registry.record_layout_comparison(slug, profile_id, {**row, "counts_json": row["counts"],

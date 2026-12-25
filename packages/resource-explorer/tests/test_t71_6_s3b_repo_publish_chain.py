@@ -7,7 +7,8 @@ Egeria-facing work of each part is replaced by a recorder here; what is pinned i
   * a failed part stops the rest and says which did not run; a part with nothing to do is skipped and the rest run;
   * the report runs as the person, from their held session; the commit and the architecture writes run as their own
     queued runs do (RE's daemon on the person's behalf), each on its own activity row with its own words;
-  * a second press while it is going answers that run, never a second one, and a separate architecture press is refused;
+  * the person's second press while it is going answers that run, never a second one; another person's press is refused
+    by name and theirs is sent when they press again; a separate architecture press is refused;
   * where the session cannot be held here nothing is queued, and the page is told to run the parts itself;
   * a run lost to a restart is said "Interrupted" by the activity reconciler, never left running.
 """
@@ -232,6 +233,26 @@ def test_a_second_press_follows_the_running_publish_and_starts_no_other(world, m
     assert second["status"] == "running" and second["activity_id"] == first["activity_id"]
     assert "already going" in second["words"]
     assert len(registry.list_runs(kind=KIND)) == 1
+
+
+def test_another_persons_publish_is_never_answered_with_the_one_running(world, monkeypatch):
+    from resource_explorer.auth import create_access_token
+
+    registry, client, headers = world
+    calls = _parts(monkeypatch, registry)
+    other = {"Authorization": "Bearer " + create_access_token(user_id="ben", egeria_token="tok-ben")}
+    first = _press(client, headers).json()
+    r = _press(client, other, commit={"skip": "ben's own choice"})
+    assert r.status_code == 409 and "publish-tester's Publish is already going on this repository" in r.json()["detail"], r.text
+    assert "Yours was not sent" in r.json()["detail"] and first["activity_id"] not in r.text
+    assert len(registry.list_runs(kind=KIND)) == 1
+    _execute_one(registry)
+    assert [c[1] for c in calls if c[0] == "report"] == ["publish-tester"]
+    mine = _press(client, other, commit={"skip": "ben's own choice"}).json()
+    assert mine["status"] == "started" and mine["activity_id"] != first["activity_id"]
+    _execute_one(registry)
+    assert [c[1] for c in calls if c[0] == "report"] == ["publish-tester", "ben"], "and then theirs goes, as themselves"
+    assert "ben's own choice" in registry.get_activity(mine["activity_id"])["summary"]
 
 
 def test_a_separate_architecture_press_is_refused_while_the_publish_is_going(world, monkeypatch):

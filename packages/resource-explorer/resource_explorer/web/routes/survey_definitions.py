@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -117,7 +117,9 @@ class SurveyDefinitionRunRequest(BaseModel):
     survey_definition_ref: str  # a candidate's qualified_name, from the candidates list
     refresh_definition: bool = False
     db_user: str = ""
-    db_pwd: str = ""
+    db_pwd: str = Field(default="", repr=False)
+    #: One of the person's saved logins for this database, or a shared one (`database_logins`), in place of typing one.
+    login_id: str = ""
     egeria_url: str = ""
     egeria_server: str = ""
     #: The per-run choice (project owner, 2026-09-13) of whether to wait for
@@ -477,6 +479,7 @@ async def list_candidates(
         from resource_explorer.surveyors.repo_survey_definition_adapter import get_survey_definition_speed_tag
 
         _reg = ProjectRegistry()
+        _step_last_run = _reg.last_step_runs(entity_type, slug)
         last_activity_by_ref = _reg.get_survey_definition_last_activity(entity_type, slug)
         # A definition's last run is the latest run however it was coordinated: RE's own executor leaves an
         # activity row; an Egeria-coordinated process run leaves only its native-survey row. Take the newer.
@@ -516,6 +519,7 @@ async def list_candidates(
         from resource_explorer.surveyors.survey_definition_docs import (
             _PROCESS_PREFIX, documented_definitions,
         )
+        from resource_explorer.surveyors.survey_definition_reader import steps_not_in_egeria
         docs_by_qn = {f"{_PROCESS_PREFIX}{n}": d for n, d in documented_definitions().items()}
 
         # Brief section 9: which analyses each definition runs, read from the definition's own
@@ -589,6 +593,23 @@ async def list_candidates(
                     step_info["egeria_produced_annotation_types"] = produced_annotation_types
                 steps.append(step_info)
 
+            # A step this version has that Egeria's copy of the survey does not: a run reads Egeria's copy, so it will
+            # not run. Only for a survey listed from its document; one read from Egeria is Egeria's copy.
+            behind = (steps_not_in_egeria(c["qualified_name"], [s["qualified_name"] for s in steps], reader=reader)
+                      if doc is not None else [])
+            for s in steps:
+                s["in_egeria"] = s["qualified_name"] not in behind
+
+            def _runs(step_keys: list[str], kind: str = survey_def.survey_kind or "") -> dict:
+                """{own, also} with names: the analyses these steps produce, of the survey's own stage and of others."""
+                return {k: [{"analysis_id": a, "name": _analysis_names.get(a, a)} for a in v]
+                        for k, v in analyses_run_by_definition({"kind": kind, "steps": step_keys},
+                                                               _catalog_entries, _source_steps).items()}
+
+            for s in steps:
+                s["analyses"] = _runs([s["re_analysis_step"]] if s.get("re_analysis_step") else [])
+                # "" = no run on record. For a step that feeds no analysis this is all there is to say about it.
+                s["last_ran_at"] = _step_last_run.get(s.get("re_analysis_step") or "", "")
             last_activity = last_activity_by_ref.get(c["qualified_name"], {})
             detailed.append({
                 **c, "description": strip_generator_provenance(survey_def.description), "error": None, "steps": steps,
@@ -613,6 +634,8 @@ async def list_candidates(
                 # already writes. Rendered on the row itself (app.js), not as
                 # a transient note that a pane reload wipes out.
                 "last_run_engine_note": last_activity.get("last_run_engine_note", ""),
+                # {at, words} when the newest press was not run at all (`survey_refusal`); None otherwise.
+                "last_not_run": last_activity.get("last_not_run"),
                 "last_published_at": last_activity.get("last_published_at", ""),
                 **publish_fields(_reg, slug, last_activity.get("last_published_at", ""), _reset_at),
                 # 'candidate' = a real per-Survey-Definition publish (the ☁
@@ -637,12 +660,7 @@ async def list_candidates(
                 # carried on each so the button that reads it has it.
                 "auto_publishes": auto_publishes,
                 "run_time": get_survey_definition_speed_tag(steps),
-                "runs_analyses": {
-                    k: [{"analysis_id": a, "name": _analysis_names.get(a, a)} for a in v]
-                    for k, v in analyses_run_by_definition(
-                        {"kind": survey_def.survey_kind or "",
-                         "steps": [s["re_analysis_step"] for s in steps if s.get("re_analysis_step")]},
-                        _catalog_entries, _source_steps).items()},
+                "runs_analyses": _runs([s["re_analysis_step"] for s in steps if s.get("re_analysis_step")]),
                 # A Survey Definition has no perspectives of its own in Egeria,
                 # so the Survey tab's perspective filter could only ever filter
                 # the local half of the list -- a live-looking control acting on
@@ -794,6 +812,8 @@ async def list_candidates(
             # for the technology type, whatever phase was asked for.
             "scoping": scoping,
             "scoping_reason": scoping_reason,
+            # Authored definitions whose lookup in Egeria failed: missing from the list, but not known to be absent.
+            "unchecked_definitions": reader.unchecked_definitions(adapter.technology_type),
             "scoping_question_count": len(questions),
             "phase": phase or "",
         }
@@ -825,10 +845,11 @@ def _params(body: "SurveyDefinitionRunRequest") -> SurveyDefinitionRunParams:
         refresh_definition=body.refresh_definition,
         db_user=body.db_user,
         db_pwd=body.db_pwd,
+        login_id=body.login_id,
         publish=body.publish,
         # An override run stays on RE's own engine: a Prefect flow would carry
         # the password as flow parameters, and Prefect keeps those.
-        engine_override="resource-explorer" if override else body.engine,
+        engine_override="resource-explorer" if override or body.login_id else body.engine,
         credential_scope=OVERRIDE_SCOPE if override else "",
         force_custom=body.force_custom,
         # Case 3 (decision 5): RE's own Run; who pressed it, read here in the request (both the queued and the
@@ -983,7 +1004,7 @@ def _same_definition_run(entity_type: str, slug: str, ref: str):
 
 def enqueue_definition_run(registry, entity_type: str, slug: str, params: SurveyDefinitionRunParams, *,
                            pressed=None, requested_by_user: str = "", as_presser: bool = True,
-                           idempotency_key: str = "") -> dict:
+                           idempotency_key: str = "", login=None) -> dict:
     """Queue one `survey_definition_run`: its activity row, the presser's held session (when `pressed` carries an
     Egeria token and this process consumes the kind), and the queue row. The Survey press and the quality batch
     (`quality_batch.enqueue_quality_batch`, one call per database) both go through here, so a batch row is the same
@@ -1004,8 +1025,10 @@ def enqueue_definition_run(registry, entity_type: str, slug: str, params: Survey
         return log_survey(
             registry, entity_type=entity_type, entity_slug=slug, entity_name=slug,
             entity_location="", intent="assessment", status="running",
-            summary=f"Running Survey Definition '{params.survey_definition_ref}' on {slug}…",
-            detail=json.dumps({"survey_definition_ref": params.survey_definition_ref}),
+            summary=f"Running Survey Definition '{params.survey_definition_ref}' on {slug}"
+                    f"{f' with the login {login.name}' if login else ''}…",
+            detail=json.dumps({"survey_definition_ref": params.survey_definition_ref,
+                               **({"ran_as": login.ran_as()} if login else {})}),
         )
     # The press publishes AS the person who pressed it: their Egeria session is held in memory for this run's
     # lifetime (`presser_hold`), keyed by the run id, which is made first so a worker can never claim a row whose
@@ -1175,6 +1198,20 @@ async def run_survey_definition_route(entity_type: str, slug: str,
     if await asyncio.to_thread(registry.has_assigned_egeria_project, entity_type, slug):
         await authorize_resource_write(registry, entity_type, slug, write="publish")
 
+    if body.login_id and (body.db_user or body.db_pwd):
+        raise HTTPException(status_code=422, detail="Choose a saved login or type one for this run, not both.")
+    login = None
+    if body.login_id:
+        from resource_explorer import database_logins
+
+        database = registry.get_database(slug, allow_unreadable=True) if entity_type == "database" else None
+        if database is None:
+            raise HTTPException(status_code=422, detail="Saved logins are for databases only.")
+        try:
+            login = await asyncio.to_thread(database_logins.for_start, registry, database, body.login_id, user)
+        except database_logins.LoginRefused as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+
     if body.db_pwd:
         # Never queued (the password must not reach the registry), so the registry's atomic check cannot cover it:
         # refuse it while a queued run of the same definition is in flight. Two override runs are not serialised.
@@ -1186,7 +1223,7 @@ async def run_survey_definition_route(entity_type: str, slug: str,
     try:
         return await asyncio.to_thread(enqueue_definition_run, registry, entity_type, slug, _params(body),
                                        pressed=_caller_identity(), requested_by_user=user,
-                                       idempotency_key=(idempotency_key or "").strip()[:200])
+                                       idempotency_key=(idempotency_key or "").strip()[:200], login=login)
     except RunAlreadyInFlight as exc:
         log.info("survey definition run POST refused (409): %s", exc.words)
         return _in_flight_409(exc, entity_type)

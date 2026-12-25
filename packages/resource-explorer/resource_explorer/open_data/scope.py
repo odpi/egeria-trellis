@@ -138,7 +138,7 @@ def _falls_short(s_start: str, s_end: str, f_start: str, f_end: str, grain: str)
 def judge(dataset: dict, prof: dict | None) -> analyses.OpenDataResult:
     """The stored result of one dataset from its record and its newest stored profile. Pure."""
     from resource_explorer.open_data import profile
-    from resource_explorer.open_data.fit import coverage_of, coverage_side, coverage_statement
+    from resource_explorer.open_data.fit import coverage_of, coverage_side, coverage_statement, coverage_unread
 
     stated = coverage_of(dataset.get("record") or {})
     stated_period = stated["period"] if stated["period"] != NOT_REPORTED else None
@@ -147,11 +147,13 @@ def judge(dataset: dict, prof: dict | None) -> analyses.OpenDataResult:
         stated_period = f"from {stated_period}" if side == "start" else f"to {stated_period}"
     stated_place = stated["places"] if stated["places"] != NOT_REPORTED else None
     statement = None if stated_place else coverage_statement(dataset.get("record"))      # a sentence, never called a place
+    unread_stated = coverage_unread(dataset.get("record"))      # stated in a form not read: never "nothing stated"
     if prof is None:
         return analyses.OpenDataResult(
             state="not_measured", summary="not measured: Open Data Profile has not run on this dataset",
             explanation="The scope is read from the dataset's profile; run Open Data Profile first.",
-            measures={"stated": {"period": stated_period, "places": stated_place, **({"coverage": statement} if statement else {})}})
+            measures={"stated": {"period": stated_period, "places": stated_place, **({"coverage": statement} if statement else {}),
+                                 **({"not_read": unread_stated} if unread_stated else {})}})
     dists = prof.get("distributions") or []
     read = [d for d in dists if d.get("state") == profile.PROFILED]
     not_read = [{"name": d.get("name"), "words": d.get("words")} for d in dists if d.get("state") != profile.PROFILED]
@@ -179,6 +181,10 @@ def judge(dataset: dict, prof: dict | None) -> analyses.OpenDataResult:
               **_period_verdict(_stated_bounds(stated_period) if stated_period else None, found_period,
                                 at_least=at_least, grain=(found_period or {}).get("grain", ""), read_any=bool(read),
                                 why_not=why_not, unread=unread, one_side=side)}
+    if not stated_period and unread_stated.get("period"):
+        period["stated_not_read"] = unread_stated["period"]
+        if period["verdict"] in (NOTHING_STATED, NOTHING_FOUND):
+            period.update(verdict=COULD_NOT_TELL, words=unread_stated["period"])
     other_dates = [{"column": c["column_name"], "distribution": c["distribution"], "earliest": c.get("earliest"),
                     "latest": c.get("latest"), "grain": c.get("grain")} for c in dates if c is not chosen]
 
@@ -204,6 +210,8 @@ def judge(dataset: dict, prof: dict | None) -> analyses.OpenDataResult:
         place_verdict = {"verdict": COULD_NOT_TELL, "words": "no place column in what was read; what was not read may hold one"}
     else:
         place_verdict = {"verdict": NOTHING_FOUND, "words": "no latitude, longitude or place code column in the data"}
+    if not stated_place and unread_stated.get("places") and place_verdict["verdict"] == NOTHING_STATED:
+        place_verdict = {"verdict": COULD_NOT_TELL, "words": unread_stated["places"]}
     place = {"stated": stated_place, "found": found_place if (box or codes) else None,
              **({"coverage": statement} if statement else {}), **place_verdict}
 
@@ -243,7 +251,7 @@ def _summary(period: dict, place: dict, placeholders: dict) -> str:
                  + (f" by {found['grain']}" if found["grain"] else "") + f" (column {found['column']})")
     else:
         words = "no period found"
-    words += f" · stated: {period['stated'] or 'nothing stated'}"
+    words += f" · stated: {period['stated'] or period.get('stated_not_read') or 'nothing stated'}"
     if place.get("coverage"):
         words += f" · stated coverage: “{place['coverage'] if len(place['coverage']) <= 160 else place['coverage'][:159] + '…'}”"
     words += f" · period: {period['verdict'].replace('_', ' ')}"

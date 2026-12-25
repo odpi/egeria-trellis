@@ -141,6 +141,57 @@ def test_a_folder_egeria_cannot_check_is_refused_in_1219s_words(api, registry, m
     assert body["blocked"] == FS_NEEDS_ROOT_ASSET and body["profiles"][0]["state"] == lp.NOT_PUBLISHED
 
 
+def _reach(monkeypatch, state):
+    from resource_explorer import file_reach
+
+    fork = file_reach.ForkState(state=state, sentence=f"the {state} sentence")
+    monkeypatch.setattr("resource_explorer.file_reach.fork_for", lambda registry, fs: fork)
+
+
+@pytest.fixture
+def real_gate(monkeypatch):
+    """The real refusals (the `egeria` fixture opens the publish one), outside Lab."""
+    from resource_explorer.web.routes import filesystems
+
+    real = filesystems._layout_publish_blocked
+    monkeypatch.setattr("resource_explorer.lab_mode.is_lab", lambda fs, registry=None: False)
+    return lambda: monkeypatch.setattr(filesystems, "_layout_publish_blocked", real)
+
+
+@pytest.mark.usefixtures("signed_in_caller")
+@pytest.mark.parametrize("state", ["egeria", "expected", "connection_broken", "mounts_unknown", "re_only", "egeria_cannot", "nobody",
+                                   "remote", "remote_unreachable", "not_checked", "lab", "lab_unreadable", "undecided"])
+def test_each_reach_against_publish_and_withdraw(real_gate, api, registry, egeria, monkeypatch, state):
+    """Publish goes only where the reach shows Egeria reading the folder; Withdraw never asks."""
+    client, headers = api
+    _choose(registry, "cae-sweep")
+    press = {"profile_id": "cae-sweep", "mode": "advisory"}
+    assert client.post(f"{BASE}/layout-publish", json=press, headers=headers).json()["state"] == lp.PUBLISHED
+    real_gate()
+    _reach(monkeypatch, state)
+    read = client.get(f"{BASE}/layout-publish").json()
+    before = len(egeria.writes)
+    r = client.post(f"{BASE}/layout-publish", json=press, headers=headers)
+    if state in ("egeria", "expected", "connection_broken"):
+        assert r.status_code == 200 and read["blocked"] == "" and read["profiles"][0]["will_write"]
+    else:
+        assert r.status_code == 409 and r.json()["detail"] == read["blocked"] != ""
+        assert len(egeria.writes) == before and "will_write" not in read["profiles"][0]
+    assert read["profiles"][0]["state"] == lp.PUBLISHED, "the card shows what is there, whatever the reach"
+    r = client.post(f"{BASE}/layout-withdraw", headers=headers, json={"profile_id": "cae-sweep"})
+    assert r.status_code == 200 and r.json()["state"] == lp.WITHDRAWN
+
+
+@pytest.mark.usefixtures("signed_in_caller")
+def test_lab_reads_and_withdraws_nothing(api, registry, egeria, monkeypatch):
+    client, headers = api
+    _choose(registry, "cae-sweep")
+    monkeypatch.setattr("resource_explorer.lab_mode.is_lab", lambda fs, registry=None: True)
+    monkeypatch.setattr(lp, "egeria_gateway", lambda identity=None: pytest.fail("nothing may be read or written"))
+    assert client.get(f"{BASE}/layout-publish").status_code == 200
+    assert client.post(f"{BASE}/layout-withdraw", headers=headers, json={"profile_id": "cae-sweep"}).status_code == 409
+
+
 # ── after review: the card's press is queued, in the person's session ───────────────────────────────────────────
 
 @pytest.mark.usefixtures("signed_in_caller")
@@ -206,9 +257,10 @@ def test_on_0583_a_specification_only_profile_is_offered_and_published_by_its_sp
     (row,) = client.get(f"{BASE}/layout-publish").json()["profiles"]
     assert row["state"] == lp.NOT_PUBLISHED and egeria.writes == []
     will = row["will_write"]
-    assert will["layout"] == "DataFolderLayoutSpecification::bids-dataset::0.1.1" and will["segments"] > 0
+    version = lp.prepare("bids-dataset", profile_zones=[]).version
+    assert will["layout"] == f"DataFolderLayoutSpecification::bids-dataset::{version}" and will["segments"] > 0
     assert set(will["rules"]) == set(lp.MODES)
-    assert will["rules"]["advisory"] == lp.specification_rule_qualified_name("bids-dataset", "0.1.1", "advisory", [])
+    assert will["rules"]["advisory"] == lp.specification_rule_qualified_name("bids-dataset", version, "advisory", [])
     r = client.post(f"{BASE}/layout-publish", headers=headers, json={"profile_id": "bids-dataset", "mode": "advisory"})
     assert r.status_code == 200 and r.json()["state"] == lp.PUBLISHED, r.text
     first = len(egeria.writes)
@@ -229,3 +281,17 @@ def test_on_0583_will_write_names_the_specification_for_a_profile_both_models_ca
     assert row["will_write"]["layout"] == f"DataFolderLayoutSpecification::cae-sweep::{version}"
     assert row["will_write"]["rules"]["advisory"] == lp.specification_rule_qualified_name("cae-sweep", version, "advisory", [])
     assert egeria.writes == []
+
+
+@pytest.mark.usefixtures("signed_in_caller")
+def test_a_row_that_could_not_be_read_still_gives_the_specifications_list(api, registry, egeria, monkeypatch):
+    client, _ = api
+    _choose(registry, "cae-sweep")
+
+    def down(identity=None):
+        raise RuntimeError("no answer")
+
+    monkeypatch.setattr(lp, "egeria_gateway", down)
+    (row,) = client.get(f"{BASE}/layout-publish").json()["profiles"]
+    assert row["state"] == lp.UNREADABLE
+    assert row["not_carried"] == lp.will_not_check(lp.prepare("cae-sweep", profile_zones=[]), None)

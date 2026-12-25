@@ -188,8 +188,7 @@ test('Curate on a database draws the three bands with the real controls', async 
   assert.deepEqual(opts, ['sales', 'postgres'], 'autocomplete is GET /api/curate/tags');
   // the kind's own work (Brief S2): the proposals and rules are on Structure, with the sentence naming what they wait for
   const k = host(document).querySelector('[data-curate-tab-panel="structure"]').textContent;
-  assert.match(k, /Glossary terms on tables and columns/);
-  assert.match(k, /each column needs a data class \(Match data classes, on Resource Explorer Home\), there must be a glossary to match against/);   // T71-6 wording (e)
+  assert.match(k, /Glossary terms on columns/);
   assert.match(k, /Logical schema match/);
   assert.match(k, /needs the logical schemas Egeria knows to be read/);
   assert.match(k, /none detected for databases yet/, 'dependencies: present and explained');
@@ -310,7 +309,9 @@ test('submitting a rating POSTs {rating, category, message}; list comes from the
   assert.ok(c);
   assert.deepEqual(c.body, { rating: 4, category: 'quality', message: 'Solid.' });
   assert.match(q(document, '[data-curate-ratings-headline]').textContent, /4 · ★★★★★ 2 · ★★★★ 1 · ★★ 1/);
-  assert.match(q(document, '[data-curate-ratings-status]').textContent, /saved · will publish/);
+  // a database may still need a scope, so the save line promises nothing: the entry's own cue says what happens to it
+  assert.match(q(document, '[data-curate-ratings-status]').textContent, /saved/i);
+  assert.doesNotMatch(q(document, '[data-curate-ratings-status]').textContent, /will publish/);
 });
 
 test('a message is required: no POST without one', async () => {
@@ -398,12 +399,13 @@ test('signed out: every write control is disabled and says why', async () => {
 
 /* ── file system, repository ────────────────────────────────────────────── */
 
-test('a file system gets the one honest sentence and the shared bands, no kind sections', async () => {
+test('a file system gets the one honest sentence, the glossary terms and the shared bands, no database sections', async () => {
   const { document } = await setUp('filesystem');
   await openCurate(document);
   assert.match(band(document, 'kind').textContent,
-    /Nothing to review for file systems yet\. Group, tags, ratings and notes above and below apply\./);
-  assert.doesNotMatch(band(document, 'kind').textContent, /Glossary terms|Logical schema match/);
+    /No folder descriptions or data classes to review yet\. Tags, group, ratings and notes are on Describe\./);
+  assert.match(band(document, 'kind').textContent, /Glossary terms on columns/);
+  assert.doesNotMatch(band(document, 'kind').textContent, /Logical schema match/);
   assert.ok(band(document, 'findable').querySelector('[data-curate-tag-input]'));
   assert.ok(band(document, 'people').querySelector('[data-curate-fb-submit]'));
 });
@@ -411,7 +413,7 @@ test('a file system gets the one honest sentence and the shared bands, no kind s
 test('a database does not get the file-share sentence', async () => {
   const { document } = await setUp('db');
   await openCurate(document);
-  assert.doesNotMatch(host(document).textContent, /Nothing to review for file systems/);
+  assert.doesNotMatch(host(document).textContent, /No folder descriptions or data classes to review/);
 });
 
 test('a repository keeps its plan view across its tabs, with the bands around it', async () => {

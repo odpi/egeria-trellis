@@ -141,7 +141,7 @@ def requested_by() -> str:
 
 @dataclass(frozen=True)
 class RunOutcome:
-    state: str  # "succeeded" | "failed"
+    state: str  # "succeeded" | "failed" | "cancelled" (a survey that was not run: no step was started)
     error: str = ""
     #: "applying as <user> from <source> · written as <x>": the identity the run held when it wrote (intent,
     #: `presser_hold.applying_as_line`), then who Egeria says wrote, from a read-back (proof,
@@ -196,12 +196,19 @@ def _handle_database_analysis_run(target: dict, result_ref: str) -> RunOutcome:
     reuse of `_handle_analysis_run` — database analysis runs do not
     auto-publish to Egeria the way repo's do."""
     from resource_explorer.activity_logger import pressed_on
-    from resource_explorer.workflows.analysis import execute_and_record_database_analysis
+    from resource_explorer.workflows.analysis import (
+        execute_and_record_database_analysis,
+        execute_named_login_database_analysis,
+    )
 
     with pressed_on(target.get("pressed_on", "")):
-        result = execute_and_record_database_analysis(
-            target["slug"], target["analysis_id"], result_ref,
-        )
+        if target.get("login_id"):          # who asked is the queue row's own requester, never something in the target
+            result = execute_named_login_database_analysis(
+                target["slug"], target["analysis_id"], result_ref, target["login_id"], requested_by())
+        else:
+            result = execute_and_record_database_analysis(
+                target["slug"], target["analysis_id"], result_ref,
+            )
     return RunOutcome(
         state="succeeded" if result.status == "ok" else "failed",
         error=result.error or "",
@@ -312,6 +319,8 @@ def _handle_survey_definition_run(target: dict, result_ref: str) -> RunOutcome:
         result = execute_and_record_definition(
             target["entity_type"], target["slug"], params, result_ref,
         )
+    if result.not_run:
+        return RunOutcome(state="cancelled", error=result.summary)
     return RunOutcome(
         state="succeeded" if result.status == "ok" else "failed",
         error="; ".join(result.errors) if result.errors else "",
@@ -380,7 +389,7 @@ def _handle_catalogue_commit(target: dict, result_ref: str) -> RunOutcome:
                     written = run_with_loop(commit_written_as_line, registry, target["curation_id"], started)
                 except Exception:  # noqa: BLE001 - the commit is done; an unreadable proof is said, never a crash
                     written = presser_hold.WRITTEN_AS_UNCHECKED
-                applied = f"{applied} · {written}" if applied else written
+                applied = " · ".join(x for x in (applied, written) if x)
         except presser_hold.PresserSignInExpired:
             # Nothing written, as anyone: never retried as the service account.
             applied = f"not applied: {EXPIRED_SENTENCE}"
@@ -664,8 +673,14 @@ def _activity_words(registry, kind: str, target: dict, outcome: "RunOutcome") ->
             steps = rec.get("steps") or []
             failed = [s for s in steps if s.get("state") == "failed"]
         if ok:
-            done = sum(1 for s in steps if s.get("state") == "done")
-            return status, f"{label} {slug or 'the resource'}: {done} step(s) done."
+            from resource_explorer.curate_plan import steps_words
+
+            if kind == "catalogue_commit" and slug and cid:
+                from resource_explorer.catalogue_commit import changed_schemas
+
+                if not changed_schemas(registry, cid, slug):
+                    return status, f"Published {slug} again, no schema added or removed: {steps_words(steps)}."
+            return status, f"{label} {slug or 'the resource'}: {steps_words(steps) or 'no steps'}."
         if failed:
             first = failed[0]
             why = _first_sentence(first.get("detail") or outcome.error or "no reason recorded")
@@ -800,7 +815,12 @@ def execute_run(row: dict, registry=None) -> RunOutcome:
             import traceback
             from resource_explorer.secret_redaction import scrub_text
 
-            log.error("run %s (%s) crashed\n%s", run_id, kind, scrub_text(traceback.format_exc()))
+            from resource_explorer.egeria_clients import NoServiceAccount
+
+            if isinstance(exc, NoServiceAccount):
+                log.error("run %s (%s) could not start: %s", run_id, kind, exc)    # the message says what to set
+            else:
+                log.error("run %s (%s) crashed\n%s", run_id, kind, scrub_text(traceback.format_exc()))
             crash = scrub_text(f"{type(exc).__name__}: {exc}")
             registry.finish_run(run_id, "failed", error=crash)
             outcome = RunOutcome(state="failed", error=crash)

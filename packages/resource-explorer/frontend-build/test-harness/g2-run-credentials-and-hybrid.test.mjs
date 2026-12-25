@@ -81,13 +81,13 @@ function typeInto(el, value) {
 
 // ── PI-016 ──────────────────────────────────────────────────────────────────
 
-test('the run dialog offers "Use different credentials for this run" and reveals user, password and remember only when ticked', async () => {
+test('the run dialog offers "Use another login for this run" and reveals user, password and remember only when ticked', async () => {
   const ctx = await setUp();
   ctx.app.planSurveyRun(CAND(), 'coco');
   const d = dlgOf(ctx.document);
   const box = d.querySelector('[data-run-override]');
   assert.ok(box, 'the override checkbox is there');
-  assert.match(text(d), /Use different credentials for this run/);
+  assert.match(text(d), /Use another login for this run/);
   assert.equal(d.querySelector('[data-run-override-user]'), null, 'fields stay hidden until asked for');
   box.click();
   assert.ok(d.querySelector('[data-run-override-user]'));
@@ -122,7 +122,7 @@ test('half an override is refused in the dialog and nothing is sent', async () =
   d.querySelector('[data-act="go"]').click();
   await tick();
   assert.equal(post(ctx.calls), undefined);
-  assert.match(text(d.querySelector('[data-run-override-error]')), /both a user and a password/);
+  assert.match(text(d.querySelector('[data-run-override-error]')), /both a database user and a password/);
 });
 
 test('without the override ticked no credential is sent and the stored one is left to the server', async () => {

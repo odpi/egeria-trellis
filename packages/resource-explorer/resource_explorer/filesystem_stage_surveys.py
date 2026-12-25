@@ -101,6 +101,8 @@ def _steps() -> dict[str, tuple[Step, ...]]:
             Step("narratives", "Read narrative files in full", "press", "narrative_docs", press="read-narratives"),
             Step("signals", "Layout signals", "analysis", "fs_layout_signals", analysis_id="fs_layout_signals"),
             Step("change", "File system change", "analysis", "fs_change_rates", analysis_id="fs_change_rates"),
+            # Last: it reads the profiled columns and their data classes.
+            Step("terms", "Suggest glossary terms", "press", "semantic_suggestions", press="suggest-terms"),
         ),
     }
 
@@ -147,6 +149,8 @@ def _caps_words(step: Step) -> str:
     if step.press == "match-classes":
         return (f"reads at most {format_bytes(fcm.SAMPLE_BYTES)} of each profiled file and {fcm.MAX_VALUES} values "
                 "per column; reads Egeria's data classes")
+    if step.press == "suggest-terms":
+        return "reads the profiled column names and Egeria's glossary terms; opens no file"
     if step.press == "discovery-contents":
         return "reads the names and sizes in the newest file detail; opens no file"
     if step.press == "read-narratives":
@@ -159,7 +163,7 @@ def press_step_key(press: str, content: str = "") -> str:
     return f"{PRESS_COST_PREFIX}{press}{':' + content if content else ''}"
 
 
-def _history_key(step: Step) -> str:
+def history_key(step: Step) -> str:
     if step.kind == "analysis":
         from resource_explorer.workflows.analysis import filesystem_library_step_key
 
@@ -230,7 +234,7 @@ def on_network_mount(registry, slug: str) -> str:
 def estimate(registry, slug: str, step: Step, files: int | None) -> dict:
     """{measured, seconds, words}. This file system's last measured run first; else the median per-file rate of other
     file systems, scaled to this one's file count ("on similar size"); else the caps and "not measured yet"."""
-    key = _history_key(step)
+    key = history_key(step)
     try:
         rows = registry.query_step_runs(step_key=key, entity_type="filesystem", limit=200)
     except Exception:
@@ -254,6 +258,12 @@ def estimate(registry, slug: str, step: Step, files: int | None) -> dict:
         return {"measured": True, "seconds": s, "words": f"{_minutes_words(s)} on similar size"}
     caps = _caps_words(step)
     return {"measured": False, "seconds": None, "words": f"{caps} · {NOT_MEASURED_YET}" if caps else NOT_MEASURED_YET}
+
+
+def own_seconds(registry, slug: str, step: Step) -> float | None:
+    """How long this step took when it last ran on this file system; None when no timed run of it is held."""
+    rows = registry.query_step_runs(slug=slug, step_key=history_key(step), entity_type="filesystem", limit=20)
+    return next((s for s in map(_wall_seconds, rows) if s is not None), None)
 
 
 def ask_threshold_seconds(kind: str = "filesystem") -> float:
@@ -382,7 +392,6 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
     lead = _lead(fork)
     threshold = ask_threshold_seconds("filesystem")
     network = on_network_mount(registry, slug)
-    from resource_explorer import walk_mount as mounted
     from resource_explorer import walk_reuse
 
     out = []
@@ -409,11 +418,8 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
             steps.append({"id": s.id, "n": n, "label": s.label, "kind": s.kind, "press": s.press, "content": s.content,
                           "analysis_id": s.analysis_id, "catalog_id": s.catalog_id, "cost_class": cc,
                           "cost_words": cost_words(cc), "estimate": est})
-            first = step_first(registry, slug, s.id, files) if s.kind == "analysis" else None
-            if first:
-                steps[-1]["needs_first"] = first
-            if s.id == "permissions" and _checked_the_mount(registry, slug) and mounted.faked(registry, slug):
-                steps[-1]["no_run"] = mounted.SAME_AGAIN
+            if s.kind == "analysis":
+                steps[-1].update(_press_state(registry, slug, s.id, files))
         measured_any = any(st["estimate"]["measured"] for st in steps)
         words = (_minutes_words(total) + ("" if all_measured else " for the measured steps; the rest not measured yet")
                  if measured_any else NOT_MEASURED_YET)
@@ -455,6 +461,28 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
 
 #: S8g B1: Match needs profiles, profiles need a walk, and no step can walk this file system here.
 CANNOT_WALK_WORDS = "needs every file detailed first, and that cannot be done here"
+
+
+def own_press(registry, slug: str, analysis_id: str, files: int | None = None) -> dict:
+    """What the step list says about running one analysis on its own, for any other list that offers it: {stage, label,
+    needs_first?, no_run?}, or {} when no stage survey has it. One rule, so no list offers a run another says is no use."""
+    for stage, steps in STEPS.items():
+        for s in steps:
+            if s.kind == "analysis" and s.analysis_id == analysis_id:
+                return {"stage": stage, "label": s.label, **_press_state(registry, slug, s.id, files)}
+    return {}
+
+
+def _press_state(registry, slug: str, step_id: str, files: int | None) -> dict:
+    from resource_explorer import walk_mount as mounted
+
+    out: dict = {}
+    first = step_first(registry, slug, step_id, files)
+    if first:
+        out["needs_first"] = first
+    if step_id == "permissions" and _checked_the_mount(registry, slug) and mounted.faked(registry, slug):
+        out["no_run"] = mounted.SAME_AGAIN
+    return out
 
 
 def _checked_the_mount(registry, slug: str) -> bool:

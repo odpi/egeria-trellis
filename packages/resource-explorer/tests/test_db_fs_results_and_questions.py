@@ -108,7 +108,8 @@ class TestDatabaseResultsMapCoverage:
         # read from database_column_matches.
         # Twenty-nine (2026-10-20): value_profile and quality_checks, read from
         # database_value_profiles and database_quality_results/_proposals.
-        assert len(DATABASE_ANALYSIS_RESULTS_MAP) == 29
+        # Thirty (2026-12-23): db_server_profile, the engine and its version.
+        assert len(DATABASE_ANALYSIS_RESULTS_MAP) == 31
 
     def test_every_entry_is_a_reader_pair(self):
         from resource_explorer.surveyors.database.survey_definition_adapter import (
@@ -236,7 +237,7 @@ class TestFilesystemResultsMap:
         library = survey_step_host.attached_user_steps("filesystem")
         assert set(FILESYSTEM_ANALYSIS_RESULTS_MAP) - library == {
             "filesystem_inventory", "file_profiles", "narrative_docs", "file_data_class_match",
-            "resource_reachability", "survey_price", "narrative_heads"}     # narrative_heads: T71-3a, read from the walk
+            "resource_reachability", "survey_price", "semantic_suggestions", "narrative_heads"}     # narrative_heads: T71-3a, read from the walk
 
     def test_empty_when_never_surveyed(self, fs_reg, slug):
         from resource_explorer.surveyors.filesystem.survey_definition_adapter import (

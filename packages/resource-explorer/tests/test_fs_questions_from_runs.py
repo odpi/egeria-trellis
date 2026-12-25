@@ -222,6 +222,41 @@ def test_q0109_names_the_steps_that_are_priced_and_the_ones_that_are_not(registr
     assert "narratives" in value["priced_steps"] and "data-file profiles" in value["priced_steps"]
 
 
+def _timed(registry, step, ms):
+    from resource_explorer import filesystem_stage_surveys as fss
+
+    registry.record_step_run(SLUG, fss.history_key(step), WALK_RUN, entity_type="filesystem", source="t", executor="local",
+                             metrics={"wall_ms": ms})
+
+
+def test_q0109_leads_with_the_time_and_is_partial_until_every_step_has_one(registry):
+    from resource_explorer import filesystem_stage_surveys as fss
+
+    _walk(registry)
+    assert "no step has been timed here yet" in _says(_env(registry, Q_PRICE))
+    steps = list({fss.history_key(s): s for stage in fss.STAGES for s in fss.steps_for(stage, fss.RE_LEADS)}.values())
+    _timed(registry, steps[0], 120_000)
+    env = _env(registry, Q_PRICE)
+    assert env.facts[0].headline.startswith("about 2 minutes for the 1 step timed here; not timed yet: ")
+    assert env.facts[0].state == "partial"
+    for s in steps[1:]:
+        _timed(registry, s, 60_000)
+    env = _env(registry, Q_PRICE)
+    assert env.facts[0].headline.startswith(f"about {len(steps) + 1} minutes for the {len(steps)} steps timed here. ")
+    assert "not timed yet" not in _says(env) and env.facts[0].state != "partial"
+
+
+def test_the_data_files_question_answers_with_data_files_not_with_every_file(registry):
+    from resource_explorer.surveyors.filesystem import survey_definition_adapter as ad
+
+    _walk(registry)
+    assert ad._data_files_words(registry, SLUG, {"data_file_count": 3}) == "3 data files · none profiled yet, so their columns are not known"
+    assert ad._data_files_words(registry, SLUG, {"data_file_count": 0}) == "no data files found"
+    assert ad._data_files_words(registry, SLUG, {}) == "", "not counted is not zero"
+    _profile(registry)
+    assert ad._data_files_words(registry, SLUG, {"data_file_count": 3, "capped": True}) == "at least 3 data files · 1 profiled, with 1 column"
+
+
 # ── freshness: a step that ran on an older walk says so ──
 
 def test_a_narrative_run_on_an_older_walk_reads_as_stale(registry):

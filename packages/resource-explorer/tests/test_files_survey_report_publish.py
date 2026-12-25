@@ -277,3 +277,47 @@ def test_a_publish_whose_report_could_not_be_read_proves_nothing_published(fs_in
     surveyor, _ = _fake(monkeypatch, readable=False)
     surveyor.publish_step_annotations(fs, sd, registry)
     assert all(r["published"] is None for s in derived_view(registry, "tree")["steps"] for r in s["results"])
+
+
+# ── the page's report line and its heading follow what Egeria holds ────────────────────────────────────────────────
+
+def test_the_report_line_follows_what_egeria_holds(fs_installed, registry, tmp_path, monkeypatch):
+    from resource_explorer import report_held
+    from resource_explorer.web.routes.filesystems import _survey_goes
+
+    fs, sd = _setup(registry, tmp_path, derive=False)
+    sd = {**sd, "surveyed_by": {"surveyor": "Resource Explorer"}}          # as the Survey press stores its walk
+    registry.add_filesystem_survey(fs.slug, sd["surveyed_at"], sd)
+    goes = lambda: _survey_goes(registry, fs.slug, beside_egeria=False)  # noqa: E731
+    assert goes()["sends"] is True and goes()["word"] == "will publish", "never published"
+    surveyor, _ = _fake(monkeypatch)
+    surveyor.publish_step_annotations(registry.get_filesystem(fs.slug), sd, registry)
+
+    monkeypatch.setattr(report_held, "_ask", lambda guid: True)
+    assert goes()["sends"] is True and goes()["word"].endswith(" results will be added"), "the table's rows were not in that report"
+    monkeypatch.setattr("resource_explorer.publish_table.pending_for_report", lambda *a: [])
+    assert goes() == {"exists": True, "sends": False, "state": "there", "word": "published · nothing new to send"}
+
+    report_held.forget()
+    monkeypatch.setattr(report_held, "_ask", lambda guid: False)
+    assert goes()["sends"] is True and goes()["word"] == "will publish again · Egeria no longer holds it"
+
+    def down(guid):
+        raise RuntimeError("no answer")
+
+    report_held.forget()
+    monkeypatch.setattr(report_held, "_ask", down)
+    assert goes()["sends"] is False and goes()["word"] == "published · couldn't check that Egeria still holds it"
+
+
+def test_the_heading_says_cataloged_once_the_folder_was_read_back(registry, tmp_path, monkeypatch):
+    from resource_explorer.web.routes.filesystems import _header_survey_words
+
+    fs = _register(registry, _tree(tmp_path))
+    fs = registry.get_filesystem(fs.slug)
+    assert _header_survey_words(registry, fs, False, "")[1] is False
+    registry.append_filesystem_root_proof(fs.slug, proof=registry.FS_ROOT_ATTACHED, element_guid="folder-1", recorded_by="x")
+    assert _header_survey_words(registry, fs, False, "stale link")[1:] == (True, "")
+    # A check made after the read-back found the folder gone.
+    monkeypatch.setattr(registry, "get_egeria_linkage", lambda *a: {"status": "stale", "last_checked_at": "2999-01-01T00:00:00"})
+    assert _header_survey_words(registry, fs, False, "stale link")[1:] == (False, "stale link")

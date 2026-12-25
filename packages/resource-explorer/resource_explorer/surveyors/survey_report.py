@@ -32,6 +32,7 @@ class AnnotationType(str, Enum):
     CLASSIFICATION = "ClassificationAnnotation"
     SCHEMA_ANALYSIS = "SchemaAnalysisAnnotation"
     DATA_CLASS = "DataClassAnnotation"
+    SEMANTIC = "SemanticAnnotation"
     QUALITY_SCORE = "QualityScoreAnnotation"
     RELATIONSHIP = "RelationshipAnnotation"
     REQUEST_FOR_ACTION = "RequestForActionAnnotation"
@@ -64,6 +65,9 @@ class AnnotationType(str, Enum):
     #: "Profile File Types", "Profile Asset Types", "Profile File Names to External Log").
     RESOURCE_PROFILE = "ResourceProfileAnnotation"
     RESOURCE_PROFILE_LOG = "ResourceProfileLogAnnotation"
+    #: The type Egeria's folder survey writes for a folder checked against a layout. Resource Explorer's own check uses it
+    #: under a name of its own (`layout_result_record`).
+    DIRECTORY_STRUCTURE = "DirectoryStructureAnnotation"
 
 
 @dataclass
@@ -77,7 +81,7 @@ class Annotation:
     #: registry. Set it only where one step emits several distinguishable kinds
     #: of result and the derived, per-step name would blur them together.
     annotation_type_name: str = ""
-    confidence: int = 100                   # 0–100
+    confidence: int | None = 100            # 0–100; None: a person decided, so there is no number to give
     expression: str = ""                    # relationship detail to the asset
     explanation: str = ""
     json_properties: dict[str, Any] = field(default_factory=dict)
@@ -257,6 +261,13 @@ class DataClassAnnotation(Annotation):
 
 
 @dataclass
+class SemanticAnnotation(Annotation):
+    """A column's glossary term, for a column that is no element of Egeria's own (a file's)."""
+    annotation_type: AnnotationType = field(default=AnnotationType.SEMANTIC, init=False)
+    candidate_glossary_term_guids: list[str] = field(default_factory=list)
+
+
+@dataclass
 class QualityScoreAnnotation(Annotation):
     """Health and quality scores derived from GitHub stats."""
     annotation_type: AnnotationType = field(default=AnnotationType.QUALITY_SCORE, init=False)
@@ -287,6 +298,14 @@ class QualityCheckAnnotation(Annotation):
     schema_name: str = ""
     table_name: str = ""
     column_name: str = ""
+
+
+@dataclass
+class DirectoryStructureAnnotation(Annotation):
+    """How far a folder follows one layout: the score, with counts (and any listed problems) in `json_properties`. Egeria's
+    `proposedTemplate` has no field here on purpose: a reader takes any annotation that has it as a proposed layout."""
+    annotation_type: AnnotationType = field(default=AnnotationType.DIRECTORY_STRUCTURE, init=False)
+    conformance_score: int | None = None
 
 
 @dataclass
@@ -516,6 +535,14 @@ ANNOTATION_TYPES_REGISTRY = [
         "python_class": "ResourceProfileLogAnnotation",
     },
     {
+        "type": "DirectoryStructureAnnotation",
+        "display_name": "Directory Structure",
+        "description": "Represents how far a folder follows a layout: a score, with the counts and any listed problems.",
+        "properties": ["conformance_score (int)"],
+        "egeria_type": "DirectoryStructureAnnotationProperties",
+        "python_class": "DirectoryStructureAnnotation",
+    },
+    {
         "type": "ClassificationAnnotation",
         "display_name": "Classification",
         "description": "Represents categorization or labels assigned to a resource (e.g. language name, framework/technology detected, project type, file format, etc.).",
@@ -540,6 +567,14 @@ ANNOTATION_TYPES_REGISTRY = [
         "properties": ["candidate_data_class_names (list[str])"],
         "egeria_type": "DataClassAnnotationProperties",
         "python_class": "DataClassAnnotation",
+    },
+    {
+        "type": "SemanticAnnotation",
+        "display_name": "Glossary Term",
+        "description": "Represents a glossary term a person confirmed for a column of a file.",
+        "properties": ["candidate_glossary_term_guids (list[str])"],
+        "egeria_type": "SemanticAnnotationProperties",
+        "python_class": "SemanticAnnotation",
     },
     {
         "type": "QualityScoreAnnotation",

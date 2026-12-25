@@ -359,7 +359,7 @@ def test_a_repeat_publish_does_not_mistake_the_stored_database_guid_for_the_serv
     s._warn_if_database_has_no_connection = lambda *a, **k: None
     created = []
     s._create_postgres_element_from_template = lambda tech, ph: (created.append(tech) or "x")
-    res = s._catalog_and_survey(ent, "u", "p", registry=None, survey_after_catalog=False)
+    res = s._catalog_and_survey(ent, registry=None, survey_after_catalog=False)
     assert res["database_guid"] == "db-guid-0000" and res["server_guid"] == "server-guid-0000"
     assert created == []
 
@@ -432,7 +432,21 @@ def test_a_three_target_list_parses_all_three_and_the_guard_matches_the_right_on
     db = DatabaseEntity(slug="x", display_name="x", db_type="postgresql", host="h", port=1, database_name="scratch_cat_test5")
     assert [t.element_guid for t in cc._targets_for(ts, "el-1", db, "leave_clean")] == ["el-1"]
     assert cc._targets_for(ts, "el-9", db, "nothing") == []
-    assert [t.element_guid for t in cc._targets_for(ts, "el-9", db, "leave_term")] == ["el-2"]      # by the target's own name
+    assert cc._targets_for(ts, "el-9", db, "leave_term") == []            # the same name on another element is another schema
+    unnamed = [gw.CatalogTarget("rel-7", "", "scratch_cat_test5.leave_term")]
+    assert cc._targets_for(unnamed, "el-9", db, "leave_term") == unnamed  # listed with no GUID: its name decides
+
+
+def test_a_same_named_database_on_another_server_is_not_taken_for_this_one(world, fake):
+    """Live check: a second database of the same name was never attached, because the first one's target has its name."""
+    e = entity(world)
+    other = fake.add_element(f"PostgreSQL Relational Database Schema::other-host:5432::{e.database_name}.sales",
+                             "DeployedDatabaseSchema")
+    fake.targets.append(gw.CatalogTarget("t-other", other, f"{e.database_name}.sales"))
+    _catalogue(world, fake, "sales", refresh=False)
+    mine = [t for t in fake.targets if t.element_guid != other]
+    assert len(mine) == 1 and fake.elements[mine[0].element_guid]["qn"] == cc.schema_qn(e, "sales")
+    assert [t.relationship_guid for t in fake.targets if t.element_guid == other] == ["t-other"], "the other one is untouched"
 
 
 # ── D-E: the server by EXACT qualifiedName; none or several is an error, never a guess ────────
@@ -442,7 +456,7 @@ def _publish(real, matches):
     g._clients["surveyor"] = MagicMock()
     g._clients["surveyor"].catalog_and_survey.return_value = {"server_guid": "dbguid", "database_guid": "dbguid"}
     c["MetadataExpert"].find_metadata_elements_with_string.return_value = matches
-    return g.publish_database(ent, "u", "p")
+    return g.publish_database(ent)
 
 
 SERVER_QN = "PostgreSQL Server::host.docker.internal:5442"

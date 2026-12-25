@@ -33,6 +33,8 @@ import pytest
 pytestmark = pytest.mark.usefixtures("signed_in_caller")
 
 EXPECTED = Path(__file__).parent / "fixtures" / "reach_bytes_base_7f7b96c9.json"
+#: One declared change of words: the page's one Publish sends the confirmed data classes (Send is gone, 2026-12-22) and links them (2026-12-23).
+STAYS_CHANGED = ("go to Egeria only when you press Send.", "go to Egeria with the page's next Publish, on Describe, and are linked to their column once Egeria lists it.")
 SUMMARY_KEYS_ADDED = ("reach_mode", "reach_host", "mount_kind", "copied_at", "copy_source", "lab_no_egeria")
 REACH_KEYS_ADDED = ("provenance",)
 #: A never-surveyed row's counts: null now, 0 on main (review of #1204). Asserted null, then compared as main's 0.
@@ -209,7 +211,8 @@ STEP_VERSIONS_BUMPED = {"trellis-step-fs-activity 0.3.0": "trellis-step-fs-activ
                         "trellis-step-fs-duplicates 0.3.0": "trellis-step-fs-duplicates 0.1.1",
                         "trellis-step-fs-permissions 0.2.0": "trellis-step-fs-permissions 0.1.1",
                         # A layout that does not start at the folder is not scored: the step's version, and its description.
-                        "trellis-step-fs-layout-conformance 0.4.1": "trellis-step-fs-layout-conformance 0.3.0",
+                        "trellis-step-fs-layout-conformance 0.4.2": "trellis-step-fs-layout-conformance 0.3.0",
+                        "Opens no file, and running it publishes nothing. With no profile": "Opens no file and publishes no name. With no profile",
                         "never scored, and a layout that does not start at this folder is not checked here.": "never scored."}
 
 
@@ -219,7 +222,7 @@ def test_nothing_recorded_renders_the_bytes_main_rendered(rendered):
         recorded = Path(tempfile.gettempdir()) / EXPECTED.name
         recorded.write_text(json.dumps(rendered, indent=1, sort_keys=True) + "\n")       # recorded host-free
         pytest.skip(f"recorded {recorded} ({len(rendered)} answers): this is the base run")
-    expected = {k: _host_free(k, v, live=False) for k, v in json.loads(EXPECTED.read_text()).items()}
+    expected = {k: _host_free(k, v, live=False) for k, v in json.loads(EXPECTED.read_text().replace(*STAYS_CHANGED)).items()}
     assert sorted(rendered) == sorted(expected)
     for key, base in expected.items():
         now = rendered[key]

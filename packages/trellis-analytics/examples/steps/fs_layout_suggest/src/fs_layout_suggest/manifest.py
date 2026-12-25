@@ -46,7 +46,7 @@ MANIFEST = StepManifest(
                           "reads, so there were no names to suggest from."),
             not_permitted="Not permitted: the walk could not list these folders, so their names are not held.",
             not_applicable="Not applicable: layout suggestions are made for file systems only.",
-            nothing_found=("Suggested from names: no profile fits these names (generic hides build output only), or "
+            nothing_found=("Suggested from names: the names here do not suggest any known layout, or "
                            "the newest walk holds no files.")),
         extents=[ExtentDeclaration(
             name="layout_suggestions",

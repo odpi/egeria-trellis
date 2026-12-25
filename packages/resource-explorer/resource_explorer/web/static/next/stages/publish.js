@@ -31,12 +31,15 @@ import {
 } from '/static/re-api.js';
 import { mountArchitecturePublish } from '/static/next/stages/architecture-publish.js';
 import { commitStateLineHtml } from '/static/next/stages/curate-scope.js';
+import { matchAgainHtml } from '/static/next/stages/match-again.js';
+import { followPress, findRunningPublish, pressLineOf, detailOf, QUEUE_WORDS } from '/static/next/fs-press-queue.js';
 import { setTabSummary } from '/static/next/stages/curate-tabs.js';
 import { holdPress, onePublishOn, runAfterReport, sequenceRunning, startOnePublish, followOnePublish,
-  findRunningOnePublish } from '/static/next/stages/one-publish.js';
+  findRunningOnePublish, someoneElses } from '/static/next/stages/one-publish.js';
 import {
   state, esc, $, ensureRailShowing, copyAsEvidence, openCurrentInvestigationStage, openCurate,
 } from '/static/next/app.js';
+import { detailsLink } from '/static/next/details-link.js';
 
 /** The sentence a first press shows when no Egeria project answers (brief PI-006). */
 export const NO_PROJECT_SENTENCE =
@@ -98,7 +101,7 @@ function bindCopy(root) {
 }
 
 /** The full Egeria sentence, one gesture away. */
-const detailsHtml = (full) => `<details class="inline"><summary class="inline cursor-pointer text-ink-muted underline">details</summary>
+const detailsHtml = (full) => `<details class="inline">${detailsLink()}
     <span class="block max-w-[70ch] whitespace-pre-wrap text-provenance text-ink-muted" data-egeria-sentence>${esc(full)}</span></details>`;
 
 /** A sentence from Egeria: the first sentence shown, the rest one gesture away. */
@@ -158,7 +161,7 @@ const annotationRowHtml = (a) => `<li class="py-[2px] text-caveat" data-annotati
   ${a.confidence != null ? `<span class="tnum text-provenance text-ink-muted">· confidence ${esc(a.confidence)}</span>` : ''}
   ${a.analysis_step ? `<span class="text-provenance text-ink-muted">· ${esc(a.analysis_step)}</span>` : ''}
   ${a.content_status === 'DRAFT' ? '<span class="text-provenance text-ink-muted">· draft proposal</span>' : ''}
-  ${a.explanation ? `<details class="inline"><summary class="inline cursor-pointer text-ink-muted underline">why</summary>
+  ${a.explanation ? `<details class="inline">${detailsLink('why')}
     <span class="block max-w-[70ch] whitespace-pre-wrap text-provenance text-ink-muted">${esc(a.explanation)}</span></details>` : ''}
 </li>`;
 
@@ -429,7 +432,13 @@ function newerHtml(s) {
 export function goesOutHtml(s) {
   const g = (s && s.goes_out) || null;
   const parts = [];
-  if (s && s.survey && s.survey.exists) parts.push(goesItem('data-goes-out="report"', 'report', 'saved', 'will publish'));
+  if (s && s.survey && s.survey.exists) {
+    // A file system's server says whether Egeria holds this survey's report; the others have only "will publish".
+    const word = s.survey.word || 'will publish';
+    parts.push(s.survey.sends === false
+      ? `<span class="mr-s2 inline-block" data-goes-out="report"><span class="text-ink">report</span> ${cue(s.survey.state === 'unread' ? 'partial' : 'measured', word)}</span>`
+      : goesItem('data-goes-out="report"', 'report', 'saved', word));
+  }
   if (!g) {
     return `<div class="mt-[2px] text-provenance" data-publish-goes-out>${parts.join('')}<span class="text-ink-muted">tags, group and feedback: sign in to see what your press sends</span></div>`;
   }
@@ -438,6 +447,21 @@ export function goesOutHtml(s) {
   (g.doc_sources || []).forEach((d) => parts.push(goesItem(`data-goes-out="doc:${esc(d.id ?? d.url)}"`, `doc ${d.label}`, 'saved', d.word)));
   (g.feedback || []).forEach((i) => parts.push(goesItem(`data-goes-out="${esc(i.kind)}:${esc(i.id)}"`,
     i.kind === 'rating' ? 'your rating' : 'your note', i.state, i.word)));
+  if (g.data_values && g.data_values.count) {
+    const n = g.data_values.count;
+    parts.push(goesItem('data-goes-out="data_values"', `${n} data-class match${n === 1 ? '' : 'es'}`, 'saved', g.data_values.word));
+  }
+  if (g.glossary_terms && g.glossary_terms.count) {
+    const n = g.glossary_terms.count;
+    parts.push(goesItem('data-goes-out="glossary_terms"', `${n} glossary term${n === 1 ? '' : 's'}`, 'saved', g.glossary_terms.word));
+  }
+  if (g.columns) {
+    parts.push(`<span class="mr-s2 inline-block text-ink-muted" data-goes-out="columns">${esc(g.columns.words)}</span>`);
+  }
+  if (g.match_again) {
+    const n = g.match_again.count;
+    parts.push(goesItem('data-goes-out="match_again"', `${n} data-class match${n === 1 ? '' : 'es'}`, 'saved', g.match_again.words), matchAgainHtml(g.match_again.words));
+  }
   // A database's stored column-profile verdicts ride in the report (DESIGN-PUBLISHING-COLUMN-VERDICTS.md §1).
   if (g.verdicts && g.verdicts.state === 'stored') {
     parts.push(goesItem('data-goes-out="verdicts"', 'data-class verdicts', 'saved', g.verdicts.word));
@@ -538,9 +562,9 @@ export function pressDetailsHtml(out) {
   const sent = (out && out.sent) || {};
   const lines = [`report · ${out && out.ok === false ? `failed at ${out.stage || 'publish'}` : 'published'}${out && out.report_guid ? ` · ${out.report_guid}` : ''}`];
   if (sent.skipped) lines.push(`rest · ${sent.skipped}`);
-  if (sent.findable) lines.push(`tags and group · ${sent.findable.error || `${sent.findable.queued} queued`}`);
+  if (sent.findable) lines.push(`tags and group · ${sent.findable.error || `${sent.findable.sent || 0} sent`}`);
   if (sent.doc_sources) lines.push(`documentation sources · ${sent.doc_sources.error || `${sent.doc_sources.published} published`}`);
-  if (sent.feedback) lines.push(`your feedback · ${sent.feedback.error || sent.feedback.refused || `${sent.feedback.queued} sent`}${(sent.feedback.not_permitted || []).length ? ` · ${sent.feedback.not_permitted.length} not permitted` : ''}${(sent.feedback.unread || []).length ? ` · ${sent.feedback.unread.length} not sent (couldn't check access)` : ''}`);
+  if (sent.feedback) lines.push(`your feedback · ${sent.feedback.error || sent.feedback.refused || `${sent.feedback.queued - (sent.feedback.failed || []).length} sent`}${(sent.feedback.not_permitted || []).length ? ` · ${sent.feedback.not_permitted.length} not permitted` : ''}${(sent.feedback.unread || []).length ? ` · ${sent.feedback.unread.length} not sent (couldn't check access)` : ''}`);
   return `<details class="mt-s1" data-publish-details><summary class="cursor-pointer text-provenance text-ink-muted">details ▸</summary>
     <ul class="m-0 list-none p-0 font-mono text-provenance text-ink-muted">${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></details>`;
 }
@@ -626,17 +650,21 @@ export async function renderPublishBand(el, slug, entityType) {
 /** Placeholder words for the file system's Publish; one table so the designer's words replace them in one place. */
 export const FS_PUBLISH_WORDS = {
   reading: 'Reading what Egeria holds…',
-  notAttached: 'root folder not attached',
+  notAttached: 'not in Egeria yet · Publish adds it',
+  notAttachedFailed: 'not in Egeria · the last Publish did not finish',
   attached: 'root folder attached',
   held: 'root folder: GUID held · not read back yet',
-  notConfirmed: 'root folder not confirmed',
-  // C3: one name per action. This button attaches the root folder and does nothing else; the measures go with
-  // "Publish chosen measures" (the table above, and the Survey card).
-  button: 'Attach root folder',
-  buttonAttached: 'Root folder attached · confirm',
-  idle: 'attaches the root folder only',
+  notConfirmed: 'could not confirm that Egeria holds the root folder',
+  // The page's one Publish: the root folder, the survey report with its chosen measures, the confirmed data classes,
+  // then what is saved on the page (tags and group, documentation sources, your own rating and notes).
+  button: 'Publish',
+  buttonAttached: 'Publish again',
+  idle: 'attaches the root folder, then sends the survey report with every result you have not kept here, and everything listed here',
   signIn: 'sign in to publish — it needs an author',
   confirmed: 'root folder confirmed',
+  leave: 'you can leave this page: the publish goes on, and Activity shows it',
+  // Someone else's Publish, followed on this page: never said as this person's own.
+  others: (who, words) => `${who}'s Publish: ${words} · your own rating and notes go only with your own Publish`,
 };
 
 /** The state line from the server's re-derived root-folder view (the newest proof row). Never from a click. */
@@ -648,13 +676,14 @@ export function readBackWhen(iso, now = new Date()) {
   return day === now.toISOString().slice(0, 10) ? t : `${day} ${t}`;
 }
 
-export function fsRootStateHtml(v) {
+export function fsRootStateHtml(v, failed = '') {
   if (!v) return `<span data-fs-root="unknown">${cue('no_access', 'root folder state not read')}</span>`;
   if (v.state === 'attached') {
     const at = readBackWhen(v.read_back_at);
     return `<span data-fs-root="attached">${cue('measured', FS_PUBLISH_WORDS.attached)}
       ${at ? `<span class="text-provenance text-ink-muted" data-publish-read-back>· read back ${esc(at)}</span>` : ''}
-      <span class="text-provenance text-ink-muted">· asset</span> ${guidHtml(v.guid)}</span>`;
+      <span class="text-provenance text-ink-muted">· asset</span> ${guidHtml(v.guid)}${
+  v.note ? `<span class="mt-s1 block text-provenance text-ink-muted" data-fs-root-note>${esc(v.note)}</span>` : ''}</span>`;
   }
   if (v.state === 'not_confirmed') {
     return `<span data-fs-root="not_confirmed">${cue('partial', FS_PUBLISH_WORDS.notConfirmed, v.why || '')}
@@ -666,18 +695,18 @@ export function fsRootStateHtml(v) {
     return `<span data-fs-root="held">${cue('partial', FS_PUBLISH_WORDS.held)}
       <span class="text-provenance text-ink-muted">· asset</span> ${guidHtml(v.guid)}</span>`;
   }
-  return `<span data-fs-root="not_attached">${cue('unrun', FS_PUBLISH_WORDS.notAttached)}</span>`;
+  return `<span data-fs-root="not_attached">${failed ? cue('error', FS_PUBLISH_WORDS.notAttachedFailed) : cue('unrun', FS_PUBLISH_WORDS.notAttached)}</span>`;
 }
 
 /** T71-6 S2: the band's publish press goes on Describe's summary line. The line draws its own button that presses
  *  this one (the same handler and request); this one stays in the band, hidden, so its wiring and feedback words are
  *  unchanged. Only where the tab has a summary line: without the tabs the band keeps its press in view. */
-export function liftPress(bandEl, selector, busy = false) {
+export function liftPress(bandEl, selector, busy = false, { keep = false } = {}) {
   const panel = bandEl && bandEl.closest && bandEl.closest('[data-curate-tab-panel]');
   if (!panel || !panel.querySelector('[data-curate-tab-summary]')) return;
   const b = bandEl.querySelector(selector);
   if (!b) { setTabSummary('curate_describe', 'press', null); return; }
-  b.hidden = true;
+  b.hidden = !keep;                                  // `keep`: the same press in both places, one handler
   const copy = () => setTabSummary('curate_describe', 'press', { target: selector, label: b.textContent.trim(), disabled: !!b.disabled || busy, title: b.title || '' });
   copy();
   // The band's handlers disable and relabel this button while a publish or a re-survey runs, without a redraw. The
@@ -688,19 +717,22 @@ export function liftPress(bandEl, selector, busy = false) {
 }
 
 /** The Describe summary line's state for a file system (T71-6 S1): the same words the band's state line leads with. */
-export function fsSummaryWords(v) {
+export function fsSummaryWords(v, failed = '') {
   if (!v) return 'root folder state not read';
   return { attached: FS_PUBLISH_WORDS.attached, not_confirmed: FS_PUBLISH_WORDS.notConfirmed, held: FS_PUBLISH_WORDS.held }[v.state]
-    || FS_PUBLISH_WORDS.notAttached;
+    || (failed ? FS_PUBLISH_WORDS.notAttachedFailed : FS_PUBLISH_WORDS.notAttached);
 }
 
-/** The file system's Publish band: ONE control, which at this step attaches the root folder only. The state on
+/** The file system's Publish band: ONE control, which attaches the root folder and sends what is listed. The state on
  *  screen is the server's re-derived view of the proof row; "confirmed" appears only when the re-read says
  *  `attached` (a read-back of the folder by GUID matched). Never throws into the pane. */
+/** The last Publish of each file system that failed, until one succeeds: the page can be left and opened again. */
+const fsFailures = new Map();
+
 export async function renderPublishFilesystem(el, slug) {
   const signedIn = !!whoAmI();
-  let lastFailure = '';
   el.innerHTML = `${head}<div class="text-caveat" data-publish-status data-fs-root-host>${FS_PUBLISH_WORDS.reading}</div>
+    <div class="text-caveat" data-fs-goes-out></div>
     <div class="mt-s2 flex flex-wrap items-baseline gap-s3">
       ${button(`data-fs-publish-go title="${esc(FS_PUBLISH_WORDS.idle)}"`, FS_PUBLISH_WORDS.button, { disabled: !signedIn })}
       <span data-publish-feedback class="text-provenance text-ink-muted" title="${esc(FS_PUBLISH_WORDS.idle)}">${esc(signedIn ? FS_PUBLISH_WORDS.idle : FS_PUBLISH_WORDS.signIn)}</span></div>
@@ -710,14 +742,21 @@ export async function renderPublishFilesystem(el, slug) {
   const feedback = el.querySelector('[data-publish-feedback]');
   let reportsMounted = false;
 
+  /** What the press is doing, beside BOTH buttons: this band's and the one on the summary line. */
+  const say = (html) => {
+    feedback.innerHTML = html;
+    setTabSummary('curate_describe', 'sequence', feedback.textContent.replace(/\s+/g, ' ').trim());
+  };
   const draw = (v) => {
+    const lastFailure = fsFailures.get(slug) || '';
     go.textContent = v && v.state === 'attached' ? FS_PUBLISH_WORDS.buttonAttached : FS_PUBLISH_WORDS.button;
-    host.innerHTML = fsRootStateHtml(v);
-    setTabSummary('curate_describe', 'state', fsSummaryWords(v));
-    liftPress(el, '[data-fs-publish-go]');
+    host.innerHTML = fsRootStateHtml(v, lastFailure);
+    el.querySelector('[data-fs-goes-out]').innerHTML = v ? goesOutHtml(v) : '';
+    setTabSummary('curate_describe', 'state', fsSummaryWords(v, lastFailure));
+    liftPress(el, '[data-fs-publish-go]', false, { keep: true });
     bindCopy(host);
     // A failure stays on screen until a press succeeds (a pop-up disappears).
-    if (lastFailure) feedback.innerHTML = cue('error', lastFailure);
+    if (lastFailure) say(cue(/^not permitted/.test(lastFailure) ? 'no_access' : 'error', lastFailure));
     // Reports are listed from the GUID RE holds: proven (attached) or held by the survey path (not read back yet).
     if (!reportsMounted || !v || v.state === 'attached' || v.state === 'held') {
       reportsMounted = true;
@@ -731,36 +770,67 @@ export async function renderPublishFilesystem(el, slug) {
   draw(await read());
   if (stale(el, slug)) return;
 
-  go.addEventListener('click', async () => {
+  /** Follow the queued run to its end: what it sent, from its own row. The page can be left; the run goes on. */
+  const follow = async (activityId) => {
+    const { entry, unclaimed } = await followPress(activityId, { onTick: (e) => {
+      if (stale(el, slug) || !['queued', 'pending', 'running'].includes(String(e.status || ''))) return;
+      say(cue('running', pressLineOf(e)));
+      feedback.title = FS_PUBLISH_WORDS.leave;
+    } });
+    if (unclaimed) throw new Error(QUEUE_WORDS.unclaimed);
+    const d = detailOf(entry);
+    const status = String((entry && entry.status) || '');
+    if (status !== 'ok') throw new Error(d.error || (entry && entry.summary) || 'it did not finish');
+    return d;
+  };
+
+  const publish = async (send, someoneElse = '') => {
     if (go.dataset.pending || go.disabled) return;                  // a second press is ignored
     go.dataset.pending = '1';
     go.disabled = true;
     const idle = go.textContent;
     go.textContent = `${idle} …`;
-    feedback.innerHTML = cue('running', PUBLISH_RUNNING_WORDS);
+    say(cue('running', PUBLISH_RUNNING_WORDS));
     let failed = '';
+    let out = null;
     try {
-      await attachFilesystemRoot(slug);
+      out = await send();
+      if (out && out.activity_id) out = await follow(out.activity_id);     // queued, or one already going
     } catch (err) {
       failed = err.status === 403 ? `not permitted · ${err.message}` : `not published · ${err.message}`;
     }
     // The word follows the RE-READ proof row, never the press.
     const v = await read();
     if (stale(el, slug)) return;
-    lastFailure = failed;
+    // Someone else's Publish says nothing about this person's own last one.
+    if (!someoneElse) {
+      const part = failed || ((out && out.sent_failures) || []).length ? failed || `not all sent · ${out.sent_words}` : '';
+      if (part) fsFailures.set(slug, part); else fsFailures.delete(slug);
+    }
     go.disabled = false; go.textContent = idle; delete go.dataset.pending;
     draw(v);
     feedback.title = FS_PUBLISH_WORDS.idle;
-    if (failed) {
+    if (someoneElse) {
+      say(cue('partial', FS_PUBLISH_WORDS.others(someoneElse, failed || (out && out.sent_words) || 'finished')));
+    } else if (failed) {
       showPublishFailure(el.ownerDocument, [{ what: 'root folder', word: failed }], () => go.click());
-      feedback.innerHTML = cue(/^not permitted/.test(failed) ? 'no_access' : 'error', failed);
+      say(cue(/^not permitted/.test(failed) ? 'no_access' : 'error', failed));
     } else if (v && v.state === 'attached') {
-      feedback.innerHTML = cue('measured', `${FS_PUBLISH_WORDS.confirmed}${readBackWhen(v.read_back_at) ? ` · read back ${readBackWhen(v.read_back_at)}` : ''}`);
+      const notSent = (out && out.sent_failures) || [];
+      say(cue('measured', `${FS_PUBLISH_WORDS.confirmed}${readBackWhen(v.read_back_at) ? ` · read back ${readBackWhen(v.read_back_at)}` : ''}`)
+        + (out && out.sent_words ? ` <span data-fs-sent>${cue(notSent.length ? 'partial' : 'measured', out.sent_words)}</span>` : ''));
+      if (notSent.length) showPublishFailure(el.ownerDocument, notSent, () => go.click());
     } else {
-      feedback.innerHTML = cue('partial', 'not confirmed', (v && v.why) || '');
+      say(cue('partial', 'not confirmed', (v && v.why) || ''));
     }
     el.ownerDocument.dispatchEvent(new CustomEvent('re:published', { detail: { slug } }));
-  });
+  };
+  go.addEventListener('click', () => publish(() => attachFilesystemRoot(slug, { sendSavedItems: true })));
+  // Already going (the page was left, or it was pressed elsewhere): shown and followed, never started again.
+  let going = null;
+  try { going = await findRunningPublish(slug); } catch (_) { going = null; }
+  const by = going ? String(detailOf(going).by || '') : '';
+  if (going && !stale(el, slug)) publish(async () => ({ activity_id: going.id }), by && by !== whoAmI() ? by : '');
 }
 
 /** A database's publish band on the Curate tabs (Brief S2). `hosts` = { describe, contents }.
@@ -888,14 +958,15 @@ export function renderPublishRepo(hosts, slug) {
       g2.querySelector('[data-publish-gate-goto]').addEventListener('click', () => openCurate({ tab: 'curate_contents' }));
     };
     /** T71-6 S3b: follow the one Publish's server run to its end, then re-read what it wrote, as the press did. */
-    const followServer = (activityId, fromRow = false) => followOnePublish(slug, activityId, {
+    const followServer = (activityId, fromRow = false, whose = '') => followOnePublish(slug, activityId, {
       doc: dEl.ownerDocument,
+      whose,
       onEnd: async ({ detail, words, failed }) => {
-        if (detail.report_gate === 'context_required') { await drawGate(); return; }
+        if (!whose && detail.report_gate === 'context_required') { await drawGate(); return; }
         let st = null;
         try { st = await reread(); } catch { /* the line says what happened */ }
         dEl.ownerDocument.dispatchEvent(new CustomEvent('re:published', { detail: { slug } }));
-        if (failed) {
+        if (failed && !whose) {                 // someone else's failure is said on the line; its retry is theirs
           const parts = detail.parts || {};
           const items = ((parts.report && parts.report.failures) || []).map((w) => ({ what: 'publish', word: w }));
           const fp = detail.failed_part;
@@ -911,7 +982,7 @@ export function renderPublishRepo(hosts, slug) {
         if (!row || sequenceRunning(slug) || !dEl.isConnected) return;
         const g = dEl.querySelector('[data-publish-go]');
         if (g) { g.dataset.pending = '1'; g.disabled = true; }
-        followServer(row.id);
+        followServer(row.id, false, someoneElses(row, whoAmI()));
       }).catch(() => { /* nothing running is found on the next draw */ });
     }
     const press = async (withoutProject, fromRow = false) => {
@@ -929,11 +1000,14 @@ export function renderPublishRepo(hosts, slug) {
       feedback.title = PUBLISH_SENTENCE;
       gate.innerHTML = '';
       if (fromRow) tellRow(cue('running', 'publishing'));
+      let asked = false;                        // the one Publish was asked for and not answered yet
       try {
         if (sequence) {
           // T71-6 S3b: the three parts run on the server; this page only follows. `not_queued`: this Resource Explorer
           // cannot keep the session for a queued run, so the page runs them, as before, and says leaving stops them.
+          asked = true;
           const started = await startOnePublish(slug, { withoutProject });
+          asked = false;
           if (started && started.status !== 'not_queued' && started.activity_id) {
             await followServer(started.activity_id, fromRow);
             return;
@@ -968,6 +1042,14 @@ export function renderPublishRepo(hosts, slug) {
         }
         try { await reread(); } catch { /* the failure below is what matters */ }
         dEl.ownerDocument.dispatchEvent(new CustomEvent('re:published', { detail: { slug } }));
+        if (asked && err.status === 409) {
+          // Another person's Publish is going: this one was not sent, and nothing of it ran.
+          const f = dEl.querySelector('[data-publish-feedback]');
+          if (f) f.innerHTML = cue('partial', err.message);
+          if (fromRow) tellRow(cue('partial', 'not sent', err.message));
+          if (!sequenceRunning(slug)) { setTabSummary('curate_describe', 'sequence', err.message); holdPress(false); }
+          return;
+        }
         if (err.status !== 409) {
           // A failure is a pop-up (owner, 2026-10-11) AND a persistent cue below (a pop-up disappears).
           showPublishFailure(dEl.ownerDocument, [{ what: 'publish', word: err.status === 403 ? `not permitted · ${err.message}` : `not published · ${err.message}` }],

@@ -396,6 +396,15 @@ test('the content header lost hide and remove and kept name, provenance and the 
   }
 });
 
+test('a database only Egeria has surveyed says both facts', async () => {
+  const ctx = await setUp('db');
+  ctx.app.state.databases.find((d) => d.slug === 'alpha').egeria_surveyed_at = new Date().toISOString();
+  const host = ctx.document.createElement('div');
+  host.innerHTML = ctx.app.resourceHeaderHtml('alpha');
+  assert.match(text(host), /surveyed by Egeria .* · not surveyed by Resource Explorer/);
+  assert.doesNotMatch(text(host), /never surveyed/);
+});
+
 test('on every stage the content pane shows no hide or remove control, and the pill (where a header is drawn) is still there', async () => {
   const ctx = await setUp('db');
   const d = ctx.document;

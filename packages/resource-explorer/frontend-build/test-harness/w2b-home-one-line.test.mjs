@@ -3,7 +3,7 @@
  *  Real start-view.js against a jsdom DOM; only fetch is stubbed.
  *  - List is the default view; a person who chose Cards keeps it;
  *  - each resource says in ONE line why it needs you (a fixed order: failed > stale > not matched > not published > no
- *    description), with "+N more", and has exactly ONE primary press; the rest is behind "more";
+ *    description), and has exactly ONE primary press; the rest is behind "more";
  *  - "Up to date" is a state, never a button; a stale resource's press is never Publish;
  *  - "no owner recorded" is said once for the page; the kind and disposition filters are folded; a chip's hidden
  *    resources are said in words;
@@ -98,12 +98,12 @@ test('every resource row has exactly one primary press, and no button reads "Up 
   assert.equal(cardOf(host, 'repo/fresh').querySelector('[data-start-reason]'), null, 'nothing needs you: no reason line');
 });
 
-test('one reason line, in the fixed order, with "+N more"; the rest is behind "more"', async () => {
+test('one reason line, in the fixed order; the rest is behind "N more reasons"', async () => {
   const { host } = await mount();
   const reason = (k) => cardOf(host, k).querySelector('[data-start-reason]');
   // failed > stale: the failure is the line, and the press is the next action (K-5), never said twice.
   assert.equal(reason('filesystem/failed').dataset.startReason, 'failed');
-  assert.equal(text(reason('filesystem/failed')), 'Profile data files did not finish +2 more');
+  assert.equal(text(reason('filesystem/failed')), 'Profile data files did not finish');
   assert.equal(cardOf(host, 'filesystem/failed').querySelector('[data-start-next]'), null);
   const fold = cardOf(host, 'filesystem/failed').querySelector('details[data-start-more]');
   assert.ok(fold && !fold.open, '"more" is closed until asked');
@@ -111,9 +111,9 @@ test('one reason line, in the fixed order, with "+N more"; the rest is behind "m
   // W2c H6: the workbench is a small link under the press, not in the fold.
   assert.ok(!fold.querySelector('[data-start-open]') && cardOf(host, 'filesystem/failed').querySelector('[data-start-press-links] [data-start-open]'));
   // stale > not published > no description.
-  assert.equal(text(reason('db/stale')), 'stale: surveyed 45 days ago +2 more');
+  assert.equal(text(reason('db/stale')), 'stale: surveyed 45 days ago');
   // not matched > not published.
-  assert.equal(text(reason('filesystem/unmatched')), 'data classes not matched yet +1 more');
+  assert.equal(text(reason('filesystem/unmatched')), 'data classes not matched yet');
   const sv = await import('/static/next/start-view.js');
   assert.deepEqual(sv.cardReasons(CARDS['db/stale']).map((r) => r.kind), ['stale', 'not_published', 'no_description']);
 });

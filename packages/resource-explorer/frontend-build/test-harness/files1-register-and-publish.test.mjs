@@ -23,7 +23,7 @@ const ROUTE_MODEL_KEYS = ['canonical_mount_point', 'description', 'display_name'
 
 function makeBackend({
   existing = [], mountState = 'readable', registerError = null, rootStates = [{ state: 'not_attached' }],
-  attach = null,
+  attach = null, activity = null,
 } = {}) {
   const calls = [];
   const rows = [...existing];
@@ -55,6 +55,7 @@ function makeBackend({
       if (attach) return attach(err, ok);
       return ok({ state: 'attached' });
     }
+    if (activity && u.startsWith('/api/activity/')) return ok(u.includes('?') ? activity.running || [] : activity.entries.length > 1 ? activity.entries.shift() : activity.entries[0]);
     if (u.startsWith('/api/projects/groups')) return ok([{ slug: 'g1', display_name: 'Group one' }]);
     if (u.includes('/egeria-surveys')) return ok([]);
     return ok(u.includes('/projects/') || u.includes('/databases/') || u.includes('/filesystems/') ? [] : {});
@@ -215,7 +216,7 @@ test('Publish for a file system: not attached until a read-back says so, then co
     rootStates: [{ state: 'not_attached' },
       { state: 'attached', guid: GUID, read_back_at: `${new Date().toISOString().slice(0, 10)}T14:05:09`, by: 'dan', why: '' }],
   });
-  assert.match(text(host), /root folder not attached/);
+  assert.match(text(host), /not in Egeria yet · Publish adds it/);
   assert.equal(host.querySelectorAll('[data-fs-publish-go]').length, 1, 'ONE publish control');
   assert.doesNotMatch(text(host), /no publish control here yet/);
   host.querySelector('[data-fs-publish-go]').click();
@@ -237,15 +238,41 @@ test('"confirmed" never comes from the press: a 200 whose re-read is still not a
   await tick(80);
   assert.doesNotMatch(text(host.querySelector('[data-publish-feedback]')), /confirmed · /);
   assert.match(text(host.querySelector('[data-publish-feedback]')), /not confirmed/);
-  assert.match(text(host.querySelector('[data-fs-root]')), /root folder not confirmed/);
+  assert.match(text(host.querySelector('[data-fs-root]')), /could not confirm that Egeria holds the root folder/);
   assert.match(text(host.querySelector('[data-fs-root]')), /different element/);
 });
 
-test('the Publish words promise the root folder only, not tags, group or feedback', async () => {
-  const { host } = await publishBand({});
-  const words = text(host);
-  assert.match(words, /attaches the root folder only/);
-  assert.doesNotMatch(words, /tags|group|feedback/i);
+const GOES = { findable: [{ kind: 'tag', name: 'sales', label: 'Sales', state: 'not_sent', word: 'saved · will publish' }],
+  feedback: [{ kind: 'note', id: 'n1', state: 'saved', word: 'saved · will publish' }], doc_sources: [], verdicts: null, waiting_for_others: 2, count: 2 };
+
+test('the file system Publish lists what will go before the press, from the server', async () => {
+  const { host } = await publishBand({ rootStates: [{ state: 'not_attached', goes_out: GOES }] });
+  assert.match(text(host), /attaches the root folder, then sends the survey report with every result you have not kept here, and everything listed here/);
+  const list = text(host.querySelector('[data-publish-goes-out]'));
+  assert.match(list, /tag Sales .*saved · will publish/);
+  assert.match(list, /your note .*saved · will publish/);
+  assert.match(list, /2 from others · waiting for them/);
+  const more = await publishBand({ rootStates: [{ state: 'not_attached', survey: { exists: true },
+    goes_out: { ...GOES, data_values: { count: 2, word: 'saved · will publish' } } }] });
+  const all = text(more.host.querySelector('[data-publish-goes-out]'));
+  assert.match(all, /report .*will publish/);
+  assert.match(all, /2 data-class matches .*saved · will publish/);
+});
+
+test('after the press: the folder is confirmed, and an item that did not go is named beside it and in the pop-up', async () => {
+  const at = `${new Date().toISOString().slice(0, 10)}T14:05:09`;
+  const { host, document } = await publishBand({
+    rootStates: [{ state: 'not_attached', goes_out: GOES }, { state: 'attached', guid: 'g', read_back_at: at, goes_out: GOES }],
+    attach: (err, ok) => ok({ state: 'attached', sent_state: 'partly sent', sent_words: 'tag sales: not permitted · no grant · your rating and notes 1 sent',
+      sent_failures: [{ what: 'tag sales', word: 'not permitted · no grant' }] }),
+  });
+  host.querySelector('[data-fs-publish-go]').click();
+  await tick(80);
+  const f = text(host.querySelector('[data-publish-feedback]'));
+  assert.match(f, /root folder confirmed/);
+  assert.match(f, /tag sales: not permitted · no grant · your rating and notes 1 sent/);
+  assert.match(text(document.querySelector('[data-publish-failure]')), /tag sales · .*not permitted · no grant/);
+  assert.equal(document.querySelector('[data-publish-failure-retry]'), null, 'a refusal is not offered a retry');
 });
 
 test('a GUID held without a read-back proof reads "GUID held · not read back yet", never "not attached", and reports are listed', async () => {
@@ -278,5 +305,113 @@ test('a failed publish is a pop-up and a cue that stays on the band', async () =
   assert.match(text(document.querySelector('[data-publish-failure]')), /Egeria is unreachable/);
   assert.match(text(host.querySelector('[data-publish-feedback]')), /not published/);
   assert.equal(host.querySelector('[data-fs-publish-go]').disabled, false, 'the press can be retried');
-  assert.match(text(host.querySelector('[data-fs-root]')), /root folder not attached/, 'nothing claims it is attached');
+  assert.match(text(host.querySelector('[data-fs-root]')), /not in Egeria · the last Publish did not finish/, 'nothing claims it is attached');
+});
+
+test('the error is still there after the page is left and opened again, and goes when a press succeeds', async () => {
+  const { renderPublishBand } = await import('/static/next/stages/publish.js');
+  let fail = true;
+  const { host, document } = await publishBand({ attach: (err, ok) => (fail ? err(500, 'Publish failed: Egeria is unreachable') : ok({})) });
+  host.querySelector('[data-fs-publish-go]').click();
+  await tick(80);
+  const again = async () => {
+    const h = document.createElement('section');
+    document.body.appendChild(h);
+    await renderPublishBand(h, 'nas', 'filesystem');
+    await tick(40);
+    return h;
+  };
+  host.remove();
+  const back = await again();
+  assert.match(text(back.querySelector('[data-publish-feedback]')), /not published · .*Egeria is unreachable/);
+  fail = false;
+  back.querySelector('[data-fs-publish-go]').click();
+  await tick(80);
+  back.remove();
+  assert.doesNotMatch(text((await again()).querySelector('[data-publish-feedback]')), /not published/);
+});
+
+test('the report line follows what the server says Egeria holds', async () => {
+  const { goesOutHtml } = await import('/static/next/stages/publish.js');
+  const line = (survey) => goesOutHtml({ survey, goes_out: {} });
+  assert.match(line({ exists: true, sends: false, state: 'there', word: 'published · nothing new to send' }), /data-cue="measured"[\s\S]*published · nothing new to send/);
+  assert.match(line({ exists: true, sends: false, state: 'unread', word: "published · couldn't check that Egeria still holds it" }), /data-cue="partial"/);
+  assert.match(line({ exists: true, sends: true, state: 'saved', word: 'will publish again · Egeria no longer holds it' }), /no longer holds it/);
+  assert.match(line({ exists: true }), /will publish/);
+});
+
+const ROW = (status, summary, detail) => ({ id: 'pub-1', status, summary, detail: JSON.stringify({ press: 'Publish', press_id: 'publish', ...detail }) });
+const DONE = ROW('ok', 'Publish · by dan · created', { stage: 'finished', sent_state: 'partly sent', sent_words: 'data classes: 1 published · tag sales: not permitted',
+  sent_failures: [{ what: 'tag sales', word: 'not permitted · no grant' }] });
+const GOING = ROW('running', 'Publish · by dan · sending the data classes', { stage: 'started' });
+
+test('a queued Publish shows how far it is, then what its own row says was sent', async () => {
+  const { host, document, calls } = await publishBand({
+    rootStates: [{ state: 'not_attached' }, { state: 'attached', guid: 'g', read_back_at: '2026-10-20T14:05:09' }],
+    attach: (err, ok) => ok({ status: 'started', press: 'publish', activity_id: 'pub-1' }), activity: { entries: [GOING, DONE] },
+  });
+  host.querySelector('[data-fs-publish-go]').click();
+  await tick(80);
+  assert.deepEqual(calls.find((c) => c.method === 'POST' && c.url.endsWith('/attach-root')).body, { send_saved_items: true, queued: true });
+  const fb = host.querySelector('[data-publish-feedback]');
+  assert.match(text(fb), /Publish · sending the data classes/);
+  assert.match(fb.title, /you can leave this page/);
+  assert.equal(host.querySelector('[data-fs-publish-go]').disabled, true);
+  await tick(1200);
+  assert.match(text(fb), /root folder confirmed.*data classes: 1 published/s);
+  assert.match(text(document.querySelector('[data-publish-failure]')), /tag sales/);
+  assert.equal(host.querySelector('[data-fs-publish-go]').disabled, false);
+});
+
+test('coming back to a Publish still going shows it and starts nothing', async () => {
+  const activity = { running: [GOING], entries: [GOING] };
+  const { host, calls } = await publishBand({ activity });
+  assert.match(text(host.querySelector('[data-publish-feedback]')), /Publish · sending the data classes/);
+  assert.equal(host.querySelector('[data-fs-publish-go]').disabled, true);
+  host.querySelector('[data-fs-publish-go]').click();
+  await tick(40);
+  assert.ok(!calls.some((c) => c.method === 'POST'), 'nothing was pressed again');
+  activity.entries = [DONE];                 // it ends, and the page says so
+  await tick(1200);
+  assert.equal(host.querySelector('[data-fs-publish-go]').disabled, false);
+});
+
+test("someone else's Publish is followed as theirs, and never said to have sent yours", async () => {
+  const theirs = (row) => ({ ...row, summary: row.summary.replace('dan', 'ann'), detail: JSON.stringify({ ...JSON.parse(row.detail), by: 'ann' }) });
+  const failed = theirs(ROW('error', 'Publish · by dan · refused', { stage: 'finished', error: 'Egeria is unreachable' }));
+  for (const [end, words] of [[theirs(DONE), /ann's Publish: data classes: 1 published/], [failed, /ann's Publish: not published · Egeria is unreachable/]]) {
+    const activity = { running: [theirs(GOING)], entries: [end] };
+    const { host, document } = await publishBand({ activity, rootStates: [{ state: 'attached', guid: 'g', read_back_at: '2026-10-20T14:05:09' }] });
+    await tick(80);
+    const fb = text(host.querySelector('[data-publish-feedback]'));
+    assert.match(fb, words);
+    assert.match(fb, /your own rating and notes go only with your own Publish/);
+    assert.doesNotMatch(fb, /root folder confirmed/);
+    assert.equal(document.querySelector('[data-publish-failure]'), null, 'their failures are not offered to you to retry');
+    assert.equal(host.querySelector('[data-fs-publish-go]').disabled, false, 'and yours can be pressed');
+  }
+});
+
+test("a press refused because someone else's Publish is going says yours was not sent", async () => {
+  const { host } = await publishBand({ activity: { entries: [] }, attach: (err) => err(409, "ann's Publish is already going on this file system. Yours was not sent.") });
+  host.querySelector('[data-fs-publish-go]').click();
+  await tick(80);
+  assert.match(text(host.querySelector('[data-publish-feedback]')), /not published · ann's Publish is already going.*Yours was not sent/);
+});
+
+test('a queued Publish that fails says why, and can be pressed again', async () => {
+  const { host } = await publishBand({ attach: (err, ok) => ok({ status: 'started', activity_id: 'pub-1' }),
+    activity: { entries: [ROW('error', 'Publish · by dan · refused', { stage: 'finished', error: 'Egeria is unreachable' })] } });
+  host.querySelector('[data-fs-publish-go]').click();
+  await tick(80);
+  assert.match(text(host.querySelector('[data-publish-feedback]')), /not published · Egeria is unreachable/);
+  assert.equal(host.querySelector('[data-fs-publish-go]').disabled, false);
+});
+
+test('what lineage had already listed is said under the attached root folder, escaped, and only when there is something to say', async () => {
+  await publishBand({});
+  const { fsRootStateHtml } = await import('/static/next/stages/publish.js');
+  const v = { state: 'attached', guid: 'g', read_back_at: '2026-12-23T10:00:00', note: 'Lineage already listed <b>this</b>' };
+  assert.match(fsRootStateHtml(v), /data-fs-root-note>Lineage already listed &lt;b&gt;this/);
+  assert.doesNotMatch(fsRootStateHtml({ ...v, note: '' }), /data-fs-root-note/);
 });

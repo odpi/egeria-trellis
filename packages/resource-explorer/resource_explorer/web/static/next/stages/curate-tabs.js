@@ -36,7 +36,7 @@ export function commitLineFromRecord(kind, rec) {
   // 'needs read-back' (ruling 2026-10-25): Egeria accepted the archive, its read-back did not confirm it.
   const unread = rec.state === 'needs read-back' || steps.some((s) => s.state === 'needs read-back');
   return {
-    kind, id: String(rec.id),
+    kind, slug: String(rec.entity_slug || ''), id: String(rec.id),
     state: failed.length || rec.state === 'failed' ? 'failed' : unread ? 'needs read-back' : (finished || rec.state === 'done' ? 'published' : 'running'),
     step: running ? steps.indexOf(running) + 1 : Math.min(steps.length, done),
     steps: steps.length,
@@ -68,15 +68,25 @@ export function bindCommitLine(root = globalThis.document) {
   });
 }
 
+/** A line belongs to the resource its record names: a database's line is never shown on, or written over by a poller
+ *  into, another resource's page. */
+const lineIsHere = (line) => !!line && line.kind === state.resourceType && (!line.slug || line.slug === state.selectedSlug);
+export const currentCommitLine = () => {
+  const line = state.curate && state.curate.commitLine;
+  return lineIsHere(line) && (!state.curate.commitLineFor || state.curate.commitLineFor === state.selectedSlug) ? line : null;
+};
+
 /** Single writer: store the record's line and, when the rail is on screen, refresh the line under it.
  *  A no-op while the gate is off, so the existing pollers can call it unconditionally. */
 export function setCommitLine(line) {
   if (!stageTabsOn(state.stage, state.resourceType) || state.stage !== 'curate') return false;
   state.curate = state.curate || {};
+  if (line && !lineIsHere(line)) return false;
   state.curate.commitLine = line || null;
+  state.curate.commitLineFor = line ? state.selectedSlug : '';
   const doc = globalThis.document;
   if (!doc) return true;
-  const html = commitLineHtml(state.curate.commitLine);
+  const html = commitLineHtml(currentCommitLine());
   const old = doc.querySelector('[data-curate-commit-line]');
   if (old) {
     if (html) old.outerHTML = html; else old.remove();
@@ -94,7 +104,7 @@ export function setCommitLine(line) {
  *  switches tab first when it has to. */
 export const SUMMARY_TARGETS = {
   curate_contents: { repo: 'curate-sec-what-holds', db: 'curate-db-scope' },
-  curate_structure: { repo: 'curate-sec-made-of', filesystem: 'curate-fs-review' },
+  curate_structure: { repo: 'curate-sec-made-of', filesystem: 'curate-fs-review', db: 'curate-db-structure' },
 };
 
 /** Single writer for the parts of a tab's summary line that the bands own. Describe: the publish state and its press
@@ -127,8 +137,8 @@ export function tabSummaryParts(tabId, ctx) {
   const links = (c) => c.state === 'count' && c.target && c.cue !== 'measured_zero';
   counts = counts.slice(0, 3).map((c) => (links(c) ? c : { ...c, target: '' }));
   let words = mine.state || '';
-  if (tabId === 'curate_contents' && state.curate && state.curate.commitLine) {
-    const l = state.curate.commitLine;
+  const l = tabId === 'curate_contents' ? currentCommitLine() : null;
+  if (l) {
     words = l.state === 'running' ? `publishing · step ${l.step} of ${l.steps}` : l.state;
   }
   const describe = tabId === 'curate_describe';

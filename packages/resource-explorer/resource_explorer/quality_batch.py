@@ -206,6 +206,15 @@ def inventory_change(registry, slug: str) -> ChangeVerdict:
         return ChangeVerdict(True, f"unchanged since its last quality run on {_day(quality_at)} "
                                    f"· no new inventory since {_day(latest.surveyed_at)}",
                              quality_at, latest.surveyed_at)
+    from resource_explorer.survey_logins import logins
+
+    made_with = logins(registry, slug)
+    login = made_with.get((followed.surveyed_at, followed.source), "")
+    comparable = next(inv for inv in invs if made_with.get((inv.surveyed_at, inv.source), "") == login)
+    if comparable is followed:
+        return ChangeVerdict(False, "cannot tell whether it changed · every newer inventory was made with a different login",
+                             quality_at, latest.surveyed_at)
+    latest = comparable
     changed, unknown = _differences(followed, latest)
     if changed:
         return ChangeVerdict(False, f"changed since its last quality run on {_day(quality_at)} · "

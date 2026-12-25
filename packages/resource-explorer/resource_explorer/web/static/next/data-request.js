@@ -6,6 +6,7 @@
 import { getDataRequest, putDataRequest } from '/static/re-api.js';
 import { esc } from '/static/next/app.js';
 import { openFindOpenDataDialog } from '/static/next/open-data-kind.js';
+import { GROWS } from '/static/next/open-data-shortlist.js';
 
 const NOT_STATED = '<span class="text-ink-muted">not stated</span>';
 const errText = (e) => esc((e && (e.detail || e.message)) || String(e));
@@ -45,8 +46,8 @@ export async function mountDataRequestBand(host, slug) {
     ${got.stored ? '' : '<p data-dr-unstored class="mb-s2 text-caveat text-state-warn">The data request cannot be stored yet: its table is applied at the next owner-approved restart.</p>'}
     <form data-dr-form class="mb-s2 hidden flex-wrap items-end gap-[6px]">
       <label class="text-caveat text-ink-muted">Subjects <input name="subjects" value="${esc(((r && r.subjects) || []).join(', '))}" class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink" style="width:200px"></label>
-      <label class="text-caveat text-ink-muted">Period <input name="period" value="${esc((r && r.period) || '')}" placeholder="2019-2023" class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink" style="width:100px"></label>
-      <label class="text-caveat text-ink-muted">Places <input name="places" value="${esc(((r && r.places) || []).join(', '))}" class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink" style="width:140px"></label>
+      <label class="text-caveat text-ink-muted">Period <input name="period" value="${esc((r && r.period) || '')}" placeholder="2019-2023" class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink" style="${GROWS}min-width:13ch"></label>
+      <label class="text-caveat text-ink-muted">Places <input name="places" value="${esc(((r && r.places) || []).join(', '))}" class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink" style="${GROWS}min-width:26ch"></label>
       <label class="text-caveat text-ink-muted">Grain <input name="grain" value="${esc((r && r.grain) || '')}" placeholder="daily, by county" class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink" style="width:140px"></label>
       <label class="text-caveat text-ink-muted">Formats <input name="formats" value="${esc(((r && r.formats) || []).join(', '))}" placeholder="CSV, JSON" class="rounded-sm border border-rule-strong bg-transparent px-2 py-[2px] text-caveat text-ink" style="width:120px"></label>
       <label class="text-caveat text-ink-muted">License needs

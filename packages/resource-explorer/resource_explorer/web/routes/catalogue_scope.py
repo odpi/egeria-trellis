@@ -152,15 +152,28 @@ async def read_commit_preview(slug: str, request: Request) -> dict:
     registry = _registry_for(slug)
     entity = registry.get_database(slug, allow_unreadable=True)
 
+    user = get_current_user(request) or {}
+    caller = user.get("user_id") or user.get("sub") or user.get("username") or ""
+
     def build() -> dict:
         view = scope.build_scope_view(registry, slug)
         derived = commit.derive_commit_state(registry, slug, view)
         return commit.build_preview(registry, slug, view, _gateway_or_none(entity),
                                     db_entity=entity, derived=derived)
 
-    user = get_current_user(request) or {}
-    caller = user.get("user_id") or user.get("sub") or user.get("username") or ""
     return await coalesced(f"{slug}\t{caller}", lambda: asyncio.to_thread(commit.run_with_loop, build))
+
+
+@router.get("/{slug}/saved-items")
+def read_saved_items(slug: str) -> dict:
+    """What the signed-in person's Publish sends besides the catalog: tags and group, documentation sources, their own
+    rating and notes (`single_publish.goes_out`); 401 signed out. RE's own rows only, so it is read again
+    whenever something is saved, apart from the commit preview, which reads Egeria."""
+    from resource_explorer.single_publish import goes_out
+    from resource_explorer.web.visibility import signed_in_user_id
+
+    viewer = signed_in_user_id(words="Sign in to see what your Publish sends.")
+    return {"goes_out": goes_out(_registry_for(slug), "database", slug, viewer)}
 
 
 class ReincludeConfirm(BaseModel):
@@ -172,6 +185,8 @@ class ReincludeConfirm(BaseModel):
 
 class CommitBody(BaseModel):
     refresh_now: bool = False
+    #: Run Egeria's survey even when the last one for the same schemas is known to have finished.
+    survey_again: bool = False
     #: S19 (owner ruling 2026-10-14): Re-include confirmations. The press re-reads each archived copy and refuses
     #: (409) when the copy named is no longer the newest one.
     confirm_reinclude: list[ReincludeConfirm] = Field(default_factory=list)
@@ -180,6 +195,7 @@ class CommitBody(BaseModel):
 @router.post("/{slug}/commit")
 @decision_log.route("scope", "confirm", entity_type="database", stage="catalogue",
                     choice=lambda kw, r: {"refresh_now": kw["body"].refresh_now,
+                                          "survey_again": kw["body"].survey_again,
                                           "reincluded": len(kw["body"].confirm_reinclude)})
 async def post_commit(slug: str, body: CommitBody, request: Request) -> dict:
     """Catalogue →. Re-validates against a fresh preview, records the curation,
@@ -189,7 +205,7 @@ async def post_commit(slug: str, body: CommitBody, request: Request) -> dict:
     await _authorize(registry, slug, publish=True)
     try:
         out = await asyncio.to_thread(commit.run_with_loop, commit.start_commit, registry, slug, author,
-                                      refresh_now=body.refresh_now,
+                                      refresh_now=body.refresh_now, survey_again=body.survey_again,
                                       confirm_reinclude=[c.model_dump() for c in body.confirm_reinclude])
     except commit.CommitBlocked as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc

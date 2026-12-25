@@ -342,8 +342,7 @@ PRECONDITIONS: dict[str, Precondition] = {
 #
 # Every check below reads real stored data where a real table exists, and
 # is deliberately CONSERVATIVE where one does not: an unreadable or missing
-# table (`confirmed_glossary_terms` does not exist — no glossary-confirmation
-# mechanism is built at all; documentation sources read #348's `doc_sources`)
+# table (documentation sources read #348's `doc_sources`)
 # reads as NOT SATISFIED, never as "cannot tell, so allow it" the way
 # `_needs_rows` treats an unreadable table for a SURVEY step. Reversed on
 # purpose from `_needs_rows`: there, "cannot tell" defers to running the
@@ -387,12 +386,6 @@ def _needs_human_input(kind: str) -> Callable:
                 if n > 0:
                     return True, f"{n} documentation source(s) ingested"
                 return False, "no documentation has been ingested yet"
-            if kind == "confirmed_glossary_term":
-                n = _row_count(registry, "confirmed_glossary_terms", project.slug,
-                                slug_column="database_slug")
-                if n > 0:
-                    return True, f"{n} glossary term(s) confirmed"
-                return False, "no glossary term confirmed yet"
         except Exception as exc:
             log.debug("human-input precondition %r could not be checked: %s", kind, exc)
         return False, f"could not establish whether a {kind.replace('_', ' ')} is present yet"
@@ -407,7 +400,6 @@ HUMAN_INPUT_CHECKS: dict[str, Callable] = {
     "lens": _needs_human_input("lens"),
     "documentation_source": _needs_human_input("documentation_source"),
     "ingested_documentation": _needs_human_input("ingested_documentation"),
-    "confirmed_glossary_term": _needs_human_input("confirmed_glossary_term"),
 }
 
 

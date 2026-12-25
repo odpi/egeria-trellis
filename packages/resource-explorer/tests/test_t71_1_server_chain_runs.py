@@ -137,6 +137,86 @@ def test_a_stage_survey_runs_every_step_with_no_page_attached(world):
     assert walk["status"] == "ok" and _detail(walk)["chain"] == {"stage": "scouting", "n": 2, "m": 2}
 
 
+def _egeria_surveys(monkeypatch):
+    """Egeria leads: the folder survey press answers as it does when it has only sent the survey."""
+    from resource_explorer.web.routes import filesystems as r
+
+    sent = []
+
+    def survey(slug, req=None):
+        sent.append(slug)
+        return {"led_by": "egeria", "status": "submitted"}
+
+    survey.press_meta = r.run_filesystem_folder_survey.press_meta
+    monkeypatch.setattr(r, "run_filesystem_folder_survey", survey)
+    return sent
+
+
+def _queue_steps(registry, target):
+    from resource_explorer import filesystem_chain as fc
+    from resource_explorer import filesystem_press as fp
+
+    row = fp._open_activity(registry, target["slug"], target["press"], "chain-tester", target)
+    return fc.run_chain(target, row), registry.get_activity(row)
+
+
+SURVEY = {"id": "egeria-survey", "label": "Run Egeria's folder survey", "kind": "press", "press": "survey"}
+
+
+def test_a_survey_sent_to_egeria_is_not_a_failed_step(world, monkeypatch):
+    """Live check: Home's overview said "1 did not finish" for a survey Egeria finished a second later."""
+    from resource_explorer import filesystem_chain as fc
+
+    registry, _, _ = world
+    sent = _egeria_surveys(monkeypatch)
+    outcome, row = _queue_steps(registry, {"slug": "one", "press": "stage-survey", "stage": "scouting", "steps": [SURVEY]})
+    assert sent == ["one"] and outcome.state == "succeeded"
+    assert row["status"] == "ok" and _detail(row)["failed"] == []
+    assert row["summary"].endswith(f"1 step run · {fc.EGERIA_SENT_WORDS}"), "sent is said as sent, not as surveyed"
+    step = next(r for r in _rows(registry, "one") if r["status"] == "triggered")
+    assert "submitted to Egeria's Folder Survey" in step["summary"]
+
+
+@pytest.mark.parametrize("ended", ["", "Egeria's folder survey ended without a report"])
+def test_the_steps_after_a_sent_survey_wait_for_it_and_run(world, monkeypatch, ended):
+    """Live check: Compare with Egeria stopped at the survey it had just sent, so nothing was compared."""
+    from resource_explorer import filesystem_chain as fc
+
+    registry, _, _ = world
+    _egeria_surveys(monkeypatch)
+    ran = _patch_analyses(monkeypatch)
+    waited = []
+    monkeypatch.setattr(fc, "_await_egeria", lambda registry, slug, step: waited.append(slug) or ended)
+    steps = [SURVEY, {"id": "await-egeria", "label": "Wait for Egeria's survey report", "kind": "await-egeria"},
+             {"id": "suggest", "label": "Layout suggestions", "kind": "analysis", "analysis_id": "fs_layout_suggest"}]
+    outcome, row = _queue_steps(registry, {"slug": "one", "press": "with-prerequisites", "stop_on_fail": True, "steps": steps})
+    assert waited == ["one"], "the wait ran"
+    if ended:
+        assert ran == [] and outcome.state == "failed" and "not run, because Wait for Egeria's survey report" in row["summary"]
+        assert ended in row["summary"]
+        assert fc.EGERIA_SENT_WORDS not in row["summary"], "the wait has said how it ended: no report is still to come"
+    else:
+        assert ran == ["fs_layout_suggest"] and outcome.state == "succeeded"
+        assert row["status"] == "ok" and row["summary"].endswith("3 steps run"), "its report was read back: nothing is owed"
+
+
+def test_a_wait_that_breaks_leaves_the_sent_survey_said(world, monkeypatch):
+    """How Egeria's survey ended is not known then, so the summary still says that it was sent."""
+    from resource_explorer import filesystem_chain as fc
+
+    registry, _, _ = world
+    _egeria_surveys(monkeypatch)
+
+    def broken(registry, slug, step):
+        raise ConnectionError("no answer")
+
+    monkeypatch.setattr(fc, "_await_egeria", broken)
+    steps = [SURVEY, {"id": "await-egeria", "label": "Wait for Egeria's survey report", "kind": "await-egeria"}]
+    outcome, row = _queue_steps(registry, {"slug": "one", "press": "with-prerequisites", "stop_on_fail": True, "steps": steps})
+    assert outcome.state == "failed" and "ConnectionError" in row["summary"]
+    assert fc.EGERIA_SENT_WORDS in row["summary"]
+
+
 def test_a_failed_step_is_recorded_and_the_rest_still_run(world, monkeypatch):
     registry, client, headers = world
     ran = _patch_analyses(monkeypatch, fail=frozenset({"fs_layout_suggest"}))
@@ -235,13 +315,13 @@ def test_where_the_session_cannot_be_held_its_steps_say_so_and_the_rest_run(worl
     assert target["session"] == "not held" and "presser" not in target
     assert _execute_one(registry) is not None
     rows = {row["summary"].split(" (")[0]: row for row in _rows(registry, "one")}
-    for label in ("Profile data files", "Match data classes"):
+    for label in ("Profile data files", "Match data classes", "Suggest glossary terms"):
         assert rows[label]["status"] == "error"
         assert "needs your own Egeria session" in rows[label]["summary"] and f"press '{label}' on its own" in rows[label]["summary"]
     assert rows["Read narrative files"]["status"] == "ok", "the step after them still ran"
     assert ran == ["fs_layout_signals", "fs_change_rates"], "the derived steps after them still ran"
     d = _detail(registry.get_activity(body["activity_id"]))
-    assert len(d["failed"]) == 2 and d["steps_run"] == 5
+    assert len(d["failed"]) == 3 and d["steps_run"] == 6
 
 
 def test_an_unknown_stage_is_refused_and_nothing_is_queued(world):
@@ -327,13 +407,13 @@ def test_a_database_overview_is_one_run_of_its_scouting_steps(world, monkeypatch
     chain_row = registry.get_activity(body["activity_id"])
     d = _detail(chain_row)
     assert chain_row["status"] == "error" and d["failed"] == ["Row counts: row_count_snapshot broke"]
-    assert chain_row["summary"].startswith("Quick overview · by chain-tester · 5 steps run · 1 did not finish")
+    assert chain_row["summary"].startswith("Quick overview · by chain-tester · 6 steps run · 1 did not finish")
     step_rows = [row for row in _rows(registry, "mydb", "database") if _detail(row).get("analysis_id")]
     assert len(step_rows) == len(DATABASE_SCOUTING_STEPS)
     # Start's card still reads the overview's failures from the step rows (the chain's row is not one of its steps)
     from resource_explorer.start_summary import _activity
 
-    assert _activity(registry, "db", "mydb")["last_run_failed"] == "1 of 5 steps failed: Row counts: row_count_snapshot broke"
+    assert _activity(registry, "db", "mydb")["last_run_failed"] == "1 of 6 steps failed: Row counts: row_count_snapshot broke"
 
 
 def test_a_database_chain_pressed_twice_shows_the_running_one(world, monkeypatch):
@@ -361,7 +441,7 @@ def test_a_database_step_without_stored_credentials_says_so_and_the_rest_run(wor
                                               host="localhost", port=5432, database_name="nocred"))
     body = client.post("/api/databases/nocred/chain", headers=headers, json={"name": "scouting"}).json()
     assert _execute_one(registry) is not None
-    assert "schema_inventory" not in [a for a, _ in ran] and len(ran) == 4
+    assert "schema_inventory" not in [a for a, _ in ran] and len(ran) == 5
     d = _detail(registry.get_activity(body["activity_id"]))
     assert d["failed"][0].startswith("Schema inventory: No stored database credentials")
 
@@ -402,3 +482,91 @@ def test_a_step_the_stage_does_not_show_is_refused_with_its_steps(world):
     assert r.status_code == 422
     assert "'duplicates' is not a step of the discovery survey here; its steps are: " in r.json()["detail"]
     assert registry.list_runs(kind=FS_KIND) == []
+
+
+# ── a file system not in Egeria yet: the attach is the run's first step ──────────────────────────────────────────────
+
+@pytest.fixture
+def fresh(world, monkeypatch):
+    """A file system with no root folder in Egeria. `reach` is what the attach's own check finds."""
+    from resource_explorer import file_reach
+    from tests import test_files1_register_attach_root as attach
+
+    registry, client, headers = world
+    monkeypatch.setattr("resource_explorer.run_queue.consumes_kind_here", lambda kind: True)
+    clients = attach._boundary(monkeypatch)
+    found = {"reach": "re_only"}
+
+    def probe(slug, reg, **_):
+        if isinstance(found["reach"], Exception):
+            raise found["reach"]
+        reg.record_reachability_check(slug, probed_at="2026-12-22T09:30:00+00:00", outcome=found["reach"],
+                                      error_detail=json.dumps({"path": "/x/tree"}))
+        return file_reach.fork_for(reg, reg.get_filesystem(slug))
+
+    monkeypatch.setattr(file_reach, "probe_filesystem", probe)
+
+    def press(**body):
+        return client.post("/api/filesystems/one/stage-survey", headers=headers,
+                           json={"stage": "scouting", "attach_first": True, **body})
+    press.registry, press.found, press.saved, press.clients = registry, found, clients[3], clients
+    return press
+
+
+def test_the_attach_is_the_first_part_of_the_queued_overview_and_sends_only_the_folder(fresh):
+    q = fresh().json()
+    assert q["status"] == "started" and fresh.registry.latest_filesystem_root_proof("one") is None, "queued: nothing sent yet"
+    assert fresh().json() == {**fresh().json(), "status": "running", "activity_id": q["activity_id"]}, "a second press follows it"
+    assert _execute_one(fresh.registry) is not None and _execute_one(fresh.registry) is None
+    proof = fresh.registry.latest_filesystem_root_proof("one")
+    assert proof["proof"] == "folder_attached" and proof["recorded_by"] == "chain-tester", "attached as the person"
+    row = fresh.registry.get_activity(q["activity_id"])
+    assert row["status"] == "ok" and _detail(row)["steps_run"] >= 2 and "stopped" not in _detail(row)
+    assert fresh.registry.get_latest_filesystem_survey("one")["survey_data"]["total_files"] == 2
+    fresh.saved.assert_not_called()
+    assert TOKEN not in json.dumps([row, fresh.registry.list_runs(kind=FS_KIND)], default=str)
+
+
+@pytest.mark.parametrize("trouble,words", [
+    ("nobody", "The reach check says: "), ("probe fails", "The reach check could not run (TimeoutError: probe)"),
+    ("not confirmed", "The root folder was not confirmed in Egeria"), ("signed out", "The root folder was not attached to Egeria: "),
+    ("egeria down", "The root folder was not attached to Egeria: ")])
+def test_the_overview_stops_and_says_why_when_the_folder_is_not_ready(fresh, monkeypatch, trouble, words):
+    from resource_explorer import presser_hold
+
+    if trouble == "nobody":
+        fresh.found["reach"] = "nobody_can_read"
+    elif trouble == "probe fails":
+        fresh.found["reach"] = TimeoutError("probe")
+    elif trouble == "not confirmed":
+        fresh.clients[1].get_asset_by_guid.side_effect = lambda *a, **k: {"elementHeader": {"guid": "another", "type": {"typeName": "FileFolder"}}}
+    elif trouble == "egeria down":
+        monkeypatch.setattr("resource_explorer.surveyors.filesystem.egeria_filesystem_surveyor.EgeriaFileSystemSurveyor.attach_root_folder",
+                            lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no answer")))
+    q = fresh().json()
+    if trouble == "signed out":
+        monkeypatch.setattr(presser_hold, "_token_alive", lambda token: False)
+    _execute_one(fresh.registry)
+    row = fresh.registry.get_activity(q["activity_id"])
+    d = _detail(row)
+    assert row["status"] == "error" and d["stopped"] is True and d["failed"][0].startswith(words), d
+    assert d["failed"][0].endswith("Nothing was surveyed.") and "steps_run" not in d
+    assert fresh.registry.get_latest_filesystem_survey("one") is None
+
+
+def test_where_the_session_cannot_be_held_nothing_is_queued_and_the_page_is_told(fresh, monkeypatch):
+    monkeypatch.setattr("resource_explorer.run_queue.consumes_kind_here", lambda kind: False)
+    assert fresh().json() == {"status": "not_queued"} and fresh.registry.list_runs(kind=FS_KIND) == []
+
+
+def test_a_survey_already_going_without_the_attach_is_not_taken_for_it(fresh):
+    plain = fresh(attach_first=False).json()
+    r = fresh()
+    assert r.status_code == 409 and "Nothing was attached" in r.json()["detail"], r.text
+    _execute_one(fresh.registry)
+    assert fresh.registry.get_activity(plain["activity_id"])["status"] != "running"
+    assert fresh().json()["status"] == "started", "and then the attach goes"
+
+
+def test_attach_first_goes_with_the_whole_scouting_survey_only(fresh):
+    assert fresh(stage="analysis").status_code == 422 and fresh(step="check").status_code == 422

@@ -3,13 +3,14 @@
  * What it shows, from RE's own rows only: the layout profiles the owner can choose (GET /layout-profiles), the choice
  * saved for this file system, and the stored result of the `fs_layout_conformance` step (the card's `view.derived`).
  * Nothing here calls Egeria, opens a file or publishes: the step reads the names and sizes on the newest walk's
- * per-file rows, and its example paths stay in Resource Explorer.
+ * per-file rows. Its result is published only from Curate, and only for a folder Egeria can't survey.
  *
  * Pure rendering plus one small wiring helper. The card (fs-survey.js) owns the section frame, the presses and the reads;
  * this module owns the words. Never a silent zero or a silent pass: every absence is said in the step's own words, a
  * profile that declares no conformance checks is "recognised only" (never conformant, never a score), and a result the
  * card cannot read says so instead of drawing nothing. */
 
+import { plainWords } from '/static/next/format.js';
 import { esc } from '/static/next/app.js';
 
 export const LAYOUT_STEP = 'fs_layout_conformance';
@@ -18,12 +19,16 @@ export const LAYOUT_PROFILE_CAP = 5;
 
 export const LAYOUT_WORDS = {
   heading: 'Layout profiles',
-  basis: "Checks the names and sizes in the newest file detail against the layout profiles you choose. No file is opened and no content is read; the result stays here and is never published.",
+  basis: "Checks the names and sizes in the newest file detail against the layout profiles you choose. No file is opened and no content is read. Checking publishes nothing. If Egeria can't survey this folder, the result can be published from Curate.",
   choose: (cap) => `Choose how this file system should be laid out (up to ${cap})`,
   scored: 'checks conformance',
   yours: 'yours',
   yoursHelp: (path) => `one of your own profiles${path ? `: ${path}` : ''}`,
   cannotChoose: 'cannot be chosen',
+  removeHelp: 'Chosen earlier. Untick it and save to take it off this file system.',
+  uncheckable: (r) => `${r.rule_id} can't be checked: no folder can be given the pattern ${
+    (r.patterns || []).map((id, i) => ((r.names || [])[i] ? `${id} (${r.names[i]})` : id)).join(' or ')}`,
+  uncheckableNote: 'The score says nothing about these rules. The list of layouts above says how to put them right.',
   recogniseOnly: 'recognises only',
   save: 'Save choice',
   saving: 'Saving…',
@@ -124,9 +129,13 @@ function profileListHtml(data, draft, signedIn) {
     const mine = p.source === 'user';
     const yours = mine ? ` <span class="text-provenance text-accent-ink" data-fs-layout-yours title="${esc(W.yoursHelp(p.path))}">${esc(W.yours)}</span>` : '';
     if (p.ok === false) {
-      // Never hidden: listed with the recognizer's own reason, with no checkbox, so it cannot be chosen.
+      // Never hidden: listed with the recognizer's own reason, with no checkbox, so it cannot be chosen. One that was
+      // chosen earlier keeps its checkbox: without it nobody could take it off, and every other save would be refused.
+      // Not when a row that can be chosen has the same id: that row has the checkbox.
+      const kept = (data.chosen || []).includes(p.id) && !data.available.some((o) => o.id === p.id && o.ok !== false);
+      const box = kept ? `<input type="checkbox" data-fs-layout-pick="${esc(p.id)}" aria-label="${esc(p.id)}" title="${esc(W.removeHelp)}"${draft.has(p.id) ? ' checked' : ''}${signedIn ? '' : ' disabled'}> ` : '';
       return `<li class="py-[1px] text-caveat text-ink-muted" data-fs-layout-profile-row="${esc(p.id)}" data-fs-layout-source="${esc(p.source || '')}" data-fs-layout-unavailable>
-        <span>${esc(p.id)}</span>${yours} <span class="text-state-warn">· ${esc(W.cannotChoose)}</span>
+        ${box}<span>${esc(p.id)}</span>${yours} <span class="text-state-warn">· ${esc(W.cannotChoose)}</span>
         <div class="ml-s3 text-provenance" data-fs-layout-reason>${esc(p.reason || '')}</div></li>`;
     }
     const on = draft.has(p.id);
@@ -166,6 +175,15 @@ function notHereHtml(b, head) {
     ${head} · <span data-fs-layout-not-here>${esc(W.notHere)}${tail}${orName}${b.starts_not_tried ? ` ${esc(W.startsNotTried(b.starts_not_tried))}` : ''}</span></div>`;
 }
 
+/** The rules of a layout that no folder can come under: said beside the score, which is not about them. */
+function uncheckableHtml(b) {
+  const W = LAYOUT_WORDS;
+  const rules = b.uncheckable_rules || [];
+  if (!rules.length) return '';
+  return `<div class="ml-s3 text-provenance text-state-warn" data-fs-layout-uncheckable>${rules.map((r) => `<div>${esc(W.uncheckable(r))}</div>`).join('')}
+      <div class="text-ink-muted">${esc(W.uncheckableNote)}</div></div>`;
+}
+
 function blockHtml(b) {
   const W = LAYOUT_WORDS;
   const head = `<span class="font-medium text-ink">${esc(b.profile_id)}${b.version ? ` ${esc(b.version)}` : ''}</span>`;
@@ -175,13 +193,13 @@ function blockHtml(b) {
     if (b.checked === 0 && !b.findings_total) {
       return `<div data-fs-layout-block="${esc(b.profile_id)}" data-fs-layout-state="nothing_checked" class="mt-s2">
       ${head} · <span data-fs-layout-headline>${esc(W.nothingChecked)}</span>${b.not_checked_files ? `
-      <div class="ml-s3 text-provenance text-ink-muted">${num(b.not_checked_files)} files this profile does not check</div>` : ''}</div>`;
+      <div class="ml-s3 text-provenance text-ink-muted">${num(b.not_checked_files)} files this profile does not check</div>` : ''}${uncheckableHtml(b)}</div>`;
     }
     const stats = `checked ${num(b.checked)} · conformant ${num(b.conformant)} · findings ${num(b.findings_total)}`;
     return `<div data-fs-layout-block="${esc(b.profile_id)}" data-fs-layout-state="checked" class="mt-s2">
       ${head} · <span data-fs-layout-headline>${esc(b.headline || '')}</span>
       <div class="ml-s3 text-provenance text-ink-muted">${esc(stats)}${b.not_checked_files ? ` · ${num(b.not_checked_files)} files this profile does not check` : ''}</div>
-      ${rules}${b.rules_more ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(W.moreGroups(b.rules_more))}</div>` : ''}
+      ${uncheckableHtml(b)}${rules}${b.rules_more ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(W.moreGroups(b.rules_more))}</div>` : ''}
       <div class="ml-s3 text-provenance text-ink-muted">content fields ${esc(b.content_fields || W.contentNote)}</div></div>`;
   }
   if (b.state === 'not_here') return notHereHtml(b, head);
@@ -196,7 +214,7 @@ function blockHtml(b) {
 }
 
 /** The stored result: the state and its words, the frame (which walk, capped, reach) and each profile's block. */
-export function layoutResultHtml(step) {
+export function layoutResultHtml(step, said = '') {
   const W = LAYOUT_WORDS;
   if (!step) return '';
   if (!step.installed) return `<div data-fs-layout-result data-fs-layout-result-state="not_installed" class="mt-s2 text-provenance text-state-warn">${esc(step.missing_reason || '')}</div>`;
@@ -211,10 +229,11 @@ export function layoutResultHtml(step) {
   const { blocks } = parseBlocks(r);
   const walk = dayOf(v.asOf);
   const frame = [walk ? `from the file detail of ${walk}` : '', v['Files Walked'] !== undefined && v['Files Walked'] !== '' ? `${num(Number(v['Files Walked']))} files detailed` : '',
-    v['Walk Capped'] === 'yes' ? W.cappedNote : '', v['Reach Words'] || '', 'names and sizes only · no file opened · nothing published']
+    v['Walk Capped'] === 'yes' ? W.cappedNote : '', v['Reach Words'] || '', 'names and sizes only · no file opened · checking publishes nothing']
     .filter(Boolean).join(' · ');
-  const summaryLine = r.summary ? `<div data-fs-layout-summary class="ml-s3">${esc(r.summary)}</div>` : '';
-  const reason = absent && r.reason ? `<div class="ml-s3 text-ink-muted">${esc(r.reason)}</div>` : '';
+  const told = (x) => !!said && said.includes(plainWords(x));      // the step's closed line says it already
+  const summaryLine = r.summary && !told(r.summary) ? `<div data-fs-layout-summary class="ml-s3">${esc(r.summary)}</div>` : '';
+  const reason = absent && r.reason && !told(r.reason) ? `<div class="ml-s3 text-ink-muted">${esc(r.reason)}</div>` : '';
   const body = blocks === null
     ? `<div class="ml-s3 text-state-warn" data-fs-layout-unreadable>${esc(W.notRead)}</div>`
     : blocks.map(blockHtml).join('');
@@ -237,7 +256,7 @@ export function layoutBodyHtml(ui) {
   const { data, error, draft, signedIn, busy, step, walkKept } = ui;
   const basis = `<div class="text-provenance text-ink-muted">${esc(W.basis)}</div>`;
   if (!data) {
-    return `<div data-fs-layout>${basis}<div data-fs-layout-error class="mt-s2 text-provenance text-state-warn">${esc(W.readFailed(error || 'unreadable'))}</div>${layoutResultHtml(step)}${unitsHtml(ui.units, ui.unitsError)}${driftHtml(ui.drift, ui.driftError)}</div>`;
+    return `<div data-fs-layout>${basis}<div data-fs-layout-error class="mt-s2 text-provenance text-state-warn">${esc(W.readFailed(error || 'unreadable'))}</div>${layoutResultHtml(step, ui.said)}${unitsHtml(ui.units, ui.unitsError)}${driftHtml(ui.drift, ui.driftError)}</div>`;
   }
   const dirty = layoutDirty(data, draft);
   const saved = (data.chosen || []).length;
@@ -266,7 +285,7 @@ export function layoutBodyHtml(ui) {
     </div>
     <div data-fs-layout-why class="mt-[2px] text-provenance text-ink-muted">${esc(whyOf(signedIn, none ? '' : checkWhy))}</div>
     ${error ? `<div data-fs-layout-error class="mt-[2px] text-provenance text-state-warn">${esc(error)}</div>` : ''}
-    ${none ? '' : `${layoutResultHtml(step)}
+    ${none ? '' : `${layoutResultHtml(step, ui.said)}
     ${unitsHtml(ui.units, ui.unitsError)}${driftHtml(ui.drift, ui.driftError)}
     ${layoutPublishHtml(ui)}`}<div data-fs-links-slot>${folderLinksHtml(ui)}</div>${none ? '' : layoutCompareHtml(ui)}</div>`;
 }
@@ -295,7 +314,7 @@ const TWO = 'two layout-standard rules';
 const CAN_PUBLISH = new Set(['not published', 'published', 'withdrawn', TWO, 'partly published']);
 const CAN_WITHDRAW = new Set(['published', TWO]);
 
-function publishRowHtml(p, { signedIn, busy, modes, defaultMode }) {
+function publishRowHtml(p, { signedIn, busy, modes, defaultMode, blocked = false }) {
   const W = PUBLISH_WORDS;
   const id = p.profile_id || '';
   const warn = ['not publishable', 'could not read', TWO, 'partly published'].includes(p.state);
@@ -305,19 +324,19 @@ function publishRowHtml(p, { signedIn, busy, modes, defaultMode }) {
   const will = p.will_write ? `<div class="ml-s3 text-provenance text-ink-muted" data-fs-publish-will="${esc(id)}">${esc(W.willWrite(p.will_write))}</div>` : '';
   const warning = p.warning ? `<div class="ml-s3 text-provenance text-state-warn" data-fs-publish-warning="${esc(id)}">${esc(p.warning)}</div>` : '';
   let controls = '';
-  if (CAN_PUBLISH.has(p.state)) {
+  if (blocked ? CAN_WITHDRAW.has(p.state) : CAN_PUBLISH.has(p.state)) {
     const on = signedIn && !busy;
     const mine = p.mode || defaultMode;
     const select = `<label class="text-caveat text-ink-muted">${esc(W.modeLabel)}
       <select data-fs-layout-mode="${esc(id)}" ${on ? '' : 'disabled'} class="rounded-sm border border-rule bg-transparent px-2 py-[2px] text-caveat text-ink">${modes.map((m) => `<option value="${esc(m)}"${m === mine ? ' selected' : ''}>${esc(W.modes[m] || m)}</option>`).join('')}</select></label>`;
     const btn = (act, label, help, enabled) => `<button type="button" data-fs-act="${act}" data-fs-layout-publish="${esc(id)}" ${enabled ? '' : 'disabled'} title="${esc(help)}"
       class="shrink-0 cursor-pointer rounded-sm border ${enabled ? 'border-accent text-accent-ink' : 'border-rule-strong text-ink-muted'} bg-transparent px-2 py-[2px] text-caveat disabled:cursor-default">${esc(label)}</button>`;
-    controls = `<div class="ml-s3 mt-[2px] flex flex-wrap items-baseline gap-s2">${select}
-      ${btn('layout-publish', busy === `layout-publish:${id}` ? W.publishing : W.publish, W.publishHelp, on)}
+    controls = `<div class="ml-s3 mt-[2px] flex flex-wrap items-baseline gap-s2">${blocked ? '' : `${select}
+      ${btn('layout-publish', busy === `layout-publish:${id}` ? W.publishing : W.publish, W.publishHelp, on)}`}
       ${CAN_WITHDRAW.has(p.state) ? btn('layout-withdraw', busy === `layout-withdraw:${id}` ? W.withdrawing : W.withdraw, W.withdrawHelp, on) : ''}
       ${signedIn ? '' : `<span class="text-provenance text-ink-muted">${esc(W.signIn)}</span>`}</div>`;
   }
-  const after = p.state === 'published' ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(W.runSurvey)}</div>` : '';
+  const after = p.state === 'published' && !blocked ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(W.runSurvey)}</div>` : '';
   return `<div data-fs-publish-row="${esc(id)}" data-fs-publish-state="${esc(p.state || '')}" class="mt-[2px]">
     <span class="text-caveat text-ink">${esc(id)} ${esc(p.version || '')}</span>
     <span class="text-provenance ${warn ? 'text-state-warn' : 'text-ink-muted'}" data-fs-publish-words> · ${esc(p.state || '')} · ${esc(p.words || '')}</span>
@@ -334,8 +353,12 @@ export function layoutPublishHtml(ui) {
   if (!pub) return ui.publishReadError
     ? `<div data-fs-publish>${head}<div data-fs-publish-read-failed class="mt-[2px] text-provenance text-state-warn">${esc(W.readFailed(ui.publishReadError))}</div></div>` : '';
   if (!(pub.profiles || []).length) return '';
-  if (pub.blocked) return `<div data-fs-publish data-fs-publish-blocked>${head}<div class="mt-[2px] text-provenance text-state-warn">${esc(pub.blocked)}</div>${err}</div>`;
   const opts = { signedIn: ui.signedIn, busy: ui.publishBusy || '', modes: pub.modes || ['advisory', 'enforced'], defaultMode: pub.default_mode || 'advisory' };
+  if (pub.blocked) {      // no Publish; what Egeria already holds (or could not say) stays, so it can be withdrawn
+    const there = pub.profiles.filter((p) => CAN_WITHDRAW.has(p.state) || p.state === 'could not read');
+    return `<div data-fs-publish data-fs-publish-blocked>${head}<div class="mt-[2px] text-provenance text-state-warn">${esc(pub.blocked)}</div>${
+      there.map((p) => publishRowHtml(p, { ...opts, blocked: true })).join('')}${err}</div>`;
+  }
   return `<div data-fs-publish>${head}${pub.profiles.map((p) => publishRowHtml(p, opts)).join('')}${err}</div>`;
 }
 
@@ -422,10 +445,11 @@ export const COMPARE_WORDS = {
   signIn: 'sign in to compare',
   asOf: (when, report) => `as of ${when || 'a time not recorded'}${report ? ` · Egeria's survey of ${report}` : ''} · a past result, not the folder now`,
   egeriaOnly: { incomplete: 'Only Egeria reports this: the published layout is incomplete',
-    hidden: 'Only Egeria reports this: this layout tells Resource Explorer to leave it out' },
+    hidden: 'Only Egeria reports this: this layout tells Resource Explorer to leave it out',
+    content: "Only Egeria reports this: Resource Explorer doesn't look inside files here" },
   agree: 'Agree', knownGap: 'Known gap', disagreement: 'Disagreement',
   show: (n) => `show ${num(n)}`,
-  egeriaScore: (s) => `Egeria's score ${s.score == null ? '–' : num(s.score)} (${num(s.checked)} checked, ${num(s.violations)} violations)`,
+  egeriaScore: (s) => `Egeria's score ${s.score == null ? '–' : num(s.score)} (${num(s.checked)} checked, ${s.unchecked == null ? '' : `${num(s.unchecked)} not checked, `}${num(s.violations)} violations)`,
   reScore: (s) => `Resource Explorer's parity score ${s.score == null ? '–' : num(s.score)} (${num(s.checked)} checked, ${num(s.violations)} violations)`,
   /** RE's own check (its profile's own rules), which neither score above is: said beside them so the two screens'
    *  numbers are not read as one. Only from a kept run that checked this profile; never a zero filled in. */
@@ -447,7 +471,7 @@ export const COMPARE_WORDS = {
   prereqAsk: (why) => `${why}. Egeria's folder survey runs first, then Resource Explorer waits for its report (usually a few `
     + 'minutes) and compares. Egeria writes a new survey report; Compare writes nothing to Egeria.',
   prereqYes: 'Survey, then compare',
-  /** Egeria's 0583 model: its findings on their own. "Conforms" is said only of a survey that checked a layout and found
+  /** Egeria's 0583 model, when it could not be compared: its findings on their own. "Conforms" is said only of a survey that checked a layout and found
    *  nothing; "no layout" (nothing bound, or no layout check) has its own words and is never a score. */
   specConforms: (s) => `Egeria: conforms · no violations in ${num(s.checked)} checks`
     + (s.unchecked ? ` (${num(s.unchecked)} not checked)` : ''),
@@ -513,7 +537,7 @@ function egeriaOnlyHtml(r) {
   const full = r.full_check || {};
   if (full.state === 'not_run') return `<div class="text-state-warn" data-fs-compare-full-not-run>${esc(full.words || '')}</div>`;
   return Object.entries(COMPARE_WORDS.egeriaOnly).map(([why, label]) => {
-    const rows = (r.egeria_only || []).filter((x) => (x.why === 'hidden' ? 'hidden' : 'incomplete') === why).map(({ only, ...x }) => x);
+    const rows = (r.egeria_only || []).filter((x) => (x.why in COMPARE_WORDS.egeriaOnly ? x.why : 'incomplete') === why).map(({ only, ...x }) => x);
     return rows.length ? compareListHtml(`egeria_only_${why}`, label, rows) : '';
   }).join('');
 }
@@ -562,7 +586,9 @@ function compareRowHtml(p, { signedIn, busy }) {
     ? `<div class="text-state-warn" data-fs-compare-scores-not-here>${esc(W.scoresNotHere)}</div>` : '';
   const scoreLines = `<div class="ml-s3 text-provenance" data-fs-compare-scores>${notHere}
       <div data-fs-compare-score="egeria">${esc(W.egeriaScore(scores.egeria || {}))}${formula(scores.egeria)}</div>
-      <div data-fs-compare-score="resource_explorer">${esc(W.reScore(scores.resource_explorer_parity || {}))}${formula(scores.resource_explorer_parity)}</div>${ownCheck}</div>`;
+      ${scores.resource_explorer_parity ? `<div data-fs-compare-score="resource_explorer">${esc(W.reScore(scores.resource_explorer_parity))}${formula(scores.resource_explorer_parity)}</div>` : ''}${ownCheck}
+      ${r.looked_note ? `<div class="text-state-warn" data-fs-compare-note="looked_note">${esc(r.looked_note)}</div>` : ''}
+      ${r.layout_specification ? `<div class="text-ink-muted" data-fs-compare-spec-layout>${esc(W.specLayout(r.layout_specification))}</div>` : ''}</div>`;
   const notes = ['layout_note', 'count_note', 'cross_check_note'].filter((k) => r[k])
     .map((k) => `<div class="ml-s3 text-provenance text-state-warn" data-fs-compare-note="${k}">${esc(r[k])}</div>`).join('');
   const lists = `<div class="ml-s3 text-provenance" data-fs-compare-lists>
@@ -570,8 +596,8 @@ function compareRowHtml(p, { signedIn, busy }) {
   return `<div data-fs-compare-row="${esc(id)}" data-fs-compare-state="${esc(p.state || '')}" class="mt-[2px]">${head}${asOf}${lists}${scoreLines}${notes}${controls}</div>`;
 }
 
-/** A survey of Egeria's folder layout specification (0583): Egeria's findings alone, never paired with Resource Explorer's
- *  own check (which is of the older layout model, as the words say). Every kind is listed with its count, 0 included,
+/** A survey of Egeria's folder layout specification (0583) that could not be compared: Egeria's findings alone, and the
+ *  words say why. Every kind is listed with its count, 0 included,
  *  since such a survey checks each one. */
 function specificationRowHtml(p, r, head, asOf, controls) {
   const W = COMPARE_WORDS;
@@ -592,7 +618,8 @@ function specificationRowHtml(p, r, head, asOf, controls) {
       ${capped ? `<div class="text-state-warn" data-fs-compare-listed-of>${esc(W.listedOf(findings.length, total))}</div>` : ''}
       ${byType && total != null ? `<details data-fs-compare-spec-types><summary class="cursor-pointer"><span class="text-ink">${esc(capped ? W.specByTypeOf(findings.length) : W.specByType)}</span></summary><ul class="ml-s3 list-none">${byType}</ul></details>` : ''}
       ${findings.length || total === 0 ? compareListHtml('egeria_findings', W.specFindings, rows) : ''}
-      <div class="text-ink-muted" data-fs-compare-words>${esc(r.words || '')}</div></div>${controls}</div>`;
+      <div class="text-ink-muted" data-fs-compare-words>${esc(r.words || '')}</div>
+      ${COMPARE_SURVEY_STATES.has(r.reason_state) ? `<div class="text-ink-muted" data-fs-compare-run-survey>${esc(W.runSurvey)}</div>` : ''}</div>${controls}</div>`;
 }
 
 /** The "Compare with Egeria" part of the layout section: one row per chosen profile, from the STORED comparison (as of
@@ -659,7 +686,7 @@ export const DRIFT_WORDS = {
   readFailed: (why) => `drift could not be read: ${why}`,
   more: (n) => `and ${num(n)} more`,
   newLabel: 'new', resolvedLabel: 'resolved', changedLabel: 'changed',
-  basis: 'paths stay in Resource Explorer · nothing published',
+  basis: 'this comparison stays in Resource Explorer',
 };
 /** How many entries of each list the card draws; the route caps at 200 and the counts are always whole. */
 export const DRIFT_SHOWN = 20;
@@ -825,10 +852,10 @@ export function suggestionsHtml(ui) {
     const v = r.values || {};
     const parsed = parseSuggestions(r);
     const when = dayOf(v.asOf);
-    const frame = `<div class="text-provenance text-ink-muted" data-fs-suggest-frame>${esc([r.summary || '', when ? W.namesRead(when) : '',
+    const frame = `<div class="text-provenance text-ink-muted" data-fs-suggest-frame>${esc([ui.suggestHasRow && r.state !== 'measured' ? '' : plainWords(r.summary || ''), when ? W.namesRead(when) : '',
       v['Walk Capped'] === 'yes' ? LAYOUT_WORDS.cappedNote : ''].filter(Boolean).join(' · '))}</div>`;
     if (r.state === 'not_established' || r.state === 'not_applicable') {
-      body = `<div data-fs-suggest-state="${esc(r.state)}">${frame}${r.reason ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(r.reason)}</div>` : ''}</div>`;
+      body = `<div data-fs-suggest-state="${esc(r.state)}">${frame}${r.reason && !ui.suggestHasRow ? `<div class="ml-s3 text-provenance text-ink-muted">${esc(r.reason)}</div>` : ''}</div>`;
     } else if (parsed === null) {
       body = `<div data-fs-suggest-state="unreadable">${frame}<div class="text-provenance text-state-warn">${esc(W.notRead)}</div></div>`;
     } else {

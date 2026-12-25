@@ -93,6 +93,10 @@ class RunCredential:
     password: str = field(repr=False)
     starter: str
     expires_at: float
+    #: Set when this is a named login (`database_logins`): its id, and what the run records about it. The engine host asks again
+    #: whether the starter may use it each time a step takes it.
+    login_id: str = ""
+    record: dict | None = None
 
     def __repr__(self) -> str:          # never the password, in any spelling
         return f"RunCredential(user={self.user!r}, starter={self.starter!r}, password=<hidden>)"
@@ -101,7 +105,7 @@ class RunCredential:
 
     def ran_as(self) -> dict:
         """What a proof row records: who it ran as and the scope. Never the password."""
-        return {"user": self.user, "scope": SCOPE}
+        return dict(self.record) if self.record else {"user": self.user, "scope": SCOPE}
 
 
 class _Holder:
@@ -156,7 +160,7 @@ class _Holder:
         with self._lock:
             return self._pending.get(key, 0) > 0
 
-    def put(self, instance_guid: str, user: str, pwd: str, starter: str, ttl: float | None = None) -> None:
+    def put(self, instance_guid: str, user: str, pwd: str, starter: str, ttl: float | None = None, login=None) -> None:
         key = (instance_guid or "").strip()
         if not key:
             raise ValueError("a one-run credential needs the process instance GUID Egeria returned")
@@ -171,7 +175,8 @@ class _Holder:
             now = self._clock()
             self._expire(now)
             self._entries[key] = RunCredential(user=user.strip(), password=pwd, starter=starter.strip(),
-                                               expires_at=now + seconds)
+                                               expires_at=now + seconds, login_id=login.id if login else "",
+                                               record=login.ran_as() if login else None)
             self._gone.pop(key, None)
 
     def take(self, instance_guid: str) -> RunCredential | None:
@@ -198,10 +203,10 @@ class _Holder:
 _HOLDER = _Holder()
 
 
-def put(instance_guid: str, user: str, pwd: str, starter: str, ttl: float | None = None) -> None:
+def put(instance_guid: str, user: str, pwd: str, starter: str, ttl: float | None = None, login=None) -> None:
     """Hold `user`/`pwd` for the process instance `instance_guid`, started by `starter`, for `ttl` seconds (default:
-    `configured_ttl()`). Called by the coordinated start route only, after Egeria returned the GUID."""
-    _HOLDER.put(instance_guid, user, pwd, starter, ttl)
+    `configured_ttl()`). `login`: the named login (`database_logins.Login`) they came from, if any. Called by the coordinated start route only, after Egeria returned the GUID."""
+    _HOLDER.put(instance_guid, user, pwd, starter, ttl, login)
 
 
 def take(instance_guid: str) -> RunCredential | None:

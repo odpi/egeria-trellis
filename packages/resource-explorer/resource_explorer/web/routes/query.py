@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from resource_explorer import decision_log
+from resource_explorer import chat_proposals, decision_log
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -187,13 +187,11 @@ class QueryResponse(BaseModel):
     #: What the answer was read from when no compile is behind it (BaseExplorerAgent._answered_from), e.g. the
     #: stored dependency list of the resource it is asked on. None otherwise.
     answered_from: dict | None = None
-    #: Set when the answer is the journal tool's "Add this turn?" question: the turn it would add, for the pane
-    #: to draw [Add] [Not now] against.
-    journal_proposal: dict | None = None
+    #: What chat proposes and the person may confirm (chat_proposals.keep): the pane draws [Add] [Not now] for each.
+    proposals: list[dict] = []
     #: The stored exchange this answer is (the assistant row id), for the pane's per-turn journal control; None when
-    #: the turn was not stored (no session). `journal_written`: earlier exchanges the chat's journal tool just added.
+    #: the turn was not stored (no session).
     exchange_id: int | None = None
-    journal_written: list[int] = []
     #: For a question asked on a work list: which members' stored evidence was read and which were not (the answer
     #: is only as wide as what was read). None for a resource or unscoped question.
     work_list: dict | None = None
@@ -327,6 +325,7 @@ async def ask(request: QueryRequest) -> QueryResponse:
     if request.session_id:
         exchange_id = _persist_turn(request.session_id, request.query, response, resource_slug,
                                     compile_id=_compile_id_of(agent))
+    proposals = await asyncio.to_thread(chat_proposals.keep, turn_log.get("drafts"), exchange_id)
     compiled = _compiled_payload(agent)
 
     chart = _pick_chart(request.query, intent.value, resource_slug or "")
@@ -343,9 +342,8 @@ async def ask(request: QueryRequest) -> QueryResponse:
         compiled=compiled,
         disambiguation_chips=chips,
         answered_from=answered_from,
-        journal_proposal=getattr(agent, "_journal_proposal", None),
+        proposals=proposals,
         exchange_id=exchange_id,
-        journal_written=getattr(agent, "_journal_written", None) or [],
         work_list=getattr(agent, "work_list_read", None),
     )
 
@@ -422,9 +420,8 @@ async def stream(request: QueryRequest) -> StreamingResponse:
                                                 compile_id=_compile_id_of(agent))
                 loop.call_soon_threadsafe(queue.put_nowait, text)
                 loop.call_soon_threadsafe(queue.put_nowait, {"_done": True, "intent": intent, "hash": hashlib.sha256(request.query.encode()).hexdigest()[:16], "cached": False, "compiled": compiled,
-                                                                  "journal_proposal": getattr(agent, "_journal_proposal", None),
+                                                                  "proposals": chat_proposals.keep(turn_log.get("drafts"), exchange_id),
                                                                   "exchange_id": exchange_id,
-                                                                  "journal_written": getattr(agent, "_journal_written", None) or [],
                                                                   "answered_from": getattr(agent, "_answered_from", None),
                                                                   "work_list": getattr(agent, "work_list_read", None)})
             finally:
@@ -476,12 +473,10 @@ async def stream(request: QueryRequest) -> StreamingResponse:
                     chips = _disambiguation_chips(request.query, resource_slug or request.database_slug)
                     if chips:
                         done["disambiguation_chips"] = chips
-                if item.get("journal_proposal"):
-                    done["journal_proposal"] = item["journal_proposal"]
+                if item.get("proposals"):
+                    done["proposals"] = item["proposals"]
                 if item.get("exchange_id") is not None:
                     done["exchange_id"] = item["exchange_id"]
-                if item.get("journal_written"):
-                    done["journal_written"] = item["journal_written"]
                 if checked and "resource_check_error" in checked:
                     done["resource_check_error"] = checked["resource_check_error"]
                 # Suggest an alias when no project was resolved but a fuzzy match exists (never in a list chat: the

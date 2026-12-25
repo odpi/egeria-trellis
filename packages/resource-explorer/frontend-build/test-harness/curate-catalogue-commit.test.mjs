@@ -119,6 +119,7 @@ function makeServer(view, preview, { signedIn = true, advance = null, finalSteps
           { name: 'read_back', state: 'pending', detail: '' }] };
         return ok({ curation: s.record, run_id: 'run00000-1', activity_id: 'a' });
       }
+      if (method === 'GET' && u.endsWith('/saved-items')) return s.saved === 'fail' ? err(500, 'store down') : ok({ goes_out: s.saved || null });
       if (method === 'GET' && u.endsWith('/commits/latest')) return ok({ commit: null, terminal: null, age_hours: null, stale_unfinished: false, states: {} });   // nothing committed before this tab
       if (method === 'GET' && u.includes('/commits/')) {
         s.polls += 1;
@@ -381,6 +382,27 @@ test('the old constant markers are gone from the source', () => {
 
 /* ── pressing Catalogue ────────────────────────────────────────────────── */
 
+test('the refresh box starts unticked when Egeria has every chosen schema, and a redraw keeps the person\'s own tick', async () => {
+  const { document, window } = await setUp(baseView(), previewFor({ refresh_needed: false }));
+  const box = document.querySelector('[data-scope-refresh-now]');
+  assert.equal(box.checked, false);
+  assert.equal(flat(document.querySelector('[data-scope-refresh-help]')), 'not needed: Egeria already has these schemas. Tick it if you have added tables.');
+  box.checked = true;
+  box.dispatchEvent(new window.Event('change', { bubbles: true }));
+  const scope = await import('/static/next/stages/curate-scope.js');
+  await scope.renderCatalogueScope(document.querySelector('[data-scope-commit]').parentElement, 'adventureworks'); await wait(80);
+  const redrawn = document.querySelector('[data-scope-refresh-now]');
+  assert.notEqual(redrawn, box, 'the panel was drawn again');
+  assert.equal(redrawn.checked, true);
+});
+
+test('the refresh box is ticked when a schema is new or the server does not say', async () => {
+  for (const over of [{ refresh_needed: true }, {}]) {
+    const { document } = await setUp(baseView(), previewFor(over));
+    assert.equal(document.querySelector('[data-scope-refresh-now]').checked, true);
+  }
+});
+
 test('pressing Catalog posts the refresh choice, shows the record\'s steps as they land, then re-reads the tree from the rows', async () => {
   const advance = (s) => {
     s.view = committedView();      // the server's rows now hold the proof
@@ -510,4 +532,41 @@ test('a schema row sent to Egeria says so before the read-back, and cataloged on
   const { document } = await setUp(v, previewFor());
   assert.match(flat(stateOf(document, 'schema:q')), /^◔ sent to Egeria/);
   assert.match(flat(stateOf(document, 'schema:sales')), /^✓ published · 2 tables · read back 10-05 09:12$/);
+});
+
+/* ── what is saved on the page goes with Publish ── */
+
+const SAVED = (word) => ({ findable: [{ kind: 'tag', name: 'sales', label: 'Sales', state: 'not_sent', word }], doc_sources: [], feedback: [],
+  verdicts: null, waiting_for_others: 0, count: 1 });
+const refresh = async (document) => {
+  document.dispatchEvent(new CustomEvent('re:saved-items', { detail: { slug: 'adventureworks' } }));
+  await wait(50);
+  return flat(document.querySelector('[data-scope-goes-out]'));
+};
+
+test('the commit panel lists what goes with Publish, and reads it again after a save without reading Egeria again', async () => {
+  const { document, server } = await setUp(baseView(), previewFor());
+  server.saved = SAVED('saved · waits until a scope is chosen');
+  assert.match(await refresh(document), /tag Sales .*waits until a scope is chosen/);
+  const previews = () => server.calls.filter((c) => c.url.endsWith('/commit-preview')).length;
+  const before = previews();
+  server.saved = SAVED('saved · will publish');
+  assert.match(await refresh(document), /tag Sales .*saved · will publish/);
+  assert.equal(previews(), before);
+  server.saved = 'fail';
+  assert.match(await refresh(document), /could not be read: /);
+  assert.ok(document.querySelector('[data-scope-commit-btn]'), 'the panel stays');
+});
+
+test('a step that sent only some items says which did not go, and is not counted as failed', async () => {
+  const finalSteps = [
+    { name: 'publish_elements', state: 'done', detail: 'server s · database d' },
+    { name: 'saved_items', state: 'partly sent', detail: 'tag sales: not permitted · no grant · your rating and notes 1 sent' }];
+  const { document } = await setUp(baseView(), previewFor(), { finalSteps });
+  document.querySelector('[data-scope-commit-btn]').click();
+  await wait(300);
+  const s = document.querySelector('[data-scope-commit-step="saved_items"]');
+  assert.match(flat(s), /Saved items · partly sent tag sales: not permitted · no grant · your rating and notes 1 sent/);
+  assert.match(flat(document.querySelector('[data-scope-steps-head]')), /0 failed/);
+  assert.match(flat(document.querySelector('[data-scope-status]')), /1 partly sent/);
 });

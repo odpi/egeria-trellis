@@ -278,6 +278,26 @@ def publishing_as_presser() -> Iterator[None]:
         yield
 
 
+@contextmanager
+def with_portal_role(role: str) -> Iterator[None]:
+    """Inside a held session, the person also has the Portal curator or admin role seen at their press (a held session
+    knows only who they are). Any other role, or none, changes nothing."""
+    import dataclasses
+
+    from resource_explorer.a2a_auth import current_caller
+    from resource_explorer.workflows.curate import CURATOR_ROLES
+
+    caller = current_caller.get()
+    if caller is None or (role or "").lower() not in CURATOR_ROLES:
+        yield
+        return
+    reset = current_caller.set(dataclasses.replace(caller, role=role.lower()))
+    try:
+        yield
+    finally:
+        current_caller.reset(reset)
+
+
 def _token_alive(token: str) -> bool:
     try:
         from trellis_auth.auth import egeria_token_expiry

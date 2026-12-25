@@ -149,6 +149,20 @@ test('a file system Egeria cannot check says so in its own words, with no press'
   assert.equal(block.querySelector('[data-fs-act="layout-publish"]'), null);
 });
 
+test('a layout already in Egeria can be withdrawn after Egeria loses the folder, and nothing can be published', async () => {
+  const there = { ...ALPHA, state: 'published', mode: 'advisory', words: 'published (advisory) by erin', will_write: undefined };
+  const { host } = await setUp(PUB([there, BETA], { blocked: 'neither side can read it' }), { withdraw: { state: 'withdrawn', words: 'Withdrawn' } });
+  const block = host.querySelector('[data-fs-publish]');
+  assert.match(text(block), /neither side can read it/);
+  assert.equal(block.querySelector('[data-fs-act="layout-publish"]'), null);
+  assert.equal(block.querySelector('[data-fs-layout-mode]'), null);
+  assert.equal(row(host, 'beta-dataset'), null, 'a row with nothing to withdraw adds nothing here');
+  assert.doesNotMatch(text(block), /next folder survey/);
+  row(host, 'alpha-sweep').querySelector('[data-fs-act="layout-withdraw"]').click();
+  await tick();
+  assert.match(writes()[0].u, /\/layout-withdraw$/);
+});
+
 test('two layout-standard rules after an unfinished mode change are said, with the press to finish it', async () => {
   const two = { ...ALPHA, state: 'two layout-standard rules', words: 'two layout-standard rules: the mode change did not finish. Publish again to finish it', rules: ['r-a', 'r-e'] };
   const { host } = await setUp(PUB([two]));

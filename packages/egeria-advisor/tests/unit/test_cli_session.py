@@ -106,11 +106,12 @@ def test_the_session_file_is_0600(runner, monkeypatch):
 
 def test_failed_login_writes_nothing_and_exits_1(runner, monkeypatch):
     monkeypatch.setattr("advisor.auth.login_with_password", lambda u, p: None)
+    monkeypatch.setattr("advisor.auth.sign_in_failure_words", lambda: "why it failed.")
 
     result = runner.invoke(cli, ["login", "--user", "peterprofile"], input="wrong\n")
 
     assert result.exit_code == 1
-    assert "Sign-in failed" in result.output
+    assert "Sign-in failed" in result.output and "why it failed." in result.output
     assert cli_session.load_session() is None
 
 

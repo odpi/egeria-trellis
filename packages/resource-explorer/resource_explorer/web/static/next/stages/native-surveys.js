@@ -30,6 +30,9 @@ import {
   registerWithEgeria, checkNativeSurveyPointers, cancelNativeAction, cancelProcessRun, getDatabasesWithoutResult,
 } from '/static/re-api.js';
 import { state, esc, apiEntityType, openAnalysisOverrideDialog } from '/static/next/app.js';
+import { ranAsHtml } from '/static/next/login-choice.js';
+
+export { ranAsHtml };
 import { openCredentialForm } from '/static/next/credential-change.js';
 import { openDialog } from '/static/next/worklist.js';
 import { followUntil } from '/static/next/live-status.js';
@@ -126,9 +129,9 @@ function timingCue(r) {
 export const RUN_CREDENTIAL_WORDS = {
   // PLACEHOLDER: the second control beside "Run · coordinated by Egeria →"; it opens the existing credential dialog.
   optionsLabel: 'with options…',
-  optionsTitle: 'Opens a dialog: run this definition once, coordinated by Egeria, with another credential',
+  optionsTitle: 'Opens a dialog: run this definition once, coordinated by Egeria, with another login',
   // PLACEHOLDER: the existing dialog's lead line, for the coordinated case (its definition-card copy is unchanged).
-  dialogSubtitle: 'Egeria runs this definition; RE\'s own steps use this credential once; it is not stored',
+  dialogSubtitle: 'Egeria runs this definition; RE\'s own steps use this login once',
   // PLACEHOLDER: a step Egeria runs itself reads Egeria's secrets store, never the one-run credential.
   nativeStep: (n) => `step ${n} runs in Egeria with the stored credential`,
   // PLACEHOLDER: a later step refused because this process does not hold the credential. The neutral words; the run
@@ -139,12 +142,6 @@ export const RUN_CREDENTIAL_WORDS = {
   // PLACEHOLDER: Egeria started the run, the credential is held, and the run row's marker could not be written.
   markerNotRecorded: 'started · the one-run credential\'s marker wasn\'t recorded',
 };
-
-/** "ran as <user> (scope)": the same form RE's own override runs show (`analysisRanAsHtml`, app.js). */
-export function ranAsHtml(a) {
-  if (!a || !a.user) return '';
-  return `ran as <span class="font-mono">${esc(a.user)}</span> (${esc(a.scope || 'this run')})`;
-}
 
 /** The one-run credential's part of a run line, from the server's derived row only (`run_credential`, `ran_as`,
  *  `native_steps`, `credential_lost`). Nothing when the run was not started with one. */

@@ -24,7 +24,7 @@ test('H2: a resource nobody has taken on is listed for its real reason, not for 
   const needs = [need('not published yet', 'publish', { not_published: true, counts: false }), need('no description yet', 'description')];
   const attend = { state: 'attend', words: 'Add a description', enabled: true, link: link('description') };
   const { host, sv } = await draw(card({ stale: { ...STALE, counts: false }, needs_you: needs, button: attend }));
-  assert.equal(text(host.querySelector('[data-start-reason]')), 'no description yet +2 more');
+  assert.equal(text(host.querySelector('[data-start-reason]')), 'no description yet');
   assert.equal(text(host.querySelector('[data-start-press]')), 'Add a description');
   const taken = sv.cardReasons(card({ stale: { ...STALE, counts: true }, needs_you: [{ ...needs[0], counts: true }, needs[1]] }));
   assert.deepEqual(taken.map((r) => r.kind), ['stale', 'not_published', 'no_description'], 'taken on: its age comes first');
@@ -46,7 +46,7 @@ test('H5: "more" holds only what the row does not say', async () => {
   const { host } = await draw(card({ needs_you: [need('no description yet', 'description'), need('2 classes to review', 'data-classes')],
     button: { state: 'review', words: 'Review', enabled: true, link: link('data-classes') } }));
   const fold = host.querySelector('[data-start-more]');
-  assert.equal(text(host.querySelector('[data-start-reason]')), '2 classes to review +1 more');
+  assert.equal(text(host.querySelector('[data-start-reason]')), '2 classes to review');
   assert.doesNotMatch(text(fold), /2 classes to review/);
   assert.match(text(fold), /no description yet/);
   assert.doesNotMatch(text(fold), /\bsurveyed\b/, 'the row has the survey date');

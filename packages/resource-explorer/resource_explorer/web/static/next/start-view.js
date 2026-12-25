@@ -56,6 +56,11 @@ export const START_WORDS = {
   listFailed: (why) => `The resources could not be listed: ${why}`,
   none: 'No resources here yet. Add one to get started.',
   noMatch: 'Nothing here matches these filters.',
+  // "Needs you" is what Home opens on: with nothing in it the page says so and shows the rest, never an empty page.
+  nothingNeeds: 'Nothing needs you.',
+  nothingNeedsHere: 'Nothing here needs you.',
+  noneListed: 'No resource could be listed, so what needs you is not known.',
+  needsNotKnown: 'Nothing found that needs you, but some resources could not be read.',
   showAllStates: 'Show all',
   // After Register (from Start): the new resource is shown at the top once, whatever the filters, and brought into view.
   justAdded: 'Just added',
@@ -102,7 +107,8 @@ export const START_WORDS = {
   notSurveyed: (labels, canOverview) => `Not surveyed yet. ${canOverview ? 'Get a quick overview' : 'Survey it in the workbench'} to count ${labels}.`,
   // W2b part 1 (H-1, H-2): each resource says in one line why it needs you, with one press; the rest is behind "more".
   moreFold: 'more',
-  moreReasons: (n) => `+${n} more`,
+  // The fold's own words when it holds other reasons: the one thing to press for them.
+  moreReasons: (n) => `${n} more reason${n === 1 ? '' : 's'}`,
   upToDate: 'Up to date',
   staleAfter: (days) => `Out of date after ${days} days.`,
   // H-7: said once for the page, never on every card.
@@ -119,9 +125,12 @@ export const NO_OWNER_WORDS = 'no owner recorded';
 /** Whether a card's head names an owner. */
 export const hasOwner = (head) => !!(head && (head.owner || (head.owner_words && head.owner_words !== NO_OWNER_WORDS)));
 
-/** H-1/H-2: why a card needs you, as plain lines, most important first (the brief's fixed order: failed > stale > not
- *  matched > not published > no description; lines that could not be read, a review and a publish waiting for you sit
- *  after the failure, as they did). Each {kind, words}. A card in flight has none: its running line says what is
+/** The reason each button of its own answers; every other button answers the needs line the server marks `for_button`. */
+const BUTTON_REASON = { overview: 'not_surveyed', survey_again: 'stale', reimport: 'stale', match: 'not_matched' };
+
+/** H-1/H-2: why a card needs you, as plain lines. A failure is first; then the reason the card's button answers, so the
+ *  two never say different things; then the brief's fixed order: could not be read > stale > a review or a publish
+ *  waiting > not matched > not published > no description. Each {kind, words}. A card in flight has none: its running line says what is
  *  happening. A card never surveyed says so. Empty: nothing needs you (up to date). */
 export function cardReasons(card) {
   if (!card || card.error || card.in_flight) return [];
@@ -130,7 +139,7 @@ export function cardReasons(card) {
   if (card.last_run_failed) {
     out.push({ kind: 'failed', words: (card.last_run_problem && card.last_run_problem.line) || START_WORDS.lastFailed(card.last_run_failed) });
   }
-  const ofNeed = (n) => ({ words: n.words, link: n.link || null, counts: n.counts !== false });
+  const ofNeed = (n) => ({ words: n.words, link: n.link || null, counts: n.counts !== false, ...(n.for_button ? { lead: true } : {}) });
   for (const n of needs) if (n.could_not_read) out.push({ kind: 'unread', ...ofNeed(n) });
   const b = card.button || {};
   if (b.state === 'overview') out.push({ kind: 'not_surveyed', words: 'not surveyed yet' });
@@ -147,10 +156,11 @@ export function cardReasons(card) {
   for (const n of needs) if (n.words === 'no description yet') out.push({ kind: 'no_description', ...ofNeed(n) });
   // W2c H2: what the card is listed for comes first. Out of date (or not published) on a resource nobody has taken on is
   // said after it, not as the reason.
-  return [...out.filter((r) => r.counts !== false), ...out.filter((r) => r.counts === false)];
+  const rank = (r) => (r.kind === 'failed' ? 0 : r.lead || r.kind === BUTTON_REASON[b.state] ? 1 : r.counts !== false ? 2 : 3);
+  return out.map((r) => [rank(r), r]).sort((x, y) => x[0] - y[0]).map(([, r]) => r);
 }
 
-/** The one reason line: the first reason, then "+N more" (the rest are in the fold). */
+/** The one reason line: the first reason. The rest are in the fold, whose words count them. */
 export function reasonHtml(reasons, button = null) {
   if (!reasons.length) return '';
   const [r] = reasons;
@@ -161,8 +171,7 @@ export function reasonHtml(reasons, button = null) {
   const own = r.link && JSON.stringify(r.link) !== JSON.stringify((button && button.link) || null);
   const words = own ? `<button type="button" data-start-need${r.kind === 'unread' ? ' data-start-need-unread' : ''} data-start-link="${linkAttr(r.link)}" ${helpAttr(r.kind === 'unread' ? LINE_HELP.unread : LINE_HELP.need)}
     class="cursor-pointer bg-transparent p-0 text-left underline">${esc(r.words)}</button>` : esc(r.words);
-  return `<div data-start-reason="${esc(r.kind)}"${failedAttrs}${limit} class="text-answer ${warn ? 'text-state-warn' : 'text-ink'}">${words}${
-    reasons.length > 1 ? ` <span data-start-reason-more class="whitespace-nowrap text-provenance text-ink-muted">${esc(START_WORDS.moreReasons(reasons.length - 1))}</span>` : ''}</div>`;
+  return `<div data-start-reason="${esc(r.kind)}"${failedAttrs}${limit} class="text-answer ${warn ? 'text-state-warn' : 'text-ink'}">${words}</div>`;
 }
 
 /** "a, b and c". */
@@ -191,14 +200,19 @@ export function startRequested(search) {
 }
 
 /** Where each "needs you" section is in Curate: the first of these the pane draws on the tab the link opened. Data
- *  classes are on Structure (T71-6 S1): a database's review section, or a file system's review lists and Send. */
+ *  classes are on Structure (T71-6 S1): a database's review section, or a file system's review lists. */
 export const SECTION_SELECTORS = {
-  'data-classes': '[data-db-review], [data-review-list], [data-fs-send-classes], [data-db-send-classes], [data-db-review-feedback]',
+  'data-classes': '[data-db-review], [data-review-list], [data-db-review-feedback]',
+  'glossary-terms': '[data-glossary-review]',
   description: '[data-curate-describe-head]',
+  // The database's data-class match, in the analyses list on Analysis: where it is run again.
+  'match-run': '[data-analysis-run="data_class_match"]',
   // An open dataset's page has its own publish block (open-data-kind.js), with no Curate publish status.
   publish: '[data-publish-status], [data-od-publish]',
   // T71-8b: a failed run opens where it ran: a file system's survey card on that stage.
   'survey-card': '[data-fs-card]',
+  // Columns with a pattern no data class has: their list, in the data-class match on Analysis.
+  'patterned-columns': '[data-fs-class-patterned]',
 };
 
 /** Whether `el` is drawn: neither it nor a parent is `hidden` (an inactive Curate tab's panel is). */
@@ -212,7 +226,12 @@ export async function scrollToSection(doc, section, { tries = 20, intervalMs = 2
   if (!sel) return false;
   for (let i = 0; i < tries; i += 1) {
     const el = [...doc.querySelectorAll(sel)].find(shownEl);
-    if (el) { el.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); return true; }
+    if (el) {
+      // What the link names is opened, with every closed section around it: never a jump to a closed line.
+      if (section === 'patterned-columns' || section === 'match-run') for (let p = el; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;
+      el.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      return true;
+    }
     await new Promise((r) => setTimeout(r, intervalMs));
   }
   return false;
@@ -534,8 +553,12 @@ export function arrange(items, f) {
   const visible = items.filter((it) => okKind(it) && okDisp(it) && okQ(it) && okState(it));
   const split = f.state === 'all' || f.state === 'needs';
   const needs = split ? orderItems(visible.filter((it) => it.state === 'needs'), f.order) : [];
-  const rest = orderItems(split ? visible.filter((it) => it.state !== 'needs') : visible, f.order);
-  return { needs, rest, counts, of, shown: visible.length, total: items.length,
+  // Nothing needs you: the resources the other filters leave are shown instead of an empty page.
+  const instead = f.state === 'needs' && visible.length === 0 && !reading ? items.filter((it) => okKind(it) && okDisp(it) && okQ(it)) : [];
+  const rest = orderItems(instead.length ? instead : split ? visible.filter((it) => it.state !== 'needs') : visible, f.order);
+  const unread = instead.some((it) => it.state === 'could_not_read' || (it.facts && it.facts.could_not_read));
+  const all = f.kind === 'all' && f.disp == null && !(f.q || '').trim();
+  return { needs, rest, noNeeds: !instead.length ? '' : unread ? 'unknown' : all ? 'all' : 'here', counts, of, shown: visible.length, total: items.length,
     hidden: f.disp == null ? items.filter((it) => !okDisp(it)).length : 0,
     reading: f.state === 'all' ? 0 : reading };
 }
@@ -694,7 +717,7 @@ export function cardBodyHtml(card, ui = {}, { layout = 'cards' } = {}) {
   // Everything else, behind "more": the numbers, the survey line, every other reason as a link, the checks, the waits, and
   // the card's own button when a refusal's action took its place.
   const fold = `<details data-start-more class="${layout === 'list' ? '' : 'mt-s1 '}min-w-0 text-provenance">
-      <summary class="cursor-pointer text-caveat text-ink-muted">${esc(START_WORDS.moreFold)}</summary>
+      <summary class="cursor-pointer text-caveat text-ink-muted">${esc(reasons.length > 1 ? START_WORDS.moreReasons(reasons.length - 1) : START_WORDS.moreFold)}</summary>
       <div data-start-numbers class="mt-s1">${numbers}</div>
       ${status}${stale}${needsList}${problemFold}${waitsHtml(card.publish_waits)}${checkHtml(card.change_check)}${why}
       ${actPrimary ? `<div data-start-more-actions class="mt-s2">${buttonHtml(card.button)}</div>` : ''}
@@ -854,9 +877,12 @@ export function sectionHtml(id, title, items, f, { expanded = false } = {}) {
 }
 
 /** The sections for an arrangement: "Needs you" first, then the rest in the chosen order. */
-export function sectionsHtml(a, f, expanded = new Set(), { groups = null, closed = new Set(), running = false } = {}) {
-  const restTitle = f.state === 'all' || f.state === 'needs' ? 'Everything else' : STATE_LABELS[f.state];
-  const body = sectionHtml('added', START_WORDS.justAdded, a.added || [], f)
+export function sectionsHtml(a, f, expanded = new Set(), { groups = null, closed = new Set(), running = false, unlisted = false } = {}) {
+  const restTitle = a.noNeeds ? 'Your resources' : f.state === 'all' || f.state === 'needs' ? 'Everything else' : STATE_LABELS[f.state];
+  const noNeeds = !a.noNeeds ? '' : unlisted || a.noNeeds === 'unknown' ? START_WORDS.needsNotKnown
+    : a.noNeeds === 'all' ? START_WORDS.nothingNeeds : START_WORDS.nothingNeedsHere;
+  const body = (noNeeds ? `<p data-start-nothing-needs class="mt-s3 text-answer text-ink">${esc(noNeeds)}</p>` : '')
+    + sectionHtml('added', START_WORDS.justAdded, a.added || [], f)
     + (groups && a.needs.length ? `<section data-start-section="needs" class="mt-s3">
         <h2 class="text-caps uppercase tracking-caps text-ink-muted">${esc(STATE_LABELS.needs)} ${countHtml(a.needs.length)}</h2>
         ${groups.map((g) => { const shown = shownIn(g, expanded); return groupHtml(g, cardsHtml(shown, f), { open: !closed.has(g.id), shown: shown.length, running }); }).join('')}
@@ -866,7 +892,7 @@ export function sectionsHtml(a, f, expanded = new Set(), { groups = null, closed
   // Nothing matches, but there are resources: offer the way back to all of them, never a dead end (W3 re-walk).
   const all = a.total && !a.reading
     ? ` <button type="button" data-start-empty-all class="cursor-pointer bg-transparent p-0 text-accent-ink underline">${esc(START_WORDS.showAllStates)}</button>` : '';
-  return `<p data-start-empty class="mt-s3 text-answer text-ink-muted">${esc(a.total ? (a.reading ? START_WORDS.reading : START_WORDS.noMatch) : START_WORDS.none)}${all}</p>`;
+  return `<p data-start-empty class="mt-s3 text-answer text-ink-muted">${esc(a.total ? (a.reading ? START_WORDS.reading : START_WORDS.noMatch) : unlisted ? START_WORDS.noneListed : START_WORDS.none)}${all}</p>`;
 }
 
 /** The page frame: heading, what is showing, Add a resource, any kinds that could not be listed, the bar, then the
@@ -927,7 +953,8 @@ async function matchClasses(kind, slug, steps, onLine, { prerequisites = false, 
   return { failed };
 }
 
-/** The combined press's first half: attach the root folder (attach-root, which also runs the reach probe). Returns ''
+/** The combined press's first half where the server cannot keep the person's session for a queued run (elsewhere the run
+ *  does this itself, filesystem_chain): attach the root folder (attach-root, which also runs the reach probe). Returns ''
  *  when the overview may follow, else the words the card shows in its place: the root folder was not confirmed, or
  *  nobody can read the path, or the probe could not run. Never retried here. */
 export async function attachThenMayOverview(slug, onLine) {
@@ -942,10 +969,6 @@ export async function attachThenMayOverview(slug, onLine) {
 }
 
 async function fileSystemOverview(slug, onLine, { attachFirst = false, confirmed = false } = {}) {
-  if (attachFirst) {
-    const stop = await attachThenMayOverview(slug, onLine);
-    if (stop) return { failed: [stop], stopped: true, link: { type: 'filesystem', resource: slug, stage: 'scouting' } };
-  }
   const view = await getFolderSurvey(slug);
   const p = stagePlanOf(view && view.stage_surveys, 'scouting');
   if (!p) throw new Error('this file system has no Scouting survey to run');
@@ -953,6 +976,17 @@ async function fileSystemOverview(slug, onLine, { attachFirst = false, confirmed
     const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.askTitle(p.label),
       message: askMessage(p, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
     if (!ok) return { cancelled: true, failed: [] };
+  }
+  if (attachFirst) {
+    const link = { type: 'filesystem', resource: slug, stage: 'scouting' };
+    onLine(START_WORDS.attaching);
+    const run = await runFilesystemStageSurvey(slug, 'scouting', '', { attachFirst: true });
+    if (run && run.activity_id) {
+      const out = await runStageSurvey(p, { start: async () => run, onLine });
+      return out.stopped ? { ...out, link } : out;
+    }
+    const stop = await attachThenMayOverview(slug, onLine);
+    if (stop) return { failed: [stop], stopped: true, link };
   }
   return runStageSurvey(p, fileSystemIo(slug, onLine));
 }
@@ -1075,11 +1109,12 @@ export function mountStart(host, deps = {}) {
     const groups = groupItems(a.needs, (key) => details.get(key));
     const shownKeys = (xs, id) => (expanded.has(id) ? xs : xs.slice(0, SECTION_LIMIT)).map((it) => it.key);
     const sig = JSON.stringify([spot, f.layout, f.order, f.state, groups.map((g) => [g.id, g.words, g.items.length, shownIn(g, expanded).map((it) => it.key)]), !!group && !group.over, shownKeys(a.rest, 'rest'),
-      a.needs.length, a.rest.length, a.total ? a.reading > 0 : null]);
+      a.needs.length, a.rest.length, a.noNeeds, a.total ? a.reading > 0 : null]);
     if (!force && sig === drawnSig) return;
     drawnSig = sig;
     const sections = page.querySelector('[data-start-sections]');
-    sections.innerHTML = sectionsHtml(a, f, expanded, { groups, closed, running: !!group && !group.over });
+    sections.innerHTML = sectionsHtml(a, f, expanded, { groups, closed, running: !!group && !group.over,
+      unlisted: !!page.querySelector('[data-start-unread]') });
     sections.querySelectorAll('[data-start-group]').forEach((d) => d.addEventListener('toggle', () => {
       if (!d.isConnected) return;
       if (d.open) closed.delete(d.dataset.startGroup); else closed.add(d.dataset.startGroup);

@@ -7,6 +7,12 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from resource_explorer import decision_log
+from resource_explorer.credential_crypto import (
+    CREDENTIAL_NONE,
+    CREDENTIAL_OK,
+    CREDENTIAL_UNREADABLE,
+    server_login_unreadable_words,
+)
 
 router = APIRouter()
 
@@ -49,6 +55,14 @@ class ServerSummary(BaseModel):
     # candidate set itself stays server-side; only its size is exposed here.
     last_run_at: str | None = None
     last_run_candidate_count: int | None = None
+    #: "ok" | "none" | "unreadable", as for a database; never the login itself.
+    credential_status: str = "none"
+
+
+def _refuse_unreadable(server) -> None:
+    """The stored login is about to be used: one that cannot be read is said, never tried as an empty password."""
+    if server.credential_status == CREDENTIAL_UNREADABLE:
+        raise HTTPException(409, server_login_unreadable_words(server.slug))
 
 
 class DiscoveredDatabase(BaseModel):
@@ -174,6 +188,7 @@ async def list_servers():
             last_run_at=srv.last_run_at,
             last_run_candidate_count=(
                 len(srv.last_run_candidates) if srv.last_run_candidates is not None else None),
+            credential_status=srv.credential_status,
             databases=[
                 {
                     "slug": d.slug,
@@ -228,6 +243,7 @@ async def register_server(req: ServerRegistration):
         status=server.status.value,
         registered_at=server.registered_at,
         group_slug=server.group_slug or "",
+        credential_status=CREDENTIAL_OK if req.db_password else CREDENTIAL_NONE,
     )
 
 
@@ -311,6 +327,7 @@ async def run_source(slug: str):
             400,
             "Server has no stored credentials — update the server registration first",
         )
+    _refuse_unreadable(server)
 
     def _discover():
         with server_connection(
@@ -451,6 +468,8 @@ async def test_server_connection(slug: str, request: Request, req: TestConnectio
     host, port, db_user = asked = (req.host or server.host, req.port or server.port, req.db_user or server.db_user)
     if asked != stored and not req.db_password:
         raise HTTPException(400, STORED_CONNECTION_ONLY)
+    if not req.db_password:
+        _refuse_unreadable(server)
     db_pwd = req.db_password or server.db_password
 
     if not db_user:
@@ -497,6 +516,7 @@ async def get_server(slug: str) -> ServerSummary:
         last_run_at=server.last_run_at,
         last_run_candidate_count=(
             len(server.last_run_candidates) if server.last_run_candidates is not None else None),
+        credential_status=server.credential_status,
         databases=[{"slug": d.slug, "display_name": d.display_name,
                     "database_name": d.database_name, "last_surveyed_at": d.last_surveyed_at,
                     "status": d.status.value, "egeria_host": d.egeria_host or ""} for d in dbs],
@@ -514,6 +534,7 @@ async def add_database_from_server(slug: str, database_name: str, display_name: 
 
     from resource_explorer.batch_io import build_database_entity
 
+    _refuse_unreadable(server)
     # One builder shared with the CSV import (batch_io.apply_import), so a
     # database registered from a file is the same row as one registered here.
     db = build_database_entity(server, database_name, display_name)

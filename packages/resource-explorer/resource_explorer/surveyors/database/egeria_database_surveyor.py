@@ -93,12 +93,48 @@ _OWN_SECRETS_STORE_QUALIFIED_NAME = "Resource Explorer:SecretsStoreConnector:YAM
 LINEAGE_MAPPING_TARGET_END = 2
 
 
+def _properties(expert, guid: str) -> dict:
+    """An element's properties as Egeria holds them, by name."""
+    element = expert.get_metadata_element_by_guid(guid, output_format="JSON")
+    return ((element.get("elementProperties") or {}).get("propertyValueMap") or {}) if isinstance(element, dict) else {}
+
+
 def _secrets_collection_name(db_slug: str) -> str:
     """The per-database secrets collection name written to RE's own secrets
     store and referenced back via the "secretsCollectionName" placeholder --
     one collection per database, named for its slug so it's unambiguous which
     database a collection belongs to inside the shared file."""
     return f"{db_slug}::PostgreSQL Secret"
+
+
+#: What Egeria's PostgreSQL templates hold where a login's place goes, left as they are when nothing was given for them.
+_NO_COLLECTION, _NO_PATH = "~{secretsCollectionName}~", "~{secretsStorePathName}~"
+
+
+#: Egeria's copy of the database has no connection of any name: nothing to fill in, and Resource Explorer cannot add one.
+NO_CONNECTION = (
+    "Egeria's copy of this database has no connection, so Egeria cannot survey it; Resource Explorer's own surveys still work. To put "
+    "it right, delete the copy in Egeria, then publish the database again. The new copy starts without what belongs to the old one "
+    "in Egeria, its survey reports included.")
+
+
+def point_egeria_at_the_login(db_entity) -> str:
+    """After a database's login is saved: make Egeria's copy of the database point at the place it is kept
+    (`fill_login_place`). The sentence to show, or "" when there is nothing to say. Never raises: the login is saved."""
+    if not getattr(db_entity, "egeria_asset_guid", ""):
+        return ""                                       # not in Egeria: it is pointed there when it is catalogued
+    try:
+        surveyor = EgeriaDatabaseSurveyor()
+        surveyor.connect()
+        outcome = surveyor.fill_login_place(db_entity)
+    except Exception as exc:  # noqa: BLE001 - said to the person
+        log.warning("database %r: could not check where Egeria's copy takes its login from", db_entity.slug, exc_info=True)
+        return ("The login is stored, but Resource Explorer could not check that Egeria's copy of this database points at it "
+                f"({' '.join(str(exc).split())[:200] or type(exc).__name__}). Publishing the database again tries once more.")
+    return {"filled": "Egeria's copy of this database did not say where its login is kept. Now it does.",
+            "other": "In Egeria, this database takes its login from somewhere else. That was left as it is, so Egeria does not "
+                     "use this login.",
+            "none": NO_CONNECTION}.get(outcome, "")
 
 
 def _build_secrets_collection_body(collection_name: str, db_user: str, db_pwd: str) -> dict:
@@ -119,6 +155,33 @@ def _build_secrets_collection_body(collection_name: str, db_user: str, db_pwd: s
             },
         },
     }
+
+
+def _match_evidence(verdicts: dict, start: int, pub: dict, report_name: str) -> dict:
+    """What a Publish's own survey report holds of the stored data-class matches: {batch, source, sent, held}, each match
+    as [column path, class GUID]. `held` is None when the report could not be read back. `error` when no report went."""
+    out = {"batch": verdicts.get("batch") or "", "source": report_name, "sent": [], "held": None}
+    if not pub.get("report_guid"):
+        return {**out, "error": pub.get("report_error") or "no report was written"}
+    classes = verdicts.get("class_guids") or []
+    at = {start + i: [path, cls] for i, (path, cls) in enumerate(zip(verdicts["column_paths"], classes)) if cls}
+    out["sent"] = list(at.values())
+    guids = pub.get("read_back_guids")
+    if guids is not None:
+        out["held"] = [match for i, match in at.items() if guids.get(i)]
+    return out
+
+
+def _evidence_for(evidence: dict, path: str, class_guid: str) -> tuple[str, str]:
+    """(the report to name for this match, "") or ("", why this Publish's report cannot stand for it)."""
+    match = [path, class_guid]
+    if match not in evidence["sent"]:
+        return "", "this Publish's survey report leaves it out: its column is not in the survey that was sent"
+    if evidence["held"] is None:
+        return "", "couldn't check whether this Publish's survey report holds it"
+    if match not in evidence["held"]:
+        return "", "it did not reach Egeria in this Publish's survey report"
+    return evidence["source"], ""
 
 
 class EgeriaDatabaseSurveyor:
@@ -205,8 +268,6 @@ class EgeriaDatabaseSurveyor:
     def catalog_and_survey(
         self,
         db_entity: "DatabaseEntity",
-        db_user: str,
-        db_pwd: str,
         registry=None,
         survey_after_catalog: bool = True,
         submitted_by: str = "",
@@ -219,7 +280,7 @@ class EgeriaDatabaseSurveyor:
                            db_entity.display_name or db_entity.slug,
                            db_entity.egeria_asset_guid or ""):
             return self._catalog_and_survey(
-                db_entity, db_user, db_pwd, registry, survey_after_catalog,
+                db_entity, registry, survey_after_catalog,
                 submitted_by=submitted_by, reinclude_guid=reinclude_guid)
 
     @staticmethod
@@ -416,9 +477,9 @@ class EgeriaDatabaseSurveyor:
         self._secrets_store_guid = asset_guid
         return asset_guid
 
-    def _save_database_secret(self, db_slug: str, db_user: str, db_pwd: str) -> tuple[str, str]:
-        """Write this database's credentials into RE's own secrets store as a
-        named collection, and return the two placeholder values
+    def _save_database_secret(self, db_entity: "DatabaseEntity") -> tuple[str, str]:
+        """Write this database's stored credentials into RE's own secrets store as a
+        named collection (the stored ones only: it takes the database, never a login), and return the two placeholder values
         ("secretsCollectionName", "secretsStorePathName") the PostgreSQL
         template's embedded SecretsStoreConnection needs bound -- see
         PROBES-2026-09-21.md for why both were previously
@@ -433,15 +494,66 @@ class EgeriaDatabaseSurveyor:
         """
         from resource_explorer.config import get_config
 
-        collection_name = _secrets_collection_name(db_slug)
+        collection_name = _secrets_collection_name(db_entity.slug)
         try:
             secrets_store_guid = self._ensure_own_secrets_store_guid()
-            body = _build_secrets_collection_body(collection_name, db_user, db_pwd)
+            body = _build_secrets_collection_body(collection_name, db_entity.db_user, db_entity.db_password)
             self._automated_curation.save_client_side_secret(secrets_store_guid, body)
         except Exception as exc:
-            log.warning(f"Could not save secrets for database {db_slug!r} (non-fatal): {exc}")
+            log.warning(f"Could not save secrets for database {db_entity.slug!r} (non-fatal): {exc}")
             return "", ""
         return collection_name, get_config().egeria.secrets_store_path_name
+
+    def fill_login_place(self, db_entity: "DatabaseEntity") -> str:
+        """Name the place of this database's login on Egeria's copies that were made without one: "filled", "other" (the
+        database's connection names another place), "none" (the database has no connection at all), or "" (nothing to do).
+
+        The database's and its server's secrets connection hold the name of a collection, and that connection's endpoint the
+        path of the file. Only the template's own unfilled marker is replaced: what a person or another tool set there is
+        never changed. An endpoint is filled only beside a connection that names this database's collection."""
+        from pyegeria import ConnectionMaker
+
+        from resource_explorer.catalogue_gateway import database_qualified_name, server_name_for, server_qualified_name
+        from resource_explorer.config import get_config
+
+        mine, server = _secrets_collection_name(db_entity.slug), server_name_for(db_entity)
+        path = get_config().egeria.secrets_store_path_name
+        expert, maker = self._metadata_expert_client(), self._clients().of(ConnectionMaker)
+        filled = other = none = False
+        for of in (database_qualified_name(server, db_entity.database_name), server_qualified_name(server)):
+            connection = self._find_by_qualified_name(f"{of}::SecretsStoreConnection")
+            if not connection:
+                none = none or (of.startswith("PostgreSQL Relational Database") and self._has_no_connection(expert, of))
+                continue
+            held = _properties(expert, connection).get("configurationProperties")
+            held = dict((held.get("mapValues") or {}).get("propertiesAsStrings") or {}) if isinstance(held, dict) else {}
+            names = held.get("secretsCollectionName", "")
+            if names not in (_NO_COLLECTION, mine):
+                other = other or of.startswith("PostgreSQL Relational Database")
+                continue
+            endpoint = self._find_by_qualified_name(f"{of}::SecretStoreEndpoint")
+            address = _properties(expert, endpoint).get("networkAddress") if endpoint else None
+            if isinstance(address, dict) and address.get("primitiveValue") == _NO_PATH:
+                maker.update_endpoint(endpoint, {
+                    "class": "UpdateElementRequestBody", "mergeUpdate": True,
+                    "properties": {"class": "EndpointProperties", "networkAddress": path}})
+                filled = True
+            if names == _NO_COLLECTION:
+                maker.update_connection(connection, {
+                    "class": "UpdateElementRequestBody", "mergeUpdate": True,
+                    "properties": {"class": "ConnectionProperties",
+                                   "configurationProperties": {**held, "secretsCollectionName": mine}}})
+                filled = True
+        return "none" if none else "other" if other else "filled" if filled else ""
+
+    def _has_no_connection(self, expert, qualified_name: str) -> bool:
+        """The database is in Egeria and no connection of ANY name is linked to it. A link this person is not shown counts as
+        one, and a list that cannot be read to its end raises."""
+        from resource_explorer.egeria_link_once import related_entries
+
+        database, hidden = self._find_by_qualified_name(qualified_name), []
+        return bool(database) and not related_entries(
+            expert, "ResourceConnection", database, 1, on_filtered=lambda: hidden.append(1)) and not hidden
 
     def _warn_if_database_has_no_connection(self, db_entity: "DatabaseEntity", server_name: str, db_guid: str) -> None:
         """Non-fatal visibility check: does this database element actually have
@@ -487,8 +599,6 @@ class EgeriaDatabaseSurveyor:
     def _catalog_and_survey(
         self,
         db_entity: "DatabaseEntity",
-        db_user: str,
-        db_pwd: str,
         registry=None,
         survey_after_catalog: bool = True,
         submitted_by: str = "",
@@ -560,17 +670,26 @@ class EgeriaDatabaseSurveyor:
         # "drop the fallback if it isn't useful" -- on a failed save nothing credential-bearing is sent; the
         # element is created without credentials and the failure is logged.
         secret_placeholders: dict = {}
+        #: Something was created and the database has no stored login: the caller says so to the person.
+        has_login = bool(db_entity.db_user)
+        created_without_login = bool(not server_guid or not db_guid_lookup) and not has_login
         if not server_guid or not db_guid_lookup:
-            secrets_collection_name, secrets_store_path = self._save_database_secret(
-                db_entity.slug, db_user, db_pwd
-            )
+            if has_login:
+                secrets_collection_name, secrets_store_path = self._save_database_secret(db_entity)
+            else:
+                # Nothing is written: only where this database's login WOULD be (a name and a path), so the element already
+                # points at it when a login is saved later. An element's connection is never bound again after its creation.
+                from resource_explorer.config import get_config
+
+                secrets_collection_name = _secrets_collection_name(db_entity.slug)
+                secrets_store_path = get_config().egeria.secrets_store_path_name
             if secrets_collection_name:
                 secret_placeholders = {
                     "secretsCollectionName": secrets_collection_name,
                     "secretsStorePathName": secrets_store_path,
                 }
-            else:
-                log.warning(f"Database {db_entity.slug!r}: secrets-store save failed; element created "
+            if not has_login or not secrets_collection_name:
+                log.warning(f"Database {db_entity.slug!r}: {'secrets-store save failed' if has_login else 'no stored login'}; element created "
                             "without credentials, so Egeria's native survey cannot connect")
 
         if not server_guid:
@@ -601,6 +720,7 @@ class EgeriaDatabaseSurveyor:
 
         # ── 2. Create / find PostgreSQL Database element ───────────────────────
         db_guid = db_guid_lookup
+        login_place_note = ""
 
         if not db_guid:
             try:
@@ -633,6 +753,11 @@ class EgeriaDatabaseSurveyor:
             # Found by name rather than just created — this is exactly the case
             # that can't be repaired by this fix (see docstring above).
             self._warn_if_database_has_no_connection(db_entity, server_name, db_guid)
+            try:
+                login_place_note = NO_CONNECTION if self.fill_login_place(db_entity) == "none" else ""
+            except Exception as exc:  # noqa: BLE001 - publishing goes on, and its result says so
+                login_place_note = ("could not check where Egeria takes this database's login from "
+                                     f"({' '.join(str(exc).split())[:200] or type(exc).__name__})")
 
         # Persist database GUID to registry
         if registry and db_guid:
@@ -682,6 +807,8 @@ class EgeriaDatabaseSurveyor:
             "database_guid": db_guid,
             "survey_action_guid": survey_action_guid,
             "survey_submissions": survey_submissions,
+            "created_without_login": created_without_login,
+            "login_place_note": login_place_note,
         }
 
     _last_survey_process_qn: str = ""
@@ -1294,8 +1421,6 @@ class EgeriaDatabaseSurveyor:
         column_count: int,
         surveyed_at: str,
         registry=None,
-        db_user: str = "",
-        db_pwd: str = "",
         statistics: dict | None = None,
         views: list | None = None,
         submitted_by: str = "",
@@ -1324,8 +1449,6 @@ class EgeriaDatabaseSurveyor:
                                    name=getattr(db_entity, "display_name", "") or db_entity.slug)
         result = self.catalog_and_survey(
             db_entity=db_entity,
-            db_user=db_user,
-            db_pwd=db_pwd,
             registry=registry,
             survey_after_catalog=survey_after_catalog,
             submitted_by=submitted_by,
@@ -1413,6 +1536,8 @@ class EgeriaDatabaseSurveyor:
         if db_guid and report_guid and report_reused and verdicts.get("state") == "sent" and verdicts.get("batch"):
             verdicts["superseded"] = self._retire_superseded_verdicts(report_guid, verdicts["batch"])
 
+        match_evidence = _match_evidence(verdicts, verdict_start, pub, qualified_name) if db_guid else None
+
         # Each chosen measure with what the report read found for it: its GUID, or "" (sent, not read back).
         declared_out = []
         if declared["annotations"]:
@@ -1454,6 +1579,7 @@ class EgeriaDatabaseSurveyor:
             "server_guid":        server_guid,
             "asset_guid":         db_guid,
             "report_guid":        effective_report_guid,
+            "created_without_login": bool(result.get("created_without_login")),
             "server_survey_guid": server_survey_guid,
             "annotation_count":   len(annotations),
             "report_error":       report_error,
@@ -1465,7 +1591,9 @@ class EgeriaDatabaseSurveyor:
             "survey_submissions": result.get("survey_submissions", []),
             # What the stored column-profile verdicts contributed: never counts alone, always the batch and
             # whether one was stored at all (`state`: sent / none_stored / not_read).
-            "verdicts": {k: v for k, v in verdicts.items() if k not in ("annotations", "column_paths")},
+            "verdicts": {k: v for k, v in verdicts.items() if k not in ("annotations", "column_paths", "class_guids")},
+            # Which data-class matches this report was READ BACK holding (`publish_confirmed_data_classes`' evidence).
+            "match_evidence": match_evidence,
             # Curate's publish table: what was chosen and sent, each with its read-back (`state`: not_asked /
             # none_chosen / sent / not_read).
             "declared_measures": {"state": declared["state"], "sent": declared_out,
@@ -2250,22 +2378,23 @@ class EgeriaDatabaseSurveyor:
 
         return self._clients().of(DataDesigner)
 
-    def publish_confirmed_data_classes(self, db_entity: DatabaseEntity, registry) -> dict:
-        """DVA, the Send press: make each confirmed data-class match a VALIDATED `DataValueAssignment` from the column's
+    def publish_confirmed_data_classes(self, db_entity: DatabaseEntity, registry, *, evidence: dict | None = None) -> dict:
+        """DVA, the `data_values` step of the database's Publish: make each confirmed data-class match a VALIDATED `DataValueAssignment` from the column's
         `RelationalColumn` to the `DataClass`, and set each sent match that was later rejected DEPRECATED. C9 (the
         Architect's CONVENTIONS-EGERIA-MODELLING addendum): a steward-confirmed match on an element with a schema
         attribute is a DataValueAssignment; a retraction is DEPRECATED, never a delete.
 
-        The only Egeria write of the review (the project owner, 2026-12-01: "Write to egeria when send is pressed"):
+        The only Egeria write of the review:
         `db_review.save_verdict` never calls Egeria. Per confirmed match, in order: the column's GUID by the JDBC
         cataloguer's qualifiedName (`<schema QN>::<table>::<column>`); the class re-read for its contentStatus (only
-        an Active class is assigned: a DRAFT waits); the match run's SurveyReport (the `source`; a run whose report is
-        not in Egeria is not sent); then `data_value_assignment.assign`, which reads the column's assignments first,
+        an Active class is assigned: a DRAFT waits); the SurveyReport that holds the match (the `source`): the match run's
+        own when Egeria has it, else the one this Publish just sent (`evidence`, `_match_evidence`), and only for a match
+        read back from it, of the same batch (project owner, 2026-12-22); then `data_value_assignment.assign`, which reads the column's assignments first,
         writes at most once and reads back every property. A read that fails writes nothing ("couldn't check"); a
         read-back that does not match is a failure, never retried.
 
         Returns the proof and records it (`db_review.STEP_KEY`); the proof's `assignments` carries forward every key an
-        earlier Send reported, so the review reads the latest word for each from one row."""
+        earlier Publish reported, so the review reads the latest word for each from one row."""
         from resource_explorer import db_review
         from resource_explorer.catalogue_gateway import schema_qualified_name, server_name_for
         from resource_explorer.egeria_linkage import guard_linkage
@@ -2287,28 +2416,43 @@ class EgeriaDatabaseSurveyor:
         def note(key: str, state: str, **extra) -> None:
             row = {"key": key, "state": state, "at": at, **extra}
             results.append(row)
-            held[key] = {k: v for k, v in row.items() if k != "key"}
+            held[key] = db_review.still_held(held.get(key), {k: v for k, v in row.items() if k != "key"})
 
         with guard_linkage(registry, "database", db_entity.slug, name, db_entity.egeria_asset_guid or ""):
             expert = self._metadata_expert_client()
             designer = self._data_designer_client() if to_validate else None
             report_qn = f"SurveyReport::PostgreSQL::{db_entity.slug}::{egeria_name_time(run)}" if run else ""
-            report_why = ""
+            report_why, match_again = "", {}
             if to_validate:
                 try:
                     if not (report_qn and self._find_element_guid(report_qn)):
-                        report_why = ("the match run's SurveyReport is not in Egeria yet: publish the survey, then "
-                                      "Send again")
+                        # Known not to be there: only now may this Publish's own report stand for it.
+                        report_qn = ""
+                        if evidence is None:
+                            report_why = f"the survey that found this match is not in Egeria: {db_review.MATCH_AGAIN}"
+                            match_again = {"match_again": True}
+                        elif evidence.get("error"):
+                            report_why = ("the survey that found this match is not in Egeria, and this Publish's survey "
+                                          f"report did not arrive: {str(evidence['error'])[:200]}")
                 except EgeriaDatabaseSurveyorError as exc:
                     report_why = f"couldn't check the match run's SurveyReport: {str(exc)[:200]}"
             server = server_name_for(db_entity)
             column_guids: dict[str, str | None] = {}
+            newer = bool(evidence and evidence.get("batch") and evidence["batch"] != run)
             for item in to_validate:
                 key, cls_guid = item["key"], item["data_class_guid"]
-                if report_why:
-                    note(key, db_review.NOT_SENT, why=report_why, action="assign")
+                if newer:
+                    note(key, db_review.NOT_SENT, why=db_review.NEWER_RUN_WORDS, waiting=True, newer_run=True, action="assign")
                     continue
-                path = item["path"]
+                if report_why:
+                    note(key, db_review.NOT_SENT, why=report_why, action="assign", **match_again)
+                    continue
+                path, source = item["path"], report_qn
+                if not source:
+                    source, why = _evidence_for(evidence, path, cls_guid)
+                    if why:
+                        note(key, db_review.NOT_SENT, why=why, action="assign")
+                        continue
                 if path not in column_guids:
                     qn = (f"{schema_qualified_name(server, db_entity.database_name, item['schema'])}"
                           f"::{item['table']}::{item['column']}")
@@ -2322,8 +2466,9 @@ class EgeriaDatabaseSurveyor:
                     note(key, db_review.NOT_SENT, why="couldn't check whether the column is in Egeria", action="assign")
                     continue
                 if not col_guid:
-                    note(key, db_review.NOT_SENT, why="the column is not in Egeria yet (catalog it on Contents)",
-                         action="assign")
+                    choose = {"choose_schema": item["schema"]} if db_review.not_chosen(registry, db_entity.slug, [item["schema"]]) else {}
+                    note(key, db_review.NOT_SENT, why="Egeria does not list the column yet",
+                         waiting=True, column_gone=True, action="assign", **choose)
                     continue
                 try:
                     state, detail = dva.class_state(expert, cls_guid)
@@ -2340,45 +2485,53 @@ class EgeriaDatabaseSurveyor:
                     continue
                 verdict = item.get("verdict") or {}
                 props = dva.link_properties(confidence=item.get("confidence") or 0, evidence=item.get("evidence") or "",
-                                            steward=str(verdict.get("by") or ""), source=report_qn)
+                                            steward=str(verdict.get("by") or ""), source=source)
                 try:
-                    done = dva.assign(designer, expert, column_guid=col_guid, class_guid=cls_guid, properties=props)
+                    done = dva.assign(designer, expert, column_guid=col_guid, class_guid=cls_guid, properties=props,
+                                      withdrawn_here=db_review.withdrawn_link(held.get(key)))
                 except dva.CouldNotCheck as exc:
                     note(key, db_review.NOT_SENT, why=f"couldn't check: {exc}", action="assign")
                     continue
                 except dva.AssignmentFailed as exc:
                     note(key, db_review.SEND_FAILED, why=str(exc)[:400], action="assign", column_guid=col_guid,
-                         class_guid=cls_guid)
+                         class_guid=cls_guid, **({"was": exc.was} if exc.was else {}))
                     continue
-                note(key, db_review.SENT_VALIDATED, outcome=done["outcome"], relationship_guid=done["relationship_guid"],
-                     existing=done["existing"], action="assign", column_guid=col_guid, class_guid=cls_guid)
+                note(key, db_review.LEFT_ALONE if done["outcome"] == dva.LEFT_DEPRECATED else db_review.SENT_VALIDATED,
+                     outcome=done["outcome"], relationship_guid=done["relationship_guid"], existing=done["existing"],
+                     ours=done["ours"], action="assign", column_guid=col_guid, class_guid=cls_guid,
+                     **({"was": done["was"]} if done.get("was") else {}))
             for item in to_deprecate:
                 key, col_guid, cls_guid = item["key"], item["column_guid"], item["data_class_guid"]
                 if not (col_guid and cls_guid):
-                    note(key, db_review.SEND_FAILED, why="the earlier Send recorded no column or class GUID",
+                    note(key, db_review.SEND_FAILED, why="the earlier Publish recorded no column or class GUID",
                          action="deprecate", column_guid=col_guid, class_guid=cls_guid)
                     continue
                 try:
-                    done = dva.deprecate(expert, column_guid=col_guid, class_guid=cls_guid)
+                    done = dva.deprecate(expert, column_guid=col_guid, class_guid=cls_guid, was=item.get("was"))
                 except (dva.CouldNotCheck, dva.AssignmentFailed) as exc:
                     note(key, db_review.SEND_FAILED, why=str(exc)[:400], action="deprecate", column_guid=col_guid,
                          class_guid=cls_guid)
                     continue
-                state = "none" if done["outcome"] == dva.NOTHING_TO_DEPRECATE else db_review.SENT_DEPRECATED
+                state = {dva.NOTHING_TO_DEPRECATE: "none", dva.OTHERS_LINK: db_review.OTHERS_LINK,
+                         dva.PUT_BACK: db_review.PUT_BACK}.get(
+                    done["outcome"], db_review.SENT_DEPRECATED)
                 note(key, state, outcome=done["outcome"], relationship_guid=done["relationship_guid"],
-                     action="deprecate", column_guid=col_guid, class_guid=cls_guid)
+                     action="deprecate", column_guid=col_guid, class_guid=cls_guid,
+                     **({"back_to": item["was"]["status"]} if state == db_review.PUT_BACK else {}))
 
         def count(state: str) -> int:
             return sum(1 for r in results if r["state"] == state)
 
-        proof = {"run": run, "source": report_qn, "at": at, "results": results, "assignments": held,
+        proof = {"run": run, "source": report_qn or (evidence or {}).get("source") or "", "at": at, "results": results, "assignments": held,
                  "validated": count(db_review.SENT_VALIDATED),
                  "created": sum(1 for r in results if r.get("outcome") == dva.ASSIGNED),
-                 "updated": sum(1 for r in results if r.get("outcome") in (dva.UPDATED, dva.DEPRECATED_NOW)),
+                 "updated": sum(1 for r in results if r.get("outcome") in (dva.UPDATED, dva.DEPRECATED_NOW, dva.PUT_BACK)),
                  "deprecated": count(db_review.SENT_DEPRECATED),
+                 "left_alone": count(db_review.LEFT_ALONE) + count(db_review.OTHERS_LINK),
                  "not_sent": count(db_review.NOT_SENT), "failed": count(db_review.SEND_FAILED),
                  "nothing_new": bool(results) and all(r.get("outcome") in (dva.ALREADY, dva.ALREADY_DEPRECATED,
-                                                                           dva.NOTHING_TO_DEPRECATE) for r in results)}
+                                                                           dva.NOTHING_TO_DEPRECATE, dva.LEFT_DEPRECATED,
+                                                                           dva.OTHERS_LINK) for r in results)}
         if registry is not None:
             registry.record_step_run(db_entity.slug, db_review.STEP_KEY, at, entity_type="database",
                                      source="egeria-published", executor="local", metrics=proof)

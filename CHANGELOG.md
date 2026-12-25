@@ -15,7 +15,8 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 
 #### Resource Explorer: Home and finding what to do next
 - **Home**, the page Resource Explorer opens on. Each resource has one line saying why it needs you and one button that
-  does it; everything else is behind "more". Search, filter, order and section the list, as rows or cards (#1193, #1196,
+  does it; everything else is behind "more". When nothing needs you, it says so and
+  shows your resources. Search, filter, order and section the list, as rows or cards (#1193, #1196,
   #1199, #1203, #1247, #1299, #1312).
 - **"Needs you" is grouped by what to do** (review, survey again, match data classes, publish and so on). "Survey again"
   and "Match data classes" can be run for a whole group, after a window that shows what each will take (#1313).
@@ -27,17 +28,29 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 - **Decision trace**: each choice a person makes is recorded with the change it made, and a disposition can carry a
   reason. `resource-explorer decisions backfill` derives older ones; try it with `--dry-run` first (#1257, #1259, #1268, #1273).
 - **Chat on a work list answers about the list** (#1222, #1223).
+- **Chat proposes, you confirm.** Chat can propose a journal entry or a request for action. You see exactly what would be
+  saved, and it is saved when you press Add (#1389). The chat rail says when a proposal is waiting (#1390).
+- **After Ask, the chat rail scrolls to the entry box** (#1390).
+- **Opening an investigation makes it the current one**, and the top bar says when its Egeria Project is not created
+  yet. "Add to investigation journal" follows the investigation you choose (#1390).
 
 #### Resource Explorer: file systems
 - **One survey for each stage** (Scouting, Discovery, Assessment and Analysis), with its cost before it starts. Any step
   can also be run on its own (#1121, #1188, #1251, #1265, #1301).
 - **"Survey & Results"**, one tab in each stage with every step, its last result, its cost and its Run button (#1315).
+- **Layout results for folders Egeria can't survey**: Resource Explorer's own check goes to Egeria with the page's
+  Publish, as a summary or with the paths of the problems (#1365).
+- **S3 folders are made in Egeria as Amazon S3 Folder**, with the names that lineage uses, and an entry that is already
+  there is used (#1366).
+- **Attaching a folder and its quick overview** is one run in the background (#1352).
+- **A layout with a rule that can't be checked** can't be chosen, and a score says which rules weren't checked (#1388).
 - **Layout profiles**: choose which profiles describe a file system and check it against them; get suggestions from the
   names found; add your own from one folder (`LAYOUT_PROFILES_DIR`); see what changed between two checks, and which units,
   such as campaigns, were recognised (#1157, #1159, #1213, #1217, #1218, #1280, #1286, #1320).
 - **Publish a layout to Egeria** and attach it to the root folder, so that Egeria's own folder survey checks it too. On
-  Egeria 6.4 it is published as a folder layout specification. **Compare with Egeria** puts both sets of findings side by
-  side, and nested folders can be linked in Egeria (#1224, #1226, #1228, #1287, #1288, #1294, #1298, #1306).
+  Egeria 6.4 it is published as a folder layout specification. **Compare with Egeria** shows what Egeria found, next to
+  Resource Explorer's own check of the profile, and nested folders can be linked in Egeria (#1224, #1226, #1228, #1287,
+  #1288, #1294, #1298, #1306).
 - **Folders as resources of their own**: Discovery suggests them, and one press makes a folder a file system of its own
   (#1249, #1254, #1305).
 - **"Go beyond the limits"**: one pass past the hashing limits, for one run, up to a ceiling the administrator sets (#1266).
@@ -54,11 +67,25 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
   really cover?** The last one sets the period and places found in the data beside what the publisher states, with each
   place's own period (#1130, #1321, #1326).
 - **Run a check from its question**, with its price shown first (#1322).
+- **Add a missing license type when publishing**: if Egeria has none for a dataset's license, Resource Explorer asks whether to
+  add it, with the address of the license's text, and shows any similar one Egeria already has (#1362).
+- **Import into a work list that already exists**, so that datasets from several portals can be on one list (#1334).
+- **Update cadence and coverage are read from more portals' own fields**, and a field that was not read is shown (#1333,
+  #1336).
 
 #### Resource Explorer: repositories and databases
 - **A repository that points to another one says so**, with a link and one press to add it (#1316).
 - **A survey records which branch or tag it read**, and lists the repository's branches (#1129).
 - **Data-class matches on database columns** can be confirmed or rejected, and the confirmed ones sent to Egeria (#1145).
+- **Glossary terms are suggested for columns** of databases and files. The ones you confirm are linked in Egeria with the
+  next Publish. The column of a file is linked once Egeria lists it, and so is a confirmed data class (#1368, #1369).
+- **Logins saved under a name** for a database: use one for a run, keep it to yourself or share it without showing the
+  password. Results say which login they were made with (#1377, #1379, #1381).
+- **When a database refuses a login**, the page says so and offers another one (#1338).
+- **Engine and Version**, a Scouting analysis for databases. Publish records the version on the server's entry (#1367).
+- **"Survey & Results" for databases and repositories**, in place of two tabs (#1373, #1376), and a **Database Discovery**
+  survey that works from stored results. It is not published to Egeria yet (#1373).
+- **Egeria's survey of a server names the databases it has no result for** (#1337).
 - **`go_code` containment trees**: the code adapter reads Go. This needs Resource Explorer's `[ast]` extra; without it,
   `go_code` reports `unavailable` once (odpi/egeria-trellis#144).
 
@@ -76,6 +103,8 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
   set (#1325). A step over a list prices each member by its own kind (#1324).
 - **`trellis-layout`**, over pyegeria's layout recogniser (#1144, #1215), and **`trellis-llm`**, one way to reach a language
   model provider (#1129).
+- **Admin > Observe > Analytic steps** lists the steps that installed packages add, and names any that could not be loaded,
+  with the reason.
 
 #### Documentation
 - Configuration and user guides for Egeria Advisor (#1176); Resource Explorer's admin guide is now its configuration guide,
@@ -83,7 +112,25 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 
 ### Changed
 
-- **pyegeria 6.3.16 or later is required** (#1147, #1150, #1161, #1185, #1215, #1280, #1288, #1295, #1298).
+- **Egeria 6.4 is required.**
+- **Results go to Egeria unless someone keeps them in Resource Explorer.** Before, a result went only if someone chose it.
+  Dates found in the data, and results of installed analysis packages, still start as kept (#1364).
+- **Saving a login under a name needs an encryption key to be set** (#1385, #1386).
+- **What someone withdrew in Egeria is left alone** by Publish: data class links, quality rules and glossary term links
+  (#1383, #1386).
+- **A database's owner is published only when it is signed** on the Context tab (#1335).
+- **Surveys made with different logins are not compared** (#1377).
+- **A failed sign-in says whether Egeria could be reached**, in Resource Explorer, Egeria Advisor and Studio.
+- **Confirm and Reject on a short list of data-class matches** are always in view. A longer list says how to reach them, and
+  the bar for several rows offers only what would change something.
+- **A confirmed data class in a schema that isn't chosen for Egeria** says to choose the schema first, not that it goes with
+  the next Publish.
+- **Resource Explorer says at the start** when no encryption key is set, or when saved logins still have to be moved to it.
+- **Publish on a database or file system also sends what is saved on its page**: tags and group, documentation sources, and
+  your own rating and notes. The page lists them before the press, and says afterwards what went and what didn't.
+- **`POST /api/databases/{slug}/publish` is retired** and answers 410. Use `POST /api/catalogue-scope/{slug}/commit`, which
+  publishes with the database's stored login.
+- **pyegeria 6.3.18 or later is required** (#1147, #1150, #1161, #1185, #1215, #1280, #1288, #1295, #1298).
 - **Roles in Resource Explorer come from Egeria.** Members of the security groups `ResourceExplorerAdmins` and
   `ResourceExplorerCurators` are admins and curators; everyone else is a user (#1271, #1274).
 - **A GitHub repository is published as a source control library** on a GitHub platform, no longer as a plain asset, and is
@@ -101,9 +148,17 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 - **Surveys keep one history for each measure** in Egeria, updated by later surveys (#1201, #1202, #1206).
 - **Plain wording throughout**, one name for each kind of resource, and questions in a reader's words (#1153, #1208,
   #1241, #1244, #1314).
+- **When no sign-in key is set, the app makes one and keeps it** (Resource Explorer and Egeria Advisor), in a file only its
+  own user can read. `TRELLIS_KEY_DIR` says where. Resource Explorer's agent service uses the same key as its web pages.
 - **Commands that run a survey definition need you to sign in** (`resource-explorer login`) (#1129).
+- **Resource Explorer does not run a survey in which several links with guards lead into one step.** It says so before the
+  first step, naming the step and its guards, and offers Egeria's own run where there is one. One link into a step, with
+  any guard, runs as before.
 - **The inventory export format is now version 2** and includes open datasets. Version 1 backups can still be verified (#1129).
-- **Sending confirmed data classes for files is a button on Curate.** The `RE_FS_DATA_CLASS_PUBLISH` setting is gone (#1123, #1177).
+- **A database and a file system each have one Publish.** It also sends the measures you chose and the data-class matches
+  you confirmed, which had their own buttons. Publishing a database again doesn't repeat Egeria's survey when the schemas
+  are the same and the last one finished, unless you ask.
+- **The `RE_FS_DATA_CLASS_PUBLISH` setting is gone** (#1123, #1177).
 - **Old service-account setting names are still read in 6.4**, with a warning; they will stop in a later release (#1319).
 - **Arize Phoenix is no longer installed with Trellis.** The `phoenix` extra of Resource Explorer and Egeria Advisor is
   gone. If you used it, run Phoenix as its own program: `uvx --from arize-phoenix==23.2.0 phoenix serve`. It keeps the
@@ -112,6 +167,23 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 
 ### Fixed
 
+- **Surveys in an Egeria that kept its data through an upgrade can be updated**: `resource-explorer repair update-surveys`
+  sends only what is missing. Until then, a survey and its run say which steps Egeria's copy doesn't have; before, the page
+  listed nine steps and the run said "8 steps: all ran".
+- **Survey & Results**: a database's result has its own Run button. The lists under the results are two folds, each
+  saying what it is for. Running one analysis on its own, or a Publish, no longer makes the others read "not in the
+  last survey". The survey's button says how many steps it runs, and results that another survey runs are listed under
+  its name. Glossary term suggestions and data class matches say how many wait for review, with a link to Structure.
+- **Curate**: Structure says that choices are saved, and links to Publish. An archived schema that is included again asks for
+  its Re-include beside Publish.
+- **A page that could use up every database connection**, so that Resource Explorer had to be restarted (#1371).
+- **A database catalogued before it had a login**: saving its login, or publishing it again, now lets Egeria use it (#1382).
+- **Two databases with the same name on different servers** are no longer taken for one another when publishing (#1354).
+- **Publish always shows its answer**: it runs in the background, and a second person's press is never answered with
+  someone else's run (#1351, #1353, #1356).
+- **"Nothing has changed since the last survey"** is said only after comparing two surveys (#1380).
+- **Content hashes** can run beside a folder survey that Egeria leads (#1378).
+- **The stage bar stays inside the window** (#1370).
 - **Network mounts**: owners, permissions and access times that a network mount can make up read "not measured", on every
   page and in what is published (#1267, #1282).
 - **Secrets file**: values are kept exactly as typed, and a file that can't be read is never written over (#1289, #1290).
@@ -131,6 +203,14 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
   answer about code or commands read (#1121).
 - **Install guides**: commands that exist, and the steps a new user needs, including setting the database password before
   it is used (#1319).
+- **Open data, comparing datasets with a need**: places are compared as whole names, with common country names and codes
+  understood, so "UK" matches "United Kingdom" and "US" no longer matches "Belarus". A dataset that covers only some of
+  the period or places reads "in part" and is not dropped. The period and places of DCAT and `data.json` records are read;
+  one that can't be read says "not read", not "not stated". A dataset imported earlier may ask to be scouted again.
+- **Open data, "Already in the catalog?"** looks for the names Resource Explorer and Egeria's DCAT import give a dataset.
+  Before, it looked for a name that neither uses. If Egeria can't be asked, it says "could not check".
+- **One analytic step package that doesn't load no longer stops the others.** It is left out and its steps read "not
+  available" with the reason; before, none of the installed packages' steps were loaded.
 
 ### Security
 
@@ -141,9 +221,13 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 - **Signing in from the Portal** is refused when Egeria refuses the person (#1276).
 - **Surveys Egeria starts leave private resources alone** (#1277), and private findings are held where Egeria would make
   them visible to others (#1179).
+- **Database server logins are saved the same way as database logins** (#1391).
+- **A command moves saved logins to a new encryption key**: `resource-explorer repair move-saved-logins`; try it with
+  `--dry-run` first (#1391).
+- **The inventory script leaves database logins out** and lists the entries that need theirs entered again (#1391).
 - **S3 logins** are used only with the endpoint they belong to (#1285).
 - **Example scripts and background work no longer fall back to a demo user** (#1175).
-- **Dependency updates** for published advisories: jupyter-server, accelerate, filelock, werkzeug, urllib3, pyjwt, mlflow,
+- **Dependency updates** for published advisories: sqlparse 0.6.1 (#1374), jupyter-server, accelerate, filelock, werkzeug, urllib3, pyjwt, mlflow,
   litellm, pillow and others (#1182, #1187, #1189, #1317).
 
 ## [6.3 Tech Preview] - 2026-11-19

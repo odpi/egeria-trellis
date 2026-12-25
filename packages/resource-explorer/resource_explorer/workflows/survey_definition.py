@@ -40,6 +40,9 @@ class SurveyDefinitionRunParams:
     #: request body spells it) so it round-trips through the run queue's JSON
     #: `target` column under the same name the executor itself uses.
     engine_override: str | None = None
+    #: A named login chosen for this run (`database_logins`), by id. The queue row carries this and never the login itself, which
+    #: `execute_and_record_definition` looks up again, for the person who asked, when the run starts.
+    login_id: str = ""
     #: "this run" when `db_user`/`db_pwd` are a credential override for this
     #: one run (parity G2, PI-016). A run carrying one is NEVER put on the run
     #: queue (the queue persists its payload in the registry) — see
@@ -69,6 +72,7 @@ class SurveyDefinitionRunParams:
             "refresh_definition": self.refresh_definition,
             "db_user": self.db_user,
             "db_pwd": self.db_pwd,
+            "login_id": self.login_id,
             "publish": self.publish,
             "engine_override": self.engine_override,
             "credential_scope": self.credential_scope,
@@ -82,6 +86,8 @@ class SurveyDefinitionRunParams:
 @dataclass
 class SurveyDefinitionRunResult:
     status: str  # "ok" | "error" | "cancelled"
+    #: Resource Explorer does not run this survey: no step was started (`survey_refusal`). `status` is "cancelled".
+    not_run: bool = False
     summary: str = ""
     errors: list[str] = field(default_factory=list)
     cancelled_count: int = 0
@@ -208,6 +214,7 @@ def execute_and_record_definition(entity_type: str, slug: str,
     from resource_explorer.registry import ProjectRegistry
     from resource_explorer.surveyors.survey_definition_executor import (
         SurveyDefinitionExecutorError,
+        SurveyDefinitionNotRun,
     )
     from resource_explorer.surveyors.survey_definition_reader import (
         SurveyDefinitionReaderError,
@@ -215,9 +222,32 @@ def execute_and_record_definition(entity_type: str, slug: str,
 
     registry = registry or ProjectRegistry()
     ref = params.survey_definition_ref
+    login = None
+    if params.login_id:
+        from dataclasses import replace
+
+        from resource_explorer import database_logins
+        from resource_explorer.run_queue import requested_by
+
+        try:
+            db = registry.get_database(slug, allow_unreadable=True) if entity_type == "database" else None
+            if db is None:
+                raise database_logins.LoginRefused(422, "Saved logins are for databases only.")
+            login = database_logins.resolve(registry, db, params.login_id, requested_by())
+        except database_logins.LoginRefused as exc:
+            msg = f"Not run: {exc}"
+            registry.update_activity_status(activity_id, "error", summary=msg, detail=json.dumps(
+                {"errors": [msg], "survey_definition_ref": ref, "started_by": params.started_by,
+                 "started_by_person": params.started_by_person}))
+            return SurveyDefinitionRunResult(status="error", summary=msg, errors=[msg])
+        # A copy: the caller's params, which are what a queue row is made of, never hold the login.
+        params = replace(params, db_user=login.user, db_pwd=login.password, credential_scope=database_logins.SCOPE,
+                         engine_override="resource-explorer")
     secret = params.db_pwd if params.credential_scope else ""
     ran_as = ({"user": params.db_user, "scope": params.credential_scope}
               if params.credential_scope and params.db_user else None)
+    if login:
+        ran_as = login.ran_as()
 
     def _detail(body: dict) -> str:
         # An override's password never reaches a row: scrubbed from anything
@@ -236,7 +266,17 @@ def execute_and_record_definition(entity_type: str, slug: str,
         return scrub(text, secret)
 
     try:
-        result = run_definition(entity_type, slug, params)
+        from resource_explorer.database_logins import recorded_as
+
+        with recorded_as(ran_as):
+            result = run_definition(entity_type, slug, params)
+    except SurveyDefinitionNotRun as exc:
+        msg = _say(str(exc))
+        registry.update_activity_status(
+            activity_id, "cancelled", summary=msg,
+            detail=_detail({"not_run": msg, "errors": [], "survey_definition_ref": ref}),
+        )
+        return SurveyDefinitionRunResult(status="cancelled", summary=msg, not_run=True)
     except (SurveyDefinitionExecutorError, SurveyDefinitionReaderError) as exc:
         msg = _say(str(exc))
         registry.update_activity_status(

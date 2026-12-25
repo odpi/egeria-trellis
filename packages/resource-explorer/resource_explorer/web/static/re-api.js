@@ -264,6 +264,7 @@ export const openDataRefreshPrice = (wl) => get(od(`/work-lists/${encodeURICompo
 export const refreshOpenData = (wl) => post(od(`/work-lists/${encodeURIComponent(wl)}/refresh`), {});
 export const openDataPublishState = (slug) => get(od(`/datasets/${encodeURIComponent(slug)}/publish`));
 export const publishOpenData = (slug) => post(od(`/datasets/${encodeURIComponent(slug)}/publish`), {});
+export const addOpenDataLicenseType = (slug, body) => post(od(`/datasets/${encodeURIComponent(slug)}/license-type`), body);
 export const fitOpenData = (wl, request, investigation = '') => post(od(`/work-lists/${encodeURIComponent(wl)}/fit`), { request, investigation });
 export const putDataRequest = (inv, body) => put(od(`/investigations/${encodeURIComponent(inv)}/data-request`), body);
 export const getDataRequest = (inv) => get(od(`/investigations/${encodeURIComponent(inv)}/data-request`));
@@ -301,18 +302,15 @@ export const listReachMechanisms = () => get('/api/filesystems/reach-mechanisms'
 /** Whether the root folder is attached in Egeria, from the newest read-back proof row. */
 export const getFilesystemRootFolder = (slug) =>
   get(`/api/filesystems/${encodeURIComponent(slug)}/root-folder`);
-/** Attach the root folder as an Egeria asset, as the signed-in person; the answer is the re-derived state. */
-export const attachFilesystemRoot = (slug) =>
-  post(`/api/filesystems/${encodeURIComponent(slug)}/attach-root`);
+/** Attach the root folder as an Egeria asset, as the signed-in person; the answer is the re-derived state. Curate's
+ *  Publish also asks for what is saved on the page (`sendSavedItems`); every other press attaches the folder only. */
+export const attachFilesystemRoot = (slug, { sendSavedItems = false } = {}) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/attach-root`, ...(sendSavedItems ? [{ send_saved_items: true, queued: true }] : []));
 
 /** Whether this person may type an S3 file system's key in again: {can_press, refusal, owner}. Never the key. */
 export const getFilesystemStoredKey = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/stored-key`);
 /** Type the key in again: tried first, stored only if it works. The key goes in the body and nowhere else. */
 export const putFilesystemStoredKey = (slug, key) => put(`/api/filesystems/${encodeURIComponent(slug)}/stored-key`, key);
-/** Files step 2: who can read the path, and so who leads the folder survey. `GET` reads the stored probe rows (no
- *  Egeria call); `POST` runs the probe now. Both answer `{ state: egeria | re_only | undecided | not_checked,
- *  sentence, checked_date, surveyor, why, decided }`. */
-export const getFilesystemReach = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/reach`);
 /** Check again. `chain` ({stage, n, m}) when it runs as a step of a stage survey: its activity entry then names the step. */
 export const checkFilesystemReach = (slug, chain = null) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/reach`, chain ? { chain } : undefined);
@@ -321,39 +319,26 @@ export const getFolderSurvey = (slug) => get(`/api/filesystems/${encodeURICompon
 /** Run the folder survey: the probe runs first and decides who leads. `{ publish }` publishes Resource Explorer's walk. */
 export const runFolderSurvey = (slug, body = {}) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/folder-survey`, { publish: false, ...body });
-/** Publish the newest stored Resource Explorer walk as its own SurveyReport (nothing is walked again). */
-export const publishFolderSurvey = (slug) =>
-  post(`/api/filesystems/${encodeURIComponent(slug)}/folder-survey/publish`);
 
 /** Files build step 1: Resource Explorer's measures BESIDE an Egeria-led folder survey (per-folder bulk and depth, owner and
  *  mode, hashes, narratives; per-file rows kept per run). 409 where Resource Explorer leads: its walk already measures them. */
 export const runWalkExtensions = (slug, body = {}) =>
   post(`/api/filesystems/${encodeURIComponent(slug)}/walk-extensions`, { publish: false, ...body });
-/** Publish the newest stored beside-Egeria extensions run (nothing is walked again). */
-export const publishWalkExtensions = (slug) =>
-  post(`/api/filesystems/${encodeURIComponent(slug)}/walk-extensions/publish`);
-/** C3: THE publish of a file system's chosen measures. The Survey card's Publish and Curate's "Publish chosen measures"
- *  both call this and nothing else, so neither has logic of its own. Who leads decides which stored run is sent: Egeria's
- *  Folder Survey leads, so the measures beside it; Resource Explorer leads, so its own walk. The answer is the publish's
- *  own (`published`, `report_guid`, `nothing_new`, `words`). */
-export const publishChosenMeasures = (slug, leader) =>
-  (leader === "Egeria's Folder Survey" ? publishWalkExtensions(slug) : publishFolderSurvey(slug));
 /** Curate's review of a file system's proposals (folder descriptions, data-class matches) with each signed verdict. */
 export const getFilesystemReview = (slug) => get(`/api/filesystems/${encodeURIComponent(slug)}/review`);
 /** One signed verdict (`confirm` | `reject`) on one proposal; answers the section it is in. */
 export const putFilesystemReviewVerdict = (slug, kind, key, verdict) =>
   put(`/api/filesystems/${encodeURIComponent(slug)}/review/verdict`, { kind, key, verdict });
-/** Publish confirmed data-class matches to Egeria; answers `{ sent, added, nothing_new, words }`. */
-export const publishFilesystemDataClasses = (slug) =>
-  post(`/api/filesystems/${encodeURIComponent(slug)}/review/publish-data-classes`);
 /** DVA: a database's data-class matches with each signed verdict and what Egeria holds for it. RE's own rows. */
 export const getDatabaseReview = (slug) => get(`/api/databases/${encodeURIComponent(slug)}/review`);
 /** One signed verdict (`confirm` | `reject`) on one database data-class match. Nothing goes to Egeria. */
 export const putDatabaseReviewVerdict = (slug, key, verdict) =>
   put(`/api/databases/${encodeURIComponent(slug)}/review/verdict`, { kind: 'db_data_class', key, verdict });
-/** Send: confirmed matches become VALIDATED DataValueAssignments, sent-then-rejected ones DEPRECATED. */
-export const sendDatabaseDataClasses = (slug) =>
-  post(`/api/databases/${encodeURIComponent(slug)}/review/send-data-classes`);
+/** The glossary terms suggested for a database's or a file system's columns, and one signed verdict on one of them. */
+const glossaryAt = (kind, slug) => `/api/${kind === 'database' ? 'databases' : 'filesystems'}/${encodeURIComponent(slug)}/glossary-review`;
+export const getGlossaryReview = (kind, slug) => get(glossaryAt(kind, slug));
+export const putGlossaryVerdict = (kind, slug, key, verdict) =>
+  put(`${glossaryAt(kind, slug)}/verdict`, { kind: kind === 'database' ? 'db_glossary_term' : 'fs_glossary_term', key, verdict });
 /** TR-87: a person's "Request action" on one file-system finding of one step run; its own endpoint, never the publish
  *  choice's. Answers `{ nothing_new, annotation_guid, report_guid, words }`. */
 export const requestFilesystemFindingAction = (slug, step, finding, run_id) =>
@@ -408,12 +393,13 @@ export const runNarrativeDocs = (slug) => post(`/api/filesystems/${encodeURIComp
 export const queueFilesystemPress = (slug, press, body = {}) => post(
   `/api/filesystems/${encodeURIComponent(slug)}/${{ survey: 'folder-survey', measure: 'walk-extensions', profile: 'file-profiles',
     'match-classes': 'class-match', 'read-narratives': 'narrative-docs', fingerprints: 'walk-extensions/publish-fingerprints',
-    'discovery-contents': 'discovery-contents' }[press]}`,
+    'discovery-contents': 'discovery-contents', 'suggest-terms': 'glossary-terms' }[press]}`,
   { ...body, queued: true });
 /** T71-1: one stage's survey as ONE queued server run (its steps in turn in the worker; leaving the page stops nothing).
  *  Answers `{ status: 'started' | 'running', activity_id, run_id }`: 'running' is the same survey already going. */
-export const runFilesystemStageSurvey = (slug, stage, step = '') =>
-  post(`/api/filesystems/${encodeURIComponent(slug)}/stage-survey`, step ? { stage, step } : { stage });
+export const runFilesystemStageSurvey = (slug, stage, step = '', { attachFirst = false } = {}) =>
+  post(`/api/filesystems/${encodeURIComponent(slug)}/stage-survey`,
+    { stage, ...(step ? { step } : {}), ...(attachFirst ? { attach_first: true } : {}) });
 /** T71-1: Derive as ONE queued server run (every installed derived step in turn). Answers as the stage survey. */
 export const runFilesystemDerive = (slug) => post(`/api/filesystems/${encodeURIComponent(slug)}/derive`);
 /** T71-8a: a press with its missing prerequisites first, as ONE queued run that stops at the first step that does not
@@ -493,10 +479,12 @@ export const redeclareCatalogueScope = (slug) => post(scopeUrl(slug, '/redeclare
  * being left out) and writes nothing; the commit and the read-back are 401 when
  * nobody is signed in, and the commit's body carries no scope: the record is the scope. */
 export const getCatalogueCommitPreview = (slug) => get(scopeUrl(slug, '/commit-preview'));
-export const postCatalogueCommit = (slug, refreshNow = false, confirmReinclude = []) =>
-  post(scopeUrl(slug, '/commit'), confirmReinclude.length
-    ? { refresh_now: !!refreshNow, confirm_reinclude: confirmReinclude }   // S19: names each archived GUID confirmed
-    : { refresh_now: !!refreshNow });
+/** What this person's Publish sends besides the catalog. RE's own rows: no Egeria read. */
+export const getCatalogueSavedItems = (slug) => get(scopeUrl(slug, '/saved-items'));
+export const postCatalogueCommit = (slug, refreshNow = false, confirmReinclude = [], surveyAgain = false) =>
+  post(scopeUrl(slug, '/commit'), { refresh_now: !!refreshNow,
+    ...(surveyAgain ? { survey_again: true } : {}),
+    ...(confirmReinclude.length ? { confirm_reinclude: confirmReinclude } : {}) });   // S19: names each archived GUID confirmed
 export const getCatalogueCommitRecord = (slug, id) =>
   get(scopeUrl(slug, `/commits/${encodeURIComponent(id)}`));
 /** The newest commit for the database, read from the registry (a reload and a second tab see the same). Read-only. */
@@ -805,6 +793,10 @@ export const writeJournal = (slug, body, suggestTo = [], entityType, compileId =
 export const writeJournalTurn = (investigation, { sessionId, exchangeId, note = '' }, { confirm = false } = {}) =>
   post(`/api/journal/investigation/${encodeURIComponent(investigation)}/turn`,
     { session_id: sessionId, exchange_id: exchangeId, note, confirm });
+
+/** The person's answer to what chat proposed: 'add' or 'close' (not now). No text travels: the server writes what it stored
+ *  when the proposal was shown. {state, written, result_id, words}. */
+export const answerProposal = (id, answer) => post(`/api/chat-proposals/${encodeURIComponent(id)}/${answer}`, {});
 
 /* ── Curate: tags, ratings (resource feedback) and Classic's curator notes ─
  * CURATE-UI-DATABASES-IMPLEMENTED.md. Every row from tags-detail, feedback
@@ -1495,6 +1487,19 @@ export const getSurveyCandidates = (slug, { entityType, phase = '' } = {}) =>
  * Rows come back with `run`: the state the SERVER derived from persisted proof.
  * `refreshNativeSurveys` is the poll target -- read-only against Egeria, and a
  * registry read only when nothing is in flight. */
+/** The login of ONE run in its request's body: a saved login's id, or a user and password typed for it. */
+const runLogin = (c) => {
+  if (c && c.login_id) return { login_id: c.login_id };
+  return c && c.user && c.password ? { db_user: c.user, db_pwd: c.password } : {};
+};
+const loginsPath = (slug) => `/api/databases/${encodeURIComponent(slug)}/logins`;
+/** The saved logins this person may use on a database: {signed_in, cannot_save, logins: [...]}, `cannot_save` being why nobody can save one here, or ''. No password is in any answer. */
+export const listLogins = (slug) => get(loginsPath(slug));
+/** Test a login, then keep it for this person alone. The password goes in this body only. */
+export const saveLogin = (slug, { name, user, password, purpose = '' }) => post(loginsPath(slug), { name, user, password, purpose });
+export const shareLogin = (slug, id, shared) => put(`${loginsPath(slug)}/${encodeURIComponent(id)}/shared`, { shared });
+export const removeLogin = (slug, id) => del(`${loginsPath(slug)}/${encodeURIComponent(id)}`);
+
 const nativePath = (slug, entityType) =>
   `/api/native-surveys/${encodeURIComponent(entityType)}/${encodeURIComponent(slug)}`;
 export const getNativeSurveys = (slug, { entityType } = {}) =>
@@ -1503,11 +1508,7 @@ export const getNativeSurveys = (slug, { entityType } = {}) =>
  *  §2.1). It rides in the POST body of this one call (never the URL); the server holds it in memory for the run's
  *  process instance and never stores it. */
 export const runNativeSurvey = (slug, processQualifiedName, { entityType, credential = null } = {}) => {
-  const body = { process_qualified_name: processQualifiedName };
-  if (credential && credential.user && credential.password) {
-    body.db_user = credential.user;
-    body.db_pwd = credential.password;
-  }
+  const body = { process_qualified_name: processQualifiedName, ...runLogin(credential) };
   return post(`${nativePath(slug, requireKind('runNativeSurvey', entityType))}/run`, body);
 };
 export const refreshNativeSurveys = (slug, { entityType } = {}) =>
@@ -1549,11 +1550,7 @@ export const listSurveyDefinitions = () => cached('survey-definitions', () => ge
  *  the caller beyond browser memory, and the server does not queue or write
  *  it down. `forceCustom` true means "do not try Egeria first" (PI-018). */
 export const runSurveyDefinition = (slug, ref, { entityType, credential = null, forceCustom = false } = {}) => {
-  const body = { survey_definition_ref: ref };
-  if (credential && credential.user && credential.password) {
-    body.db_user = credential.user;
-    body.db_pwd = credential.password;
-  }
+  const body = { survey_definition_ref: ref, ...runLogin(credential) };
   if (forceCustom) body.force_custom = true;
   // TR-1: one key per press. A network retry of THIS press gets the same run back; a second press while it is in
   // flight gets the server's 409 sentence ("… is already running on …. Wait for it, or cancel it first.").
@@ -2017,11 +2014,12 @@ export const runAnalysis = (slug, analysisId, entityType, { force = false, press
   return post(`${_runAnalysisPath(requireKind('runAnalysis', entityType), slug, analysisId)}${q ? `?${q}` : ''}`);
 };
 
-/** ONE database analysis with a credential typed for that run (brief section 8). The password goes in
+/** ONE database analysis with another login: a saved one (`{login_id}`, an ordinary queued run), or one typed for that run
+ *  (`{user, password}`, brief section 8). A typed password goes in
  *  the body of this call and nowhere else; the server runs it in its own process (not queued, not
  *  stored, not retried) and no response carries the password back. Database only. */
-export const runAnalysisWithCredential = (slug, analysisId, { user, password }) =>
-  post(_runAnalysisPath('database', slug, analysisId), { db_user: user, db_pwd: password });
+export const runAnalysisWithCredential = (slug, analysisId, credential) =>
+  post(_runAnalysisPath('database', slug, analysisId), runLogin(credential));
 
 /* ── Prerequisite proposals (design §17.1, web/routes/prerequisites.py) ───
  *
@@ -2657,6 +2655,8 @@ export const refetchApiInstance = (slug) => post(`/api/api-reference/${encodeURI
 export const clearApiInstance = (slug) => del(`/api/api-reference/${encodeURIComponent(slug)}/instance`);
 /** Admin, read-only: the prefix map of what Egeria's platform container can read, each pair with its source and date. */
 export const getEgeriaMounts = () => get('/api/egeria/mounts');
+/** The installed analytic steps and each one left out, with why (Admin, read-only). */
+export const getStepPackages = () => get('/api/analyses/step-packages');
 export const getApiFetchPolicy = () => get('/api/api-reference/policy');
 
 /** The value profile's and quality checks' settings in force, each with what it means (Admin, read-only). */

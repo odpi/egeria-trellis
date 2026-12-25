@@ -56,6 +56,7 @@ This page is generated from the analysis catalog. Do not edit it by hand.
 |---|---|---|---|---|
 | scouting | Activity Signals | Database-wide roll-up of pg_stat_user_tables tuple counters and scan counts: is anything reading or writing at all, database-wide, since the last statistics reset. | not declared | fast |
 | scouting | Credential Capability | Read-only pg_namespace/information_schema.schemata, pg_class/has_table_privilege, pg_has_role(pg_monitor) and has_table_privilege(INSERT) checks -- never a trial write. | not declared | fast |
+| scouting | Engine and Version | The database engine, its version, and the extensions installed in this database, as the server reports them. | not declared | fast |
 | scouting | Operational Resilience | MIXED analysis (design §5.5): catalog half — primary/standby, replicas and lag, WAL archiving status, backup-tool/Citus-clustering signals — measured directly; Enrichment half (last backup date, restore-test date, RPO/RTO) is not machine-observable and stays explicitly pending, never silently omitted. | not declared | fast |
 | scouting | Row Count Snapshot | Count rows in all tables using pg_stat_user_tables. | not declared | fast |
 | scouting | Schema Inventory | List all schemas, tables, columns with types, constraints, primary keys, foreign keys, and comments. | not declared | fast |
@@ -72,6 +73,7 @@ This page is generated from the analysis catalog. Do not edit it by hand.
 | analysis | Data Class Match | Which columns conform to a known Egeria Data Class (PII and otherwise), with what confidence — and which look like a class we do not have yet. | not declared | medium |
 | analysis | Database Staleness | Rows changed per table since the last survey: compares the latest two row-count snapshots Resource Explorer stored for the database. | not declared | fast |
 | analysis | External Dependencies | What this database depends on outside itself: extensions, foreign data wrappers/servers/tables, logical replication publications/subscriptions (design §5.4). | not declared | fast |
+| analysis | Glossary Term Suggestions | Suggests which glossary terms the columns probably mean, by comparing column names, table names and matched data classes with the terms Egeria holds. | stored + Egeria | fast |
 | analysis | Grant Change | New grants (especially to PUBLIC) or revoked grants since the previous survey, differenced across the two most recent snapshots of `database_grants`. | not declared | fast |
 | analysis | Hub Tables | Foreign-key degree in and out per table, from the keys Resource Explorer stored, and the tables it proposes as hubs (referenced by at least hub_min_referencing other tables, a declared parameter; a count from partly captured keys is a lower bound, reported as at least N). | not declared | fast |
 | analysis | Nested Column Profile | What is inside the JSON/JSONB/XML columns — keys, nesting, types, and consistency across rows. | not declared | medium |
@@ -86,7 +88,6 @@ This page is generated from the analysis catalog. Do not edit it by hand.
 | enrichment | Documentation Evidence Check | Not built. | not declared | fast |
 | enrichment | Documentation Source Ingestion | Not built. | not declared | fast |
 | enrichment | Preliminary Fit | Could this be in scope for what I am looking for — worth the full pass? The Discovery gate of design §16.3: a zero-fetch comparison of the three free estimates (subject_signals, coverage_signals, grain_determination's time grain) against a supplied data requirement. | not declared | fast |
-| enrichment | Semantic Suggestions | Not built. | not declared | fast |
 | curate | Egeria Native DB Survey | Trigger Egeria's native PostgreSQL survey for deep annotation of schema, data quality, and lineage. | not declared | in the background |
 
 ## File systems
@@ -106,6 +107,7 @@ This page is generated from the analysis catalog. Do not edit it by hand.
 | analysis | Data-File Profiles | The newest run of the data-file profile step: how many data files were profiled, by Egeria and by Resource Explorer, and how many were not read and why. | content + Egeria | minutes |
 | analysis | File System Change | Files added, removed and modified, and the growth in bytes, between the latest two walks Resource Explorer kept for a file system, over their interval. | stored | fast |
 | analysis | File System Layout Signals | Whether the file system holds a recognisable structure (a project, a dataset layout, an archive, backups) from the names on Resource Explorer's newest walk: project manifests and .git directories, dated and partition folders, dictionary and schema files, archive and backup names. | stored | fast |
+| analysis | Glossary Term Suggestions | Suggests which glossary terms the columns probably mean, by comparing the column names of the profiled files and their matched data classes with the terms Egeria holds. | stored + Egeria | fast |
 | analysis | Narrative Documents | The newest full read of the narrative files: the README, codebook and data-dictionary files read in full, their sections and passages in the search index. | content | minutes |
 
 ## Open data
@@ -115,7 +117,7 @@ This page is generated from the analysis catalog. Do not edit it by hand.
 | scouting | External Data Refresh | Looks at each dataset of a work list of open data on its portal again (the dataset and its distributions, two calls each, priced first) and says what changed on their side since the last look: the title, publisher, license, formats, size and modified date, and distributions added, removed or changed. | not declared | minutes |
 | scouting | External Data Scout | Re-reads every dataset of a work list of open data from its portal (one call each, priced first; one queued run per dataset, so one portal that does not answer fails only its own run) and refreshes what the portal states: license and its flags, publisher, modified date, formats, size, and the coverage and update cadence it gives. | not declared | minutes |
 | scouting | Open Data Cadence Kept | Says whether a dataset is kept to the update cadence its publisher states (accrualPeriodicity, or a portal's own frequency or nhs_frequency field), by comparing it with the modified dates RE observed over the dataset's refresh history. | not declared | fast |
-| discovery | Open Data Profile | not described yet | not declared | fast |
+| discovery | Open Data Profile | Says what is known about a dataset's data itself, one dataset at a time on the run queue: it reads the dataset's tabular distributions (the first three, each capped) and reports what was profiled and what was not. | not declared | fast |
 | discovery | Open Data Scope | Says what a dataset really covers: the period, its grain and gaps, and the place its own values show, beside the period and place its publisher states. | not declared | fast |
 | assessment | Open Data Licence Usable | Says what a dataset's licence requires of the person who uses it (attribution, share-alike, commercial use) and whether that fits the purpose its investigation states, from the licence identifier the publisher stated and RE's table of SPDX, Creative Commons and ODC ids. | not declared | fast |
 | analysis | External Data Profile | Downloads the first three tabular distributions of each dataset on a work list of open data (each capped; a larger file is not read), profiles them with the same code as a file system's data-file profile, matches the sampled columns against the data classes Egeria holds, reads documentation distributions (data dictionary, codebook, citation, license, methodology) as evidence stated by that file, collects where the dataset came from, and fingerprints its columns against open data already profiled. | not declared | minutes |

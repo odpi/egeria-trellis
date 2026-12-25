@@ -111,3 +111,15 @@ def test_the_definition_says_its_steps_ran_on_their_own(reg, monkeypatch):
     got = card()
     assert got["steps_run"] == {"ran": 1, "of": 2, "newest": RUN}
     assert not got["last_run_at"]
+
+
+def test_the_list_offers_no_run_the_stage_survey_says_is_no_use(reg, monkeypatch):
+    from resource_explorer import filesystem_stage_surveys as fss
+    from resource_explorer import walk_mount
+
+    monkeypatch.setattr(fss, "_checked_the_mount", lambda r, s: True)
+    monkeypatch.setattr(walk_mount, "faked", lambda r, s: "SMB")
+    rows = {r["analysis_id"]: r["own_press"] for r in sp.build_analyses_index(reg, "share", "filesystem")["analyses"]}
+    assert rows["fs_permissions"]["no_run"] == walk_mount.SAME_AGAIN
+    assert rows["fs_duplicates"]["stage"] == "assessment" and "no_run" not in rows["fs_duplicates"]
+    assert fss.own_press(reg, "share", "not_an_analysis") == {}

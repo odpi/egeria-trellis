@@ -1604,3 +1604,62 @@ def test_window_the_sweep_claims_an_ordinary_run_started_after_a_failed_start(re
     _run_queue_once(reg)
     assert _creds_handed(runner) == [("egeria_user", STORED_PASSWORD)]
     assert egeria.actions["ea-ord"]["completion"]["status"] == "ACTIONED"
+
+
+# ── a named login (`database_logins`) on a coordinated run ───────────────────────────────────────────────────────
+
+def _named_run(reg, egeria, monkeypatch, *, shared=True):
+    """A run STARTER started with a login ann saved and shared: (instance, login id)."""
+    from resource_explorer import catalog_and_survey as cas
+    from resource_explorer import database_logins as dl
+    from resource_explorer.egeria_clients import Daemon, DaemonReason
+    from resource_explorer.native_survey_run import port_session, submit_native_survey
+
+    monkeypatch.setattr("resource_explorer.credential_check.check_database_credential", lambda *a, **k: None)
+    monkeypatch.setattr("resource_explorer.credential_crypto.key_is_set", lambda: True)
+    db = reg.get_database("coco_pharma", allow_unreadable=True)
+    login_id = dl.save(reg, db, "ann", "Payroll", "payroll_reader", ROUTE_PASSWORD)["id"]
+    dl.set_shared(reg, db, "ann", login_id, shared)
+    login = dl.for_start(reg, db, login_id, STARTER)
+    egeria.declared.add(ANALYSIS)
+    egeria.assets.add(DB_GUID)
+    with port_session(cas.PyegeriaRegistrationPort(identity=Daemon(DaemonReason.SCHEDULER))) as port:
+        state = submit_native_survey(reg, port, "database", "coco_pharma", ANALYSIS, technology_type=TECH,
+                                     submitted_by=STARTER, run_credential=(login.user, login.password), login=login)
+    return state["engine_action_guid"], login_id
+
+
+def test_a_coordinated_run_uses_the_named_login_and_the_run_line_says_which(reg, egeria, no_connection, runner, monkeypatch):
+    _with_credential(reg)
+    instance, login_id = _named_run(reg, egeria, monkeypatch)
+    _process_action(egeria, "ea-named", "postgres_operations", instance=instance, next_guards=())
+    _sweep(reg)
+    _run_queue_once(reg)
+    assert _creds_handed(runner) == [("payroll_reader", ROUTE_PASSWORD)]
+    derived = _nsr.derive_mixed_state(reg.list_native_survey_runs("database", "coco_pharma", ANALYSIS)[0])
+    for said in (derived["run_credential"], derived["ran_as"]):
+        assert (said["user"], said["scope"], said["login"], said["login_id"]) == ("payroll_reader", "saved login", "Payroll", login_id)
+    assert ROUTE_PASSWORD not in _all_rows_json(reg)
+
+
+@pytest.mark.parametrize("then", ["removed", "unshared"])
+def test_a_later_step_stops_when_the_named_login_is_gone_and_never_uses_the_stored_one(
+        reg, egeria, no_connection, runner, monkeypatch, then):
+    from resource_explorer import database_logins as dl
+
+    _with_credential(reg)
+    instance, login_id = _named_run(reg, egeria, monkeypatch)
+    _process_action(egeria, "ea-first", "postgres_operations", instance=instance, next_guards=())
+    _sweep(reg)
+    _run_queue_once(reg)
+    db = reg.get_database("coco_pharma", allow_unreadable=True)
+    if then == "removed":
+        dl.remove(reg, db, "ann", login_id)
+    else:
+        dl.set_shared(reg, db, "ann", login_id, False)
+    _process_action(egeria, "ea-second", "postgres_schema_and_stats", instance=instance, next_guards=())
+    _sweep(reg)
+    _run_queue_once(reg)
+    assert _creds_handed(runner) == [("payroll_reader", ROUTE_PASSWORD)]           # the first step only
+    done = egeria.actions["ea-second"]["completion"]
+    assert done["status"] == "INVALID" and dl.NOT_AVAILABLE in done["message"]

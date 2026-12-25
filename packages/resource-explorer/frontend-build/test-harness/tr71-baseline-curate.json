@@ -194,31 +194,35 @@
     },
     "structure": {
      "folded": {
-      "controls": 1,
+      "controls": 5,
       "by_type": {
-       "button": 0,
-       "input": 1,
+       "button": 3,
+       "input": 2,
        "select": 0,
        "textarea": 0,
        "summary": 0,
        "link": 0
       },
-      "on_hover": 3,
+      "on_hover": 0,
       "names": [
-       "db-select-all-shown"
+       "curate-summary-goto",
+       "db-select-all-shown",
+       "db-review-select",
+       "db-review-verdict",
+       "db-review-verdict"
       ]
      },
      "opened": {
-      "controls": 1,
+      "controls": 5,
       "by_type": {
-       "button": 0,
-       "input": 1,
+       "button": 3,
+       "input": 2,
        "select": 0,
        "textarea": 0,
        "summary": 0,
        "link": 0
       },
-      "on_hover": 3
+      "on_hover": 0
      }
     }
    }
@@ -235,9 +239,9 @@
    "by_tab": {
     "describe": {
      "folded": {
-      "controls": 4,
+      "controls": 5,
       "by_type": {
-       "button": 2,
+       "button": 3,
        "input": 0,
        "select": 0,
        "textarea": 0,
@@ -249,13 +253,14 @@
        "summary-press",
        "summary",
        "summary",
+       "fs-publish-go",
        "reports-refresh"
       ]
      },
      "opened": {
-      "controls": 17,
+      "controls": 18,
       "by_type": {
-       "button": 8,
+       "button": 9,
        "input": 2,
        "select": 3,
        "textarea": 2,
@@ -307,10 +312,10 @@
   "database": {
    "describe": 5,
    "contents": 3,
-   "structure": 1
+   "structure": 5
   },
   "file_system": {
-   "describe": 4,
+   "describe": 5,
    "structure": 2
   }
  },
@@ -535,9 +540,9 @@
      },
      "structure": {
       "folded": {
-       "controls": 3,
+       "controls": 4,
        "by_type": {
-        "button": 2,
+        "button": 3,
         "input": 1,
         "select": 0,
         "textarea": 0,
@@ -546,15 +551,16 @@
        },
        "on_hover": 60,
        "names": [
-        "db-send-classes",
+        "curate-summary-goto",
+        "goto-publish",
         "db-select-all-shown",
         "db-review-more"
        ]
       },
       "opened": {
-       "controls": 3,
+       "controls": 4,
        "by_type": {
-        "button": 2,
+        "button": 3,
         "input": 1,
         "select": 0,
         "textarea": 0,
@@ -580,9 +586,9 @@
     "by_tab": {
      "describe": {
       "folded": {
-       "controls": 4,
+       "controls": 5,
        "by_type": {
-        "button": 2,
+        "button": 3,
         "input": 0,
         "select": 0,
         "textarea": 0,
@@ -594,13 +600,14 @@
         "summary-press",
         "summary",
         "summary",
+        "fs-publish-go",
         "reports-refresh"
        ]
       },
       "opened": {
-       "controls": 22,
+       "controls": 23,
        "by_type": {
-        "button": 12,
+        "button": 13,
         "input": 2,
         "select": 3,
         "textarea": 2,
@@ -652,10 +659,10 @@
    "database": {
     "describe": 5,
     "contents": 3,
-    "structure": 3
+    "structure": 4
    },
    "file_system": {
-    "describe": 4,
+    "describe": 5,
     "structure": 2
    }
   },

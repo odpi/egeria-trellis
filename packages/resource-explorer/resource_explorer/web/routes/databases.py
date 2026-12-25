@@ -4,10 +4,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from resource_explorer import decision_log
 from resource_explorer.web.routes._annotation_items import build_annotation_items
@@ -47,6 +46,7 @@ class DatabaseSummary(BaseModel):
     column_count: int | None
     server_slug: str = ""       # FK to db_servers; empty for standalone databases
     egeria_asset_guid: str = "" # DB element GUID in Egeria; "" = not yet cataloged
+    egeria_surveyed_at: str = ""   # Egeria's own survey's report time, only where Resource Explorer never surveyed
     last_survey_source: str = ""# "local" | "egeria" | "egeria-published" from latest survey
     db_user: str = ""           # stored username (no password exposed)
     egeria_host: str = ""
@@ -101,6 +101,8 @@ class DatabaseSummary(BaseModel):
     # Only in the answer to a press that stored a login: why Egeria's secrets file was not updated with it, and how to
     # finish. "" when it was, or when no secrets file is configured.
     secrets_file_note: str = ""
+    #: After a login is saved: what was found or changed on Egeria's copy of the database ("" = nothing to say).
+    egeria_login_note: str = ""
 
 
 class DatabaseRegistration(BaseModel):
@@ -241,6 +243,10 @@ def _to_summary(db) -> DatabaseSummary:
     # Likewise "never surveyed": the newest valid survey row is the evidence, the cached stamp only a copy of it.
     last_surveyed = db.last_surveyed_at or (str(latest.get("surveyed_at") or "") if latest else "")
 
+    egeria_surveyed = "" if last_surveyed else next(
+        (str(r.get("survey_report_at") or r.get("surveyed_at") or "")
+         for r in registry.list_native_survey_runs("database", db.slug) if r.get("survey_report_guid")), "")
+
     return DatabaseSummary(
         slug=db.slug,
         display_name=db.display_name,
@@ -251,6 +257,7 @@ def _to_summary(db) -> DatabaseSummary:
         description=db.description,
         status=db.status.value,
         last_surveyed_at=last_surveyed,
+        egeria_surveyed_at=egeria_surveyed,
         schema_count=latest.get("schema_count") if latest else None,
         table_count=latest.get("table_count") if latest else None,
         column_count=latest.get("column_count") if latest else None,
@@ -495,7 +502,9 @@ async def register_database(req: DatabaseRegistration) -> DatabaseSummary:
 
     note = _project_credential_to_omsecrets(req.slug, req.db_user, req.db_password)
 
-    return _to_summary(database).model_copy(update={"secrets_file_note": note})
+    # `database` is what was sent, not a row read back, so it does not know that its login is saved now.
+    return _to_summary(database).model_copy(update={
+        "secrets_file_note": note, "credential_status": "ok" if req.db_password else "none"})
 
 
 @router.get("/{slug}/registration")
@@ -589,8 +598,11 @@ async def update_database_credentials(slug: str, req: DatabaseCredentialsUpdate)
     registry.update_database_credentials(slug, req.db_user, req.db_password)
     note = _project_credential_to_omsecrets(slug, req.db_user, req.db_password)
 
+    from resource_explorer.surveyors.database.egeria_database_surveyor import point_egeria_at_the_login
+
     updated = registry.get_database(slug, allow_unreadable=True)
-    return _to_summary(updated).model_copy(update={"secrets_file_note": note})
+    egeria_note = await asyncio.to_thread(point_egeria_at_the_login, updated)
+    return _to_summary(updated).model_copy(update={"secrets_file_note": note, "egeria_login_note": egeria_note})
 
 
 class DatabaseDescriptionUpdate(BaseModel):
@@ -692,9 +704,11 @@ class AnalysisRunResult(BaseModel):
 class AnalysisRunRequest(BaseModel):
     """Optional body of `POST /{slug}/analyses/{analysis_id}/run`. Both fields empty (or no body)
     is the ordinary enqueue with the stored credential. A password makes it a single in-process run
-    with that credential, kept in memory for the call (never queued, never stored)."""
+    with that credential, kept in memory for the call (never queued, never stored). `login_id` names one of the person's
+    saved logins, or a shared one (`database_logins`): an ordinary queued run, whose row carries the id."""
     db_user: str = ""
-    db_pwd: str = ""
+    db_pwd: str = Field(default="", repr=False)
+    login_id: str = ""
 
 
 @router.post("/{slug}/analyses/{analysis_id}/run", response_model=AnalysisRunResult)
@@ -754,6 +768,8 @@ async def run_single_database_analysis(slug: str, analysis_id: str,
         raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
     await authorize_resource_write(registry, "database", slug, write="start_action")     # the file systems' start rule
 
+    if body is not None and body.login_id and (body.db_user or body.db_pwd):
+        raise HTTPException(status_code=422, detail="Choose a saved login or type one for this run, not both.")
     if body is not None and body.db_pwd:
         return await asyncio.to_thread(_start_override_analysis, registry, db, slug, analysis_id, body)
 
@@ -768,6 +784,17 @@ async def run_single_database_analysis(slug: str, analysis_id: str,
                    "either it's Egeria-native/publish (use the appropriate dedicated "
                    "action instead) or an unknown id.",
         )
+    login = None
+    if body is not None and body.login_id:
+        if not database_analysis_needs_credentials(analysis_id):
+            raise HTTPException(status_code=400, detail=f"Analysis '{analysis_id}' opens no connection, so a login would be "
+                                                        "used for nothing; run it without one.")
+        from resource_explorer import database_logins
+
+        try:
+            login = await asyncio.to_thread(database_logins.for_start, registry, db, body.login_id, _requested_by())
+        except database_logins.LoginRefused as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from None
     elif database_analysis_needs_credentials(analysis_id) and (not db.db_user or not db.db_password):
         # A db_derived analysis (stored rows) and a library step (credential_tier none) open no connection.
         raise HTTPException(
@@ -778,10 +805,11 @@ async def run_single_database_analysis(slug: str, analysis_id: str,
 
     activity_id = log_analysis_run(
         registry, "database", slug, db.display_name, "running",
-        f"Running '{analysis_id}' on {slug}…", analysis_id, published=None,
+        f"Running '{analysis_id}' on {slug}{f' with the login {login.name}' if login else ''}…", analysis_id, published=None,
+        **({"extra": {"ran_as": login.ran_as()}} if login else {}),
     )
     run_id = registry.enqueue_run(
-        "database_analysis_run", {"slug": slug, "analysis_id": analysis_id,
+        "database_analysis_run", {"slug": slug, "analysis_id": analysis_id, **({"login_id": login.id} if login else {}),
                                   **({"pressed_on": pressed_on[:40]} if pressed_on else {})},
         result_ref=activity_id, requested_by=_requested_by(),
     )
@@ -790,13 +818,15 @@ async def run_single_database_analysis(slug: str, analysis_id: str,
 
     return AnalysisRunResult(
         status="started", slug=slug, analysis_id=analysis_id,
-        activity_id=activity_id, run_id=run_id,
+        activity_id=activity_id, run_id=run_id, ran_as=login.ran_as() if login else None,
     )
 
 
 class DatabaseChainBody(BaseModel):
     #: "scouting" (Start's quick overview: its Scouting analyses) or "match" (Match data classes).
     name: str
+    #: Refused when given: a named login (`database_logins`) is only for a single run or a survey somebody starts.
+    login_id: str = ""
 
 
 @router.post("/{slug}/chain")
@@ -813,6 +843,9 @@ def run_database_chain(slug: str, body: DatabaseChainBody) -> dict:
     if not _get_database_for_use(registry, slug):
         raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
     require_resource_write(registry, "database", slug, "start_action")      # the single Run's rule, once, before anything is queued
+    if body.login_id:
+        raise HTTPException(status_code=422, detail="This run of several analyses uses the database's shared login. It cannot use a "
+                                                    "saved one.")
     if body.name not in database_chain.CHAINS_WORDS:
         raise HTTPException(status_code=422, detail=f"name must be one of: {', '.join(database_chain.CHAINS_WORDS)}; not {body.name!r}")
     return database_chain.enqueue(registry, slug, body.name)
@@ -1015,222 +1048,20 @@ async def get_database_egeria_annotations(slug: str, report_guid: str) -> list[E
     return build_annotation_items(EgeriaAnnotationItem, annotations)
 
 
-class PublishRequest(BaseModel):
-    """Request body for publishing a database survey to Egeria.
-
-    All fields are optional — stored values on the DatabaseEntity are used as defaults.
-    Pass fields only to override stored values for a single call.
-    """
-    egeria_url: str | None = None
-    egeria_server: str | None = None
-    #: Ignored (owner, 2026-10-09): accepted only so an older caller is not refused; logged.
-    egeria_user: str | None = None
-    egeria_password: str | None = None
-    db_user: str = ""
-    db_pwd: str = ""
+#: What the retired database publish answers.
+PUBLISH_RETIRED = ("This address no longer publishes a database. Choose what to include, then use "
+                   "POST /api/catalogue-scope/{slug}/commit.")
 
 
-#: The refusal for a publish as another database user with no password given.
-STORED_USER_ONLY = "The stored password is used only with the stored user. To publish with a different one, give its password too."
-
-
-class PublishResult(BaseModel):
-    """Result of publishing a database survey to Egeria."""
-    status: str
-    slug: str
-    server_guid: str | None = None     # Egeria PostgreSQL server element GUID
-    asset_guid: str | None = None      # Egeria database element GUID
-    report_guid: str | None = None     # Egeria survey action GUID
-    annotation_count: int | None = None
-    server_display_name: str | None = None
-    database_display_name: str | None = None
-    # Native Egeria surveys this publish started, each backed by a persisted
-    # step_runs proof row (registry.record_native_survey_submission). Empty
-    # means NO survey was recorded; clients must not claim one started.
-    survey_submissions: list[dict[str, Any]] = []
-    error: str | None = None
-
-
-async def _send_with_publish(registry, entity_type: str, slug: str, asset_guid: str) -> dict:
-    """Brief F: what the page's ONE Publish sends after the resource's own publish, as the signed-in presser
-    (`single_publish.send_with_publish`). Best-effort: each item's outcome is on its own row."""
-    import asyncio
-
-    from resource_explorer.egeria_identity import caller_user_id
-    from resource_explorer.single_publish import send_with_publish
-
-    try:
-        return await asyncio.to_thread(send_with_publish, registry, entity_type, slug, asset_guid, caller_user_id())
-    except Exception:  # noqa: BLE001
-        log.warning("Could not send the presser's feedback for %s %s", entity_type, slug, exc_info=True)
-        return {}
-
-
-@router.post("/{slug}/publish", response_model=PublishResult)
-@decision_log.route("publish", "publish", entity_type="database", stage="catalogue")
-async def publish_database_survey(slug: str, req: PublishRequest = PublishRequest()) -> PublishResult:
-    """Publish the latest local database survey to Egeria.
-
-    **Retired from the UI (Curate slice B, BRIEF-CURATE-CATALOGUE-COMMIT-DATABASES.md):**
-    The Classic Publish button and modal are gone (Classic itself was retired 2026-10-21); "Catalogue" on a database's Curate pane
-    (`POST /api/catalogue-scope/{slug}/commit`) is the publish now, with a manifest, a
-    ZoneMembership written before any target, a survey limited to the chosen schemas, and a
-    proof row behind every state. This route remains only for outside API callers; RE itself
-    never calls it (the survey-definition retry goes through the commit and its stored scope).
-    It starts an UNSCOPED native survey and catalogues without a declared scope, so it must not
-    be offered as the way to publish. Backlog: make it scope-aware, or remove it."""
-    from resource_explorer.registry import ProjectRegistry
-    from resource_explorer.web.routes._validation import ignore_egeria_credentials
-
-    ignore_egeria_credentials(req, where="publish database")
-
-    registry = ProjectRegistry()
-    database = _get_database_for_use(registry, slug)
-    if not database:
-        raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
-    # Brief Z round 2: the database's element, every operation a publish performs.
-    from resource_explorer.web.routes.curate import authorize_resource_write
-    await authorize_resource_write(registry, "database", slug, publish=True)
-    if req.db_user and req.db_user != database.db_user and not req.db_pwd:
-        raise HTTPException(status_code=400, detail=STORED_USER_ONLY)
-
-    # The latest MEASURED row, never merely the latest row (false-zero
-    # hotfix, 2026-09-30): a newer empty/egeria-published row must not be
-    # pushed to Egeria as if it were the database's real inventory.
-    measured = registry.latest_measured_database_survey(slug)
-    if measured is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"No measured survey data for '{slug}' — run a survey first")
-
-    from resource_explorer.run_queue import requested_by
-    submitted_by = requested_by()      # read HERE, in the request; threads get it passed
-
-    def _do_publish() -> dict[str, Any]:
-        import json as _json
-        from resource_explorer.surveyors.database.egeria_database_surveyor import EgeriaDatabaseSurveyor
-
-        # Resolve: request overrides > stored values > env vars (inside EgeriaDatabaseSurveyor)
-        resolved_db_user = req.db_user or database.db_user
-        resolved_db_pwd  = req.db_pwd  or database.db_password
-
-        if not resolved_db_user or not resolved_db_pwd:
-            raise ValueError(
-                "Database credentials are required to publish to Egeria. "
-                "Store them at registration or supply db_user/db_pwd in the request."
-            )
-
-        from resource_explorer.egeria_clients import Caller
-
-        # WHO: the signed-in person (Brief I); a typed or stored Egeria user/password is no
-        # longer used to authenticate. WHICH Egeria: the request's or entity's URL/server.
-        surveyor = EgeriaDatabaseSurveyor(
-            platform_url=req.egeria_url or database.egeria_url or None,
-            view_server=req.egeria_server or database.egeria_server or None,
-            identity=Caller(),
-        )
-
-        latest = measured
-        survey_data = _json.loads(latest.get("survey_data", "{}"))
-        schema_info = survey_data.get("schema_info", {})
-        statistics  = survey_data.get("statistics", {})
-
-        result = surveyor.publish_local_survey(
-            db_entity=database,
-            schema_info=schema_info,
-            schema_count=latest.get("schema_count", 0),
-            table_count=latest.get("table_count", 0),
-            column_count=latest.get("column_count", 0),
-            surveyed_at=latest.get("surveyed_at", ""),
-            registry=registry,
-            db_user=resolved_db_user,
-            db_pwd=resolved_db_pwd,
-            statistics=statistics,
-            submitted_by=submitted_by,
-        )
-        return result
-
-    try:
-        result = await asyncio.to_thread(_do_publish)
-        egeria_host = database.egeria_host or database.host
-        server_dn = f"{egeria_host}:{database.port}"
-        try:
-            from resource_explorer.activity_logger import log_catalog
-            log_catalog(
-                registry,
-                entity_type="database",
-                entity_slug=slug,
-                entity_name=database.display_name,
-                entity_location=f"{database.host}:{database.port}/{database.database_name}",
-                status="ok",
-                summary=f"Published to Egeria: {database.database_name} on {server_dn}",
-                items=[
-                    {"kind": "PostgreSQLServer", "display_name": server_dn,
-                     "qualified_name": f"PostgreSQLServer::{server_dn}",
-                     "guid": result.get("server_guid", ""), "location": ""},
-                    {"kind": "PostgreSQLDatabase", "display_name": database.database_name,
-                     "qualified_name": f"PostgreSQLDatabase::{database.database_name}",
-                     "guid": result.get("asset_guid", ""), "location": ""},
-                ],
-            )
-        except Exception:
-            pass
-        # BRIEF-DATABASE-DOCUMENTATION-SOURCES.md slice 1: every locally
-        # declared documentation source becomes an ExternalReference on the
-        # asset this publish just created/updated. Best-effort — a doc
-        # source failing to publish must not fail the database's own
-        # publish, which is why publish_local_doc_sources reports rather
-        # than raises per source.
-        asset_guid = result.get("asset_guid") or ""
-        if asset_guid:
-            # Brief F round 3: the documentation sources go ONCE, inside send_with_publish (it publishes exactly
-            # `single_publish.unpublished_doc_sources`), not here as well.
-            # Brief F: the same press sends the tags and group (the presser checked per item) and the PRESSER's own
-            # rating and notes, as them (never anyone else's).
-            await _send_with_publish(registry, "database", slug, asset_guid)
-        return PublishResult(
-            status="ok",
-            slug=slug,
-            server_guid=result.get("server_guid"),
-            asset_guid=result.get("asset_guid"),
-            report_guid=result.get("report_guid"),
-            annotation_count=result.get("annotation_count"),
-            survey_submissions=result.get("survey_submissions") or [],
-            server_display_name=server_dn,
-            database_display_name=database.database_name,
-        )
-    except PermissionError:
-        raise      # no caller / expired sign-in: the app's 401 handler (Brief I)
-    except Exception as exc:
-        from resource_explorer.egeria_clients import refusal
-        from resource_explorer.surveyors.database.egeria_database_surveyor import ArchivedDatabaseNeedsConfirmation
-
-        if isinstance(exc, ArchivedDatabaseNeedsConfirmation):
-            # S19: nothing created; the person confirms the re-include through a Curate commit, never here.
-            return PublishResult(status="needs_confirmation", slug=slug, error=str(exc))
-        refused = refusal(exc)
-        # Egeria refused this person: said as a refusal with Egeria's sentence (Brief I).
-        err_str = f"refused by Egeria: {refused}" if refused is not None else str(exc)
-        try:
-            from resource_explorer.activity_logger import log_catalog
-            log_catalog(
-                registry,
-                entity_type="database",
-                entity_slug=slug,
-                entity_name=database.display_name,
-                entity_location=f"{database.host}:{database.port}/{database.database_name}",
-                status="error",
-                summary=f"Egeria publish failed: {err_str[:200]}",
-                detail=err_str,
-            )
-        except Exception:
-            pass
-        return PublishResult(status="error", slug=slug, error=err_str)
+@router.post("/{slug}/publish")
+def publish_database_survey(slug: str) -> None:
+    """Retired: 410, and nothing starts. A database is published by the scoped commit (`catalogue_scope.post_commit`)."""
+    raise HTTPException(status_code=410, detail=PUBLISH_RETIRED.format(slug=slug))
 
 
 @router.get("/{slug}/diff")
 async def get_database_diff(slug: str) -> dict:
-    """Compare the two most recent database survey runs.
+    """Compare the latest database survey run with the one before it made with the same login.
 
     Reads the structured `database_tables` rows (design §5.7), not the
     `survey_data` JSON blob. Until 2026-09-20 this function re-parsed the blob
@@ -1254,8 +1085,15 @@ async def get_database_diff(slug: str) -> dict:
     if len(surveys) < 2:
         return {}
 
+    from resource_explorer.survey_logins import cannot_compare_words, login_of
+
     curr = surveys[0]
-    prev = surveys[1]
+    prev = next((s for s in surveys[1:] if login_of(s) == login_of(curr)), None)
+    if prev is None:
+        # Another login sees other things: the difference would not be a change in the database.
+        return {"prev_date": surveys[1]["surveyed_at"], "curr_date": curr["surveyed_at"],
+                "deltas": {"schemas": None, "tables": None, "columns": None}, "new_tables": [], "removed_tables": [],
+                "table_diff_state": "not_comparable", "table_diff_note": cannot_compare_words(login_of(curr))}
 
     def _tables_for(survey: dict) -> tuple[set[str], str, str]:
         """Qualified table names for one run, plus how well we know them.
@@ -1379,6 +1217,39 @@ def put_database_review_verdict(slug: str, body: DbReviewVerdictBody, request: R
     try:
         return db_review.save_verdict(registry, slug, kind=body.kind, key=body.key, verdict=body.verdict, author=author)
     except db_review.ReviewRefused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/{slug}/glossary-review")
+def get_database_glossary_review(slug: str) -> dict:
+    """The suggested glossary terms, each with its signed verdict and what Egeria holds for it. RE's own rows."""
+    from resource_explorer import glossary_terms
+    from resource_explorer.registry import ProjectRegistry
+
+    registry = ProjectRegistry()
+    if not registry.database_exists(slug):
+        raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
+    return glossary_terms.build_review(registry, "database", slug)
+
+
+@router.put("/{slug}/glossary-review/verdict")
+@decision_log.route("proposal", lambda kw: decision_log.verdict_action(kw["body"].verdict),
+                    entity_type="database", stage="review", choice=lambda kw, r: decision_log.body_of(kw))
+def put_database_glossary_verdict(slug: str, body: DbReviewVerdictBody, request: Request) -> dict:
+    """One signed confirm or reject on one suggested glossary term. Nothing leaves Resource Explorer until Publish."""
+    from resource_explorer import glossary_terms
+    from resource_explorer.registry import ProjectRegistry
+    from resource_explorer.web.routes.catalogue_scope import _require_author
+    from resource_explorer.web.routes.curate import require_resource_write
+
+    author = _require_author(request, "confirm or reject a glossary term")
+    registry = ProjectRegistry()
+    if not registry.database_exists(slug):
+        raise HTTPException(status_code=404, detail=f"Database '{slug}' not found")
+    require_resource_write(registry, "database", slug, "decision")
+    try:
+        return glossary_terms.save_verdict(registry, "database", slug, key=body.key, verdict=body.verdict, author=author)
+    except glossary_terms.ReviewRefused as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 

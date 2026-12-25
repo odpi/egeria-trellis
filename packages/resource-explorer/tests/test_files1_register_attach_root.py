@@ -512,3 +512,34 @@ def test_a_proof_row_from_before_an_egeria_reset_is_not_live(fs):
     fs.append_filesystem_root_proof("nas", proof="folder_attached", element_guid=GUID, recorded_by="x",
                                     read_at="2026-10-06T08:00:00")
     assert c.get("/api/filesystems/nas/root-folder", headers=_headers()).json()["state"] == "attached"
+
+
+# ── Curate's Publish sends what is saved on the page; every other press attaches the folder only ─────────
+
+
+@pytest.mark.usefixtures("_zone_access_open")
+def test_only_a_press_that_asks_sends_the_saved_items_and_a_refused_one_never_fails_the_attach(fs, monkeypatch):
+    *_, sent = _boundary(monkeypatch, read_back=None)
+    sent.return_value = {"findable": {"queued": 1, "failed": [{"kind": "tag", "name": "sales", "word": "not permitted · no grant"}]}}
+    c = _client()
+    for body in (None, {}, {"send_saved_items": False}):
+        r = c.post("/api/filesystems/nas/attach-root", json=body, headers=_headers())
+        assert r.status_code == 200 and "sent_state" not in r.json()
+    sent.assert_not_called()
+    r = c.post("/api/filesystems/nas/attach-root", json={"send_saved_items": True}, headers=_headers())
+    j = r.json()
+    assert r.status_code == 200 and j["state"] == "attached", r.text
+    (reg, kind, slug, guid, presser), _ = sent.call_args
+    assert (kind, slug, guid) == ("filesystem", "nas", j["guid"]) and presser
+    assert j["sent_state"] == "partly sent"
+    assert j["sent_failures"] == [{"what": "tag sales", "word": "not permitted · no grant"}]
+    sent.side_effect = RuntimeError("engine down")
+    j = c.post("/api/filesystems/nas/attach-root", json={"send_saved_items": True}, headers=_headers()).json()
+    assert j["state"] == "attached" and "engine down" in j["sent_words"]
+
+
+def test_the_root_folder_read_lists_what_this_persons_publish_sends(fs):
+    fs.add_doc_source("filesystem", "nas", "https://example.org/guide", label="Guide", added_by="dan")
+    c = _client()
+    g = c.get("/api/filesystems/nas/root-folder", headers=_headers()).json()["goes_out"]
+    assert [d["word"] for d in g["doc_sources"]] == ["saved · will publish"] and g["count"] == 1

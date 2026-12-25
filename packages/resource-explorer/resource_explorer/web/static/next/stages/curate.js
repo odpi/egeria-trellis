@@ -23,6 +23,7 @@ import {
   bandFrameHtml, renderFindableBand, renderPeopleBand, databaseWorkHtml, databaseScopeHtml, databaseStructureHtml,
   filesystemWorkHtml, renderFilesystemReview, renderRulesBlock, renderQualityBlock, renderDatabaseReview, UNSIGNED_LABEL,
 } from '/static/next/stages/curate-bands.js';
+import { renderGlossaryReview } from '/static/next/stages/glossary-review.js';
 import { renderCatalogueScope, setCommitPanelGate, startScopeCommitIfShown } from '/static/next/stages/curate-scope.js';
 import { renderPublishBand, renderPublishRepo, renderPublishDb, paintDbPublishState, showPublishFailure } from '/static/next/stages/publish.js';
 import { renderPublishTable } from '/static/next/stages/publish-table.js';
@@ -35,7 +36,7 @@ import { admissionHtml, admissionNoteHtml } from '/static/next/stages/curate-adm
 import {
   state, esc, $, icon, tnum, factGlyph, ensureRailShowing, railClaim, railFrame,
   openMembers, fmtSeconds, tokens, mermaidForKroki, themeSvgElement, deferredAttrs,
-  apiEntityType, openCurate, openContext, refreshStageRail,
+  apiEntityType, openCurate, openContext, refreshStageRail, refreshFilesystemHeader,
 } from '/static/next/app.js';
 import { stageTabsOn, tabOfSection, STAGE_TAB_IDS, stageTabIds } from '/static/next/stages/stage-tabs.js';
 import { setCommitLine, commitLineFromRecord, tabSummarySlotHtml, paintTabSummaries, setTabSummary } from '/static/next/stages/curate-tabs.js';
@@ -650,6 +651,7 @@ export async function renderCurate(slug) {
   state.curateOnPublished = (ev) => {
     const d = ev.detail || {};
     if (d.slug !== slug || slug !== state.selectedSlug) return;
+    if (entityType === 'filesystem') refreshFilesystemHeader(slug);
     const f = band('findable');
     const p = band('people');
     if (f && f.isConnected) renderFindableBand(f, slug, entityType).catch(() => {});
@@ -670,6 +672,7 @@ export async function renderCurate(slug) {
     const scopeEl = contentsHost.querySelector('[data-curate-scope]');
     setCommitPanelGate(() => !superseded() && activeCurateTab() === 'curate_contents');
     state.curate.counts = null;                         // the tab counts read "reading" until the view arrives
+    state.curate.dbToReview = 0;
     let measuresHeader = null;                          // the commit header the publish table last followed
     if (state.curateOnScopeView) document.removeEventListener('re:scope-view', state.curateOnScopeView);
     state.curateOnScopeView = (ev) => {
@@ -697,7 +700,16 @@ export async function renderCurate(slug) {
       renderRulesBlock(structureHost.querySelector('[data-curate-rules]')).catch(() => {});
       state.curate.quality = renderQualityBlock(structureHost.querySelector('[data-curate-quality]'), slug);
       // DVA: the data-class matches to confirm or reject, and Send (RE's own rows until Send is pressed).
-      renderDatabaseReview(structureHost.querySelector('[data-curate-work="glossary"]'), slug).catch(() => {});
+      // The tab's label counts what both reviews still hold for a person; one that could not be read adds nothing.
+      const waits = { classes: 0, terms: 0 };
+      const counted = (part) => (n) => {
+        if (superseded() || !frame.isConnected) return;
+        waits[part] = n || 0;
+        state.curate.dbToReview = waits.classes + waits.terms;
+        refreshStageRail();
+      };
+      renderDatabaseReview(structureHost.querySelector('[data-curate-work="glossary"]'), slug, { onCount: counted('classes') }).catch(() => {});
+      renderGlossaryReview(structureHost.querySelector('[data-glossary-review]'), 'database', slug, { onCount: counted('terms') });
     };
     state.curate.onTabShown = () => {
       if (superseded() || !frame.isConnected) return;
@@ -740,6 +752,7 @@ export async function renderCurate(slug) {
       bands.push(renderRulesBlock(host.querySelector('[data-curate-rules]')));
       state.curate.quality = renderQualityBlock(host.querySelector('[data-curate-quality]'), slug);
       bands.push(renderDatabaseReview(host.querySelector('[data-curate-work="glossary"]'), slug).catch(() => {}));
+      bands.push(renderGlossaryReview(host.querySelector('[data-glossary-review]'), 'database', slug));
       // Band 2's first section: what gets catalogued. A failure says so in
       // its own slot (renderCatalogueScope), never takes the pane down.
       bands.push(renderCatalogueScope(host.querySelector('[data-curate-scope]'), slug)

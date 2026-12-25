@@ -190,6 +190,9 @@ class _Surveyor:
 
 
 def _patch_egeria(monkeypatch, status, reports=(), raise_timeout=False):
+    # Imported before the stand-ins are set: this module keeps its own names for them from its first import, so one that is
+    # first imported while they are set would hold them for every later test.
+    import resource_explorer.surveyors.egeria_async_survey_result  # noqa: F401
     from resource_explorer.surveyors import egeria_delegated_step as eds
     from resource_explorer.surveyors.database import egeria_database_surveyor as eds_db
 

@@ -2499,6 +2499,19 @@ def _snapshot_keys(registry, slug: str) -> list[tuple[str, str]]:
     return ordered
 
 
+def _snapshots_to_compare(registry, slug: str, load) -> tuple[list[tuple], dict | None]:
+    """(the snapshots to difference, newest first; the answer to give instead when the only earlier ones were made with another
+    login). Two logins see different things, so their difference is never a change (`survey_logins`)."""
+    from resource_explorer.survey_logins import DIFFERENT_LOGIN, cannot_compare_words, logins, pair
+
+    made_with = logins(registry, slug)
+    found, other = pair(_snapshot_keys(registry, slug), made_with, load)
+    if len(found) == 1 and other:
+        return found, {"state": STATE_NOT_MEASURED, "reason": DIFFERENT_LOGIN, "snapshots_available": 1,
+                       "explanation": cannot_compare_words(made_with.get(found[0][:2], ""))}
+    return found, None
+
+
 def derive_change_rates(registry, inputs: DerivedInputs) -> dict:
     """Rows inserted/updated/deleted per table per period, and schema churn.
 
@@ -2512,20 +2525,16 @@ def derive_change_rates(registry, inputs: DerivedInputs) -> dict:
     which is what this function walks. The series it returns is a convenience
     for the annotation payload, not a second copy of the data.
     """
-    keys = _snapshot_keys(registry, inputs.slug)
-    snapshots: list[tuple[str, str, list[dict], list[dict]]] = []
-    for surveyed_at, source in keys:
-        activity = registry.query_detail_rows(
-            "database_table_activity", inputs.slug, surveyed_at, source
-        )
+    def _load(surveyed_at: str, source: str) -> tuple | None:
+        activity = registry.query_detail_rows("database_table_activity", inputs.slug, surveyed_at, source)
         if not activity:
-            continue
-        tables = registry.query_detail_rows(
-            "database_tables", inputs.slug, surveyed_at, source
-        )
-        snapshots.append((surveyed_at, source, activity, tables))
-        if len(snapshots) == 2:
-            break
+            return None
+        return (surveyed_at, source, activity,
+                registry.query_detail_rows("database_tables", inputs.slug, surveyed_at, source))
+
+    snapshots, not_compared = _snapshots_to_compare(registry, inputs.slug, _load)
+    if not_compared:
+        return {**not_compared, "per_table": []}
 
     if len(snapshots) < 2:
         return {
@@ -2768,15 +2777,13 @@ def derive_schema_diff(registry, slug: str) -> dict:
     discipline exactly (one snapshot is "cannot compare yet", never "no
     columns changed").
     """
-    keys = _snapshot_keys(registry, slug)
-    snapshots: list[tuple[str, str, list[dict]]] = []
-    for surveyed_at, source in keys:
+    def _load(surveyed_at: str, source: str) -> tuple | None:
         columns = registry.query_detail_rows("database_columns", slug, surveyed_at, source)
-        if not columns:
-            continue
-        snapshots.append((surveyed_at, source, columns))
-        if len(snapshots) == 2:
-            break
+        return (surveyed_at, source, columns) if columns else None
+
+    snapshots, not_compared = _snapshots_to_compare(registry, slug, _load)
+    if not_compared:
+        return {**not_compared, "columns_added": [], "columns_dropped": [], "columns_retyped": []}
 
     if len(snapshots) < 2:
         return {
@@ -2870,15 +2877,13 @@ def derive_grant_change(registry, slug: str) -> dict:
     `database_grants`' own UNIQUE constraint uses, so "the same grant" here
     means exactly what the registry already treats as one row.
     """
-    keys = _snapshot_keys(registry, slug)
-    snapshots: list[tuple[str, str, list[dict]]] = []
-    for surveyed_at, source in keys:
+    def _load(surveyed_at: str, source: str) -> tuple | None:
         grants = registry.query_detail_rows("database_grants", slug, surveyed_at, source)
-        if not grants:
-            continue
-        snapshots.append((surveyed_at, source, grants))
-        if len(snapshots) == 2:
-            break
+        return (surveyed_at, source, grants) if grants else None
+
+    snapshots, not_compared = _snapshots_to_compare(registry, slug, _load)
+    if not_compared:
+        return {**not_compared, "grants_added": [], "grants_revoked": [], "public_grants_added": []}
 
     if len(snapshots) < 2:
         return {

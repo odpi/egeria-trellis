@@ -29,9 +29,17 @@ class ChangeResult:
     # an RFA — a subscriber should not be notified either way — but a caller
     # that wants to report *why* nothing fired (the Automate UI, a test)
     # needs the distinction, so it is carried here rather than collapsed.
-    # Defaults True so every pre-existing call site (all findings/metrics-
-    # backed — genuinely comparable once there are two batches) is unchanged.
     established: bool = True
+    #: Why nothing was compared, when that is known (`insufficient_history`, `NO_RATE`, `survey_logins.DIFFERENT_LOGIN`).
+    reason: str = ""
+
+
+#: Two surveys exist, but some tables' activity counters can't be compared between them: they were reset or not recorded.
+NO_RATE = "no_rate"
+
+
+#: Fewer than two runs of this kind are stored: there is nothing to compare, which is not "no change".
+NOTHING_TO_COMPARE = ChangeResult(changed=False, established=False, reason="insufficient_history")
 
 
 def _group_by_surveyed_at(rows: list[dict]) -> list[tuple[str, list[dict]]]:
@@ -58,7 +66,7 @@ def _detect_findings_change(registry, slug: str, analysis_id: str) -> ChangeResu
         return None
     batches = _group_by_surveyed_at(history)
     if len(batches) < 2:
-        return ChangeResult(changed=False)
+        return NOTHING_TO_COMPARE
 
     _, prev_rows = batches[-2]
     _, latest_rows = batches[-1]
@@ -83,18 +91,18 @@ def _detect_metrics_change(registry, slug: str, analysis_id: str) -> ChangeResul
     snapshot first, then check each one's own history."""
     latest = registry.query_metrics(slug, analysis_id)
     metric_names = [k for k in latest.keys() if k not in ("surveyed_at", "detail")]
-    if not metric_names:
-        return ChangeResult(changed=False)
-
-    diffs = []
+    diffs, compared = [], False
     for name in sorted(metric_names):
         history = registry.query_metrics_history(slug, analysis_id, name)
         if len(history) < 2:
             continue
+        compared = True
         old, new = history[-2]["metric_value"], history[-1]["metric_value"]
         if old != new:
             diffs.append(f"{name}: {old} -> {new}")
 
+    if not compared:
+        return NOTHING_TO_COMPARE
     if not diffs:
         return ChangeResult(changed=False)
     return ChangeResult(changed=True, summary="; ".join(diffs))

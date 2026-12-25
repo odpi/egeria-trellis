@@ -198,19 +198,14 @@ test('Check again runs the probe and shows what it then stores', async () => {
   assert.equal(host.querySelector('[data-fs-act="survey"]').disabled, false);
 });
 
-test('a walk of Resource Explorer\'s not yet published offers Publish, and publishing re-reads', async () => {
-  const { host, calls, fs } = await setUp({
-    views: [MEASURED(REACH.re_only), MEASURED(REACH.re_only, { published: true, report_guid: 'abcdef12345',
-      publish: { published: true, landed_words: '7 of 7 annotations in Egeria', not_published_why: '' } })],
-  });
-  await fs.mountFolderSurvey(host, 'walkme');
-  const pub = host.querySelector('[data-fs-act="publish"]');
-  assert.ok(pub, 'a stored, unpublished walk offers Publish');
-  pub.click();
-  await tick(80);
-  assert.ok(calls.some((c) => c.method === 'POST' && /\/walkme\/folder-survey\/publish$/.test(c.url)));
+test('a walk of Resource Explorer\'s not yet published links to Curate\'s Publish; a published one says what landed', async () => {
+  const { host, fs } = await setUp();
+  host.innerHTML = fs.folderSurveyCardHtml(MEASURED(REACH.re_only));
+  assert.equal(text(host.querySelector('[data-fs-act="publish"]')), 'Publish on Curate ›');
+  host.innerHTML = fs.folderSurveyCardHtml(MEASURED(REACH.re_only, { published: true, report_guid: 'abcdef12345',
+    publish: { published: true, landed_words: '7 of 7 annotations in Egeria', not_published_why: '' } }));
   assert.match(text(host.querySelector('[data-fs-published]')), /published · 7 of 7 annotations in Egeria · report abcdef12/);
-  assert.equal(host.querySelector('[data-fs-act="publish"]'), null, 'once the re-read says published, no Publish is offered');
+  assert.equal(host.querySelector('[data-fs-act="publish"]'), null, 'published: no link is offered');
 });
 
 test('Egeria\'s Folder Survey row on the native-survey list names its surveyor', async () => {

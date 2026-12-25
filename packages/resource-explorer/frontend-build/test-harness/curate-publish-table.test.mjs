@@ -17,17 +17,20 @@ import { setUp, baseView, schema, table, wait, flat } from './scope-test-kit.mjs
 globalThis.CSS = globalThis.CSS || { escape: (v) => String(v).replace(/(["\\\]\[])/g, '\\$1') };
 
 const GENERIC = 'generic measure · no native type declared';
-const row = (over = {}) => ({
+/** A row as the server answers it: `goes` is the person's choice, else the default, on a row that can publish. */
+const row = (over = {}) => {
+  const r = {
   analysis_id: 'example_step_x', analysis: 'Example Step X', measure: 'rows_sampled', locator: 'example_step_x/rows_sampled',
   unit: 'rows', value_field: 'rows_sampled', as_of_field: 'asOf', state: 'measured', as_of: '2026-10-27T08:30:00',
   confidence: { form: 'estimated', basis: 'sample_ratio', method: 'one row in ten, sampled', words: 'estimated · one row in ten, sampled' }, scope: 'resource',
   writes_as: { route: 'generic', type: 'ResourceMeasureAnnotation', words: GENERIC, writable: true, why: '' },
   result_kind: 'distribution', value: 1200, value_words: '1200 rows', publishable: true, why_not: '', choice: null,
-  published: { state: 'local', words: 'local · not published' }, ...over,
-});
+  published: { state: 'local', words: 'local · not published' }, default: { choice: 'publish', why: '' }, ...over };
+  return { goes: r.publishable && (r.choice || r.default).choice === 'publish', ...r };
+};
 const TABLE = () => ({
-  entity_type: 'database', slug: 'adventureworks', chosen: 0,
-  press: "chosen measures go with the page's one Publish: the commit on Contents",
+  entity_type: 'database', slug: 'adventureworks', chosen: 2,
+  press: "results go to Egeria unless you keep them here, with the page's one Publish: the commit on Contents",
   rows: [
     row(),
     row({ measure: 'buckets', locator: 'example_step_x/buckets', unit: 'buckets', value: 2, value_words: '2 buckets',
@@ -84,7 +87,7 @@ test('a row per declared measure, every column from the declaration', async () =
   assert.equal(document.querySelectorAll('[data-publish-row]').length, 3);
   const r = flat(rowEl(document, 'example_step_x/rows_sampled'));
   for (const words of ['Example Step X', 'rows sampled', '· rows', '1200 rows', '2026-10-27 08:30', 'estimated · one row in ten, sampled',
-    'resource', GENERIC, 'not chosen · stays in RE', 'local · not published']) {
+    'resource', GENERIC, 'will publish', 'local · not published']) {
     assert.ok(r.includes(words), `the row says "${words}": ${r}`);
   }
   const native = rowEl(document, 'example_step_x/buckets');
@@ -92,7 +95,7 @@ test('a row per declared measure, every column from the declaration', async () =
   assert.equal(flat(native.querySelector('[data-writes-as]')), 'ResourceMeasureAnnotation');
   assert.equal(native.querySelector('[data-published]').dataset.published, 'published');
   assert.ok(flat(native).includes('published · read back 2026-10-27 09:01'));
-  assert.ok(flat(band(document)).includes("the commit on Contents · 0 chosen to publish"));
+  assert.ok(flat(band(document)).includes("the commit on Contents · 2 will publish"));
 });
 
 test('a size in bytes reads as RE reads every other size, and no row shows a field path as its basis', async () => {
@@ -133,7 +136,7 @@ test('Publish saves at once and the row redraws from the saved row, never from t
   const r = rowEl(document, 'example_step_x/rows_sampled');
   assert.equal(r.querySelector('[data-publish-choice="publish"]').getAttribute('aria-pressed'), 'true');
   assert.equal(flat(r.querySelector('[data-choice-line]')), 'will publish · me · 2026-10-27 10:15');
-  assert.equal(flat(document.querySelector('[data-publish-table-chosen]')), '1');
+  assert.equal(flat(document.querySelector('[data-publish-table-chosen]')), '2');
   // Saved, not sent: the published word is still the proof row's.
   assert.equal(r.querySelector('[data-published]').dataset.published, 'local');
   // And it can be changed back: the redrawn row is bound again.
@@ -141,7 +144,7 @@ test('Publish saves at once and the row redraws from the saved row, never from t
   r.querySelector('[data-publish-choice="keep"]').click();
   await wait(100);
   assert.equal(flat(rowEl(document, 'example_step_x/rows_sampled').querySelector('[data-choice-line]')), 'kept in RE · me · 2026-10-27 10:16');
-  assert.equal(flat(document.querySelector('[data-publish-table-chosen]')), '0');
+  assert.equal(flat(document.querySelector('[data-publish-table-chosen]')), '1');
 });
 
 test('a measure already in Egeria another way names that route as its state and offers no Publish', async () => {
@@ -160,6 +163,29 @@ test('a measure already in Egeria another way names that route as its state and 
   assert.equal(r.querySelector('[data-publish-choice]'), null, 'no Publish press (W2b part 5, F-10)');
   assert.ok(r.querySelector('[data-no-publish]'));
   assert.ok(flat(r.querySelector('[data-why-not]')).endsWith('would write the same number twice'));
+});
+
+test('only a report Egeria holds now gets the tick', async () => {
+  for (const [state, cueKey] of [['there', 'measured'], ['unread', 'partial'], ['carried', 'stored']]) {
+    const t = TABLE();
+    t.rows[0] = row({ publishable: false, elsewhere: { route: 'engine_host', state, words: 'words' }, why_not: 'words' });
+    const { document } = await open({ table: t });
+    assert.equal(rowEl(document, 'example_step_x/rows_sampled').querySelector('[data-published] [data-cue]').dataset.cue, cueKey, state);
+  }
+});
+
+test('a row nobody chose for says what happens to it; the choice never looks like a press that publishes', async () => {
+  const t = TABLE();
+  t.rows[1] = row({ measure: 'coverage_start', locator: 'coverage_signals/coverage_start', default: { choice: 'keep', why: 'a date from the data itself' } });
+  const { document } = await open({ table: t });
+  const goes = rowEl(document, 'example_step_x/rows_sampled');
+  const kept = rowEl(document, 'coverage_signals/coverage_start');
+  assert.equal(flat(goes.querySelector('[data-choice-line]')), 'will publish');
+  assert.equal(flat(kept.querySelector('[data-choice-line]')), 'stays in RE · a date from the data itself · choose Goes to Egeria to send it');
+  assert.equal(flat(goes.querySelector('[data-publish-choice="publish"]')), '● Goes to Egeria');
+  assert.equal(flat(kept.querySelector('[data-publish-choice="publish"]')), '○ Goes to Egeria');
+  assert.equal(kept.querySelector('[data-publish-choice="keep"]').getAttribute('aria-pressed'), 'true');
+  for (const b of document.querySelectorAll('[data-publish-choice]')) assert.ok(!b.classList.contains('border'), 'not drawn as a button');
 });
 
 test('a Publish choice says it stands: sent by every commit until Keep in RE', async () => {
@@ -181,8 +207,8 @@ test('a refused choice stays under its row and changes nothing else', async () =
   await wait(100);
   assert.ok(flat(r.querySelector('[data-choice-feedback]')).startsWith('not saved · '));
   assert.ok(flat(r.querySelector('[data-choice-feedback]')).includes('cannot publish: no as-of'));
-  assert.equal(flat(r.querySelector('[data-choice-line]')), 'not chosen · stays in RE');
-  assert.equal(flat(document.querySelector('[data-publish-table-chosen]')), '0');
+  assert.equal(flat(r.querySelector('[data-choice-line]')), 'will publish');
+  assert.equal(flat(document.querySelector('[data-publish-table-chosen]')), '2');
 });
 
 test('nobody signed in: neither half can be pressed, and the table says why', async () => {
@@ -214,11 +240,11 @@ test("a zero-fetch fact's as-of reaches the answer line: its read snapshot, neve
   assert.equal(ran.lastRun, '2026-10-21T09:00:00');
 });
 
-test("a file system's table names its own press, offers no Contents button, and titles Publish as Publish chosen measures", async () => {
+test("a file system's table names its own press, offers no Contents button, and titles Publish as the page's one Publish", async () => {
   await open({ table: TABLE() });                       // sets the page up; the module reads state from it
   const { publishTableHtml } = await import('/static/next/stages/publish-table.js');
   const fsTable = { ...TABLE(), entity_type: 'filesystem', slug: 'loading_bay', chosen: 1,
-    press: "chosen measures go inside Resource Explorer's own file-system survey report: Publish chosen measures sends them, each read back by name",
+    press: "results go to Egeria unless you keep them here, inside Resource Explorer's own file-system survey report, with the page's one Publish, each read back by name",
     rows: [row({ analysis_id: 'fs_permissions', analysis: 'File permissions', measure: 'fs_permissions', locator: 'fs_permissions/fs_permissions' }),
       row({ analysis_id: 'fs_activity', analysis: 'File activity', measure: 'fs_access_activity', locator: 'fs_activity/fs_access_activity',
         value: null, value_words: '—', as_of: '', absence: 'not_measured', absence_words: 'Not measured: access times were not recorded on this walk.',
@@ -226,8 +252,8 @@ test("a file system's table names its own press, offers no Contents button, and 
   const html = publishTableHtml(fsTable, true, 'filesystem');
   assert.ok(html.includes('file-system survey report'));
   assert.ok(!html.includes('data-publish-table-goto'), 'a file system has no Contents tab');
-  assert.match(html, /Publish fs_permissions with Publish chosen measures/);
-  assert.match(html, /data-publish-chosen[^>]*>Publish chosen measures</, 'the one press sits under a file system\'s table');
+  assert.match(html, /Send fs_permissions with the page&apos;s one Publish/);
+  assert.ok(!html.includes('data-publish-chosen'), 'the table has no press of its own');
   const absent = html.slice(html.indexOf('fs_activity/fs_access_activity'));
   assert.ok(absent.includes('not measured this run'));
   assert.ok(!absent.includes('data-publish-choice'), 'no Publish on a measure that was not established (W2b part 5, F-10)');
@@ -311,7 +337,7 @@ test("a row names both dates: when the statistic is as of, and when it was measu
   const { rowHtml } = await import('/static/next/stages/publish-table.js');
   const html = rowHtml(row({ as_of: '2026-10-25T01:36:00', measured_at: '2026-10-29T10:00:00' }), true);
   assert.match(html, /2026-10-25 01:36/);
-  assert.match(html, /data-as-of-label>as of</);
+  assert.doesNotMatch(html, /data-as-of-label/, 'the column heading says it: not once more on every row');
   assert.match(html, /data-measured-at>measured 2026-10-29 10:00</);
   assert.ok(!/data-measured-at/.test(rowHtml(row({ measured_at: '' }), true)));
 });

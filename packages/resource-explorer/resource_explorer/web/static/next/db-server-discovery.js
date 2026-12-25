@@ -291,6 +291,7 @@ function savedHtml() {
 
   const rows = view.servers.map((s) => {
     const noCred = !s.db_user;
+    const unreadable = s.credential_status === 'unreadable';
     const lastRun = s.last_run_at
       ? `run ${esc(stamp(s.last_run_at))} · ${s.last_run_candidate_count} found`
       : 'not yet run';
@@ -302,9 +303,10 @@ function savedHtml() {
             s.group_slug ? ` · ${esc(s.group_slug)}` : ''}${s.db_user ? ` · credential: ${esc(s.db_user)}` : ''}</div>
           <div class="mt-[2px] text-provenance text-ink-muted" data-last-run>${lastRun}</div>
           ${noCred ? `<div class="mt-[2px] text-provenance text-state-warn" data-no-credential>⚠ no credentials stored: this source cannot run until one is added</div>` : ''}
+          ${unreadable ? `<div class="mt-[2px] text-provenance text-state-warn" data-credential="unreadable">⚠ the saved login cannot be read, so this source cannot run. Removing the server also removes its databases, so don't do that to correct a password.</div>` : ''}
         </div>
         <div class="flex shrink-0 items-center gap-s2 text-caveat">
-          <button data-run="${esc(s.slug)}" ${noCred ? 'disabled title="No credentials stored"' : ''}
+          <button data-run="${esc(s.slug)}" ${noCred ? 'disabled title="No credentials stored"' : unreadable ? 'disabled title="The saved login cannot be read"' : ''}
             class="cursor-pointer rounded-sm border border-accent bg-transparent px-s3 py-[2px] text-caveat text-accent-ink hover:border-rule-strong"
             >${s.last_run_at ? 'Run again' : 'Run'}</button>
           <button data-test="${esc(s.slug)}" class="cursor-pointer bg-transparent text-accent-ink underline"
@@ -373,7 +375,7 @@ async function removeServerRow(el, slug) {
   }
   if (!(await inPageConfirm({
     title: 'Remove server?',
-    message: `Remove server "${slug}" and its linked database registrations?\nThis does not touch the actual database server.`,
+    message: `This removes server "${slug}" from Resource Explorer, and its databases with their survey results. Don't do this to correct a password.\nThe database server itself is not touched.`,
     confirmLabel: 'Remove',
   }))) return;
   try {

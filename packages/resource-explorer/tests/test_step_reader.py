@@ -12,6 +12,7 @@ import sqlite3
 
 import pytest
 
+from resource_explorer.surveyors import survey_step_host as host
 from resource_explorer.surveyors.survey_step_host import STEP_ODS_FLAGS, STEP_ODS_METHODS, step_reader
 from trellis_analytics_re.ods import OdsUnreadable
 
@@ -418,3 +419,34 @@ def test_a_list_of_slugs_is_refused_for_a_step_about_one_resource_and_allowed_on
             ods.row_count_snapshots("shop", limit=[2])                  # a list is never allowed beyond the slug
         with pytest.raises(TypeError):
             ods.resource_scope_events(["database"], "shop")             # first parameter is not a slug: refused
+
+
+@pytest.mark.parametrize("said, shown", [
+    ('invalid dsn: missing "=" after "postgresql+odd://me:not%2Fshown@db:5442/reg"', False),
+    ("rejected not/shown for me", False), ('connection to server at "db", port 5442 failed: Connection refused', True)])
+def test_an_address_that_fails_is_never_quoted_with_its_password(said, shown):
+    words = host._open_failure_words(ValueError(said), "postgresql://me:not%2Fshown@db:5442/reg")
+    assert "not%2Fshown" not in words and "not/shown" not in words and words.startswith("could not open the registry read-only: ValueError")
+    assert (said in words) is shown
+
+
+@pytest.mark.parametrize("password", ["alpha@bravo", "alpha/bravo", "alpha@br/avo", "alpha%zzbravo", "alpha%40bravo"])
+def test_no_piece_of_a_password_is_quoted_by_the_real_driver(password):
+    import psycopg2
+
+    url = f"postgresql://me:{password}@127.0.0.1:1/reg"
+    with pytest.raises((psycopg2.Error, ValueError)) as failed:         # ValueError: the test guard reads the address first
+        psycopg2.connect(url, connect_timeout=2)
+    words = host._open_failure_words(failed.value, url)
+    assert not [piece for piece in ("alpha", "bravo", "br/", "avo") if piece in words]
+    assert ("%40" in words) is (password != "alpha%40bravo")            # how to write it, when that is the likely cause
+
+
+def test_an_address_that_names_the_driver_opens(monkeypatch):
+    import psycopg2
+
+    asked = []
+    monkeypatch.setattr(psycopg2, "connect", lambda url, **k: asked.append(url) or __import__("unittest.mock").mock.MagicMock())
+    for scheme in ("postgresql", "postgresql+psycopg2"):
+        host._open_read_only(f"{scheme}://me:x@db:5442/reg")
+    assert asked == ["postgresql://me:x@db:5442/reg"] * 2

@@ -121,7 +121,7 @@ test('Enrichment -> Context -> Enrichment still shows Context', async () => {
   assert.ok(hasContext(document));
 });
 
-for (const sub of ['survey', 'by_analysis', 'disposition', 'schema_inventory']) {
+for (const sub of ['survey', 'disposition', 'schema_inventory']) {     // By analysis is in the survey tab here (S4)
   test(`sub-tab ${sub} chosen on Discovery survives a switch to Assessment`, async () => {
     const { document, app } = await setUp();
     await clickStage(document, 'discovery');

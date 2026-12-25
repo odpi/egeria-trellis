@@ -131,6 +131,9 @@ def classify_licence(raw) -> Classified:
 #: owner-approved DDL process). The adapter writes it through this constant; `licence_text` is the ONE reader.
 LICENCE_TEXT_KEY = "_licence_text"
 
+#: The key it keeps the ADDRESS a portal states as the licence under, as stated: `licence_id` may be RE's id for that address.
+LICENCE_ADDRESS_KEY = "_licence_address"
+
 
 def licence_text(dataset) -> str | None:
     """The licence a portal stated in words (a sentence, a name, an HTML disclaimer), for a stored dataset or an adapter row;

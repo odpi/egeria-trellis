@@ -607,8 +607,13 @@ def test_beside_an_egeria_led_survey_only_the_extensions_are_measured_and_publis
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["led_by"] == "egeria" and body["files"] > 0 and body["rows_kept"]["error"] == ""
-    types = {a.annotation_type_name for a in built}
-    assert types == set(we.EXTENSION_NAMES)                          # none of Egeria's own types: Egeria keeps those
+    # Two parts: the extensions, and Curate's results that nobody kept here. None of Egeria's own types: Egeria keeps those.
+    from resource_explorer import publish_table as pt
+
+    table = {a.annotation_type_name for a in pt.annotations_for(registry, "walkme", "filesystem")["annotations"]}
+    assert table == {"Narrative Heads", "Reach"}
+    built = [a for a in built if a.annotation_type_name not in table]
+    assert {a.annotation_type_name for a in built} == set(we.EXTENSION_NAMES)
     assert body["published"] is True
     # Each measures the whole tree, so its subject is the root's path and its check, never the file system's slug.
     from resource_explorer.surveyors.annotation_props import annotation_subject

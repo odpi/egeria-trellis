@@ -64,7 +64,7 @@ class TestActivityRowsClose:
         _run(reg, monkeypatch, "curate_commit", {"slug": "myproj", "curation_id": rec["id"]},
              lambda t, r: rq.RunOutcome(state="succeeded"), act)
         row = reg.get_activity(act)
-        assert row["status"] == "ok" and "1 step(s) done" in row["summary"]
+        assert row["status"] == "ok" and "Cataloged myproj: 1 done." in row["summary"]
 
     def test_a_handler_that_raises_closes_the_row(self, reg, monkeypatch):
         act = _open_activity(reg)

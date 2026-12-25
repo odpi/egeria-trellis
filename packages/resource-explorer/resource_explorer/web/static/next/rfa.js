@@ -161,6 +161,9 @@ function _rowHtml(rfa) {
     : '';
   const noteLine = rfa.notes
     ? `<div data-rfa-note class="mt-[2px] whitespace-pre-wrap text-provenance text-chrome-ink">note: ${esc(rfa.notes)}</div>` : '';
+  const confirmedLine = rfa.from_chat
+    ? `<div data-rfa-confirmed class="mt-[2px] text-provenance text-chrome-muted">from chat · ${
+        rfa.confirmed_by ? `confirmed by ${esc(rfa.confirmed_by)}` : 'who confirmed it is not recorded'}</div>` : '';
   const assigneeNote = rfa.assignee
     ? ` · assigned to <span class="text-chrome-ink">${esc(rfa.assignee)}</span>`
     : '';
@@ -199,6 +202,7 @@ function _rowHtml(rfa) {
           ${rfa.explanation ? `<div class="mt-[2px] text-provenance text-chrome-muted">${esc(rfa.explanation)}</div>` : ''}
           ${rfa.action_requested ? `<div class="mt-[2px] text-provenance text-chrome-muted">requested: ${esc(rfa.action_requested)}${
             rfa.action_target_name ? ` — ${esc(rfa.action_target_name)}` : ''}</div>` : ''}
+          ${confirmedLine}
         </div>
         <span data-rfa-corner class="shrink-0 whitespace-nowrap text-provenance ${tone}">${rfa.dismissed ? `<span class="font-glyph" aria-hidden="true">${stateEntry('unrun').glyph}</span> ` : ''}${esc(label)}</span>
       </div>

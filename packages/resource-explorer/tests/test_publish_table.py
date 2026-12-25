@@ -16,6 +16,7 @@ import pytest
 from trellis_analytics.declaration import Declaration
 
 from resource_explorer import publish_table as pt
+from resource_explorer import report_held
 from resource_explorer.facts import Fact
 from resource_explorer.registry import DatabaseEntity, ProjectRegistry
 
@@ -84,6 +85,9 @@ def declared(monkeypatch):
                                                last_run_at="2026-10-27T08:31:00")}}
     monkeypatch.setattr(pt, "_entries", lambda entity_type: world["entries"])
     monkeypatch.setattr("resource_explorer.facts.FactLayer", lambda registry, resource_type: FakeLayer(world["facts"]))
+    # These tests follow ONE row from its choice to its proof, so the others stay out of the report. What happens to a row
+    # nobody chose for is tests/test_publish_by_default.py.
+    monkeypatch.setattr(pt, "default_choice", lambda entry, measure: (pt.KEEP, ""))
     return world
 
 
@@ -386,7 +390,7 @@ def test_answer1_an_analysis_egeria_runs_itself_is_already_in_egeria_and_offers_
     row = _rows(registry)["rows_sampled"]
     assert row["elsewhere"]["route"] == "egeria_survey"
     assert not row["publishable"]
-    assert row["why_not"] == ("already in Egeria via Egeria's own survey report; publishing it here would write the "
+    assert row["why_not"] == ("Egeria's own survey report carries this; publishing it here would write the "
                               "same number twice")
     with pytest.raises(pt.ChoiceRefused, match="write the same number twice"):
         _choose(registry)
@@ -399,7 +403,7 @@ def test_answer1_a_measure_res_survey_report_writes_is_not_sent_again_even_if_ch
     monkeypatch.setattr(pt, "IN_SURVEY_REPORT", frozenset({("example_step_x", "rows_sampled")}))
     rows = _rows(registry)
     assert rows["rows_sampled"]["elsewhere"]["route"] == "survey_report"
-    assert rows["rows_sampled"]["why_not"].startswith("already in Egeria via Resource Explorer's survey report")
+    assert rows["rows_sampled"]["why_not"].startswith("Resource Explorer's survey report carries this")
     assert rows["buckets"]["elsewhere"] is None and rows["buckets"]["publishable"]   # per measure, not per analysis
     assert pt.chosen_rows(registry, "database", SLUG) == []                          # the press sends nothing
     assert pt.build_rows(registry, "database", SLUG)["chosen"] == 0
@@ -420,17 +424,47 @@ def _engine_run(registry, *, slug=SLUG, step="example_step_x", guard="survey-com
     return run
 
 
-def test_answer1_a_step_the_engine_host_ran_and_published_is_already_in_egeria(registry, declared):
+def test_answer1_a_step_the_engine_host_ran_and_published_is_already_in_egeria(registry, declared, monkeypatch):
     _engine_run(registry, guard="survey-failed")                 # a failed run published nothing
     _engine_run(registry, slug="another_db")                     # another database's run is not this one's
     assert all(r["elsewhere"] is None for r in _rows(registry).values())
     _engine_run(registry)
+    monkeypatch.setattr(report_held, "_ask", lambda guid: True)
     row = _rows(registry)["rows_sampled"]
     run_id = str(registry.list_runs(kind="engine_action")[0]["id"])      # the record the words name (F16)
-    assert row["elsewhere"] == {"route": "engine_host", "words": "already in Egeria via the engine host · report "
+    assert row["elsewhere"] == {"route": "engine_host", "state": "there", "words": "already in Egeria via the engine host · report "
                                 f"2026-10-26 07:15 · engine action run {run_id}", "report_guid": "report-9",
                                 "at": "2026-10-26T07:15:00", "run_id": run_id}
     assert not row["publishable"]
+
+
+def test_a_report_egeria_no_longer_holds_offers_the_row_again(registry, declared, monkeypatch):
+    """Egeria was replaced after the engine host published: the stored GUID is not proof that the number is there."""
+    _engine_run(registry)
+    monkeypatch.setattr(report_held, "_ask", lambda guid: False)
+    row = _rows(registry)["rows_sampled"]
+    assert row["elsewhere"] is None and row["publishable"]
+    assert _choose(registry)["choice"]["choice"] == pt.PUBLISH
+    assert [r["measure"] for r in pt.chosen_rows(registry, "database", SLUG)] == ["rows_sampled"]
+
+
+def test_a_report_that_could_not_be_checked_says_so_and_claims_nothing(registry, declared, monkeypatch):
+    _engine_run(registry)
+
+    def down(guid):
+        raise RuntimeError("no answer")
+
+    monkeypatch.setattr(report_held, "_ask", down)
+    row = _rows(registry)["rows_sampled"]
+    assert row["elsewhere"]["state"] == "unread" and not row["publishable"]
+    assert row["why_not"] == "couldn't check whether Egeria still holds the engine host's report report-9"
+
+
+def test_a_reset_after_the_report_answers_without_asking_egeria(registry, declared, monkeypatch):
+    _engine_run(registry)
+    monkeypatch.setattr(report_held, "_ask", lambda guid: pytest.fail("asked"))
+    monkeypatch.setattr(registry, "get_egeria_reset_at", lambda slug: "2026-10-27T00:00:00")
+    assert _rows(registry)["rows_sampled"]["elsewhere"] is None
 
 
 def test_answer1_a_library_step_is_matched_by_its_step_key_not_its_catalogue_id(registry, declared):
@@ -445,7 +479,8 @@ def test_answer2_a_schema_analysis_measure_publishes_natively_and_reads_back(reg
     declared["entries"] = [_entry(_declaration({"type": "SchemaAnalysisAnnotation"}))]
     row = _rows(registry)["rows_sampled"]
     assert row["writes_as"] == {"route": "native", "type": "SchemaAnalysisAnnotation",
-                                "words": "SchemaAnalysisAnnotation", "writable": True, "properties": {}, "why": ""}
+                                "words": "SchemaAnalysisAnnotation", "shown": "a schema analysis",
+                                "writable": True, "properties": {}, "why": ""}
     s, held = _surveyor(monkeypatch)
     _choose(registry)
     out, counts = _press(s, registry)
@@ -652,7 +687,7 @@ def test_the_shipped_unbuilt_analyses_are_planned_rows(registry, declared):
     from resource_explorer.surveyors.analysis_catalog_reader import _load
 
     unbuilt = [e for e in _load()["database"] if e.declaration and not e.declaration.built]
-    assert {e.id for e in unbuilt} >= {"doc_source_ingestion", "doc_evidence_check", "semantic_suggestions"}
+    assert {e.id for e in unbuilt} >= {"doc_source_ingestion", "doc_evidence_check"}
     declared["entries"] = unbuilt
     rows = pt.build_rows(registry, "database", SLUG)["rows"]
     assert rows and all(r["absence"] == "not_built" and not r["publishable"] for r in rows)

@@ -17,6 +17,7 @@ from pathlib import Path
 from collections.abc import Callable, Collection
 from typing import Any, ClassVar, NamedTuple
 from sqlalchemy import create_engine
+from resource_explorer import pool_watch
 from resource_explorer.credential_check import run_login_failure
 from resource_explorer.survey_time import now_utc_iso
 
@@ -151,6 +152,9 @@ class DatabaseServer:
     # None = never run, which is NOT the same as "ran and found nothing" ([]).
     last_run_at: str | None = None
     last_run_candidates: list[str] | None = None
+    # Derived on read, never stored: as `DatabaseEntity.credential_status`. "unreadable" = db_password is "" and MUST NOT
+    # be used to connect.
+    credential_status: str = "none"
 
 
 #: slugs already warned about this process (one WARNING per slug).
@@ -2447,7 +2451,8 @@ class ProjectRegistry:
                         # nowhere near a real ceiling.
                         engine = create_engine(
                             self.database_url, pool_pre_ping=True, pool_recycle=1800,
-                            pool_size=15, max_overflow=25,
+                            pool_size=15, max_overflow=25, poolclass=pool_watch.RegistryPool,
+                            connect_args=pool_watch.connect_args(self.database_url),
                         )
                         ProjectRegistry._pg_engine_cache[self.database_url] = engine
             self.engine = engine
@@ -2511,7 +2516,7 @@ class ProjectRegistry:
                 yield conn
             return
         is_postgres = self.database_url.startswith("postgresql")
-        raw_conn = self.engine.raw_connection()
+        raw_conn, held = pool_watch.take(self.engine)
         if not is_postgres:
             raw_conn.row_factory = sqlite3.Row
             raw_conn.execute("PRAGMA foreign_keys=ON")
@@ -2535,8 +2540,13 @@ class ProjectRegistry:
             raise
         finally:
             amb.open = False
-            _AMBIENT_TX.reset(token)
-            conn.close()
+            try:
+                _AMBIENT_TX.reset(token)
+            finally:
+                try:
+                    conn.close()
+                finally:
+                    pool_watch.returned(held)
 
     @contextmanager
     def _conn(self):
@@ -2554,7 +2564,7 @@ class ProjectRegistry:
             amb.conn.execute(f"RELEASE SAVEPOINT {sp}")
             return
         is_postgres = self.database_url.startswith("postgresql")
-        raw_conn = self.engine.raw_connection()
+        raw_conn, held = pool_watch.take(self.engine)
         if not is_postgres:
             raw_conn.row_factory = sqlite3.Row
             # SQLite ships with foreign-key enforcement OFF. Production is
@@ -2579,7 +2589,10 @@ class ProjectRegistry:
             yield conn
             conn.commit()
         finally:
-            conn.close()
+            try:
+                conn.close()
+            finally:
+                pool_watch.returned(held)
 
     def _add_author_column(self, conn, table_name: str) -> None:
         """Idempotent `author TEXT DEFAULT NULL` on a Curate table.
@@ -4129,6 +4142,9 @@ class ProjectRegistry:
             existing_ds = self._get_table_columns(conn, "database_surveys")
             if "source" not in existing_ds:
                 conn.execute("ALTER TABLE database_surveys ADD COLUMN source TEXT DEFAULT 'local'")
+            # Migration: the named login a survey used (`database_logins.Login.ran_as`, no password); '' for any other.
+            if "login_json" not in existing_ds:
+                conn.execute("ALTER TABLE database_surveys ADD COLUMN login_json TEXT DEFAULT ''")
             # Migration: add surveyed_as (design REPLY-DATABASE-CREDENTIAL-
             # CAPABILITY-VISIBILITY.md §4 — "the credential identity is
             # recorded on every survey row"; `source` already distinguishes
@@ -4808,6 +4824,46 @@ class ProjectRegistry:
                 "CREATE INDEX IF NOT EXISTS idx_database_quality_rule_proofs_key "
                 "ON database_quality_rule_proofs(database_slug, check_key, id)"
             )
+            # database_logins: logins people save by name, private to their owner until shared (`database_logins.py`, which
+            # holds every read and write but this one and the removal of a database). `address` is the host, port and
+            # database the login was tested against. ON DELETE CASCADE: an earlier version of RE, which does not know this
+            # table, can still remove a database, and takes its logins with it.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS database_logins (
+                    id             TEXT PRIMARY KEY,
+                    database_slug  TEXT NOT NULL REFERENCES databases(slug) ON DELETE CASCADE,
+                    owner          TEXT NOT NULL,
+                    name           TEXT NOT NULL,
+                    name_key       TEXT NOT NULL,
+                    purpose        TEXT NOT NULL DEFAULT '',
+                    db_user        TEXT NOT NULL,
+                    db_password    TEXT NOT NULL,
+                    address        TEXT NOT NULL,
+                    shared         INTEGER NOT NULL DEFAULT 0,
+                    created_at     TEXT NOT NULL,
+                    last_worked_at TEXT NOT NULL DEFAULT ''
+                )
+            """)
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_database_logins_owner_name "
+                         "ON database_logins(database_slug, owner, name_key)")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_database_logins_shared_name "
+                         "ON database_logins(database_slug, name_key) WHERE shared = 1")
+            # chat_proposals: what chat proposed and a person has yet to answer (`chat_proposals.py`). It lives with the
+            # chat turn it was made in: ON DELETE CASCADE takes it when the turn goes.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS chat_proposals (
+                    id           TEXT PRIMARY KEY,
+                    exchange_id  INTEGER NOT NULL REFERENCES conversation_history(id) ON DELETE CASCADE,
+                    owner        TEXT NOT NULL,
+                    kind         TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    state        TEXT NOT NULL,
+                    made_at      TEXT NOT NULL,
+                    settled_at   TEXT NOT NULL DEFAULT '',
+                    result_id    TEXT NOT NULL DEFAULT ''
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_proposals_exchange ON chat_proposals(exchange_id)")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS architecture_materialized_components (
                     id             TEXT PRIMARY KEY,
@@ -14898,6 +14954,7 @@ class ProjectRegistry:
             )
             conn.execute("DELETE FROM database_quality_verdicts WHERE database_slug = ?", (normalized,))
             conn.execute("DELETE FROM database_quality_rule_proofs WHERE database_slug = ?", (normalized,))
+            conn.execute("DELETE FROM database_logins WHERE database_slug = ?", (normalized,))
             conn.execute("DELETE FROM databases WHERE slug = ?", (normalized,))
 
     def record_database_survey(
@@ -14929,6 +14986,8 @@ class ProjectRegistry:
         `last_vacuum`/`last_analyze`-only backfill row, because the backfill
         call's freshly-generated timestamp happened to sort later.
         """
+        from resource_explorer.database_logins import current_record
+
         slug = self._normalize_slug(slug)
         surveyed_at = surveyed_at or now_utc_iso()
         merged = False
@@ -14962,14 +15021,15 @@ class ProjectRegistry:
                 """INSERT INTO database_surveys
                    (database_slug, surveyed_at, egeria_report_guid, schema_count,
                     table_count, column_count, survey_data, source, surveyed_as,
-                    published_at, invalid_at, invalid_reason)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    published_at, invalid_at, invalid_reason, login_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (slug, surveyed_at,
                  egeria_report_guid or carried.get("egeria_report_guid") or "",
                  schema_count, table_count, column_count,
                  json.dumps(survey_data), source, surveyed_as or "",
                  carried.get("published_at"), carried.get("invalid_at"),
-                 carried.get("invalid_reason") or ""),
+                 carried.get("invalid_reason") or "",
+                 json.dumps(current_record()) if current_record() else ""),
             )
             # Keep the databases row in sync so API responses reflect current counts
             conn.execute(
@@ -15092,7 +15152,7 @@ class ProjectRegistry:
                 rows = conn.execute(
                     f"""SELECT database_slug, surveyed_at, egeria_report_guid,
                               schema_count, table_count, column_count, {blob}source,
-                              surveyed_as, invalid_at, invalid_reason, published_at
+                              surveyed_as, invalid_at, invalid_reason, published_at, login_json
                        FROM database_surveys
                        WHERE database_slug = ?
                        ORDER BY surveyed_at DESC""",
@@ -15107,7 +15167,7 @@ class ProjectRegistry:
             rows = conn.execute(
                 """SELECT database_slug, surveyed_at, egeria_report_guid,
                           schema_count, table_count, column_count, survey_data, source,
-                          surveyed_as, published_at
+                          surveyed_as, published_at, login_json
                    FROM database_surveys
                    WHERE database_slug = ? AND invalid_at IS NULL
                    ORDER BY surveyed_at DESC""",
@@ -15140,7 +15200,7 @@ class ProjectRegistry:
             rows = conn.execute(
                 """SELECT database_slug, surveyed_at, egeria_report_guid,
                           schema_count, table_count, column_count, survey_data, source,
-                          surveyed_as
+                          surveyed_as, login_json
                    FROM database_surveys
                    WHERE database_slug = ? AND invalid_at IS NULL
                    ORDER BY surveyed_at DESC
@@ -16024,8 +16084,13 @@ class ProjectRegistry:
     # ── database server management ────────────────────────────────────────────
 
     def register_server(self, server: DatabaseServer) -> None:
-        """Register a database server in the registry."""
+        """Register a database server in the registry. `server` carries the password as typed; it is encrypted here, as
+        `register_database` does."""
+        from resource_explorer.credential_crypto import encrypt_db_password
+
         data = asdict(server)
+        data["db_password"] = encrypt_db_password(data.get("db_password") or "")
+        data.pop("credential_status", None)
         data["slug"] = self._normalize_slug(data["slug"])
         data["status"] = data["status"] if isinstance(data["status"], str) else data["status"]
         # A new registration has never run; the INSERT leaves both columns NULL.
@@ -16088,10 +16153,42 @@ class ProjectRegistry:
             conn.execute("DELETE FROM databases WHERE server_slug = ?", (normalized,))
             conn.execute("DELETE FROM db_servers WHERE slug = ?", (normalized,))
 
+    def _server_password(self, d: dict) -> tuple[str, str]:
+        """(password, credential_status) of a db_servers row. A value that is not encrypted is encrypted in place, but only
+        while an administrator's key is set: without one the row is left as it is."""
+        from resource_explorer.credential_crypto import (
+            CREDENTIAL_NONE, CREDENTIAL_OK, CREDENTIAL_UNREADABLE, decrypt_db_password, encrypt_db_password,
+            is_encrypted, key_is_set,
+        )
+
+        stored, slug = d.get("db_password") or "", d.get("slug") or ""
+        if not stored:
+            return "", CREDENTIAL_NONE
+        if not is_encrypted(stored):
+            if key_is_set():
+                try:
+                    with self._conn() as conn:
+                        conn.execute("UPDATE db_servers SET db_password = ? WHERE slug = ? AND db_password = ?",
+                                     (encrypt_db_password(stored), slug, stored))
+                except (sqlite3.Error, OSError) as exc:      # the read still succeeds; the next one tries again
+                    log.warning("registry: the login of database server slug=%r was not encrypted: %s", slug,
+                                type(exc).__name__)
+            return stored, CREDENTIAL_OK
+        try:
+            return decrypt_db_password(stored), CREDENTIAL_OK
+        except ValueError as exc:
+            if f"server:{slug}" not in _UNREADABLE_LOGGED:
+                _UNREADABLE_LOGGED.add(f"server:{slug}")
+                log.warning("registry: stored credential for database server slug=%r is unreadable (%s)", slug,
+                            type(exc).__name__)
+            return "", CREDENTIAL_UNREADABLE
+
     def _row_to_server(self, row: sqlite3.Row) -> DatabaseServer:
-        """Convert a db_servers row to a DatabaseServer dataclass."""
+        """Convert a db_servers row to a DatabaseServer dataclass, its password decrypted. One that cannot be read leaves
+        the entry listed, with `credential_status` "unreadable" and no password."""
         import dataclasses
         d = dict(row)
+        d["db_password"], d["credential_status"] = self._server_password(d)
         d["status"] = ProjectStatus(d.get("status", "active"))
         raw = d.get("last_run_candidates")
         if raw is None or raw == "":
@@ -17157,6 +17254,12 @@ class ProjectRegistry:
                     repo_wide_publish_at = row["ts"]
                 continue
             entry = result.setdefault(ref, {})
+            if row["operation"] == "survey" and detail.get("not_run"):
+                # Resource Explorer does not run this survey: no step was started, so this is not its last run. The
+                # words are kept while no later run exists.
+                if "last_run_at" not in entry:
+                    entry.setdefault("last_not_run", {"at": row["ts"], "words": str(detail["not_run"])})
+                continue
             if row["operation"] == "survey" and "last_run_at" not in entry:
                 entry["last_run_at"] = row["ts"]
                 entry["last_run_status"] = row["status"]
@@ -17247,7 +17350,7 @@ class ProjectRegistry:
             if not isinstance(detail, dict):
                 continue
             ref = detail.get("survey_definition_ref") or detail.get("process_qualified_name")
-            if not ref:
+            if not ref or detail.get("not_run"):
                 continue
             out.append({"ref": ref, "when": row["ts"], "status": row["status"], "activity_id": row["id"],
                         "started_by": detail.get("started_by") or "", "by": detail.get("started_by_person") or ""})
@@ -17406,6 +17509,8 @@ class ProjectRegistry:
                 detail = {}
             if not isinstance(detail, dict):
                 detail = {}
+            if row["operation"] == "survey" and detail.get("not_run"):
+                continue        # refused before any step: no survey happened, so there is nothing to attribute
             if row["operation"] == "survey" and not (detail.get("steps") or []):
                 # A real survey happened; its row names no steps. That is "we
                 # cannot say which analyses ran", not "none did" -- UNLESS
@@ -17528,6 +17633,47 @@ class ProjectRegistry:
             }
         return result
 
+    def last_step_logins(self, entity_type: str, slug: str) -> dict[str, tuple[str, dict | None]]:
+        """{step_key: (when, ran_as)} of each step's newest run that FINISHED: `ran_as` is the login it used when that was not
+        the stored one, else None. Read from the three records a run can leave: a single analysis's activity row, a survey's,
+        and the step's own row (all that a run coordinated by Egeria leaves)."""
+        newest: dict[str, tuple[str, dict | None]] = {}
+
+        def saw(step: str, at, ran_as) -> None:
+            at, login = str(at or "")[:19], ran_as if isinstance(ran_as, dict) and ran_as.get("user") else None
+            have = newest.get(step)
+            # Two records of one run: the one that names a login is the fuller.
+            if at and (have is None or at > have[0] or (at == have[0] and login)):
+                newest[step] = (at, login)
+
+        def read(text) -> dict:
+            try:
+                got = json.loads(text or "{}")
+            except (TypeError, ValueError):
+                return {}
+            return got if isinstance(got, dict) else {}
+
+        steps_of = _analysis_step_map(entity_type)
+        with self._conn() as conn:
+            runs = conn.execute(
+                "SELECT operation, ts, detail FROM activity_log WHERE entity_type = ? AND entity_slug = ? AND status = 'ok' "
+                "AND operation IN ('analysis_run', 'survey') ORDER BY ts DESC LIMIT 500", (entity_type, slug)).fetchall()
+            steps = conn.execute(
+                "SELECT step_key, surveyed_at, declared FROM step_runs WHERE entity_type = ? AND slug = ? "
+                "AND step_key <> 'change_check' ORDER BY surveyed_at DESC LIMIT 500", (entity_type, slug)).fetchall()
+        for row in runs:
+            detail = read(row["detail"])
+            if row["operation"] == "analysis_run":
+                for step in steps_of.get(detail.get("analysis_id") or "", []):
+                    saw(step, row["ts"], detail.get("ran_as"))
+                continue
+            for entry in detail.get("steps") or []:
+                if isinstance(entry, dict) and entry.get("status") == "ok" and entry.get("re_analysis_step"):
+                    saw(entry["re_analysis_step"], detail.get("surveyed_at") or row["ts"], entry.get("ran_as"))
+        for row in steps:
+            saw(row["step_key"], row["surveyed_at"], read(row["declared"]).get("ran_as"))
+        return newest
+
     def _step_run_times(self, entity_type: str, slug: str,
                         limit: int = 3000) -> list[tuple[str, str]]:
         """[(step_key, surveyed_at)] newest first from step_runs, [] if the
@@ -17555,6 +17701,14 @@ class ProjectRegistry:
             found = sorted(found + [("filesystem_inventory", ts) for ts in self._walk_survey_times(slug)],
                            key=lambda kv: kv[1], reverse=True)
         return found
+
+    def last_step_runs(self, entity_type: str, slug: str) -> dict[str, str]:
+        """{step_key: when it was last tried}, for the steps on record: a step that failed is there too. One that is not
+        in it has no run recorded."""
+        newest: dict[str, str] = {}
+        for key, at in self._step_run_times(entity_type, slug):
+            newest[key] = max(at, newest.get(key, ""))
+        return newest
 
     def _walk_survey_times(self, slug: str) -> list[str]:
         """`surveyed_at` of this file system's stored survey rows that carry the walk's totals (`total_files`) and are not an
@@ -18343,11 +18497,16 @@ class ProjectRegistry:
     #: `current_resource_scope` reads SCOPE_KINDS only, so these never count as scope.
     #: `fs_folder_description` / `fs_data_class`: a person's verdict on a file system's proposals (fs_review.py).
     OTHER_CHOICE_KINDS: ClassVar[dict[str, tuple[str, ...]]] = {
-        "measure": ("publish", "keep"),
+        "measure": ("publish", "keep", "paths"),       # "paths": the layout check's own third choice (layout_result.py)
+        # The random id that stands for a private layout in Egeria, in `reason` (layout_result.py). Not a person's choice.
+        "layout_private_id": ("kept",),
         "fs_folder_description": ("confirm", "reject"),
         "fs_data_class": ("confirm", "reject"),
-        # DVA: a person's verdict on a database column's data-class match (db_review.py). Sent to Egeria only on Send.
+        # DVA: a person's verdict on a database column's data-class match (db_review.py). Sent to Egeria only on Publish.
         "db_data_class": ("confirm", "reject"),
+        # A person's verdict on a glossary term suggested for a column (glossary_terms.py). Sent to Egeria only on Publish.
+        "db_glossary_term": ("confirm", "reject"),
+        "fs_glossary_term": ("confirm", "reject"),
         # F1 step 2: the layout profiles a file system's owner chose (layout_profile_choice.py); one row per profile.
         "fs_layout_profile": ("chosen",),
         # RE layout L4: a person's publish or withdraw of a chosen profile to Egeria (layout_publish.py). RE's record of

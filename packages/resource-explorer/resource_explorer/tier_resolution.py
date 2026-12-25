@@ -157,7 +157,8 @@ def tier_of_activity_row(operation: str, detail: dict,
 
     `detail` is the row's parsed `detail` JSON. Rows that are neither an
     `analysis_run` nor a `survey` are `not-a-run` — a `catalog` or `scout` row
-    is real activity but is not a tier's work being done to a resource.
+    is real activity but is not a tier's work being done to a resource. So is a
+    `survey` row refused before any step (`not_run`): nothing was done.
 
     `entity_type` should be the row's own `ActivityEntry.entity_type`
     ('repo' | 'database' | 'filesystem' | ...) so a `survey` row's steps
@@ -185,6 +186,9 @@ def tier_of_activity_row(operation: str, detail: dict,
                                    recorded_tier=recorded_intent)
         return TierAttribution(frozenset({tier}), frozenset({analysis_id}),
                                "attributed", recorded_intent)
+
+    if operation == "survey" and detail.get("not_run"):
+        return TierAttribution(state="not-a-run", recorded_tier=recorded_intent)   # refused before any step
 
     if operation == "survey":
         steps = detail.get("steps") or []

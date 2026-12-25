@@ -472,7 +472,7 @@ def login_command(user_id: Optional[str]) -> None:
     Egeria's tokens last an hour, so this is a session, not a stored
     credential: when it lapses, commands that need Egeria say so in one line.
     """
-    from advisor.auth import login_with_password
+    from advisor.auth import login_with_password, sign_in_failure_words
     from advisor.cli import session as cli_session
 
     if not user_id:
@@ -487,13 +487,9 @@ def login_command(user_id: Optional[str]) -> None:
     egeria_token = login_with_password(user_id, password)
     del password
     if not egeria_token:
-        # One message for three causes (bad credentials, Egeria unreachable,
-        # pyegeria missing) because `login_with_password` cannot distinguish
-        # them and guessing would be worse than naming all three.
-        console.print(
-            "[red]✗ Sign-in failed.[/red] Check the user id and password, and that the "
-            "Egeria platform in .env (EGERIA_VIEW_SERVER_URL) is reachable."
-        )
+        console.print("[red]✗ Sign-in failed.[/red]")
+        console.print(f"{sign_in_failure_words()} Its address is EGERIA_VIEW_SERVER_URL in .env.",
+                      markup=False, highlight=False)
         sys.exit(1)
 
     record = cli_session.save_login(user_id, egeria_token)

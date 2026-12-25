@@ -889,16 +889,19 @@ async def publish_all(slug: str, request: Request, req: PublishAllRequest | None
     publish, in strict order, as ONE queued run (repo_publish_chain), so leaving the page stops nothing. The report's
     own author and access checks are made here, in the person's request, as its own press makes them.
 
-    Answers {status: "started" | "running", activity_id, run_id} (a run already going for this repository is THAT run:
-    the page follows it), or {status: "not_queued", words} when this Resource Explorer cannot keep the person's Egeria
+    Answers {status: "started" | "running", activity_id, run_id} (their own run already going on this repository is
+    THAT run: the page follows it), 409 with whose it is when another person's is going (theirs was not sent), or {status: "not_queued", words} when this Resource Explorer cannot keep the person's Egeria
     session for a queued run: the page then runs the three parts itself, as before."""
     from resource_explorer import repo_publish_chain
     _project, registry = _get_project_or_404(slug)
     _publish_author(request, "publish to Egeria")
     await _authorize(registry, "repo", slug, "publish")         # Brief Z2, as the report's press
     body = req or PublishAllRequest()
-    out = await asyncio.to_thread(repo_publish_chain.enqueue, registry, slug,
-                                  without_project=body.without_project, commit=body.commit)
+    try:
+        out = await asyncio.to_thread(repo_publish_chain.enqueue, registry, slug,
+                                      without_project=body.without_project, commit=body.commit)
+    except repo_publish_chain.OthersPublish as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if out is None:
         return {"status": "not_queued", "slug": slug, "words": repo_publish_chain.NOT_QUEUED_WORDS}
     return out

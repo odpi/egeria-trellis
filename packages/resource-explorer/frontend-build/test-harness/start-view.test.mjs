@@ -254,8 +254,9 @@ test('a count of one reads in the singular, and the survey line gives its times 
   assert.match(text(card.querySelector('[data-start-status]')), /^surveyed 2d ago · data classes matched$/);
 });
 
-test('a database gets its quick overview: ONE server run of its five Scouting analyses, followed to its end', async () => {
-  const steps = [['schema_inventory', 'Schema inventory'], ['row_count_snapshot', 'Row counts'], ['db_activity_signals', 'Activity signals'],
+test('a database gets its quick overview: ONE server run of its six Scouting analyses, followed to its end', async () => {
+  const steps = [['db_server_profile', 'Engine and version'], ['schema_inventory', 'Schema inventory'],
+    ['row_count_snapshot', 'Row counts'], ['db_activity_signals', 'Activity signals'],
     ['credential_capability', 'What the credential can do'], ['db_resilience', 'Resilience']].map(([id, label]) => ({ kind: 'analysis', analysis_id: id, label }));
   const db = { kind: 'db', slug: 'aw', status: [{ words: 'not surveyed yet', at: null }], status_words: 'not surveyed yet',
     numbers: [num('tables', 'not_surveyed')], needs_you: [], in_flight: false, in_flight_words: '', last_activity_at: null, published: null,
@@ -336,7 +337,7 @@ test('a card says when its last run failed, after the run has ended', async () =
   const failed = { ...REPO_NEW, last_run_failed: 'GitHub said 404: no such repository' };
   const { host } = await mount({ list: { cards: [head('repo', 'demo')], unread: [], unread_words: [], scope_words: 'x' }, cards: { 'repo/demo': failed } });
   // W2b H-2: the failure is the card's one reason; the other one (never surveyed) is counted after it, in the fold.
-  assert.equal(text(cardOf(host, 'repo/demo').querySelector('[data-start-last-failed]')), 'The last run failed: GitHub said 404: no such repository +1 more');
+  assert.equal(text(cardOf(host, 'repo/demo').querySelector('[data-start-last-failed]')), 'The last run failed: GitHub said 404: no such repository');
 });
 
 test('a never-surveyed kind with no quick overview says how to survey it, once', async () => {

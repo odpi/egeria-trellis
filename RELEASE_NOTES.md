@@ -11,7 +11,7 @@ This release makes Resource Explorer calmer to use and clearer about what it kno
 Both Resource Explorer and Egeria Advisor remain a **Tech Preview**: they are changing quickly, and your feedback shapes
 where they go next. Trellis Studio is still an emerging preview.
 
-This release goes with **Egeria 6.4** and needs **pyegeria 6.3.16 or later**. For the changes to the Egeria platform itself,
+This release needs **Egeria 6.4** and **pyegeria 6.3.18 or later**. If you are on Egeria 6.3, upgrade Egeria first. For the changes to the Egeria platform itself,
 see the [Egeria release notes](https://egeria-project.org/release-notes/latest/). Please read the
 [upgrade notes](#upgrade-notes) before you upgrade.
 
@@ -35,6 +35,10 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 - **One Publish.** For a repository, one press publishes the report, what you curated and the architecture, in order. It
   keeps going if you leave the page.
 - **Pages update themselves** when a run ends.
+- **Chat proposes, you confirm.** Chat can propose a journal entry or a request for action. You see exactly what would be
+  saved, and confirm it with a button.
+- **Survey & Results** is one tab in each stage, for repositories, databases and file systems: the survey on top, what it
+  found below.
 - **Your choices are recorded**, with the change each one made, and you can say why you made them.
 
 ## File systems and their layouts
@@ -44,9 +48,12 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 - **Layout profiles** describe what should be where, for example in a store of simulation results. Resource Explorer can
   suggest profiles from the names it finds, and you can add your own. It tells you if a layout starts at a folder further
   down.
-- **Publish a layout to Egeria** and Egeria's own folder survey checks it too. **Compare with Egeria** shows both sets of
-  findings side by side.
+- **Publish a layout to Egeria** and Egeria's own folder survey checks the folder against it too. Resource Explorer shows
+  what Egeria found, next to its own check of the profile you chose.
 - **Folders that deserve to be resources of their own** are suggested, and one press makes them so.
+- **Where Egeria can't read a folder**, Resource Explorer's own layout check can go to Egeria instead: a summary, or the
+  problems with their paths.
+- **S3 folders** are made in Egeria as Amazon S3 Folder, with the names that lineage uses, so both describe one entry.
 - **Network drives**: owners, permissions and access times that a network drive can make up are shown as "not measured".
 
 ## Open data
@@ -60,7 +67,18 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 
 - A repository that has moved, or points to another one, says so and offers to add it.
 - Surveys record which branch or tag they read.
-- You can confirm or reject the kinds of data found in a database's columns, and send the confirmed ones to Egeria.
+- You can confirm or reject the kinds of data found in a database's columns. The confirmed ones go to Egeria
+  with the database's next Publish.
+- **Glossary terms are suggested** for the columns of databases and files, from their names. The ones you confirm are
+  linked in Egeria with the next Publish.
+- **Use the right login for the job.** Save a database login under a name, use it for a run, and share it without showing
+  the password. Results say which login they were made with. If a database refuses a login, you can try another.
+- A database shows which engine and version its server runs, and the version is recorded in Egeria.
+- What someone withdrew in Egeria is left alone: Publish no longer brings back a data class link, a quality rule or a
+  glossary term link that a person deprecated.
+- A database and a file system each have **one Publish**. It sends everything you chose, confirmed or saved on the page:
+  measures, data-class matches, tags, group, documentation sources, and your own rating and notes. The page lists what
+  will go first, then says what went and what didn't.
 
 ## Privacy and permissions
 
@@ -94,22 +112,51 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 
 ## Upgrade notes
 
-- **pyegeria 6.3.16 or later is required** by Resource Explorer, Egeria Advisor and Studio. Run `uv sync` from the
+- **Egeria 6.4 is required.** If you are on Egeria 6.3, upgrade Egeria first, then Trellis.
+- **Results now go to Egeria unless you keep them in Resource Explorer.** Before, a result went only if someone chose to
+  publish it. After the upgrade, a file system or database that is already published offers the results its report doesn't
+  hold yet. Look through the list before you press Publish, and choose **Keep in RE** for what should stay. Choices made
+  earlier are kept.
+- **Update the surveys in Egeria after you upgrade**, if your Egeria kept its data. Resource Explorer keeps its surveys in
+  Egeria, and the older ones don't have the new steps: Glossary Term Suggestions doesn't run with the Analysis survey, and
+  the Database Discovery survey isn't offered. Run `resource-explorer repair update-surveys --check` to see what is
+  missing, then the same command without `--check`. Until then, each survey says which steps it leaves out.
+- **pyegeria 6.3.18 or later is required** by Resource Explorer, Egeria Advisor and Studio. Run `uv sync` from the
   workspace root.
+- **Publish Lakehouse and BIDS layouts again** if you published them with an earlier pyegeria. On the file system's
+  Assessment page, under Layout profiles, press Publish to Egeria, then run Egeria's folder survey. Until you do, Egeria
+  goes on checking the older layout. The older Lakehouse layout reports problems that aren't there, and the older BIDS
+  layout misses real ones, because it checks only the files the top folder must have.
 - **Give administrators and curators their groups in Egeria.** Resource Explorer no longer takes a role from the Portal.
   Add people to the security groups `ResourceExplorerAdmins` and `ResourceExplorerCurators`; everyone else is a user. The
   role is read at sign-in, so people who are signed in must sign in again.
+- **When no sign-in key is set, the app makes one and keeps it.** This applies to Resource Explorer and Egeria Advisor when
+  neither `TRELLIS_JWT_SECRET` nor the app's own setting has a value. People may need to sign in again after the upgrade. If
+  the app can't keep a key, it doesn't start and says what to set. In a container, keep `/app/data` on a volume. To let
+  one sign-in work in every app, set the same `TRELLIS_JWT_SECRET` in each, or start them with `./trellis-up`.
 - **Repositories published by 6.3 are not converted.** A repository is now a source control library in Egeria instead of a
   plain asset. Publish your repositories again after you upgrade. **If you are moving from 6.3, ask us on the
-  [Egeria Slack](https://lfaifoundation.slack.com/join/shared_invite/zt-o65errpw-gMTbwNr7FnNbVXNVFkmyNA%E2%80%8B#/shared-invite/email)
+  [Egeria Slack](https://lfaifoundation.slack.com/join/shared_invite/zt-o65errpw-gMTbwNr7FnNbVXNVFkmyNA#/shared-invite/email)
   first** and we will help.
 - **Reinstall any Analytic Library steps you added yourself**, including the example steps if you installed them outside
   this workspace. The 6.3 versions don't accept the library this release uses (0.9).
 - **Expect fewer data-class matches.** A column name alone, or a value such as any date, no longer counts as a match.
+- **A survey you wrote may now be refused.** If several links with guards lead into the same step, Resource Explorer no
+  longer runs the survey, and tells you which step and guards. It would not have followed those guards the way Egeria does.
+  Give that step one incoming link, or use `Any` for all of them. The surveys that come with Resource Explorer are not affected.
+- **Set an encryption key for saved database logins** (`TRELLIS_DB_CREDENTIAL_KEY`). Saving a login under a name needs one. On
+  an existing installation, copy the saved logins before you start Resource Explorer with the key, then run
+  `resource-explorer repair move-saved-logins` to move them to it. That copy is the only way back. The
+  [configuration guide](packages/resource-explorer/docs/configuration-guide.md#postgresql-databases) has the commands to copy
+  them, move them and put them back.
+- **A database catalogued before it had a login:** saving its login, or publishing it again, now lets Egeria use that login.
 - **Sign in before you run a survey definition from the command line**: `resource-explorer login`. Scripts that don't will
   stop with exit code 2.
+- **`POST /api/databases/{slug}/publish` is retired** and answers 410. Scripts should choose what to include, then use
+  `POST /api/catalogue-scope/{slug}/commit`. It publishes with the database's stored login; a different login can't be given.
 - **Publish a layout again after you change its profile.** The changed layout is a new one in Egeria.
-- **`RE_FS_DATA_CLASS_PUBLISH` is no longer read.** Data classes for files go to Egeria only when someone presses **Send**.
+- **`RE_FS_DATA_CLASS_PUBLISH` is no longer read.** The data classes you confirm for files go to
+  Egeria with the file system's **Publish**.
 - **Phoenix is no longer installed with Trellis.** If you use it, run it as its own program:
   `uvx --from arize-phoenix==23.2.0 phoenix serve`. It keeps the traces you have and upgrades them when it first starts, so
   copy `~/.phoenix` first if you might want to go back.

@@ -552,7 +552,22 @@ class TestCredentialsPrecondition:
                       if r["qualified_name"] == SURVEY_QN)
         assert survey["runnable"] and survey["credentials"] == nsr.NOT_CONFIGURED
         assert survey["credentials_note"] == "can't confirm Egeria has credentials · secrets path not configured"
-        assert submit(registry, FakePort())["engine_action_guid"]
+        guid = submit(registry, FakePort())["engine_action_guid"]
+        assert guid
+        # Its report was read back: the credentials worked, so there is nothing left to say about them. The header of a
+        # database Resource Explorer never surveyed names Egeria's survey instead of "never surveyed".
+        from resource_explorer.web.routes.databases import _to_summary
+
+        registry.record_native_survey_report(
+            guid, entity_type="database", slug="adventureworks", process_qualified_name=SURVEY_QN, report_guid="report-1",
+            report_at="2026-12-23T09:00:00", read_at="2026-12-23T09:01:00",
+            annotations=[{"guid": "a-1", "annotation_type": "x"}])
+        survey = next(r for r in nsr.native_survey_rows(registry, "database", "adventureworks", TECH)
+                      if r["qualified_name"] == SURVEY_QN)
+        assert survey["credentials_note"] == ""
+        monkeypatch.setattr("resource_explorer.registry.ProjectRegistry", lambda *a, **k: registry)
+        got = _to_summary(registry.get_database("adventureworks"))
+        assert (got.last_surveyed_at, got.egeria_surveyed_at) == ("", "2026-12-23T09:00:00")
 
     def test_exactly_three_states_one_per_situation(self, registry, monkeypatch, tmp_path):
         entity = registry.get_database("adventureworks")

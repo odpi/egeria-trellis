@@ -363,7 +363,7 @@ test('a file system whose survey held a GUID but has no proof row: held, not "no
     { slug: 'docs_fs', rows: { is_published: true, egeria_asset_guid: 'fs-guid' } });
   await openCurate(a.document);
   assert.match(band(a.document).textContent, /GUID held · not read back yet/);
-  assert.doesNotMatch(band(a.document).textContent, /root folder not attached/);
+  assert.doesNotMatch(band(a.document).textContent, /not in Egeria yet/);
   assert.doesNotMatch(band(a.document).textContent, /no asset to list reports from/);
   assert.equal(a.server.calls.filter((c) => c.url.includes('/api/filesystems/docs_fs/egeria-surveys')).length, 1);
   assert.equal(q(a.document, '[data-publish-go]'), null);
@@ -373,7 +373,7 @@ test('a file system whose survey held a GUID but has no proof row: held, not "no
 test('a file system with nothing held and no proof row: not attached, and no reports are asked for', async () => {
   const a = await setUp('filesystem', {}, { slug: 'docs_fs', rows: { is_published: false, egeria_asset_guid: '' } });
   await openCurate(a.document);
-  assert.match(band(a.document).textContent, /root folder not attached/);
+  assert.match(band(a.document).textContent, /not in Egeria yet · Publish adds it/);
   assert.equal(a.server.calls.filter((c) => c.url.includes('/api/filesystems/docs_fs/egeria-surveys')).length, 0);
 });
 
@@ -582,7 +582,7 @@ test('Brief F: a refusal pops up "not permitted" with no Retry; feedback refused
 
 test('Brief F: the steps of a press are in the data, behind "details ▸" only, closed by default', async () => {
   const { document } = await setUp('repo', { project: { status: 'personal', word: 'personal exploration', name: '' },
-    pressAnswer: { ok: true, report_guid: 'rep-guid-0001', sent: { findable: { queued: 1 }, feedback: { queued: 2, refused: '', not_permitted: [] } } } });
+    pressAnswer: { ok: true, report_guid: 'rep-guid-0001', sent: { findable: { queued: 2, sent: 1 }, feedback: { queued: 2, refused: '', not_permitted: [] } } } });
   await openCurate(document);
   assert.equal(q(document, '[data-publish-details]'), null, 'nothing before a press');
   q(document, '[data-publish-go]').click();
@@ -590,7 +590,7 @@ test('Brief F: the steps of a press are in the data, behind "details ▸" only, 
   const d = q(document, '[data-publish-details]');
   assert.ok(d && d.tagName === 'DETAILS' && !d.open);
   assert.match(d.querySelector('summary').textContent, /details ▸/);
-  assert.match(d.textContent, /tags and group · 1 queued/);
+  assert.match(d.textContent, /tags and group · 1 sent/);
   assert.match(d.textContent, /your feedback · 2 sent/);
 });
 

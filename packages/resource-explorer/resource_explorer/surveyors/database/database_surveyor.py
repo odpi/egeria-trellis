@@ -84,6 +84,7 @@ DATABASE_SURVEYOR_STEP_MAP: dict[str, list[str]] = {
     "db_activity_signals": ["schema", "operations"],
     "db_resilience": ["schema", "operations"],
     "db_external_dependencies": ["schema", "operations"],
+    "db_server_profile": ["schema", "operations"],
     # Phase 1 slice 10 (postgres_column_profile, design §5.4/§5.7/§5.8). Both
     # need "statistics" as well as "schema": the cardinality gate for
     # reference_data_match reads slice 7's stored pg_stats n_distinct, and the
@@ -116,6 +117,7 @@ DATABASE_SURVEYOR_STEP_MAP: dict[str, list[str]] = {
 DATABASE_REGISTRY_STEP_ANALYSES: dict[str, tuple[str, ...]] = {
     "value_profile": ("postgres_value_profile",),
     "quality_checks": ("propose_quality_checks", "run_quality_checks"),
+    "semantic_suggestions": ("glossary_term_suggestions",),
 }
 
 
@@ -1107,6 +1109,8 @@ class DatabaseSurveyor:
             conn.get_external_dependencies() if capabilities.external_dependencies else None
         )
 
+        info["server_version"] = conn.get_server_version() if capabilities.server_version else None
+
         return info
 
     def _create_table_statistics_annotations(
@@ -1549,6 +1553,20 @@ class DatabaseSurveyor:
                         "pg_foreign_server, pg_foreign_table, pg_publication and "
                         "pg_subscription."
                     ),
+                )
+            )
+
+        # db_server_profile (Q-0064): the engine and version. Its extensions are the ones just above, said once.
+        version = operations_info.get("server_version") or {}
+        if version.get("version"):
+            annotations.append(
+                ResourceMeasureAnnotation(
+                    summary=f"{version['engine']} {version['version']}",
+                    analysis_step="DatabaseOperations",
+                    confidence=100,
+                    resource_properties={"engine": version["engine"], "version": version["version"],
+                                         "major_version": version["major_version"]},
+                    explanation="The database engine and its version, as the server itself reports them.",
                 )
             )
 

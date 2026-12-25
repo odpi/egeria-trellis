@@ -75,6 +75,7 @@ from resource_explorer.surveyors.database.quality.catalogue import (
     threshold,
     threshold_key,
 )
+from resource_explorer.surveyors.database.quality.egeria_rules import OUT_OF_USE
 from resource_explorer.surveyors.database.quality.value_profile import (
     ProfileBounds,
     begin_read,
@@ -133,20 +134,21 @@ def apply_rule(rule: dict, test_type, params: dict, row: dict) -> tuple[dict, st
     row with where its rule came from.
 
         egeria       the rule's severity and threshold override the verdict's; an operator other than the one the
-                     vendored SQL tests, a rule RE did not write (checkType sql, an expression) or a DEPRECATED
-                     rule is not run
-        local_cache  Egeria could not be read: the verdict's values, labelled so
+                     vendored SQL tests, a rule RE did not write (checkType sql, an expression) or one taken out
+                     of use (`egeria_rules.OUT_OF_USE`) is not run
+        local_cache  Egeria could not be read: the verdict's values, labelled so; not run when the last Publish found the
+                     rule deprecated by a person
         missing      the rule is gone from Egeria: not run, "rule not found in Egeria" """
     row.update(rule_guid=rule.get("rule_guid", ""), rule_source=rule.get("source", RULE_UNPUBLISHED),
                rule_note=rule.get("note", ""))
     source = rule.get("source")
     if source == "missing":
         return params, "rule not found in Egeria"
+    props = rule.get("properties") or {}
+    if props.get("contentStatus") in OUT_OF_USE:
+        return params, f"rule {props['contentStatus'].lower()} in Egeria"
     if source != "egeria":
         return params, ""
-    props = rule.get("properties") or {}
-    if props.get("contentStatus") == "DEPRECATED":
-        return params, "rule deprecated in Egeria"
     if props.get("checkType") == "sql" or props.get("expression"):
         return params, "rule changed in Egeria to one Resource Explorer did not write (sql or an expression): not run"
     want = MUST_BE.get(test_type.test_operator, test_type.test_operator)

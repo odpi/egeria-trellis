@@ -106,8 +106,45 @@ def _run_check(slug: str, chain: dict | None) -> str:
     return ""
 
 
-def _run_press(registry, target: dict, step: dict, chain: dict | None, by: str) -> str:
-    """A walk or read press as a step: its own row (as the single queued press opens it), then `filesystem_press.run`."""
+def _attach_first(target: dict) -> str:
+    """Attach the root folder as the person who pressed, by the attach press's own route function (it writes its own row,
+    and sends nothing but the folder). '' when the steps may follow, else why nothing is surveyed."""
+    from fastapi import HTTPException
+
+    from resource_explorer import presser_hold
+    from resource_explorer.run_queue import current_run
+    from resource_explorer.web.routes import filesystems as r
+
+    run_id = (current_run.get() or {}).get("id") or ""
+    try:
+        with (presser_hold.pressed_run(run_id, target.get("presser") or ""), presser_hold.publishing_as_presser(),
+              presser_hold.with_portal_role(target.get("role") or "")):
+            out = r.attach_root_folder(target["slug"])
+    except presser_hold.PresserSignInExpired as exc:
+        return f"The root folder was not attached to Egeria: {exc}. Nothing was surveyed."
+    except HTTPException as exc:
+        return f"The root folder was not attached to Egeria: {str(exc.detail)[:300]}. Nothing was surveyed."
+    except Exception as exc:  # noqa: BLE001 -- the press wrote its own row; the run ends here and says why
+        log.warning("attaching %s before its overview failed", target["slug"], exc_info=True)
+        return f"The root folder was not attached to Egeria: {type(exc).__name__}: {str(exc)[:200]}. Nothing was surveyed."
+    if out.get("state") != "attached":
+        why = str(out.get("why") or "")
+        return f"The root folder was not confirmed in Egeria{': ' + why if why else ''}. Nothing was surveyed."
+    if out.get("reach_error"):
+        return f"The reach check could not run ({out['reach_error']}). Nothing was surveyed."
+    reach = out.get("reach") or {}
+    if reach.get("decided") and not reach.get("surveyor"):
+        return f"The reach check says: {reach.get('sentence') or reach.get('state')}. Nothing was surveyed."
+    return ""
+
+
+#: Said at the end of a run that sent Egeria's survey and did not wait for it.
+EGERIA_SENT_WORDS = "Egeria's folder survey was sent · its report is read back when it finishes"
+
+
+def _run_press(registry, target: dict, step: dict, chain: dict | None, by: str, sent: list | None = None) -> str:
+    """A walk or read press as a step: its own row (as the single queued press opens it), then `filesystem_press.run`.
+    '' or the failure. A step that only sent a survey to Egeria did its work; its label is added to `sent`."""
     from resource_explorer import filesystem_press as fp
     from resource_explorer.filesystem_stage_surveys import EGERIA_SURVEY_PRESS
 
@@ -122,6 +159,8 @@ def _run_press(registry, target: dict, step: dict, chain: dict | None, by: str) 
         step_target["chain"] = chain
     if target.get("presser"):
         step_target["presser"] = target["presser"]
+        if target.get("role"):
+            step_target["role"] = target["role"]
     row = fp._open_activity(registry, target["slug"], step["press"], by, step_target)
     if step["press"] in fp.NEEDS_SESSION and not target.get("presser"):
         words = NO_SESSION_WORDS.format(label=step["label"])
@@ -129,6 +168,8 @@ def _run_press(registry, target: dict, step: dict, chain: dict | None, by: str) 
                   step.get("content") or "")
         return words
     outcome = fp.run(step_target, row)
+    if sent is not None and outcome.state == "succeeded" and (registry.get_activity(row) or {}).get("status") == "triggered":
+        sent.append(step["label"])
     return "" if outcome.state == "succeeded" else (_failure_of_row(registry, row) or outcome.error or "did not finish")
 
 
@@ -288,8 +329,21 @@ def run_chain(target: dict, result_ref: str):
     what = fp.label(target)
     base = {"press": what, "press_id": target["press"], "by": by}
     failed: list[str] = []
+    sent: list[str] = []   # the steps that sent a survey to Egeria, whose report is not read back yet
     failed_stage = ""   # S8g B2: the stage of the first step that did not finish, where the card's link opens
     not_run = ""
+    if target.get("attach_first"):
+        _say(registry, result_ref, what, by, "running", "attaching the root folder to Egeria",
+             {**base, "stage": "started", "started_at": fp._now_iso(), "chain_run": fp.chain_run_of(target)})
+        if why := _attach_first(target):
+            _say(registry, result_ref, what, by, "error", why,
+                 {**base, "stage": "finished", "finished_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                  "chain_run": fp.chain_run_of(target), "stopped": True, "failed": [why], "failed_stage": stage, "error": why})
+            return RunOutcome(state="failed", error=why[:2000])
+        # Who surveys (Egeria or Resource Explorer) is known only now that the folder was attached and checked.
+        steps = steps_of_stage(registry, slug, stage)
+        target = {**target, "steps": steps}
+        m = len(steps)
     not_re_led = "Egeria's Folder Survey leads: it reads the folder for itself"
     if target["press"] == "stage-survey":
         from resource_explorer import file_reach
@@ -325,8 +379,9 @@ def run_chain(target: dict, result_ref: str):
                 why = _run_analysis(registry, slug, step, chain)
             elif step.get("kind") == "await-egeria":
                 why = _await_egeria(registry, slug, step)
+                sent.clear()   # the wait has read it back, or its own words say how it ended
             elif step.get("kind") == "press" and step.get("press") in fp.WHAT and step["press"] not in fp.CHAIN_PRESSES:
-                why = _run_press(registry, target, step, chain, by)
+                why = _run_press(registry, target, step, chain, by, sent)
             else:
                 why = f"not a step this chain can run ({step.get('kind')!r})"
         except Exception as exc:
@@ -344,6 +399,8 @@ def run_chain(target: dict, result_ref: str):
     words = done_words(m, len(failed))
     if not_run:
         failed.append(not_run)
+    if sent:
+        words += f" · {EGERIA_SENT_WORDS}"
     status = "error" if failed else "ok"
     _say(registry, result_ref, what, by, status, words + (f" · {' · '.join(failed)}" if failed else ""),
          {**base, "stage": "finished", "finished_at": datetime.now(UTC).isoformat(timespec="seconds"),

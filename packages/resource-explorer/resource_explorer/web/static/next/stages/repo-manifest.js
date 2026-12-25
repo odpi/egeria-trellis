@@ -18,6 +18,7 @@
 import { ago } from '/static/next/format.js';
 import { stateEntry } from '/static/next/glyphs.js';
 import { esc } from '/static/next/app.js';
+import { detailsLink } from '/static/next/details-link.js';
 
 export const NOTHING_SELECTED_SENTENCE = 'nothing selected · confirm a line under what it is, or choose folders and files';
 export const SCOPE_UNREAD_SENTENCE = 'the selection could not be read · reload to try again';
@@ -87,7 +88,7 @@ function stateCell(id, ps) {
       + (r.reused ? ' <span class="text-provenance text-ink-muted">· reused the report already in Egeria</span>' : '');
     if (r.state === 'sent') return cue('running', 'sent · waiting for Egeria');
     if (r.state === 'not published') return cue('error', `not published · ${r.first || 'Egeria gave no sentence'}`)
-      + (r.rest ? ` <details class="inline"><summary class="inline cursor-pointer text-ink-muted underline">details</summary><span class="block whitespace-pre-wrap text-provenance text-ink-muted">${esc(`${r.first} ${r.rest}`)}</span></details>` : '');
+      + (r.rest ? ` <details class="inline">${detailsLink()}<span class="block whitespace-pre-wrap text-provenance text-ink-muted">${esc(`${r.first} ${r.rest}`)}</span></details>` : '');
     return cue('unrun', 'not sent');
   }
   if (id === 'files' || id === 'folders' || id === 'containers') {

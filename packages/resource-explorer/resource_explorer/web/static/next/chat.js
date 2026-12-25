@@ -42,7 +42,7 @@
  */
 import {
   ask, askStream, sendFeedback, submitAnswerFeedback, compileContext, runAnalysis, pollActivity,
-  activityFailure, failureText, getSchedules, saveSchedule, addAlias, listAliases, writeJournalTurn,
+  activityFailure, failureText, getSchedules, saveSchedule, addAlias, listAliases, writeJournalTurn, answerProposal,
 } from '/static/re-api.js';
 import { stateEntry } from '/static/next/glyphs.js';
 import { showMarkdown } from '/static/trellis-ui/markdown.js';
@@ -136,7 +136,7 @@ export function renderRail() {
     <textarea id="ask-input" rows="3" placeholder="Ask about this resource…"
       class="mb-s2 w-full rounded-sm border border-chrome-line bg-transparent p-s2 text-subtab
              text-chrome-ink placeholder:text-chrome-muted"></textarea>
-    <div class="flex items-baseline gap-s2">
+    <div class="flex items-baseline gap-s2 pb-[48px]">
       <button id="ask-submit"
         class="cursor-pointer rounded-sm border border-accent bg-transparent px-[10px] py-[4px]
                text-chip text-accent-on-dark">Ask</button>
@@ -455,9 +455,30 @@ function answerPreviewHtml(answer) {
     long ? '<div data-turn-more class="text-caps text-chrome-muted">more ›</div>' : ''}`;
 }
 
+/** What an answer proposed, said where the question was asked: the box itself is in the pane, and a click opens it. */
+function railProposalsHtml(t) {
+  return (t.proposals || []).map((p) => {
+    const w = PROPOSAL_WORDS[p.kind];
+    const said = p.state === 'added' ? cue('measured', w.added, w.title, 'chrome')
+      : p.state === 'closed' ? cue('optional', 'not added', 'Nothing was written.', 'chrome')
+        : !p.id ? cue('error', 'cannot be added', p.cannot, 'chrome')
+          : `${cue('human', 'asks you', 'Nothing is written until you press Add.', 'chrome')} <span data-turn-to-box class="text-accent-on-dark underline">Add or Not now ›</span>`;
+    return `<div data-turn-proposal class="text-chip">${said}</div>`;
+  }).join('');
+}
+
+/** The entry box is the last thing in the chat column, and the column is what scrolls. */
+function showNextEntry() {
+  const rail = $('rail');
+  if (rail) rail.scrollTop = rail.scrollHeight;
+}
+
 function renderTurnList() {
   const log = $('chat-log');
   if (!log) return;
+  // Someone reading further up is left where they are.
+  const rail = $('rail');
+  const atEnd = Boolean(rail) && rail.scrollHeight - rail.scrollTop - rail.clientHeight < 24;
   // Turns for the resource in scope show as they come. A turn asked about
   // ANOTHER resource stays in the transcript (it outlives the selection, and
   // is still copyable) but is folded into one closed group below, so the rail
@@ -479,6 +500,7 @@ function renderTurnList() {
       ${t.error ? `<div data-turn-failed class="text-chip text-accent-on-dark">failed · ${esc(t.error)}</div>` : ''}
       ${noAnswer ? '<div data-turn-no-answer class="text-chip text-chrome-muted">no answer recorded</div>' : ''}
       ${t.answer && !t.pending ? answerPreviewHtml(t.answer) : ''}
+      ${!t.pending ? railProposalsHtml(t) : ''}
       ${t.answer && !t.pending ? `<div class="text-caps text-chrome-muted">${esc(t.source || '')}${isOpen ? ' · shown in pane' : ' · tap to open'}</div>` : ''}
     </button>`;
   };
@@ -501,9 +523,9 @@ function renderTurnList() {
   });
   log.querySelectorAll('[data-open-turn]').forEach((b) => b.addEventListener('click', () => {
     const t = state.chat[Number(b.dataset.openTurn)];
-    if (t && (t.answer || t.error) && !t.pending) promoteChatTurn(t);
+    if (t && (t.answer || t.error) && !t.pending) openTurn(t);
   }));
-  log.scrollTop = log.scrollHeight;
+  if (atEnd) showNextEntry();
 }
 
 /** vote value -> the verdict item 8's `/api/feedback/answer` endpoint takes
@@ -621,13 +643,13 @@ export function turnAsMarkdown(t) {
 
 /** Which stored chat turn to add: the session and the exchange id the query reply carried. No text travels: the
  *  entry is DERIVED on the server from the stored exchange (journal.derive_turn_entry), the same source the chat's
- *  `write_journal` tool reads. The person's only addition is the optional note. */
+ *  own proposal is made from. The person's only addition is the optional note. */
 function journalPayload(t, note = '') {
   return { sessionId: sessionId(), exchangeId: t.exchangeId, note };
 }
 
 /** "Add to investigation journal": the derived entry shown read-only, with [Add] [Not now] and one optional note
- *  kept apart from it. Add writes the same row the chat's `write_journal` tool writes. Local until the investigation
+ *  kept apart from it. Add writes the same row a confirmed chat proposal writes. Local until the investigation
  *  is promoted (it has no Egeria Project to hold a Note before that). */
 async function openJournalForm(turn, host) {
   const form = host.querySelector('[data-journal-form]');
@@ -638,11 +660,13 @@ async function openJournalForm(turn, host) {
   try {
     preview = await writeJournalTurn(inv, journalPayload(turn), { confirm: false });
   } catch (err) {
+    if (inv !== state.investigation) return;
     form.innerHTML = `<span class="text-caveat text-state-warn">${cue('error', 'not shown', err.message)} ${esc(err.message)}</span>`;
     return;
   }
+  if (inv !== state.investigation) return;         // another one was chosen meanwhile: `investigationChanged` cleared this
   if (preview.already) {
-    turn.journalSaved = true;
+    turn.journalSaved = inv;
     form.innerHTML = `<span class="text-caveat" data-journal-saved>${cue('measured', 'already in the journal', "This turn is already an entry in this investigation's journal; nothing was added.")}</span>`;
     const trig = host.querySelector('[data-act="journal-turn"]');
     if (trig) trig.outerHTML = journalTriggerHtml(turn);
@@ -668,7 +692,7 @@ async function openJournalForm(turn, host) {
     try {
       const noteText = form.querySelector('[data-journal-note-input]').value.trim();
       const res = await writeJournalTurn(inv, journalPayload(turn, noteText), { confirm: true });
-      turn.journalSaved = true;
+      turn.journalSaved = inv;
       form.innerHTML = res.already
         ? `<span class="text-caveat" data-journal-saved>${cue('measured', 'already in the journal', "This turn is already an entry in this investigation's journal; nothing was added.")}</span>`
         : `<span class="text-caveat" data-journal-saved>${cue('measured', 'added to the journal', "Written to this investigation's journal. It stays in RE until the investigation is promoted to Egeria.")}</span>`;
@@ -683,56 +707,124 @@ async function openJournalForm(turn, host) {
 
 /** The per-turn control: a button until the turn is in the journal, then the state on the element. */
 function journalTriggerHtml(turn) {
-  // A journal exchange (the chat's own "Add this turn?") is never itself a turn to add.
-  if (turn.journalProposal) return '';
-  if (turn.journalSaved) return `<span data-act="journal-turn" data-journal-state="saved">${cue('measured', 'in the journal', "This turn is an entry in the current investigation's journal.")}</span>`;
-  const can = Boolean(state.investigation) && turn.exchangeId != null;
-  return `<button data-act="journal-turn" ${can ? '' : 'disabled'}
-        title="${!state.investigation ? 'no investigation is open · choose one on the rail' : turn.exchangeId == null ? 'This turn was not stored, so it cannot be added.' : 'Show this turn as a journal entry for the current investigation'}"
-        class="cursor-pointer bg-transparent text-caveat text-ink-muted underline disabled:cursor-default disabled:opacity-60"
-        >add to investigation journal</button>`;
-}
-
-/** The chat's own "Add this turn to the investigation journal?" with [Add] [Not now], drawn from the journal tool's
- *  proposal. Add writes through the same route as the per-turn control. */
-function journalProposalHtml(turn) {
-  const st = turn.jpState || { state: 'asking' };
-  const head = '<span data-jp-sentence>Add this turn to the investigation journal?</span>';
-  let tail;
-  if (st.state === 'saving') tail = cue('running', 'adding', 'Writing the entry.');
-  else if (st.state === 'saved') tail = cue('measured', 'added to the journal', "Written to this investigation's journal.");
-  else if (st.state === 'dismissed') tail = cue('optional', 'not added', 'Nothing was written.');
-  else {
-    tail = `${st.state === 'error' ? `${cue('error', 'not added', st.msg)} <span class="text-state-warn">${esc(st.msg)}</span> ` : cue('human', 'asks you', 'Nothing is written until you press Add.')}
-      <button type="button" data-jp-add class="cursor-pointer rounded-sm border border-accent bg-transparent px-[8px] py-[1px] text-caveat text-accent-ink">Add</button>
-      <button type="button" data-jp-no class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-[8px] py-[1px] text-caveat text-ink">Not now</button>`;
+  // A journal exchange (the chat's own "Add this turn?") is never itself a turn to add. An answer that also came with a
+  // proposal is.
+  if ((turn.proposals || []).some((p) => p.kind === 'journal') && String(turn.answer).trim() === PROPOSAL_WORDS.journal.ask) return '';
+  if (turn.journalSaved && turn.journalSaved === state.investigation) return `<span data-act="journal-turn" data-journal-state="saved">${cue('measured', 'in the journal', "This turn is an entry in the current investigation's journal.")}</span>`;
+  const why = turn.exchangeId == null ? 'this turn was not stored' : !state.investigation ? 'choose an investigation first' : '';
+  if (why) {
+    return `<span class="text-ink-muted"><button data-act="journal-turn" disabled class="cursor-default bg-transparent text-caveat text-ink-muted"
+        >add to investigation journal</button> · <span data-journal-why>${why}</span></span>`;
   }
-  return `<div data-journal-proposal-box class="mb-s3 flex flex-wrap items-baseline gap-s2 text-caveat text-ink-muted">${head} ${tail}</div>`;
+  return `<button data-act="journal-turn" title="Show this turn as a journal entry for the current investigation"
+        class="cursor-pointer bg-transparent text-caveat text-accent-ink underline">add to investigation journal</button>`;
 }
 
-function redrawJournalProposal(turn) {
-  const box = document.querySelector('#chat-turn-footer [data-journal-proposal-box]');
+/** The investigation changed while an answer is open: its journal control follows, and an entry being shown for the
+ *  investigation before is put away. */
+export function investigationChanged() {
+  const turn = state.promoted;
+  const footer = document.getElementById('chat-turn-footer');
+  if (!footer || !state.chat.includes(turn)) return;
+  const host = footer.querySelector('[data-journal-control]');
+  if (!host) return;
+  host.innerHTML = journalTriggerHtml(turn);
+  footer.querySelector('[data-journal-form]').innerHTML = '';
+  wireJournalTurn(turn, footer);
+}
+
+function wireJournalTurn(turn, footer) {
+  footer.querySelector('button[data-act="journal-turn"]')?.addEventListener('click', () => openJournalForm(turn, footer));
+}
+
+/** What chat proposes, for the person to confirm: a journal entry or a request for action, exactly as it would be written,
+ *  with [Add] [Not now]. A press names the proposal and sends no text; the server writes what it stored when this was shown.
+ *  `turn.proposals` is chat_proposals.keep's list; `p.ui` is this pane's own state for one of them. */
+const PROPOSAL_WORDS = {
+  journal: { ask: 'Add this turn to the investigation journal?', added: 'added to the journal', title: "Written to this investigation's journal." },
+  rfa: { ask: 'Add this request for action?', added: 'request added', title: 'It is in the requests for action.' },
+};
+
+function proposalTextHtml(p) {
+  const inner = p.kind === 'journal' ? esc(p.body)
+    : `<div class="text-ink-muted">${esc(p.entity_type)} · ${esc(p.entity_name)}${
+      p.entity_name === p.resource_slug ? '' : ` (${esc(p.resource_slug)})`} · ${esc(p.analysis_name)}</div><div>${esc(p.summary)}</div>${
+      p.detail ? `<div class="mt-s1">${esc(p.detail)}</div>` : ''}`;
+  return `<div data-proposal-text class="mt-s1 min-w-0 whitespace-pre-wrap break-words rounded-sm border border-rule bg-paper p-s2 text-caveat text-ink">${inner}</div>`;
+}
+
+function proposalHtml(p) {
+  const w = PROPOSAL_WORDS[p.kind];
+  const msg = p.ui?.msg || '';
+  let tail;
+  if (p.ui?.busy) tail = cue('running', 'saving', 'Sending your answer.');
+  else if (p.state === 'added') tail = cue('measured', w.added, w.title);
+  else if (p.state === 'closed') tail = `${cue('optional', 'not added', 'Nothing was written.')}${msg ? ` <span>${esc(msg)}</span>` : ''}`;
+  else if (!p.id) tail = `${cue('error', 'cannot be added', p.cannot)} <span class="text-state-warn">${esc(p.cannot)}</span>`;
+  else {
+    tail = `${msg ? `${cue('error', 'not added', msg)} <span class="text-state-warn">${esc(msg)}</span>` : cue('human', 'asks you', 'Nothing is written until you press Add.')}
+      <button type="button" data-proposal-add class="cursor-pointer rounded-sm border border-accent bg-transparent px-[8px] py-[1px] text-caveat text-accent-ink">Add</button>
+      <button type="button" data-proposal-no class="cursor-pointer rounded-sm border border-rule-strong bg-transparent px-[8px] py-[1px] text-caveat text-ink">Not now</button>`;
+  }
+  const made = new Date(p.made_at);
+  const when = Number.isNaN(made.getTime()) ? '' : made.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  return `<div data-proposal="${esc(p.id || '')}" data-proposal-kind="${esc(p.kind)}" class="mb-s3 text-caveat text-ink-muted">
+    <div><span data-proposal-ask>${w.ask}</span>${when ? ` <span data-proposal-made>Proposed ${esc(when)}.</span>` : ''}</div>
+    ${proposalTextHtml(p)}
+    <div class="mt-s1 flex flex-wrap items-baseline gap-s2" data-proposal-answer role="status" tabindex="-1">${tail}</div></div>`;
+}
+
+const proposalsHtml = (turn) => (turn.proposals || []).map((p) => proposalHtml(p)).join('');
+
+/** Found by the proposal's own id, so an answer that arrives after the person opened another turn draws nothing there. */
+const proposalBox = (p) => (p.id ? document.querySelector(`#chat-turn-footer [data-proposal="${p.id}"]`) : null);
+
+function redrawProposal(p) {
+  const box = proposalBox(p);
   if (!box) return;
-  box.outerHTML = journalProposalHtml(turn);
-  wireJournalProposal(turn);
+  box.outerHTML = proposalHtml(p);
+  wireProposal(p);
+  proposalBox(p).querySelector('[data-proposal-answer]').focus();     // the pressed button is gone
 }
 
-function wireJournalProposal(turn) {
-  const box = document.querySelector('#chat-turn-footer [data-journal-proposal-box]');
-  box?.querySelector('[data-jp-no]')?.addEventListener('click', () => { turn.jpState = { state: 'dismissed' }; redrawJournalProposal(turn); });
-  box?.querySelector('[data-jp-add]')?.addEventListener('click', async () => {
-    const p = turn.journalProposal;
-    turn.jpState = { state: 'saving' }; redrawJournalProposal(turn);
+/** Open a turn from the chat column; one that is waiting for an answer opens at its box. */
+async function openTurn(t) {
+  await promoteChatTurn(t);
+  const waiting = (t.proposals || []).find((p) => p.id && p.state === 'open');
+  if (!waiting) return;
+  const box = proposalBox(waiting);
+  box?.scrollIntoView?.({ block: 'nearest' });
+  box?.querySelector('[data-proposal-add]')?.focus();
+}
+
+function wireProposal(p) {
+  const box = proposalBox(p);
+  if (!box) return;
+  if (p.kind === 'journal') showMarkdown(box.querySelector('[data-proposal-text]'), p.body);
+  const answer = async (which) => {
+    if (p.ui?.busy) return;
+    p.ui = { busy: true }; redrawProposal(p);
     try {
-      await writeJournalTurn(p.investigation, { sessionId: sessionId(), exchangeId: p.exchange_id, note: '' }, { confirm: true });
-      turn.jpState = { state: 'saved' };
-      const earlier = state.chat.find((t) => t.exchangeId != null && t.exchangeId === p.exchange_id);
-      if (earlier) earlier.journalSaved = true;
+      const res = await answerProposal(p.id, which);
+      p.state = res.state;
+      p.ui = { msg: res.words || '' };
+      if (p.kind === 'journal' && p.state === 'added') {
+        const earlier = state.chat.find((t) => t.exchangeId != null && t.exchangeId === p.exchange_id);
+        if (earlier) earlier.journalSaved = p.askedIn;
+      }
+      if (p.kind === 'rfa' && res.written && state.counts?.rfas != null) {
+        state.counts.rfas += 1;
+        const count = document.getElementById('rfa-count');
+        if (count) count.textContent = state.counts.rfas;
+      }
     } catch (err) {
-      turn.jpState = { state: 'error', msg: err.loginRequired ? 'Sign in to write in the journal.' : err.message };
+      p.ui = { msg: err.loginRequired ? 'Sign in to add this.' : err.message };
     }
-    redrawJournalProposal(turn);
-  });
+    redrawProposal(p);
+    renderTurnList();
+  };
+  box.querySelector('[data-proposal-add]')?.addEventListener('click', () => answer('add'));
+  box.querySelector('[data-proposal-no]')?.addEventListener('click', () => answer('close'));
 }
 
 /** A state cue for this file's two grounds: the glyph from the one glyph table plus a short word, the full
@@ -1048,7 +1140,7 @@ function structuredTableHtml(turn) {
         </div>`).join('')}
       </div></div>`);
   }
-  if (turn.journalProposal) out.push(journalProposalHtml(turn));
+  out.push(proposalsHtml(turn));
   if (turn.resourceQuestion) out.push(otherResourceHtml(turn));
   if (turn.aliasSuggestion) out.push(aliasHtml(turn));
   if (turn.resourceCheckError) {
@@ -1379,13 +1471,13 @@ function renderPromotedFooter(turn, i) {
       <button data-act="copy-turn"
         class="cursor-pointer bg-transparent text-caveat text-ink-muted underline"
         >${icon('copy', { size: 13 })} copy as evidence</button>
-      ${journalTriggerHtml(turn)}
+      <span data-journal-control>${journalTriggerHtml(turn)}</span>
       ${turn.intent ? `<span class="text-ink-muted">intent ${esc(turn.intent)}${turn.cached ? ' · cached' : ''}</span>` : ''}
     </div>
     <div data-journal-form class="mt-s2"></div>
     ${turn.queryHash ? `<div class="mt-s2">${feedbackHtml(turn, i)}</div>` : ''}`;
 
-  footer.querySelector('[data-act="journal-turn"]')?.addEventListener('click', () => openJournalForm(turn, footer));
+  wireJournalTurn(turn, footer);
   footer.querySelectorAll('[data-list-source]').forEach((b) => b.addEventListener('click', () => {
     const slug = b.dataset.listSlug || chatSlug();
     if (!slug) return;
@@ -1394,7 +1486,7 @@ function renderPromotedFooter(turn, i) {
   footer.querySelector('[data-act="open-compile"]')?.addEventListener('click', () => openCompile(turn));
   wireAlias(turn);
   wireResourceQuestion(turn);
-  wireJournalProposal(turn);
+  (turn.proposals || []).forEach(wireProposal);
   wireRunnable(turn);
   // Read the schedules once per turn (the footer redraws on a vote; the rows keep what they read).
   if ((turn.runnable || []).some((r) => (r.sched || {}).state === 'unread')) loadRunnableSchedules(turn);
@@ -1435,15 +1527,10 @@ function applyAnswer(turn, body) {
   // A scoped question that named ANOTHER resource: held, not answered (see aliasHtml / otherResourceHtml).
   turn.resourceQuestion = body.resource_question || null;
   turn.held = Boolean(body.held);
-  // The journal tool's question: the pane draws [Add] [Not now] for it, so the bracketed words are not left in the text.
-  turn.journalProposal = body.journal_proposal || null;
+  // What chat proposes: the pane draws [Add] [Not now] for each, so the bracketed words are not left in the text.
+  turn.proposals = (body.proposals || []).map((p) => ({ ...p, askedIn: turn.investigation }));
   turn.exchangeId = body.exchange_id ?? null;
-  // Turns the chat's journal tool just put in the journal: their per-turn control shows the saved cue.
-  for (const id of body.journal_written || []) {
-    const earlier = state.chat.find((t) => t.exchangeId != null && t.exchangeId === id);
-    if (earlier) earlier.journalSaved = true;
-  }
-  if (turn.journalProposal) turn.answer = String(turn.answer || '').replace(/\s*\[Add\]\s*\[Not now\]\s*$/, '');
+  if (turn.proposals.length) turn.answer = String(turn.answer || '').replace(/\s*\[Add\]\s*\[Not now\]\s*$/, '');
   turn.resourceCheckError = body.resource_check_error || '';
   turn.runnable = gapRunnable(turn.compiled);
 }
@@ -1469,10 +1556,12 @@ export async function submitAsk({ question = '', skipResourceCheck = false } = {
   const turn = {
     question: q, slug: chatSlug() || null, entityType: apiEntityType(state.resourceType),
     workList: listInView()?.slug || null,
+    investigation: state.investigation || null,
     pending: true, streaming: true, answer: '',
   };
   state.chat.push(turn);
   renderTurnList();
+  showNextEntry();
   // Open the pane on this turn immediately — the whole point is that the
   // answer is read in the pane, not assembled invisibly behind a rail chip.
   await promoteChatTurn(turn);
@@ -1486,7 +1575,7 @@ export async function submitAsk({ question = '', skipResourceCheck = false } = {
     perspectives: state.activePerspectives,
     sessionId: sessionId(),
     skipResourceCheck,
-    investigation: state.investigation || null,
+    investigation: turn.investigation,
   };
   let sawChunk = false;
   try {
@@ -1500,7 +1589,7 @@ export async function submitAsk({ question = '', skipResourceCheck = false } = {
           response: turn.answer, intent: evt.intent, query_hash: evt.hash, cached: evt.cached,
           chart: evt.chart, compiled: evt.compiled, symbol_table: evt.symbol_table,
           compare_symbols: evt.compare_symbols, alias_suggestion: evt.alias_suggestion,
-          resource_question: evt.resource_question, held: evt.held, journal_proposal: evt.journal_proposal, exchange_id: evt.exchange_id, journal_written: evt.journal_written, resource_check_error: evt.resource_check_error,
+          resource_question: evt.resource_question, held: evt.held, proposals: evt.proposals, exchange_id: evt.exchange_id, resource_check_error: evt.resource_check_error,
           work_list: evt.work_list, work_list_error: evt.work_list_error,
         });
       }

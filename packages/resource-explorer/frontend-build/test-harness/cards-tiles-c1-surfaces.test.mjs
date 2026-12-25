@@ -26,20 +26,21 @@ function stubFetch(routes) {
   };
 }
 
+// On Curate: the four survey stages' tab holds the results and has no tiles (S4).
 async function surveyPane({ defs, analyses, analysesFail = false }) {
   const { document, window } = makeDomEnvironment();
   ensureLoaderRegistered();
   const scrolled = [];
   window.HTMLElement.prototype.scrollIntoView = function scroll() { scrolled.push(this); };
   const app = await import('/static/next/app.js');
-  Object.assign(app.state, { resourceType: 'db', selectedSlug: 'coco_pharma', stage: 'discovery', subTab: 'survey' });
+  Object.assign(app.state, { resourceType: 'repo', selectedSlug: 'coco_pharma', stage: 'curate', subTab: 'survey' });
   app.state.analysisRunFailures = new Map();
   const content = document.createElement('div'); content.id = 'content'; document.body.appendChild(content);
   stubFetch({
-    'GET /api/survey-definitions/database/coco_pharma/candidates': { technology_type: 'PostgreSQL', scoping: 'questions', phase: 'discovery', egeria_native_processes: [], candidates: defs },
+    'GET /api/survey-definitions/repo/coco_pharma/candidates': { technology_type: 'PostgreSQL', scoping: 'questions', phase: 'discovery', egeria_native_processes: [], candidates: defs },
     'GET /api/survey-definitions/definitions': [],
     'GET /api/projects/coco_pharma/analyses-index': analysesFail ? { __status: 500, body: { detail: 'boom' } } : analyses,
-    'GET /api/native-surveys/database/coco_pharma': { technology_type: 'x', surveys: [] },
+    'GET /api/native-surveys/repo/coco_pharma': { technology_type: 'x', surveys: [] },
   });
   await app.loadSurveyPane();
   await new Promise((r) => setTimeout(r, 30));

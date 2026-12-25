@@ -18,7 +18,7 @@ router = APIRouter()
 
 
 from pydantic import BaseModel, Field
-from fastapi import APIRouter, Query, HTTPException
+from fastapi import APIRouter, Query, HTTPException, Request
 
 
 class AnnotationTypeRegisterRequest(BaseModel):
@@ -39,6 +39,24 @@ class AnnotationTypeUpdateRequest(BaseModel):
     properties: list[str] = []
     egeria_type: str = ""
     python_class: str = ""
+
+
+@router.get("/step-packages")
+def step_packages_route(request: Request) -> dict:
+    """The installed analytic steps, and each one left out with why: a package that did not load, or a step Egeria is not
+    offered. Admin only, like the other Admin routes: it describes the deployment. Read-only; the packages are read now,
+    so a fixed one shows here on the next read (its cards need a restart)."""
+    from resource_explorer.surveyors import step_packages, survey_step_host
+    from resource_explorer.web import admin_auth
+
+    admin_auth.require_admin(request)
+    kinds = ("database", "filesystem")
+    refused = [{"step": name, "entity_type": kind, "why": why}
+               for kind in kinds for name, why in sorted(survey_step_host.library_step_refusals(kind).items())]
+    steps = sorted(({"step": n, "version": m.version, "resource_types": list(m.resource_types or [])}
+                    for n, m in step_packages.load().items() if getattr(m, "kind", "") == "step"),
+                   key=lambda s: s["step"])
+    return {"steps": steps, "left_out": step_packages.left_out(), "refused": refused}
 
 
 @router.get("/annotation-types")

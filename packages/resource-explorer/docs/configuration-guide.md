@@ -21,7 +21,7 @@ This guide was called the Admin Guide; `admin-guide.md` now points here.
 | PostgreSQL/pgvector | pg17 | RE's own vector store + registry — required for RAG; shared with Egeria Advisor's `egeria_advisor` database in a Trellis checkout, or a standalone instance for a from-scratch environment |
 | SQLite | 3.35+ | ships with Python; optional fallback for the registry only, via `REGISTRY_DATABASE_URL` |
 | Ollama | any | default LLM backend; can use OpenAI/Anthropic instead |
-| Egeria | 6.3 or later | required: surveys and the catalog use it, and signing in needs it because Egeria is the identity provider |
+| Egeria | 6.4 | required (if you are on Egeria 6.3, upgrade Egeria first): surveys and the catalog use it, and signing in needs it because Egeria is the identity provider |
 | PostgreSQL (target databases) | 12+ | only needed for surveying *external* databases via the database surveyor — unrelated to RE's own storage backend above |
 | `ast-grep-cli` | ≥0.45.1 | **not** a system prerequisite — a `uv sync` dependency, same as any Python package. It's wheel-distributed with prebuilt binaries for macOS arm64/x86_64, manylinux aarch64/x86_64, and Windows, so `uv sync` provisions the binary and `uv.lock` pins its version; there's nothing to `brew install`. Backs Architecture Recovery's code-marker detection (see below). |
 
@@ -274,9 +274,10 @@ env var still wins over `.env` either way. `RE_JWT_SECRET`/`RE_PORTAL_SECRET` ea
 that feeds in the app-agnostic name instead; the `RE_*` name wins if both are set.
 
 ```bash
-# Required in any deployment. Without it (neither RE_JWT_SECRET nor TRELLIS_JWT_SECRET) RE
-# derives a per-host secret and logs a warning — workable on a single-box checkout, but
-# sessions do not survive a move to another machine.
+# Set it when RE runs as more than one container or beside other Trellis apps: one sign-in
+# then works in all of them. With neither RE_JWT_SECRET nor TRELLIS_JWT_SECRET set, RE makes a
+# key and keeps it in TRELLIS_KEY_DIR (default ~/.config/trellis), in a file only its own user
+# can read. If it cannot, it does not start and says what to set.
 RE_JWT_SECRET=<a long random string>
 
 # Only if this deployment accepts Portal SSO. Must match the Portal's own shared secret.
@@ -625,7 +626,8 @@ value in the environment wins over `.env`. Nested settings use two underscores b
 
 | Key | Meaning | Default |
 |---|---|---|
-| `RE_JWT_SECRET` (or `TRELLIS_JWT_SECRET`) | Signs session tokens. Use the same value in every Trellis app. Unset, RE derives one from the host name and warns. | none: set a value of your own |
+| `RE_JWT_SECRET` (or `TRELLIS_JWT_SECRET`) | Signs session tokens. Use the same value in every Trellis app. Unset, RE makes one and keeps it. | made once, kept in `TRELLIS_KEY_DIR` |
+| `TRELLIS_KEY_DIR` | The folder, as a full path, for the sign-in key RE makes when none is set. In a container, a folder on a persistent volume. | `~/.config/trellis`; `/app/data/keys` in the image |
 | `RE_PORTAL_SECRET` (or `TRELLIS_PORTAL_SECRET`) | The Egeria Portal's sign-on secret. Empty turns Portal sign-on off. | empty: set a value of your own |
 | `RE_JWT_TTL_HOURS` | Longest session, in hours. Egeria's own token usually ends it sooner. | `8` |
 | `EXPLORER_REQUIRE_LOGIN`, `EXPLORER_ANONYMOUS_READ`, `EXPLORER_PUBLIC_PATHS`, `EXPLORER_EXPOSE_OPENAPI` (or `TRELLIS_…`) | The login policy. See [Authentication](#authentication). | `true`, `false`, none, `false` |
@@ -728,6 +730,10 @@ rules: []
   says where your profiles are read from, or that no folder is set, or that the folder is missing or cannot be read.
 - A profile that does not load is listed with the reason, and cannot be chosen. So is one whose id is also a shipped
   profile: give it an id of its own.
+- So is one with a rule that can't be checked. A folder is given a pattern only when the `dirs` for the folder directly above
+  name it, so a rule about any other pattern would be skipped. The reason names the rule and the pattern. If your profile
+  repeats a pattern of the one it extends, use that profile's own pattern id in the rule. Otherwise, name the pattern in
+  the `dirs` of the folder directly above it, and write the pattern as the whole path from the top folder.
 - A run with one of your profiles records it: each profile's block in the stored result carries `config_sha256`,
   `default_configuration` (false for yours) and `overlays`, and the summary says "non-default configuration".
 - One folder per RE install for now. Keeping layout profiles in Egeria comes later, as report specs did; the local folder
@@ -755,7 +761,7 @@ RE or its tools set these for themselves. Setting them by hand changes nothing u
 | `PREFECT__FLOW_RUN_ID` | Set by Prefect inside a flow run. |
 | `PREFECT_SERVER_EPHEMERAL_ENABLED` | Forced off by RE so that Prefect never starts a stray server of its own. |
 | `TRELLIS_RE_SHA`, `RE_BUILD_SHA` | The commit RE was built from, stamped by the image build. |
-| `HOSTNAME` | Set by the system; RE uses it only to derive a session secret when none is set. |
+| `HOSTNAME` | Set by the system; you do not need to set it. |
 
 ---
 
@@ -861,7 +867,7 @@ The `resource-explorer` command has more; `resource-explorer --help` lists them 
 | `survey`, `survey-definition` | Run a survey, or run a Survey Definition. |
 | `database …`, `filesystem …` | Register and survey databases and file systems, including their sampling settings. |
 | `group …`, `aliases …` | Group related resources; manage name aliases. |
-| `registry …`, `repair …` | Registry records; repair a repository's registration (rename, URL, collection, investigation membership). |
+| `registry …`, `repair …` | Registry records; repair a repository's registration (rename, URL, collection, investigation membership); `repair update-surveys` updates the surveys in Egeria after an upgrade (see "Upgrading"). |
 | `egeria-reset`, `egeria-recheck`, `egeria-reports` | Clear a project's cached Egeria ids after an Egeria reset; check every cached Egeria id against Egeria; show a project's latest survey annotations. |
 | `prefect …` | Prefect flows, workers and deployments. |
 | `export-resources`, `import-resources` | Export or import the resource inventory. |
@@ -919,13 +925,21 @@ Separately, each sidebar row has a working-set toggle (👁/🚫) — a personal
 
 ```bash
 uv run --package resource-explorer resource-explorer database register production \
+  --type postgresql \
   --host db.example.com \
   --port 5432 \
   --database production \
   --name "Production DB"
 ```
 
-Or use the web UI: select **Databases** in the left sidebar → **+ Add Database**.
+This command stores no login. Add one with `database update-credentials`, which asks for the password and tries the
+login first:
+
+```bash
+uv run --package resource-explorer resource-explorer database update-credentials production --user reader
+```
+
+Or use the web UI, which takes the login too: select **Databases** in the left sidebar → **+ Add Database**.
 
 **Which account to register.** The *catalog identity* only — a read-only
 account that can see the catalog and statistics with no table `SELECT`
@@ -935,11 +949,83 @@ Resource Explorer probes the account at registration and shows what it can
 see; surveys that need to read rows ask for a *data identity* later, at the
 point of use. Do not register an owner or superuser account for surveying.
 
-**Where the password goes.** Encrypted at rest in the registry with a key
-from `RE_DB_CREDENTIAL_KEY` (or `TRELLIS_DB_CREDENTIAL_KEY`); with neither
-set, a per-host key is derived and a warning is logged — set one for any
-deployment that might move machines. The same credential is written, in one
-operation, to Resource Explorer's own secrets file for Egeria's engine host
+**Where the password goes.** Into the registry. Saved passwords are encrypted
+with a key that you set. Set it before you add your first database:
+
+1. Make a key with `openssl rand -hex 32`.
+2. Set it as `TRELLIS_DB_CREDENTIAL_KEY`, with the same value for the web and
+   worker processes. (`RE_DB_CREDENTIAL_KEY` also works, and wins if both are set.)
+3. Keep it. If you set it later, move the saved logins to it with the command
+   below. If you change it from one key to another, enter each saved password
+   again.
+
+The same key is used for databases, database servers and logins saved under a
+name. Set this key before you save a login.
+
+**Moving saved logins to a new key.** After you set an encryption key for the
+first time, move the logins you have already saved to it:
+
+1. Stop the web and worker processes, before you set the key for them.
+2. Copy the saved logins, with the commands under "Copying the saved logins"
+   below. That copy is the only way back: removing the key later does not make
+   the moved logins readable.
+3. Set the key for the web and worker processes, and where you run the command.
+4. Run the command with `--dry-run` first, then without:
+
+   ```bash
+   uv run --package resource-explorer resource-explorer repair move-saved-logins --dry-run
+   ```
+
+   It prints names and counts, never a password. If something goes wrong while moving, nothing is changed.
+   Running it twice changes nothing more.
+5. Start the web and worker processes.
+
+If a login can't be read, it is listed and left as it is. The others are still
+moved, and the command ends with exit code 3. If the logins were saved on a
+computer or container with another name, run the command again with
+`--former-host` and that name. Otherwise they have to be entered again. Removing a server entry also removes its databases, so don't do that to
+correct a password.
+
+Saving a login under a name needs this key to be set.
+
+**Copying the saved logins, and putting them back.** These commands are for the
+PostgreSQL registry. Use the name of your own Postgres container. The copy is
+kept in a schema of its own, in the same database:
+
+```bash
+docker exec -i egeria-shared-postgres psql -v ON_ERROR_STOP=1 -U egeria_advisor -d egeria_advisor <<'SQL'
+BEGIN;
+CREATE SCHEMA saved_logins_copy;
+CREATE TABLE saved_logins_copy.databases AS SELECT slug, db_user, db_password FROM resource_explorer.databases;
+CREATE TABLE saved_logins_copy.db_servers AS SELECT slug, db_user, db_password FROM resource_explorer.db_servers;
+CREATE TABLE saved_logins_copy.database_logins AS SELECT id, db_user, db_password FROM resource_explorer.database_logins;
+COMMIT;
+SQL
+```
+
+Resource Explorer 6.3 has no table `database_logins`. If you copy before you have
+started 6.4, leave that line out here, and the line for it below.
+
+To put the logins back, stop the web and worker processes, then:
+
+```bash
+docker exec -i egeria-shared-postgres psql -v ON_ERROR_STOP=1 -U egeria_advisor -d egeria_advisor <<'SQL'
+BEGIN;
+UPDATE resource_explorer.databases t SET db_user = c.db_user, db_password = c.db_password FROM saved_logins_copy.databases c WHERE t.slug = c.slug;
+UPDATE resource_explorer.db_servers t SET db_user = c.db_user, db_password = c.db_password FROM saved_logins_copy.db_servers c WHERE t.slug = c.slug;
+UPDATE resource_explorer.database_logins t SET db_user = c.db_user, db_password = c.db_password FROM saved_logins_copy.database_logins c WHERE t.id = c.id;
+COMMIT;
+SQL
+```
+
+Remove the key from the settings, then start the web and worker processes. Only
+the logins go back: your databases, results and history stay as they are. Logins
+that you saved or changed after the copy have to be entered again.
+
+When you no longer need the copy, remove it with
+`DROP SCHEMA saved_logins_copy CASCADE;`, because it holds saved logins.
+
+The same credential is written, in one operation, to Resource Explorer's own secrets file for Egeria's engine host
 (`EGERIA_SECRETS_STORE_LOCAL_PATH`, normally
 `/deployments/secrets/resource-explorer.omsecrets` in the quickstart) so a
 native Egeria survey can open the database; an edit to that file is picked
@@ -947,8 +1033,8 @@ up by the next survey run without a restart. The collection name is fixed
 at registration and must not be re-derived if a database is renamed.
 
 ```bash
-# Encryption key for stored database passwords (any long random string)
-RE_DB_CREDENTIAL_KEY=…
+# Encryption key for saved database passwords, from: openssl rand -hex 32
+TRELLIS_DB_CREDENTIAL_KEY=…
 # Host-visible path of RE's own .omsecrets projection, read by Egeria's engine host
 EGERIA_SECRETS_STORE_LOCAL_PATH=/path/to/deployments/secrets/resource-explorer.omsecrets
 ```
@@ -1188,12 +1274,11 @@ Both commands write RE's registry only, and never Egeria. On a shared registry e
   - Proof rows read before that time then read "published before the <date> reset · not in Egeria now".
   - It refuses a time in the future, or one not newer than the latest recorded reset.
   - A mistyped reset is corrected with `--supersedes <id>`.
-- **`resource-explorer registry reattach-egeria-by-name`: coming, not on main yet.**
-  - It is branch `re/reattach-egeria-by-name`.
+- **`resource-explorer registry reattach-egeria-by-name`**
   - It re-attaches stored Egeria GUIDs by the qualifiedName kept beside them.
   - It is a dry run by default, and its apply carries the clear script's guards.
   - It runs **after** `scripts/clear_egeria_pointers_after_reset.py`, never before.
-  - This entry will be completed from the CLI help once the branch merges.
+  - `--help` lists its options and what each answer means.
 
 The clear script itself, `scripts/clear_egeria_pointers_after_reset.py`, is a script and not a CLI command. Its
 use is in `egeria-operations.md` §2.0 step 3.
@@ -1248,11 +1333,49 @@ Visit `http://localhost:6006` to see LLM traces, token usage, and agent spans. I
 
 ## Upgrading
 
-```bash
-git pull
-uv sync
-uv run resource-explorer web   # schema migrations run automatically on startup
-```
+1. Read the upgrade notes in [`RELEASE_NOTES.md`](../../../RELEASE_NOTES.md). Resource Explorer 6.4 needs Egeria 6.4:
+   if you are on Egeria 6.3, upgrade Egeria first.
+2. Stop the web and worker processes.
+3. Back up Resource Explorer's tables, with the name of your own Postgres container:
+
+   ```bash
+   (umask 077; docker exec egeria-shared-postgres pg_dump -U egeria_advisor -d egeria_advisor -n resource_explorer -Fc > resource-explorer-backup.dump)
+   ```
+
+   The file holds saved logins, so keep it private.
+4. If you will set an encryption key for the first time, copy the saved logins, with the commands under "Copying the
+   saved logins", in "PostgreSQL databases" above.
+5. Get the new version, from the top folder of the repository, but don't start it yet:
+
+   ```bash
+   git pull
+   uv sync
+   ```
+
+6. If you copied the saved logins in step 4, set the key and move them now: steps 3 and 4 of "Moving saved logins to a
+   new key". The command that moves them comes with 6.4, so it can't be run before step 5.
+7. Start the web process, and the worker process if you run one:
+
+   ```bash
+   uv run --package resource-explorer resource-explorer web   # the tables are updated at the first start
+   ```
+
+8. Update the surveys in Egeria. Resource Explorer keeps its surveys there, and an Egeria that kept its data has the
+   older ones: until you update them, new steps don't run and new surveys aren't offered.
+
+   ```bash
+   uv run --package resource-explorer resource-explorer repair update-surveys --check   # says what is missing; writes nothing
+   uv run --package resource-explorer resource-explorer repair update-surveys
+   ```
+
+   It writes to Egeria as Resource Explorer's service account, and sends only what is missing, so running it again is
+   safe. Run it once for each Egeria, not once for each Resource Explorer that uses it. The web process sees the change
+   within about five minutes.
+
+**Going back.** Stop the web and worker processes, and leave them stopped. If you moved saved logins, put them back with
+the second set of commands under "Copying the saved logins", and remove the key from the settings. Then check out the
+older version, run `uv sync` and start it. It was tried from 6.4 back to the 6.3 Tech Preview: 6.3 works
+with the tables that 6.4 added. Surveys updated in step 8 stay updated in Egeria.
 
 The registry schema uses `CREATE TABLE IF NOT EXISTS` guards — new tables are added transparently. No manual migration steps are needed for additive changes.
 

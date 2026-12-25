@@ -22,7 +22,8 @@ reused.
 proposed is listed as "no longer proposed", with who gave it and which run proposed it: never dropped.
 
 A confirmed folder description stays in RE: it is not written to Egeria. A confirmed data-class match is written by
-`EgeriaFileSystemSurveyor.publish_confirmed_data_classes`.
+`EgeriaFileSystemSurveyor.publish_confirmed_data_classes` as a note on the file, and `file_column_links` links the column
+itself to the data class once Egeria lists it.
 """
 from __future__ import annotations
 
@@ -39,7 +40,7 @@ VERDICTS = (CONFIRM, REJECT)
 #: What the band says about the verdict whose proposal a later run did not make again.
 GONE_WORDS = "no longer proposed"
 #: One line under the band: where a confirmed proposal goes (TR-71: this is the only explanation).
-STAYS_WORDS = "Confirmed descriptions stay in Resource Explorer; confirmed data classes go to Egeria only when you press Send."
+STAYS_WORDS = "Confirmed descriptions stay in Resource Explorer; confirmed data classes go to Egeria with the page's next Publish, on Describe, and are linked to their column once Egeria lists it."
 
 
 class ReviewRefused(ValueError):
@@ -134,6 +135,16 @@ def _item(p: dict, verdicts: dict[str, dict]) -> dict:
     return {**p, "listed": True, "verdict": _verdict_view(verdicts.get(p["key"]))}
 
 
+def _with_egeria_words(registry, slug: str, run: str, items: list[dict]) -> list[dict]:
+    """Each data-class row with what Egeria holds of it, in words."""
+    from resource_explorer import file_column_links
+
+    links, notes = file_column_links.held(registry, slug), file_column_links.class_notes(registry, slug, run)
+    return [{**i, "egeria": file_column_links.row_words(
+        links.get(f"{file_column_links.CLASS}|{i['key']}"), (i["verdict"] or {}).get("verdict") or "", notes.get(i["key"]),
+        partial=i.get("match_verdict") == "partial_match")} for i in items]
+
+
 def _counts(items: list[dict]) -> dict:
     confirmed = sum(1 for i in items if (i["verdict"] or {}).get("verdict") == CONFIRM)
     rejected = sum(1 for i in items if (i["verdict"] or {}).get("verdict") == REJECT)
@@ -168,6 +179,8 @@ def build_review(registry, slug: str) -> dict:
     # `not_kept` keeps its meaning (columns the run did not keep); the "showing … of N matches" line reads matched_not_kept
     classes = _section(KIND_CLASS, c_run, c_items, verdicts[KIND_CLASS], not_kept=c_counts["columns_not_kept"],
                        matched_not_kept=c_counts["matched_not_kept"], patterned=c_counts["patterned"])
+    for part in ("items", "gone"):
+        classes[part] = _with_egeria_words(registry, slug, c_run, classes[part])
     return {"folders": folders, "classes": classes,
             "to_review": folders["to_review"] + classes["to_review"],
             "confirmed": folders["confirmed"] + classes["confirmed"],
@@ -198,6 +211,8 @@ def save_verdict(registry, slug: str, *, kind: str, key: str, verdict: str, auth
     verdicts = current_verdicts(registry, slug, (kind,))[kind]
     items = [_item(p, verdicts) for p in items]
     item = next(i for i in items if i["key"] == key)
+    if kind == KIND_CLASS:
+        (item,) = _with_egeria_words(registry, slug, run, [item])
     return {"kind": kind, "item": item, **_counts(items)}
 
 
@@ -208,3 +223,13 @@ def confirmed_classes(registry, slug: str) -> tuple[str, list[dict]]:
     verdicts = current_verdicts(registry, slug, (KIND_CLASS,))[KIND_CLASS]
     return run, [{**p, "verdict": _verdict_view(verdicts[p["key"]])} for p in items
                  if (verdicts.get(p["key"]) or {}).get("choice") == CONFIRM]
+
+
+def waiting(registry, slug: str) -> int:
+    """How many confirmed data-class matches the newest publish does not say Egeria holds, and rejected ones whose link the
+    next Publish withdraws."""
+    from resource_explorer import file_column_links
+
+    run, confirmed = confirmed_classes(registry, slug)
+    held = file_column_links.class_notes(registry, slug, run) if confirmed else {}
+    return sum(1 for c in confirmed if c["key"] not in held) + file_column_links.to_withdraw(registry, slug, file_column_links.CLASS)

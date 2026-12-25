@@ -91,6 +91,38 @@ _fetch_cache: dict[tuple, tuple[float, object]] = {}  # (reader, process_guid) -
 # round trips back that the local lookup below removed.
 _process_guid_cache: dict[tuple, tuple[float, str | None]] = {}   # (reader, qualified_name) -> ...
 _PROCESS_GUID_CACHE_TTL_SECONDS = 3600
+#: "Not in this Egeria" is asked again sooner, so a definition published meanwhile is offered; a lookup that failed, sooner still.
+_PROCESS_GUID_ABSENT_TTL_SECONDS = 300
+_PROCESS_GUID_FAILED_TTL_SECONDS = 60
+_process_guid_failed: set[tuple] = set()       # the keys above whose None is "could not look up", not "not found"
+
+
+#: Survey qualified name -> {"steps": its steps in Egeria when last read, "at": time.monotonic(), "guid"}. Filled by
+#: every `fetch`: the prefetch at start-up reads each survey, and each run reads its own. Never expires on its own:
+#: it says what was last seen, and `steps_not_in_egeria` reads a survey again when it was behind.
+_steps_seen: dict = {}
+
+
+def steps_not_in_egeria(qualified_name: str, step_qualified_names: list[str], *, reader=None) -> list[str]:
+    """The steps this version's survey document has that Egeria's copy of the survey does not run, in document order.
+
+    Empty when Egeria's copy has not been read yet: not known is never reported as missing. A survey that was behind
+    is read again once its cached copy is old (`fetch`'s own time limit), so an update made meanwhile is seen."""
+    seen = _steps_seen.get(qualified_name)
+    if not seen:
+        return []
+    missing = [q for q in step_qualified_names if q not in seen["steps"]]
+    if missing and reader is not None and time.monotonic() - seen["at"] >= _CANDIDATES_CACHE_TTL_SECONDS:
+        import httpx
+        from pyegeria.core._exceptions import PyegeriaException
+
+        try:
+            reader.fetch(seen["guid"])
+        except (SurveyDefinitionReaderError, PyegeriaException, httpx.HTTPError, OSError) as exc:  # what was last seen stands
+            log.info("survey %s could not be read again from Egeria: %s", qualified_name, exc)
+        else:
+            missing = [q for q in step_qualified_names if q not in _steps_seen[qualified_name]["steps"]]
+    return missing
 
 
 def _bust_fetch_cache(process_guid: str) -> None:
@@ -105,7 +137,9 @@ def clear_caches() -> None:
     _question_guid_cache.clear()
     _candidates_cache.clear()
     _fetch_cache.clear()
+    _steps_seen.clear()
     _process_guid_cache.clear()
+    _process_guid_failed.clear()
 
 
 # pyegeria's lookup helpers signal "nothing matched" by returning a human
@@ -1001,11 +1035,24 @@ class SurveyDefinitionReader:
         now = time.monotonic()
         key = (self._reader_key(), qualified_name)
         hit = _process_guid_cache.get(key)
-        if hit is not None and now - hit[0] < _PROCESS_GUID_CACHE_TTL_SECONDS:
+        ttl = (_PROCESS_GUID_CACHE_TTL_SECONDS if hit and hit[1]
+               else _PROCESS_GUID_FAILED_TTL_SECONDS if key in _process_guid_failed else _PROCESS_GUID_ABSENT_TTL_SECONDS)
+        if hit is not None and now - hit[0] < ttl:
             return hit[1]
+        self.last_lookup_errors = []
         guid = self.find_process_guid_by_name(qualified_name)
         _process_guid_cache[key] = (now, guid)
+        (_process_guid_failed.add if not guid and self.last_lookup_errors else _process_guid_failed.discard)(key)
         return guid
+
+    def unchecked_definitions(self, technology_type: str) -> list[str]:
+        """The authored definitions Egeria could not be asked about (a lookup that failed): not offered, and not "not there"."""
+        from resource_explorer.surveyors.survey_definition_docs import _PROCESS_PREFIX, documented_definitions
+
+        if not _process_guid_failed:
+            return []
+        names = [f"{_PROCESS_PREFIX}{n}" for n, d in sorted(documented_definitions().items()) if d.technology_type == technology_type]
+        return [n for n in names if (self._reader_key(), n) in _process_guid_failed]
 
     def _find_candidates_via_egeria(
         self, questions: list[str], technology_type: str, survey_kind: str | None = None,
@@ -1193,9 +1240,28 @@ class SurveyDefinitionReader:
             )
         survey_def = self._parse_graph(graph)
         _fetch_cache[fetch_key] = (now, survey_def)
+        _steps_seen[survey_def.qualified_name] = {
+            "steps": {s.qualified_name for s in survey_def.steps}, "at": now, "guid": process_guid}
         return survey_def
 
     # ── reconciliation: fix Dr.Egeria's non-idempotent Link commands ──────────
+
+    def step_links(self, process_guid: str) -> tuple[list[dict], str]:
+        """(the raw step-to-step links, the first step's qualified name) of a survey, read live. "" only when the survey
+        has no first step; one that is there and cannot be named raises, or a caller would link a second."""
+        self.connect()
+        raw = self._governance_officer.get_governance_action_process_graph(guid=process_guid, output_format="JSON")
+        if isinstance(raw, str):
+            import json as _json
+            raw = _json.loads(raw)
+        graph = raw.get("elementGraph") if isinstance(raw, dict) and "elementGraph" in raw else raw
+        if not isinstance(graph, dict):
+            raise SurveyDefinitionReaderError(f"Unexpected response reading the step links of {process_guid}")
+        first = (graph.get(_FIRST_STEP_KEY) or {}).get("element")
+        name = ((first or {}).get("processStepProperties") or {}).get("qualifiedName") or ""
+        if first and not name:
+            raise SurveyDefinitionReaderError(f"Egeria did not name the first step of {process_guid}")
+        return graph.get(_LINKS_KEY) or [], name
 
     def reconcile_step_links(self, process_guid: str, survey_group: str, step_keys: list[str], dry_run: bool = False):
         """Delete stale/duplicate step-to-step link relationships against
