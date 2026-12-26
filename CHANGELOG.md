@@ -176,6 +176,8 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
   its name. Glossary term suggestions and data class matches say how many wait for review, with a link to Structure.
 - **Curate**: Structure says that choices are saved, and links to Publish. An archived schema that is included again asks for
   its Re-include beside Publish.
+- **Curate, Contents** (databases): Publish stays in view at the top, with a line that says when Egeria is still being
+  checked, when it is ready, or why it is off. An archived schema that you chose again is named there, with its Re-include.
 - **A page that could use up every database connection**, so that Resource Explorer had to be restarted (#1371).
 - **A database catalogued before it had a login**: saving its login, or publishing it again, now lets Egeria use it (#1382).
 - **Two databases with the same name on different servers** are no longer taken for one another when publishing (#1354).

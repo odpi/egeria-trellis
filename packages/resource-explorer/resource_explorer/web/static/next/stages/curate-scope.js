@@ -98,6 +98,29 @@ let pressing = null;
 let pressFailed = null;
 /** The panel on screen: `{ slug, host, sent(out), failed() }`. The press answers this one, not the one it was pressed on. */
 let livePanel = null;
+/** Per section: choices still being saved and read back. Publish and Re-include wait for them: a press would go out on
+ *  words that no longer match what is chosen. */
+const choicesSaving = new WeakMap();
+const HELD_WORDS = 'saving your choice…';
+/** Turns the panel's presses off while a choice is saved, and back on (only those it turned off). */
+function holdPresses(el) {
+  const host = el.querySelector('[data-scope-commit]');
+  if (!host) return;
+  const saving = !!choicesSaving.get(el);
+  host.querySelectorAll('[data-scope-commit-btn], [data-scope-reinclude-btn]').forEach((b) => {
+    if (saving && !b.disabled) { b.disabled = true; b.dataset.held = '1'; }
+    else if (!saving && b.dataset.held) { b.disabled = false; delete b.dataset.held; }
+  });
+  const said = host.querySelector('[data-scope-commit-held]');
+  const btn = host.querySelector('[data-scope-commit-btn]');
+  if (saving && !said && btn && btn.dataset.held) btn.insertAdjacentHTML('afterend', `<span data-scope-commit-held class="text-right text-caveat text-ink">${HELD_WORDS}</span>`);
+  else if (!saving && said) said.remove();
+}
+async function whileSaving(el, run) {
+  choicesSaving.set(el, (choicesSaving.get(el) || 0) + 1);
+  holdPresses(el);
+  try { return await run(); } finally { choicesSaving.set(el, choicesSaving.get(el) - 1); holdPresses(el); }
+}
 const livePanelFor = (slug) => (livePanel && livePanel.slug === slug && !stale(livePanel.host, slug) ? livePanel : null);
 /** How long between reads of a running commit's record (a test shortens it). */
 let commitPollMs = 2000;
@@ -770,7 +793,8 @@ export function scopeSectionHtml(view, me, status = '', open = scopeStartsOpen(v
   const line = open ? scopeHeaderText(view) : scopeCollapsedText(view);
   // The marker under the header is the commit's state, derived by the server from proof rows;
   // the "not yet cataloged" words exist only server-side, and only while no commit has left a row.
-  return `<div data-scope-saved-marker data-scope-commit-header data-scope-commit-header-state="${esc(((view.commit || {}).header || {}).state || 'unknown')}" class="mb-s1 text-provenance text-ink-muted">${esc(commitHeaderText(view))}</div>
+  return `${publishBarHtml(open)}
+    <div data-scope-saved-marker data-scope-commit-header data-scope-commit-header-state="${esc(((view.commit || {}).header || {}).state || 'unknown')}" class="mb-s1 text-provenance text-ink-muted">${esc(commitHeaderText(view))}</div>
     <div data-read-back-host>${readBackChipsHtml((view.commit || {}).read_back)}</div>
     <div data-endpoint-plan-host>${reanchorPlanHtml((view.commit || {}).endpoint, me)}</div>
     <div class="mb-s1 text-answer text-ink"><button type="button" data-scope-collapse aria-expanded="${open ? 'true' : 'false'}"
@@ -791,6 +815,107 @@ export function scopeSectionHtml(view, me, status = '', open = scopeStartsOpen(v
     ${lessOftenHtml(baseline)}
     </div>
     <div data-scope-status class="mt-s1 text-provenance text-ink-muted">${esc(status)}</div>`;
+}
+
+/** Publish, kept in view at the top of Contents (owner, 2026-12-25: the button was below the whole list and off while
+ *  Egeria was read, so it looked hidden or slow). It has no press or state of its own: `syncPublishBar` copies both from
+ *  the panel at the foot of the section, which stays the one place that decides. The -18px is the page's own padding
+ *  (p-s4), so nothing scrolls past above it. */
+export function publishBarHtml(open = true) {
+  return `<div data-publish-bar class="sticky z-10 mb-s2 flex flex-wrap items-start justify-between gap-s2 border-b border-rule bg-paper py-s1" style="top:-18px">
+      <div class="min-w-0 flex-1 text-caveat text-ink">
+        <span data-publish-bar-line role="status">${esc(open ? PUBLISH_BAR_CHECKING : PUBLISH_BAR_CLOSED)}</span>
+        <button type="button" data-publish-bar-jump hidden class="cursor-pointer bg-transparent p-0 text-accent-ink underline">see what it does</button>
+        <div data-publish-bar-reinclude></div>
+      </div>
+      <button type="button" data-publish-bar-btn ${open ? 'disabled' : ''} class="shrink-0 rounded-sm border border-accent bg-accent px-s3 py-[6px] text-resource font-semibold text-chrome ${open ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}">${open ? 'Publish' : PUBLISH_BAR_OPEN_WORD}</button>
+    </div>`;
+}
+/** After "Check what Publish would do", Publish stays off this long: with the check already read, the panel is drawn at once
+ *  and the second click of a double-click would land on Publish. */
+let barHoldMs = 900;
+export function setPublishBarHoldMs(ms) { barHoldMs = ms; }
+const PUBLISH_BAR_CHECKING = 'Checking in Egeria what Publish would do…';
+const PUBLISH_BAR_CLOSED = 'What Publish would do has not been checked yet';
+const PUBLISH_BAR_OPEN_WORD = 'Check what Publish would do';
+
+/** What the bar says and offers, read from the panel as it is drawn now. */
+export function publishBarState(el) {
+  const host = el.querySelector('[data-scope-commit]');
+  const text = (sel) => { const n = host && host.querySelector(sel); return n ? n.textContent.replace(/\s+/g, ' ').trim() : ''; };
+  const has = (sel) => !!(host && host.querySelector(sel));
+  const body = el.querySelector('[data-scope-body]');
+  // Closed comes first: a panel drawn earlier is still there, out of sight, and its Publish is not offered from here.
+  if (body && body.hidden) return { line: PUBLISH_BAR_CLOSED, button: PUBLISH_BAR_OPEN_WORD, off: false, opens: true, jump: false, reinclude: [] };
+  if (has('[data-scope-commit-error]')) return { line: 'Egeria could not be checked, so Publish is off', button: 'Publish', off: true, jump: true, reinclude: [] };
+  const btn = host && host.querySelector('[data-scope-commit-btn]');
+  if (!btn) return { line: PUBLISH_BAR_CHECKING, button: 'Publish', off: true, jump: false, reinclude: [] };
+  const loading = has('[data-scope-commit-loading]');
+  const line = text('[data-scope-commit-held]') || text('[data-scope-commit-refused]') || (has('[data-scope-commit-sent]') ? text('[data-scope-commit-sent]') : '')
+    || (loading && btn.textContent.trim() === 'Publish' ? PUBLISH_BAR_CHECKING : text('[data-scope-commit-why]')) || (btn.disabled ? btn.textContent.trim() : 'Ready to publish');
+  const reinclude = [...host.querySelectorAll('[data-scope-reinclude]')].map((row) => {
+    const b = row.querySelector('[data-scope-reinclude-btn]');
+    const cueEl = row.querySelector('[data-cue]');
+    const database = row.dataset.node === 'database';
+    const name = row.dataset.scopeReinclude || 'the database';
+    // An archived schema is left out of the press; an archived database stops it (everything hangs under it).
+    const words = database ? 'The database is archived in Egeria, so Publish is off until you re-include it.' : `${name} is archived in Egeria, so Publish leaves it out.`;
+    return { name, words, off: !b || b.disabled, title: (cueEl && cueEl.getAttribute('title')) || '' };
+  });
+  return { line, button: btn.textContent.trim(), off: btn.disabled || !!el._publishBarHeld, jump: !loading, reinclude };
+}
+
+/** Copies the panel's state to the bar, in place: focus stays on the button, and the line is written only when it changes
+ *  (it is read aloud). */
+function syncPublishBar(el) {
+  const bar = el.querySelector('[data-publish-bar]');
+  if (!bar) return;
+  const s = publishBarState(el);
+  const put = (n, words) => { if (n.textContent !== words) n.textContent = words; };
+  put(bar.querySelector('[data-publish-bar-line]'), s.line);
+  const btn = bar.querySelector('[data-publish-bar-btn]');
+  put(btn, s.button);
+  btn.disabled = !!s.off;
+  btn.classList.toggle('cursor-not-allowed', !!s.off);
+  btn.classList.toggle('opacity-50', !!s.off);
+  btn.classList.toggle('cursor-pointer', !s.off);
+  bar.querySelector('[data-publish-bar-jump]').hidden = !s.jump;
+  const box = bar.querySelector('[data-publish-bar-reinclude]');
+  const html = s.reinclude.map((r) => `<div data-publish-bar-archived="${esc(r.name)}">${esc(r.words)}
+          <button type="button" data-publish-bar-reinclude-btn="${esc(r.name)}" title="${esc(r.title)}" ${r.off ? 'disabled' : ''} class="bg-transparent p-0 ${r.off ? 'text-ink-muted opacity-60' : 'cursor-pointer text-accent-ink underline'}">Re-include ${esc(r.name)}</button></div>`).join('');
+  if (box.dataset.drawn !== html) { box.innerHTML = html; box.dataset.drawn = html; }
+}
+
+/** The bar follows the panel by watching it, so no path that redraws the panel has to remember the bar. Its presses are
+ *  the panel's own buttons. */
+function bindPublishBar(el) {
+  const bar = el.querySelector('[data-publish-bar]');
+  const host = el.querySelector('[data-scope-commit]');
+  if (!bar || !host) return;
+  bar.addEventListener('click', (ev) => {
+    const again = ev.target.closest('[data-publish-bar-reinclude-btn]');
+    if (again) {
+      const row = [...host.querySelectorAll('[data-scope-reinclude]')].find((n) => (n.dataset.scopeReinclude || 'the database') === again.dataset.publishBarReincludeBtn);
+      const b = row && row.querySelector('[data-scope-reinclude-btn]');
+      if (b) b.click();
+    } else if (ev.target.closest('[data-publish-bar-jump]')) {
+      if (host.scrollIntoView) host.scrollIntoView({ block: 'center' });
+    } else if (ev.target.closest('[data-publish-bar-btn]')) {
+      if (publishBarState(el).opens) {
+        el._publishBarHeld = true;
+        setTimeout(() => { el._publishBarHeld = false; if (el.isConnected) syncPublishBar(el); }, barHoldMs);
+        el.querySelector('[data-scope-collapse]').click();
+        syncPublishBar(el);
+      } else if (!el._publishBarHeld && !(ev.detail > 1)) {
+        const b = host.querySelector('[data-scope-commit-btn]');
+        if (b) b.click();
+      }
+    }
+  });
+  const Observer = el.ownerDocument.defaultView.MutationObserver;
+  new Observer(() => syncPublishBar(el)).observe(host, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['disabled'] });
+  new Observer(() => syncPublishBar(el)).observe(el.querySelector('[data-scope-body]'), { attributes: true, attributeFilter: ['hidden'] });
+  syncPublishBar(el);
 }
 
 /** T71-6 S4: the folded "less often" line at the end of the scope section. It holds "Start a new baseline" (when there
@@ -1293,6 +1418,7 @@ async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshSco
   livePanel = { slug, host, sent: showSent, failed: () => { showIdle(); showFailed(); } };
   /** The press: the Publish button, or a Re-include control (S19) that sends the same press with its confirmation. */
   const press = async (trigger, confirm = []) => {
+    if (choicesSaving.get(el)) return;                          // the panel says "saving your choice…"
     if (pressing && pressing.slug === slug) return;        // its panel already says "sending…"
     const refreshNow = host.querySelector('[data-scope-refresh-now]').checked;
     const surveyAgain = !!host.querySelector('[data-scope-survey-again]:checked');
@@ -1331,6 +1457,7 @@ async function loadCommitPanel(el, slug, me, redraw, declared = true, refreshSco
   else showFailed();
   if (commitUi && commitUi.slug === slug && commitUi.polling && !commitUi.resumed) holdReinclude();
   if (btn) btn.addEventListener('click', () => press(btn));
+  holdPresses(el);                                         // drawn while a choice is still being saved
   host.querySelectorAll('[data-scope-reinclude-btn]').forEach((rbtn) => rbtn.addEventListener('click', () => press(rbtn, [{
     node: rbtn.getAttribute('data-node'), name: rbtn.getAttribute('data-name') || '', archived_guid: rbtn.getAttribute('data-archived-guid'),
   }])));
@@ -1401,6 +1528,7 @@ function paintScope(el, slug, status, view) {
   // A commit still running (or just finished) is what a reload must put in front of the person: open the section for it.
   if (!sectionOpen && resumed && resumed.slug === slug && resumeMode(resumed.latest) === 'full') sectionOpen = true;
   el.innerHTML = scopeSectionHtml(view, me, status, sectionOpen);
+  bindPublishBar(el);
   const fold = el.querySelector('[data-scope-collapse]');
   if (fold) fold.addEventListener('click', () => {
     sectionOpen = !sectionOpen;
@@ -1501,7 +1629,8 @@ function paintScope(el, slug, status, view) {
   // `rowKey` names the one row the press was on: it changes at once, is ignored if pressed again
   // while its write is out, flashes briefly when the server has taken it, and is rolled back with
   // "not saved" when it has not.
-  const afterWrite = async (write, what, verify, spent = false, rowKey = '', want = null) => {
+  const afterWrite = (...args) => whileSaving(el, () => writeThenRead(...args));
+  const writeThenRead = async (write, what, verify, spent = false, rowKey = '', want = null) => {
     let before = null;
     if (rowKey) {
       if (pendingRows.has(rowKey)) return;                 // already out: a second press is ignored

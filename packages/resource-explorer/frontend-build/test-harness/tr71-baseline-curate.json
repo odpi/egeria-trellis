@@ -163,9 +163,9 @@
     },
     "contents": {
      "folded": {
-      "controls": 3,
+      "controls": 4,
       "by_type": {
-       "button": 3,
+       "button": 4,
        "input": 0,
        "select": 0,
        "textarea": 0,
@@ -176,13 +176,14 @@
       "names": [
        "curate-summary-goto",
        "curate-summary-goto",
+       "publish-bar-btn",
        "scope-collapse"
       ]
      },
      "opened": {
-      "controls": 33,
+      "controls": 35,
       "by_type": {
-       "button": 22,
+       "button": 24,
        "input": 10,
        "select": 0,
        "textarea": 0,
@@ -311,7 +312,7 @@
   },
   "database": {
    "describe": 5,
-   "contents": 3,
+   "contents": 4,
    "structure": 5
   },
   "file_system": {
@@ -509,9 +510,9 @@
      },
      "contents": {
       "folded": {
-       "controls": 3,
+       "controls": 4,
        "by_type": {
-        "button": 3,
+        "button": 4,
         "input": 0,
         "select": 0,
         "textarea": 0,
@@ -522,13 +523,14 @@
        "names": [
         "curate-summary-goto",
         "curate-summary-goto",
+        "publish-bar-btn",
         "scope-collapse"
        ]
       },
       "opened": {
-       "controls": 69,
+       "controls": 71,
        "by_type": {
-        "button": 47,
+        "button": 49,
         "input": 17,
         "select": 0,
         "textarea": 0,
@@ -658,7 +660,7 @@
    },
    "database": {
     "describe": 5,
-    "contents": 3,
+    "contents": 4,
     "structure": 4
    },
    "file_system": {
