@@ -38,6 +38,8 @@ export const LAYOUT_WORDS = {
   noneChosen: 'no layout profile chosen',
   // S8e: a stage page's fold over the full list, and the line above it.
   chooseFold: 'Choose layouts…',
+  browse: 'Browse all layouts',
+  browseHelp: "Opens the Egeria Portal's list: the layouts that come with pyegeria and those published in Egeria. It changes nothing here.",
   chosenAre: (names) => `chosen: ${names.join(', ')}`,
   unsaved: (n) => `${n} selected · not saved yet`,
   signInToSave: 'Save is off: sign in to save a choice',
@@ -158,6 +160,12 @@ export function profilesDirHtml(dir) {
   return `<div data-fs-layout-dir="${esc(dir.state || '')}" class="mt-[2px] text-provenance ${DIR_WARN.has(dir.state) ? 'text-state-warn' : 'text-ink-muted'}">${esc(dir.words)}</div>`;
 }
 
+/** The Portal's list of every layout, when the install has said where its Portal is. */
+export function browseLayoutsHtml(url) {
+  if (!url) return '';
+  return `<div class="mt-[2px] text-caveat"><a data-fs-layout-browse href="${esc(url)}" target="_blank" rel="noopener" title="${esc(LAYOUT_WORDS.browseHelp)}" class="text-accent-ink underline">${esc(LAYOUT_WORDS.browse)}</a></div>`;
+}
+
 const ruleHtml = (r) => `<div class="ml-s3" data-fs-layout-rule="${esc(r.rule_id)}">
     <span class="text-ink">${esc(r.rule_id)}</span> <span class="text-ink-muted">· ${esc(r.kind)} · ${esc(r.status)} · ${num(r.count)}</span>${
   (r.examples || []).length ? `<div class="ml-s3 text-provenance text-ink-muted">${(r.examples || []).map((e) => esc(e)).join(' · ')}${r.more ? ` · ${esc(LAYOUT_WORDS.more(r.more))}` : ''}</div>` : ''}</div>`;
@@ -276,6 +284,7 @@ export function layoutBodyHtml(ui) {
     ${ui.foldList ? `${none ? '' : `<div data-fs-layout-chosen class="mt-s2 text-caveat text-ink">${esc(chosenWords(data))}</div>`}
     <details data-fs-layout-choose class="mt-[2px]"><summary class="cursor-pointer text-provenance text-ink-muted">${esc(W.chooseFold)}</summary>` : ''}
     <div class="mt-s2 text-caveat text-ink">${esc(W.choose(LAYOUT_PROFILE_CAP))}</div>
+    ${browseLayoutsHtml(data.browse_url)}
     ${profilesDirHtml(data.profiles_dir)}
     ${profileListHtml(data, draft, signedIn)}${ui.foldList ? '</details>' : ''}
     <div class="mt-s2 flex flex-wrap items-baseline gap-s2">

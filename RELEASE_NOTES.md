@@ -8,10 +8,10 @@ This release makes Resource Explorer calmer to use and clearer about what it kno
 * **You can ask of open data** whether you may use it, whether it is kept up to date, and what it really covers.
 * **It says what is missing.** "Not measured", "not run" and "none found" are different answers, and now look different.
 
-Both Resource Explorer and Egeria Advisor remain a **Tech Preview**: they are changing quickly, and your feedback shapes
-where they go next. Trellis Studio is still an emerging preview.
+All of Trellis is a **Tech Preview**: Resource Explorer, Egeria Advisor and Trellis Studio. They are changing quickly, and
+your feedback shapes where they go next.
 
-This release needs **Egeria 6.4** and **pyegeria 6.3.18 or later**. If you are on Egeria 6.3, upgrade Egeria first. For the changes to the Egeria platform itself,
+This release needs **Egeria 6.4** and ships with **pyegeria 6.3.19**. If you are on Egeria 6.3, upgrade Egeria first. For the changes to the Egeria platform itself,
 see the [Egeria release notes](https://egeria-project.org/release-notes/latest/). Please read the
 [upgrade notes](#upgrade-notes) before you upgrade.
 
@@ -50,6 +50,8 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
   down.
 - **Publish a layout to Egeria** and Egeria's own folder survey checks the folder against it too. Resource Explorer shows
   what Egeria found, next to its own check of the profile you chose.
+- **Browse all layouts** opens the Egeria Portal's list of layouts from the place where you choose one, when an
+  administrator has set the Portal's address.
 - **Folders that deserve to be resources of their own** are suggested, and one press makes them so.
 - **Where Egeria can't read a folder**, Resource Explorer's own layout check can go to Egeria instead: a summary, or the
   problems with their paths.
@@ -121,12 +123,14 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
   Egeria, and the older ones don't have the new steps: Glossary Term Suggestions doesn't run with the Analysis survey, and
   the Database Discovery survey isn't offered. Run `resource-explorer repair update-surveys --check` to see what is
   missing, then the same command without `--check`. Until then, each survey says which steps it leaves out.
-- **pyegeria 6.3.18 or later is required** by Resource Explorer, Egeria Advisor and Studio. Run `uv sync` from the
-  workspace root.
+- **pyegeria 6.3.19 is the version this release ships with**, for Resource Explorer, Egeria Advisor and Studio. Older
+  versions don't work with it. Run `uv sync` from the workspace root.
 - **Publish Lakehouse and BIDS layouts again** if you published them with an earlier pyegeria. On the file system's
   Assessment page, under Layout profiles, press Publish to Egeria, then run Egeria's folder survey. Until you do, Egeria
   goes on checking the older layout. The older Lakehouse layout reports problems that aren't there, and the older BIDS
   layout misses real ones, because it checks only the files the top folder must have.
+- **Publish a layout of your own again** if it requires a folder that has a pattern under `path_grammar` but isn't in any
+  `allowed_only` list. Earlier versions of pyegeria published that folder as a file, so Egeria reported it as missing.
 - **Give administrators and curators their groups in Egeria.** Resource Explorer no longer takes a role from the Portal.
   Add people to the security groups `ResourceExplorerAdmins` and `ResourceExplorerCurators`; everyone else is a user. The
   role is read at sign-in, so people who are signed in must sign in again.

@@ -746,3 +746,24 @@ def test_a_profile_of_your_own_is_described_by_its_own_description_line():
     mine = P(profile_id="delivery-folder", applies_to="any", description="Supplier deliveries: one folder per month.")
     assert lpc.words_for(mine) == "Supplier deliveries: one folder per month."
     assert lpc.words_for(P(profile_id="delivery-folder", applies_to="any", description="")) == "applies to any"
+
+
+def test_browse_all_layouts_needs_a_portal_address_someone_set(api, monkeypatch):
+    from types import SimpleNamespace
+
+    from resource_explorer import config
+    from resource_explorer.web.routes import filesystems as routes
+
+    client, headers = api
+    assert "browse_url" in client.get(f"/api/filesystems/{SLUG}/layout-profiles", headers=headers).json()
+
+    def with_portal(url, fields_set):
+        monkeypatch.setattr(config, "get_config",
+                            lambda: SimpleNamespace(egeria=SimpleNamespace(portal_url=url, model_fields_set=fields_set)))
+
+    with_portal("https://portal.example/", {"portal_url"})
+    assert routes._all_layouts_url() == "https://portal.example/tech-catalog?view=layouts#data-assets"
+    with_portal("http://localhost:8885", set())
+    assert routes._all_layouts_url() == "", "the default address is this machine's own"
+    with_portal("", {"portal_url"})
+    assert routes._all_layouts_url() == ""

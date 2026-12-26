@@ -1,5 +1,7 @@
 # Egeria-Trellis
 
+**All of Trellis is a Tech Preview.** It is changing quickly, and your feedback shapes where it goes next.
+
 Egeria-Trellis is a `uv` workspace monorepo consolidating two sibling Egeria tools that were
 previously developed as separate repositories:
 

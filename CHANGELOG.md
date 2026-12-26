@@ -8,7 +8,7 @@ Egeria release they ship with. Pull requests are `#N` in this repository.
 
 ## [6.4] - not yet released
 
-Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Preview. See
+Released with Egeria 6.4 and pyegeria 6.3.19. All of Trellis is a Tech Preview. See
 [RELEASE_NOTES.md](RELEASE_NOTES.md) for the narrative, the known issues and the upgrade notes.
 
 ### Added
@@ -130,7 +130,7 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
   your own rating and notes. The page lists them before the press, and says afterwards what went and what didn't.
 - **`POST /api/databases/{slug}/publish` is retired** and answers 410. Use `POST /api/catalogue-scope/{slug}/commit`, which
   publishes with the database's stored login.
-- **pyegeria 6.3.18 or later is required** (#1147, #1150, #1161, #1185, #1215, #1280, #1288, #1295, #1298).
+- **pyegeria 6.3.19 or later is required** (#1147, #1150, #1161, #1185, #1215, #1280, #1288, #1295, #1298).
 - **Roles in Resource Explorer come from Egeria.** Members of the security groups `ResourceExplorerAdmins` and
   `ResourceExplorerCurators` are admins and curators; everyone else is a user (#1271, #1274).
 - **A GitHub repository is published as a source control library** on a GitHub platform, no longer as a plain asset, and is

@@ -161,9 +161,9 @@ can answer, it says which survey would. Part 8 shows how.
   nothing. The other means nobody has looked.
 - Every answer can show where it came from.
 
-## Still experimental, and growing
+## A Tech Preview, and growing
 
-Resource Explorer is experimental. It is changing in response to what its users ask for, so screens and surveys
+Resource Explorer is a Tech Preview. It is changing in response to what its users ask for, so screens and surveys
 change from release to release. Some things are marked as not built yet. Your feedback shapes what comes next: use the
 **Feedback** button at the bottom right of every screen.
 

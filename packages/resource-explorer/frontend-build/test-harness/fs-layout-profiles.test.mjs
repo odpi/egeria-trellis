@@ -118,6 +118,20 @@ test('the section sits above "Derived from the walk" and lists the profiles with
   assert.match(text(sec.querySelector('[data-fs-layout]')), /No file is opened and no content is read/);
 });
 
+test('"Browse all layouts" opens the Portal page in a new tab, and is absent when no Portal address was set', async () => {
+  const url = 'https://portal.example/tech-catalog?view=layouts#data-assets';
+  const { host } = await setUp({ layouts: [{ ...DATA(), browse_url: url }] });
+  const a = open(host).querySelector('[data-fs-layout-browse]');
+  assert.equal(text(a), 'Browse all layouts');
+  assert.equal(a.getAttribute('href'), url);
+  assert.equal(a.getAttribute('target'), '_blank');
+  assert.equal(a.getAttribute('rel'), 'noopener');
+  for (const none of ['', undefined]) {
+    const { host: other } = await setUp({ layouts: [{ ...DATA(), browse_url: none }] });
+    assert.equal(open(other).querySelector('[data-fs-layout-browse]'), null);
+  }
+});
+
 test('Save sends exactly the ticked ids; nothing is saved by ticking; a saved choice is re-read', async () => {
   const { host, calls } = await setUp({ layouts: [DATA([]), DATA(['alpha-sweep', 'gamma-repo'], '2026-12-02T10:00:00')] });
   open(host);

@@ -9,7 +9,7 @@ requires-python = ">=3.12,<4.0"
 # The recognizer is pyegeria.layout (pyegeria 6.3.11 and later); this package keeps the old import paths. It still never
 # imports Resource Explorer, a server or a database.
 dependencies = [
-    "pyegeria>=6.3.18",
+    "pyegeria>=6.3.19",
     "pyyaml>=6.0.2",
 ]
 

@@ -44,7 +44,10 @@ def test_shipped_dir_is_pyegerias_and_its_profiles_load():
     from trellis_layout.recognizer import layout_profile
     assert layout_profile.SHIPPED_DIR == SHIPPED_DIR and SHIPPED_DIR.is_dir()
     entries = layout_profile.shipped_profiles()
-    assert len(entries) == 13 and all(e.ok for e in entries), [(e.profile_id, e.error) for e in entries if not e.ok]
+    assert entries and all(e.ok for e in entries), [(e.profile_id, e.error) for e in entries if not e.ok]
+    ids = {e.profile_id for e in entries}
+    # Every file is listed, however many pyegeria ships; ectd-submission came with 6.3.19, this package's floor.
+    assert len(ids) == len(entries) == len(list(SHIPPED_DIR.glob("*.yaml"))) and "ectd-submission" in ids, sorted(ids)
     assert not list((TREE / "profiles").glob("*.yaml")), "no second copy of the shipped profiles in trellis"
 
 
