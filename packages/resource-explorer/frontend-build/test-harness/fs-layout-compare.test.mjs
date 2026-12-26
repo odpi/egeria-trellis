@@ -31,7 +31,7 @@ const EGERIA_FORMULA = "Egeria: (checks - violations) * 100 // checks, a check b
 const RESULT = {
   state: 'compared', compared: true, report_guid: 'rep-1', counts: { agree: 2, known_gap: 1, disagreement: 1 },
   agree: [
-    { finding_id: 'f1', violationType: 'MISSING_REQUIRED', offendingPath: 'campaign=x', resource_explorer: {}, egeria: {} },
+    { finding_id: 'f1', violationType: 'MISSING_REQUIRED', offendingPath: 'campaign=x', resource_explorer: {}, egeria: { expectedPattern: 'kpis.json' } },
     { finding_id: 'f2', violationType: 'UNEXPECTED_DIRECTORY', offendingPath: 'campaign=x/dp_7_bad', resource_explorer: {}, egeria: {},
       hint: { hint: 'misnamed', looks_like: 'PG-dp-any' } }],
   known_gap: [{ gap: 5, owner: 'the project owner, then Egeria', path: 'campaign=x/notes.bin', kind: 'content-type', status: 'mismatch' }],
@@ -113,8 +113,8 @@ test('a stored comparison: as of when it ran, counts with the lists on demand, b
   assert.match(counts.disagreement, /^Disagreement 1 · show 1$/);
   for (const d of a.querySelectorAll('details[data-fs-compare-count]')) assert.equal(d.open, false, 'the lists are on demand');
   const agree = [...a.querySelectorAll('[data-fs-compare-list="agree"] li')].map(text);
-  assert.deepEqual(agree, ['campaign=x · MISSING_REQUIRED', 'campaign=x/dp_7_bad · UNEXPECTED_DIRECTORY · looks like a misnamed PG-dp-any']);
-  assert.match(text(a.querySelector('[data-fs-compare-list="disagreement"]')), /campaign=x\/stray\.txt · UNEXPECTED_FILE · Egeria only/);
+  assert.deepEqual(agree, ['campaign=x/kpis.json · missing', 'campaign=x/dp_7_bad · unexpected folder · looks like a misnamed PG-dp-any']);
+  assert.match(text(a.querySelector('[data-fs-compare-list="disagreement"]')), /campaign=x\/stray\.txt · unexpected file · Egeria only/);
   assert.match(text(a.querySelector('[data-fs-compare-list="known_gap"]')), /campaign=x\/notes\.bin · content-type · gap 5 · the project owner, then Egeria/);
   const eg = text(a.querySelector('[data-fs-compare-score="egeria"]'));
   const re = text(a.querySelector('[data-fs-compare-score="resource_explorer"]'));
@@ -227,7 +227,7 @@ test("what only Egeria reports is listed apart from Agree, by its reason", async
     egeria_only: [only('x/a=1', 'incomplete'), only('x/a=2', 'incomplete'), only('x/run.log', 'hidden')] };
   const { host } = await setUp(CMP([{ ...STORED, counts: result.counts, result }]));
   const line = (why) => host.querySelector(`[data-fs-compare-count="egeria_only_${why}"]`);
-  assert.match(text(line('incomplete')), /^Only Egeria reports this: the published layout is incomplete 2 · show 2\s?x\/a=1 · UNEXPECTED_DIRECTORY\s?x\/a=2 · UNEXPECTED_DIRECTORY$/);
+  assert.match(text(line('incomplete')), /^Only Egeria reports this: the published layout is incomplete 2 · show 2\s?x\/a=1 · unexpected folder\s?x\/a=2 · unexpected folder$/);
   assert.match(text(line('hidden')), /^Only Egeria reports this: this layout tells Resource Explorer to leave it out 1 · show 1/);
   assert.match(text(host.querySelector('[data-fs-compare-count="agree"]')), /^Agree 2 /);
 });
@@ -314,11 +314,11 @@ test('a specification survey with violations: Egeria alone, every kind counted, 
   assert.equal(text(a.querySelector('[data-fs-compare-spec-layout]')), 'checked against DataFolderLayoutSpecification::alpha-sweep::1.0');
   const kinds = [...a.querySelectorAll('[data-fs-compare-spec-type]')].map((li) => [li.dataset.fsCompareSpecType, text(li)]);
   assert.equal(kinds.length, 8, 'all eight kinds, 0 included');
-  assert.deepEqual(kinds.find(([k]) => k === 'MISNAMED'), ['MISNAMED', 'MISNAMED · 1']);
-  assert.deepEqual(kinds.find(([k]) => k === 'TOO_MANY'), ['TOO_MANY', 'TOO_MANY · 0']);
+  assert.deepEqual(kinds.find(([k]) => k === 'MISNAMED'), ['MISNAMED', 'misnamed · 1']);
+  assert.deepEqual(kinds.find(([k]) => k === 'TOO_MANY'), ['TOO_MANY', 'more of these than the layout allows · 0']);
   const listed = [...a.querySelectorAll('[data-fs-compare-list="egeria_findings"] li')].map(text);
-  assert.deepEqual(listed, ['campaign=x/run-7.dat · MISNAMED · rule alpha-sweep:names',
-    'campaign=x/params.json · MISSING_CONTENT_FIELD · rule alpha-sweep:fields']);
+  assert.deepEqual(listed, ['campaign=x/run-7.dat · misnamed · rule alpha-sweep:names',
+    'campaign=x/params.json · a required field is missing in the file · rule alpha-sweep:fields']);
   assert.equal(text(a.querySelector('[data-fs-compare-words]')), SPEC_WORDS);
   assert.doesNotMatch(text(a), /Agree|Disagreement|parity score/, 'nothing was compared');
   assert.deepEqual(writes(), []);
@@ -351,7 +351,7 @@ test('150 violations with 100 listed: the total is 150, and the kinds are of the
   assert.match(text(a.querySelector('[data-fs-compare-spec-verdict="violations"]')), /^Egeria: 150 violations/);
   assert.match(text(a.querySelector('[data-fs-compare-listed-of]')), /first 100 of its 150 violations/);
   assert.equal(text(a.querySelector('[data-fs-compare-spec-types] summary')), 'By kind, of the first 100 listed');
-  assert.deepEqual([...a.querySelectorAll('[data-fs-compare-spec-type]')].map(text), [`${KINDS[0]} · 50`, `${KINDS[1]} · 50`], 'no kind reads 0');
+  assert.deepEqual([...a.querySelectorAll('[data-fs-compare-spec-type]')].map(text), ['missing · 50', 'unexpected file · 50'], 'no kind reads 0');
 });
 
 test('40 violations with none listed never reads as conforms or as none found', async () => {
@@ -377,7 +377,7 @@ test('a comparison with a cut-short list draws what is not in it apart from Disa
   const { host } = await setUp(CMP([{ ...STORED, counts: result.counts, result }]));
   const a = row(host, 'alpha-sweep');
   assert.match(text(a.querySelector('[data-fs-compare-listed-of]')), /first 100 of its 150/);
-  assert.equal(text(a.querySelector('[data-fs-compare-list="not_listed"] li')), 'late.dat · UNEXPECTED_FILE');
+  assert.equal(text(a.querySelector('[data-fs-compare-list="not_listed"] li')), 'late.dat · unexpected file');
   assert.doesNotMatch(text(a.querySelector('[data-fs-compare-count="disagreement"]')), /late\.dat/);
 });
 
@@ -439,10 +439,10 @@ test('a compared specification survey: both sides, what Egeria checked and did n
   const a = row(host, 'alpha-sweep');
   assert.equal(a.dataset.fsCompareState, 'compared');
   const list = (k) => [...a.querySelectorAll(`[data-fs-compare-list="${k}"] li`)].map(text);
-  assert.deepEqual(list('agree'), ['run-7 · MISNAMED · a rule of base-study']);
-  assert.deepEqual(list('disagreement'), ['x.txt · UNEXPECTED_FILE · Egeria only', 'run-8/out.csv · missing · Resource Explorer only · rule RQ-out']);
-  assert.deepEqual(list('egeria_only_hidden'), ['build/y · UNEXPECTED_FILE']);
-  assert.deepEqual(list('egeria_only_content'), ['p.json · MISSING_CONTENT_FIELD']);
+  assert.deepEqual(list('agree'), ['run-7 · misnamed · a rule of base-study']);
+  assert.deepEqual(list('disagreement'), ['x.txt · unexpected file · Egeria only', 'run-8/out.csv · missing · Resource Explorer only · rule RQ-out']);
+  assert.deepEqual(list('egeria_only_hidden'), ['build/y · unexpected file']);
+  assert.deepEqual(list('egeria_only_content'), ['p.json · a required field is missing in the file']);
   assert.deepEqual(list('known_gap'), ['run-9/deck · missing · rule RQ-deck · Egeria will not check RQ-deck: a reason']);
   assert.match(text(a.querySelector('[data-fs-compare-score="egeria"]')), /^Egeria's score 100 \(4 checked, 0 not checked, 3 violations\)/);
   assert.equal(a.querySelector('[data-fs-compare-score="resource_explorer"]'), null, 'there is no parity score to give');
@@ -457,4 +457,31 @@ test('a specification survey of a changed folder says to survey again; one whose
   assert.match(text(row(host, 'alpha-sweep').querySelector('[data-fs-compare-run-survey]')), /^Run Egeria's folder survey/);
   ({ host } = await setUp(CMP([specRow([])])));
   assert.equal(row(host, 'alpha-sweep').querySelector('[data-fs-compare-run-survey]'), null);
+});
+
+test('a missing item is named: at the top, in a subfolder, by a pattern, and when no name was recorded', async () => {
+  const missing = (offendingPath, egeria, resource_explorer = null) => ({ finding_id: `${offendingPath}${JSON.stringify(egeria)}`, violationType: 'MISSING_REQUIRED', offendingPath, egeria, resource_explorer });
+  const agree = [missing('', { expectedPattern: 'README' }, { path: 'README', status: 'missing' }),
+    missing('sub-01', { expectedPattern: 'anat/' }, { path: 'sub-01/anat/scan.nii', status: 'missing' }),
+    missing('', { expectedPattern: 'sub-{sub:(?!x)[a-z]{2}\\}}_{ses:[0-9]+}/' }),
+    missing('', {}, { path: 'CHANGES', status: 'missing' }),
+    missing('', {}), missing('sub-02', {}),
+    { finding_id: 'm', violationType: 'TOO_MANY', offendingPath: '', egeria: {}, resource_explorer: null },
+    { finding_id: 'n', violationType: 'A_NEW_KIND', offendingPath: 'a.txt', egeria: {}, resource_explorer: null }];
+  const { host } = await setUp(CMP([{ ...STORED, result: { ...RESULT, agree } }]));
+  assert.deepEqual([...row(host, 'alpha-sweep').querySelectorAll('[data-fs-compare-list="agree"] li')].map(text), [
+    'README · missing', 'sub-01/anat/ · missing', 'sub-{sub}_{ses}/ · missing', 'CHANGES · missing',
+    'this folder · something required is missing here; its name was not recorded',
+    'sub-02 · something required is missing here; its name was not recorded',
+    'this folder · more of these than the layout allows', 'a.txt · A_NEW_KIND']);
+});
+
+test("Egeria's findings on their own name a missing item too", async () => {
+  const { host } = await setUp(CMP([specRow([{ violationType: 'MISSING_REQUIRED', offendingPath: '', expectedPattern: 'participants.tsv', ruleId: 'alpha-sweep:need' }])]));
+  assert.equal(text(row(host, 'alpha-sweep').querySelector('[data-fs-compare-list="egeria_findings"] li')), 'participants.tsv · missing · rule alpha-sweep:need');
+});
+
+test('every kind Egeria has is shown in words', async () => {
+  const { COMPARE_WORDS } = await import('/static/next/fs-layout-profiles.js');
+  for (const k of KINDS) assert.ok(COMPARE_WORDS.kinds[k], k);
 });

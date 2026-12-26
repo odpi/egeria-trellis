@@ -167,6 +167,7 @@ Released with Egeria 6.4 and pyegeria 6.3.19. All of Trellis is a Tech Preview. 
 
 ### Fixed
 
+- **Compare with Egeria** names each missing file or folder, and says what is wrong in words rather than Egeria's codes.
 - **Surveys in an Egeria that kept its data through an upgrade can be updated**: `resource-explorer repair update-surveys`
   sends only what is missing. Until then, a survey and its run say which steps Egeria's copy doesn't have; before, the page
   listed nine steps and the run said "8 steps: all ran".
