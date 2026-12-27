@@ -1172,23 +1172,57 @@ DATABASE_ANNOTATION_TYPE = "Capture Database Measurements"
 _QN_NAME = re.compile(rf"^Annotation::[^:]*::(?P<name>.+)::(?:{TYPE_PREFIX_PATTERN})?{UUID_PATTERN}$", re.IGNORECASE)
 
 
-def discovered_database_names(annotations: list[dict]) -> list[str]:
-    """The database names a server survey's report holds, exactly as Egeria reported them: the
-    `Database Name` resource property of each database-measurements annotation, else the name inside
-    its qualifiedName. Nothing is inferred from other annotation types."""
-    names: list[str] = []
+#: Egeria's `Access Status` values for a database its survey has a result for (6.4, `DatabaseAccessStatus`), each with
+#: the words added beside the database. A report from an older Egeria has no status: that is a result, as it always was.
+SURVEYED_NOTES = {
+    "": "",
+    "Surveyed": "",
+    "Partially Surveyed": "partly surveyed: some of its information could not be read",
+    "Measured": "measured as a whole only: its schemas were not surveyed",
+}
+#: The values for a database the survey reports but could not survey, in plain words.
+NOT_SURVEYED_WORDS = {
+    "No Access": "the login the survey used can't open it",
+    "Not Open": "it isn't accepting connections",
+    "Failed": "the survey of it failed",
+}
+
+
+def _annotated_database(a: dict) -> tuple[str, str]:
+    """`(database name, Access Status)` of one database-measurements annotation, exactly as Egeria reported them: the
+    `Database Name` resource property, else the name inside its qualifiedName. Either is "" when it is not there."""
+    detail = a.get("detail") or {}
+    props = detail.get("resource_properties") or {}
+    name = props.get("Database Name") or props.get("databaseName") or ""
+    if not name:
+        m = _QN_NAME.match(str(detail.get("qualified_name") or ""))
+        name = m.group("name") if m else ""
+    return name, str(props.get("Access Status") or props.get("accessStatus") or "").strip()
+
+
+def database_statuses(annotations: list[dict]) -> dict[str, str]:
+    """{database name: Access Status} for the databases a server survey's report holds. Nothing is inferred from other
+    annotation types. When a database is reported twice, a status that is not a result wins: a survey that failed part of
+    the way through is never shown as a result."""
+    out: dict[str, str] = {}
     for a in annotations:
         if a.get("annotation_type") != DATABASE_ANNOTATION_TYPE:
             continue
-        detail = a.get("detail") or {}
-        props = detail.get("resource_properties") or {}
-        name = props.get("Database Name") or props.get("databaseName") or ""
-        if not name:
-            m = _QN_NAME.match(str(detail.get("qualified_name") or ""))
-            name = m.group("name") if m else ""
-        if name and name not in names:
-            names.append(name)
-    return names
+        name, status = _annotated_database(a)
+        if name and (name not in out or status not in SURVEYED_NOTES):
+            out[name] = status
+    return out
+
+
+def discovered_database_names(annotations: list[dict]) -> list[str]:
+    """The databases a server survey's report has a result for. One it reports but could not survey (or with a status
+    RE does not know) is not a result."""
+    return [name for name, status in database_statuses(annotations).items() if status in SURVEYED_NOTES]
+
+
+def not_surveyed_words(status: str) -> str:
+    """Why Egeria has no result for a database, in plain words; a status RE does not know is shown as Egeria wrote it."""
+    return NOT_SURVEYED_WORDS.get(status) or f'Egeria says "{status}"'
 
 
 def _registered_on_server(registry, entity) -> dict:
@@ -1202,14 +1236,18 @@ def discovered_databases(registry, entity, server_run: dict | None) -> list[dict
     """For the newest complete server survey of this database's server: each database Egeria
     reported, whether RE has it registered under that server, and whether Egeria has an asset for
     it. `state`: `cataloged` (RE's pointer is stored), `found` (Egeria reported it; no asset yet --
-    "found, not yet cataloged"), and `re_slug` empty when RE has no such registered database."""
+    "found, not yet cataloged"), and `re_slug` empty when RE has no such registered database. `note`
+    says when Egeria surveyed only part of it. A database Egeria could not survey is not listed here:
+    `databases_without_result` accounts for it."""
     report = (server_run or {}).get("survey_report_guid") or ""
     if not report:
         return []
-    names = discovered_database_names(registry.query_native_survey_annotations(report))
+    statuses = database_statuses(registry.query_native_survey_annotations(report))
     by_name = _registered_on_server(registry, entity)
     out = []
-    for name in names:
+    for name, status in statuses.items():
+        if status not in SURVEYED_NOTES:
+            continue
         d = by_name.get(name)
         pointer = (getattr(d, "egeria_asset_guid", "") or "").strip() if d else ""
         out.append({
@@ -1217,8 +1255,23 @@ def discovered_databases(registry, entity, server_run: dict | None) -> list[dict
             "re_slug": d.slug if d else "",
             "state": "cataloged" if pointer else "found",
             "control": REGISTER_LABEL if (d and not pointer) else "",
+            "note": SURVEYED_NOTES[status],
         })
     return out
+
+
+def shown_annotations(registry, entity, annotations: list[dict]) -> tuple[list[dict], int]:
+    """`(the annotations of a server survey's report to show, how many are left out)`. Left out: those of a database
+    Egeria could not survey that is not registered in RE, which is counted and never named."""
+    registered = _registered_on_server(registry, entity)
+
+    def shown(a: dict) -> bool:
+        if a.get("annotation_type") != DATABASE_ANNOTATION_TYPE:
+            return True
+        name, status = _annotated_database(a)
+        return status in SURVEYED_NOTES or name in registered
+    kept = [a for a in annotations if shown(a)]
+    return kept, len(annotations) - len(kept)
 
 
 # ── the databases a server survey has no result for ─────────────────────────
@@ -1257,22 +1310,28 @@ def read_server_databases(registry, entity) -> list[str]:
 def databases_without_result(registry, entity, report_guid: str, *, list_server=read_server_databases) -> dict:
     """The databases a completed server survey's report has no result for. Compared with the server's own list, read now
     (`compared_with` "server"); when that cannot be read, with the databases registered in RE ("registered"), and
-    `not_read` says why, so an incomplete comparison is never shown as a complete one. Why a database has no result is not
-    known here: Egeria's report does not say, and RE reads no exclusion list. The caller checks that the survey completed.
+    `not_read` says why, so an incomplete comparison is never shown as a complete one. The databases the report says Egeria
+    could not survey are added whichever list is read. `reasons` gives Egeria's reason for each named one it reported;
+    `unexplained` counts those it did not report at all (RE reads no exclusion list). The caller checks that the survey
+    completed.
 
     Only registered databases are NAMED (`missing`). The others are a number (`unregistered_missing`): some databases are not
     meant to be discoverable, so their names never leave this function."""
-    reported = set(discovered_database_names(registry.query_native_survey_annotations(report_guid)))
+    statuses = database_statuses(registry.query_native_survey_annotations(report_guid))
+    not_surveyed = {name: status for name, status in statuses.items() if status not in SURVEYED_NOTES}
     registered = _registered_on_server(registry, entity)
     not_read = ""
     try:
         names, compared_with = list_server(registry, entity), "server"
     except Exception as exc:  # noqa: BLE001 -- said on screen, never "nothing missing"
         names, compared_with, not_read = list(registered), "registered", (str(exc).strip().splitlines() or ["no reason given"])[0][:300]
-    without = set(names) - reported
+    without = (set(names) - set(statuses)) | set(not_surveyed)
+    missing = sorted(without & set(registered))
     return {
         "compared_with": compared_with, "not_read": not_read, "compared": len(names),
         "read_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "missing": sorted(without & set(registered)),
+        "missing": missing,
+        "reasons": {name: not_surveyed_words(not_surveyed[name]) for name in missing if name in not_surveyed},
         "unregistered_missing": len(without - set(registered)),
+        "unexplained": len(without - set(not_surveyed)),
     }

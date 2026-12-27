@@ -1532,7 +1532,8 @@ export const getNativeSurveyReport = (slug, reportGuid, { entityType } = {}) =>
 
 /** The databases on this server that a completed server survey has no result for (it signs in to the server to read
  *  its list): {applies, compared_with: 'server'|'registered', not_read, missing: [registered names],
- *  unregistered_missing: a number, never names, read_at}. */
+ *  reasons: {name: why, for those Egeria reported}, unregistered_missing: a number, never names,
+ *  unexplained: how many Egeria did not report at all, read_at}. */
 export const getDatabasesWithoutResult = (slug, reportGuid) =>
   get(`${nativePath(slug, 'database')}/reports/${encodeURIComponent(reportGuid)}/databases-without-result`);
 

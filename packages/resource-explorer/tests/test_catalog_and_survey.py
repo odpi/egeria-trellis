@@ -1730,3 +1730,105 @@ class TestGoneThenTheNameDecides:
         port = _autospec_port(exists=True)
         assert cas.check_pointers(registry, port, "database", "adventureworks")["database"] == "resolves"
         port.find_element.assert_not_called()
+
+
+class TestDatabasesEgeriaCouldNotSurvey:
+    """Egeria 6.4 writes a database annotation for every database it found, with an `Access Status` (`RelationalDatabaseMetric`,
+    `DatabaseAccessStatus`), the ones it could not survey included."""
+    STATUSES = {"ok": "Surveyed", "part": "Partially Surveyed", "whole": "Measured",
+                "shut": "No Access", "closed": "Not Open", "broke": "Failed", "odd": "Paused"}
+    NOT_SURVEYED = {"shut", "closed", "broke", "odd"}
+
+    def _survey(self, registry, statuses, *, registered=(), prop="Access Status"):
+        for name in registered:
+            registry.register_database(DatabaseEntity(
+                slug=name, display_name=name, db_type="postgresql", host="localhost", port=5432, database_name=name,
+                egeria_host="host.docker.internal"))
+        port = RegPort()
+        port.have(SERVER_GUID, SQN)
+        register(registry, port)
+        action = registry.list_native_survey_runs("database", "adventureworks", SERVER_SURVEY_QN)[0]["engine_action_guid"]
+        port.finish(action, report="rep-s", annotations=[
+            {"guid": f"a{i}", "annotation_type": "Capture Database Measurements", "summary": "s",
+             "detail": {"qualified_name": f"Annotation::Capture Database Measurements::{name}::"
+                                          "11111111-2222-3333-4444-555555555555",
+                        "resource_properties": {"Database Name": name, **({prop: status} if status else {})}}}
+            for i, (name, status) in enumerate(statuses)])
+        nsr.refresh_resource(registry, port, "database", "adventureworks")
+
+    def _found(self, registry):
+        rows = {r["qualified_name"]: r for r in nsr.native_survey_rows(registry, "database", "adventureworks", TECH)}
+        return {d["name"]: d for d in rows[SERVER_SURVEY_QN]["discovered"]}
+
+    def _without(self, registry, listed):
+        return cas.databases_without_result(registry, registry.get_database("adventureworks"), "rep-s",
+                                            list_server=lambda *_: listed)
+
+    def test_registered_ones_are_named_with_egerias_reason(self, registry):
+        self._survey(registry, self.STATUSES.items(), registered=self.STATUSES)
+        got = self._without(registry, list(self.STATUSES))
+        assert got["missing"] == sorted(self.NOT_SURVEYED) and got["unregistered_missing"] == 0
+        assert got["reasons"] == {"shut": "the login the survey used can't open it", "closed": "it isn't accepting connections",
+                                  "broke": "the survey of it failed", "odd": 'Egeria says "Paused"'}
+        assert got["unexplained"] == 0
+
+    def test_only_the_surveyed_ones_are_listed_as_found_and_a_part_survey_says_so(self, registry):
+        self._survey(registry, self.STATUSES.items(), registered=self.STATUSES)
+        found = self._found(registry)
+        assert set(found) == {"ok", "part", "whole"}
+        assert found["ok"]["note"] == "" and "partly surveyed" in found["part"]["note"]
+        assert "its schemas were not surveyed" in found["whole"]["note"]
+
+    def test_unregistered_ones_are_a_number_everywhere(self, registry, monkeypatch):
+        from fastapi.testclient import TestClient
+        from resource_explorer.web.app import app
+        self._survey(registry, self.STATUSES.items())
+        assert set(self._found(registry)) == {"ok", "part", "whole"}
+        got = self._without(registry, list(self.STATUSES))
+        assert got["missing"] == [] and got["reasons"] == {} and got["unregistered_missing"] == 4
+        monkeypatch.setattr("resource_explorer.registry.ProjectRegistry.__init__",
+                            lambda self, db_path=None: setattr(self, "__dict__", registry.__dict__) or None)
+        rep = TestClient(app).get("/api/native-surveys/database/adventureworks/reports/rep-s").json()
+        assert len(rep["annotations"]) == 3 and rep["annotations_not_shown"] == 4
+        for answer in (json.dumps(got), json.dumps(rep)):
+            assert not [n for n in self.NOT_SURVEYED if f'"{n}"' in answer or f"::{n}::" in answer]
+
+    def test_the_report_shows_a_registered_one_it_could_not_survey(self, registry):
+        self._survey(registry, self.STATUSES.items(), registered=["shut"])
+        entity = registry.get_database("adventureworks")
+        kept, left_out = cas.shown_annotations(registry, entity, registry.query_native_survey_annotations("rep-s"))
+        assert "shut" in cas.database_statuses(kept) and left_out == 3
+
+    def test_one_the_servers_list_leaves_out_or_that_cannot_be_read_is_still_said(self, registry):
+        self._survey(registry, self.STATUSES.items(), registered=["closed"])
+        got = self._without(registry, ["ok", "part", "whole"])          # RE's list leaves out one that takes no connections
+        assert got["missing"] == ["closed"] and got["unregistered_missing"] == 3
+
+        def refuse(*_):
+            raise RuntimeError("could not connect")
+        got = cas.databases_without_result(registry, registry.get_database("adventureworks"), "rep-s", list_server=refuse)
+        assert "closed" in got["missing"] and got["unregistered_missing"] == 3
+
+    def test_one_egeria_did_not_report_stays_without_a_reason(self, registry):
+        self._survey(registry, [("ok", "Surveyed"), ("shut", "No Access")], registered=["shut", "orders"])
+        got = self._without(registry, ["ok", "shut", "orders"])
+        assert got["missing"] == ["orders", "shut"] and list(got["reasons"]) == ["shut"] and got["unexplained"] == 1
+
+    def test_an_older_egerias_report_reads_as_before(self, registry):
+        self._survey(registry, [("ok", ""), ("sib", "")])
+        assert set(self._found(registry)) == {"ok", "sib"}
+        got = self._without(registry, ["ok", "sib"])
+        assert got["missing"] == [] and got["unregistered_missing"] == 0 and got["unexplained"] == 0
+
+    def test_a_database_that_failed_after_a_result_is_not_a_result(self, registry):
+        self._survey(registry, [("ok", "Surveyed"), ("ok", "Failed")])
+        assert self._found(registry) == {}
+
+    def test_the_property_name_form_is_read_too(self, registry):
+        self._survey(registry, [("shut", "No Access")], prop="accessStatus")
+        assert self._found(registry) == {}
+
+    def test_annotations_of_other_kinds_are_left_alone(self, registry):
+        entity = registry.get_database("adventureworks")
+        others = [{"guid": "f1", "annotation_type": "Capture File Counts", "detail": {"resource_properties": {"fileCount": "3"}}}]
+        assert cas.shown_annotations(registry, entity, others) == (others, 0) and cas.database_statuses(others) == {}

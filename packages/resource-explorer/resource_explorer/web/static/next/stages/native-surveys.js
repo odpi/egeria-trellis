@@ -306,6 +306,7 @@ export function discoveredDatabasesHtml(row) {
       <span class="text-provenance text-ink-muted">${
         d.state === 'cataloged' ? 'published in Egeria'
           : (d.re_slug ? 'found, not yet published' : 'found · not registered in RE')}</span>
+      ${d.note ? `<span class="text-provenance text-ink-muted" data-native-db-note>${esc(d.note)}</span>` : ''}
       ${d.control ? `<button type="button" data-native-register-slug="${esc(d.re_slug)}"
         class="cursor-pointer rounded-sm border border-accent bg-transparent px-2 py-[2px] text-caveat text-accent-ink"
         >${esc(d.control)}</button>` : ''}
@@ -321,6 +322,9 @@ const withoutResultSlotHtml = (reportGuid) => `<div class="mt-s2 text-provenance
 export function withoutResultHtml(res) {
   const missing = res.missing || [];
   const others = Number(res.unregistered_missing) || 0;        // a number only: the server never sends their names
+  const reasons = res.reasons || {};                           // Egeria's own reason, for those it reported
+  const total = missing.length + others;
+  const unexplained = res.unexplained == null ? total : Number(res.unexplained);
   const whole = res.compared_with === 'server';
   const at = esc(localTime(res.read_at));
   const unread = whole ? '' : `<div class="text-state-warn" data-native-list-not-read>? couldn't check whether any database is missing ·
@@ -333,9 +337,9 @@ export function withoutResultHtml(res) {
   return `${unread}<div class="text-caps uppercase tracking-caps text-ink-muted">Databases with no result in this survey</div>
     ${missing.map((d) => `<div class="flex flex-wrap items-baseline gap-s2 py-[2px]" data-native-missing-db>
       <span class="font-mono text-ink">${esc(d)}</span>
-      <span>no result</span></div>`).join('')}
+      <span>no result${reasons[d] ? ` · ${esc(reasons[d])}` : ''}</span></div>`).join('')}
     ${others ? `<div data-native-missing-others><span class="tnum">${others}</span> ${missing.length ? 'more ' : ''}not registered here</div>` : ''}
-    <div class="max-w-[70ch]">Egeria did not report why. A database may have been left out on purpose, or created since the survey.
+    <div class="max-w-[70ch]">${unexplained ? `${unexplained < total ? `For ${unexplained} of these, Egeria` : 'Egeria'} did not report why. A database may have been left out on purpose, or created since the survey.` : ''}
       Compared with ${whole ? `the server's list, read ${at}` : 'the databases registered here only'}.</div>`;
 }
 
@@ -929,6 +933,13 @@ function failDialog(reason) {
   d.querySelector('#wl-detail-body').innerHTML = `<p class="text-state-warn" data-native-cancel-error>${esc(reason)}</p>`;
 }
 
+/** How many of the report's annotations are left out: databases Egeria could not survey that are not registered here. */
+export function notShownHtml(rep) {
+  const n = Number(rep.annotations_not_shown) || 0;
+  return n ? `<div class="mb-s2 text-provenance text-ink-muted" data-native-not-shown><span class="tnum">${n}</span> ${
+    n === 1 ? 'annotation is' : 'annotations are'} not shown: for databases that could not be surveyed and are not registered here</div>` : '';
+}
+
 export async function openReport(slug, reportGuid) {
   const d = openDialog('Egeria survey report', reportGuid);
   const body = d.querySelector('#wl-detail-body');
@@ -946,6 +957,7 @@ export async function openReport(slug, reportGuid) {
     <div class="mb-s2 text-caps uppercase tracking-caps text-ink-muted">${esc(copy.head)}</div>
     ${copy.resetLine ? `<div class="mb-s2 text-provenance text-state-warn" data-stored-copy-reset>${esc(copy.resetLine)}</div>` : ''}
     ${rep.server_survey ? withoutResultSlotHtml(reportGuid) : ''}
+    ${notShownHtml(rep)}
     ${reportViewerHtml(rep)}`;
   bindReportViewer(body, rep);
   fillWithoutResult(body, slug);

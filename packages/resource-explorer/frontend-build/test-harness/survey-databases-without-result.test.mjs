@@ -44,6 +44,32 @@ test('none missing is said, not drawn as nothing', () => {
   assert.match(text(ns.withoutResultHtml({ compared_with: 'server', missing: [], read_at: AT })), /every database on the server's list has a result/);
 });
 
+test('a database Egeria could not survey has its reason, and nothing claims Egeria gave none', () => {
+  const t = text(ns.withoutResultHtml({ compared_with: 'server', compared: 3, read_at: AT, missing: ['orders'],
+    reasons: { orders: "the login the survey used can't open it" }, unregistered_missing: 2, unexplained: 0 }));
+  assert.match(t, /orders no result · the login the survey used can't open it/);
+  assert.match(t, /2 more not registered here/);
+  assert.doesNotMatch(t, /did not report why|every database/);
+});
+
+test('a mix says how many Egeria gave no reason for', () => {
+  const t = text(ns.withoutResultHtml({ compared_with: 'server', compared: 3, read_at: AT, missing: ['orders', 'sales'],
+    reasons: { orders: 'the survey of it failed' }, unregistered_missing: 0, unexplained: 1 }));
+  assert.match(t, /For 1 of these, Egeria did not report why/);
+});
+
+test('a database surveyed only in part says so beside it', () => {
+  const found = [{ name: 'a', re_slug: '', state: 'found', control: '', note: 'partly surveyed: some of its information could not be read' },
+    { name: 'b', re_slug: '', state: 'found', control: '', note: '' }];
+  const d = document.createElement('div'); d.innerHTML = ns.discoveredDatabasesHtml(row({ discovered: found }));
+  assert.equal(d.querySelectorAll('[data-native-db-note]').length, 1);
+});
+
+test('the report says how many annotations it leaves out, and nothing when it leaves out none', () => {
+  assert.match(text(ns.notShownHtml({ annotations_not_shown: 1 })), /1 annotation is not shown/);
+  assert.equal(ns.notShownHtml({ annotations_not_shown: 0 }), '');
+});
+
 test('a list that could not be read says so, and what it compared with instead', () => {
   const t = text(ns.withoutResultHtml({ compared_with: 'registered', compared: 2, not_read: 'refused', missing: [], read_at: AT }));
   assert.match(t, /couldn't check whether any database is missing/);
