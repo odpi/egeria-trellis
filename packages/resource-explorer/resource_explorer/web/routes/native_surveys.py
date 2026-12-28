@@ -521,7 +521,8 @@ async def cancel_process_run(entity_type: str, slug: str, instance_guid: str, re
 async def native_survey_report(entity_type: str, slug: str, report_guid: str) -> dict:
     """The annotations RE read from one survey report, with the report's time.
     Served from RE's own store (no Egeria call), and only for a report that one
-    of this resource's runs actually read in."""
+    of this resource's runs actually read in. A server survey's annotations for databases that Egeria could not survey
+    and RE has not registered are counted (`annotations_not_shown`), not sent."""
     registry = ProjectRegistry()
     _check(entity_type, slug, registry)
 
@@ -544,6 +545,11 @@ async def native_survey_report(entity_type: str, slug: str, report_guid: str) ->
         except Exception as exc:  # noqa: BLE001 - no guess either way: "no reset" would call a stored copy live
             raise HTTPException(status_code=503, detail="Could not check whether Egeria was reset, so the stored "
                                 f"copy is not shown as current · the record of Egeria resets could not be read: {exc}")
+        server_survey = entity_type == "database" and _server_survey_run(registry, slug, report_guid) is not None
+        not_shown = 0
+        if server_survey:
+            annotations, not_shown = cas.shown_annotations(
+                registry, nsr._resource_entity(registry, "database", slug), annotations)
         return {
             "report_guid": report_guid,
             "report_at": run.get("survey_report_at") or "",
@@ -556,7 +562,8 @@ async def native_survey_report(entity_type: str, slug: str, report_guid: str) ->
             if (run.get("step_key") or "").startswith(nsr.NATIVE_SURVEY_STEP_PREFIX) else "",
             "requested_at": run.get("surveyed_at") or "",
             "annotations": annotations,
-            "server_survey": entity_type == "database" and _server_survey_run(registry, slug, report_guid) is not None,
+            "annotations_not_shown": not_shown,
+            "server_survey": server_survey,
         }
 
     report = await asyncio.to_thread(_do)

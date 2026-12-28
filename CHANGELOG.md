@@ -175,6 +175,9 @@ Released with Egeria 6.4 and pyegeria 6.3.19. All of Trellis is a Tech Preview. 
   saying what it is for. Running one analysis on its own, or a Publish, no longer makes the others read "not in the
   last survey". The survey's button says how many steps it runs, and results that another survey runs are listed under
   its name. Glossary term suggestions and data class matches say how many wait for review, with a link to Structure.
+- **A server survey that couldn't open every database** says so. Databases that Egeria could not survey are under "Databases
+  with no result in this survey" with Egeria's reason, and the page says when a database was surveyed only in part. Those
+  not registered in Resource Explorer are counted.
 - **Curate**: Structure says that choices are saved, and links to Publish. An archived schema that is included again asks for
   its Re-include beside Publish.
 - **Curate, Contents** (databases): Publish stays in view at the top, with a line that says when Egeria is still being
