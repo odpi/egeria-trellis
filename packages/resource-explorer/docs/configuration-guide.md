@@ -304,8 +304,12 @@ per restart). Browsers re-log-in; the CLI caches a session (`resource-explorer l
 
 ### Admin gating (who may do admin actions)
 
-There is no admin role in the Egeria sign-in. RE has one small, separate admin check, configured in `.env`
-(`FeedbackConfig` in `config.py`):
+A person's role in RE comes from two security groups in Egeria, `ResourceExplorerAdmins` and `ResourceExplorerCurators`;
+everyone else is a user. It is read at sign-in, so a change takes effect the next time the person signs in. The role is used
+for curating and publishing (see "Who may curate and publish" below). A role sent by the Portal is not used.
+
+The few admin actions in the table below have a separate check, configured in `.env` (`FeedbackConfig` in `config.py`).
+Membership of `ResourceExplorerAdmins` doesn't open them:
 
 ```bash
 # Either or both. Unset = no admin configured.
@@ -370,8 +374,8 @@ they can control access - if zones aren't being used then it is open". One check
 blueprint, dependency confirmations, node reclassify), every Publish item, the CLI's `curate materialize` and A2A:
 
 1. **Not signed in:** refused.
-2. **Portal `curator` or `admin` role claim:** allowed. An interim override until Egeria role appointments are
-   read; it skips the zone check.
+2. **Resource Explorer curator or admin**, from the person's security groups in Egeria (see "Admin gating" above):
+   allowed. It skips the zone check.
 3. **Zones not in use:** allowed for any signed-in user. "Not in use" means the element, when it is in Egeria,
    carries no `ZoneMembership`, and RE configures no draft, publish or private zone for it
    (`EXPLORER_DRAFT_ZONE`, `EXPLORER_PUBLISH_ZONES` / `egeria.default_catalog_zones`, a creator-only investigation).
@@ -422,7 +426,7 @@ next, so two people's decisions on one plan never lock each other out.
 its own result row, "not permitted · <reason>"; the rest of the press is written. The queued run checks again, as
 the requester, immediately before each write and against the element it actually resolved (a component adopted
 from Egeria's content pack, an element found already in Egeria, members adopted mid-write), so a zone secured
-after the press, or an element the press could not see, is refused rather than written. A Portal curator or
+after the press, or an element the press could not see, is refused rather than written. A curator or
 admin role seen at the press is carried to the run.
 
 **Database catalog and publish.** The Catalog commit, every catalog-scope decision (depth, include or leave
@@ -528,7 +532,7 @@ public/private choice is backlog. `resource_explorer/feedback_egeria.py` owns th
   so no retry or revive brings them back.
 - **Round 5:** per annotation, done anywhere is done (the qualifiedName is the key); a lone cancelled row is "not
   sent"; a capped run reads "confirmed · N not sent (capped)" with both counts. A no-requester tag/group row waits
-  during an outage like any other. A Portal curator/admin seen at the press is carried on the row (`portal_role`,
+  during an outage like any other. A curator or admin role seen at the press is carried on the row (`portal_role`,
   from the verified caller only) and the drain re-check honours it. Feedback whose access cannot be read at the
   press reads "not sent · couldn't check access" and goes with the next Publish.
 - **Refusals are decided before any row exists** (round 3): a refused tag or group change is recorded as a row

@@ -56,6 +56,7 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 - **Where Egeria can't read a folder**, Resource Explorer's own layout check can go to Egeria instead: a summary, or the
   problems with their paths.
 - **S3 folders** are made in Egeria as Amazon S3 Folder, with the names that lineage uses, so both describe one entry.
+- **Discovery says how many files a folder holds**, and names any sub-folders too small to compare with a layout.
 - **Network drives**: owners, permissions and access times that a network drive can make up are shown as "not measured".
 
 ## Open data
@@ -63,12 +64,15 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 - Open datasets now have their own pages, and can belong to an investigation.
 - Three checks answer the questions people ask first: **may we use it for our purpose**, **is it kept up to date**, and
   **what does it really cover?** The last compares the period and places in the data with what the publisher says.
+- A dataset's page says whether it was already published to Egeria from Resource Explorer, and when.
 - `od_usable`, an example add-on, judges a list of datasets against a need you set.
 
 ## Repositories and databases
 
 - A repository that has moved, or points to another one, says so and offers to add it.
 - Surveys record which branch or tag they read.
+- Repository results no longer show a 0 for something that wasn't counted, or "not yet run" beside a result.
+- When Egeria surveys a database server, you can see which databases gave no result or only part of one, and why.
 - You can confirm or reject the kinds of data found in a database's columns. The confirmed ones go to Egeria
   with the database's next Publish.
 - **Glossary terms are suggested** for the columns of databases and files, from their names. The ones you confirm are

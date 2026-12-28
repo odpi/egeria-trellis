@@ -109,6 +109,8 @@ Released with Egeria 6.4 and pyegeria 6.3.19. All of Trellis is a Tech Preview. 
 #### Documentation
 - Configuration and user guides for Egeria Advisor (#1176); Resource Explorer's admin guide is now its configuration guide,
   with every setting (#1172, #1174).
+- The README lists all three apps and twelve libraries, and Resource Explorer's user guide and the reference documents are
+  corrected for 6.4.
 
 ### Changed
 
@@ -168,11 +170,11 @@ Released with Egeria 6.4 and pyegeria 6.3.19. All of Trellis is a Tech Preview. 
 ### Fixed
 - **Repository results no longer show a 0 for something that was not counted**: "total files" and "gap count" are left out
   until their step has run. A missing security policy no longer has a tick. A result stored when the repository was indexed
-  is no longer listed as "not yet run".
+  is no longer listed as "not yet run" (#1399).
 - **Discovery says how many files a folder holds, and that a layout is a layout.** Sub-folders too small to compare are
-  named, with the limit.
+  named, with the limit (#1399).
 - **Open data**: the question whether a dataset is already cataloged in Egeria is answered from its last publish. The
-  address of the CC0 license is offered when a source writes it as "cc-zero" or "cc0".
+  address of the CC0 license is offered when a source writes it as "cc-zero" or "cc0" (#1399).
 
 - **Compare with Egeria** names each missing file or folder, and says what is wrong in words rather than Egeria's codes.
 - **Surveys in an Egeria that kept its data through an upgrade can be updated**: `resource-explorer repair update-surveys`
@@ -184,7 +186,7 @@ Released with Egeria 6.4 and pyegeria 6.3.19. All of Trellis is a Tech Preview. 
   its name. Glossary term suggestions and data class matches say how many wait for review, with a link to Structure.
 - **A server survey that couldn't open every database** says so. Databases that Egeria could not survey are under "Databases
   with no result in this survey" with Egeria's reason, and the page says when a database was surveyed only in part. Those
-  not registered in Resource Explorer are counted.
+  not registered in Resource Explorer are counted (#1398).
 - **Curate**: Structure says that choices are saved, and links to Publish. An archived schema that is included again asks for
   its Re-include beside Publish.
 - **Curate, Contents** (databases): Publish stays in view at the top, with a line that says when Egeria is still being

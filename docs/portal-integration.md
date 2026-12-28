@@ -1,6 +1,6 @@
 # Portal integration — what the quickstart Portal needs to open Egeria Advisor and Resource Explorer
 
-> **Status (2026-11-19, 6.3 Tech Preview):** current. The contract holds for RE and EA, and Trellis Studio uses the same exchange (`POST /api/auth/portal`, `TRELLIS_PORTAL_SECRET` / `STUDIO_PORTAL_SECRET`). `EGERIA_RESOURCE_EXPLORER_URL` is no longer a proposal: the QuickStart carries it. The commit hashes below are from 2026-09.
+> **Status (2026-12-28, Trellis 6.4):** current, checked against the code of both sides. The contract holds for RE and EA, and Trellis Studio uses the same exchange (`POST /api/auth/portal`, `TRELLIS_PORTAL_SECRET` / `STUDIO_PORTAL_SECRET`). `EGERIA_RESOURCE_EXPLORER_URL` is no longer a proposal: the QuickStart carries it. The Portal's old Advisor lock is gone. The commit hashes below are from 2026-09.
 
 Answers for the session maintaining `egeria-workspaces` (PyegeriaWebHandler), 2026-09-04. Both apps are
 multi-user and require login as of today; the Portal's existing Advisor handoff uses a contract that no
@@ -12,24 +12,23 @@ longer exists.
 - Per-user state (a4ef5ec, d3bf498): a Postgres session store (`advisor_sessions`), drafts, governance
   plans and report specs written under the signed-in user's namespace, conversation state keyed by
   (user, session), ownership-checked reads (404 for another user's item unless curator/admin role).
-- Concurrency is per request; nothing in EA assumes one user at a time. **The exclusive lock in
-  `advisor_lock_handler.py` can be removed.** Keep the reachability check and the SSO handoff. If a demo
-  wants pacing, make the lock advisory (a banner), never a gate.
+- Concurrency is per request; nothing in EA assumes one user at a time. The Portal's exclusive lock
+  (`advisor_lock_handler.py`) has been removed; `advisor_handler.py` keeps the reachability check and the SSO handoff.
 
 ## 2. The handoff token contract changed (11b39a5)
 
 `POST {ADVISOR}/api/auth/portal` with body `{"portal_token": "<jwt>"}` now accepts only the Portal's own
 session-token shape, HS256 signed with the shared secret (`EGERIA_ADVISOR_SSO_SECRET` on the Portal,
-`ADVISOR_PORTAL_SECRET` in EA):
+`ADVISOR_PORTAL_SECRET` or `TRELLIS_PORTAL_SECRET` in EA):
 
 ```json
 {"sub": "<egeria user id>", "role": "user|admin", "display_name": "<name>",
  "egeria_token": "<the user's Egeria bearer token>", "iat": <now>, "exp": <now + 120>}
 ```
 
-That is exactly what `demo_auth_handler._make_jwt` already issues for the Portal cookie, so mint the
-handoff from the signed-in session's `egeria_token`. The old `{"egeria_user","egeria_password",...}`
-payload that `advisor_lock_handler.py` mints is rejected with 400 (the password must never leave the
+The Portal mints it in one place for both apps, `trellis_sso.py`. The `role` in it is not used by Resource Explorer:
+since 6.4 a person's role there comes from their security groups in Egeria. The old
+`{"egeria_user","egeria_password",...}` payload is rejected with 400 (the password must never leave the
 Portal; the app JWT carries the Egeria bearer token and its session is capped at the token's 1 h expiry).
 The `#pt=<token>` fragment convention and the 120 s expiry are unchanged; EA's `auth.js` reads it.
 
@@ -41,7 +40,7 @@ Identical mechanism, landed in c3f98e6:
 |---|---|---|
 | URL env for the Portal | `EGERIA_ADVISOR_URL` (default `http://localhost:8880/`) | `EGERIA_RESOURCE_EXPLORER_URL` (default `http://localhost:8810/`) |
 | Handoff exchange route | `POST /api/auth/portal` | `POST /api/auth/portal` (same body, same payload) |
-| Secret the app verifies with | `ADVISOR_PORTAL_SECRET` | `RE_PORTAL_SECRET` or `TRELLIS_PORTAL_SECRET` |
+| Secret the app verifies with | `ADVISOR_PORTAL_SECRET` or `TRELLIS_PORTAL_SECRET` | `RE_PORTAL_SECRET` or `TRELLIS_PORTAL_SECRET` |
 | Fragment | `#pt=<token>` | `#pt=<token>` |
 | When Egeria refuses the token | 401, no session | 401, no session; the words say the user must be known to Egeria |
 | When Egeria cannot be reached | signs in (logged) | signs in (logged); the reply carries `check: "could not check with Egeria"` |
@@ -62,6 +61,6 @@ on all interfaces in the compose runtime. Same for the new RE URL.
 
 ## 5. Ownership of files
 
-`demo-portal.html`, `advisor_lock_handler.py`, `demo_config.py`, `egeria-quickstart.yaml`'s env block and
+`demo-portal.html`, `advisor_handler.py`, `resource_explorer_handler.py`, `trellis_sso.py`, `demo_config.py`, `egeria-quickstart.yaml`'s env block and
 `.env.example` are yours; the trellis side is complete and needs no change for this. The trellis session is
 not editing any of them.
