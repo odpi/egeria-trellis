@@ -1260,16 +1260,30 @@ def discovered_databases(registry, entity, server_run: dict | None) -> list[dict
     return out
 
 
+def _reported_name(a: dict) -> str:
+    """What one annotation is about, as Egeria names it: `<database>`, or `<database>.<schema>...` for something inside
+    it. The annotation's subject, else the name inside its qualifiedName."""
+    detail = a.get("detail") or {}
+    m = _QN_NAME.match(str(detail.get("qualified_name") or ""))
+    return str(detail.get("annotation_subject") or "") or (m.group("name") if m else "")
+
+
 def shown_annotations(registry, entity, annotations: list[dict]) -> tuple[list[dict], int]:
     """`(the annotations of a server survey's report to show, how many are left out)`. Left out: those of a database
-    Egeria could not survey that is not registered in RE, which is counted and never named."""
+    Egeria could not survey that is not registered in RE, which is counted and never named. A survey that failed part of
+    the way through also reports the schemas, tables and columns it had read: they go with their database."""
     registered = _registered_on_server(registry, entity)
+    statuses = database_statuses(annotations)
+    left_out = {name for name, status in statuses.items() if status not in SURVEYED_NOTES and name not in registered}
 
     def shown(a: dict) -> bool:
-        if a.get("annotation_type") != DATABASE_ANNOTATION_TYPE:
-            return True
-        name, status = _annotated_database(a)
-        return status in SURVEYED_NOTES or name in registered
+        if a.get("annotation_type") == DATABASE_ANNOTATION_TYPE:
+            name, status = _annotated_database(a)
+            return name not in left_out if name else status in SURVEYED_NOTES
+        about = _reported_name(a)
+        # a database's own name may hold a dot: the longest one the report names is the one this belongs to
+        owner = max((n for n in statuses if about == n or about.startswith(f"{n}.")), key=len, default="")
+        return owner not in left_out
     kept = [a for a in annotations if shown(a)]
     return kept, len(annotations) - len(kept)
 

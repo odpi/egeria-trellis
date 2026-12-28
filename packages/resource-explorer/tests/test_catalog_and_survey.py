@@ -1832,3 +1832,37 @@ class TestDatabasesEgeriaCouldNotSurvey:
         entity = registry.get_database("adventureworks")
         others = [{"guid": "f1", "annotation_type": "Capture File Counts", "detail": {"resource_properties": {"fileCount": "3"}}}]
         assert cas.shown_annotations(registry, entity, others) == (others, 0) and cas.database_statuses(others) == {}
+
+    @staticmethod
+    def _about(kind, subject, *, with_subject=True, props=None):
+        return {"annotation_type": kind, "detail": {
+            "qualified_name": f"Annotation::{kind}::{subject}::11111111-2222-3333-4444-555555555555",
+            "annotation_subject": subject if with_subject else "", "resource_properties": props or {}}}
+
+    def _partly_read(self, name, status, **kw):
+        """What Egeria writes for a database: its own annotation, then what it had read inside it."""
+        db = self._about("Capture Database Measurements", name, props={"Database Name": name, "Access Status": status}, **kw)
+        return [db] + [self._about(f"Capture Database {k} Measurements", f"{name}.{rest}", **kw) for k, rest in (
+            ("Schema", "s"), ("Table", "s.t"), ("Column", "s.t.c"))]
+
+    @pytest.mark.parametrize("with_subject", [True, False])
+    def test_what_was_read_inside_one_that_failed_goes_with_it(self, registry, with_subject):
+        entity = registry.get_database("adventureworks")
+        ok, broke = (self._partly_read(n, s, with_subject=with_subject) for n, s in (("ok", "Surveyed"), ("broke", "Failed")))
+        kept, left_out = cas.shown_annotations(registry, entity, ok + broke)
+        assert kept == ok and left_out == 4 and "broke" not in json.dumps(kept)
+
+    def test_a_registered_one_that_failed_keeps_what_was_read(self, registry):
+        entity = registry.get_database("adventureworks")
+        mine = self._partly_read("adventureworks", "Failed")
+        assert cas.shown_annotations(registry, entity, mine) == (mine, 0)
+
+    def test_names_that_begin_alike_are_not_mixed_up(self, registry):
+        entity = registry.get_database("adventureworks")
+        alike = self._partly_read("broken", "Surveyed") + self._partly_read("broke.two", "Surveyed")
+        kept, left_out = cas.shown_annotations(registry, entity, self._partly_read("broke", "Failed") + alike)
+        assert kept == alike and left_out == 4
+
+    def test_a_result_and_a_failure_for_one_database_are_both_left_out(self, registry):
+        entity = registry.get_database("adventureworks")
+        assert cas.shown_annotations(registry, entity, self._partly_read("x", "Surveyed") + self._partly_read("x", "Failed")) == ([], 8)
