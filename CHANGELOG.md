@@ -224,6 +224,8 @@ Released with Egeria 6.4 and pyegeria 6.3.19. All of Trellis is a Tech Preview. 
   Before, it looked for a name that neither uses. If Egeria can't be asked, it says "could not check".
 - **One analytic step package that doesn't load no longer stops the others.** It is left out and its steps read "not
   available" with the reason; before, none of the installed packages' steps were loaded.
+- **Run on "Detail every file" lists the files again.** Before, it used a list up to 24 hours old, as the whole survey does,
+  so a change in the folder didn't show. "Content hashes" does the same. The step says what its Run does and how long it takes.
 
 ### Security
 

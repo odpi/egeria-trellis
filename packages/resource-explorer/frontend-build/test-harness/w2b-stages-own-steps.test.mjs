@@ -87,6 +87,24 @@ test('Duplicate files runs on its own: its press posts the Assessment survey wit
   assert.deepEqual(posts[0].body, { stage: 'assessment', step: 'duplicates' });
 });
 
+test('a step the survey would skip says what its own Run does, and asks first by its own cost', async () => {
+  const hashes = ASSESSMENT[0];
+  const kept = hashes.estimate;
+  const alone = { words: 'the survey uses the file detail of 08:00 UTC · Run hashes the files again (about 2 hours)', cost: 'about 2 hours', ask: true };
+  hashes.estimate = { words: 'uses the file detail of 08:00 UTC · the files are not listed again', reused: true, seconds: 0, alone };
+  try {
+    const { host, calls } = await mount();
+    const row = host.querySelector('[data-fs-stage-step="hashes"]');
+    assert.equal(text(row.querySelector('[data-fs-stage-estimate]')), alone.words);
+    row.querySelector('[data-fs-step-run="hashes"]').click();
+    await tick(120);
+    assert.equal(calls.filter((c) => c.method === 'POST' && /\/stage-survey$/.test(c.url)).length, 0, 'nothing starts before the answer');
+    const page = text(host.ownerDocument.body);
+    assert.match(page, /Run Content hashes\?/);
+    assert.match(page, /This step's measured cost is about 2 hours, above the 10-minute mark/);
+  } finally { hashes.estimate = kept; }
+});
+
 test('"Derived from the file detail" says each step once, and its header counts add up to the steps', async () => {
   const { host } = await mount();
   const sec = host.querySelector('details[data-fs-section="derived"]');

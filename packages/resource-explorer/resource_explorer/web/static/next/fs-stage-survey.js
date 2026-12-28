@@ -32,6 +32,10 @@ export const STAGE_SURVEY_WORDS = {
   ask: (words, minutes) => `This survey's measured cost is ${words}, above the ${minutes}-minute mark set for file systems. It runs each step in turn.`,
   // S8g C1: a survey that reads file contents over a network mount, not measured there yet, asks too: its own reason.
   askNetwork: (words, why) => `This survey ${why}. Before it starts: ${words}. It runs each step in turn.`,
+  // A step run on its own although the survey would use the stored file detail: its own cost, and nothing "in turn".
+  askStepTitle: (label) => `Run ${label}?`,
+  askStep: (words, why, minutes) => (why ? `This step ${why}. Before it starts: ${words}.`
+    : `This step's measured cost is ${words}, above the ${minutes}-minute mark set for file systems.`),
   askYes: 'Run it',
   // T71-8a: `failed` is the run's own list ("<step>: <why>"): the line names the steps that did not finish, never a count.
   done: (m, failed) => {
@@ -156,6 +160,12 @@ export const stagePlanOf = (plans, stage) => ((plans && plans.stages) || []).fin
 /** A step's label without its parenthesis: "Detail every file (names, sizes and times only)" is "Detail every file". */
 export const shortLabel = (label) => String(label || '').replace(/\s*\(.*\)\s*$/, '');
 
+/** What running this step on its own costs and does, when that differs from its part in the survey ({words, cost, ask,
+ *  ask_why}: the survey uses the stored file detail, Run lists the files again); else null. */
+export const aloneOf = (s) => (s && s.estimate && s.estimate.alone) || null;
+/** The step line's cost: what its own Run does, since the Run beside it is what the line explains. */
+const stepCostWords = (s) => (aloneOf(s) || s.estimate || {}).words || '';
+
 /** A step's own press: Run; "Run both" when it needs another step first (said, never a Run that can only find nothing);
  *  none, with the reason, where it cannot run here or running it again would say the same. */
 function stepPress(s, stage, busy) {
@@ -181,7 +191,7 @@ function stepRowHtml(s, stage, busy, { r, detail = '', open = false, extra = '',
   const line = `<span class="font-glyph ${warn ? 'text-state-warn' : 'text-ink'}" role="img" aria-label="${esc(said)}" title="${esc(said)}">${esc(glyph)}</span>
       <span data-fs-step-label class="font-medium text-ink">${esc(s.label)}</span>
       <span data-fs-step-result class="block break-words ${r.state === 'not_run' ? 'text-ink-muted' : warn ? 'text-state-warn' : 'text-ink'}">${esc(says)}</span>
-      <span class="block text-ink-muted">${when ? `<span data-fs-step-at>${esc(when)}</span> · ` : ''}${esc(s.cost_words)} · <span data-fs-stage-estimate>${esc((s.estimate && s.estimate.words) || '')}</span></span>`;
+      <span class="block text-ink-muted">${when ? `<span data-fs-step-at>${esc(when)}</span> · ` : ''}${esc(s.cost_words)} · <span data-fs-stage-estimate>${esc(stepCostWords(s))}</span></span>`;
   return `<li data-fs-stage-step="${esc(s.id)}" data-fs-step-result-state="${esc(r.state)}" class="border-t border-rule py-s2 text-provenance">
       <div class="flex items-start gap-s3">${detail
     ? `<details data-fs-step-row="${esc(s.id)}" class="min-w-0 flex-1"${open ? ' open' : ''}><summary class="cursor-pointer">${line}</summary>
