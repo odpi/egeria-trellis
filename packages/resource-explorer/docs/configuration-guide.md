@@ -305,11 +305,23 @@ per restart). Browsers re-log-in; the CLI caches a session (`resource-explorer l
 ### Admin gating (who may do admin actions)
 
 A person's role in RE comes from two security groups in Egeria, `ResourceExplorerAdmins` and `ResourceExplorerCurators`;
-everyone else is a user. It is read at sign-in, so a change takes effect the next time the person signs in. The role is used
-for curating and publishing (see "Who may curate and publish" below). A role sent by the Portal is not used.
+everyone else is a user. A role sent by the Portal is not used.
 
-The few admin actions in the table below have a separate check, configured in `.env` (`FeedbackConfig` in `config.py`).
-Membership of `ResourceExplorerAdmins` doesn't open them:
+**What the two roles allow.** Both allow the same, so choose the members of either group with care:
+
+- work on or remove any resource
+- change or delete any investigation the person can see
+- publish any resource that is not in a private investigation; those are published only by the investigation's owner
+
+A user can work on resources where Egeria's zones allow it (see "Who may curate and publish" below), and change or delete the
+investigations they own.
+
+**When a change takes effect.** The role is read at sign-in. Someone removed from a group keeps the role until their session
+ends. If Egeria can't be reached at sign-in, the last answer is used when it is less than seven days old
+(`RE_ROLE_CACHE_DAYS`).
+
+**Admin page actions are set separately**, in `.env` (`FeedbackConfig` in `config.py`). Membership of
+`ResourceExplorerAdmins` doesn't open them:
 
 ```bash
 # Either or both. Unset = no admin configured.
@@ -330,8 +342,8 @@ of 2026-10-09 survives only behind `RE_ADMIN_OPEN_WHEN_UNCONFIGURED=true`, for l
 
 | Gate | What it protects | When no admin is configured |
 |---|---|---|
-| `is_admin_request` | Curate's feedback listing, Admin → Feedback | **Denies everyone** (the dev flag does not apply) |
-| `require_admin` | Publish Queue **Retry**, **Run bootstrap now**, **bulk** Egeria Links resolve | **Denies everyone** ("no admin configured"), unless `RE_ADMIN_OPEN_WHEN_UNCONFIGURED=true`, which lets any signed-in user act |
+| `is_admin_request` | Curate's feedback listing, Admin → Feedback. It also lets an admin delete another person's work list, cancel another person's Egeria survey, and see where the layout folder is | **Denies everyone** (the dev flag does not apply) |
+| `require_admin` | Publish Queue **Retry** and clearing its finished rows; **Run bootstrap now**; **bulk** Egeria Links resolve; applying Egeria resync repairs; repairing a repository's registration or a database's server link; re-indexing; removing a schedule whose resource is gone; reading the Egeria mounts, analytic steps, quality-check settings and API address policy | **Denies everyone** ("no admin configured"), unless `RE_ADMIN_OPEN_WHEN_UNCONFIGURED=true`, which lets any signed-in user act |
 
 An anonymous caller is always refused by `require_admin`. Once an admin is configured the dev flag is ignored. The
 Next controls read `GET /api/egeria/admin-status` (`{admin, configured, open}`) and show **admin only** on a control
@@ -635,7 +647,9 @@ value in the environment wins over `.env`. Nested settings use two underscores b
 | `RE_PORTAL_SECRET` (or `TRELLIS_PORTAL_SECRET`) | The Egeria Portal's sign-on secret. Empty turns Portal sign-on off. | empty: set a value of your own |
 | `RE_JWT_TTL_HOURS` | Longest session, in hours. Egeria's own token usually ends it sooner. | `8` |
 | `EXPLORER_REQUIRE_LOGIN`, `EXPLORER_ANONYMOUS_READ`, `EXPLORER_PUBLIC_PATHS`, `EXPLORER_EXPOSE_OPENAPI` (or `TRELLIS_…`) | The login policy. See [Authentication](#authentication). | `true`, `false`, none, `false` |
-| `FEEDBACK_ADMIN_USERS`, `FEEDBACK_ADMIN_TOKEN`, `RE_ADMIN_OPEN_WHEN_UNCONFIGURED` | Who is an admin. See [Admin gating](#admin-gating-who-may-do-admin-actions). | none, none (set your own), `false` |
+| `FEEDBACK_ADMIN_USERS`, `FEEDBACK_ADMIN_TOKEN`, `RE_ADMIN_OPEN_WHEN_UNCONFIGURED` | Who may use the Admin page's actions. See [Admin gating](#admin-gating-who-may-do-admin-actions). | none, none (set your own), `false` |
+| `RE_ROLE_CACHE_DAYS` | How many days a person's last known role is used when Egeria can't be reached at sign-in. | `7` |
+| `RE_BOOTSTRAP_ADMINS` | User ids, separated by commas, who are admins on an install with no Egeria at all. Ignored unless `EGERIA_PLATFORM_URL` is set to empty. | none |
 | `RE_PUBLIC_URL` | The address other machines use to reach RE. See [The web UI](#the-web-ui). | empty |
 | `A2A_PUBLIC_URL`, `A2A_ALLOW_ANONYMOUS` | The address the A2A agent card advertises (needed in a container); whether the A2A server accepts callers with no identity. | the bind address, `false` |
 | `RE_RUN_CREDENTIAL_TTL_SECONDS` | How long a credential given for one run is held. | `7200` |

@@ -45,7 +45,7 @@ The header shows who you are signed in as (your user id), and **Sign out** ends 
 
 - **Home** is the page Resource Explorer opens on, and the **Home** button in the header brings you back to it. **Needs you** groups your resources by what to do next, such as review, survey again or publish. Each has one line saying why and one button that does it. Everything else is listed below. You can search, filter and order the list. **Add a resource** registers a repository, a database, a file system or open data, and **Check for changes** asks whether a resource has changed since its last survey, without surveying it.
 - **Stage strip** along the top. It reads **Investigation · 1 Scouting · 2 Discovery · 3 Assessment · 4 Analysis · 5 Enrichment · 6 Curate · Understanding · Automate · ▦ Work lists**. The run goes left to right through the six numbered stages. **Investigation** (the frame) sits before them, and **Understanding** and **Automate** are cross-cutting.
-- **Perspectives**: a **PERSPECTIVE · 0 OF 12** row of chips under the strip (Administration, App/AI Builder, Architecture, Community, Consumer, Data Expert, Data Owner, Financial, Governance, Privacy, Security, Steward) narrows the questions to those that matter to who is asking.
+- **Perspectives**: the **PERSPECTIVE** row under the strip reads "none chosen" until you press **choose from 12**. Choosing one or more (Administration, App/AI Builder, Architecture, Community, Consumer, Data Expert, Data Owner, Financial, Governance, Privacy, Security, Steward) narrows the questions to those that matter to who is asking.
 - **Left sidebar**: four kinds of resource, **Repositories**, **Databases**, **File systems** and **Open data**, each with a filter box; the **INVESTIGATION** picker; then **SCOPE · N**, **WORK LISTS FOR <NAME> · N** and **OTHER WORK LISTS · N**. The list shows one kind at a time: if something seems to be missing, choose its kind first. Repositories can be filtered **In scope / All / New / Surveyed / Published**, and by **DISPOSITION**.
 - **Main panel**: the selected stage for the selected resource. Scouting, Discovery, Assessment and Analysis open sub-tabs: **Questions · Survey & Results · Disposition**. The other stages have tabs of their own.
 - **Header**: **Look: Paper ▾**, text-size controls, **Home**, **Activity** (with its count), **Admin**, the investigation and who you are signed in as. The **RFAs** drawer is in the strip (**RFAs 57** is an example count).
@@ -259,9 +259,10 @@ Scouting is the Questions tab of stage 1 for a repository, plus the **Survey & R
 - Git statistics and the file inventory
 - Repository health
 - Languages, file types and structure
+- Declared dependencies
 - Profiles of the data files, and the project's website
 
-The **Repo Scouting Scan** is the quick one. It uses the GitHub API only, so results that need the files, such as the total number of files, are left out until a survey that reads them has run.
+The **Repo Scouting Scan** is the quick one. It uses the GitHub API and reads the project's website, and downloads no files, so results that need the files, such as the total number of files, are left out until a survey that reads them has run.
 
 Results appear in the Activity log.
 
@@ -301,12 +302,14 @@ Chat is a rail on every stage, not a Discovery panel; see "Asking in the chat ra
 ### Assessment
 *Goal: judge how mature, well kept and ready to use a resource is*
 
-What Assessment runs depends on the kind of resource:
+Assessment's analyses depend on the kind of resource:
 
 - **Repositories**: Security Hygiene, Documentation Coverage, Community Support, Dependency Advisories (CVEs), Committed Secrets, Telemetry and Phone-Home, CLA / DCO Provenance, Published Support Commitments, CHAOSS Metrics, OpenSSF Best Practices Badge, Security Summary, FOSS Scorecard, Security Features and CI Quality.
 - **Databases**: Privilege Audit, and the **Database Quality Survey** (see "Data quality checks" in section 5).
 - **File systems**: File Activity, Duplicate Files, File Permissions, and the layout checks (see "Layout profiles" in section 5).
 - **Open data**: whether the license allows your purpose.
+
+For a repository, the **Assessment Survey** runs all of them except Community Support and CHAOSS Metrics. You can run those two on their own, and other surveys include them.
 
 Read two of the names with care. **Security Hygiene** only looks for three files: a security policy, a CI configuration and a license. It doesn't scan code or look for secrets or known vulnerabilities; **Committed Secrets** and **Dependency Advisories** are separate analyses. **Documentation Coverage** says which kinds of documentation are present, not how good they are.
 
@@ -658,7 +661,7 @@ You can add or change a lot **without touching Resource Explorer's code**. Each 
 |---|---|---|
 | An analysis (library step) | a package with a StepManifest and a declaration (result kind, measures with unit and as-of, absence sentences, chat extents, confidence form, optional Egeria type), installed as a `pyegeria.analytics` entry point: installing it registers it, and a report spec lists it by its registered name (a spec cannot run a step: [Inputs by role](extending-with-analyses.md#inputs-by-role-pyegeria-6226)) | the resource's **Survey & Results** tab; its questions' headlines; Chat answers citing its rows; the Curate publish table row with "writes as" |
 | A question | a row in resource_questions.csv (or Admin › Question Catalog's add) naming its stage, kinds, purposes, perspectives and answering analysis; the generator refuses a bare step name or a kind with no adapter | the stage's Questions tab, ordered by purpose |
-| A perspective or a purpose | Dr.Egeria valid-value lists (purposes suggestive, free text kept) | the sidebar perspective filter; Investigation purposes; "NOT AMONG THIS INVESTIGATION'S PURPOSES" |
+| A perspective or a purpose | Dr.Egeria valid-value lists (purposes suggestive, free text kept) | the **PERSPECTIVE** row under the strip; Investigation purposes; "NOT AMONG THIS INVESTIGATION'S PURPOSES" |
 | A survey definition | a Dr.Egeria document naming steps and scoped-by questions | the Survey & Results tab's definitions |
 | Settings | Admin › Configure (value-profile share, annotation types, API fetch addresses, Egeria mounts, groups) | the cards' words and thresholds |
 | A file-system reach | registration with host and container path (remote mechanisms: designed, not built) | the folder survey's reach line |
