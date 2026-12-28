@@ -6781,7 +6781,7 @@ export function analysisRowGlyph(row) {
   if (found) {
     return { glyph: found[0], said: found[1], tone: ['found', 'part'].includes(row.result_state) ? 'text-state-ok' : 'text-ink-muted' };
   }
-  if (!row.last_run_at) return factGlyph('unrun');
+  if (!row.last_run_at) return factGlyph(row.stored_result ? 'measured' : 'unrun');
   const s = String(row.last_run_status || '').toLowerCase();
   if (s === 'success' || s === 'ok' || s === '') return factGlyph('measured');
   if (s === 'failure' || s === 'error' || s === 'failed') return factGlyph('error');
@@ -6898,7 +6898,7 @@ export function analysisIndexRowHtml(row) {
           ? `<button type="button" data-analysis-questions="${esc(row.analysis_id)}"
                class="cursor-pointer bg-transparent p-0 text-accent-ink underline">${qn} question${qn === 1 ? '' : 's'} ›</button>`
           : row.serves === 'chat-only' ? 'chat-only — no question asks' : 'nothing-yet — no question asks, no reader either'}
-        · ${row.last_run_at ? `<span class="tnum">${esc(ago(row.last_run_at))}</span>${row.last_run_via ? ` · ${lastRunViaWords(row)}` : ''}` : row.result_state === 'failed' ? 'its result could not be read' : row.result_state ? 'read from what is already stored' : 'not yet run'}
+        · ${row.last_run_at ? `<span class="tnum">${esc(ago(row.last_run_at))}</span>${row.last_run_via ? ` · ${lastRunViaWords(row)}` : ''}` : row.result_state === 'failed' ? 'its result could not be read' : row.stored_at ? `result stored ${esc(ago(row.stored_at))}` : row.result_state || row.stored_result ? 'read from what is already stored' : 'not yet run'}
         · ${analysisRowPrice(row.cost)}
         ${row.last_publish_proof ? `· ${publishProofHtml(row.last_publish_proof)}` : ''}
         ${analysisRanAsHtml(row)}
@@ -7101,7 +7101,7 @@ async function renderAnalysesIndexSection(slug, stage) {
   const rows = data.analyses || [];
   const sort = analysesIndexSort();
   const sorted = [...rows].sort((a, b) => {
-    if (sort === 'never_run') return (b.last_run_at ? 0 : 1) - (a.last_run_at ? 0 : 1);
+    if (sort === 'never_run') return (b.last_run_at || b.stored_result ? 0 : 1) - (a.last_run_at || a.stored_result ? 0 : 1);
     if (sort === 'cost') return (a.cost?.seconds ?? Infinity) - (b.cost?.seconds ?? Infinity);
     return (a.name || a.analysis_id).localeCompare(b.name || b.analysis_id);
   });
@@ -8306,7 +8306,7 @@ const UNRESOLVED_LABELS = new Set([
 function findingGlyph(label) {
   const l = String(label || '').toLowerCase();
   if (UNRESOLVED_LABELS.has(l)) return CELL.nothing;          // ∅ ran, established nothing
-  if (/^(fail|gap|missing|no|absent|gone)$/.test(l)) return CELL.human;   // ⚠ needs a person
+  if (/^(fail|gap|missing|no|absent|gone|not[ _]found)$/.test(l)) return CELL.human;   // ⚠ needs a person
   if (/(sole|risk|low|weak|stale|declining|concentrat)/.test(l)) return CELL.partial;
   return CELL.answered;                                        // ✓
 }
@@ -9296,9 +9296,10 @@ function bindGraphvizCard(root, boardId, gv) {
 export function boardRunWords(board) {
   if (!board) return '';
   if (board.has_results) {
-    // The resource's survey time is not this result's own: with no run on record, say so and call it what it is.
+    // A result can be stored without a run of its own (a repository's conventions are read when it is indexed). So the
+    // words are about the time, never that nothing ran; and the resource's survey time is not this result's own.
     if (board.last_run_at) return `run ${ago(board.last_run_at)}`;
-    return `no run on record${board.last_surveyed_at ? ` · last survey ${ago(board.last_surveyed_at)}` : ''}`;
+    return `has a result · no run time on record${board.last_surveyed_at ? ` · last survey ${ago(board.last_surveyed_at)}` : ''}`;
   }
   // Not a statement about whether it ran (the body's one line says that): only when the resource was last surveyed.
   const state = boardResultState(board);

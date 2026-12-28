@@ -345,21 +345,26 @@ def _plural(n: int, one: str, many: str) -> str:
     return one if n == 1 else many
 
 
+def _where(c: dict) -> str:
+    """" under runs/*"; the top folder's own sub-folders are said in words, not as " under *"."""
+    return {"": "", "*": " of the top folder"}.get(c["pattern"], f" under {c['pattern']}")
+
+
 def cluster_words(c: dict) -> str:
+    from resource_explorer.discovery_contents import fit_words
+
     n = c["count"]
     if c["signal"] == "layout":
         e = c["evidence"]
         if n == 1:
-            return f"{c['examples'][0]} looks like {e['profile_id']} ({e['fit']})"
-        sampled = f", {e['sampled']} of {n} ranked" if e["sampled"] < n else ""
-        where = f" under {c['pattern']}" if c["pattern"] else ""
-        return f"{n:,} sub-folders{where} share one layout ({e['profile_id']}, {e['fit']}{sampled})"
+            return f'{c["examples"][0]} matches the layout "{e["profile_id"]}" ({fit_words(e["fit"])})'
+        sampled = f", {e['sampled']} of {n} compared" if e["sampled"] < n else ""
+        return f'{n:,} sub-folders{_where(c)} share the layout "{e["profile_id"]}" ({fit_words(e["fit"])}{sampled})'
     kind = c["evidence"]["kind"]
     names = ", ".join(c["evidence"]["markers"])
     if n == 1:
         return f"{c['examples'][0]} looks like {kind_one(kind)} ({names})"
-    where = f" under {c['pattern']}" if c["pattern"] else ""
-    return f"{n:,} sub-folders{where} look like {kind} ({names})"
+    return f"{n:,} sub-folders{_where(c)} look like {kind} ({names})"
 
 
 def clusters(found: dict[str, dict], layouts: dict) -> list[dict]:

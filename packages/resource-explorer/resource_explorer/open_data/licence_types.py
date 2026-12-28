@@ -51,6 +51,8 @@ _SPDX_IDS = {i.lower(): i for i in (
     "PDDL-1.0", "ODbL-1.0", "ODC-By-1.0", "OGL-UK-1.0", "OGL-UK-2.0", "OGL-UK-3.0", "OGL-Canada-2.0", "etalab-2.0",
     "DL-DE-BY-2.0", "DL-DE-ZERO-2.0", "CDLA-Permissive-1.0", "CDLA-Permissive-2.0", "CDLA-Sharing-1.0",
     "MIT", "Apache-2.0")}
+#: CC0 has only ever had one version, so CKAN's "cc-zero" and a plain "cc0" can mean only that one.
+_SPDX_IDS.update({"cc-zero": "CC0-1.0", "cc0": "CC0-1.0"})
 
 #: What CKAN portals put in the license field that names no license, or only a kind of one: "Other (Open)" from two
 #: publishers is not one license, so no license type is offered for it.

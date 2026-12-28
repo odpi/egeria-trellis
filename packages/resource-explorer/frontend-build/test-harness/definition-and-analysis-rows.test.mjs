@@ -183,6 +183,21 @@ test('a file system row shows what the analysis found, not that its run ended', 
   assert.doesNotMatch(box.textContent, /not yet run|declared/);
   box.innerHTML = app.analysisIndexRowHtml(row({ last_run_at: '', result_state: 'failed' }));
   assert.match(box.textContent, /\?[\s\S]*its result could not be read/);
+  // A repository's result stored when it was indexed, with no run of its own.
+  const kept = { last_run_at: '', result_state: '', stored_result: true, stored_at: new Date(Date.now() - 3 * 86400000).toISOString() };
+  box.innerHTML = app.analysisIndexRowHtml(row(kept));
+  assert.match(box.textContent, /result stored 3d ago/);
+  assert.match(app.analysisIndexRowHtml(row({ ...kept, stored_at: '' })), /read from what is already stored/);
+  assert.doesNotMatch(box.textContent, /not yet run/);
+  assert.equal(app.analysisRowGlyph({ ...ran, ...kept }).glyph, '✓');
+  // A missing security policy is a gap, never a tick.
+  const card = document.createElement('div');
+  card.innerHTML = app.byAnalysisCardHtml('s', 'security', 'Security', '', { status: 'done', board: { id: 'security', has_results: true,
+    analyses: [{ analysis_id: 'repo_conventions', results: { findings: [
+      { check_name: 'security_policy_content', label: 'not_found', summary: 'No SECURITY.md-style file found.' }] } }] } }, new Set(), true);
+  const finding = card.querySelector('[data-check="security_policy_content"]');
+  assert.match(finding.textContent, /⚠/);
+  assert.doesNotMatch(finding.textContent, /✓/);
 });
 
 test('a definition whose steps ran on their own says so; its names for builders are under "technical details"', async () => {

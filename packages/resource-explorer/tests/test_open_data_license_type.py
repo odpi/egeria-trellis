@@ -74,6 +74,8 @@ def _published(egeria, ds):
     (_ds("https://example.test/terms"), ("https://example.test/terms", "stated")),
     (_ds(**{"dct:license": {"@id": BY4}}), (BY4, "stated")),
     (_ds("cc-by-4.0"), ("https://spdx.org/licenses/CC-BY-4.0.html", "spdx")),
+    (_ds("cc-zero"), ("https://spdx.org/licenses/CC0-1.0.html", "spdx")),      # CC0 has one version
+    (_ds("CC0"), ("https://spdx.org/licenses/CC0-1.0.html", "spdx")),
     (_ds("cc-by"), ("", "")),                                   # no version: which one was meant is not ours to say
     (_ds("cc-by-4.0", license_url="javascript:alert(1)"), ("https://spdx.org/licenses/CC-BY-4.0.html", "spdx")),
 ])
