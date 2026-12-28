@@ -12,7 +12,7 @@ Resource Explorer (RE) discovers, surveys, and catalogs information resources us
 2. [The words and marks](#2-the-words-and-marks)
 3. [Investigations, scope and work lists](#3-investigations-scope-and-work-lists)
 4. [A resource, stage by stage](#4-a-resource-stage-by-stage)
-5. [Repositories, databases, file systems and open data](#5-repositories-databases-file-systems-and-open-data)
+5. [Repositories, databases and file systems](#5-repositories-databases-and-file-systems)
 6. [Publishing to Egeria](#6-publishing-to-egeria)
 7. [Extending and customizing](#7-extending-and-customizing)
 8. [Admin](#8-admin)
@@ -437,7 +437,7 @@ Nothing is saved until you press **Add**. The checks are made again when you pre
 
 ---
 
-## 5. Repositories, databases, file systems and open data
+## 5. Repositories, databases and file systems
 
 ### Repositories
 
