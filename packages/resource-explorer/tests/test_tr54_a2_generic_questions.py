@@ -214,7 +214,30 @@ def test_q0005_is_read_from_the_proof_of_the_last_publish(store, monkeypatch, ma
         "guid": "g-1", "at": "2026-12-01T10:00:00Z", "read_back": {"matched": matched}})
     row = {r["id"]: r for r in dq.build(d, registry=store.registry)["questions"]}["Q-0005"]
     assert (row["state"], row["answer"]) == (state, "Published to Egeria from Resource Explorer on 2026-12-01")
-    assert dq.NO_MECHANISM not in row["words"]
+    assert row["words"] == ("It was read back from Egeria when it was published." if matched
+                            else "Reading it back from Egeria did not confirm it.")
+
+
+@pytest.mark.parametrize("reset, state, words", [
+    ("2026-12-02T09:00:00+00:00", "partial", "That was before Egeria was reset on 2026-12-02. Egeria may no longer hold it."),
+    ("2026-11-30T09:00:00+00:00", "answered", "It was read back from Egeria when it was published."),
+    (None, "partial", "Egeria may no longer hold it: whether Egeria was reset since then could not be read."),
+])
+def test_q0005_takes_a_recorded_egeria_reset_into_account(store, monkeypatch, reset, state, words):
+    from resource_explorer.open_data import publish
+
+    def recorded(slug):
+        if reset is None:
+            raise RuntimeError("unreadable")
+        return reset
+
+    d = _imported(store)
+    monkeypatch.setattr(publish, "latest_proof", lambda registry, slug: {
+        "guid": "g-1", "at": "2026-12-01T10:00:00Z", "read_back": {"matched": True}})
+    monkeypatch.setattr(store.registry, "get_egeria_reset_at", recorded)
+    row = {r["id"]: r for r in dq.build(d, registry=store.registry)["questions"]}["Q-0005"]
+    assert (row["state"], row["words"]) == (state, words)
+    assert row["answer"] == "Published to Egeria from Resource Explorer on 2026-12-01"
 
 
 def test_q0005_before_any_publish_says_what_is_and_is_not_known(store):

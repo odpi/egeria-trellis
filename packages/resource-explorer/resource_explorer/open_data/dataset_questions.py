@@ -189,6 +189,7 @@ def _cataloged(row: dict, d: dict, registry) -> dict:
     entry made another way is said to be unchecked."""
     if registry is None:
         return row
+    from resource_explorer import catalogue_commit
     from resource_explorer.open_data import publish
 
     try:
@@ -198,9 +199,16 @@ def _cataloged(row: dict, d: dict, registry) -> dict:
     if not proof.get("guid"):
         return {**row, "words": "Not published from Resource Explorer. Whether Egeria holds it from another source is not checked here."}
     answer = f"Published to Egeria from Resource Explorer on {str(proof.get('at') or '')[:10]}"
+    reset = catalogue_commit.egeria_reset_at_or_none(registry, d["slug"])
+    if reset is None:
+        return {**row, "state": "partial", "answer": answer,
+                "words": "Egeria may no longer hold it: whether Egeria was reset since then could not be read."}
+    if catalogue_commit.published_state(proof.get("at") or "", reset) == "published_earlier":
+        return {**row, "state": "partial", "answer": answer,
+                "words": f"That was before Egeria was reset on {reset[:10]}. Egeria may no longer hold it."}
     if (proof.get("read_back") or {}).get("matched"):
         return {**row, "state": "answered", "has_data": True, "answer": answer, "words": "It was read back from Egeria when it was published."}
-    return {**row, "state": "partial", "answer": answer, "words": "Reading it back from Egeria did not confirm every part."}
+    return {**row, "state": "partial", "answer": answer, "words": "Reading it back from Egeria did not confirm it."}
 
 
 def _not_applicable() -> list[dict]:
