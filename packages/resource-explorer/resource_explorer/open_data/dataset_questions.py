@@ -184,6 +184,25 @@ def _generic_rows(d: dict) -> list[dict]:
     return rows
 
 
+def _cataloged(row: dict, d: dict, registry) -> dict:
+    """Q-0005, already cataloged in Egeria and when: read from the proof of the last publish. Egeria is not asked here, so an
+    entry made another way is said to be unchecked."""
+    if registry is None:
+        return row
+    from resource_explorer.open_data import publish
+
+    try:
+        proof = publish.latest_proof(registry, d["slug"]) or {}
+    except Exception:  # noqa: BLE001 - a record that cannot be read is not "not published"
+        return {**row, "words": "Whether this dataset was published could not be read."}
+    if not proof.get("guid"):
+        return {**row, "words": "Not published from Resource Explorer. Whether Egeria holds it from another source is not checked here."}
+    answer = f"Published to Egeria from Resource Explorer on {str(proof.get('at') or '')[:10]}"
+    if (proof.get("read_back") or {}).get("matched"):
+        return {**row, "state": "answered", "has_data": True, "answer": answer, "words": "It was read back from Egeria when it was published."}
+    return {**row, "state": "partial", "answer": answer, "words": "Reading it back from Egeria did not confirm every part."}
+
+
 def _not_applicable() -> list[dict]:
     by_id = {e["id"]: e for t in SURVEYED_RESOURCE_TYPES for e in get_questions(t)}
     return [{"id": qid, "question": by_id[qid]["question"], "reason": why}
@@ -332,7 +351,7 @@ def build(d: dict, registry=None, declared: dict | None = None, store=None) -> d
     `declared` is the analysis catalogue to judge "built" and "wired" against (default: the real one; a test passes its own)."""
     declared = _declared_default() if declared is None else declared
     rows = [_open_data_row(e, d, registry, declared, store) for e in get_questions("open_data")]
-    rows += _generic_rows(d)
+    rows += [_cataloged(r, d, registry) if r["id"] == "Q-0005" else r for r in _generic_rows(d)]
     rows.sort(key=lambda r: (STAGE_ORDER.index(_strip_stage(r["stage"])) if _strip_stage(r["stage"]) in STAGE_ORDER else 99,
                              r["id"]))
     partial_n = sum(1 for r in rows if r["state"] == "partial")

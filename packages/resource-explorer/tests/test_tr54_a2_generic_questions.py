@@ -203,3 +203,21 @@ def test_q0005_stays_no_reader_because_the_egeria_match_is_not_kept_on_the_row(s
     assert not any(k for k in d if "egeria" in k.lower() and "match" in k.lower())   # nothing to read it from
     row = {r["id"]: r for r in dq.build(d)["questions"]}["Q-0005"]
     assert row["state"] == "no_reader"
+
+
+@pytest.mark.parametrize("matched, state", [(True, "answered"), (False, "partial")])
+def test_q0005_is_read_from_the_proof_of_the_last_publish(store, monkeypatch, matched, state):
+    from resource_explorer.open_data import publish
+
+    d = _imported(store)
+    monkeypatch.setattr(publish, "latest_proof", lambda registry, slug: {
+        "guid": "g-1", "at": "2026-12-01T10:00:00Z", "read_back": {"matched": matched}})
+    row = {r["id"]: r for r in dq.build(d, registry=store.registry)["questions"]}["Q-0005"]
+    assert (row["state"], row["answer"]) == (state, "Published to Egeria from Resource Explorer on 2026-12-01")
+    assert dq.NO_MECHANISM not in row["words"]
+
+
+def test_q0005_before_any_publish_says_what_is_and_is_not_known(store):
+    row = {r["id"]: r for r in dq.build(_imported(store), registry=store.registry)["questions"]}["Q-0005"]
+    assert row["state"] == "no_reader"
+    assert row["words"] == "Not published from Resource Explorer. Whether Egeria holds it from another source is not checked here."

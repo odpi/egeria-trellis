@@ -166,6 +166,13 @@ Released with Egeria 6.4 and pyegeria 6.3.19. All of Trellis is a Tech Preview. 
   back to the older version. Both apps send traces as before, and still work when Phoenix is not running (#1318).
 
 ### Fixed
+- **Repository results no longer show a 0 for something that was not counted**: "total files" and "gap count" are left out
+  until their step has run. A missing security policy no longer has a tick. A result stored when the repository was indexed
+  is no longer listed as "not yet run".
+- **Discovery says how many files a folder holds, and that a layout is a layout.** Sub-folders too small to compare are
+  named, with the limit.
+- **Open data**: the question whether a dataset is already cataloged in Egeria is answered from its last publish. The
+  address of the CC0 license is offered when a source writes it as "cc-zero" or "cc0".
 
 - **Compare with Egeria** names each missing file or folder, and says what is wrong in words rather than Egeria's codes.
 - **Surveys in an Egeria that kept its data through an upgrade can be updated**: `resource-explorer repair update-surveys`

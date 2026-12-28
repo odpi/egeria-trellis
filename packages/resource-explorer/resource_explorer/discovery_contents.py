@@ -98,12 +98,32 @@ def _top(path: str) -> str:
     return path.split("/", 1)[0] if "/" in path else ""
 
 
-def notable_subfolders(rows: list[dict]) -> list[tuple[str, int]]:
-    """The top-level folders worth a look: (name, files), most files first, at most TOP_SUBFOLDERS."""
+def _floor(rows: list[dict]) -> int:
+    return max(MIN_FILES, int(len(rows) * MIN_SHARE))
+
+
+def _by_folder(rows: list[dict]) -> list[tuple[str, int]]:
+    """Every top-level folder: (name, files), most files first."""
     counts: Counter = Counter(_top(str(r.get("file_path") or "")) for r in rows)
     counts.pop("", None)
-    floor = max(MIN_FILES, int(len(rows) * MIN_SHARE))
-    return sorted(((f, n) for f, n in counts.items() if n >= floor), key=lambda kv: (-kv[1], kv[0]))[:TOP_SUBFOLDERS]
+    return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
+def notable_subfolders(rows: list[dict]) -> list[tuple[str, int]]:
+    """The top-level folders worth a look: (name, files), most files first, at most TOP_SUBFOLDERS."""
+    floor = _floor(rows)
+    return [(f, n) for f, n in _by_folder(rows) if n >= floor][:TOP_SUBFOLDERS]
+
+
+def _too_small_words(rows: list[dict]) -> str:
+    """Why no sub-folder was compared: "3 sub-folders not compared here, each under 20 files (a, b, c)"."""
+    names = [f for f, _ in _by_folder(rows)]
+    if not names:
+        return "no sub-folders"
+    more = f" and {len(names) - 3:,} more" if len(names) > 3 else ""
+    one = len(names) == 1
+    return (f"{len(names):,} sub-folder{'' if one else 's'} not compared here, {'' if one else 'each '}under {_floor(rows):,} files "
+            f"({', '.join(names[:3])}{more})")
 
 
 def _ranker():
@@ -177,27 +197,37 @@ def recognise(rows: list[dict], dirs: list[str], ranker=None) -> dict:
                 subs.append({"folder": folder, "files": n, "best": None, "error": str(exc)[:160]})
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    return {"state": "measured", "top": top, "subfolders": subs, "words": layout_words(top, subs)}
+    return {"state": "measured", "top": top, "subfolders": subs, "words": layout_words(top, subs, _too_small_words(rows))}
 
 
-def layout_words(top: dict | None, subs: list[dict]) -> str:
-    """"the top folder looks like a; 3 sub-folders look like b; 1 like c; 2: no layout recognised"."""
-    parts = [f"the top folder looks like {top['profile_id']} ({top['fit']})" if top
+def fit_words(fit: str) -> str:
+    return {"strong": "strong match", "some": "partial match"}.get(fit, fit)
+
+
+def layout_name(best: dict) -> str:
+    """'the layout "python-package" (strong match)': a layout's name alone reads like one more folder."""
+    return f'the layout "{best["profile_id"]}" ({fit_words(best["fit"])})'
+
+
+def layout_words(top: dict | None, subs: list[dict], none_compared: str = "") -> str:
+    """"the top folder matches the layout "a" (strong match); 3 sub-folders match the layout "b"; 1 matches "c"; 2: no
+    layout recognised"."""
+    parts = [f"the top folder matches {layout_name(top)}" if top
              else f"the top folder: {NO_LAYOUT}"]
     by: dict[str, int] = defaultdict(int)
     for s in subs:
         by[(s["best"] or {}).get("profile_id") or ""] += 1
     first = True
     for pid, n in sorted(by.items(), key=lambda kv: (kv[0] == "", -kv[1], kv[0])):
-        noun = f"{n} sub-folder{'s' if n != 1 else ''} " if first else f"{n} "
-        verb = ("look" if n != 1 else "looks") if first else ""
+        noun = f"{n} sub-folder{'s' if n != 1 else ''}" if first else f"{n}"
+        verb = "match" if n != 1 else "matches"
         if not pid:
             parts.append(f"{n} sub-folder{'s' if n != 1 else ''}: {NO_LAYOUT}" if first else f"{n}: {NO_LAYOUT}")
         else:
-            parts.append(f"{noun}{verb + ' ' if verb else ''}like {pid}")
+            parts.append(f'{noun} {verb} {"the layout " if first else ""}"{pid}"')
         first = False
     if not subs:
-        parts.append("no sub-folder holds enough files to look at on its own")
+        parts.append(none_compared or "no sub-folder compared here")
     return "; ".join(parts)
 
 
@@ -262,7 +292,12 @@ def run(registry, slug: str, *, ranker=None) -> dict:
 
 
 def kinds_words(kinds: list[dict]) -> str:
-    return ", ".join(f"{k['files']:,} {k['kind'] if k['files'] != 1 else k['kind'].rstrip('s')}" for k in kinds) or NO_FILES
+    """"40 files (38 data files, 2 documents)"."""
+    if not kinds:
+        return NO_FILES
+    total = sum(k["files"] for k in kinds)
+    said = ", ".join(f"{k['files']:,} {k['kind'] if k['files'] != 1 else k['kind'].rstrip('s')}" for k in kinds)
+    return f"{total:,} file{'s' if total != 1 else ''} ({said})"
 
 
 def view(registry, slug: str) -> dict | None:
