@@ -5,8 +5,8 @@
 
 Trellis is two applications (plus an emerging preview, Trellis Studio) that sit beside an Egeria deployment:
 
-- **Resource Explorer (RE)** scouts, surveys, publishes and curates software resources (GitHub
-  repositories today) into Egeria, and answers questions about them.
+- **Resource Explorer (RE)** scouts, surveys, publishes and curates resources (GitHub
+  repositories, PostgreSQL databases, file systems and open data) into Egeria, and answers questions about them.
 - **Egeria Advisor (EA)** answers questions about Egeria itself and runs Egeria reports, with a
   retrieval corpus over the Egeria code bases and documentation.
 - **Trellis Studio** (an emerging preview) is a third web app on port 8840. It runs natively only

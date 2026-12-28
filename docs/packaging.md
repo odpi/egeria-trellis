@@ -1,7 +1,7 @@
 # Container images
 
-> **Status (2026-11-19, 6.3 Tech Preview):** current for Resource Explorer and Egeria Advisor. The measurements and
-> "exact commands" were taken 2026-09-04 and are not re-run. **Trellis Studio has no image**: it runs natively
+> **Status (2026-12-28, Trellis 6.4):** current for Resource Explorer and Egeria Advisor; the roles, the build and its
+> triggers were checked against the code. The measurements and "exact commands" were taken 2026-09-04 and are not re-run. **Trellis Studio has no image**: it runs natively
 > (`make up-studio`), and `./trellis-up --container` starts RE and EA only. RE's image also has a `prefect-worker`
 > role (below).
 
@@ -27,8 +27,9 @@ plan's process roles, and what was measured building and running them.
 | Egeria Advisor | `trellis/egeria-advisor` | `local` (built via `make image-ea`) |
 
 CI (`.github/workflows/images.yml`) pushes multi-arch builds to `ghcr.io/<owner>/trellis-resource-explorer`
-and `ghcr.io/<owner>/trellis-egeria-advisor` on push to `main` and on `v*` tags; PRs build both
-platforms without pushing, as a compile/build check.
+and `ghcr.io/<owner>/trellis-egeria-advisor` on push to `main` and on `v*` tags. A PR builds both
+platforms without pushing, and only when it changes something that shapes an image (a Dockerfile, `uv.lock`, a
+`pyproject.toml`).
 A release tag needs three parts: `v6.4.0` publishes both images as `6.4.0`. A tag such as `v6.4` publishes no version.
 
 ## What's in the image
@@ -61,8 +62,11 @@ Both images are two-stage builds (`docker/Dockerfile.resource-explorer`,
   `embeddings.py` has no such guard, which is exactly why baking the cache in (rather than
   relying on a lazy download) matters more there — without it, a cold container would make a live
   HuggingFace Hub call on first query.
-- **Non-root user** (`trellis`, uid/gid 1000) owns the venv and app code in the runtime stage.
-- **`curl`** only, in the runtime stage, for the `HEALTHCHECK`.
+- **Non-root user** (`trellis`, uid/gid 1000). The image also runs under any other user id in group 0, as OpenShift
+  requires: every folder the app writes to belongs to group 0.
+- **The sign-in key.** When `TRELLIS_JWT_SECRET` is not set, the app makes a key and keeps it in `/app/data/keys`
+  (`TRELLIS_KEY_DIR`). Keep `/app/data` on a volume, or people must sign in again after each new container.
+- **`curl`** (for the `HEALTHCHECK`) and **`git`**, in the runtime stage.
 - Postgres/pgvector, Kroki, Egeria, and Ollama are **not** in the image — they're separate
   containers (Postgres/Kroki/Egeria, via `egeria-workspaces-fs`'s shared-infra and quickstart
   compose files) or a native service (Ollama), all reached by URL. See "Environment variables"
@@ -85,6 +89,7 @@ lets the demo profile compose overlay run "the same image" as several different 
 | `tui` | `resource-explorer tui` | Textual TUI |
 | `a2a` | `resource-explorer serve --host $HOST --port $PORT` | AgentStack A2A server (`--all` for all 6 specialist agents) |
 | `prefect-worker` | `prefect worker start --pool $PREFECT_WORK_POOL` | Registers a per-commit deployment (`re-survey-step-<sha12>`, keeps the newest 3) and serves the pool dispatched steps run in (`PREFECT_WORK_POOL`, default `resource-explorer-pool`). Refuses to start if library steps are missing from the image |
+| `schema-apply` | `resource-explorer schema apply` | Applies database schema changes as a separate step, for installs where the running service may not (`RE_SCHEMA_MODE=external`) |
 
 ### `trellis/egeria-advisor` (`docker/entrypoint-egeria-advisor.sh`)
 
@@ -182,9 +187,7 @@ runs it and how:
 ## Build context and `.dockerignore`
 
 Both Dockerfiles build from the **repo root**, not `packages/<app>/`, because `resource-explorer`
-and `egeria-advisor` depend on the other workspace members (`trellis-microflow`,
-`trellis-vectorstore`, `trellis-artifact-tree`, `trellis-context`, `trellis-querycache`,
-`trellis-auth`) via `[tool.uv.sources]` path entries in the root `pyproject.toml`, and `uv sync`
+and `egeria-advisor` depend on the `trellis-*` workspace members via `[tool.uv.sources]` path entries in the root `pyproject.toml`, and `uv sync`
 needs the whole tree to resolve against the one shared `uv.lock`. The root `.dockerignore`
 excludes `.venv`, `data/`, logs, caches, `*.db` (SQLite is retired per §3 of the plan — "the
 SQLite fallback ... is retired" — so none belong in an image regardless), `.git`,
@@ -287,8 +290,7 @@ docker run --rm --network egeria_network trellis/egeria-advisor:local cli --help
 docker run --rm --network egeria_network trellis/egeria-advisor:local plans --help
 ```
 
-**Two EA-specific things surfaced live, not fixed here (out of scope for this task, flagged for
-EA's own backlog):**
+**Two EA-specific things surfaced live on 2026-09-04. Both are fixed since (see the update below):**
 - `pgvector schema provisioning failed (queries needing missing collections will error): [Errno 13]
   Permission denied: 'data'` — EA tries to write to a relative `./data` path on startup, which
   doesn't exist (and wouldn't be writable by the non-root `trellis` user even if it did) in this
@@ -329,7 +331,7 @@ placeholder) gets baked into the image and overrides the new default outright, s
 `.env` value always wins over a field default. Worked around for this verification by bind-mounting
 `/dev/null` over `/app/packages/egeria-advisor/.env`; the real fix (excluding `.env` from the image
 build context, or shipping `.env.example` instead) is `docker/`/Dockerfile territory, out of scope
-here. `dr-egeria` (a separate, legacy MCP server entry — see `packages/egeria-advisor/CLAUDE.md`
+here. (**Fixed since:** the root `.dockerignore` now leaves every `.env` out.) `dr-egeria` (a separate, legacy MCP server entry — see `packages/egeria-advisor/CLAUDE.md`
 rule 24 on why pyegeria's report tools are the only MCP-wrapped surface today) still hardcodes the
 host-only path and was intentionally left as-is; this task's env-var/current-interpreter resolution
 only applies to `mcpServers.pyegeria`.
@@ -362,8 +364,7 @@ only applies to `mcpServers.pyegeria`.
   `PGVECTOR_HOST`.** Not called out anywhere in the plan or in RE's own docs as a
   container-specific gap; found live testing this image (see the env var table above and
   "Exact commands that worked" below for the actual failure and fix).
-- **Two EA runtime gaps surfaced by testing but left unfixed, out of scope for this task**: a
+- **Two EA runtime gaps surfaced by testing, both fixed since**: a
   relative `./data` path EA tries to write to on startup (permission-denied inside this image's
   non-root `/app`), and EA's MCP server config hardcoding a host-only `egeria-python` venv path.
-  Both are flagged for EA's own backlog in "Exact commands that worked" below rather than patched
-  here, since neither blocks the `web`/`cli`/`plans` roles this task is packaging.
+  See the update in "Exact commands that worked" above.

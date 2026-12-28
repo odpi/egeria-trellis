@@ -2,8 +2,8 @@
 
 **All of Trellis is a Tech Preview.** It is changing quickly, and your feedback shapes where it goes next.
 
-Egeria-Trellis is a `uv` workspace monorepo consolidating two sibling Egeria tools that were
-previously developed as separate repositories:
+Egeria-Trellis is a `uv` workspace monorepo with three Egeria applications. Resource Explorer and Egeria Advisor were
+previously developed as separate repositories; Trellis Studio was added here:
 
 - **[Resource Explorer](packages/resource-explorer/)** (`resource-explorer`) — discovers,
   surveys, and catalogs information resources (Git repositories, PostgreSQL databases,
@@ -14,15 +14,15 @@ previously developed as separate repositories:
 - **[Trellis Studio](packages/studio/)** (`studio`) — a web workspace for authoring and running
   report specs against Egeria, with an Egeria Advisor panel.
 
-Both apps remain independently deployable services — the monorepo is a source-organization
+The apps remain independently deployable services — the monorepo is a source-organization
 and dependency-resolution decision, not a runtime-topology one. They share one `uv` workspace
 lockfile so common code can be extracted and consumed with zero version skew, without forcing
-either app to be built, deployed, or run as part of the other.
+any app to be built, deployed, or run as part of another.
 
 ## Why one repo
 
-Both apps talk to Egeria, both increasingly share infrastructure (pgvector, the same LLM
-backend, overlapping RAG corpora, perspective/question-driven routing), and — critically —
+All three apps talk to Egeria, Resource Explorer and Egeria Advisor increasingly share infrastructure (pgvector, the
+same LLM backend, overlapping RAG corpora, perspective/question-driven routing), and — critically —
 there is a single maintainer across Resource Explorer, Egeria Advisor, Egeria Workspaces, and
 pyegeria. That combination made a shared workspace a much lower-friction way to keep common
 patterns (vector store access, intent classification, admin tooling, feedback capture) in sync
@@ -33,7 +33,7 @@ than maintaining three near-duplicate implementations across separate repos.
 ```
 trellis/
 ├── QUICKSTART.md              # clone → running app; start here
-├── docs/trellis-architecture.md   # how the two apps and six libraries fit together
+├── docs/trellis-architecture.md   # how the three apps and twelve libraries fit together
 ├── docs/deploying-trellis-with-quickstart.md  # demo, Mac-dev and Linux-dev configurations against the Egeria QuickStart
 ├── pyproject.toml             # workspace root — declares members, holds shared tooling config
 ├── uv.lock                    # single shared lockfile for the whole workspace
@@ -42,19 +42,27 @@ trellis/
 └── packages/
     ├── resource-explorer/     # app — own pyproject.toml, tests, CLI/web entry points
     ├── egeria-advisor/        # app — own pyproject.toml, tests, CLI/web entry points
+    ├── studio/                # app — Trellis Studio: own pyproject.toml, tests, web entry point
     │
+    ├── trellis-accel/         # one device choice (GPU or CPU) for every model, and a start-up hardware report
+    ├── trellis-analytics/     # Resource Explorer's readers for the Analytic Library (odpi/egeria-trellis-analytics)
     ├── trellis-artifact-tree/ # containment tree over ingested artifacts — the structure retrieval walks
     ├── trellis-auth/          # JWT auth + Portal SSO token exchange
     ├── trellis-context/       # ContextSpec + deterministic packer — bounded context under a budget
+    ├── trellis-feedback/      # answer ratings and product reports, and how they are followed up
+    ├── trellis-layout/        # recognising how folders are laid out: trellis's own profiles over pyegeria's recogniser
+    ├── trellis-llm/           # one way to reach a language model provider (no app uses it yet)
     ├── trellis-microflow/     # resource-sharing primitives for microflow-style step execution
     ├── trellis-querycache/    # TTL + LRU query cache
+    ├── trellis-ui/            # browser pieces the apps share: the looks, tables, markdown
     └── trellis-vectorstore/   # pgvector-backed vector store
 ```
 
-The two apps are the products; the six `trellis-*` members are libraries they share. A library
-member has no CLI, no web server and no Egeria connection — it is imported, never deployed.
+The three apps are the products; the twelve `trellis-*` members are libraries. A library
+member has no web server and no Egeria connection of its own — it is imported, never deployed.
 
-Each package keeps its own `config`/`configdata` directory *inside* its own top-level package
+Resource Explorer and Egeria Advisor each keep their own
+`config`/`configdata` directory *inside* their own top-level package
 (`resource_explorer/configdata/`, `advisor/configdata/`) rather than as a sibling directory —
 this was a deliberate cleanup from each app's original repo layout, done when they were
 imported here, so neither app depends on `Path(__file__)` escapes reaching outside its own
@@ -66,7 +74,7 @@ package boundary.
 hours for everything, or ten minutes for Resource Explorer alone if Egeria and Ollama are already running.** The rest of this section is the reference version: what each step is doing and why,
 for when the quickstart's defaults are not what you want.
 
-**An Egeria platform is required.** Both apps require login and authenticate against Egeria, so
+**An Egeria platform is required.** All three apps require login and authenticate against Egeria, so
 Egeria is the identity provider and a hard dependency — the earlier "runs without an Egeria
 server" path was retired on 2026-09-04 (project owner's decision; see
 [docs/runtime-architecture-plan.md](docs/runtime-architecture-plan.md) §4 and
@@ -85,8 +93,9 @@ uv sync
 
 ### Configuration
 
-Neither app's real config/secrets are committed (both are gitignored). Before running either
-app against a live Egeria instance or LLM backend, copy the example files and fill them in:
+The apps' real config/secrets are not committed (they are gitignored). Before running an
+app against a live Egeria instance or LLM backend, copy the example files and fill them in
+(Studio's is under [Running Trellis Studio](#running-trellis-studio)):
 
 ```bash
 cp packages/resource-explorer/.env.example packages/resource-explorer/.env
@@ -101,7 +110,8 @@ The MCP config names no user and holds no password: EA runs its pyegeria MCP ser
 
 ### Databases
 
-Both apps share one Postgres/pgvector instance (`egeria_advisor` database, default port `5442`).
+Resource Explorer and Egeria Advisor share one Postgres/pgvector instance (`egeria_advisor` database, default port
+`5442`). Studio needs no database.
 Setup differs depending on whether you're working inside a full **egeria-workspaces**
 checkout or standalone:
 
@@ -150,7 +160,7 @@ provision differently:
 
 ### LLM backend (Ollama)
 
-Both apps default to a local [Ollama](https://ollama.com) server for LLM inference.
+Resource Explorer and Egeria Advisor default to a local [Ollama](https://ollama.com) server for LLM inference.
 
 ```bash
 # Install (macOS)
@@ -228,15 +238,14 @@ by a plain `uv sync`.)
 
 ## Notes for contributors
 
-- **Independent deployability is a hard constraint.** Changes that couple Resource Explorer's
-  and Egeria Advisor's runtime behavior together (as opposed to sharing a library both import)
+- **Independent deployability is a hard constraint.** Changes that couple the apps'
+  runtime behavior together (as opposed to sharing a library they import)
   are out of scope for this workspace's design — see each package's own `CLAUDE.md` for its
   architecture.
-- **Shared code lives in its own workspace member**, not duplicated between the two apps. This
-  has happened six times now — `trellis-vectorstore` was the first extraction and is the worked
-  example to follow; `trellis-querycache` and `trellis-auth` are the most recent. A new shared
+- **Shared code lives in its own workspace member**, not duplicated between the apps.
+  `trellis-vectorstore` was the first extraction and is the worked example to follow. A new shared
   library is a `packages/<name>/` member with its own `pyproject.toml` and tests, added to
-  `[tool.uv.sources]`, and imported by both apps. It gets no CLI, no web server and no Egeria
+  `[tool.uv.sources]`, and imported by the apps that need it. It gets no web server and no Egeria
   client: the moment a library needs one of those, it is an app, not a library.
 - **The workspace root's `pyproject.toml`** carries one deliberate dependency override,
   `uvloop>=0.21.0`. See the comment there before removing it.
