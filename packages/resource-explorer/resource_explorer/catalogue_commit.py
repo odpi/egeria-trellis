@@ -2373,21 +2373,22 @@ def read_back(registry, gateway: CatalogueGateway, slug: str, schemas: list[str]
     becomes `catalogued`: elements found under it by qualified name.
 
     A failed read writes a `read_failed` row and changes no state, so "Egeria
-    could not be read just now" never poses as a state of any schema."""
+    could not be read just now" never poses as a state of any schema.
+
+    The integration daemon's status is not one of those reads: a person may be allowed to read what was written and
+    not the daemon. When it can't be read, `daemon_unread` says why and the schemas are read as usual."""
     e = _entity(registry, slug)
-    summary = {"catalogued": 0, "attached_waiting": 0, "read_failed": 0, "schemas": {}, "errors": []}
+    summary = {"catalogued": 0, "attached_waiting": 0, "read_failed": 0, "schemas": {}, "errors": [], "daemon_unread": ""}
     started = time.perf_counter()
     # F29 (2026-10-30): this used to list EVERY target of the JDBC cataloguer first (73 on the coco box: 21.8 s, then
     # a 30 s timeout twice), and the list was never used: each schema's own CatalogTarget is read from its own
     # relationships below. Only the connector's status is read here.
+    status = None
     try:
         status = gateway.connector_status()
     except GatewayError as exc:
-        _proof(registry, slug, P_READ_FAILED, node_kind="database", curation_id=curation_id,
-               detail={"error": str(exc), "what": "the cataloguer's connector"})
-        summary["read_failed"] += 1
-        summary["errors"].append(f"the cataloger's connector: {exc}")
-        return summary
+        log.warning("read-back of %s: the integration daemon's status could not be read: %s", slug, exc)
+        summary["daemon_unread"] = str(exc) or type(exc).__name__
     if status is not None:
         _proof(registry, slug, P_CONNECTOR, node_kind="database", curation_id=curation_id,
                detail={"last_refresh_time": status.last_refresh_time, "status": status.status,
@@ -2438,6 +2439,12 @@ def read_back(registry, gateway: CatalogueGateway, slug: str, schemas: list[str]
     return summary
 
 
+def daemon_unread_words(summary: dict) -> str:
+    """What is added to a read-back that could not read the daemon's status, or "". Egeria's own words go in the
+    step's details."""
+    return " · the integration daemon's status could not be read" if summary.get("daemon_unread") else ""
+
+
 def read_back_line(summary: dict, chips_words: str) -> str:
     """F28: what a read-back says on the button's status line. A read that failed says it could not read, with
     Egeria's words, and that nothing changed: never the counts first, because "cataloged by Egeria 0" after a failed
@@ -2449,7 +2456,7 @@ def read_back_line(summary: dict, chips_words: str) -> str:
         more = f" · {n - 1} more read{'' if n - 1 == 1 else 's'} failed" if n > 1 else ""
         return f"could not read Egeria · {first}{more} · nothing changed: the counts are from the last read that worked"
     tail = f" · {n} read{'' if n == 1 else 's'} failed: {'; '.join(errors)}" if n else ""
-    return f"read back: {chips_words or 'nothing read back from Egeria'}{tail}"
+    return f"read back: {chips_words or 'nothing read back from Egeria'}{tail}{daemon_unread_words(summary)}"
 
 
 def reread_archives(registry, gateway: CatalogueGateway, slug: str, summary: dict, *, by: str = "") -> None:
@@ -3670,7 +3677,8 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
         else:
             # The words come from the proof rows the read-back just wrote, never from its own counters.
             cur.set_step(curation_id, "read_back", "done",
-                         read_back_words(read_back_chips_for(registry, slug, schemas)))
+                         read_back_words(read_back_chips_for(registry, slug, schemas)) + daemon_unread_words(s),
+                         more=s["daemon_unread"])
     except Exception as exc:
         _fail_step(cur, curation_id, "read_back", exc)
     return cur.finish(curation_id)

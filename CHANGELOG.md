@@ -121,6 +121,9 @@ Released with Egeria 6.4 and pyegeria 6.3.19. All of Trellis is a Tech Preview. 
   reports and architecture elements. An owner that isn't a login, such as a team, gets the login of the person who
   publishes. If no login is known, no owner is written, and Publish says so. An owner that Resource Explorer wrote before
   gets its login when the resource is published again (#PRNUM).
+- **Publish no longer says "failed" when only the integration daemon's status could not be read.** Everything had been
+  written, but the last step stopped there. It now reads back what was written and says that the daemon's status could not
+  be read (#PRNUM).
 - **Results go to Egeria unless someone keeps them in Resource Explorer.** Before, a result went only if someone chose it.
   Dates found in the data, and results of installed analysis packages, still start as kept (#1364).
 - **Saving a login under a name needs an encryption key to be set** (#1385, #1386).

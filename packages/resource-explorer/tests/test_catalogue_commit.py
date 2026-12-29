@@ -339,12 +339,29 @@ def test_header_marker_is_state_derived_never_a_constant(world, fake):
 def test_read_failure_changes_no_state_and_says_when(world, fake):
     choose(world, "sales", "catalogue")
     press(world, fake, refresh=False)
-    fake.fail["connector_status"] = "503 Egeria unreachable"     # F29: the read-back no longer lists every target
+    for op in ("connector_status", "read_element", "read_zones"):
+        fake.fail[op] = "503 Egeria unreachable"
     s = cc.read_back(world["registry"], fake, "db", ["sales"])
-    assert s["read_failed"] == 1
+    assert s["read_failed"] == 2 and s["daemon_unread"] == "503 Egeria unreachable"
     d = derived(world)
     assert d["schemas"]["sales"]["state"] == "attached_waiting"               # the last good proof stands
     assert "last read of Egeria failed" in d["header"]["text"] and "503 Egeria unreachable" in d["header"]["text"]
+
+
+def test_publish_by_someone_who_may_not_read_the_daemon_says_what_was_written(world, fake):
+    choose(world, "sales", "catalogue")
+    refused = "OPEN-METADATA-SECURITY-0006 User x is not authorized to issue a request to the daemon"
+    fake.fail["connector_status"] = refused
+    _, rec = press(world, fake, refresh=False)
+    rb = step(rec, "read_back")
+    assert rb["state"] == "done" and rec["state"] != "failed", rec
+    assert "attached 1 schema" in rb["detail"]
+    assert rb["detail"].endswith("the integration daemon's status could not be read") and refused in str(rb)
+    s = cc.read_back(world["registry"], fake, "db", ["sales"])
+    assert s["read_failed"] == 0 and s["attached_waiting"] == 1
+    assert "status could not be read" in cc.read_back_line(s, "attached 1 schema ✓")
+    d = derived(world)
+    assert d["schemas"]["sales"]["state"] == "attached_waiting" and "last read of Egeria failed" not in d["header"]["text"]
 
 
 def test_the_commit_survives_an_egeria_reset_by_recreating_from_the_scope(world, fake):
