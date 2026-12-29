@@ -425,7 +425,7 @@ def test_leave_out_with_a_term_assignment_is_an_archive_through_the_delete_endpo
     # the delete endpoint's ARCHIVE form, per element, leaf first: tables, columns and the schema type are anchored to the
     # database, so archiving the schema NEVER cascades them (live read 2026-10-06)
     kinds = [t for _, t, f in fake.deleted_order]
-    assert {f for _, _, f in fake.deleted_order} == {"archive"} and kinds[-2:] == ["RelationalDBSchemaType", "DeployedDatabaseSchema"]
+    assert {f for _, _, f in fake.deleted_order} == {"archive"} and kinds[-2:] == ["DeployedDatabaseSchema", "RelationalDBSchemaType"]
     assert kinds.index("RelationalTable") > kinds.index("RelationalColumn")
     assert all(e["archived"] for e in fake.elements.values() if e["qn"].startswith(sqn))
     # Egeria renamed it on archive: the original name reads absent even for lineage; the copy is under the new name
@@ -475,6 +475,35 @@ def test_no_gateway_means_couldn_t_check_never_nothing(world):
     choose(world, "sales", "leave_out")
     p = cc.build_preview(world["registry"], "db", view(world), None)
     assert p["leave_out"][0]["form"] == "cannot_check" and cc.CANT_CHECK in p["leave_out"][0]["text"]
+
+
+def test_a_leave_out_that_stopped_part_way_is_finished_without_sending_the_archived_parts_again(world, fake):
+    _catalogued(world, fake, "archive")
+    sqn = "PostgreSQL Relational Database Schema::host.docker.internal:5442::shop.archive"
+    parts = {g: e["type"] for g, e in fake.elements.items() if e["qn"].startswith(sqn + "::")}
+    parts.update({g: e["type"] for g, e in fake.elements.items() if e["qn"] == sqn + "_schemaType"})
+    done = [g for g, t in parts.items() if t in ("RelationalColumn", "RelationalTable")]
+    for g in done:
+        fake.archive(g)                                       # what the run before this one got to
+    choose(world, "archive", "leave_out")
+    out, rec = press(world, fake)
+    row = out["preview"]["leave_out"][0]
+    assert row["form"] == "archive" and f"{len(done)} parts already archived" in row["text"]
+    sent = [c[1] for c in fake.calls if c[0] == "delete_element"]
+    assert step(rec, "leave_outs")["state"] == "done"
+    assert set(sent) == {g for g in fake.elements if g in parts or fake.elements[g].get("original_qn") == sqn} - set(done)
+    assert [parts.get(g, "schema") for g in sent][-2:] == ["schema", "RelationalDBSchemaType"]   # its type goes last
+    assert derived(world)["schemas"]["archive"]["state"] == "archived"
+
+
+def test_a_schema_with_nothing_but_archived_parts_is_archived_not_deleted(world, fake):
+    _catalogued(world, fake, "archive")
+    sqn = "PostgreSQL Relational Database Schema::host.docker.internal:5442::shop.archive"
+    for g, e in list(fake.elements.items()):
+        if e["qn"].startswith(sqn) and e["qn"] != sqn:        # the schema type is `<schema>_schemaType`
+            fake.archive(g)
+    read = cc.read_hangs_off(fake, world["registry"].get_database("db"), "archive")
+    assert read["form"] == "archive" and read["delete_order"] == [] and read["already_archived"] > 0
 
 
 def test_a_leave_out_that_was_never_catalogued_removes_nothing(world, fake):
@@ -906,14 +935,34 @@ def test_gateway_creates_the_schema_from_the_template_by_guid_under_the_database
     assert body["parentGUID"] == "db-guid"
 
 
-def test_gateway_archive_is_the_delete_endpoint_with_lineage_flags_never_the_archive_endpoint(real):
+def test_gateway_archive_is_the_delete_endpoint_without_lineage_never_the_archive_endpoint(real):
     g, c = real
     g.delete_element("guid-1", gw.ARCHIVE, slug="db")
     args, kwargs = c["MetadataExpert"].delete_metadata_element.call_args
     assert args[0] == "guid-1" and args[1]["deleteMethod"] == "ARCHIVE"
-    assert args[1]["forLineage"] is True and args[1]["forDuplicateProcessing"] is True
+    assert args[1]["forLineage"] is False and args[1]["forDuplicateProcessing"] is True
     assert kwargs["cascade_delete"] is False
     c["MetadataExpert"].archive_metadata_element.assert_not_called()          # the /archive endpoint answers 500
+
+
+def test_a_schema_is_archived_after_its_tables_on_egeria_6_4(real):
+    """Egeria 6.4 refuses an archive while the element still has parts, and `forLineage` makes it count parts that
+    are archived already: leaf first has to be enough, with no cascade."""
+    g, c = real
+    parts, archived = {"column": [], "table": ["column"], "schema": ["table"]}, set()
+
+    def egeria(guid, body, cascade_delete):
+        assert cascade_delete is False and body["deleteMethod"] == "ARCHIVE"
+        left = [p for p in parts[guid] if body["forLineage"] or p not in archived]
+        if left:
+            raise RuntimeError(f"OMAG-GENERIC-HANDLERS-403-005 {guid} still has a dependent element {left[0]}")
+        archived.add(guid)
+    c["MetadataExpert"].delete_metadata_element.side_effect = egeria
+    with pytest.raises(gw.GatewayError, match="dependent element table"):
+        g.delete_element("schema", gw.ARCHIVE, slug="db")                 # a live part is still refused
+    for guid in ("column", "table", "schema"):
+        g.delete_element(guid, gw.ARCHIVE, slug="db")
+    assert archived == set(parts)
 
 
 def test_gateway_soft_delete_is_per_element_with_lineage_true_and_no_cascade(real):

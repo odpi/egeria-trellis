@@ -124,6 +124,9 @@ Released with Egeria 6.4 and pyegeria 6.3.19. All of Trellis is a Tech Preview. 
 - **Publish no longer says "failed" when only the integration daemon's status could not be read.** Everything had been
   written, but the last step stopped there. It now reads back what was written and says that the daemon's status could not
   be read (#PRNUM).
+- **Leaving out a schema works with Egeria 6.4.** Egeria 6.4 refuses to archive an element that still has parts. Resource
+  Explorer archives the tables first, then the schema, then its type, and no longer counts or sends what is archived already. A
+  leave-out that stopped part way can be finished by publishing again (#PRNUM).
 - **Results go to Egeria unless someone keeps them in Resource Explorer.** Before, a result went only if someone chose it.
   Dates found in the data, and results of installed analysis packages, still start as kept (#1364).
 - **Saving a login under a name needs an encryption key to be set** (#1385, #1386).

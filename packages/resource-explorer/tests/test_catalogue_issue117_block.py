@@ -592,7 +592,7 @@ def test_by_default_a_cataloged_leave_out_archives_and_the_preview_names_the_pla
     for t in sent:
         counts[t] = counts.get(t, 0) + 1
     assert row["plan"] == {"total": len(sent), "by_type": counts}, "the preview counts the list the apply walks"
-    assert sent[-1] == "DeployedDatabaseSchema" and counts["RelationalTable"] == 2 and counts["RelationalColumn"] == 4
+    assert sent[-2:] == ["DeployedDatabaseSchema", "RelationalDBSchemaType"] and counts["RelationalTable"] == 2 and counts["RelationalColumn"] == 4
     words = (f"will archive {len(sent)} elements anchored to sales: "
              + " · ".join(f"{n} {t}" for t, n in counts.items()))
     assert words in row["text"], row["text"]

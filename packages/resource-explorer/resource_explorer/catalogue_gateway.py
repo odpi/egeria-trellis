@@ -20,10 +20,10 @@ The mechanism comes from `evidence/SCRATCH-CATALOGUER-TEST-2-2026-10-05.md` and
   "graphQueryDepth": 0}`, because pyegeria's default sets a relationship type
   as the element type and the server answers 500 (ISSUE-122);
 * the `/archive` endpoint answers 500 on this build, so an archive is the delete
-  endpoint with `deleteMethod` ARCHIVE, and without `forLineage` and
-  `forDuplicateProcessing` true it fails 400 and leaves one child archived;
-* every delete is per element, leaf first, `forLineage` true, never a cascade
-  (a cascade is partial and not atomic, S18);
+  endpoint with `deleteMethod` ARCHIVE. Before Egeria 6.4 it needed `forLineage` true. Egeria 6.4 refuses to
+  archive an element that still has parts, and `forLineage` makes it count parts that are archived already, so an
+  archive no longer asks for it (`delete_flags`);
+* every delete is per element, leaf first, never a cascade (a cascade is partial and not atomic, S18);
 * the survey is scoped by the request parameter `includeSchemaNames`, comma
   joined; the element's own connection configuration is ignored by the service;
 * RE never restarts a connector. A forced refresh is the daemon's refresh call
@@ -305,6 +305,8 @@ class Relationship:
     properties: dict = field(default_factory=dict)
     #: Whether the far end (`other_guid`) is the relationship's end 1 (`elementAtEnd1`); None when Egeria did not say.
     other_at_end1: bool | None = None
+    #: The far end is archived (it carries a Memento).
+    other_archived: bool = False
 
 
 @dataclass
@@ -1012,7 +1014,8 @@ def parse_related_answer(res: Any) -> list[Relationship]:
                 other_qualified_name=_qn_of(other),
                 other_name=str(_strings_of(other).get("displayName") or ""),
                 properties={str(k): str(v) for k, v in rps.items()} if isinstance(rps, dict) else {},
-                other_at_end1=item.get("elementAtEnd1") if isinstance(item.get("elementAtEnd1"), bool) else None))
+                other_at_end1=item.get("elementAtEnd1") if isinstance(item.get("elementAtEnd1"), bool) else None,
+                other_archived=_is_memento(other)))
         return out
     if isinstance(res, dict) and not res:
         return []
@@ -1574,16 +1577,15 @@ class PyegeriaCatalogueGateway:
         """One element, never a cascade. `slug` is the database the delete acts for and `scope` the path it is on:
         the archive-cascade block is lifted for `LEAVE_OUT_ARCHIVE` (an ARCHIVE only; a soft delete keeps the block
         whatever scope it names), else for one named database only. An archive is the delete endpoint with
-        ARCHIVE and forLineage and forDuplicateProcessing true (the archive
-        endpoint answers 500 on this build)."""
+        ARCHIVE (the archive endpoint answered 500 when this was written); what is sent is `delete_flags`."""
         method = "ARCHIVE" if form == ARCHIVE else "SOFT_DELETE"
-        flags = "deleteMethod=%s forLineage=True forDuplicateProcessing=True cascade_delete=False" % method
+        sent = delete_flags(method)
+        flags = " ".join(f"{k}={v}" for k, v in {**sent, "cascade_delete": False}.items())
         if issue_117_blocked(slug, scope=scope if method == "ARCHIVE" else ""):
             log.warning("egeria write refused by archive-cascade block: %s element=%s slug=%r scope=%r flags: %s",
                         method, guid, slug, scope, flags)
             raise GatewayError(ISSUE_117_WORDS)          # before any client is built: nothing is sent
-        body = {"class": "DeleteElementRequestBody", "deleteMethod": method,
-                "forLineage": True, "forDuplicateProcessing": True}
+        body = {"class": "DeleteElementRequestBody", **sent}
         log.info("egeria write BEFORE: %s element=%s flags: %s", method, guid, flags)
         try:
             self._client("MetadataExpert").delete_metadata_element(guid, body, cascade_delete=False)
@@ -1619,6 +1621,14 @@ class PyegeriaCatalogueGateway:
                 JDBC_CATALOGUER_NAME, self.daemon_server, timeout)
         except Exception as exc:
             raise GatewayError(_short(exc)) from exc
+
+
+def delete_flags(method: str) -> dict:
+    """What a delete or an archive of one element is sent with. An ARCHIVE goes leaf first, so by the time an element
+    is sent its parts are archived. Egeria 6.4 refuses to archive an element that still has parts, and with
+    `forLineage` it counts the archived ones (`validateEmptyDatabaseSchema`, egeria 6d86090ac4): so not for an
+    archive. A soft delete is only sent when nothing hangs off the element, and still sees everything."""
+    return {"deleteMethod": method, "forLineage": method != "ARCHIVE", "forDuplicateProcessing": True}
 
 
 def parse_connector_status(status: Any, connector_name: str) -> ConnectorStatus | None:

@@ -533,7 +533,11 @@ def read_hangs_off(gateway: CatalogueGateway, db_entity, schema: str) -> dict:
     "error"}` when any read failed. A failed read is never reported as "nothing hangs off it".
 
     A schema with CATALOGED CONTENT (tables read back) always archives: deleting the schema element never cascades its
-    tables, columns or schema type (they are anchored to the database), so the form is not decided by relationships alone."""
+    tables, columns or schema type (they are anchored to the database), so the form is not decided by relationships alone.
+
+    A part that is ARCHIVED already (a table dropped from the database, or a leave-out that stopped part way) is not in
+    `delete_order`: Egeria 6.4 answers that it isn't visible. `already_archived` counts them, and a schema that has any
+    is archived too, never deleted under them."""
     qn = schema_qn(db_entity, schema)
     cache: dict[str, list] = {}
 
@@ -547,12 +551,19 @@ def read_hangs_off(gateway: CatalogueGateway, db_entity, schema: str) -> dict:
             return {"state": "absent"}
         walked = _walk_schema(gateway, el.guid, rels_of)
         under = gateway.elements_under(qn + "::")
+        # Both reads say it: the schema type's name does not start with the schema's, so only the walk finds it.
+        archived = {u.guid for u in under if u.archived} | {r.other_guid for r in rels_of(el.guid) if r.other_archived} \
+            | {r.other_guid for kind in ("schema_types", "tables") for g, _, _ in walked[kind]
+               for r in rels_of(g) if r.other_archived}
+        archived &= {u.guid for u in under} | {g for kind in walked.values() for g, _, _ in kind}      # parts only
         members: dict[str, tuple] = {}
         for kind in ("columns", "tables", "schema_types"):
             for g, t, n in walked[kind]:
-                members[g] = (g, t, n)
+                if g not in archived:
+                    members[g] = (g, t, n)
         for u in under:
-            members.setdefault(u.guid, (u.guid, u.type_name, u.qualified_name))
+            if not u.archived:
+                members.setdefault(u.guid, (u.guid, u.type_name, u.qualified_name))
         for g in members:
             rels_of(g)
         rels = [rels_of(el.guid)] + [cache[g] for g in members]
@@ -570,16 +581,26 @@ def read_hangs_off(gateway: CatalogueGateway, db_entity, schema: str) -> dict:
     # the schema type, then the schema (the caller deletes the schema last)
     rank = {"RelationalColumn": 0, "RelationalTable": 1, "RelationalDBSchemaType": 3}
     order = sorted(members.values(), key=lambda m: (rank.get(m[1], 2), -(m[2] or "").count("::")))
-    return {"state": "read", "form": ARCHIVE if h["total"] else SOFT_DELETE, "hangs_off": h,
+    if archived:
+        n = len(archived)
+        h["words"] = " · ".join(([h["words"]] if h["words"] else []) + [f"{n} part{'' if n == 1 else 's'} already archived"])
+    return {"state": "read", "form": ARCHIVE if h["total"] or archived else SOFT_DELETE, "hangs_off": h,
+            "already_archived": len(archived),
             "element_guid": el.guid, "checked": 1 + len(members), "in_use": running_actions(rels),
             "delete_order": order, "content": content}
 
 
-def leave_out_walk(read: dict, qualified_name: str) -> list[tuple[str, str, str]]:
+def leave_out_walk(read: dict, qualified_name: str, form: str = "") -> list[tuple[str, str, str]]:
     """THE list a leave-out sends, in send order: `read_hangs_off`'s `delete_order` (leaf first), then the schema.
+    An archive (`form`, else the read's own) sends the schema type AFTER the schema: Egeria 6.4 reads the type to check
+    that the schema has no tables left, and an archived type is not visible to it (`validateEmptyDatabaseSchema`).
     `apply_leave_out` walks it and the preview counts it (`archive_plan`): one source, so what the person is shown
     before pressing is what the press would take."""
-    return list(read["delete_order"]) + [(read["element_guid"], "DeployedDatabaseSchema", qualified_name)]
+    schema = [(read["element_guid"], "DeployedDatabaseSchema", qualified_name)]
+    if (form or read.get("form")) != ARCHIVE:
+        return list(read["delete_order"]) + schema
+    types = [m for m in read["delete_order"] if m[1] == "RelationalDBSchemaType"]
+    return [m for m in read["delete_order"] if m not in types] + schema + types
 
 
 def plan_guids(walk: list[tuple[str, str, str]]) -> list[str]:
@@ -1827,7 +1848,7 @@ def _send_destructive(registry, gateway, op: str, *, slug: str, schema: str, ele
     with `SURVEY_REPORT_REFUSED` whatever scope or override is set (architect ruling 2026-10-23)."""
     method = "remove_catalog_target" if op == "remove_catalog_target" else ("ARCHIVE" if form == ARCHIVE else "SOFT_DELETE")
     flags = ({"forLineage": True, "forDuplicateProcessing": True} if method == "remove_catalog_target" else
-             {"deleteMethod": method, "forLineage": True, "forDuplicateProcessing": True, "cascade_delete": False})
+             {**gw.delete_flags(method), "cascade_delete": False})
     who = f"curation={curation_id or '-'} outbox={outbox_id if outbox_id is not None else '-'}"
     what = (f"{method} element={element_guid} type={typ or 'unknown'} schema={schema}"
             + (f" relationship={relationship_guid}" if relationship_guid else "") + f" flags={flags} {who}")
@@ -2176,8 +2197,7 @@ def apply_leave_out(registry, gateway: CatalogueGateway, payload: dict, *, outbo
     at all is refused with "the plan changed · preview again" and nothing is sent.
     A restored schema passes no lifted scope; a walk holding a SurveyReport is
     refused whole. Both forms send one call per element, leaf first (columns,
-    tables, the connection graph, the schema type, then the schema), `forLineage`
-    true, never a cascade: an archive archives each element leaf-first."""
+    tables, the connection graph, then the schema and its type: `leave_out_walk`), never a cascade: an archive archives each element leaf-first."""
     slug, schema = payload["slug"], payload["schema"]
     e = _entity(registry, slug)
     qn = schema_qn(e, schema)
@@ -2213,9 +2233,9 @@ def apply_leave_out(registry, gateway: CatalogueGateway, payload: dict, *, outbo
             raise GatewayError(f"{schema}: {CANT_CHECK}: {read['error']}")
         if read.get("in_use"):
             raise GatewayError(in_use_text(schema, read["in_use"]))
-        walk = leave_out_walk(read, qn) if read["state"] == "read" else []
         # The SAFER form wins: if the preview said soft delete and something now hangs off the schema, it archives.
         form = ARCHIVE if ARCHIVE in (payload.get("form"), read.get("form")) else SOFT_DELETE
+        walk = leave_out_walk(read, qn, form) if read["state"] == "read" else []
         scope = gw.LEAVE_OUT_ARCHIVE if form == ARCHIVE and not restored else ""
         if gw.issue_117_blocked(slug, scope=scope):
             refuse_117()                                  # the soft delete keeps the block; nothing is detached
@@ -2261,8 +2281,7 @@ def apply_leave_out(registry, gateway: CatalogueGateway, payload: dict, *, outbo
         _proof(registry, slug, P_REMOVED, schema=schema, qualified_name=qn, curation_id=cid, outbox_id=outbox_id,
                detail={"form": "absent", "note": "no schema element in Egeria when read"})
         return ""
-    # Every element by GUID, leaf first (columns, tables, the template's connection graph, the schema type), then the
-    # schema: tables, columns and the schema type are anchored to the database, so deleting the schema never cascades
+    # Every element by GUID, in `leave_out_walk`'s order: tables, columns and the schema type are anchored to the database, so deleting the schema never cascades
     # them. Each is read back; the schema's own read-back is the proof row. `walk` is the list read above, before the
     # detach, and equal to the GUID set the preview counted.
     order = walk[:-1]
