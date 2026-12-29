@@ -131,6 +131,51 @@ def test_the_three_parts_run_in_order_with_no_page_attached(world, monkeypatch):
     assert [d["parts"][p]["state"] for p in ("report", "contents", "architecture")] == ["done", "done", "done"]
 
 
+@pytest.mark.parametrize("stamped,words", [
+    ({"ownership": True, "ownership_outcome": "set"}, ""),
+    ({"ownership": True, "ownership_outcome": "kept"}, "the owner already recorded in Egeria was kept"),
+    ({"ownership": False, "ownership_outcome": "not_read"},
+     "the owner in Egeria could not be read, so none was written"),
+    ({"ownership": False}, "Ownership was not recorded")])
+@pytest.mark.parametrize("read_back", [True, False])
+def test_the_page_reads_what_the_publish_did_about_the_owner(world, monkeypatch, stamped, words, read_back):
+    """The one Publish, the REAL report part against a recorder of a publisher: the state the page reads afterwards
+    carries the owner's words on the report's own row, and none when there is nothing to say."""
+    from resource_explorer import repo_publish
+    from resource_explorer.surveyors import survey_snapshot
+    from resource_explorer.surveyors.survey_report import ClassificationAnnotation
+
+    registry, client, headers = world
+    real_report, real_state = repo_publish.publish_report, repo_publish.publish_state
+    _parts(monkeypatch, registry, arch_items=0)
+    monkeypatch.setattr(repo_publish, "publish_report", real_report)
+    monkeypatch.setattr(repo_publish, "publish_state", real_state)
+    monkeypatch.setattr("resource_explorer.single_publish.send_with_publish", lambda *a, **k: {})
+    survey_snapshot.record_step(registry, SLUG, "repo_language", "2026-12-28T01:00:00",
+                                [ClassificationAnnotation(summary="s", analysis_step="repo_language", check_name="c")])
+
+    class Publisher:
+        report_reused = False
+
+        def __init__(self, registry=None, **k):
+            self.last_governance = {"asset": stamped, "report": {"ownership": True, "ownership_outcome": "set"}}
+
+        def publish(self, result, **k):
+            registry.set_egeria_asset_guid(SLUG, "asset")
+            return "report"
+
+        def get_survey_reports_by_guid(self, guid):
+            return [{"guid": "report", "qualified_name": "q", "annotation_count": 1}] if read_back else []
+
+    monkeypatch.setattr("resource_explorer.surveyors.egeria_publisher.EgeriaPublisher", Publisher)
+    body = _press(client, headers, without_project=True).json()
+    assert _execute_one(registry) is not None
+    assert registry.get_activity(body["activity_id"])["status"] == "ok"
+    row = client.get(f"/api/egeria/{SLUG}/publish-state", headers=headers).json()["row"]
+    assert row["word"] == ("published" if read_back else "sent")
+    assert row["owner_words"] == words
+
+
 def test_the_report_runs_as_the_person_and_the_writes_after_it_as_their_own_runs_do(world, monkeypatch):
     registry, client, headers = world
     calls = _parts(monkeypatch, registry)

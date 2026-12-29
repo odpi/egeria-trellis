@@ -178,6 +178,7 @@ Released with Egeria 6.4 and pyegeria 6.3.19. All of Trellis is a Tech Preview. 
 - **Publish keeps the owner already recorded in Egeria**, and says so. It writes an owner only where there is none. If the
   owner can't be read, none is written, and Publish says that too. For a database, an owner entered on the Context tab
   replaces one that Publish itself wrote earlier. To change any other recorded owner, change it in Egeria (#1402).
+  A repository's Publish page now says it too, beside the report's result.
 
 - **Compare with Egeria** names each missing file or folder, and says what is wrong in words rather than Egeria's codes.
 - **Surveys in an Egeria that kept its data through an upgrade can be updated**: `resource-explorer repair update-surveys`
