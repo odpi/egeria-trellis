@@ -41,7 +41,7 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Callable, Protocol
 
 if TYPE_CHECKING:
     from resource_explorer.database_server_link import ServerLink
@@ -619,12 +619,14 @@ class CatalogueGateway(Protocol):
     def initiate_catalog_action(self, schema_guid: str, request_parameters: dict[str, str]) -> str: ...
     def engine_action_status(self, guid: str) -> EngineActionStatus: ...
     def survey_outcome(self, database_guid: str, engine_action_guid: str, since: str) -> SurveyOutcome: ...
-    def set_owner(self, guid: str, owner: str, *, person: bool = False) -> tuple[str, str]: ...
+    def set_owner(self, guid: str, owner: str, *, person: bool = False, ours: dict | None = None,
+                  wrote: Callable[[dict], None] | None = None) -> tuple[str, str]: ...
     def read_element(self, qualified_name: str, *, for_lineage: bool = False) -> ElementRead | None: ...
     def qualified_name_of(self, guid: str) -> str: ...
     def create_schema_element(self, db_entity, schema: str, database_guid: str, *,
                               description: str = "") -> str: ...
-    def mark_on_behalf(self, guid: str, requester: str, owner: str) -> str: ...
+    def mark_on_behalf(self, guid: str, requester: str, owner: str,
+                       wrote: Callable[[dict], None] | None = None) -> str: ...
     def link_database_to_server(self, server_guid: str, database_guid: str, *, server_name: str = "",
                                 write: bool = True) -> "ServerLink": ...
     def record_server_version(self, server_guid: str, version: str) -> str: ...
@@ -730,15 +732,40 @@ def recorded_owner(element: Any) -> str | None:
     if not (isinstance(element, dict) and _guid_of(element)):
         raise GatewayError("unrecognised element answer from Egeria: cannot read its owner")
     owned = classifications_named(element, "Ownership")      # 6.2's elementHeader.ownership first
-    if not owned:
-        return None
-    props = owned[-1].get("classificationProperties") or owned[-1].get("properties") or {}
-    if not isinstance(props, dict):
-        return ""
-    named = (props.get("propertyValueMap") or {}).get("owner")
-    if isinstance(named, dict) and named.get("primitiveValue"):
-        return str(named["primitiveValue"])
-    return str((props.get("propertiesAsStrings") or {}).get("owner") or props.get("owner") or "")
+    return _ownership_text(owned[-1], "owner") if owned else None
+
+
+#: What RE writes in an `Ownership` (`egeria_identity.ownership_body`), and so what it records of one it wrote.
+OWNERSHIP_WRITTEN = ("owner", "ownerTypeName", "ownerPropertyName")
+
+
+def _ownership_properties(classification: dict) -> dict:
+    props = classification.get("classificationProperties") or classification.get("properties") or {}
+    return props if isinstance(props, dict) else {}
+
+
+def _ownership_text(classification: dict, name: str) -> str:
+    """One text property of an `Ownership`, in either shape Egeria answers; '' when it is not there."""
+    props = _ownership_properties(classification)
+    value = (props.get("propertyValueMap") or {}).get(name)
+    if isinstance(value, dict) and value.get("primitiveValue"):
+        return str(value["primitiveValue"])
+    return str((props.get("propertiesAsStrings") or {}).get(name) or props.get(name) or "")
+
+
+def is_ownership_written(element: Any, written: dict | None) -> bool:
+    """Whether the element's `Ownership` is exactly the one RE recorded writing: the same owner, type and property
+    name, and no list of user ids, which RE never writes. False with no record, and whenever it cannot tell."""
+    if not written or not written.get("owner"):
+        return False
+    owned = classifications_named(element, "Ownership")
+    if len(owned) != 1:
+        return False
+    props = _ownership_properties(owned[0])
+    if any((props.get(where) or {}).get("userIds") is not None for where in ("propertyValueMap", "propertiesAsStrings")
+           ) or props.get("userIds") is not None:
+        return False
+    return all(_ownership_text(owned[0], k) == str(written.get(k) or "") for k in OWNERSHIP_WRITTEN)
 
 
 def _guid_of(element: Any) -> str:
@@ -1186,11 +1213,13 @@ class PyegeriaCatalogueGateway:
                 raise GatewayError(f"could not read survey report {newest['guid'][:8]}: {_short(exc)}") from exc
         return out
 
-    def set_owner(self, guid: str, owner: str, *, person: bool = False) -> tuple[str, str]:
+    def set_owner(self, guid: str, owner: str, *, person: bool = False, ours: dict | None = None,
+                  wrote: Callable[[dict], None] | None = None) -> tuple[str, str]:
         """Add Ownership to an element that has none. ('set' | 'already' | 'kept', detail).
 
-        An owner Egeria already records is kept, never replaced: 'already' when it is the same name, else 'kept'.
-        An owner that cannot be read raises, and nothing is written.
+        An owner Egeria already records is kept: 'already' when it is the same name, else 'kept'. The one exception:
+        `ours`, the Ownership RE recorded writing on this element, still there unchanged, is replaced. An owner that
+        cannot be read raises, and nothing is written. `wrote` is given what was written, once Egeria accepted it.
 
         `person=True` (the requester): `owner` is a person's userId, and Ownership names their
         profile when Egeria links one to their UserIdentity (7h, `person_ownership_body`). A
@@ -1213,13 +1242,17 @@ class PyegeriaCatalogueGateway:
         if current is not None:
             if current == named:
                 return "already", f"Ownership already names {named}"
-            return "kept", f"{OWNER_KEPT} · not changed to {named}"
+            if not is_ownership_written(element, ours):
+                return "kept", f"{OWNER_KEPT} · not changed to {named}"
         note = f" ({shape.note})" if shape is not None and shape.note else ""
         try:
             self._client("ClassificationExplorer").add_ownership_to_element(guid, body)
-            return "set", f"Ownership set to {named}{note}"
         except Exception as exc:
             raise GatewayError(_short(exc)) from exc
+        if wrote is not None:
+            wrote({k: body["properties"][k] for k in OWNERSHIP_WRITTEN})
+        replaced = f", in place of {current}, which Resource Explorer had written" if current is not None else ""
+        return "set", f"Ownership set to {named}{replaced}{note}"
 
     # -- schema elements and targets ---------------------------------------
 
@@ -1281,7 +1314,8 @@ class PyegeriaCatalogueGateway:
             raise GatewayError(f"no qualifiedName on the answer for {guid[:8]}")
         return qn
 
-    def mark_on_behalf(self, guid: str, requester: str, owner: str) -> str:
+    def mark_on_behalf(self, guid: str, requester: str, owner: str,
+                       wrote: Callable[[dict], None] | None = None) -> str:
         """Brief I: a template copy cannot carry `additionalProperties`, so `requestedBy` is merged
         into its CURRENT map after the create (read, merge, write; UNVERIFIED LIVE), and Ownership
         names `owner` (`set_owner`). '' when both landed (or nobody asked), else
@@ -1297,7 +1331,7 @@ class PyegeriaCatalogueGateway:
             reasons.append(f"requestedBy: {why}")
         if owner:
             try:
-                self.set_owner(guid, owner, person=True)      # an owner already recorded is kept: not a gap
+                self.set_owner(guid, owner, person=True, wrote=wrote)      # an owner already recorded is kept: not a gap
             except GatewayError as exc:
                 reasons.append(f"Ownership: {_short(exc, 200)}")
         return f"requester not recorded ({'; '.join(reasons)})" if reasons else ""

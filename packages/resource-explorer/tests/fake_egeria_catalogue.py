@@ -309,7 +309,7 @@ class FakeEgeria:
         self._boom("read_zones")
         return list(self.zones.get(guid, []))
 
-    def set_owner(self, guid, owner):
+    def set_owner(self, guid, owner, *, ours=None, wrote=None):
         self.calls.append(("set_owner", guid, owner))
         self._locked(guid, "Classify")
         if self.owner_policy == "fail":
@@ -361,7 +361,7 @@ class FakeEgeria:
         self.calls.append(("qualified_name_of", guid))
         return self.elements[guid]["qn"]
 
-    def mark_on_behalf(self, guid, requester, owner):
+    def mark_on_behalf(self, guid, requester, owner, wrote=None):
         self.calls.append(("mark_on_behalf", guid, requester, owner))
         return getattr(self, "mark_on_behalf_says", "")
 

@@ -176,7 +176,8 @@ Released with Egeria 6.4 and pyegeria 6.3.19. All of Trellis is a Tech Preview. 
 - **Open data**: the question whether a dataset is already cataloged in Egeria is answered from its last publish. The
   address of the CC0 license is offered when a source writes it as "cc-zero" or "cc0" (#1399).
 - **Publish keeps the owner already recorded in Egeria**, and says so. It writes an owner only where there is none. If the
-  owner can't be read, none is written, and Publish says that too. To change a recorded owner, change it in Egeria.
+  owner can't be read, none is written, and Publish says that too. For a database, an owner entered on the Context tab
+  replaces one that Publish itself wrote earlier. To change any other recorded owner, change it in Egeria (#1402).
 
 - **Compare with Egeria** names each missing file or folder, and says what is wrong in words rather than Egeria's codes.
 - **Surveys in an Egeria that kept its data through an upgrade can be updated**: `resource-explorer repair update-surveys`
