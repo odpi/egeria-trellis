@@ -88,7 +88,7 @@ class FakeEgeria:
         self.fail: dict[str, str] = {}
         self._last_find: list[dict] = []          # the first page of the newest archived-copy find
         self.zones_ok = True
-        self.owner_policy = "set"          # set | refuse | fail
+        self.owner_policy = "set"          # set | keep | fail
         self.zones: dict[str, list[str]] = {}
         self.owners: dict[str, str] = {}
         self._n = 0
@@ -314,8 +314,8 @@ class FakeEgeria:
         self._locked(guid, "Classify")
         if self.owner_policy == "fail":
             raise GatewayError("500 Egeria failed")
-        if self.owner_policy == "refuse":
-            return "refused", "LOCAL_CANNOT_CHANGE_EXTERNAL"
+        if self.owner_policy == "keep":
+            return "kept", f"{_gw.OWNER_KEPT} · not changed to {owner}"
         self.owners[guid] = owner
         return "set", f"Ownership set to {owner}"
 

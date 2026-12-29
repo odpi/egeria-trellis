@@ -256,6 +256,9 @@ account; RE holds only the credential it presents.
   (`UserIdentity`/`userId`). The lookup is read-only, cached (5 minutes; a failure 1 minute),
   memoized per press and bounded (15 s); a failure falls back to the userId form and shows in the
   popover. RE never creates an identity for a person, and never sets `Ownership.userIds`.
+- **An owner already recorded in Egeria is kept.** RE writes an owner only on an element that has none. If the owner
+  can't be read, none is written. The publish result says which of these happened. To change a recorded owner, change it
+  in Egeria.
 - **Known limits.** Two RE deployments with separate registries pointed at one Egeria could both
   create on a first run (Egeria has no upsert by qualifiedName; the next start refuses the
   duplicate and reports it). An ITProfile or UserIdentity in a zone the daemon cannot read comes

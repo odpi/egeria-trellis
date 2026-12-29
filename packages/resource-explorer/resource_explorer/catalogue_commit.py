@@ -101,7 +101,6 @@ WAIT = "wait or cancel"
 #: for about 1.5 s while an action runs), holds it: a leave-out never deletes under an unstated action.
 FINISHED_ACTIVITY = frozenset({"COMPLETED", "FAILED", "CANCELLED", "INVALID"})
 WORKER_WORDS = "waiting for a worker"
-OWNER_REFUSED = "owner set by Egeria's source · can't change from RE"
 OWNER_NOT_DECLARED = "owner, not declared on Context"
 OWNER_INTERIM = "owner, interim on Context"
 OWNER_UNSIGNED = "owner, not signed on Context"
@@ -3299,13 +3298,13 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
             outcome, detail = gateway.set_owner(db_guid, owner)
         except Exception as exc:
             outcome, detail, failed_text = "failed", "", str(exc) or type(exc).__name__
-        if outcome in ("set", "already", "refused"):
+        if outcome in ("set", "already", "kept"):      # kept: Egeria already records an owner, left as it is
             _proof(registry, slug, P_OWNER, node_kind="database", element_guid=db_guid, curation_id=curation_id,
                    detail={"outcome": outcome, "owner": owner, "egeria_said": detail})
         if outcome == "failed":
             _fail_step(cur, curation_id, "owner", failed_text)
         else:
-            cur.set_step(curation_id, "owner", "done", OWNER_REFUSED if outcome == "refused" else f"{detail}")
+            cur.set_step(curation_id, "owner", "done", detail)
 
     # 2 ── one schema-kind target per schema, through the outbox
     attach = list(sel.get("attach") or [])

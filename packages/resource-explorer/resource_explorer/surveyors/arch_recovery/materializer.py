@@ -370,5 +370,9 @@ class ComponentMaterializer:
         result = {"status": "materialized", "guid": guid, "qualified_name": qualified_name,
                   "governance": governance}
         if owner and not governance.get("ownership"):
-            result["requester_not_recorded"] = "requester not recorded (Ownership was not set; see the log)"
+            from resource_explorer.egeria_identity import OWNER_NOT_READ, ownership_words
+
+            why = (ownership_words(governance) if governance.get("ownership_outcome") == OWNER_NOT_READ
+                   else "Ownership was not set; see the log")
+            result["requester_not_recorded"] = f"requester not recorded ({why})"
         return result

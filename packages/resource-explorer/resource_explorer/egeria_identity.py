@@ -504,7 +504,8 @@ def set_ownership(
     client: Any = None,
     owner_type_name: Optional[str] = None,
 ) -> bool:
-    """Classify `element_guid` as owned by `owner`. True when Egeria accepted it.
+    """Classify `element_guid` as owned by `owner`, unless Egeria already records an owner, which is kept.
+    True when the element has an owner: this one, or the one that was there.
 
     Best-effort by design: a publish that produced real elements must not be
     reported as a failure because one classification call did not land. The
@@ -524,20 +525,39 @@ def set_ownership_reason(element_guid: str, owner: str, *, identity: Optional[Eg
 
     `owner` is a PERSON's userId unless `owner_type_name` says otherwise: the person's profile is
     looked up (7h, `person_ownership_body`) and named when Egeria has one."""
-    return _set_ownership(element_guid, owner, identity=identity, client=client,
-                          owner_type_name=owner_type_name)[:2]
+    outcome, reason, _shape = _set_ownership(element_guid, owner, identity=identity, client=client,
+                                             owner_type_name=owner_type_name)
+    return outcome in (OWNER_SET, OWNER_WAS_KEPT), reason
+
+
+#: What `_set_ownership` did.
+OWNER_SET, OWNER_WAS_KEPT, OWNER_NOT_READ, OWNER_FAILED = "set", "kept", "not_read", "failed"
 
 
 def _set_ownership(element_guid: str, owner: str, *, identity: Optional[EgeriaIdentity] = None,
-                   client: Any = None, owner_type_name: Optional[str] = None) -> tuple[bool, str, Any]:
-    """(landed, reason, OwnershipShape or None). The one Ownership write."""
+                   client: Any = None, owner_type_name: Optional[str] = None) -> tuple[str, str, Any]:
+    """(OWNER_* outcome, reason, OwnershipShape or None). The one Ownership write.
+
+    Written only on an element that has no owner: one Egeria already records is kept. One that cannot be read may
+    be there, so nothing is written."""
+    from resource_explorer.catalogue_gateway import OWNER_KEPT, OWNER_UNREAD, recorded_owner
+
     if not element_guid or not owner:
-        return False, "no element or no owner", None
+        return OWNER_FAILED, "no element or no owner", None
+    try:
+        recorded = recorded_owner(_metadata_client(identity).get_metadata_element_by_guid(element_guid))
+    except Exception as exc:  # noqa: BLE001 - reported by the caller; nothing is written on a failed read
+        log.warning("egeria: the owner of %s could not be read, none written — %s: %s",
+                    element_guid, type(exc).__name__, exc)
+        return OWNER_NOT_READ, f"{OWNER_UNREAD} ({type(exc).__name__}: {str(exc)[:160]})", None
+    if recorded is not None:
+        log.info("egeria: %s already has an owner; kept", element_guid)
+        return OWNER_WAS_KEPT, OWNER_KEPT, None
     try:
         client = client or classification_client(identity)
     except Exception as exc:  # noqa: BLE001 - reported as partial by the caller
         log.warning("egeria: no Ownership client for %s — %s: %s", element_guid, type(exc).__name__, exc)
-        return False, f"the Ownership client could not be built ({type(exc).__name__}: {str(exc)[:160]})", None
+        return OWNER_FAILED, f"the Ownership client could not be built ({type(exc).__name__}: {str(exc)[:160]})", None
     if owner_type_name is None:
         body, shape = person_ownership_body(owner)
     else:
@@ -546,13 +566,25 @@ def _set_ownership(element_guid: str, owner: str, *, identity: Optional[EgeriaId
         client.add_ownership_to_element(element_guid, body)
         log.info("egeria: Ownership(owner=%s, %s) set on %s", body["properties"]["owner"],
                  body["properties"]["ownerTypeName"], element_guid)
-        return True, "", shape
+        return OWNER_SET, "", shape
     except Exception as exc:
         log.warning(
             "egeria: could not set Ownership(owner=%s) on %s — %s: %s",
             owner, element_guid, type(exc).__name__, exc,
         )
-        return False, f"{type(exc).__name__}: {str(exc)[:200]}", shape
+        return OWNER_FAILED, f"{type(exc).__name__}: {str(exc)[:200]}", shape
+
+
+def ownership_words(governance: dict) -> str:
+    """What to say about the owner after a `stamp_published`: '' when it was set as asked."""
+    from resource_explorer.catalogue_gateway import OWNER_KEPT, OWNER_UNREAD
+
+    outcome = governance.get("ownership_outcome")
+    if outcome == OWNER_WAS_KEPT:
+        return OWNER_KEPT
+    if outcome == OWNER_NOT_READ:
+        return OWNER_UNREAD
+    return "" if governance.get("ownership") else "Ownership was not recorded"
 
 
 def set_zone_membership(
@@ -690,9 +722,11 @@ def stamp_published(
     """
     zones = list(zones) if zones is not None else draft_zones()
     client = client or classification_client(identity)
-    landed, _why, shape = _set_ownership(element_guid, owner, client=client)
+    outcome, _why, shape = _set_ownership(element_guid, owner, identity=identity, client=client)
     return {
-        "ownership": landed,
+        # True when the element has an owner: the one asked for, or the one Egeria already recorded (kept).
+        "ownership": outcome in (OWNER_SET, OWNER_WAS_KEPT),
+        "ownership_outcome": outcome,
         "zone_membership": set_zone_membership(element_guid, zones, client=client),
         "owner": owner,
         "zones": zones,

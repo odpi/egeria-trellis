@@ -80,12 +80,20 @@ def governance_summary(outcomes: dict, *, private: bool = False) -> str:
     if not outcomes:
         return " (⚠ private publish: no governance outcome recorded)" if private else ""
     n = len(outcomes)
+    from resource_explorer.egeria_identity import OWNER_NOT_READ, OWNER_WAS_KEPT
+
+    kept = sum(1 for o in outcomes.values() if o.get("ownership_outcome") == OWNER_WAS_KEPT)
+    unread = sum(1 for o in outcomes.values() if o.get("ownership_outcome") == OWNER_NOT_READ)
     owned = sum(1 for o in outcomes.values() if o.get("ownership"))
     parts: list[str] = []
-    if owned < n:
-        parts.append(f"⚠ Ownership NOT set on {n - owned} of {n} element(s) — published but unowned")
-    else:
-        parts.append(f"Ownership set on {n} element(s)")
+    if n - owned - unread:
+        parts.append(f"⚠ Ownership NOT set on {n - owned - unread} of {n} element(s) — published but unowned")
+    if unread:
+        parts.append(f"⚠ the owner in Egeria could not be read on {unread} of {n} element(s), so none was written")
+    if owned == n and owned > kept:
+        parts.append(f"Ownership set on {n - kept} element(s)")
+    if kept:
+        parts.append(f"the owner already recorded in Egeria was kept on {kept} element(s)")
     attempted = [o for o in outcomes.values() if o.get("zones")]
     if not attempted:
         parts.append("⚠ private publish but NO zone was set on any element" if private
@@ -1134,6 +1142,8 @@ class EgeriaPublisher:
 
     def _stamp_governance(self, *element_guids: str, produced: bool = True) -> dict:
         """`Ownership` and `ZoneMembership` on everything this publish created.
+
+        An owner Egeria already records is kept, never replaced (`egeria_identity._set_ownership`).
 
         Plan §4: everything trellis publishes gets `Ownership` set to the
         publishing user's `UserIdentity`, and the configured draft zone (none by
