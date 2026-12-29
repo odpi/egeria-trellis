@@ -131,11 +131,11 @@ def test_ownership_already_naming_the_owner_is_read_and_nothing_is_written(name)
 
 
 @pytest.mark.parametrize("name", [H_DB_OWNED, L_DB_OWNED])
-def test_ownership_naming_someone_else_is_read_and_a_refusal_reports(name):
-    """An existing Ownership found means a refused add reports 'refused' (it did not before 6.2's field was read)."""
+def test_ownership_naming_someone_else_is_kept_and_nothing_is_written(name):
     g, explorer = _gateway(answer(name))
-    explorer._answers["add_ownership_to_element"] = RuntimeError("Egeria refused")
-    assert g.set_owner(COCO_DB, "Dana") == ("refused", "Egeria refused")
+    assert g.set_owner(COCO_DB, "Dana") == (
+        "kept", "the owner already recorded in Egeria was kept · not changed to Dana")
+    assert explorer.calls == []
 
 
 # ── zone_access.element_facts (zones, owners, anchor) ─────────────────────────────────────────────────────────

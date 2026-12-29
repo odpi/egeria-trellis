@@ -477,8 +477,18 @@ def publish_snapshot(registry, slug: str, author: str, context: dict, snapshot) 
                    detail={**common, "note": "sent · waiting for Egeria: the report is not in the asset's reports yet"})
     return {"ok": True, "stage": "", "report_guid": report_guid, "reused": reused, "surveyed_at": surveyed_at,
             "annotation_count": len(result.annotations), "asset_guid": asset_guid,
+            "owner_words": _owner_words(publisher, asset_guid),
             "doc_sources_sent": docs_sent(),
             "read_back": read is not None and match_found(read, report_guid)}
+
+
+def _owner_words(publisher, asset_guid: str) -> str:
+    """What the press says about the repository's owner: '' when it was set as asked, or nothing was recorded."""
+    from resource_explorer.egeria_identity import ownership_words
+
+    recorded = getattr(publisher, "last_governance", None)
+    stamped = recorded.get(asset_guid) if isinstance(recorded, dict) else None
+    return ownership_words(stamped) if stamped else ""
 
 
 def match_found(read: list[dict], report_guid: str) -> bool:

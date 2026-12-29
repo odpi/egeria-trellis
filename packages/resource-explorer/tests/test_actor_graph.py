@@ -220,6 +220,7 @@ def egeria(monkeypatch):
     monkeypatch.setattr(pyegeria, "ActorManager", am)
     monkeypatch.setattr(pyegeria, "ClassificationExplorer", ce)
     monkeypatch.setattr(pyegeria, "MetadataExpert", me)
+    monkeypatch.setattr("pyegeria.omvs.metadata_expert.MetadataExpert", me)      # the read before an Ownership write
     monkeypatch.setattr(egeria_actors, "_identity_state", None)
     egeria_actors.clear_actor_cache()
     yield eg

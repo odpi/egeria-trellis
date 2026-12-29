@@ -264,7 +264,8 @@ def execute_curation(registry: ProjectRegistry, curation_id: str) -> dict:
                      f" · from the survey of {out['surveyed_at'][:10]}"
                      f"{' · reused the report already in Egeria' if out['reused'] else ''}"
                      f" · asset {asset_guid or '?'} · survey report {out['report_guid']} · "
-                     f"{out['annotation_count']} annotations linked")
+                     f"{out['annotation_count']} annotations linked"
+                     f"{' · ' + out['owner_words'] if out.get('owner_words') else ''}")
     except Exception as exc:
         short, full, _reason = _exc_text(exc)
         log.warning("curation %s: publish failed for %s: %s", curation_id, slug, full[:2000])

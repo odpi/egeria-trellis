@@ -179,14 +179,15 @@ def test_owner_from_context_is_added_after_the_database_exists(world, fake):
     assert out["preview"]["manifest"]["owner"] == "erin"
 
 
-def test_owner_refused_by_eg_source_says_so_not_success(world, fake):
+def test_an_owner_already_in_egeria_is_kept_and_the_step_says_so(world, fake):
     world["registry"].save_context("database", "db", {"enrichment": {"owner": {"value": "erin", "author": ME}}})
-    fake.owner_policy = "refuse"
+    fake.owner_policy = "keep"
     choose(world, "sales", "catalogue")
     _, rec = press(world, fake, refresh=False)
-    assert step(rec, "owner")["detail"] == cc.OWNER_REFUSED
+    assert step(rec, "owner")["detail"] == "the owner already recorded in Egeria was kept · not changed to erin"
+    assert not fake.owners
     rows = [p for p in world["registry"].list_catalogue_commit_proofs("db") if p["proof"] == cc.P_OWNER]
-    assert rows[0]["detail"]["outcome"] == "refused"
+    assert rows[0]["detail"]["outcome"] == "kept"
 
 
 def test_no_owner_on_context_is_named_not_blocking(world, fake):

@@ -88,7 +88,7 @@ class FakeEgeria:
         self.fail: dict[str, str] = {}
         self._last_find: list[dict] = []          # the first page of the newest archived-copy find
         self.zones_ok = True
-        self.owner_policy = "set"          # set | refuse | fail
+        self.owner_policy = "set"          # set | keep | fail
         self.zones: dict[str, list[str]] = {}
         self.owners: dict[str, str] = {}
         self._n = 0
@@ -309,13 +309,13 @@ class FakeEgeria:
         self._boom("read_zones")
         return list(self.zones.get(guid, []))
 
-    def set_owner(self, guid, owner):
+    def set_owner(self, guid, owner, *, ours=None, wrote=None):
         self.calls.append(("set_owner", guid, owner))
         self._locked(guid, "Classify")
         if self.owner_policy == "fail":
             raise GatewayError("500 Egeria failed")
-        if self.owner_policy == "refuse":
-            return "refused", "LOCAL_CANNOT_CHANGE_EXTERNAL"
+        if self.owner_policy == "keep":
+            return "kept", f"{_gw.OWNER_KEPT} · not changed to {owner}"
         self.owners[guid] = owner
         return "set", f"Ownership set to {owner}"
 
@@ -361,7 +361,7 @@ class FakeEgeria:
         self.calls.append(("qualified_name_of", guid))
         return self.elements[guid]["qn"]
 
-    def mark_on_behalf(self, guid, requester, owner):
+    def mark_on_behalf(self, guid, requester, owner, wrote=None):
         self.calls.append(("mark_on_behalf", guid, requester, owner))
         return getattr(self, "mark_on_behalf_says", "")
 

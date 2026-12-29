@@ -101,7 +101,6 @@ WAIT = "wait or cancel"
 #: for about 1.5 s while an action runs), holds it: a leave-out never deletes under an unstated action.
 FINISHED_ACTIVITY = frozenset({"COMPLETED", "FAILED", "CANCELLED", "INVALID"})
 WORKER_WORDS = "waiting for a worker"
-OWNER_REFUSED = "owner set by Egeria's source · can't change from RE"
 OWNER_NOT_DECLARED = "owner, not declared on Context"
 OWNER_INTERIM = "owner, interim on Context"
 OWNER_UNSIGNED = "owner, not signed on Context"
@@ -125,6 +124,27 @@ def owner_to_publish(registry, slug: str) -> tuple[str, str]:
     if not (fact.get("author") or "").strip():
         return "", OWNER_UNSIGNED
     return value, ""
+
+
+def owner_written(registry, slug: str, element_guid: str) -> dict | None:
+    """The Ownership RE last recorded writing on this database element, or None."""
+    rows = [p for p in registry.list_catalogue_commit_proofs(slug) if p["element_guid"] == element_guid]
+    return (_latest(rows, (P_OWNER_WRITTEN,)) or {}).get("detail")
+
+
+def _record_owner_written(registry, slug: str, element_guid: str, curation_id: str):
+    """The `wrote` of `gateway.set_owner`: keeps what RE wrote, so a later owner from Context may replace it (and only
+    it). Egeria already has the owner by then: a row that cannot be kept means that owner is kept next time."""
+    def record(written: dict) -> None:
+        try:
+            _proof(registry, slug, P_OWNER_WRITTEN, node_kind="database", element_guid=element_guid,
+                   curation_id=curation_id, detail=written)
+        except Exception as exc:  # noqa: BLE001 - the write itself landed; the safe direction is to keep the owner
+            log.warning("could not record the owner written on %s; a later one will not replace it: %s",
+                        element_guid, exc)
+    return record
+
+
 NO_SCOPE_SENTENCE = "no scope declared · nothing published"
 NOT_COMMITTED_HEADER = "Saved in Resource Explorer · not yet published to Egeria"
 
@@ -136,6 +156,7 @@ P_ZONES_READ = "zones_read"           # what Egeria says the element's zones are
 P_ATTACH_REQUESTED = "attach_requested"   # Egeria's attach action was initiated (its engine action guid is kept)
 P_SURVEY_RESULT = "survey_result"     # a settled native survey: a report with annotations, or a failed action
 P_OWNER = "owner_result"
+P_OWNER_WRITTEN = "owner_written"     # the Ownership RE itself wrote on the element, exactly as sent
 P_REPORT = "report_published"
 P_TARGET = "target_attached"
 P_ELEMENTS = "elements_read_back"
@@ -1511,7 +1532,7 @@ def build_preview(registry, slug: str, view: dict, gateway: CatalogueGateway | N
                      "words, not retried (unverified for a second commit). "
                      if zones else
                      "RE writes no ZoneMembership: zones left to Egeria (EXPLORER_PUBLISH_ZONES is not configured). ")
-                  + (f"Owner from Context: {owner}." if owner else f"Not carried: {owner_held}."))},
+                  + (f"Owner from Context: {owner}. An owner set in Egeria is kept." if owner else f"Not carried: {owner_held}."))},
         {"id": "cataloguer_creates", "mechanism": 2,
          "text": (f"Egeria's cataloger creates tables and columns for {len(attach)} schema target"
                   f"{'s' if len(attach) != 1 else ''} ({n_new} to attach now). Each is a schema-kind target, "
@@ -3258,7 +3279,9 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
             if got != expected[which]:
                 notes.append(f"adopted an element for a different host ({got}); requester not recorded")
                 continue
-            note = gateway.mark_on_behalf(guid_, behalf.requester, owner_)
+            note = gateway.mark_on_behalf(
+                guid_, behalf.requester, owner_,
+                wrote=_record_owner_written(registry, slug, db_guid, curation_id) if which == "database" else None)
             if note:
                 notes.append(note)
         # The database is related to its server's DatabaseManager (CapabilityAssetUse, OWNS), read first: the
@@ -3296,16 +3319,17 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
     else:
         failed_text = ""
         try:
-            outcome, detail = gateway.set_owner(db_guid, owner)
+            outcome, detail = gateway.set_owner(db_guid, owner, ours=owner_written(registry, slug, db_guid),
+                                                wrote=_record_owner_written(registry, slug, db_guid, curation_id))
         except Exception as exc:
             outcome, detail, failed_text = "failed", "", str(exc) or type(exc).__name__
-        if outcome in ("set", "already", "refused"):
+        if outcome in ("set", "already", "kept"):      # kept: Egeria already records an owner, left as it is
             _proof(registry, slug, P_OWNER, node_kind="database", element_guid=db_guid, curation_id=curation_id,
                    detail={"outcome": outcome, "owner": owner, "egeria_said": detail})
         if outcome == "failed":
             _fail_step(cur, curation_id, "owner", failed_text)
         else:
-            cur.set_step(curation_id, "owner", "done", OWNER_REFUSED if outcome == "refused" else f"{detail}")
+            cur.set_step(curation_id, "owner", "done", detail)
 
     # 2 ── one schema-kind target per schema, through the outbox
     attach = list(sel.get("attach") or [])

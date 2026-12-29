@@ -337,7 +337,8 @@ def test_an_entity_naming_another_platform_is_refused_and_nothing_is_sent(bounda
 # ── the run queue: a survey → Daemon(RUN_QUEUE, requested_by), Ownership = requester ─
 
 
-def test_a_queued_survey_runs_as_the_daemon_and_stamps_ownership_as_the_requester(boundary, reg, monkeypatch):
+def test_a_queued_survey_runs_as_the_daemon_and_stamps_ownership_as_the_requester(
+        boundary, reg, monkeypatch, no_owner_recorded):
     from resource_explorer import run_queue as rq
 
     stamped = []
@@ -366,7 +367,8 @@ def test_a_queued_survey_runs_as_the_daemon_and_stamps_ownership_as_the_requeste
 # the person is the recorded requester and the Ownership owner.
 
 
-def test_a_queued_publish_is_committed_by_the_daemon_with_ownership_the_requester(boundary, reg, monkeypatch):
+def test_a_queued_publish_is_committed_by_the_daemon_with_ownership_the_requester(
+        boundary, reg, monkeypatch, no_owner_recorded):
     from resource_explorer import run_queue as rq
 
     stamped = []

@@ -423,7 +423,7 @@ class FakeEgeria:
 
     def _element(self, guid, *args, **kwargs):
         a = self.actions.get(guid)
-        if a is None and guid in self.assets:
+        if a is None and (guid in self.assets or self.elements.get(guid, {}).get("type") == "SurveyReport"):
             return {"elementGUID": guid, "elementProperties": {"propertyValueMap": {}}}
         if a is None:
             return "No elements found"
