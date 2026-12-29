@@ -132,13 +132,26 @@ def owner_written(registry, slug: str, element_guid: str) -> dict | None:
     return (_latest(rows, (P_OWNER_WRITTEN,)) or {}).get("detail")
 
 
-def _record_owner_written(registry, slug: str, element_guid: str, curation_id: str):
+def owner_written_by(registry, slug: str, element_guid: str) -> str:
+    """Who published when RE last recorded writing this element's owner, or ''."""
+    rows = [p for p in registry.list_catalogue_commit_proofs(slug) if p["element_guid"] == element_guid]
+    row = _latest(rows, (P_OWNER_WRITTEN,)) or {}
+    if row.get("recorded_by"):
+        return str(row["recorded_by"])
+    if not row.get("curation_id"):
+        return ""
+    from resource_explorer.curate_plan import Curations       # a row from before `recorded_by` was kept on it
+
+    return str((Curations(registry).get(row["curation_id"]) or {}).get("author") or "")
+
+
+def _record_owner_written(registry, slug: str, element_guid: str, curation_id: str, by: str = ""):
     """The `wrote` of `gateway.set_owner`: keeps what RE wrote, so a later owner from Context may replace it (and only
     it). Egeria already has the owner by then: a row that cannot be kept means that owner is kept next time."""
     def record(written: dict) -> None:
         try:
             _proof(registry, slug, P_OWNER_WRITTEN, node_kind="database", element_guid=element_guid,
-                   curation_id=curation_id, detail=written)
+                   curation_id=curation_id, recorded_by=by, detail=written)
         except Exception as exc:  # noqa: BLE001 - the write itself landed; the safe direction is to keep the owner
             log.warning("could not record the owner written on %s; a later one will not replace it: %s",
                         element_guid, exc)
@@ -2003,6 +2016,9 @@ def apply_attach(registry, gateway: CatalogueGateway, payload: dict, *, outbox_i
     else:
         guid = el.guid
         requester_note = ""
+        login_note = gateway.add_owner_login(guid)      # an owner RE wrote without a login gets it now
+        if login_note:
+            log.info("catalog: schema %s (%s): %s", schema, guid, login_note)
     # THE GUARD: read the targets FIRST. A target for this schema (`_targets_for`) means it is
     # attached: no initiation, no add_catalog_target. Egeria creates ANOTHER CatalogTarget on every
     # initiation (9 targets for 3 schemas in rehearsal 2), so nothing below runs when one is there.
@@ -3266,9 +3282,19 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
         # the returned GUID reads back with exactly that name. Should the publish hand back an element
         # under another name (a race, or a lookup that landed elsewhere), that one is never stamped,
         # and the step says so.
-        notes = []
+        notes, login_notes = [], []
         for which, guid_, owner_ in (("server", pub.server_guid, behalf.owner),
                                      ("database", db_guid, "" if declared else behalf.owner)):
+            if guid_ and existed[which] and not (which == "database" and declared):
+                # It was there before: an owner RE wrote without a login gets it now (the owner step below does it
+                # for a database whose Context has an owner to publish).
+                is_db = which == "database"
+                said = gateway.add_owner_login(
+                    guid_, ours=owner_written(registry, slug, guid_) if is_db else None,
+                    ours_by=owner_written_by(registry, slug, guid_) if is_db else "",
+                    wrote=_record_owner_written(registry, slug, guid_, curation_id, author) if is_db else None)
+                if said:
+                    login_notes.append(f"{which}: {said}")
             if not guid_ or existed[which]:
                 continue
             try:
@@ -3281,7 +3307,8 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
                 continue
             note = gateway.mark_on_behalf(
                 guid_, behalf.requester, owner_,
-                wrote=_record_owner_written(registry, slug, db_guid, curation_id) if which == "database" else None)
+                wrote=(_record_owner_written(registry, slug, db_guid, curation_id, behalf.requester)
+                       if which == "database" else None))
             if note:
                 notes.append(note)
         # The database is related to its server's DatabaseManager (CapabilityAssetUse, OWNS), read first: the
@@ -3298,7 +3325,7 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
                        "server_link": {"outcome": server_link.outcome, "words": server_link.words,
                                        "capability_guid": server_link.capability_guid}})
         done = (f"server {pub.server_guid[:8]} · database {db_guid[:8]} · descriptions supplied"
-                f" · {server_link.words} · {version_words}")
+                f" · {server_link.words} · {version_words}" + "".join(f" · {n}" for n in login_notes))
         if pub.created_without_login:
             from resource_explorer.surveyors.database.hybrid_database_surveyor import NO_STORED_LOGIN
 
@@ -3319,8 +3346,13 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
     else:
         failed_text = ""
         try:
-            outcome, detail = gateway.set_owner(db_guid, owner, ours=owner_written(registry, slug, db_guid),
-                                                wrote=_record_owner_written(registry, slug, db_guid, curation_id))
+            from resource_explorer.egeria_clients import current_principal
+            from resource_explorer.egeria_identity import on_behalf_of
+
+            publisher = on_behalf_of(current_principal()).requester
+            outcome, detail = gateway.set_owner(
+                db_guid, owner, publisher=publisher, ours=owner_written(registry, slug, db_guid),
+                wrote=_record_owner_written(registry, slug, db_guid, curation_id, publisher))
         except Exception as exc:
             outcome, detail, failed_text = "failed", "", str(exc) or type(exc).__name__
         if outcome in ("set", "already", "kept"):      # kept: Egeria already records an owner, left as it is
@@ -3328,6 +3360,8 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
                    detail={"outcome": outcome, "owner": owner, "egeria_said": detail})
         if outcome == "failed":
             _fail_step(cur, curation_id, "owner", failed_text)
+        elif outcome == "no_login":
+            cur.set_step(curation_id, "owner", "skipped", detail)
         else:
             cur.set_step(curation_id, "owner", "done", detail)
 

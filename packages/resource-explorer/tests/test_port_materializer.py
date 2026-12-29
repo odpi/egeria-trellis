@@ -67,6 +67,7 @@ class TestFreshMaterialization:
             "status": "materialized",
             "guid": "11111111-1111-1111-1111-111111111111",
             "qualified_name": "SolutionPort::repo::myproj::src/web::http",
+            "owner_note": "no login is known, so no owner was recorded",      # nobody is signed in here
         }
         m._connect.assert_called_once()
         body = m._metadata_expert.create_metadata_element.call_args[0][0]

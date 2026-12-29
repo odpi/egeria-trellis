@@ -206,6 +206,12 @@ class ComponentMaterializer:
             return owner, None
         return owner, private_zones(owner)
 
+    def _add_owner_login(self, guid: str) -> None:
+        """An owner RE wrote on this component before it recorded logins gets its login."""
+        from resource_explorer.egeria_identity import add_owner_login
+
+        add_owner_login(guid, identity_from=self.resolve_identity)
+
     def materialize(
         self,
         entity_type: str,
@@ -265,6 +271,7 @@ class ComponentMaterializer:
         if self._registry:
             cached = self._registry.get_materialized_component(entity_type, entity_slug, scope_locator)
             if cached and cached.get("guid"):
+                self._add_owner_login(cached["guid"])
                 return {"status": "already_materialized", "guid": cached["guid"],
                         "qualified_name": cached["qualified_name"]}
 
@@ -276,6 +283,7 @@ class ComponentMaterializer:
                 self._registry.record_materialized_component(
                     entity_type, entity_slug, scope_locator, qualified_name, existing_guid,
                 )
+            self._add_owner_login(existing_guid)
             return {"status": "already_materialized", "guid": existing_guid,
                     "qualified_name": qualified_name}
 
@@ -369,7 +377,11 @@ class ComponentMaterializer:
             )
         result = {"status": "materialized", "guid": guid, "qualified_name": qualified_name,
                   "governance": governance}
-        if owner and not governance.get("ownership"):
+        if not owner and not governance.get("ownership"):
+            from resource_explorer.owner_logins import NO_LOGIN_KNOWN
+
+            result["owner_note"] = NO_LOGIN_KNOWN
+        elif not governance.get("ownership"):
             from resource_explorer.egeria_identity import OWNER_NOT_READ, ownership_words
 
             why = (ownership_words(governance) if governance.get("ownership_outcome") == OWNER_NOT_READ

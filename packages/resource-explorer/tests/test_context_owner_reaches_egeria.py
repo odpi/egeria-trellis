@@ -25,7 +25,9 @@ from tests.test_catalogue_commit import (  # noqa: F401 - fixtures
 
 pytestmark = pytest.mark.usefixtures("signed_in_caller")
 
-PROFILE = {"owner": "Person::dana", "ownerTypeName": "Person", "ownerPropertyName": "qualifiedName"}
+OLD = {"owner": "Person::dana", "ownerTypeName": "Person", "ownerPropertyName": "qualifiedName"}
+LOGIN = "test-caller"          # who is signed in (`signed_in_caller`); ME is only the name on the curation
+PROFILE = {**OLD, "userIds": [LOGIN]}
 KEPT = "the owner already recorded in Egeria was kept · not changed to "
 
 
@@ -57,6 +59,9 @@ class Egeria(FakeEgeria):
     def set_owner(self, guid, owner, **kw):
         return self.real.set_owner(guid, owner, **kw)
 
+    def add_owner_login(self, guid, **kw):
+        return self.real.add_owner_login(guid, **kw)
+
     def mark_on_behalf(self, guid, requester, owner, wrote=None):
         return self.real.mark_on_behalf(guid, requester, owner, wrote=wrote)
 
@@ -70,7 +75,8 @@ def egeria(monkeypatch):
     from resource_explorer.egeria_actors import OwnershipShape
 
     monkeypatch.setattr("resource_explorer.egeria_actors.ownership_for_person",
-                        lambda user_id, client=None: OwnershipShape(*PROFILE.values(), "profile"))
+                        lambda user_id, client=None: OwnershipShape(*OLD.values(), "profile") if user_id == LOGIN
+                        else OwnershipShape(user_id, "UserIdentity", "userId", "userId", known=user_id == "erin"))
     return Egeria()
 
 
@@ -92,8 +98,8 @@ def first_published(world, egeria):
     return egeria
 
 
-def _plain(owner):
-    return {"owner": owner, "ownerTypeName": "UserIdentity", "ownerPropertyName": "userId"}
+def _plain(owner, login=LOGIN):
+    return {"owner": owner, "ownerTypeName": "UserIdentity", "ownerPropertyName": "userId", "userIds": [login]}
 
 
 def test_an_owner_named_after_the_first_publish_reaches_egeria_and_so_does_the_next(world, first_published):
@@ -115,9 +121,9 @@ def test_publishing_again_with_nobody_named_leaves_the_owner(world, first_publis
 
 @pytest.mark.parametrize("theirs", [
     {**PROFILE, "owner": "Person::erin"}, {**PROFILE, "ownerTypeName": "UserIdentity"},
-    {**PROFILE, "ownerPropertyName": "userId"}, {**PROFILE, "userIds": ["dana"]}, {**PROFILE, "userIds": []},
+    {**PROFILE, "ownerPropertyName": "userId"}, {**PROFILE, "userIds": ["dana"]}, {**PROFILE, "userIds": []}, OLD,
     {"ownerTypeName": "Person"}],
-    ids=["another owner", "another type", "another property", "with user ids", "with an empty list", "no name"])
+    ids=["another owner", "another type", "another property", "other logins", "with an empty list", "no logins", "no name"])
 def test_an_owner_changed_in_egeria_is_kept(world, first_published, theirs):
     first_published.ownership[first_published.db_guid] = dict(theirs)
     _name_on_context(world, "Data Team")
@@ -176,3 +182,58 @@ def test_the_plan_says_an_owner_set_in_egeria_is_kept(world, egeria):
     out = cc.start_commit(world["registry"], "db", ME, refresh_now=False, gateway=egeria)
     assert any("Owner from Context: Data Team. An owner set in Egeria is kept." in ln["text"]
                for ln in out["preview"]["manifest"]["lines"])
+
+
+# ── the owner's login ────────────────────────────────────────────────────────────────────────────────────
+
+def test_an_owner_who_is_a_login_gets_their_own_and_a_team_the_publishers(world, first_published):
+    _name_on_context(world, "erin")
+    _publish(world, first_published)
+    assert first_published.owner == _plain("erin", "erin")
+    _name_on_context(world, "Data Team")
+    _publish(world, first_published)
+    assert first_published.owner == _plain("Data Team")
+
+
+def _forget_the_login(world, egeria, owner, *, said_by=""):
+    """As an earlier release left it: no login in Egeria, none in RE's record, and no name on the record."""
+    guid, registry_ = egeria.db_guid, world["registry"]
+    egeria.ownership[guid] = dict(owner)
+    last = [p for p in registry_.list_catalogue_commit_proofs("db") if p["proof"] == cc.P_OWNER_WRITTEN][-1]
+    registry_.append_catalogue_commit_proof("db", proof=cc.P_OWNER_WRITTEN, node_kind="database", element_guid=guid,
+                                            curation_id=last["curation_id"], recorded_by=said_by, detail=owner)
+
+
+def test_publishing_again_adds_the_login_to_an_owner_re_wrote_earlier(world, first_published):
+    _forget_the_login(world, first_published, OLD)
+    assert cc.owner_written_by(world["registry"], "db", first_published.db_guid) == ME       # from the curation
+    _publish(world, first_published)                                     # nobody named on Context
+    assert first_published.owner == {**OLD, "userIds": [ME]}
+    assert cc.owner_written(world["registry"], "db", first_published.db_guid) == first_published.owner
+
+
+def test_the_same_name_on_context_adds_the_login_too(world, first_published):
+    _name_on_context(world, "Data Team")
+    _publish(world, first_published)
+    _forget_the_login(world, first_published, {k: v for k, v in _plain("Data Team").items() if k != "userIds"})
+    assert _publish(world, first_published)["detail"] == (
+        "Ownership already names Data Team · the owner's login was added")
+    assert first_published.owner == _plain("Data Team")
+
+
+def test_a_signed_owner_still_replaces_one_re_wrote_without_a_login(world, first_published):
+    _forget_the_login(world, first_published, OLD)
+    _name_on_context(world, "Data Team")
+    _publish(world, first_published)
+    assert first_published.owner == _plain("Data Team")
+
+
+def test_when_egeria_cannot_say_whether_a_name_is_a_login_no_owner_is_written(world, first_published, monkeypatch):
+    from resource_explorer.egeria_actors import OwnershipShape
+
+    monkeypatch.setattr("resource_explorer.egeria_actors.ownership_for_person", lambda user_id, client=None:
+                        OwnershipShape(user_id, "UserIdentity", "userId", "userId", "profile lookup failed: 500"))
+    _name_on_context(world, "Data Team")
+    out = _publish(world, first_published)
+    assert out["state"] == "failed" and "could not tell whether Data Team is a login" in out["detail"]
+    assert first_published.owner == PROFILE

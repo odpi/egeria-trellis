@@ -309,7 +309,7 @@ class FakeEgeria:
         self._boom("read_zones")
         return list(self.zones.get(guid, []))
 
-    def set_owner(self, guid, owner, *, ours=None, wrote=None):
+    def set_owner(self, guid, owner, *, publisher="", ours=None, wrote=None):
         self.calls.append(("set_owner", guid, owner))
         self._locked(guid, "Classify")
         if self.owner_policy == "fail":
@@ -318,6 +318,10 @@ class FakeEgeria:
             return "kept", f"{_gw.OWNER_KEPT} · not changed to {owner}"
         self.owners[guid] = owner
         return "set", f"Ownership set to {owner}"
+
+    def add_owner_login(self, guid, *, ours=None, ours_by="", wrote=None):
+        self.calls.append(("add_owner_login", guid, ours, ours_by))
+        return getattr(self, "add_owner_login_says", "")
 
     # -- reads and schema elements --------------------------------------
     def raw_element(self, guid: str) -> dict:

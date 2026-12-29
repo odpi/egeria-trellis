@@ -117,6 +117,10 @@ Released with Egeria 6.4 and pyegeria 6.3.19. All of Trellis is a Tech Preview. 
 - **Egeria 6.4 is required.**
 - **Resource Explorer's access checks follow Egeria 6.4's access rules**, for every kind of resource, and for work lists,
   investigations, feedback, tags and requests for action (#PRNUM).
+- **Publish records the owner's login with the owner**, on repositories, databases and their servers, schemas, survey
+  reports and architecture elements. An owner that isn't a login, such as a team, gets the login of the person who
+  publishes. If no login is known, no owner is written, and Publish says so. An owner that Resource Explorer wrote before
+  gets its login when the resource is published again (#PRNUM).
 - **Results go to Egeria unless someone keeps them in Resource Explorer.** Before, a result went only if someone chose it.
   Dates found in the data, and results of installed analysis packages, still start as kept (#1364).
 - **Saving a login under a name needs an encryption key to be set** (#1385, #1386).

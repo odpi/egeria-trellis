@@ -137,7 +137,7 @@ def test_a_database_whose_owner_cannot_be_read_gets_none(egeria, answer):
 
 def test_a_database_with_no_owner_gets_the_entered_one_as_before(egeria):
     e = egeria(_element())
-    assert _gateway(e).set_owner("g1", "Dana") == ("set", "Ownership set to Dana")
+    assert _gateway(e).set_owner("g1", "Dana", publisher="dana") == ("set", "Ownership set to Dana")
     assert e.written == [("g1", "Dana")]
 
 
@@ -156,6 +156,8 @@ def test_the_other_callers_follow_the_same_rule(egeria, answer, ok, written):
     ({"ownership": True, "ownership_outcome": "kept"}, "the owner already recorded in Egeria was kept"),
     ({"ownership": False, "ownership_outcome": "not_read"},
      "the owner in Egeria could not be read, so none was written"),
+    ({"ownership": True, "ownership_outcome": "login_added"}, "the owner's login was added"),
+    ({"ownership": False, "ownership_outcome": "no_login"}, "no login is known, so no owner was recorded"),
     ({"ownership": False, "ownership_outcome": "failed"}, "Ownership was not recorded"),
     ({"ownership": False}, "Ownership was not recorded"), ({}, "Ownership was not recorded")])
 def test_the_words_a_survey_report_uses(governance, words):

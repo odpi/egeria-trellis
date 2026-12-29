@@ -437,6 +437,12 @@ class BlueprintMaterializer:
             raise BlueprintMaterializationError(f"{why}: nothing was created")
         raise BlueprintIdentifierNeeded(why)
 
+    def _add_owner_login(self, guid: str) -> None:
+        """An owner RE wrote on this blueprint before it recorded logins gets its login."""
+        from resource_explorer.egeria_identity import add_owner_login
+
+        add_owner_login(guid, identity_from=self.resolve_identity)
+
     def materialize_blueprint_element(
         self,
         entity_type: str,
@@ -605,9 +611,11 @@ class BlueprintMaterializer:
                 hit = {"status": "already_materialized", "guid": cached["guid"],
                        "qualified_name": cached["qualified_name"]}
                 if not verify_cached:
+                    self._add_owner_login(cached["guid"])
                     return hit
                 self._ensure_connected()
                 if self.blueprint_exists(cached["guid"]):
+                    self._add_owner_login(cached["guid"])
                     return hit
 
             # A second blueprint of the kind: another LIVE cluster already holds an identity that gives the
@@ -646,6 +654,7 @@ class BlueprintMaterializer:
                 f"nothing was created") from exc
         if found:
             guid = found["guid"]
+            self._add_owner_login(guid)
             adoption, rekeyed_from, source = "", "", ""
             if not adopted_legacy:
                 adoption, rekeyed_from, source = self._decide_adoption(
@@ -773,7 +782,9 @@ class BlueprintMaterializer:
         self._record(entity_type, entity_slug, perspective, cluster_name, qualified_name, guid)
         result = {"status": "materialized", "guid": guid, "qualified_name": qualified_name}
         if not_recorded:
-            result["requester_not_recorded"] = not_recorded
+            from resource_explorer.owner_logins import NO_LOGIN_KNOWN
+
+            result["owner_note" if not_recorded == NO_LOGIN_KNOWN else "requester_not_recorded"] = not_recorded
         return result
 
     # ── the shape writes (DESIGN-BLUEPRINT-BENCHMARK-EGERIA-WORKSPACES.md 6a) ─────────────────────────────
