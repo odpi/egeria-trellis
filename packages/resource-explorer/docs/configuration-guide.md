@@ -401,13 +401,16 @@ blueprint, dependency confirmations, node reclassify), every Publish item, the C
    cited) for **every operation the action performs**: a verdict or a scope decision needs `UPDATE_PROPERTIES`;
    a Publish item needs `CREATE` (new) or `UPDATE_PROPERTIES` (existing), `CLASSIFY` (Ownership and requestedBy)
    and `PUBLISH` (the zone change of promotion), and a blueprint also `ATTACH` on itself and on each member
-   component and child blueprint. RE reads the element's zones (or, for an element not in Egeria yet, the zones
+   component and child blueprint. Putting a resource in a collection needs `ATTACH` on the collection and
+   `ATTACH_TO` on the resource. Every change to an element that is already in Egeria needs `READ` as well. RE reads the element's zones (or, for an element not in Egeria yet, the zones
    RE will give it), the caller's user account first (an unknown or disabled account is refused, as Egeria
    does), and each zone's security access control. A zone named after the caller grants (their personal zone);
    **every other zone is secured**: a zone with no control, or whose control has neither a list for the operation
    nor a `DEFAULT` list, grants no one, and any other zone grants only through its list (`allUsers`, the
-   account-type group, the account's groups or roles, `instanceOwner`, maintainer groups). One granting zone is
-   enough. This is Egeria's rule since e9fd817f4c (in b49c5ed0, the quickstart image 242abf68 and later). A
+   account-type group, the account's groups or roles, `instanceOwner`, maintainer groups). `ATTACH_TO` uses the
+   `READ` list when it has none of its own. `instanceOwner` follows Egeria 6.4: an element with no owner recorded has
+   no owner, one whose owner names no login counts everyone as its owner, and otherwise it is the logins named. One
+   granting zone is enough. This is Egeria's rule since e9fd817f4c (in b49c5ed0, the quickstart image 242abf68 and later). A
    refusal never names a zone with no control unless it is one of RE's own configured zones, since such a zone
    is normally someone's personal zone and its name says whose element it is. Reads run as RE's daemon account
    (reason `access_check`), which needs the same platform-operator rights the private-zone setup already needs.

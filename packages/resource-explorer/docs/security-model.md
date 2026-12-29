@@ -371,14 +371,21 @@ queue row) never writes on RE's service account's rights: it proceeds only
 while no zone is in use for the resource. `runs enqueue` attributes a run that
 may publish to the signed-in person only.
 
-**Anchors and existing elements (round 2).** An element already in Egeria is
-judged on its own zones only, as Egeria does: one with no zones is open,
-whatever RE configures (RE's configured zones apply to an element it is about
-to create). An anchored member (its `Anchors.anchorGUID` names another
-element, as a schema's names its database) is judged as Egeria's
-`validateUserForAnchor*` judges it: the operation on the anchor's zones
-(ATTACH, DETACH, DELETE_MEMBER for a delete, CREATE, UPDATE_PROPERTIES,
-CLASSIFY, PUBLISH) plus READ on the member itself. An element adopted by
+**Existing elements, anchors and links (Egeria 6.4's access rules).** An
+element already in Egeria is judged on its own zones only, as Egeria does: one
+with no zones is open, whatever RE configures (RE's configured zones apply to
+an element it is about to create). Each change needs one operation, as well as
+READ on the element. An element with no `Ownership` has no owner; an
+`Ownership` that names no `userIds` counts everyone as one; otherwise the
+people it names. A link needs ATTACH on the element being changed and
+ATTACH_TO on the one it points at, which follows the zone's READ list unless
+the zone has an ATTACH_TO list; removing it needs DETACH and READ. An anchored
+element (its `Anchors.anchorGUID` names another element, as a schema's names
+its database) is judged on its own zones when it has any, else its anchor's,
+else those its anchor inherits, and its owners are found the same way,
+separately. Adding one is ADD_TO_ANCHOR, removing one is DELETE_FROM_ANCHOR,
+and feedback is ADD_FEEDBACK (`zone_access.ANCHOR_OPERATIONS`). These are the
+rules of Egeria 6.4, which this release needs. An element adopted by
 qualifiedName (the repository publisher, the database commit) is checked
 before it is written.
 
@@ -394,10 +401,10 @@ attaches each member to the working set (judged on the Project, plus read on
 the working set); a reclassify that moves visibility changes the Project's
 zones and kind (publish, classify, declassify) and each member report's zones
 (publish). Publishing a work list creates or attaches to its `WorkingSet`;
-each membership is an attach on the member's asset. A batch run is checked
+each membership is an attach on the collection and an attach-to on the member's asset. A batch run is checked
 per member when its run would publish (the resource is assigned an Egeria
-Project). An RFA status change creates or updates its Egeria `ToDo` (create,
-update). A member, report or batch item that is refused is skipped with its
+Project). An RFA status change creates or updates its Egeria `ToDo` (create;
+update and change of status). A member, report or batch item that is refused is skipped with its
 own words ("not permitted · <reason>") and the rest proceed; the route
 answers 403 only when nothing at all is permitted (a refused Project,
 working set or collection, a refused ToDo, or every member refused). Each

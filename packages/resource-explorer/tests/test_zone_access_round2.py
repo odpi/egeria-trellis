@@ -5,7 +5,7 @@ HIGH 1  a write with no real requester never runs on RE's service account's righ
 HIGH 2  resync apply checks each resource it publishes or links.
 MED 3   an element adopted by qualifiedName is checked before it is written (the repo publisher; the commit's
         database element).
-MED 4   Egeria's anchors are emulated: an anchored member is judged on its anchor (ATTACH/DETACH/DELETE_MEMBER) plus
+MED 4   Egeria's anchors are emulated: an anchored member is judged on its anchor (ATTACH/DETACH/DELETE_FROM_ANCHOR) plus
         READ on itself; an element already in Egeria with no zones is open whatever RE configures.
 LOW 5-8 survey excludes a refused schema; an all-refused 403 lists the other blockers; doc-source rows are re-checked
         at drain time as their requester.
@@ -79,7 +79,7 @@ class TestAnchors:
                                                                                  signed_in_caller):
         from resource_explorer.workflows.curate import curation_access
 
-        _secure(access, "g-db", {"ATTACH": [ME], "DETACH": [ME], "DELETE_MEMBER": ["dbas"]})
+        _secure(access, "g-db", {"READ": [ME], "ATTACH": [ME], "DETACH": [ME], "DELETE_FROM_ANCHOR": ["dbas"]})
         access.elements["g-schema"] = el("g-schema", anchor="g-db")             # no zones of its own
         attach = curation_access(registry, "repo", "p", "", element_guid="g-schema", operations=("ATTACH",))
         assert attach.allowed and attach.zones == (SECURED,)
@@ -92,7 +92,7 @@ class TestAnchors:
 
         access.elements["g-db"] = el("g-db", ["db-zone"])
         access.controls["db-zone"] = {"associatedSecurityList": {"DEFAULT": [ME]}}
-        _secure(access, "g-schema", {"READ": ["dbas"]}, anchor="g-db")
+        _secure(access, "g-schema", {"READ": ["dbas"], "ATTACH": [ME]}, anchor="g-db")
         d = curation_access(registry, "repo", "p", "", element_guid="g-schema", operations=("ATTACH",))
         assert d.reason == f"zone {SECURED} does not grant {ME} read in Egeria"
 
@@ -111,7 +111,7 @@ class TestAnchors:
         assert d.reason.startswith("could not check access in Egeria (")
 
 
-# ── the database commit, end to end: a zone granting ATTACH but not DELETE_MEMBER ──────────────────────
+# ── the database commit, end to end: a zone granting ATTACH but not DELETE_FROM_ANCHOR ──────────────────────
 
 SOURCE = {"sales": {"orders": ["id"]}, "archive": {"old": ["id"]}}
 
@@ -157,17 +157,17 @@ def _anchor_schemas_to_the_database(w, control):
         w["access"].elements[_guid(w, s)] = el(_guid(w, s), anchor=db_guid)
 
 
-def test_a_zone_granting_attach_but_not_delete_member_allows_attach_and_refuses_leave_out(world):
+def test_a_zone_granting_attach_but_not_delete_from_anchor_allows_attach_and_refuses_leave_out(world):
     _choose(world, "sales", "catalogue")
     _choose(world, "archive", "catalogue")
     _press(world)
-    _anchor_schemas_to_the_database(world, {"DEFAULT": [ME], "DELETE_MEMBER": ["dbas"]})
+    _anchor_schemas_to_the_database(world, {"DEFAULT": [ME], "DELETE_FROM_ANCHOR": ["dbas"]})
     _choose(world, "archive", "leave_out")
     out, rec = _press(world)
     p = out["preview"]
     assert p["attach"] == ["sales"]                                           # attach on the anchor: granted
     leave = {r["schema"]: r for r in p["leave_out"]}
-    assert leave["archive"]["form"] == "not_permitted"                       # DELETE_MEMBER on the anchor: refused
+    assert leave["archive"]["form"] == "not_permitted"                       # DELETE_FROM_ANCHOR on the anchor: refused
     assert leave["archive"]["reason"].endswith(f"does not grant {ME} delete (anchored member) in Egeria")
 
 
@@ -282,7 +282,7 @@ def test_resync_relink_skips_a_refused_member(registry, access, signed_in_caller
     out = EgeriaResync(registry=registry)._do_relink_investigation_members()
     assert [m["entity_slug"] for m in seen["members"]] == ["q"]
     assert out["per_investigation"]["i"]["not_permitted"] == [
-        {"entity_type": "repo", "slug": "p", "words": f"not permitted · zone {SECURED} does not grant {ME} attach "
+        {"entity_type": "repo", "slug": "p", "words": f"not permitted · zone {SECURED} does not grant {ME} link to "
                                                        "in Egeria"}]
 
 

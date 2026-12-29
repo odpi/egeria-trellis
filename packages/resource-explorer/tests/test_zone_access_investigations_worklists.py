@@ -336,8 +336,9 @@ class TestEveryRoute:
 
 
 def test_operations_are_the_ones_egeria_checks_for_each_write(registry):
-    """CREATE/CLASSIFY/ATTACH(+PUBLISH) for a new Project; ATTACH both ends of a membership; UPDATE_PROPERTIES for a
-    rename and an existing ToDo, CREATE for a new one; PUBLISH/CLASSIFY/DECLASSIFY for a reclassify."""
+    """CREATE/CLASSIFY/ATTACH(+PUBLISH) for a new Project; for a membership ATTACH on the collection and
+    ATTACH_TO on the member (removing it: DETACH and READ); UPDATE_PROPERTIES for a rename, and UPDATE_STATUS too for an
+    existing ToDo, CREATE for a new one; PUBLISH/CLASSIFY/DECLASSIFY for a reclassify."""
     from resource_explorer.workflows import egeria_work_access as ewa
 
     assert ewa.promote_writes({"project_classification": "StudyProject"})[0].operations == (
@@ -347,7 +348,10 @@ def test_operations_are_the_ones_egeria_checks_for_each_write(registry):
         "CREATE", "CLASSIFY", "ATTACH", "PUBLISH")
     assert ewa.sync_writes({"egeria_project_guid": "pg"})[0].operations == ("UPDATE_PROPERTIES",)
     assert ewa.sync_writes({}) == []
-    assert ewa.todo_writes({"egeria_todo_guid": "td"})[0].operations == ("UPDATE_PROPERTIES",)
+    assert ewa.todo_writes({"egeria_todo_guid": "td"})[0].operations == ("UPDATE_PROPERTIES", "UPDATE_STATUS")
+    assert [w.operations for w in (ewa.collection_write("cg"), ewa.member_write("mg"))] == [("ATTACH",), ("ATTACH_TO",)]
+    assert [w.operations for w in (ewa.collection_detach_write("cg"), ewa.member_detach_write("mg"))] == [
+        ("DETACH",), ("READ",)]
     assert ewa.todo_writes(None)[0].operations == ("CREATE",)
     assert ewa.reclassify_project_write("pg", "PersonalProject").operations == ("PUBLISH", "CLASSIFY", "DECLASSIFY")
     assert ewa.work_list_collection_write("").operations == ("CREATE", "ATTACH")
@@ -425,7 +429,7 @@ class TestWorkListPublish:
         out = r.json()
         assert out["queued_members"] == 1
         assert out["not_permitted"] == [
-            {"entity_slug": "p", "words": f"not permitted · zone {SECURED} does not grant {USER} attach in Egeria"}]
+            {"entity_slug": "p", "words": f"not permitted · zone {SECURED} does not grant {USER} link to in Egeria"}]
         rows = registry.list_outbox_elements(entity_slug=slug, limit=10)
         assert [r_["qualified_name"].rsplit("::", 1)[-1] for r_ in rows] == ["g-q"]
         import json as _json
@@ -441,7 +445,7 @@ class TestWorkListPublish:
         monkeypatch.setattr("resource_explorer.egeria_outbox._default_clients", _reached)
         r = client.post("/api/work-lists/w/publish")
         assert r.status_code == 403
-        assert r.json()["detail"] == f"zone {SECURED} does not grant {USER} attach in Egeria"
+        assert r.json()["detail"] == f"zone {SECURED} does not grant {USER} link to in Egeria"
         assert registry.list_outbox_elements(entity_slug="w", limit=10) == []
 
 
@@ -470,7 +474,7 @@ class TestInvestigationMembers:
         out = r.json()
         assert out["members_linked"] == ["q"]
         assert [(m["entity_slug"], m["reason"]) for m in out["members_unlinkable"]] == [
-            ("p", f"not permitted · zone {SECURED} does not grant {USER} attach in Egeria")]
+            ("p", f"not permitted · zone {SECURED} does not grant {USER} link to in Egeria")]
         assert cm.calls == [("add_to_collection", "cg", "g-q")]
         status = {m["entity_slug"]: m["state"] for m in client.get(f"/api/investigations/{slug}/link-status").json()["members"]}
         assert status == {"p": "not_linked", "q": "linked"}
@@ -485,7 +489,7 @@ class TestInvestigationMembers:
         monkeypatch.setattr(f"{PUB}._managers", lambda self: (cm, cm))
         r = client.post(f"/api/investigations/{slug}/relink-members")
         assert r.status_code == 403
-        assert r.json()["detail"] == f"zone {SECURED} does not grant {USER} attach in Egeria"
+        assert r.json()["detail"] == f"zone {SECURED} does not grant {USER} link to in Egeria"
         assert cm.calls == []
 
     def test_promote_creates_the_project_and_skips_the_refused_member(self, web, registry, monkeypatch):
@@ -503,7 +507,7 @@ class TestInvestigationMembers:
         out = r.json()
         assert out["project_guid"] == "pg-new" and out["members_linked"] == ["q"]
         assert [(m["entity_slug"], m["reason"]) for m in out["members_unlinkable"]] == [
-            ("p", f"not permitted · zone {SECURED} does not grant {USER} attach in Egeria")]
+            ("p", f"not permitted · zone {SECURED} does not grant {USER} link to in Egeria")]
         assert ("add_to_collection", out["collection_guid"], "g-q") in cm.calls
         assert not any(c[0] == "add_to_collection" and c[2] == "g-p" for c in cm.calls)
         assert registry.get_investigation(inv["slug"])["egeria_project_guid"] == "pg-new"
@@ -533,7 +537,7 @@ class TestRunTime:
         summary, cm = self._drain(registry)
         assert cm.calls == [] and summary.get("not_permitted") == 1
         row = registry.list_outbox_elements(entity_slug="w", limit=5)[0]
-        assert row["last_error"] == f"not permitted · zone {SECURED} does not grant {USER} attach in Egeria"
+        assert row["last_error"] == f"not permitted · zone {SECURED} does not grant {USER} link to in Egeria"
 
     def test_the_requester_with_a_grant_is_applied(self, registry, monkeypatch):
         fake = _install(monkeypatch)

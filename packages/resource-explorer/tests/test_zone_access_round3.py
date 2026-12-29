@@ -117,10 +117,10 @@ class TestNewMember:
     def test_create_is_judged_on_the_anchors_zones(self, registry, access, signed_in_caller):
         from resource_explorer.workflows.curate import curation_access
 
-        _secure(access, "g-db", {"DEFAULT": [ME], "CREATE": ["dbas"]})
+        _secure(access, "g-db", {"DEFAULT": [ME], "ADD_TO_ANCHOR": ["dbas"]})
         d = curation_access(registry, "database", "x", "", element_guid="", anchor_guid="g-db",
                             operations=("CREATE",))
-        assert d.reason == f"zone {SECURED} does not grant {ME} create in Egeria"
+        assert d.reason == f"zone {SECURED} does not grant {ME} create (anchored member) in Egeria"
 
     def test_an_anchor_with_no_zones_is_open_whatever_re_configures(self, registry, monkeypatch, signed_in_caller):
         from resource_explorer.workflows.curate import curation_access
@@ -134,12 +134,12 @@ class TestNewMember:
         _choose(world, "sales", "catalogue")
         _press(world)                                                      # sales is in Egeria now
         db_guid = world["registry"].get_database("db").egeria_asset_guid
-        _secure(world["access"], db_guid, {"DEFAULT": [ME], "CREATE": ["dbas"]})
-        _choose(world, "archive", "catalogue")                              # a new schema: CREATE under the db
+        _secure(world["access"], db_guid, {"DEFAULT": [ME], "ADD_TO_ANCHOR": ["dbas"]})
+        _choose(world, "archive", "catalogue")                              # a new schema: ADD_TO_ANCHOR on the db
         out, rec = _press(world)
         assert out["preview"]["attach"] == ["sales"]
         assert [r["schema"] for r in out["preview"]["not_permitted"]] == ["archive"]
-        assert out["preview"]["not_permitted"][0]["reason"] == f"zone {SECURED} does not grant {ME} create in Egeria"
+        assert out["preview"]["not_permitted"][0]["reason"] == f"zone {SECURED} does not grant {ME} create (anchored member) in Egeria"
 
 
 # ── (4) "own anchor" is decided against the GUID that was asked for ────────────────────────────────────

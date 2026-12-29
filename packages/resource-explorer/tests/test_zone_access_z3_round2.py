@@ -68,7 +68,7 @@ class TestRevivedRowRequester:
         drain_outbox(registry, OutboxClients(collection_manager=cm), lambda qn: "", limit=5)
         assert cm.calls == []
         row = registry.list_outbox_elements(entity_slug="i", limit=5)[0]
-        assert row["last_error"] == f"not permitted · zone {SECURED} does not grant {USER} attach in Egeria"
+        assert row["last_error"] == f"not permitted · zone {SECURED} does not grant {USER} link to in Egeria"
         assert authors and set(authors) == {USER}                               # checked and stamped as USER
 
 
@@ -92,7 +92,7 @@ class TestRfaNotes:
         saved, synced = _note_patches(monkeypatch, "td")
         r = client.patch("/api/activity/rfas/e1::0/notes", json={"notes": "asked them"})
         assert r.status_code == 403, r.text
-        assert r.json()["detail"] == f"zone {SECURED} does not grant {USER} create in Egeria"
+        assert r.json()["detail"] == f"zone {SECURED} does not grant {USER} create (anchored member) in Egeria"
         assert saved == [] and synced == []
 
     def test_a_granted_note_is_saved_and_synced(self, web, monkeypatch):
@@ -142,7 +142,7 @@ def test_a_member_refused_at_drain_is_said_in_its_own_words_not_queued_for_retry
     ws = registry.get_or_create_working_set(inv["slug"])
     registry.set_working_set_egeria_collection(ws["slug"], "cg")
     registry.add_working_set_member(ws["slug"], "repo", "q")
-    words = f"not permitted · zone {SECURED} does not grant {USER} attach in Egeria"
+    words = f"not permitted · zone {SECURED} does not grant {USER} link to in Egeria"
     rid = registry.enqueue_outbox_element("investigation", inv["slug"], "collection_membership",
                                           collection_membership_qn("cg", "g-q"),
                                           {"collection_guid": "cg", "member_guid": "g-q"})

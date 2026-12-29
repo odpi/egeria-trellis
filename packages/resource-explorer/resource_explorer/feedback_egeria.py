@@ -67,18 +67,18 @@ STAR_RATING = {0: "NOT_RECOMMENDED", 1: "ONE_STAR", 2: "TWO_STARS", 3: "THREE_ST
 
 #: The Egeria operations each write needs, as Egeria checks them (egeria af400039c2):
 #:   * a NEW Rating is an element anchored to the asset (FeedbackHandler.java:73-88 sets anchorGUID = the
-#:     element): OpenMetadataAPIAnchorHandler.java:357 calls validateUserForAnchorMemberCreate, which is CREATE
-#:     on the anchor's zones with the caller as maintainer (OpenMetadataAccessSecurityConnector.java:1965-1990);
-#:     its AttachedRating parent link is made unchecked (MetadataElementHandler.java:2229-2313,
+#:     element). A Rating is feedback, so OpenMetadataAPIGenericHandler.validateAnchorMemberCreate (6d86090ac4) asks
+#:     ADD_FEEDBACK on the anchor, with the caller as maintainer; its AttachedRating parent link is made
+#:     unchecked (MetadataElementHandler.java:2229-2313,
 #:     uncheckedLinkElementToElement);
 #:   * an UPDATE of the caller's own Rating (a newer rating) goes through validateAnchorEntity, where a Rating is a
 #:     "feedback entity" (OpenMetadataAPIGenericHandler.java:670-686), so it is validateUserForAnchorAddFeedback:
 #:     ADD_FEEDBACK on the anchor with the caller as maintainer (connector :2224-2250);
 #:   * a NoteLog and a Note are NOT feedback types to Egeria's handlers (that list is InformalTag, Comment, Rating,
-#:     Like: OpenMetadataAPIGenericHandler.java:672-675), so they are governed as anchored members: CREATE on the
-#:     anchor (the asset; RE anchors each Note to the asset, not to the log).
+#:     Like: OpenMetadataAPIGenericHandler.java:672-675), so they are governed as anchored members: ADD_TO_ANCHOR on
+#:     the anchor (the asset; RE anchors each Note to the asset, not to the log).
 #: Feedback is therefore NOT a property update: no UPDATE_PROPERTIES is asked for.
-RATING_OPERATIONS = ("CREATE", "ADD_FEEDBACK")
+RATING_OPERATIONS = ("ADD_FEEDBACK",)
 NOTE_OPERATIONS = ("CREATE",)
 OPERATIONS = {"rating": RATING_OPERATIONS, "note": NOTE_OPERATIONS}
 

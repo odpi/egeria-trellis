@@ -218,7 +218,7 @@ def test_an_attempted_add_that_died_may_have_landed_so_its_member_is_detached(wo
 
 
 @pytest.mark.parametrize("words", [
-    f"not permitted · zone {SECURED} does not grant {USER} attach in Egeria",
+    f"not permitted · zone {SECURED} does not grant {USER} link to in Egeria",
     "refused by Egeria's security: OPEN-METADATA-SECURITY-403-007 User x is not authorized · "
     "needs a permission or zone change, not a retry",
 ])
@@ -368,7 +368,7 @@ def test_a_detach_the_caller_may_not_make_is_refused_with_its_words_and_nothing_
     out = _publish(world)
     assert out["removals"]["detached"] == []
     assert out["removals"]["not_permitted"] == [
-        {"entity_slug": "r", "words": f"not permitted · zone {SECURED} does not grant {USER} detach in Egeria"}]
+        {"entity_slug": "r", "words": f"not permitted · zone {SECURED} does not grant {USER} read in Egeria"}]
     assert _detach_rows(world) == []
     assert not any(c[0] == "remove_from_collection" for c in cm.calls)
 
@@ -387,7 +387,7 @@ def test_a_queued_detach_is_rechecked_at_the_drain_and_a_refusal_is_dead_not_ret
     assert cm.calls == [] and summary.get("not_permitted") == 1
     row = registry.list_outbox_elements(entity_slug="w", limit=5)[0]
     assert row["status"] == "dead"
-    assert row["last_error"] == f"not permitted · zone {SECURED} does not grant {USER} detach in Egeria"
+    assert row["last_error"] == f"not permitted · zone {SECURED} does not grant {USER} read in Egeria"
 
 
 def test_a_failed_detach_is_dead_at_once_and_said(world, monkeypatch):

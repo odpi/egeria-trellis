@@ -148,14 +148,14 @@ def curation_access(registry: ProjectRegistry, entity_type: str, slug: str, scop
        needs UPDATE_PROPERTIES (`VERDICT_OPERATIONS`); a Publish item needs what its write performs
        (`publish_operations`). An element already in Egeria is judged on ITS zones only (Brief Z2 round 2, as
        Egeria does: an existing element with no zones is open, whatever RE configures); an ANCHORED member is
-       judged on its anchor's zones with the anchor operation, plus READ on the member
-       (`zone_access.ANCHOR_OPERATIONS`, citing validateUserForAnchor*). An element not in Egeria yet is judged
+       judged on its own zones when it has any, else its anchor's, with the operation Egeria checks for a member
+       (`zone_access.ANCHOR_OPERATIONS`, citing validateUserForAnchor*). READ is needed as well for both. An element not in Egeria yet is judged
        on the zones RE will create it in (`configured_zones_for`).
     5. Anything unreadable (Egeria unreachable, a zone, control or account read fails, RE's own row): DENIED,
        "could not check access in Egeria (<reason>)". Never open by default when zones might apply.
 
     `anchor_guid` (round 3): the element a NEW element will be anchored to (a schema's database). Egeria judges
-    creating an anchored member on the ANCHOR's zones (validateUserForAnchorMemberCreate :1965-1990, maintainer =
+    creating an anchored member on the ANCHOR's zones (validateUserForAnchorMemberCreate, ADD_TO_ANCHOR, maintainer =
     the user), so with no element yet and an anchor in Egeria, the anchor's zones decide; RE's configured zones
     are the answer only when there is no anchor in Egeria either.
 
@@ -198,7 +198,7 @@ def curation_access(registry: ProjectRegistry, entity_type: str, slug: str, scop
             if not zones:
                 return AccessDecision(True, "", BASIS_NO_ZONES)
             verdict = zone_grants(user, zones, control_for=reader.control, account_for=lambda: reader.account(user),
-                                  owners=facts.owners, maintainers=facts.maintainers, operations=ops)
+                                  owners=facts.owners, maintainers=facts.maintainers, operations=_with_read(ops))
         elif guid:
             verdict, zones = _existing_element_verdict(user, guid, ops, reader)
             if verdict is None:
@@ -239,25 +239,64 @@ def curation_access(registry: ProjectRegistry, entity_type: str, slug: str, scop
         BASIS_ZONE_REFUSED, tuple(zones))
 
 
-def _new_member_verdict(user: str, anchor_guid: str, ops: tuple[str, ...], reader):
-    """A NEW member of `anchor_guid` (round 3): every operation of its write judged on the ANCHOR's zones as
-    Egeria's validateUserForAnchor* would (`zone_access.ANCHOR_OPERATIONS`; CREATE is
-    validateUserForAnchorMemberCreate :1965-1990, maintainer = the user). There is no member to READ yet.
-    (None, []) when the anchor carries no zone: open, as Egeria (:1205)."""
-    from resource_explorer.zone_access import ANCHOR_OPERATIONS, ZoneVerdict, zone_grants
+def _member_operations(user: str, member, anchor, ops: tuple[str, ...], reader, *, zones: list,
+                       owners: Optional[list]):
+    """Each of `ops` on an anchored member, judged on the zones and owners that govern it
+    (`zone_access.ANCHOR_OPERATIONS`). `member` None: it does not exist yet, so the person asking is its maintainer."""
+    from resource_explorer.zone_access import (
+        ANCHOR_OPERATIONS,
+        BY_ANCHOR,
+        BY_MEMBER,
+        BY_USER,
+        UPDATE_OPERATION,
+        UPDATE_STATUS_OPERATION,
+        ZoneVerdict,
+        zone_grants,
+    )
 
-    anchor = reader.element(anchor_guid)
-    if not anchor.zones:
-        return None, []
+    maintainers = {BY_USER: [user], BY_ANCHOR: anchor.maintainers,
+                   BY_MEMBER: member.maintainers if member is not None else [user]}
+
+    def grants(operation: str, whose: Optional[list], in_zones: list):
+        return zone_grants(user, in_zones, control_for=reader.control, account_for=lambda: reader.account(user),
+                           owners=owners, maintainers=whose, operations=(operation,))
+
     last = ZoneVerdict(True)
     for op in ops:
-        anchor_op, user_maintains, _read = ANCHOR_OPERATIONS.get(op, (op, False, False))
-        last = zone_grants(user, anchor.zones, control_for=reader.control, account_for=lambda: reader.account(user),
-                           owners=anchor.owners, maintainers=[user] if user_maintains else anchor.maintainers,
-                           operations=(anchor_op,))
+        checked, by = ANCHOR_OPERATIONS.get(op, (op, BY_MEMBER))
+        last = grants(checked, maintainers[by], zones)
+        if last.allowed and op in (UPDATE_OPERATION, UPDATE_STATUS_OPERATION) and member is not None and member.zones:
+            # A member with zones of its own is also checked as an element (validatePropertiesUpdate).
+            last = grants(op, member.maintainers, list(member.zones))
         if not last.allowed:
-            return last, list(anchor.zones)
-    return last, list(anchor.zones)
+            break
+    return last
+
+
+def _new_member_verdict(user: str, anchor_guid: str, ops: tuple[str, ...], reader):
+    """A NEW member of `anchor_guid` (round 3): every operation of its write judged on the zones and owners that
+    govern the ANCHOR, as Egeria's validateUserForAnchor* would (`zone_access.ANCHOR_OPERATIONS`; CREATE is
+    ADD_TO_ANCHOR, validateUserForAnchorMemberCreate), plus READ on the anchor. (None, []) when no zone governs the
+    anchor: open, as Egeria."""
+    from resource_explorer.zone_access import READ_OPERATION, governance_of, zone_grants
+
+    anchor = reader.element(anchor_guid)
+    zones, owners = governance_of(None, anchor)
+    if not zones:
+        return None, []
+    last = _member_operations(user, None, anchor, ops, reader, zones=zones, owners=owners)
+    if last.allowed:
+        last = zone_grants(user, zones, control_for=reader.control, account_for=lambda: reader.account(user),
+                           owners=owners, maintainers=anchor.maintainers, operations=(READ_OPERATION,))
+    return last, zones
+
+
+def _with_read(ops: tuple[str, ...]) -> tuple[str, ...]:
+    """`ops`, then READ: Egeria reads an element before any change to it, so every request on an existing one needs
+    READ too. Last, so a refusal names the change that was asked for first."""
+    from resource_explorer.zone_access import READ_OPERATION
+
+    return ops if READ_OPERATION in ops else (*ops, READ_OPERATION)
 
 
 def _existing_element_verdict(user: str, guid: str, ops: tuple[str, ...], reader):
@@ -265,37 +304,23 @@ def _existing_element_verdict(user: str, guid: str, ops: tuple[str, ...], reader
     applies at all (open). Raises `AccessUnreadable`.
 
     Its own anchor (no `Anchors`, or anchorGUID = itself): `validateZoneAccess` on its own zones, with its own
-    owners and maintainers (validateUserForElement*, :1306-1620, :2540). An anchored member: each operation is
-    checked on the ANCHOR's zones as Egeria's validateUserForAnchor* does (`zone_access.ANCHOR_OPERATIONS`), and
-    where Egeria also asks it, READ on the member's own zones. No zone on either: open (Egeria :1205)."""
-    from resource_explorer.zone_access import ANCHOR_OPERATIONS, READ_OPERATION, ZoneVerdict, zone_grants
+    owners and maintainers (validateUserForElement*). An anchored member: on the zones and owners that govern it
+    (its own, else its anchor's: `zone_access.governance_of`), each with the operation Egeria checks for a member
+    (`zone_access.ANCHOR_OPERATIONS`). READ is needed as well either way. No zone governs it: open."""
+    from resource_explorer.zone_access import governance_of, zone_grants
 
     member = reader.element(guid)
-    account = lambda: reader.account(user)  # noqa: E731
+    ops = _with_read(ops)
     if not member.anchor:
         if not member.zones:
             return None, []
-        return zone_grants(user, member.zones, control_for=reader.control, account_for=account,
+        return zone_grants(user, member.zones, control_for=reader.control, account_for=lambda: reader.account(user),
                            owners=member.owners, maintainers=member.maintainers, operations=ops), list(member.zones)
     anchor = reader.element(member.anchor)
-    if not anchor.zones and not member.zones:
+    zones, owners = governance_of(member, anchor)
+    if not zones:
         return None, []
-    last = ZoneVerdict(True)
-    needs_read = False
-    for op in ops:
-        anchor_op, user_maintains, read_member = ANCHOR_OPERATIONS.get(op, (op, False, False))
-        needs_read = needs_read or read_member
-        last = zone_grants(user, anchor.zones, control_for=reader.control, account_for=account,
-                           owners=anchor.owners, maintainers=[user] if user_maintains else anchor.maintainers,
-                           operations=(anchor_op,))
-        if not last.allowed:
-            return last, list(anchor.zones)
-    if needs_read:
-        read = zone_grants(user, member.zones, control_for=reader.control, account_for=account,
-                           owners=member.owners, maintainers=member.maintainers, operations=(READ_OPERATION,))
-        if not read.allowed:
-            return read, list(member.zones)
-    return last, list(anchor.zones or member.zones)
+    return _member_operations(user, member, anchor, ops, reader, zones=zones, owners=owners), zones
 
 
 def publish_operations(in_egeria: bool, *, attaches: bool = False) -> tuple[str, ...]:
@@ -390,9 +415,9 @@ class WriteNotPermitted(RuntimeError):
 def zones_in_use(registry: ProjectRegistry, entity_type: str, slug: str, *, reader=None,
                  element_guid: str | None = None) -> list[str]:
     """The zones that govern a write to this resource, with nobody to judge (Brief Z2 round 2): its element's
-    zones (an anchored member: its anchor's) when it is in Egeria, else the zones RE would create it in. `[]` =
+    zones (an anchored member with none: its anchor's) when it is in Egeria, else the zones RE would create it in. `[]` =
     no zone in use (open, the owner's rule). Raises `AccessUnreadable` / `_RegistryUnreadable`."""
-    from resource_explorer.zone_access import EgeriaAccessReader
+    from resource_explorer.zone_access import EgeriaAccessReader, governance_of
 
     reader = reader or EgeriaAccessReader()
     guid = element_guid if element_guid is not None else element_guid_for(registry, entity_type, slug, "")
@@ -400,7 +425,7 @@ def zones_in_use(registry: ProjectRegistry, entity_type: str, slug: str, *, read
         return configured_zones_for(registry, entity_type, slug)
     facts = reader.element(guid)
     if facts.anchor:
-        return list(reader.element(facts.anchor).zones or facts.zones)
+        return governance_of(facts, reader.element(facts.anchor))[0]
     return list(facts.zones)
 
 
@@ -473,7 +498,9 @@ def _guids_for(registry: ProjectRegistry, slug: str, scopes: list[str]) -> list[
 def publish_item_access(registry: ProjectRegistry, slug: str, kind: str, key: str, *, reader=None,
                         element_guid: str | None = None) -> AccessDecision:
     """May the caller publish this item: every operation its write performs, and for a blueprint ATTACH on each
-    member component and child blueprint it links (both ends, as `validateUserForElementAttach` checks).
+    member component and child blueprint it links. Egeria 6.4 asks only ATTACH_TO of an element that is linked to;
+    but a member may be the container, which is itself changed (its sub-components are linked to it), and which one
+    that is is not known until the write. ATTACH on each is therefore kept: stricter than Egeria, never looser.
     Used at the press AND by the run immediately before each write (`architecture_publish.run_publish`).
 
     The elements the check needs (the item's own, and a blueprint's members and children already in Egeria)

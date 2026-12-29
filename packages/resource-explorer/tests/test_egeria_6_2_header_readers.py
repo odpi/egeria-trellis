@@ -155,10 +155,11 @@ def test_anchor_naming_another_element_is_read_from_either_shape(name):
 
 
 @pytest.mark.parametrize("name", [H_DB_OWNED, L_DB_OWNED])
-def test_ownership_without_user_ids_reads_no_owner_list_from_either_shape(name):
-    """Egeria's isUserAnOwner reads Ownership.userIds; 6.2's Ownership carries owner/ownerTypeName, so None."""
+def test_ownership_without_user_ids_reads_an_empty_owner_list_from_either_shape(name):
+    """Egeria's isUserAnOwner reads Ownership.userIds; this Ownership carries owner/ownerTypeName only, which is `[]`
+    and not None: None is an element with no Ownership at all, and Egeria answers the two oppositely."""
     facts = za.element_facts(answer(name), COCO_DB)
-    assert facts.owners is None and facts.anchor == "" and facts.zones == []
+    assert facts.owners == [] and facts.anchor == "" and facts.zones == []
 
 
 def test_an_unreadable_zone_field_raises_rather_than_reading_no_zones():

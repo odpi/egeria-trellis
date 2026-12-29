@@ -1138,8 +1138,8 @@ ZONE_COULD_NOT_CHECK_WORDS = "could not check"
 #: `AccessOperation` names (open-connector-framework .../users/AccessOperation.java) other than READ and
 #: DEFAULT: the operations a write is judged on.
 _WRITE_OPERATIONS = frozenset({
-    "CREATE", "UPDATE_PROPERTIES", "UPDATE_STATUS", "DELETE", "ATTACH", "DETACH", "ADD_MEMBER",
-    "DELETE_MEMBER", "ADD_FEEDBACK", "DELETE_FEEDBACK", "CLASSIFY", "DECLASSIFY", "PUBLISH",
+    "CREATE", "UPDATE_PROPERTIES", "UPDATE_STATUS", "DELETE", "ATTACH", "DETACH", "ADD_TO_ANCHOR",
+    "DELETE_FROM_ANCHOR", "ADD_FEEDBACK", "DELETE_FEEDBACK", "CLASSIFY", "DECLASSIFY", "PUBLISH",
 })
 
 #: The last `check_zone_controls()` answer for the zones OTHER than the private zone, `{zone: entry}`. The

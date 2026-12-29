@@ -115,6 +115,8 @@ Released with Egeria 6.4 and pyegeria 6.3.19. All of Trellis is a Tech Preview. 
 ### Changed
 
 - **Egeria 6.4 is required.**
+- **Resource Explorer's access checks follow Egeria 6.4's access rules**, for every kind of resource, and for work lists,
+  investigations, feedback, tags and requests for action (#PRNUM).
 - **Results go to Egeria unless someone keeps them in Resource Explorer.** Before, a result went only if someone chose it.
   Dates found in the data, and results of installed analysis packages, still start as kept (#1364).
 - **Saving a login under a name needs an encryption key to be set** (#1385, #1386).
