@@ -255,11 +255,17 @@ account; RE holds only the credential it presents.
   cataloguer writes it) when their UserIdentity is linked to one, else their userId
   (`UserIdentity`/`userId`). The lookup is read-only, cached (5 minutes; a failure 1 minute),
   memoized per press and bounded (15 s); a failure falls back to the userId form and shows in the
-  popover. RE never creates an identity for a person, and never sets `Ownership.userIds`.
+  popover. RE never creates an identity for a person.
+- **The owner's login is recorded with the owner**, in `Ownership.userIds`; what is shown as the owner doesn't change.
+  For a person it is their own login. For an owner typed on Context, it is that login when Egeria has a user identity or
+  an account with exactly that name, and otherwise, as for a team, the login of the person who publishes. If no login is
+  known at all, no owner is written, and the result says so.
 - **An owner already recorded in Egeria is kept.** RE writes an owner only on an element that has none. If the owner
   can't be read, none is written. The publish result says which of these happened. The one exception is a database: a
-  signed owner on its Context tab replaces an owner that RE recorded writing there, if it is unchanged in Egeria. To
-  change any other recorded owner, change it in Egeria.
+  signed owner on its Context tab replaces an owner that RE recorded writing there, if it and its login are unchanged in
+  Egeria. To change any other recorded owner, change it in Egeria.
+- **Owners that RE wrote before it recorded logins** get their login the next time the resource is published, or all at
+  once with `resource-explorer repair owner-logins` (see "Upgrading").
 - **Known limits.** Two RE deployments with separate registries pointed at one Egeria could both
   create on a first run (Egeria has no upsert by qualifiedName; the next start refuses the
   duplicate and reports it). An ITProfile or UserIdentity in a zone the daemon cannot read comes
@@ -894,7 +900,7 @@ The `resource-explorer` command has more; `resource-explorer --help` lists them 
 | `survey`, `survey-definition` | Run a survey, or run a Survey Definition. |
 | `database …`, `filesystem …` | Register and survey databases and file systems, including their sampling settings. |
 | `group …`, `aliases …` | Group related resources; manage name aliases. |
-| `registry …`, `repair …` | Registry records; repair a repository's registration (rename, URL, collection, investigation membership); `repair update-surveys` updates the surveys in Egeria after an upgrade (see "Upgrading"). |
+| `registry …`, `repair …` | Registry records; repair a repository's registration (rename, URL, collection, investigation membership); `repair update-surveys` updates the surveys in Egeria after an upgrade, and `repair owner-logins` adds the login to owners written by an earlier release (see "Upgrading"). |
 | `egeria-reset`, `egeria-recheck`, `egeria-reports` | Clear a project's cached Egeria ids after an Egeria reset; check every cached Egeria id against Egeria; show a project's latest survey annotations. |
 | `prefect …` | Prefect flows, workers and deployments. |
 | `export-resources`, `import-resources` | Export or import the resource inventory. |
@@ -1398,6 +1404,22 @@ Visit `http://localhost:6006` to see LLM traces, token usage, and agent spans. I
    It writes to Egeria as Resource Explorer's service account, and sends only what is missing, so running it again is
    safe. Run it once for each Egeria, not once for each Resource Explorer that uses it. The web process sees the change
    within about five minutes.
+
+9. Add the login to the owners that Resource Explorer wrote before. Publish now records an owner's login with the owner.
+   If your Egeria kept its data, the owners from earlier releases don't have one.
+
+   ```bash
+   uv run --package resource-explorer resource-explorer repair owner-logins           # lists what it would add; writes nothing
+   uv run --package resource-explorer resource-explorer repair owner-logins --apply
+   ```
+
+   It looks at repositories, databases, servers, schemas, survey reports and architecture elements that have an owner. It
+   adds a login only where it can show that Resource Explorer wrote the owner: Resource Explorer's own record of writing
+   it, the element's `requestedBy` naming the same person, or Resource Explorer's record that this person published the
+   repository or its survey report. Everything else is listed as "not changed", with the reason. It can't tell whether someone typed the same
+   owner again in Egeria afterwards. It works as Resource Explorer's service account, so it can't see what that account
+   isn't allowed to read. The records are in each Resource Explorer's own database: run it once for each Resource
+   Explorer that publishes to this Egeria. Add `--element <GUID>` to do one element. Running it again is safe.
 
 **Going back.** Stop the web and worker processes, and leave them stopped. If you moved saved logins, put them back with
 the second set of commands under "Copying the saved logins", and remove the key from the settings. Then check out the

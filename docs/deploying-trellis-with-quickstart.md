@@ -272,7 +272,8 @@ prints these commands, rather than answering from the model alone; that is not a
 - Stop: the same compose command with `stop` (keeps data) or `down` (keeps named volumes).
 - Upgrade: pull or rebuild the images, then `up -d` again. Both apps migrate their own Postgres
   schemas at start. If Egeria kept its data, also update Resource Explorer's surveys in it, once: run
-  `resource-explorer repair update-surveys` in the Resource Explorer container.
+  `resource-explorer repair update-surveys` in the Resource Explorer container. Then add the login to owners that an
+  earlier release wrote: `resource-explorer repair owner-logins` lists them, and `--apply` adds them.
 - Data lives in the named volumes mounted at `/app/data` and in the shared Postgres. Nothing is
   written into the image.
 

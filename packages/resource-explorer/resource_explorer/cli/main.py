@@ -1333,6 +1333,23 @@ def repair_update_surveys(
     raise typer.Exit(update_surveys(check=check, say=lambda line: console.print(line, markup=False, soft_wrap=True)))
 
 
+@repair_app.command(name="owner-logins")
+def repair_owner_logins_command(
+    apply: bool = typer.Option(False, "--apply", help="Add the logins. Without it, nothing is written."),
+    element: list[str] = typer.Option([], "--element", help="Only this element, by its Egeria GUID. Can be repeated."),
+):
+    """Add the login to owners that Resource Explorer wrote in Egeria before it recorded logins.
+
+    It lists every repository, database, server, schema, survey report and architecture element in Egeria that has an
+    owner, and says what it would do and why. It changes an owner only where Resource Explorer can show that it wrote
+    it. It works as Resource Explorer's service account. Running it again is safe.
+    """
+    from resource_explorer.workflows.owner_login_repair import repair_owner_logins
+
+    raise typer.Exit(repair_owner_logins(
+        apply=apply, only=element, say=lambda line: console.print(line, markup=False, soft_wrap=True)))
+
+
 @repair_app.command(name="list-memberships")
 def repair_list_memberships(slug: str = typer.Argument(help="Repo slug")):
     """Which investigations this repo is a Folio member of."""
