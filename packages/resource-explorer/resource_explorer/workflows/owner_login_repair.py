@@ -18,6 +18,9 @@ log = logging.getLogger(__name__)
 
 OK, FAILED = 0, 1
 PAGE = 200
+MAX_EMPTY_ROWS = 20_000       # places in a row that Egeria filtered out, before the read gives up
+
+INCOMPLETE = "the list may be incomplete"
 
 #: (what a person calls it, its Egeria type). Subtypes are found with their type.
 KINDS = (
@@ -54,24 +57,19 @@ class Item:
         return f"{shown}: {self.outcome} · {self.why}"
 
 
-def _owned_elements(client, type_name: str) -> Iterable[dict]:
-    """Every element of this type that has an `Ownership`, a page at a time."""
-    start, seen = 0, set()
-    while True:
-        page = client.find_metadata_elements(body={
-            "class": "FindRequestBody", "metadataElementTypeName": type_name, "startFrom": start, "pageSize": PAGE,
+def _owned_elements(client, type_name: str):
+    """Every element of this type that has an `Ownership`, as pyegeria's `PageResult`. A short or an empty page is not
+    the end: Egeria filters a page after cutting it. `complete` is True only when Egeria confirmed the end."""
+    from pyegeria.core.paging import page_all, paging_for
+
+    def fetch(start: int, size: int):
+        return client.find_metadata_elements(body={
+            "class": "FindRequestBody", "metadataElementTypeName": type_name, "startFrom": start, "pageSize": size,
             "matchClassifications": {"class": "SearchClassifications", "matchCriteria": "ALL",
                                      "conditions": [{"name": "Ownership"}]}})
-        if not isinstance(page, list):
-            return                                       # Egeria's "no elements found"
-        for element in page:
-            guid = element.get("elementGUID") if isinstance(element, dict) else None
-            if guid and guid not in seen:
-                seen.add(guid)
-                yield element
-        if len(page) < PAGE:
-            return
-        start += PAGE
+
+    return page_all(fetch, fetch_page_size=PAGE, max_empty_rows=MAX_EMPTY_ROWS,
+                    **paging_for("find_metadata_elements", client))
 
 
 def _name_of(element: dict) -> str:
@@ -157,18 +155,21 @@ def _repair(apply: bool, say: Callable[[str], None], only: set[str], registry, r
     unread = 0
     for kind, type_name in KINDS:
         try:
-            for element in _owned_elements(reader, type_name):
-                if not only or element["elementGUID"] in only:
-                    items.append(judge(kind, element, records))
+            read = _owned_elements(reader, type_name)
+            items += [judge(kind, e, records) for e in read.items if not only or e["elementGUID"] in only]
+            if not read.complete:
+                unread += 1
+                say(f"{kind}: {INCOMPLETE}: {read.note}")
         except Exception as exc:  # noqa: BLE001 - one kind that cannot be read does not stop the others
             unread += 1
             say(f"{kind}: Egeria could not be read: {exc}")
     for guid in sorted(only - {i.guid for i in items}):
-        say(f"{guid}: not found among the elements this covers that have an owner")
+        say(f"{guid}: not found among the elements this covers that have an owner"
+            + (f"; {INCOMPLETE}" if unread else ""))
     for item in items:
         say(item.words())
     to_add = [i for i in items if i.outcome == ADD]
-    say(_counts(items))
+    say(_counts(items, complete=not unread))
     if not apply or not to_add:
         if to_add:
             say("Nothing was changed. To add these logins, run this again with --apply")
@@ -183,8 +184,9 @@ def _repair(apply: bool, say: Callable[[str], None], only: set[str], registry, r
     for item, words in done:
         say(f"{item.kind} {item.name} ({item.guid}): {words or 'login added'}")
     failed = sum(bool(w) for _, w in done)
-    summary = f"{len(done) - failed} of {len(done)} owners given their login in Egeria"
-    _record(registry, "error" if failed else "ok", summary,
+    summary = (f"{len(done) - failed} of {len(done)} owners given their login in Egeria"
+               + (f" · {INCOMPLETE}" if unread else ""))
+    _record(registry, "error" if failed or unread else "ok", summary,
             [{"kind": i.kind, "guid": i.guid, "name": i.name, "login": i.found.login, "evidence": i.found.evidence,
               "words": w or "login added"} for i, w in done])
     say(summary + (f" · {failed} not done" if failed else ""))
@@ -221,9 +223,10 @@ def _record_written(registry, item: Item, body: dict) -> None:
     _record_owner_written(registry, item.slug, item.guid, "", by)({k: body["properties"][k] for k in OWNERSHIP_WRITTEN})
 
 
-def _counts(items: list[Item]) -> str:
-    """The totals, by kind and by reason."""
-    lines = [f"{len(items)} element{'' if len(items) == 1 else 's'} with an owner"]
+def _counts(items: list[Item], *, complete: bool) -> str:
+    """The totals, by kind and by reason. A list that was not read to its end has no totals: it says "at least"."""
+    lines = [f"{'' if complete else 'At least '}{len(items)} element{'' if len(items) == 1 else 's'} with an owner"
+             + ("" if complete else f" · {INCOMPLETE}, so these are not totals")]
     tally = Counter((i.kind, i.outcome, i.found.evidence if i.outcome == ADD else i.why) for i in items)
     for kind, _type in KINDS:
         rows = [(outcome, why, n) for (k, outcome, why), n in tally.items() if k == kind]

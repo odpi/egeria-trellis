@@ -1420,6 +1420,8 @@ Visit `http://localhost:6006` to see LLM traces, token usage, and agent spans. I
    owner again in Egeria afterwards. It works as Resource Explorer's service account, so it can't see what that account
    isn't allowed to read. The records are in each Resource Explorer's own database: run it once for each Resource
    Explorer that publishes to this Egeria. Add `--element <GUID>` to do one element. Running it again is safe.
+   If Egeria doesn't confirm that a list was read to its end, the command says "the list may be incomplete", gives no
+   totals, and ends with an error code.
 
 **Going back.** Stop the web and worker processes, and leave them stopped. If you moved saved logins, put them back with
 the second set of commands under "Copying the saved logins", and remove the key from the settings. Then check out the

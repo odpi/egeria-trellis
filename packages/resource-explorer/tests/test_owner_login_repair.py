@@ -3,6 +3,7 @@ owner, and says why it left every other owner alone."""
 from __future__ import annotations
 
 import pytest
+from pyegeria.core._server_client import LIST_REQUEST_RECORD
 
 from resource_explorer import owner_logins as ol
 from resource_explorer.registry import Project, ProjectRegistry
@@ -16,11 +17,19 @@ from tests.test_owner_logins import (  # noqa: F401 - `people` is a fixture
 
 
 class Catalogue(Egeria):
-    """The Egeria above, with the find the repair uses, served in pages."""
+    """The Egeria above, with the find the repair uses, served in pages. As Egeria does, it cuts a page first and
+    then drops the elements in `hidden`. pyegeria gives "No elements found" both for a page emptied that way and for
+    the end, and notes which it was."""
+
+    platform_url = "https://catalogue.test"
+    version = "6.4-SNAPSHOT"                     # from 6.3, "no more" means the end
 
     def __init__(self, by_type):
         super().__init__(*(e for es in by_type.values() for e in es))
-        self.by_type, self.finds, self.down = by_type, [], set()
+        self.by_type, self.finds, self.down, self.hidden = by_type, [], set(), set()
+
+    def get_platform_origin(self):
+        return {"version": self.version}
 
     def find_metadata_elements(self, body):
         kind, start, size = body["metadataElementTypeName"], body["startFrom"], body["pageSize"]
@@ -28,8 +37,16 @@ class Catalogue(Egeria):
         self.finds.append((kind, start))
         if kind in self.down:
             raise RuntimeError("500")
-        found = [self.elements[e["elementGUID"]] for e in self.by_type.get(kind, [])]
-        return found[start:start + size] or "No elements found"
+        page = [e["elementGUID"] for e in self.by_type.get(kind, [])][start:start + size]
+        seen = [self.elements[g] for g in page if g not in self.hidden]
+        if (sent := LIST_REQUEST_RECORD.get()) is not None:
+            sent["page"] = "rows" if seen else "empty" if page else "null"
+        return seen or "No elements found"
+
+
+@pytest.fixture(autouse=True)
+def _platform_asked_afresh(monkeypatch):
+    monkeypatch.setattr("pyegeria.core.paging._GATE_CACHE", {})
 
 
 @pytest.fixture
@@ -115,12 +132,51 @@ def test_a_kind_that_cannot_be_read_is_said_and_the_rest_is_listed(quickstart):
     quickstart[1].down = {"SurveyReport"}
     code, said = _repair(quickstart)
     assert code == 1 and "survey report: Egeria could not be read: 500" in said and "repository p" in said
+    assert "At least 8 elements with an owner · the list may be incomplete" in said
 
 
 def test_more_than_one_page_is_read(quickstart, monkeypatch):
     monkeypatch.setattr("resource_explorer.workflows.owner_login_repair.PAGE", 1)
     code, said = _repair(quickstart)
     assert "10 elements with an owner" in said and ("DeployedDatabaseSchema", 1) in quickstart[1].finds
+
+
+def _seven_schemas(quickstart, monkeypatch, hidden):
+    monkeypatch.setattr("resource_explorer.workflows.owner_login_repair.PAGE", 2)
+    e = Catalogue({"DeployedDatabaseSchema": [element(DANA, guid=f"s{n}", asked_by="dana") for n in range(1, 8)]})
+    e.hidden = hidden
+    return quickstart[0], e
+
+
+@pytest.mark.parametrize("hidden", [{"s1"}, {"s3", "s4"}, {"s1", "s2"}, {"s1", "s2", "s3", "s4", "s5", "s6"}],
+                         ids=["a short page, then a full one", "an empty page in the middle", "an empty first page",
+                              "only the last page has any"])
+def test_a_short_or_empty_page_is_not_the_end(quickstart, monkeypatch, hidden):
+    code, said = _repair(_seven_schemas(quickstart, monkeypatch, hidden))
+    assert code == 0 and "incomplete" not in said
+    assert [f"s{n}" for n in range(1, 8) if f"(s{n})" in said] == sorted({f"s{n}" for n in range(1, 8)} - hidden)
+    assert said.count("add login dana") == 7 - len(hidden)
+    assert f"\n{7 - len(hidden)} element" in said and "At least" not in said
+
+
+@pytest.mark.parametrize("why", ["Egeria's 'no more' is not proof", "too much was filtered out"])
+def test_an_end_that_cannot_be_confirmed_gives_no_totals_and_no_success(quickstart, monkeypatch, why):
+    registry, e = _seven_schemas(quickstart, monkeypatch, {"s3", "s4", "s5", "s6"})
+    if why.startswith("Egeria"):
+        e.version, found = "6.2", 3
+    else:
+        monkeypatch.setattr("resource_explorer.workflows.owner_login_repair.MAX_EMPTY_ROWS", 4)
+        found = 2
+    code, said = _repair((registry, e), only=[])
+    assert code == 1 and "schema: the list may be incomplete: " in said
+    assert f"At least {found} elements with an owner · the list may be incomplete, so these are not totals" in said
+    code, said = _repair((registry, e), only=["s9"])
+    assert code == 1 and "s9: not found among the elements this covers that have an owner; the list may be incomplete" in said
+    code, said = _repair((registry, e), apply=True)
+    assert code == 1 and len(e.written) == found                        # what was found is still put right
+    assert f"{found} of {found} owners given their login in Egeria · the list may be incomplete" in said
+    [row] = [a for a in registry.list_activity() if a["entity_slug"] == "owners"]
+    assert row["status"] == "error" and "the list may be incomplete" in row["summary"]
 
 
 def test_the_command_lists_unless_told_to_apply(monkeypatch):
