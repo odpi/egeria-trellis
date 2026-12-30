@@ -181,6 +181,7 @@ Released with Egeria 6.4 and pyegeria 6.3.20. All of Trellis is a Tech Preview. 
   back to the older version. Both apps send traces as before, and still work when Phoenix is not running (#1318).
 
 ### Fixed
+- **The guides give the right ports, addresses and file paths**, for Egeria Advisor, Resource Explorer and Studio.
 - **Repository results no longer show a 0 for something that was not counted**: "total files" and "gap count" are left out
   until their step has run. A missing security policy no longer has a tick. A result stored when the repository was indexed
   is no longer listed as "not yet run" (#1399).
