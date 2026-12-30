@@ -127,6 +127,8 @@ class FakeEgeria:
                                "Details are in the audit log.")
         self.refresh_moves_time = True
         self.last_wire: tuple | None = None       # (kind, raw payload) of the newest read
+        # Egeria 6.4 archives a schema's type with the schema (egeria 2038a6b371, seen live); an older one leaves it.
+        self.type_goes_with_schema = True
         # The platform clock an archive stamps into the new name (a test moves it to make a newer archived copy).
         self.archive_clock = datetime(2026, 10, 9, 1, 28, 8)
         # The server link (2026-10-22): the pyegeria boundary the REAL `database_server_link` runs against. A server
@@ -599,6 +601,9 @@ class FakeEgeria:
                 raise GatewayError(f"400 OMAG-REPOSITORY-HANDLER-400-010 an archive of {e['type']} element {guid} would "
                                    f"leave its dependent element {kids[0]} behind")
             self.deleted_order.append((e["qn"], e["type"], form))
+            if e["type"] == "DeployedDatabaseSchema" and self.type_goes_with_schema:
+                for t in types:                # in the same request, just before the schema (live 2026-12-30)
+                    self.archive(t)
             self.archive(guid)
             return
         if kids:

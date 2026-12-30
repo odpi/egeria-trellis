@@ -579,7 +579,7 @@ def test_a_schema_attached_but_not_yet_cataloged_still_plans_a_soft_delete(world
     assert row["form"] == gw.SOFT_DELETE
 
 
-def test_the_archive_order_is_columns_tables_connection_graph_the_schema_then_its_type_each_by_guid(world, fake):
+def test_the_archive_order_is_columns_tables_connection_graph_then_the_schema_each_by_guid(world, fake):
     _cataloged(world, fake, "sales")
     choose(world, "sales", "leave_out")
     _, rec = press(world, fake)
@@ -587,9 +587,9 @@ def test_the_archive_order_is_columns_tables_connection_graph_the_schema_then_it
     assert {f for _, _, f in fake.deleted_order} == {gw.ARCHIVE} and step(rec, "leave_outs")["state"] == "done"
     assert kinds[:4] == ["RelationalColumn"] * 4 and kinds[4:6] == ["RelationalTable"] * 2
     assert sorted(kinds[6:10]) == ["Connection", "Endpoint", "Endpoint", "VirtualConnection"]
-    assert kinds[10:] == ["DeployedDatabaseSchema", "RelationalDBSchemaType"] and len(kinds) == 12
+    assert kinds[10:] == ["DeployedDatabaseSchema"]          # its type is archived with it, not sent
     deletes = [c for c in fake.calls if c[0] == "delete_element"]
-    assert len({c[1] for c in deletes}) == len(deletes) == 12                                  # every element by its own guid
+    assert len({c[1] for c in deletes}) == len(deletes) == 11                                  # every element by its own guid
     s = derived(world)["schemas"]["sales"]
     assert s["state"] == "archived"
 

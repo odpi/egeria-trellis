@@ -425,7 +425,8 @@ def test_leave_out_with_a_term_assignment_is_an_archive_through_the_delete_endpo
     # the delete endpoint's ARCHIVE form, per element, leaf first: tables, columns and the schema type are anchored to the
     # database, so archiving the schema NEVER cascades them (live read 2026-10-06)
     kinds = [t for _, t, f in fake.deleted_order]
-    assert {f for _, _, f in fake.deleted_order} == {"archive"} and kinds[-2:] == ["DeployedDatabaseSchema", "RelationalDBSchemaType"]
+    assert {f for _, _, f in fake.deleted_order} == {"archive"} and kinds[-1] == "DeployedDatabaseSchema" \
+        and "RelationalDBSchemaType" not in kinds                      # Egeria 6.4 takes the type with the schema
     assert kinds.index("RelationalTable") > kinds.index("RelationalColumn")
     assert all(e["archived"] for e in fake.elements.values() if e["qn"].startswith(sqn))
     # Egeria renamed it on archive: the original name reads absent even for lineage; the copy is under the new name
@@ -491,8 +492,9 @@ def test_a_leave_out_that_stopped_part_way_is_finished_without_sending_the_archi
     assert row["form"] == "archive" and f"{len(done)} parts already archived" in row["text"]
     sent = [c[1] for c in fake.calls if c[0] == "delete_element"]
     assert step(rec, "leave_outs")["state"] == "done"
-    assert set(sent) == {g for g in fake.elements if g in parts or fake.elements[g].get("original_qn") == sqn} - set(done)
-    assert [parts.get(g, "schema") for g in sent][-2:] == ["schema", "RelationalDBSchemaType"]   # its type goes last
+    types = {g for g, t in parts.items() if t == "RelationalDBSchemaType"}          # archived with the schema, not sent
+    assert set(sent) == {g for g in fake.elements if g in parts or fake.elements[g].get("original_qn") == sqn} - set(done) - types
+    assert sent[-1] not in parts and all(fake.elements[g]["archived"] for g in types)
     assert derived(world)["schemas"]["archive"]["state"] == "archived"
 
 
