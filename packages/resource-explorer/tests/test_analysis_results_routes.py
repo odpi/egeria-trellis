@@ -87,6 +87,10 @@ class TestResultsRoute:
         assert data["gap_count"] == 0
         assert data["findings"][0]["check_name"] == "license"
 
+    @pytest.mark.parametrize("analysis_id, count", [("security_scan", "gap_count"), ("language_file_classification", "total_files")])
+    def test_a_check_that_has_not_run_gives_no_count_not_zero(self, client, analysis_id, count):
+        assert count not in client.get(f"/api/projects/myproj/analyses/{analysis_id}/results").json()
+
 
 class TestTrendRoute:
     def test_unknown_repo_returns_404(self, client):

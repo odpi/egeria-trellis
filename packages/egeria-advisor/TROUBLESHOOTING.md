@@ -1,5 +1,8 @@
 # Troubleshooting: "Refreshing virtual environments" Issue
 
+> **For the old separate Advisor repository.** In Trellis there is one `.venv`, at the repository root, made by `uv sync`
+> there. Use the [Quickstart](../../QUICKSTART.md) to install; the `.venv` paths below are from before the move.
+
 ## The Problem
 VSCode's Python extension shows "Refreshing virtual environments" indefinitely, even though the virtual environment is fully functional.
 

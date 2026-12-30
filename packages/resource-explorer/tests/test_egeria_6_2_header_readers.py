@@ -131,11 +131,11 @@ def test_ownership_already_naming_the_owner_is_read_and_nothing_is_written(name)
 
 
 @pytest.mark.parametrize("name", [H_DB_OWNED, L_DB_OWNED])
-def test_ownership_naming_someone_else_is_read_and_a_refusal_reports(name):
-    """An existing Ownership found means a refused add reports 'refused' (it did not before 6.2's field was read)."""
+def test_ownership_naming_someone_else_is_kept_and_nothing_is_written(name):
     g, explorer = _gateway(answer(name))
-    explorer._answers["add_ownership_to_element"] = RuntimeError("Egeria refused")
-    assert g.set_owner(COCO_DB, "Dana") == ("refused", "Egeria refused")
+    assert g.set_owner(COCO_DB, "Dana") == (
+        "kept", "the owner already recorded in Egeria was kept · not changed to Dana")
+    assert explorer.calls == []
 
 
 # ── zone_access.element_facts (zones, owners, anchor) ─────────────────────────────────────────────────────────
@@ -155,10 +155,11 @@ def test_anchor_naming_another_element_is_read_from_either_shape(name):
 
 
 @pytest.mark.parametrize("name", [H_DB_OWNED, L_DB_OWNED])
-def test_ownership_without_user_ids_reads_no_owner_list_from_either_shape(name):
-    """Egeria's isUserAnOwner reads Ownership.userIds; 6.2's Ownership carries owner/ownerTypeName, so None."""
+def test_ownership_without_user_ids_reads_an_empty_owner_list_from_either_shape(name):
+    """Egeria's isUserAnOwner reads Ownership.userIds; this Ownership carries owner/ownerTypeName only, which is `[]`
+    and not None: None is an element with no Ownership at all, and Egeria answers the two oppositely."""
     facts = za.element_facts(answer(name), COCO_DB)
-    assert facts.owners is None and facts.anchor == "" and facts.zones == []
+    assert facts.owners == [] and facts.anchor == "" and facts.zones == []
 
 
 def test_an_unreadable_zone_field_raises_rather_than_reading_no_zones():

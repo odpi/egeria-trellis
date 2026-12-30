@@ -59,7 +59,7 @@ Python library by providing:
 - **Embeddings**: sentence-transformers/all-MiniLM-L6-v2 (local)
   - Universal device support (CUDA/ROCm/MPS/CPU)
 - **Experiment Tracking**: MLflow @ localhost:5025 (optional)
-- **Metrics Storage**: SQLite (query metrics, collection health, system resources)
+- **Metrics Storage**: PostgreSQL (query metrics, collection health, system resources)
 - **Agent Framework**: BeeAI for conversational interactions
 
 ### Collections
@@ -86,7 +86,7 @@ User Query  [+ perspective + intent_override]
   → Web UI / CLI
   → RAGSystem (advisor/rag_system.py)
       ├─ QueryCache                   ← checked first; instant for repeated queries
-      ├─ QueryProcessor               ← pattern-match classifier (config/routing.yaml)
+      ├─ QueryProcessor               ← pattern-match classifier (advisor/configdata/routing.yaml)
       │    └─ if 'general': LLM intent classifier → refines to code_search / report / command / …
       │
       ├─ Format/role-aware routing ("Show me" disambiguation, before intent dispatch)
@@ -395,13 +395,11 @@ egeria-advisor/
 │   ├── multi_collection_store.py
 │   ├── rag_system.py           # Main RAG orchestrator + role-aware routing
 │   ├── report_pipeline.py      # MCP report pipeline
-│   └── collection_config.py    # Collection definitions
-├── config/
-│   ├── advisor.yaml            # Primary configuration
-│   ├── routing.yaml            # Intent routing rules (CRITICAL/HIGH/MEDIUM/LOW priority patterns)
-│   └── report_specs/           # Report specification JSON
+│   ├── collection_config.py    # Collection definitions
+│   └── configdata/             # Configuration files
+│       ├── advisor.yaml            # Primary configuration
+│       └── routing.yaml            # Intent routing rules (CRITICAL/HIGH/MEDIUM/LOW priority patterns)
 ├── scripts/
-├── data/                       # SQLite metrics database
 ├── tests/                      # Test suite
 └── docs/                       # Architecture and design docs
     ├── user-docs/QUERY_ROUTING_GUIDE.md   # Intent routing reference
@@ -410,7 +408,7 @@ egeria-advisor/
 
 ## Configuration
 
-Primary config: `config/advisor.yaml`. Key sections:
+Primary config: `advisor/configdata/advisor.yaml`. Key sections:
 
 - **data_sources**: Path to egeria-python and egeria-workspaces repositories
 - **pgvector**: PostgreSQL connection (host, port, dbname, user, password)
@@ -427,14 +425,14 @@ Settings are managed via Pydantic models in `advisor/config.py`.
 ### Embedded in Trellis Studio (`/?embed=studio`)
 
 Trellis Studio shows EA's chat as a resizable side panel: the same page at `/?embed=studio`, compact, with **no
-password form**. The session is Studio's (trellis-auth, owner decision A): EA posts `{type:'ea.ready'}` to its
+password form**. The session is Studio's (trellis-auth): EA posts `{type:'ea.ready'}` to its
 parent, Studio answers `{type:'trellis_auth', jwt}` to EA's exact origin, and EA keeps it only after its own check
 (`GET /api/embed/whoami`). Without one within about 5 s the panel says "Sign in to Studio to use EA here".
 
-- `ADVISOR_EMBED_ORIGINS` (default `http://localhost:8840,http://localhost:7840`, Studio on laz and freshstart):
+- `ADVISOR_EMBED_ORIGINS` (default `http://localhost:8840,http://localhost:7840`, Studio's two usual ports):
   the only origins that may frame EA (`Content-Security-Policy: frame-ancestors 'self' …` on every response) and
   the only ones whose `postMessage` EA accepts. Empty: only EA itself may frame it.
-- **Open in Studio** (owner decision B): saves the spec the conversation is eliciting as a `pyegeria.authoring`
+- **Open in Studio**: saves the spec the conversation is eliciting as a `pyegeria.authoring`
   `SpecDraft`, as you, in your private draft zone, then posts `{type:'studio.openDraft', draft_ref}` to Studio.
 - **Ask EA about this draft**: Studio posts `{type:'ea.askAbout', draft_ref}`; EA reads that draft from Egeria as
   you and puts it in the question box.
@@ -495,9 +493,9 @@ MLflow tracking runs in a background daemon thread and does not block query resp
 
 Disable per-query with `--no-track`. Set `mlflow.enabled: false` in `advisor.yaml` to disable globally.
 
-### SQLite Metrics
+### Query metrics
 
-All query metrics are stored locally in `data/metrics.db` regardless of MLflow status:
+All query metrics are stored in Advisor's PostgreSQL database regardless of MLflow status:
 - Query text, timestamp, and latency
 - Collections searched and result counts
 - Cache hit/miss status
@@ -505,7 +503,7 @@ All query metrics are stored locally in `data/metrics.db` regardless of MLflow s
 ## Documentation
 
 New to Trellis entirely? Start at the [workspace quickstart](../../QUICKSTART.md), which gets
-both apps running without needing an Egeria server.
+the apps running from a fresh clone. You need a running Egeria platform to sign in to.
 
 ### Guides
 
@@ -585,7 +583,7 @@ uv run --package egeria-advisor --extra dev pytest packages/egeria-advisor/tests
 
 - **Project Lead**: <dan.wolfson@pdr-associates.com>
 - **Egeria Community**: <http://egeria-project.org/guides/community/>
-- **Issues**: <https://github.com/odpi/egeria-python/issues>
+- **Issues**: <https://github.com/odpi/egeria-trellis/issues>
 - **Slack**: #egeria-python on LF AI & Data Slack
 
 ## License

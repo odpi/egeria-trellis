@@ -1489,8 +1489,11 @@ class SurveyDefinitionExecutor:
                 if profile_words:
                     words += f" · {profile_words}"
                 governance = quality_proof.get("governance") or {}
-                if governance and not governance.get("ownership"):
-                    words += " · Ownership was not recorded on the report"
+                from resource_explorer.egeria_identity import ownership_words
+
+                owner_words = ownership_words(governance) if governance else ""
+                if owner_words:
+                    words += f" · {owner_words} on the report"
                 if all_landed:
                     publish_state = safe_publish_text(f"{publish_state} · {words}")
                 else:

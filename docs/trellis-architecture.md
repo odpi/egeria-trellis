@@ -14,8 +14,8 @@ This is the shape of the whole repo. For either app's internals, follow the link
 
 ## What Trellis is
 
-A `uv` workspace holding **three applications** and **ten shared libraries**, with one lockfile
-and one `.venv`. (**Updated for the 6.3 Tech Preview, 2026-11-19.** When this document was written,
+A `uv` workspace holding **three applications** and **twelve libraries**, with one lockfile
+and one `.venv`. (**Updated for Trellis 6.4, 2026-12-28.** When this document was written,
 2026-08-30, there were two apps and six libraries; the paragraphs below describe today's shape.)
 
 The apps are independently deployable services. The monorepo is a source-organisation and
@@ -40,12 +40,12 @@ Declared in each package's own `pyproject.toml`; `[tool.uv.sources]` at the root
 
 | App | Shared libraries it depends on |
 |---|---|
-| **resource-explorer** | `trellis-microflow`, `trellis-vectorstore`, `trellis-artifact-tree`, `trellis-context`, `trellis-querycache`, `trellis-auth`, `trellis-feedback`, `trellis-ui`, `trellis-accel`, plus the Analytic Library (`egeria-trellis-analytics`, with RE's readers in `trellis-analytics`) |
+| **resource-explorer** | `trellis-microflow`, `trellis-vectorstore`, `trellis-artifact-tree`, `trellis-context`, `trellis-querycache`, `trellis-auth`, `trellis-feedback`, `trellis-ui`, `trellis-accel`, `trellis-layout`, plus the Analytic Library (`egeria-trellis-analytics`, with RE's readers in `trellis-analytics`) |
 | **egeria-advisor** | `trellis-vectorstore`, `trellis-querycache`, `trellis-auth`, `trellis-ui`, `trellis-accel`, `trellis-feedback` |
 | **studio** | `trellis-auth`, `trellis-ui`, `pyegeria` |
 
-**The arrows only ever point down.** No library imports an app, and only one library imports
-another (`trellis-context` → `trellis-artifact-tree`, for `Rung`). A library that needed an app
+**The arrows only ever point down.** No library imports an app, and only two libraries use
+another (`trellis-context` → `trellis-artifact-tree`, for `Rung`; `trellis-artifact-tree` → `trellis-accel`). A library that needed an app
 would mean the boundary was drawn in the wrong place.
 
 ### What makes something a library rather than an app
@@ -68,6 +68,8 @@ input, and what stops a shared dependency quietly acquiring a runtime.
 | **trellis-feedback** | Answer ratings and product reports, with append-only triage events | RE, EA |
 | **trellis-ui** | The browser pieces the apps share: the three looks, resizable columns, markdown, the run-envelope renderer | RE, EA, Studio |
 | **trellis-accel** | One device choice (GPU or CPU) for every Trellis model, and a start-up report of what the machine offers | RE, EA |
+| **trellis-layout** | Recognising how folders are laid out: trellis's own profiles, over pyegeria's recogniser | RE |
+| **trellis-llm** | One way to reach a language model provider: Ollama, an OpenAI-compatible server or Anthropic | none yet |
 | **trellis-artifact-tree** | The containment tree over an ingested artifact — the structure retrieval walks, and the rungs it can degrade to | RE (via `trellis-context`) |
 | **trellis-context** | `ContextSpec` + a deterministic packer: bounded context under a budget, plus a manifest saying what it did | RE |
 | **trellis-microflow** | Resource-sharing primitives — acquire a zipball or clone once, share it across the steps that need it | RE |

@@ -254,7 +254,7 @@ EGERIA_ADVISOR_FORMAT=json egeria-advisor "query"
 
 ### Configuration File
 
-CLI settings can be configured in `config/advisor.yaml`:
+CLI settings can be configured in `advisor/configdata/advisor.yaml`:
 
 ```yaml
 cli:

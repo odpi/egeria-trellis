@@ -1461,7 +1461,8 @@ def _file_classification_results(registry, slug: str) -> dict:
 
     return {
         "by_type": [{"type_label": r["type_label"], "file_count": r["file_count"]} for r in rows],
-        "total_files": sum(r["file_count"] for r in rows),
+        # No rows: the classification step has not run, so the files were not counted. That is no key, never 0.
+        **({"total_files": sum(r["file_count"] for r in rows)} if rows else {}),
         **volume_fields,
         "surveyed_at": surveyed_at,
     }
@@ -1533,7 +1534,9 @@ def _security_results(registry, slug: str) -> dict:
         {"check_name": r["check_name"], "label": r["label"], "summary": r["summary"], "confidence": r["confidence"]}
         for r in rows
     ]
-    return {"findings": findings, "gap_count": sum(1 for f in findings if f["label"] == "gap")}
+    # No findings: the check has not run here, so there is no count to give. "0 gaps" would read as a clean result.
+    return {"findings": findings,
+            **({"gap_count": sum(1 for f in findings if f["label"] == "gap")} if findings else {})}
 
 
 def _security_trend(registry, slug: str) -> list[dict]:

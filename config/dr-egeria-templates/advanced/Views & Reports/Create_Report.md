@@ -28,7 +28,7 @@ ___
 
 >	**Attribute Type**: Simple
 
->	**Description**: The implementation type for a deploymed resource.
+>	**Description**: The technology of the deployed resource, for example Oracle Database Server.
 
 >	**Alternative Labels**: Deployed Impl Type
 
@@ -616,7 +616,7 @@ ___
 
 >	**Description**: How to order the results. The sort order can be selected from a list of valid value.
 
->	**Valid Values**: ANY,CREATION_DATE_RECENT,CREATION_DATA_OLDEST,LAST_UPDATE_RECENT,LAST_UPDATE_OLDEST,PROPERTY_ASCENDING,PROPERTY_DESCENDING
+>	**Valid Values**: ANY,CREATION_DATE_RECENT,CREATION_DATE_OLDEST,LAST_UPDATE_RECENT,LAST_UPDATE_OLDEST,PROPERTY_ASCENDING,PROPERTY_DESCENDING
 
 
 ### Skip Classified Elements

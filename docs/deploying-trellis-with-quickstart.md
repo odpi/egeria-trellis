@@ -5,8 +5,8 @@
 
 Trellis is two applications (plus an emerging preview, Trellis Studio) that sit beside an Egeria deployment:
 
-- **Resource Explorer (RE)** scouts, surveys, publishes and curates software resources (GitHub
-  repositories today) into Egeria, and answers questions about them.
+- **Resource Explorer (RE)** scouts, surveys, publishes and curates resources (GitHub
+  repositories, PostgreSQL databases, file systems and open data) into Egeria, and answers questions about them.
 - **Egeria Advisor (EA)** answers questions about Egeria itself and runs Egeria reports, with a
   retrieval corpus over the Egeria code bases and documentation.
 - **Trellis Studio** (an emerging preview) is a third web app on port 8840. It runs natively only
@@ -50,7 +50,7 @@ in the QuickStart's own documentation (`portal-docs/quickstart/`):
    everywhere, created nowhere).
 2. `shared-infra` (Kafka, Postgres with pgvector on host port 5442, Kroki).
 3. The QuickStart (`./quick-start-local`), which starts the Egeria platform on port 9443 with the
-   `qs-*` servers and the Portal on port 8800 (8843 with TLS).
+   `qs-*` servers and the Portal at `https://localhost:8843`.
 
 Wait for the line `SERVER-OPS-0004 The qs-view-server server has successfully completed start up. The following
 services are running: ...` in `docker logs quickstart-egeria-main` before starting either app.
@@ -272,7 +272,8 @@ prints these commands, rather than answering from the model alone; that is not a
 - Stop: the same compose command with `stop` (keeps data) or `down` (keeps named volumes).
 - Upgrade: pull or rebuild the images, then `up -d` again. Both apps migrate their own Postgres
   schemas at start. If Egeria kept its data, also update Resource Explorer's surveys in it, once: run
-  `resource-explorer repair update-surveys` in the Resource Explorer container.
+  `resource-explorer repair update-surveys` in the Resource Explorer container. Then add the login to owners that an
+  earlier release wrote: `resource-explorer repair owner-logins` lists them, and `--apply` adds them.
 - Data lives in the named volumes mounted at `/app/data` and in the shared Postgres. Nothing is
   written into the image.
 

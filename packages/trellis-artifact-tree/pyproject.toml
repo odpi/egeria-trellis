@@ -47,7 +47,7 @@ code = [
 pdf = [
     "docling>=2.150.0",
     # 5.22.2 fixed RT-DETRv2 hard-coding float64 on Apple MPS (see keep_off_mps).
-    "transformers>=5.22.2",
+    "transformers>=5.25.0",
 ]
 # OCR engines. Deliberately NOT bundled into [pdf]: OCR is only needed for text
 # that exists as pixels -- scanned pages, or labels inside a diagram -- and

@@ -1910,7 +1910,18 @@ def get_filesystem_layout_profiles(slug: str, request: Request) -> dict:
     state, available = lpc.for_viewer(state, lpc.available_profiles(state["path"]),
                                       admin=is_admin_request(request, get_config().feedback))
     return {"slug": slug, "chosen": lpc.chosen(registry, slug), "available": available,
-            "profiles_dir": state, "changed_at": lpc.last_change(registry, slug)}
+            "profiles_dir": state, "changed_at": lpc.last_change(registry, slug), "browse_url": _all_layouts_url()}
+
+
+def _all_layouts_url() -> str:
+    """The Portal's list of every layout; "" when nobody set EGERIA_PORTAL_URL: its default is this machine's own address,
+    a dead link for anyone on another one."""
+    from resource_explorer.config import get_config
+
+    egeria = get_config().egeria
+    if "portal_url" not in egeria.model_fields_set or not egeria.portal_url:
+        return ""
+    return f"{egeria.portal_url.rstrip('/')}/tech-catalog?view=layouts#data-assets"
 
 
 @router.get("/{slug}/layout-drift")

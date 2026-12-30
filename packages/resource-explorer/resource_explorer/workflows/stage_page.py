@@ -625,6 +625,25 @@ def source_steps_of(adapter, entity_type: str) -> dict:
 _RESULT_STATE = {"measured": "found", "partial": "part", "nothing_found": "none"}
 
 
+#: The parts one analysis's result is stored under, where they are not its own id.
+_STORED_UNDER = {"manifest_parse": ("manifest_parse_dependencies", "manifest_parse_ci_quality", "manifest_parse_conventions")}
+
+
+def _stored_without_a_run(registry, slug: str, analysis_ids: list[str]) -> dict[str, str]:
+    """{analysis_id: when stored} for a repository's stored results. Indexing stores some (its conventions, its CI, its code
+    symbols) with no run of their own, so "no run on record" is not "not yet run"."""
+    under = {aid: _STORED_UNDER.get(aid, (aid,)) for aid in analysis_ids}
+    found = registry.analysis_result_summary([slug], [k for kinds in under.values() for k in kinds])
+    out = {}
+    for aid, kinds in under.items():
+        hits = [found[(slug, k)] for k in kinds if (found.get((slug, k)) or {}).get("rows")]
+        if hits:
+            out[aid] = max(h.get("measured_at") or "" for h in hits)
+    if "api_structure" in under and "api_structure" not in out and registry.get_code_symbol_file_paths(slug):
+        out["api_structure"] = ""           # read live from the indexed symbols, which carry no time
+    return out
+
+
 def filesystem_results(registry, slug: str, analysis_ids: list[str]) -> dict[str, dict]:
     """{analysis id: {"state", "at"}}: what each analysis of a file system last FOUND, for the analyses list.
 
@@ -746,6 +765,8 @@ def build_analyses_index(registry, slug: str, entity_type: str = "repo", *,
     questions = get_questions(entity_type)
     found = filesystem_results(registry, slug, [e["id"] for e in entries]) if entity_type == "filesystem" else {}
 
+    stored = _stored_without_a_run(registry, slug, [e["id"] for e in entries]) if entity_type == "repo" else {}
+
     rows: list[dict] = []
     never_run = 0
     no_question = 0
@@ -775,7 +796,8 @@ def build_analyses_index(registry, slug: str, entity_type: str = "repo", *,
         result = found.get(aid) or {}
         if not run_info["last_run_at"] and result.get("at"):
             run_info = {**run_info, "last_run_at": result["at"]}     # read from a stored check or walk, not a run
-        if not run_info["last_run_at"] and not result:
+        kept = stored.get(aid) if not run_info["last_run_at"] else None
+        if not run_info["last_run_at"] and not result and kept is None:
             never_run += 1
         if serves != "question":
             no_question += 1
@@ -797,6 +819,9 @@ def build_analyses_index(registry, slug: str, entity_type: str = "repo", *,
             "last_run_via": run_info["last_run_via"],
             # File systems: what it last found, in the stage survey's own words for it ("" = not known here).
             "result_state": result.get("state", ""),
+            # Repositories: there is a result and no run on record; and when it was stored ("" = not recorded).
+            "stored_result": kept is not None,
+            "stored_at": kept or "",
             "last_run_survey_id": run_info.get("last_run_survey_id", ""),
             "last_run_ran_as": run_info.get("ran_as"),
             "last_run_login_failure": run_info.get("login_failure"),

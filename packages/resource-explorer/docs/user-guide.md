@@ -2,11 +2,11 @@
 
 **Status:** live. Investigations, work lists, private work, the questions, Curate, Publish, Files and live status are current.
 
-**Last revised:** 2026-12-04 (the date of the commit that last changed this guide)
+**Last revised:** 2026-12-28, for Trellis 6.4
 
 Resource Explorer (RE) discovers, surveys, and catalogs information resources using Egeria as the metadata catalog. This guide is organized by what you are trying to do. Each section opens with the words the screen uses and ends with what is not built yet, with a date.
 
-**How far to trust the screen words.** The words in quotation marks and bold below were read on the running app (signed in) on 2026-10-28, on a repository (docling), a file system (loading_bay) and databases. A sentence marked "(not re-verified on 2026-10-28)" is one the writer could not open that day, with the reason beside it. Where the screen showed a defect when this guide was checked, the guide describes the intended behavior and does not present the defect as a feature.
+**How far to trust the screen words.** For 6.4, in December 2026, the main path was walked in the running app: a database, two file systems, a repository, an open dataset, Curate and Publish, and chat proposals. What the walk or the code showed to be wrong was corrected. Other words in quotation marks and bold were read on the running app on 2026-10-28, and small wording may have changed since. A sentence marked "(not re-verified on 2026-10-28)" is one the writer could not open that day, with the reason beside it. Where the screen showed a defect when this guide was checked, the guide describes the intended behavior and does not present the defect as a feature.
 
 1. [Start here](#1-start-here)
 2. [The words and marks](#2-the-words-and-marks)
@@ -43,10 +43,12 @@ The header shows who you are signed in as (your user id), and **Sign out** ends 
 
 ### The screen
 
+- **Home** is the page Resource Explorer opens on, and the **Home** button in the header brings you back to it. **Needs you** groups your resources by what to do next, such as review, survey again or publish. Each has one line saying why and one button that does it. Everything else is listed below. You can search, filter and order the list. **Add a resource** registers a repository, a database, a file system or open data, and **Check for changes** asks whether a resource has changed since its last survey, without surveying it.
 - **Stage strip** along the top. It reads **Investigation · 1 Scouting · 2 Discovery · 3 Assessment · 4 Analysis · 5 Enrichment · 6 Curate · Understanding · Automate · ▦ Work lists**. The run goes left to right through the six numbered stages. **Investigation** (the frame) sits before them, and **Understanding** and **Automate** are cross-cutting.
-- **Left sidebar**: three kinds of resource, **Repos**, **DBs** and **FS**, each with a filter box; the **INVESTIGATION** picker; then **SCOPE · N**, **WORK LISTS FOR <NAME> · N** and **OTHER WORK LISTS · N**. A **PERSPECTIVE · 0 OF 12** row of chips (Admin, App/AI Builder, Architecture, Community, Consumer, Data Expert, Data Owner, Financial, Governance, Privacy, Security, Steward) narrows the list by who is asking. Repos can be filtered **In scope / All / New / Surveyed / Published**, and by **DISPOSITION**.
+- **Perspectives**: the **PERSPECTIVE** row under the strip reads "none chosen" until you press **choose from 12**. Choosing one or more (Administration, App/AI Builder, Architecture, Community, Consumer, Data Expert, Data Owner, Financial, Governance, Privacy, Security, Steward) narrows the questions to those that matter to who is asking.
+- **Left sidebar**: four kinds of resource, **Repositories**, **Databases**, **File systems** and **Open data**, each with a filter box; the **INVESTIGATION** picker; then **SCOPE · N**, **WORK LISTS FOR <NAME> · N** and **OTHER WORK LISTS · N**. The list shows one kind at a time: if something seems to be missing, choose its kind first. Repositories can be filtered **In scope / All / New / Surveyed / Published**, and by **DISPOSITION**.
 - **Main panel**: the selected stage for the selected resource. Scouting, Discovery, Assessment and Analysis open sub-tabs: **Questions · Survey & Results · Disposition**. The other stages have tabs of their own.
-- **Header**: **Look: Paper ▾**, text-size controls, **Activity** (with its count), **Admin**, the investigation and who you are signed in as. The **RFAs** drawer is in the strip (**RFAs 57** is an example count).
+- **Header**: **Look: Paper ▾**, text-size controls, **Home**, **Activity** (with its count), **Admin**, the investigation and who you are signed in as. The **RFAs** drawer is in the strip (**RFAs 57** is an example count).
 - **Chat rail**: on every stage. It reads "ASK · scoped to <resource>" with a box, an **Ask** button, "what would answer this?" and "⌘/Ctrl + Enter"
 
 ### The three jobs
@@ -61,7 +63,7 @@ Everything you publish to Egeria is written **as you**. Egeria's own record show
 
 **Resource Explorer adds no zone of its own.** Egeria "zones" are the labels a deployment uses to say who may see or change an element. By default RE sends none, so what you publish follows the deployment's normal rules. The Curate band on a resource reads "zones: none · everyone visible". A draft is a *content status* (a draft is something a person has not yet accepted), not a zone. The older "draft zone" (`resource-explorer-draft`) was retired on 2026-10-08. A deployment can still choose to configure one; ask whoever runs your Explorer (the [configuration guide](configuration-guide.md), "Governance zones", says how).
 
-- **Egeria's zones decide who may curate.** Where no governance zone is in use, any signed-in person may accept, reject or publish. Where zones are in use, you may change an element only if Egeria's zone security would let you update it; a Portal curator or admin role may always. A refused row says "not permitted" and why.
+- **Egeria's zones decide who may curate.** Where no governance zone is in use, any signed-in person may accept, reject or publish. Where zones are in use, you may change an element only if Egeria's zone security would let you update it; Resource Explorer's own curators and administrators may always. Those roles come from security groups in Egeria, not from the Portal. A refused row says "not permitted" and why.
 - **Accepting is a decision, not a write.** Accepting or rejecting a finding records your decision in RE. Nothing reaches Egeria until someone presses **Publish** (see section 6).
 
 ### Live status
@@ -228,7 +230,7 @@ Lists that start with `suggested-to-` are not work lists. They are inboxes for e
 
 With an investigation chosen, an answer's footer has **add to investigation journal**. Since #841 the entry is derived from the chat turn, not an editable entry seeded with a citation; it joins that investigation's journal, shown at the foot of the investigation page. Entries stay in RE until the investigation is promoted to Egeria. Once it is, **Publish my entries** on the investigation page sends your own entries to the Project as Notes in its note log; each entry shows its state. A person publishes only their own.
 
-You can also ask for it in the chat: "save this to the journal". Chat shows the entry, and **Add** saves it (see "What chat proposes" in section 4).
+You can also ask for it in the chat: "save this to the journal". Chat makes the entry from an earlier answer in the same chat, so ask your question first; if there is none, it says "There is no earlier answer in this chat to add." Chat shows the entry, and **Add** saves it (see "What chat proposes" in section 4).
 
 **Not built yet in this section:** the winnowing columns on a work list, and mixed-kind lists; see section 10.
 
@@ -241,7 +243,7 @@ Every analysis in the catalog is tagged with one of **eight intents**: Scouting,
 
 ### The questions behind each stage
 
-Resource Explorer organizes its checks as a **question catalog**. Each question has an id (**Q-0001** upward; the newest today is Q-0109), a funnel stage, the resource kinds it applies to, and the way it is answered. A stage's **Questions** tab lists the questions for the selected resource, grouped by purpose.
+Resource Explorer organizes its checks as a **question catalog**. Each question has an id (**Q-0001** upward; the newest today is Q-0156), a funnel stage, the resource kinds it applies to, and the way it is answered. A stage's **Questions** tab lists the questions for the selected resource, grouped by purpose.
 
 - **The id never changes; the text may.** Seven questions were reworded on 2026-10-22: the id is stable, the text changed. Retired and merged questions keep their ids and stay in the catalog, dimmed, because past answers refer to them.
 - Answers you give in Enrichment are saved with the id of the question they answer.
@@ -252,11 +254,15 @@ Scouting, Discovery, Assessment and Analysis open sub-tabs: **Questions**, **Sur
 ### Scouting
 *Goal: broad inventory across many resources, fast*
 
-Scouting is the Questions tab of stage 1 for a repository, plus the **Survey & Results** tab. That tab has the stage's own survey on top, the Repo Scouting Scan, with its run button; under it, one row for each results board of the stage, which opens to the whole board; and below the rows two folds: one with Egeria's own surveys and the stage's other surveys (the Coarse Profile Survey and the Scouting Survey among them), and **Every analysis, one by one**, the list of analyses, each with **Run →** or **Re-run →**. A database's tab is laid out the same way, and there each result row has its own **Run →** or **Re-run →** too, to refresh one result; the survey's own button runs all its steps. Results that another survey runs, such as the Database Quality Survey, are listed under its name. A survey that says "8 of 9 steps in this Egeria" names the step it leaves out: Egeria's copy of the survey is older, and an administrator can update it (see "Upgrading" in the [configuration guide](configuration-guide.md)). The Scouting Survey runs:
+Scouting is the Questions tab of stage 1 for a repository, plus the **Survey & Results** tab. That tab has the stage's own survey on top, the Repo Scouting Scan, with its run button; under it, one row for each results board of the stage, which opens to the whole board; and below the rows two folds: one with Egeria's own surveys and the stage's other surveys (the Coarse Profile Survey and the Scouting Survey among them), and **Every analysis, one by one**, the list of analyses, each with **Run →** or **Re-run →**. A database's tab is laid out the same way, and there each result row has its own **Run →** or **Re-run →** too, to refresh one result; the survey's own button runs all its steps. Results that another survey runs, such as the Database Quality Survey, are listed under its name. A survey that says "8 of 9 steps in this Egeria" names the step it leaves out: Egeria's copy of the survey is older, and an administrator can update it (see "Upgrading" in the [configuration guide](configuration-guide.md)). The Scouting Survey runs everything Scouting does, in one run:
 
-- Language and file classification
-- Repository health metrics
-- Basic dependency detection
+- Git statistics and the file inventory
+- Repository health
+- Languages, file types and structure
+- Declared dependencies
+- Profiles of the data files, and the project's website
+
+The **Repo Scouting Scan** is the quick one. It uses the GitHub API and reads the project's website, and downloads no files, so results that need the files, such as the total number of files, are left out until a survey that reads them has run.
 
 Results appear in the Activity log.
 
@@ -283,19 +289,31 @@ Nothing is drawn before the homepage step has run: "not measured" is not "no doc
 ### Discovery
 *Goal: find what a resource is, from what its surveys revealed*
 
-Discovery is a stage with its own questions. For a database the Questions tab reads "5 of 19 answered · 13 still loading · Discovery" and lists 19 questions (the ids on the rows include `db_catalogued`, `db_existing_use` and `db_feedback`), answered on the page: "Has this resource already been cataloged in Egeria, and when?", "Is there any existing use within our organization?", "Any known feedback?". An empty answer says so: "Nothing is recorded for this — a real absence, not an unrun analysis." Chat is a rail on every stage, not a Discovery panel; see "Asking in the chat rail" below. Intended behavior: a pane that is loading says what it is waiting for and how many rows are back; on 2026-10-28 it showed "loading…" for many seconds (observed 2026-10-28, not re-checked).
+Discovery is a stage with its own questions. For a database the Questions tab reads "5 of 19 answered · 13 still loading · Discovery" and lists 19 questions (the ids on the rows include `db_catalogued`, `db_existing_use` and `db_feedback`), answered on the page: "Has this resource already been cataloged in Egeria, and when?", "Is there any existing use within our organization?", "Any known feedback?". An empty answer says so: "Nothing is recorded for this — a real absence, not an unrun analysis."
+
+**Survey & Results** on this stage gives a first picture:
+
+- **Databases**: **Database Discovery** works from results already stored and opens no connection to the database. It says what kind of database it is, which tables to start with, what one row stands for, and how the tables relate. In **Relationship Graph**, choose the view of the whole database to see the foreign keys between tables; the first view shows only links between schemas.
+- **File systems**: what kinds of files the folder holds, which known layouts it looks like, and which sub-folders could be resources of their own.
+- **Repositories**: what kind of project it is, its license, how mature it is, and what it publishes.
+
+Chat is a rail on every stage, not a Discovery panel; see "Asking in the chat rail" below. Intended behavior: a pane that is loading says what it is waiting for and how many rows are back; on 2026-10-28 it showed "loading…" for many seconds (observed 2026-10-28, not re-checked).
 
 ### Assessment
-*Goal: deep analysis of a specific resource*
+*Goal: judge how mature, well kept and ready to use a resource is*
 
-Assessment is a Questions tab like the others. (The Assessment tab itself was not opened on 2026-10-28; this paragraph and the analysis list below are from the audit and the catalog, not re-verified.) The analyses include:
+Assessment's analyses depend on the kind of resource:
 
-- `dependency_analysis`, the full dependency graph with version pins
-- `security_scan`, secrets, vulnerable patterns, exposed credentials
-- `documentation_coverage`, the doc ratio by file type
-- `data_file_profiling`, column counts, row counts, null rates for CSV and Parquet files
-- `api_structure`, detected API endpoints and OpenAPI specs
-- `egeria_publish`, which registers the resource in Egeria and triggers its native survey
+- **Repositories**: Security Hygiene, Documentation Coverage, Community Support, Dependency Advisories (CVEs), Committed Secrets, Telemetry and Phone-Home, CLA / DCO Provenance, Published Support Commitments, CHAOSS Metrics, OpenSSF Best Practices Badge, Security Summary, FOSS Scorecard, Security Features and CI Quality.
+- **Databases**: Privilege Audit, and the **Database Quality Survey** (see "Data quality checks" in section 5).
+- **File systems**: File Activity, Duplicate Files, File Permissions, and the layout checks (see "Layout profiles" in section 5).
+- **Open data**: whether the license allows your purpose.
+
+For a repository, the **Assessment Survey** runs all of them except Community Support and CHAOSS Metrics. You can run those two on their own, and other surveys include them.
+
+Read two of the names with care. **Security Hygiene** only looks for three files: a security policy, a CI configuration and a license. It doesn't scan code or look for secrets or known vulnerabilities; **Committed Secrets** and **Dependency Advisories** are separate analyses. **Documentation Coverage** says which kinds of documentation are present, not how good they are.
+
+A repository's list of analyses can say "result stored 5h ago" for one that no survey has run: the result was stored when the repository was indexed.
 
 ### Analysis
 *Goal: structural and quantitative analysis of a specific resource, fast, not scored*
@@ -352,6 +370,12 @@ Automate has three tabs: **🔔 Subscriptions**, **⏱ Schedules** and **First i
 ### Curate
 *Goal: decide what is published to Egeria, and make a resource easier to find and more trustworthy to reuse*
 
+| Kind | Tabs on Curate | Where **Publish** is |
+|---|---|---|
+| Repository | Describe and publish · Contents · Structure | Describe and publish |
+| Database | Describe and publish · Contents · Structure | Contents |
+| File system | Describe and publish · Structure | Describe and publish |
+
 See section 5 for the page of each kind. Deciding and sending are separate. Everything on Curate saves in RE first. Egeria changes only when you press **Publish**, and Publish lists what it is about to write.
 
 **A repository** has **three tabs**, split by job, and opens on the first: **Describe and publish**, **Contents** (with its count line, for example "∅ 0 chosen · ◌ 22 undecided") and **Structure**.
@@ -366,6 +390,8 @@ See section 5 for the page of each kind. Deciding and sending are separate. Ever
 2. the tags and the group (below);
 3. documentation sources not yet in Egeria (as ExternalReferences on the asset);
 4. **your own** rating and notes, written in Egeria **as you**. Never anyone else's: another person's rating and notes wait for their own Publish.
+
+If Egeria already records an owner for the repository or database, Publish keeps it and says so. For a repository, the words are beside the report's result on the Publish page. For a database, an owner you enter and sign on the Context tab replaces one that Publish itself wrote earlier. To change any other recorded owner, change it in Egeria.
 
 The band has three lines. Line 1 is one state: **✓ in Egeria · published 10-25 · confirmed**, followed on the screen read here by "◐ behind · 76 annotations · read back 19:47" (Egeria holds a report that is behind the kept survey). The other states, **published 10-11 · not yet confirmed** (no read-back yet) and **◐ published 10-11 · Egeria shows N** (the read-back differs), are the older guide's wording and were not seen on 2026-10-28; not re-verified. **Show in Egeria ▸** opens the report rows Egeria holds (GUID, annotations, Ask about this). Line 2, **next publish**, names the kept survey ("kept survey · 2026-10-28 · 10h ago · 74 annotations · 12 steps ran", "◐ stale 9 of 12 steps are stale (older than their refresh rule)") and lists what the press will send. Line 3 holds the publish button and **Re-survey now →** ("publishes the kept survey, tags, group and your feedback"). A press shows **◔ publishing…** at once; if anything fails, a pop-up says what and why (with **Retry** where a retry can help), and the failed item keeps its "not sent" mark after the pop-up closes. The steps of the press are behind **details ▸**.
 
@@ -440,13 +466,28 @@ Everything in sections 3 and 4 was written for a repository first: **＋ Find re
 
 **Estimates versus actuals.** Numbers taken from the database's own statistics are estimates as of the last time the database refreshed them, and are labeled with that date and how many rows have changed since. Exact counts come from the later, heavier surveys. See [`docs/security-model.md`](security-model.md) for the full model, including how Egeria's own surveys and Resource Explorer's local surveys choose which account to use.
 
-**Curate for a database is one page**, not three tabs. In order it reads: **FINDABLE** (RE group, tags); **What gets published** ("Database element c990f349 in Egeria · published 10-24 00:45 · zones: none · everyone visible · 4 schemas chosen …", then its three chips, see "The chips on Curate", section 2, and "▸ Your scope: 4 of 30 schemas known to RE · declared by erinoverview 10-05"); **Glossary terms on tables and columns**; **Data-class rules Egeria applies**; **Logical schema match**; **Quality checks** (for example "1161 proposed · 3 accepted · 311 not established · 227 tables", with Test type, Dimension and State filters and a row per table); **Dependencies**; **PUBLISH TO EGERIA**; and **WHAT PEOPLE SAY**. The **Depth** choice, the **Include / Leave out** table and the publish table of declared measures (#886, with a "writes as" column) were not opened on 2026-10-28 (not re-verified). The database's **By analysis** tab carries **curation coverage** (see "The Analytic Library", section 7).
+**Curate for a database has the same three tabs as a repository's.** **Describe and publish** has the tags and group, what people say, and the table of results that go to Egeria. **Contents** is where you choose schemas, and where **Publish** is, in view at the top. **Structure** has the glossary terms, data-class matches and quality checks to review. Your choices there are saved as you make them, and go with the next Publish. The sections, as read on 2026-10-28 before they were divided between the tabs, are: **FINDABLE** (RE group, tags); **What gets published** ("Database element c990f349 in Egeria · published 10-24 00:45 · zones: none · everyone visible · 4 schemas chosen …", then its three chips, see "The chips on Curate", section 2, and "▸ Your scope: 4 of 30 schemas known to RE · declared by erinoverview 10-05"); **Glossary terms on tables and columns**; **Data-class rules Egeria applies**; **Logical schema match**; **Quality checks** (for example "1161 proposed · 3 accepted · 311 not established · 227 tables", with Test type, Dimension and State filters and a row per table); **Dependencies**; **PUBLISH TO EGERIA**; and **WHAT PEOPLE SAY**. The **Depth** choice, the **Include / Leave out** table and the publish table of declared measures (#886, with a "writes as" column) were not opened on 2026-10-28 (not re-verified). The database's **By analysis** tab carries **curation coverage** (see "The Analytic Library", section 7).
 
 **Data quality checks.** A PostgreSQL database can be profiled and checked for quality with the **DatabaseQualitySurvey**. You review the proposed checks in the **Quality checks** section of the database's Curate page (Accept | Reject, and **Watch for drift** per table; the Accept and Reject controls and Watch for drift were not opened on 2026-10-28, not re-verified), and the results reach Egeria as QualityAnnotations. The checks are DataOps TestGen's test types, which Resource Explorer runs itself. The whole path, including publishing the accepted checks to Egeria as rules, is in [testgen-integration-guide.md](testgen-integration-guide.md).
 
 ### File systems
 
-A file system is registered with a **host** and a **container path** (remote mechanisms are not built, see section 10). Its **Survey & Results** tab, read on the file system `loading_bay`, shows these sections in order:
+A file system is registered with a **host** and a **container path** (remote mechanisms are not built, see section 10). **Each of the first four stages has its own survey**, with one button on that stage's **Survey & Results** tab. It says what it will run and what that costs before it starts, and you can also run one step on its own. Any survey can run at any stage.
+
+| Stage | What its survey does |
+|---|---|
+| **Scouting** | Checks who can read the folder, then lists every file: names, sizes and times only. No file is opened. |
+| **Discovery** | Reads the first lines of README-style files, and says what kinds of content and which layouts it sees. |
+| **Assessment** | Computes content hashes, suggests and checks layouts, and looks at permissions, duplicate files and file activity. |
+| **Analysis** | Profiles the data files, matches data classes, reads README-style files in full, looks at layout signals and what changed since the last walk, and suggests glossary terms. |
+
+**Layout profiles** are on **Assessment**. A layout says which files and folders should be where. Press **Choose layouts…** to pick the ones that describe the folder; Resource Explorer then checks it against them.
+
+- **Publish to Egeria**, there, publishes the layout itself. The folder is published separately, on **Curate**.
+- Once a layout is published, **Compare with Egeria** shows what Egeria's own folder survey found beside Resource Explorer's check. It needs a folder that Egeria can read.
+- A layout that can't be used is listed with the reason, and can't be chosen.
+
+The results are drawn in these sections, as read on the file system `loading_bay` on 2026-10-28. Each is now under the stage it belongs to:
 
 - **FOLDER SURVEY**, with the reach line: "✓ Egeria can read /deployments/loading-bay · verified 2026-10-25 · led by Egeria's Folder Survey", and **Check again**. The presses are **Run Egeria's folder survey**, **Detail every file** (what it adds to Egeria's survey and its cost are on the line under it), **Publish on Curate ›**, **Profile data files**, **Derive**, **Read narrative files**, **Match data classes** and **Suggest glossary terms**. The price line reads "Egeria's Folder Survey leads here: its run time is Egeria's and is not priced by Resource Explorer; Resource Explorer's last file detail has 134 files". It also says "Egeria writes a file-name CSV inside its container on every Egeria-led survey; Resource Explorer never reads, stores or shows it."
 - Counts (Files, Folders, Total size, File types, Unclassified, Last modified, Inaccessible), **FILE TYPES** and **FILE EXTENSIONS**.
@@ -461,6 +502,8 @@ A file system is registered with a **host** and a **container path** (remote mec
 **A database and a file system also have one Publish each**: on **Contents** for a database, on **Describe** for a file system. No other section of Curate has a button that writes to Egeria. A choice you make in a section is saved in Resource Explorer and says that it goes with the next Publish. Both pages list what will go first. An item that can't be sent is named, and the rest still go.
 
 - **A file system's Publish** attaches the root folder, then sends the survey report with every result you have not kept in Resource Explorer, the data-class matches and glossary terms you confirmed, and what is saved on the page: tags, group, documentation sources, and your own rating and notes. A data class or term you confirmed is noted on the file. Once Egeria has surveyed the file and lists its columns, the next Publish also links the column itself; Publish checks for that each time, even with nothing else to send. A column is found by its exact name, so one whose name occurs twice in the file is only noted, and so is a partial data-class match. If you reject it later, the next Publish withdraws the link and the note stays. **Publish on Curate ›**, on the folder survey, takes you there.
+- **Browse all layouts**, under **Choose layouts…**, opens the Egeria Portal's list of layouts in a new tab: those that come with pyegeria and those published in Egeria. It is there only when an administrator has set the Portal's address (`EGERIA_PORTAL_URL`).
+- **What goes, and what stays.** Results go to Egeria unless you choose **Keep in RE** beside them, in the table of results on **Describe and publish**. Some start as kept, such as dates found in the data. The choice is saved at once, but nothing is sent until you press **Publish**. A result that was published earlier and is now kept stays in Egeria as it was.
 - **A layout check on a folder Egeria can't survey** can go to Egeria as Resource Explorer's own result. Its row under "What gets published" has three choices: **Summary** (the score and the counts, with no file names; this is what goes if you choose nothing), **Findings with paths** (also up to 100 of the problems, with their paths) and **Keep in RE**. Each layout has one result in Egeria, and Publish updates it. To take published paths out of the current result, choose Summary and publish. Earlier versions in Egeria's history still list them, and anyone who can see the result can read them there. If paths were published by mistake, choose Summary first, then ask your Egeria administrator to remove the result permanently, with its history. The next Publish makes it again from the choice you have then, so with Findings with paths still chosen the paths would come straight back. Where Egeria can survey the folder, the layout result there is Egeria's own.
 - **A database's Publish** sends the schemas you included, the survey report with every result you have not kept in Resource Explorer, the data-class matches and glossary terms you confirmed, and the same saved items. Until you choose a scope, they wait. A match or term you reject after it was sent is withdrawn. A schema you left out and published is archived in Egeria. If you include it again, it isn't sent until you press **Re-include** beside it, next to **Publish**: that makes a new entry in Egeria, and the archived one stays.
 - **A confirmed match needs its column in Egeria.** On a first Publish, Egeria may not have listed the columns yet. The match then says it is waiting, and goes with the next Publish. If the column's schema isn't chosen on **Contents**, the match says to choose it first. Matches you confirmed before the database was in Egeria go too: Publish sends Resource Explorer's survey report, which holds them, and that report is their evidence. Only when Resource Explorer has no survey of the database does the page say to run the match again first, with a link to it. Your confirmed and rejected choices are kept.
@@ -471,7 +514,7 @@ A file system is registered with a **host** and a **container path** (remote mec
 
 #### The file-system survey definitions
 
-Two survey definitions are written for a file system, and both appear on its **Survey & Results** tab (technology type "File System Directory"):
+Besides the stage surveys above, two survey definitions are written for a file system (technology type "File System Directory"):
 
 | Definition | What it does | What it costs |
 |---|---|---|
@@ -533,6 +576,12 @@ Modification times and permission modes should come through unchanged. Until a f
 
 **A known install snag.** If `sshfs` reports "command not found" after the install, check `ls -ld /usr/local/bin`. On one Mac the installer left that folder readable by root only (`drwx------`). Restore it with `sudo chmod 755 /usr/local/bin`.
 
+### Open data
+
+Datasets found through an open data portal are resources too. To find and import one, follow [Find a new data source](walkthrough-find-a-new-data-source.md). A dataset's page answers the questions people ask first: may we use it for our purpose, is it kept up to date, and what does it really cover?
+
+When you publish a dataset, Resource Explorer records its publisher and license. If Egeria has no license type for that license, it asks whether to add one, with the address of the license's text when it knows it. If you say no, the license is kept as text. Afterwards, "Has this resource already been cataloged in Egeria, and when?" is answered from that publish. Resource Explorer doesn't check there whether Egeria holds the dataset from another source.
+
 
 ---
 
@@ -548,7 +597,7 @@ What a press can send, by where it comes from:
 | Tags and group | Public tags and a Folio for the group | Same Publish |
 | Documentation sources | External references on the asset | Same Publish |
 | Your ratings and notes | Your rating and your notes on the asset, under your name | Same Publish |
-| Files, folders, schemas and tables you included | Each becomes its own asset related to the resource | Chosen on **Contents**; a repository's items go with the same Publish, a database has its own commit panel on that tab |
+| Files, folders, schemas and tables you included | Each becomes its own asset related to the resource | Chosen on **Contents**; they go with the same Publish, which for a database is on that tab |
 
 Three things to know:
 
@@ -612,9 +661,9 @@ You can add or change a lot **without touching Resource Explorer's code**. Each 
 
 | You add or change | How | Where it appears |
 |---|---|---|
-| An analysis (library step) | a package with a StepManifest and a declaration (result kind, measures with unit and as-of, absence sentences, chat extents, confidence form, optional Egeria type), installed as a `pyegeria.analytics` entry point: installing it registers it, and a report spec lists it by its registered name (a spec cannot run a step: [Inputs by role](extending-with-analyses.md#inputs-by-role-pyegeria-6226)) | the resource's Survey & Results tab; its questions' headlines; Chat answers citing its rows; the Curate publish table row with "writes as" |
+| An analysis (library step) | a package with a StepManifest and a declaration (result kind, measures with unit and as-of, absence sentences, chat extents, confidence form, optional Egeria type), installed as a `pyegeria.analytics` entry point: installing it registers it, and a report spec lists it by its registered name (a spec cannot run a step: [Inputs by role](extending-with-analyses.md#inputs-by-role-pyegeria-6226)) | the resource's **Survey & Results** tab; its questions' headlines; Chat answers citing its rows; the Curate publish table row with "writes as" |
 | A question | a row in resource_questions.csv (or Admin › Question Catalog's add) naming its stage, kinds, purposes, perspectives and answering analysis; the generator refuses a bare step name or a kind with no adapter | the stage's Questions tab, ordered by purpose |
-| A perspective or a purpose | Dr.Egeria valid-value lists (purposes suggestive, free text kept) | the sidebar perspective filter; Investigation purposes; "NOT AMONG THIS INVESTIGATION'S PURPOSES" |
+| A perspective or a purpose | Dr.Egeria valid-value lists (purposes suggestive, free text kept) | the **PERSPECTIVE** row under the strip; Investigation purposes; "NOT AMONG THIS INVESTIGATION'S PURPOSES" |
 | A survey definition | a Dr.Egeria document naming steps and scoped-by questions | the Survey & Results tab's definitions |
 | Settings | Admin › Configure (value-profile share, annotation types, API fetch addresses, Egeria mounts, groups) | the cards' words and thresholds |
 | A file-system reach | registration with host and container path (remote mechanisms: designed, not built) | the folder survey's reach line |

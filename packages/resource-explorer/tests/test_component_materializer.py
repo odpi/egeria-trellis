@@ -22,7 +22,7 @@ pytestmark = pytest.mark.usefixtures("signed_in_caller")
 
 
 @pytest.fixture(autouse=True)
-def _no_live_classification(monkeypatch):
+def _no_live_classification(monkeypatch, no_owner_recorded):
     """Ownership/ZoneMembership go to a mock, not to a real view server.
 
     `materialize()` stamps both on the element it creates (2026-09-04, plan

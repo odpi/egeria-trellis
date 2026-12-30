@@ -8,7 +8,7 @@ Egeria release they ship with. Pull requests are `#N` in this repository.
 
 ## [6.4] - not yet released
 
-Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Preview. See
+Released with Egeria 6.4 and pyegeria 6.3.20. All of Trellis is a Tech Preview. See
 [RELEASE_NOTES.md](RELEASE_NOTES.md) for the narrative, the known issues and the upgrade notes.
 
 ### Added
@@ -109,10 +109,25 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
 #### Documentation
 - Configuration and user guides for Egeria Advisor (#1176); Resource Explorer's admin guide is now its configuration guide,
   with every setting (#1172, #1174).
+- The README lists all three apps and twelve libraries, and Resource Explorer's user guide and the reference documents are
+  corrected for 6.4.
 
 ### Changed
 
 - **Egeria 6.4 is required.**
+- **Resource Explorer's access checks follow Egeria 6.4's access rules**, for every kind of resource, and for work lists,
+  investigations, feedback, tags and requests for action (#1404).
+- **Publish records the owner's login with the owner**, on repositories, databases and their servers, schemas, survey
+  reports and architecture elements. An owner that isn't a login, such as a team, gets the login of the person who
+  publishes. If no login is known, no owner is written, and Publish says so. An owner that Resource Explorer wrote before
+  gets its login when the resource is published again (#1404).
+- **Publish no longer says "failed" when only the integration daemon's status could not be read.** Everything had been
+  written, but the last step stopped there. It now reads back what was written and says that the daemon's status could not
+  be read (#1404).
+- **Leaving out a schema works with Egeria 6.4.** Egeria 6.4 refuses to archive an element that still has parts. Resource
+  Explorer archives the tables first, then the schema. Egeria archives the schema's type with it, so Resource Explorer reads
+  the type back and sends a request only if it is still live. It says "archived" only when Egeria shows both. Parts that are
+  archived already are not sent again (#1404).
 - **Results go to Egeria unless someone keeps them in Resource Explorer.** Before, a result went only if someone chose it.
   Dates found in the data, and results of installed analysis packages, still start as kept (#1364).
 - **Saving a login under a name needs an encryption key to be set** (#1385, #1386).
@@ -130,7 +145,7 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
   your own rating and notes. The page lists them before the press, and says afterwards what went and what didn't.
 - **`POST /api/databases/{slug}/publish` is retired** and answers 410. Use `POST /api/catalogue-scope/{slug}/commit`, which
   publishes with the database's stored login.
-- **pyegeria 6.3.18 or later is required** (#1147, #1150, #1161, #1185, #1215, #1280, #1288, #1295, #1298).
+- **pyegeria 6.3.20 or later is required** (#1147, #1150, #1161, #1185, #1215, #1280, #1288, #1295, #1298).
 - **Roles in Resource Explorer come from Egeria.** Members of the security groups `ResourceExplorerAdmins` and
   `ResourceExplorerCurators` are admins and curators; everyone else is a user (#1271, #1274).
 - **A GitHub repository is published as a source control library** on a GitHub platform, no longer as a plain asset, and is
@@ -166,7 +181,20 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
   back to the older version. Both apps send traces as before, and still work when Phoenix is not running (#1318).
 
 ### Fixed
+- **The guides give the right ports, addresses and file paths**, for Egeria Advisor, Resource Explorer and Studio.
+- **Repository results no longer show a 0 for something that was not counted**: "total files" and "gap count" are left out
+  until their step has run. A missing security policy no longer has a tick. A result stored when the repository was indexed
+  is no longer listed as "not yet run" (#1399).
+- **Discovery says how many files a folder holds, and that a layout is a layout.** Sub-folders too small to compare are
+  named, with the limit (#1399).
+- **Open data**: the question whether a dataset is already cataloged in Egeria is answered from its last publish. The
+  address of the CC0 license is offered when a source writes it as "cc-zero" or "cc0" (#1399).
+- **Publish keeps the owner already recorded in Egeria**, and says so. It writes an owner only where there is none. If the
+  owner can't be read, none is written, and Publish says that too. For a database, an owner entered on the Context tab
+  replaces one that Publish itself wrote earlier. To change any other recorded owner, change it in Egeria (#1402).
+  A repository's Publish page now says it too, beside the report's result.
 
+- **Compare with Egeria** names each missing file or folder, and says what is wrong in words rather than Egeria's codes.
 - **Surveys in an Egeria that kept its data through an upgrade can be updated**: `resource-explorer repair update-surveys`
   sends only what is missing. Until then, a survey and its run say which steps Egeria's copy doesn't have; before, the page
   listed nine steps and the run said "8 steps: all ran".
@@ -174,8 +202,13 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
   saying what it is for. Running one analysis on its own, or a Publish, no longer makes the others read "not in the
   last survey". The survey's button says how many steps it runs, and results that another survey runs are listed under
   its name. Glossary term suggestions and data class matches say how many wait for review, with a link to Structure.
+- **A server survey that couldn't open every database** says so. Databases that Egeria could not survey are under "Databases
+  with no result in this survey" with Egeria's reason, and the page says when a database was surveyed only in part. Those
+  not registered in Resource Explorer are counted (#1398).
 - **Curate**: Structure says that choices are saved, and links to Publish. An archived schema that is included again asks for
   its Re-include beside Publish.
+- **Curate, Contents** (databases): Publish stays in view at the top, with a line that says when Egeria is still being
+  checked, when it is ready, or why it is off. An archived schema that you chose again is named there, with its Re-include.
 - **A page that could use up every database connection**, so that Resource Explorer had to be restarted (#1371).
 - **A database catalogued before it had a login**: saving its login, or publishing it again, now lets Egeria use it (#1382).
 - **Two databases with the same name on different servers** are no longer taken for one another when publishing (#1354).
@@ -211,6 +244,8 @@ Released with Egeria 6.4. Resource Explorer and Egeria Advisor remain a Tech Pre
   Before, it looked for a name that neither uses. If Egeria can't be asked, it says "could not check".
 - **One analytic step package that doesn't load no longer stops the others.** It is left out and its steps read "not
   available" with the reason; before, none of the installed packages' steps were loaded.
+- **Run on "Detail every file" lists the files again.** Before, it used a list up to 24 hours old, as the whole survey does,
+  so a change in the folder didn't show. "Content hashes" does the same. The step says what its Run does and how long it takes.
 
 ### Security
 

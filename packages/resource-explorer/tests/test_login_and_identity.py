@@ -546,14 +546,23 @@ class TestOwnershipAndZones:
         which is what the server enforces. Logged upstream."""
         from resource_explorer.egeria_identity import ownership_body
 
-        body = ownership_body("dan")
+        body = ownership_body("dan", user_ids=["dan", " ", "dan"])
         assert body["class"] == "NewClassificationRequestBody"
         assert body["properties"] == {
             "class": "OwnershipProperties",
             "owner": "dan",
             "ownerTypeName": "UserIdentity",
             "ownerPropertyName": "userId",
+            "userIds": ["dan"],
         }
+
+    def test_an_owner_is_never_written_without_a_login(self):
+        from resource_explorer.egeria_identity import ownership_body
+        from resource_explorer.owner_logins import NoLoginKnown
+
+        for nobody in ([], [""], [None]):
+            with pytest.raises(NoLoginKnown):
+                ownership_body("Data Team", user_ids=nobody)
 
     def test_zone_body_matches_pyegerias_own_contract(self):
         from resource_explorer.egeria_identity import zone_membership_body
@@ -564,7 +573,7 @@ class TestOwnershipAndZones:
             "zoneMembership": ["resource-explorer-draft"],
         }
 
-    def test_stamp_published_sets_both_on_one_client(self, monkeypatch):
+    def test_stamp_published_sets_both_on_one_client(self, monkeypatch, no_owner_recorded):
         from resource_explorer.egeria_identity import stamp_published
 
         monkeypatch.setenv("EXPLORER_DRAFT_ZONE", "resource-explorer-draft")   # the configured case
@@ -575,7 +584,7 @@ class TestOwnershipAndZones:
         assert spy.ownership[0][1]["properties"]["owner"] == "dan"
         assert spy.zones[0][1]["properties"]["zoneMembership"] == ["resource-explorer-draft"]
 
-    def test_a_classification_failure_is_reported_not_raised(self):
+    def test_a_classification_failure_is_reported_not_raised(self, no_owner_recorded):
         """A publish that produced real elements must not be reported as a
         failure because one classification call did not land — but it must not
         be reported as a success either."""
@@ -587,7 +596,7 @@ class TestOwnershipAndZones:
 
         assert set_ownership("g", "dan", client=_Broken()) is False
 
-    def test_publish_stamps_ownership_and_the_draft_zone(self, monkeypatch):
+    def test_publish_stamps_ownership_and_the_draft_zone(self, monkeypatch, no_owner_recorded):
         from resource_explorer.egeria_identity import EgeriaIdentity
         from resource_explorer.surveyors.egeria_publisher import EgeriaPublisher
 

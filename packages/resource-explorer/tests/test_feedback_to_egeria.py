@@ -469,11 +469,12 @@ def test_egerias_security_refusal_reads_not_permitted(registry, egeria):
 
 # ── access: Brief Z's curation_access with Egeria's feedback operations, refused per item ───────────────────
 
-def test_a_zone_that_grants_create_but_not_add_feedback_refuses_the_rating_and_sends_the_note(registry, egeria,
+def test_a_zone_that_grants_adding_members_but_not_feedback_refuses_the_rating_and_sends_the_note(registry, egeria,
                                                                                               monkeypatch):
     zones = install_zones(monkeypatch)
     zones.elements[ASSET] = zoned_element(ASSET, zones=["sales-zone"], owners=["someone-else"])
-    zones.controls["sales-zone"] = {"associatedSecurityList": {"CREATE": ["allUsers"], "DEFAULT": ["salesTeam"]}}
+    zones.controls["sales-zone"] = {"associatedSecurityList": {
+        "READ": ["allUsers"], "ADD_TO_ANCHOR": ["allUsers"], "DEFAULT": ["salesTeam"]}}
     rid, nid = rate(registry, "alice", 5, "great"), note(registry, "alice", "Hello.")
     press(registry, "alice")
     p = plan(registry, "alice")
@@ -481,7 +482,7 @@ def test_a_zone_that_grants_create_but_not_add_feedback_refuses_the_rating_and_s
     assert "sales-zone" in by_id(p["ratings"], rid)["word"]
     assert by_id(p["notes"], nid)["state"] == fe.PUBLISHED
     assert egeria.ratings == {} and len(egeria.notes) == 1
-    assert fe.RATING_OPERATIONS == ("CREATE", "ADD_FEEDBACK") and fe.NOTE_OPERATIONS == ("CREATE",)
+    assert fe.RATING_OPERATIONS == ("ADD_FEEDBACK",) and fe.NOTE_OPERATIONS == ("CREATE",)
 
 
 # ── a resource not in Egeria: saved · will publish, nothing sent ───────────────────────────────────────────

@@ -1,6 +1,6 @@
 # Using the context-compilation tooling
 
-> **Status (2026-11-19, 6.3 Tech Preview):** current for the shipped flags (`ARTIFACT_TREE_ENABLED` is still off by default, checked against `config.py`); other flag names in this guide were not re-checked for 6.3.
+> **Status (2026-12-28, Trellis 6.4):** current. The settings, commands and scripts named here were checked against the code; the measurements are of the dates given.
 
 Practical guide to what shipped. Architecture and rationale are in
 `context-compilation-architecture.md`; this is what to type.
@@ -57,6 +57,9 @@ curl -X POST http://localhost:8810/api/context/compile \
   -d '{"resource_slug":"egeria_git","question":"is this ready to adopt?",
        "perspectives":["Security"],"budget":4000}'
 ```
+
+Resource Explorer asks for sign-in, so the call needs a signed-in session's token as well
+(`-H "Authorization: Bearer <token>"`).
 
 Returns `{text, manifest, derivation}` together. A caller with only the text
 cannot say why a section is there, what was dropped, or what is missing — the

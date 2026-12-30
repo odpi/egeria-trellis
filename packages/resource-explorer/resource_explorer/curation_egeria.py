@@ -92,16 +92,16 @@ STATE_WORDS = {
 #: (OpenMetadataAccessSecurityConnector.java, egeria-v6/egeria): a tag link is feedback,
 #: `validateUserForElementAddFeedback` :1696-1730 (ADD_FEEDBACK on the tagged element); a tag unlink is
 #: `validateUserForElementDeleteFeedback` :1748-1770 (DELETE_FEEDBACK); a membership is an attach/detach of the
-#: member (`validateUserForElementAttach` :1582-1620, ATTACH; DETACH for the removal). Every action is also an
+#: member's collection, the element being changed: the member itself is linked to, ATTACH_TO, and READ for the removal
+#: (`OpenMetadataAPIGenericHandler.validateLinkRequest`, egeria 6d86090ac4). Every action is also an
 #: UPDATE_PROPERTIES of the resource (Brief T: "UPDATE_PROPERTIES on the resource's element").
 ADD_FEEDBACK_OPERATION = "ADD_FEEDBACK"
 DELETE_FEEDBACK_OPERATION = "DELETE_FEEDBACK"
-DETACH_OPERATION = "DETACH"
 _OPERATIONS = {
     ("tag", "link"): ADD_FEEDBACK_OPERATION,
     ("tag", "unlink"): DELETE_FEEDBACK_OPERATION,
-    ("group", "link"): "ATTACH",
-    ("group", "unlink"): DETACH_OPERATION,
+    ("group", "link"): "ATTACH_TO",
+    ("group", "unlink"): "READ",
 }
 
 _UNSENT_CANCEL_NOTE = "superseded by a later change in RE before it was sent"

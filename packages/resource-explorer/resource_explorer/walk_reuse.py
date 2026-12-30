@@ -16,8 +16,11 @@ walk had already found no narrative file). Now a stage survey's chain (`filesyst
 A walk a later Check for changes found changed, a walk older than the setting, none at all, a walk Egeria led, a walk whose rows are not kept or a file system read
 through a remote mechanism (whose reads go through the walk) walk as before, and the plan says why. Content hashes
 (Assessment) are used again only when the fresh walk hashed: hashing reads every file's bytes, so it needs a walk of
-its own otherwise. The single presses on the card ("Detail every file" and the rest, each on its own) always do what they
-say: a fresh walk on purpose stays one press away.
+its own otherwise.
+
+**A step a person runs on its own does what it says** (`runs_anew_alone`): Run on "Detail every file" lists the files again,
+on "Content hashes" hashes them again, on "Check" checks again. "Narrative file heads" still opens the files the fresh walk
+listed: that is what it says it does. Only the whole survey skips what is fresh.
 
 Both settings are read on every use (no restart needed). Set them in the process environment or `.env`
 (`.env.example` lists them).
@@ -45,6 +48,12 @@ WALK_STEP = "walk"
 HEADS_STEP = "heads"
 HASHES_STEP = "hashes"
 CHECK_STEP = "check"
+
+
+def runs_anew_alone(step_id: str) -> bool:
+    """Whether this step, run on its own, runs again although a fresh stored walk or check is there. One rule for the run
+    (`filesystem_chain`) and for what the plan says its Run does (`filesystem_stage_surveys`)."""
+    return step_id in (WALK_STEP, HASHES_STEP, CHECK_STEP)
 
 
 def _positive_int(env: str, default: int) -> int:

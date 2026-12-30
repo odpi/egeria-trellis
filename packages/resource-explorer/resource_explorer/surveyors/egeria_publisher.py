@@ -80,12 +80,26 @@ def governance_summary(outcomes: dict, *, private: bool = False) -> str:
     if not outcomes:
         return " (⚠ private publish: no governance outcome recorded)" if private else ""
     n = len(outcomes)
+    from resource_explorer.egeria_identity import OWNER_LOGIN_ADDED, OWNER_NO_LOGIN, OWNER_NOT_READ, OWNER_WAS_KEPT
+
+    kept = sum(1 for o in outcomes.values() if o.get("ownership_outcome") == OWNER_WAS_KEPT)
+    unread = sum(1 for o in outcomes.values() if o.get("ownership_outcome") == OWNER_NOT_READ)
+    added = sum(1 for o in outcomes.values() if o.get("ownership_outcome") == OWNER_LOGIN_ADDED)
+    nobody = sum(1 for o in outcomes.values() if o.get("ownership_outcome") == OWNER_NO_LOGIN)
     owned = sum(1 for o in outcomes.values() if o.get("ownership"))
     parts: list[str] = []
-    if owned < n:
-        parts.append(f"⚠ Ownership NOT set on {n - owned} of {n} element(s) — published but unowned")
-    else:
-        parts.append(f"Ownership set on {n} element(s)")
+    if n - owned - unread - nobody:
+        parts.append(f"⚠ Ownership NOT set on {n - owned - unread - nobody} of {n} element(s) — published but unowned")
+    if unread:
+        parts.append(f"⚠ the owner in Egeria could not be read on {unread} of {n} element(s), so none was written")
+    if nobody:
+        parts.append(f"⚠ no login is known, so no owner was recorded on {nobody} of {n} element(s)")
+    if owned == n and owned > kept + added:
+        parts.append(f"Ownership set on {n - kept - added} element(s)")
+    if added:
+        parts.append(f"the owner's login was added on {added} element(s)")
+    if kept:
+        parts.append(f"the owner already recorded in Egeria was kept on {kept} element(s)")
     attempted = [o for o in outcomes.values() if o.get("zones")]
     if not attempted:
         parts.append("⚠ private publish but NO zone was set on any element" if private
@@ -286,6 +300,8 @@ class EgeriaPublisher:
             self.zone_names = draft_zones()
         #: Set per-publish by `publish()`. Empty means "not a private resource".
         self._private_owner = ""
+        #: Set per-publish by `publish()`: whose publish records say who published the repository before.
+        self._publishing_slug = ""
 
     # ── public entry point ────────────────────────────────────────────────────
 
@@ -308,6 +324,7 @@ class EgeriaPublisher:
         if zone_names is not None:
             self.zone_names = zone_names
         self._defer_drain_override = defer_drain
+        self._publishing_slug = result.resource_slug
         self.report_reused = False
         self.publish_deferred = False
         self.publish_read_back = False
@@ -1135,8 +1152,10 @@ class EgeriaPublisher:
     def _stamp_governance(self, *element_guids: str, produced: bool = True) -> dict:
         """`Ownership` and `ZoneMembership` on everything this publish created.
 
+        An owner Egeria already records is kept, never replaced (`egeria_identity._set_ownership`).
+
         Plan §4: everything trellis publishes gets `Ownership` set to the
-        publishing user's `UserIdentity`, and the configured draft zone (none by
+        publishing user's `UserIdentity` and login, and the configured draft zone (none by
         default since 2026-10-08) until a curator accepts it. Ownership is attribution: who may curate follows
         Egeria's zones (`workflows/curate.curation_access`, Brief Z), and
         Egeria's own `isUserAnOwner` reads this classification's `userIds`.
@@ -1175,6 +1194,9 @@ class EgeriaPublisher:
             # deployment's draft zone and the publishing identity.
             owner = on_behalf_of(identity).owner          # the requester; never the service account
             zones = self._referenced_zones()
+        from resource_explorer.owner_logins import publishers_of
+
+        slug = self._publishing_slug
         results: dict[str, dict] = {}
         client = None
         for guid in element_guids:
@@ -1205,6 +1227,8 @@ class EgeriaPublisher:
                     return results
             results[guid] = stamp_published(
                 guid, owner, identity=identity, client=client, zones=zones,
+                # A repository and its reports carry no `requestedBy`: RE's record of who published says as much.
+                published_by=publishers_of(self._registry, slug, guid),
             )
         self.last_governance = {**(self.last_governance or {}), **results}
         return results

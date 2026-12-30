@@ -2403,7 +2403,10 @@ def _publish(registry, target: dict, annotations: list, extra: dict | None = Non
         return _outcome(SURVEY_FAILED, f"survey report {report_guid} is incomplete: its annotations {told}"
                         + (f" ({problem})" if problem else ""),
                         report_guid=report_guid, annotation_count=sent, **extra)
-    governance = "" if extra["ownership"] else " (Ownership was not recorded on the report)"
+    from resource_explorer.egeria_identity import ownership_words
+
+    owner_words = ownership_words(pub.get("governance") or {})
+    governance = f" ({owner_words} on the report)" if owner_words else ""
     # A QualityAnnotation's links to the columns and tables it describes (an element Egeria does not hold is said,
     # not an error): "linked to N of M elements".
     from resource_explorer.surveyors.database.egeria_database_surveyor import element_link_words

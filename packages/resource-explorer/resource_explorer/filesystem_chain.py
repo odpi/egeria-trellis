@@ -265,11 +265,14 @@ def _reused_row(registry, slug: str, what: str, words: str, by: str, chain: dict
 def _reuse(registry, target: dict, step: dict, chain: dict | None, by: str, not_re_led: str) -> tuple[bool, str]:
     """(done, why not): T71 S8f, a stage survey's walk or check step that uses the fresh stored walk or check instead of
     running. (True, "") when the step is done that way; (False, why) when it runs as before ("" for a step that never
-    could). `not_re_led` is why Resource Explorer does not walk here ("" when it does)."""
+    could). `not_re_led` is why Resource Explorer does not walk here ("" when it does). A step pressed on its own
+    (`target["step"]`) is not answered with what is already there: it runs (walk_reuse.runs_anew_alone)."""
     from resource_explorer import walk_reuse as wr
     from resource_explorer.filesystem_press import label as press_label
 
     slug = target["slug"]
+    if target.get("step") and target["step"] == step.get("id") and wr.runs_anew_alone(step["id"]):
+        return False, ""
     if step.get("kind") == "check":
         fr = wr.fresh_reach(registry, slug)
         if not fr["use"]:

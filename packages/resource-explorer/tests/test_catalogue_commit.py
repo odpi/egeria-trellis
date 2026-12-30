@@ -179,14 +179,15 @@ def test_owner_from_context_is_added_after_the_database_exists(world, fake):
     assert out["preview"]["manifest"]["owner"] == "erin"
 
 
-def test_owner_refused_by_eg_source_says_so_not_success(world, fake):
+def test_an_owner_already_in_egeria_is_kept_and_the_step_says_so(world, fake):
     world["registry"].save_context("database", "db", {"enrichment": {"owner": {"value": "erin", "author": ME}}})
-    fake.owner_policy = "refuse"
+    fake.owner_policy = "keep"
     choose(world, "sales", "catalogue")
     _, rec = press(world, fake, refresh=False)
-    assert step(rec, "owner")["detail"] == cc.OWNER_REFUSED
+    assert step(rec, "owner")["detail"] == "the owner already recorded in Egeria was kept · not changed to erin"
+    assert not fake.owners
     rows = [p for p in world["registry"].list_catalogue_commit_proofs("db") if p["proof"] == cc.P_OWNER]
-    assert rows[0]["detail"]["outcome"] == "refused"
+    assert rows[0]["detail"]["outcome"] == "kept"
 
 
 def test_no_owner_on_context_is_named_not_blocking(world, fake):
@@ -338,12 +339,29 @@ def test_header_marker_is_state_derived_never_a_constant(world, fake):
 def test_read_failure_changes_no_state_and_says_when(world, fake):
     choose(world, "sales", "catalogue")
     press(world, fake, refresh=False)
-    fake.fail["connector_status"] = "503 Egeria unreachable"     # F29: the read-back no longer lists every target
+    for op in ("connector_status", "read_element", "read_zones"):
+        fake.fail[op] = "503 Egeria unreachable"
     s = cc.read_back(world["registry"], fake, "db", ["sales"])
-    assert s["read_failed"] == 1
+    assert s["read_failed"] == 2 and s["daemon_unread"] == "503 Egeria unreachable"
     d = derived(world)
     assert d["schemas"]["sales"]["state"] == "attached_waiting"               # the last good proof stands
     assert "last read of Egeria failed" in d["header"]["text"] and "503 Egeria unreachable" in d["header"]["text"]
+
+
+def test_publish_by_someone_who_may_not_read_the_daemon_says_what_was_written(world, fake):
+    choose(world, "sales", "catalogue")
+    refused = "OPEN-METADATA-SECURITY-0006 User x is not authorized to issue a request to the daemon"
+    fake.fail["connector_status"] = refused
+    _, rec = press(world, fake, refresh=False)
+    rb = step(rec, "read_back")
+    assert rb["state"] == "done" and rec["state"] != "failed", rec
+    assert "attached 1 schema" in rb["detail"]
+    assert rb["detail"].endswith("the integration daemon's status could not be read") and refused in str(rb)
+    s = cc.read_back(world["registry"], fake, "db", ["sales"])
+    assert s["read_failed"] == 0 and s["attached_waiting"] == 1
+    assert "status could not be read" in cc.read_back_line(s, "attached 1 schema ✓")
+    d = derived(world)
+    assert d["schemas"]["sales"]["state"] == "attached_waiting" and "last read of Egeria failed" not in d["header"]["text"]
 
 
 def test_the_commit_survives_an_egeria_reset_by_recreating_from_the_scope(world, fake):
@@ -407,7 +425,8 @@ def test_leave_out_with_a_term_assignment_is_an_archive_through_the_delete_endpo
     # the delete endpoint's ARCHIVE form, per element, leaf first: tables, columns and the schema type are anchored to the
     # database, so archiving the schema NEVER cascades them (live read 2026-10-06)
     kinds = [t for _, t, f in fake.deleted_order]
-    assert {f for _, _, f in fake.deleted_order} == {"archive"} and kinds[-2:] == ["RelationalDBSchemaType", "DeployedDatabaseSchema"]
+    assert {f for _, _, f in fake.deleted_order} == {"archive"} and kinds[-1] == "DeployedDatabaseSchema" \
+        and "RelationalDBSchemaType" not in kinds                      # Egeria 6.4 takes the type with the schema
     assert kinds.index("RelationalTable") > kinds.index("RelationalColumn")
     assert all(e["archived"] for e in fake.elements.values() if e["qn"].startswith(sqn))
     # Egeria renamed it on archive: the original name reads absent even for lineage; the copy is under the new name
@@ -457,6 +476,36 @@ def test_no_gateway_means_couldn_t_check_never_nothing(world):
     choose(world, "sales", "leave_out")
     p = cc.build_preview(world["registry"], "db", view(world), None)
     assert p["leave_out"][0]["form"] == "cannot_check" and cc.CANT_CHECK in p["leave_out"][0]["text"]
+
+
+def test_a_leave_out_that_stopped_part_way_is_finished_without_sending_the_archived_parts_again(world, fake):
+    _catalogued(world, fake, "archive")
+    sqn = "PostgreSQL Relational Database Schema::host.docker.internal:5442::shop.archive"
+    parts = {g: e["type"] for g, e in fake.elements.items() if e["qn"].startswith(sqn + "::")}
+    parts.update({g: e["type"] for g, e in fake.elements.items() if e["qn"] == sqn + "_schemaType"})
+    done = [g for g, t in parts.items() if t in ("RelationalColumn", "RelationalTable")]
+    for g in done:
+        fake.archive(g)                                       # what the run before this one got to
+    choose(world, "archive", "leave_out")
+    out, rec = press(world, fake)
+    row = out["preview"]["leave_out"][0]
+    assert row["form"] == "archive" and f"{len(done)} parts already archived" in row["text"]
+    sent = [c[1] for c in fake.calls if c[0] == "delete_element"]
+    assert step(rec, "leave_outs")["state"] == "done"
+    types = {g for g, t in parts.items() if t == "RelationalDBSchemaType"}          # archived with the schema, not sent
+    assert set(sent) == {g for g in fake.elements if g in parts or fake.elements[g].get("original_qn") == sqn} - set(done) - types
+    assert sent[-1] not in parts and all(fake.elements[g]["archived"] for g in types)
+    assert derived(world)["schemas"]["archive"]["state"] == "archived"
+
+
+def test_a_schema_with_nothing_but_archived_parts_is_archived_not_deleted(world, fake):
+    _catalogued(world, fake, "archive")
+    sqn = "PostgreSQL Relational Database Schema::host.docker.internal:5442::shop.archive"
+    for g, e in list(fake.elements.items()):
+        if e["qn"].startswith(sqn) and e["qn"] != sqn:        # the schema type is `<schema>_schemaType`
+            fake.archive(g)
+    read = cc.read_hangs_off(fake, world["registry"].get_database("db"), "archive")
+    assert read["form"] == "archive" and read["delete_order"] == [] and read["already_archived"] > 0
 
 
 def test_a_leave_out_that_was_never_catalogued_removes_nothing(world, fake):
@@ -888,14 +937,34 @@ def test_gateway_creates_the_schema_from_the_template_by_guid_under_the_database
     assert body["parentGUID"] == "db-guid"
 
 
-def test_gateway_archive_is_the_delete_endpoint_with_lineage_flags_never_the_archive_endpoint(real):
+def test_gateway_archive_is_the_delete_endpoint_without_lineage_never_the_archive_endpoint(real):
     g, c = real
     g.delete_element("guid-1", gw.ARCHIVE, slug="db")
     args, kwargs = c["MetadataExpert"].delete_metadata_element.call_args
     assert args[0] == "guid-1" and args[1]["deleteMethod"] == "ARCHIVE"
-    assert args[1]["forLineage"] is True and args[1]["forDuplicateProcessing"] is True
+    assert args[1]["forLineage"] is False and args[1]["forDuplicateProcessing"] is True
     assert kwargs["cascade_delete"] is False
     c["MetadataExpert"].archive_metadata_element.assert_not_called()          # the /archive endpoint answers 500
+
+
+def test_a_schema_is_archived_after_its_tables_on_egeria_6_4(real):
+    """Egeria 6.4 refuses an archive while the element still has parts, and `forLineage` makes it count parts that
+    are archived already: leaf first has to be enough, with no cascade."""
+    g, c = real
+    parts, archived = {"column": [], "table": ["column"], "schema": ["table"]}, set()
+
+    def egeria(guid, body, cascade_delete):
+        assert cascade_delete is False and body["deleteMethod"] == "ARCHIVE"
+        left = [p for p in parts[guid] if body["forLineage"] or p not in archived]
+        if left:
+            raise RuntimeError(f"OMAG-GENERIC-HANDLERS-403-005 {guid} still has a dependent element {left[0]}")
+        archived.add(guid)
+    c["MetadataExpert"].delete_metadata_element.side_effect = egeria
+    with pytest.raises(gw.GatewayError, match="dependent element table"):
+        g.delete_element("schema", gw.ARCHIVE, slug="db")                 # a live part is still refused
+    for guid in ("column", "table", "schema"):
+        g.delete_element(guid, gw.ARCHIVE, slug="db")
+    assert archived == set(parts)
 
 
 def test_gateway_soft_delete_is_per_element_with_lineage_true_and_no_cascade(real):

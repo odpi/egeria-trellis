@@ -239,11 +239,11 @@ def _report_row_words(last: dict | None) -> dict:
     if kind == P_REPORT:
         return {"word": "published", "read_at": last["read_at"], "report_guid": last["element_guid"],
                 "reused": bool(d.get("reused")), "annotation_count": d.get("annotation_count"),
-                "annotations_in_egeria": d.get("annotations_in_egeria"),
+                "annotations_in_egeria": d.get("annotations_in_egeria"), "owner_words": d.get("owner_words", ""),
                 "sentence": "", "first": "", "surveyed_at": d.get("surveyed_at", "")}
     if kind == P_SENT:
         return {"word": "sent", "read_at": last["read_at"], "report_guid": last["element_guid"],
-                "annotation_count": d.get("annotation_count"),
+                "annotation_count": d.get("annotation_count"), "owner_words": d.get("owner_words", ""),
                 "sentence": d.get("note", ""), "first": d.get("note", ""), "surveyed_at": d.get("surveyed_at", "")}
     if kind == P_READ_FAILED:
         full = d.get("error", "")
@@ -451,7 +451,11 @@ def publish_snapshot(registry, slug: str, author: str, context: dict, snapshot) 
 
     asset_guid = registry.get_egeria_asset_guid(slug) or ""
     reused = bool(getattr(publisher, "report_reused", False))
+    # What happened to the repository's owner goes on the report's own proof row, so the page says it beside the
+    # report's result whichever press published it, and still says it after a reload.
+    owner_words = _owner_words(publisher, asset_guid)
     common = {"surveyed_at": surveyed_at, "annotation_count": len(result.annotations),
+              **({"owner_words": owner_words} if owner_words else {}),
               "steps": snapshot.step_count, "reused": reused, "project": project,
               # Brief F round 2: the outbox run of this report's annotations, so "confirmed" can tell rows still
               # being sent from a real difference (`confirmation`).
@@ -477,8 +481,18 @@ def publish_snapshot(registry, slug: str, author: str, context: dict, snapshot) 
                    detail={**common, "note": "sent · waiting for Egeria: the report is not in the asset's reports yet"})
     return {"ok": True, "stage": "", "report_guid": report_guid, "reused": reused, "surveyed_at": surveyed_at,
             "annotation_count": len(result.annotations), "asset_guid": asset_guid,
+            "owner_words": owner_words,
             "doc_sources_sent": docs_sent(),
             "read_back": read is not None and match_found(read, report_guid)}
+
+
+def _owner_words(publisher, asset_guid: str) -> str:
+    """What the press says about the repository's owner: '' when it was set as asked, or nothing was recorded."""
+    from resource_explorer.egeria_identity import ownership_words
+
+    recorded = getattr(publisher, "last_governance", None)
+    stamped = recorded.get(asset_guid) if isinstance(recorded, dict) else None
+    return ownership_words(stamped) if stamped else ""
 
 
 def match_found(read: list[dict], report_guid: str) -> bool:

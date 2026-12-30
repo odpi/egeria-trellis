@@ -1004,6 +1004,17 @@ def isolate_pgvector_schema(monkeypatch, isolate_database_url_settings, reset_ca
 # is NOT identity opt in to one of these, explicitly, per module or per test.
 
 @pytest.fixture
+def no_owner_recorded(monkeypatch):
+    """Egeria answers every element read of the Ownership writers with an element that has no owner, so an owner is
+    written (one already recorded is kept, and an unreadable one means none is written)."""
+    from types import SimpleNamespace
+
+    reader = SimpleNamespace(get_metadata_element_by_guid=lambda guid, *a, **k: {
+        "elementGUID": guid, "elementProperties": {"propertyValueMap": {}}})
+    monkeypatch.setattr("resource_explorer.egeria_identity._metadata_client", lambda identity=None: reader)
+
+
+@pytest.fixture
 def signed_in_caller():
     """A signed-in person with an Egeria token, as the web middleware would publish them."""
     from resource_explorer.a2a_auth import CallerIdentity, current_caller

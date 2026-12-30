@@ -58,7 +58,7 @@ def test_a_configured_draft_zone_is_exactly_that_one_zone(monkeypatch):
     assert ident.draft_zones() == [CONFIGURED]
 
 
-def test_stamp_published_sends_no_zone_membership_by_default(spy):
+def test_stamp_published_sends_no_zone_membership_by_default(spy, no_owner_recorded):
     out = ident.stamp_published("g1", "dan", client=spy)
     assert spy.zones == [], "an unzoned element must carry no ZoneMembership call at all"
     assert out["zones"] == [] and out["zone_membership"] is False

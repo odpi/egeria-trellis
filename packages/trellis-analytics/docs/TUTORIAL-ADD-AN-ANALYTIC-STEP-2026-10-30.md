@@ -68,7 +68,7 @@ cd packages/trellis-analytics/examples/steps/my_row_changes
 mv src/database_staleness src/my_row_changes
 ```
 
-Open `pyproject.toml` and change three things: the package name, and the two places that say `database_staleness`:
+Open `pyproject.toml` and change four things: the package name, the entry point, and the two paths under `tool.hatch`:
 
 ```toml
 [project]
@@ -76,10 +76,16 @@ name = "trellis-step-my-row-changes"
 
 [project.entry-points."pyegeria.analytics"]
 my_row_changes = "my_row_changes.manifest:MANIFEST"
+
+[tool.hatch.version]
+path = "src/my_row_changes/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/my_row_changes"]
 ```
 
-That last block is the entry point. It tells Resource Explorer, and the Egeria Portal, where to find your manifest
-once the package is installed. Nothing else announces your step: installing the package registers it. There is no
+Leave the other lines as they are. The second block is the entry point. It tells Resource Explorer, and the Egeria
+Portal, where to find your manifest once the package is installed. Nothing else announces your step: installing the package registers it. There is no
 environment variable to set and no list of modules to edit.
 
 (Older step packages say `trellis.analytics` here. pyegeria no longer reads that group: the alias was removed in
@@ -100,7 +106,7 @@ def run(inputs):
 
     if len(snapshots) < 2:
         # You could not look. Say so, and say why. Return NO numbers.
-        return [{"scope": inputs.slug, "state": "not_measured",
+        return [{"scope": inputs.slug, "state": "not_established",
                  "reason": "no earlier survey has counted rows for this database yet"}]
 
     latest, previous = snapshots[0], snapshots[1]
@@ -162,7 +168,7 @@ MANIFEST = StepManifest(
     declaration=Declaration(
         result_kind="measure",                   # one number per scope
         measures=[MeasureDeclaration(
-            name="rows_changed",
+            name="my_row_changes",                            # the step's own name: this is its one measure
             unit="rows changed since the previous survey",   # sentence 1
             as_of="asOf",                                     # sentence 2: the field holding the time
             value_field="rowsChanged")],
@@ -187,7 +193,7 @@ id. Find the one your measurement answers in `packages/resource-explorer/resourc
 uv run --with-editable . python -c "import my_row_changes.manifest"
 ```
 
-You will get a sentence, not a stack trace: *measure 'rows_changed' declares no unit: a number never travels without
+The message ends with a sentence that says what is wrong: *measure 'my_row_changes' declares no unit: a number never travels without
 its unit and its as-of.* That sentence is what anyone installing your package would see. Put the unit back.
 
 ## Step 5. Test it without Resource Explorer
@@ -196,7 +202,7 @@ Make a `tests` folder in your package (the example ships without one) and write 
 promised in step 1, each feeding `run` a fake `inputs` with hand-made snapshots:
 
 - two snapshots with a difference → *measured* results with the right numbers and the as-of;
-- fewer than two snapshots → *not_measured*, your sentence, and no numbers anywhere in the result;
+- fewer than two snapshots → *not_established*, your sentence, and no numbers anywhere in the result;
 - two identical snapshots → *nothing_found*.
 
 Run them:
@@ -208,22 +214,25 @@ uv run --with-editable . pytest tests
 Then let the library check your manifest the way Resource Explorer will:
 
 ```bash
-uv run --package trellis-analytics pytest packages/trellis-analytics/tests -k declaration
+uv run --with-editable . python -W ignore -c "from trellis_analytics.discovery import discover; print(discover()['my_row_changes'].name)"
 ```
+
+It prints `my_row_changes`. If the manifest is refused, you get the reason instead.
 
 ## Step 6. Install it and start Resource Explorer
 
-Install your package into the environment Resource Explorer runs from:
+Go back to the root of the `trellis` checkout, and install your package into the environment Resource Explorer runs from:
 
 ```bash
 uv pip install -e packages/trellis-analytics/examples/steps/my_row_changes
 ```
 
-Start Resource Explorer (or ask the operator to restart the shared one) and look at the first lines of its log.
-You are looking for a line like:
+Start Resource Explorer (or ask the operator to restart the shared one). Your step's card is in step 7. If Resource
+Explorer's worker runs with `RE_ENGINE_HOST_ENABLED=true` (it is off by default), the start of the worker's log also has
+a line like:
 
 ```
-library steps 10: … my_row_changes …
+library steps · Egeria host: … my_row_changes … (none missing) · Files host: …
 ```
 
 If your step is named with a reason instead, for example *declares request type 're-schema-inventory', which belongs

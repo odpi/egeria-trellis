@@ -101,7 +101,6 @@ WAIT = "wait or cancel"
 #: for about 1.5 s while an action runs), holds it: a leave-out never deletes under an unstated action.
 FINISHED_ACTIVITY = frozenset({"COMPLETED", "FAILED", "CANCELLED", "INVALID"})
 WORKER_WORDS = "waiting for a worker"
-OWNER_REFUSED = "owner set by Egeria's source · can't change from RE"
 OWNER_NOT_DECLARED = "owner, not declared on Context"
 OWNER_INTERIM = "owner, interim on Context"
 OWNER_UNSIGNED = "owner, not signed on Context"
@@ -125,6 +124,40 @@ def owner_to_publish(registry, slug: str) -> tuple[str, str]:
     if not (fact.get("author") or "").strip():
         return "", OWNER_UNSIGNED
     return value, ""
+
+
+def owner_written(registry, slug: str, element_guid: str) -> dict | None:
+    """The Ownership RE last recorded writing on this database element, or None."""
+    rows = [p for p in registry.list_catalogue_commit_proofs(slug) if p["element_guid"] == element_guid]
+    return (_latest(rows, (P_OWNER_WRITTEN,)) or {}).get("detail")
+
+
+def owner_written_by(registry, slug: str, element_guid: str) -> str:
+    """Who published when RE last recorded writing this element's owner, or ''."""
+    rows = [p for p in registry.list_catalogue_commit_proofs(slug) if p["element_guid"] == element_guid]
+    row = _latest(rows, (P_OWNER_WRITTEN,)) or {}
+    if row.get("recorded_by"):
+        return str(row["recorded_by"])
+    if not row.get("curation_id"):
+        return ""
+    from resource_explorer.curate_plan import Curations       # a row from before `recorded_by` was kept on it
+
+    return str((Curations(registry).get(row["curation_id"]) or {}).get("author") or "")
+
+
+def _record_owner_written(registry, slug: str, element_guid: str, curation_id: str, by: str = ""):
+    """The `wrote` of `gateway.set_owner`: keeps what RE wrote, so a later owner from Context may replace it (and only
+    it). Egeria already has the owner by then: a row that cannot be kept means that owner is kept next time."""
+    def record(written: dict) -> None:
+        try:
+            _proof(registry, slug, P_OWNER_WRITTEN, node_kind="database", element_guid=element_guid,
+                   curation_id=curation_id, recorded_by=by, detail=written)
+        except Exception as exc:  # noqa: BLE001 - the write itself landed; the safe direction is to keep the owner
+            log.warning("could not record the owner written on %s; a later one will not replace it: %s",
+                        element_guid, exc)
+    return record
+
+
 NO_SCOPE_SENTENCE = "no scope declared · nothing published"
 NOT_COMMITTED_HEADER = "Saved in Resource Explorer · not yet published to Egeria"
 
@@ -136,6 +169,7 @@ P_ZONES_READ = "zones_read"           # what Egeria says the element's zones are
 P_ATTACH_REQUESTED = "attach_requested"   # Egeria's attach action was initiated (its engine action guid is kept)
 P_SURVEY_RESULT = "survey_result"     # a settled native survey: a report with annotations, or a failed action
 P_OWNER = "owner_result"
+P_OWNER_WRITTEN = "owner_written"     # the Ownership RE itself wrote on the element, exactly as sent
 P_REPORT = "report_published"
 P_TARGET = "target_attached"
 P_ELEMENTS = "elements_read_back"
@@ -499,7 +533,11 @@ def read_hangs_off(gateway: CatalogueGateway, db_entity, schema: str) -> dict:
     "error"}` when any read failed. A failed read is never reported as "nothing hangs off it".
 
     A schema with CATALOGED CONTENT (tables read back) always archives: deleting the schema element never cascades its
-    tables, columns or schema type (they are anchored to the database), so the form is not decided by relationships alone."""
+    tables, columns or schema type (they are anchored to the database), so the form is not decided by relationships alone.
+
+    A part that is ARCHIVED already (a table dropped from the database, or a leave-out that stopped part way) is not in
+    `delete_order`: Egeria 6.4 answers that it isn't visible. `already_archived` counts them, and a schema that has any
+    is archived too, never deleted under them."""
     qn = schema_qn(db_entity, schema)
     cache: dict[str, list] = {}
 
@@ -513,12 +551,19 @@ def read_hangs_off(gateway: CatalogueGateway, db_entity, schema: str) -> dict:
             return {"state": "absent"}
         walked = _walk_schema(gateway, el.guid, rels_of)
         under = gateway.elements_under(qn + "::")
+        # Both reads say it: the schema type's name does not start with the schema's, so only the walk finds it.
+        archived = {u.guid for u in under if u.archived} | {r.other_guid for r in rels_of(el.guid) if r.other_archived} \
+            | {r.other_guid for kind in ("schema_types", "tables") for g, _, _ in walked[kind]
+               for r in rels_of(g) if r.other_archived}
+        archived &= {u.guid for u in under} | {g for kind in walked.values() for g, _, _ in kind}      # parts only
         members: dict[str, tuple] = {}
         for kind in ("columns", "tables", "schema_types"):
             for g, t, n in walked[kind]:
-                members[g] = (g, t, n)
+                if g not in archived:
+                    members[g] = (g, t, n)
         for u in under:
-            members.setdefault(u.guid, (u.guid, u.type_name, u.qualified_name))
+            if not u.archived:
+                members.setdefault(u.guid, (u.guid, u.type_name, u.qualified_name))
         for g in members:
             rels_of(g)
         rels = [rels_of(el.guid)] + [cache[g] for g in members]
@@ -536,16 +581,26 @@ def read_hangs_off(gateway: CatalogueGateway, db_entity, schema: str) -> dict:
     # the schema type, then the schema (the caller deletes the schema last)
     rank = {"RelationalColumn": 0, "RelationalTable": 1, "RelationalDBSchemaType": 3}
     order = sorted(members.values(), key=lambda m: (rank.get(m[1], 2), -(m[2] or "").count("::")))
-    return {"state": "read", "form": ARCHIVE if h["total"] else SOFT_DELETE, "hangs_off": h,
+    if archived:
+        n = len(archived)
+        h["words"] = " · ".join(([h["words"]] if h["words"] else []) + [f"{n} part{'' if n == 1 else 's'} already archived"])
+    return {"state": "read", "form": ARCHIVE if h["total"] or archived else SOFT_DELETE, "hangs_off": h,
+            "already_archived": len(archived),
             "element_guid": el.guid, "checked": 1 + len(members), "in_use": running_actions(rels),
             "delete_order": order, "content": content}
 
 
-def leave_out_walk(read: dict, qualified_name: str) -> list[tuple[str, str, str]]:
+def leave_out_walk(read: dict, qualified_name: str, form: str = "") -> list[tuple[str, str, str]]:
     """THE list a leave-out sends, in send order: `read_hangs_off`'s `delete_order` (leaf first), then the schema.
+    An archive (`form`, else the read's own) sends the schema type AFTER the schema: Egeria 6.4 reads the type to check
+    that the schema has no tables left, and an archived type is not visible to it (`validateEmptyDatabaseSchema`).
     `apply_leave_out` walks it and the preview counts it (`archive_plan`): one source, so what the person is shown
     before pressing is what the press would take."""
-    return list(read["delete_order"]) + [(read["element_guid"], "DeployedDatabaseSchema", qualified_name)]
+    schema = [(read["element_guid"], "DeployedDatabaseSchema", qualified_name)]
+    if (form or read.get("form")) != ARCHIVE:
+        return list(read["delete_order"]) + schema
+    types = [m for m in read["delete_order"] if m[1] == "RelationalDBSchemaType"]
+    return [m for m in read["delete_order"] if m not in types] + schema + types
 
 
 def plan_guids(walk: list[tuple[str, str, str]]) -> list[str]:
@@ -711,7 +766,8 @@ def _schema_state(rows: list[dict], ob: dict | None, effective: str | None, conn
         if attempt is not None:
             # Egeria accepted archive calls for this leave-out (ruling 2, 2026-10-25): the words are its rows', never
             # "failed · not sent". All accepted is archived; a walk Egeria stopped part-way stays failed.
-            return {"state": "archived" if attempt["accepted"] == attempt["planned"] else "failed",
+            return {"state": "failed" if attempt["accepted"] < attempt["planned"] else
+                    "not_confirmed" if attempt["unsent"] else "archived",
                     "words": _archive_words(attempt, ob.get("last_error") or ""),
                     "second": f"step: {step} · outbox #{ob['id']} · each accepted archive has its proof row",
                     "proof": {"kind": P_ELEMENT_ARCHIVED, "outbox_id": ob["id"], "status": status}}
@@ -878,7 +934,7 @@ def derive_commit_state(registry, slug: str, view: dict, now: datetime | None = 
                           "second": f"schema read back {_stamp(el['read_at'])}; this table was not under it"}
                 if t.get("effective") == LEAVE_OUT:
                     ts["second"] = WHOLE_SCHEMAS_LINE
-            elif st["state"] in ("attached_waiting", "queued", "sent", "failed", "deleted", "archived", "restored", "reset"):
+            elif st["state"] in ("attached_waiting", "queued", "sent", "failed", "deleted", "archived", "not_confirmed", "restored", "reset"):
                 ts = {"state": "follows_schema", "words": f"as its schema: {'deleted in Egeria' if st['state'] == 'deleted' else pre_reset_words(reset["read_at"]) if st['state'] == 'reset' else st['state'].replace('_', ' ')}",
                       "second": WHOLE_SCHEMAS_LINE if t.get("effective") == LEAVE_OUT else ""}
             else:
@@ -1511,7 +1567,7 @@ def build_preview(registry, slug: str, view: dict, gateway: CatalogueGateway | N
                      "words, not retried (unverified for a second commit). "
                      if zones else
                      "RE writes no ZoneMembership: zones left to Egeria (EXPLORER_PUBLISH_ZONES is not configured). ")
-                  + (f"Owner from Context: {owner}." if owner else f"Not carried: {owner_held}."))},
+                  + (f"Owner from Context: {owner}. An owner set in Egeria is kept." if owner else f"Not carried: {owner_held}."))},
         {"id": "cataloguer_creates", "mechanism": 2,
          "text": (f"Egeria's cataloger creates tables and columns for {len(attach)} schema target"
                   f"{'s' if len(attach) != 1 else ''} ({n_new} to attach now). Each is a schema-kind target, "
@@ -1793,7 +1849,7 @@ def _send_destructive(registry, gateway, op: str, *, slug: str, schema: str, ele
     with `SURVEY_REPORT_REFUSED` whatever scope or override is set (architect ruling 2026-10-23)."""
     method = "remove_catalog_target" if op == "remove_catalog_target" else ("ARCHIVE" if form == ARCHIVE else "SOFT_DELETE")
     flags = ({"forLineage": True, "forDuplicateProcessing": True} if method == "remove_catalog_target" else
-             {"deleteMethod": method, "forLineage": True, "forDuplicateProcessing": True, "cascade_delete": False})
+             {**gw.delete_flags(method), "cascade_delete": False})
     who = f"curation={curation_id or '-'} outbox={outbox_id if outbox_id is not None else '-'}"
     what = (f"{method} element={element_guid} type={typ or 'unknown'} schema={schema}"
             + (f" relationship={relationship_guid}" if relationship_guid else "") + f" flags={flags} {who}")
@@ -1982,6 +2038,9 @@ def apply_attach(registry, gateway: CatalogueGateway, payload: dict, *, outbox_i
     else:
         guid = el.guid
         requester_note = ""
+        login_note = gateway.add_owner_login(guid)      # an owner RE wrote without a login gets it now
+        if login_note:
+            log.info("catalog: schema %s (%s): %s", schema, guid, login_note)
     # THE GUARD: read the targets FIRST. A target for this schema (`_targets_for`) means it is
     # attached: no initiation, no add_catalog_target. Egeria creates ANOTHER CatalogTarget on every
     # initiation (9 targets for 3 schemas in rehearsal 2), so nothing below runs when one is there.
@@ -2066,10 +2125,13 @@ def _schema_restored(registry, slug: str, schema: str) -> bool:
 
 
 def element_archived_words(detail: dict) -> str:
-    """An archived element's words, from its newest `element_archived` row (ruling 1, 2026-10-25)."""
+    """An archived element's words, from its newest `element_archived` row (ruling 1, 2026-10-25). One RE sent no
+    request for (`not_sent`, a schema's type) is not called archived until Egeria shows it."""
     rb = (detail or {}).get("read_back")
     if rb == RB_CONFIRMED:
         return "archived · confirmed"
+    if (detail or {}).get("not_sent"):
+        return f"not confirmed · {(detail or {}).get('reason') or 'could not be read'}"
     if rb == RB_FAILED:
         return f"archived · read-back failed: {(detail or {}).get('reason') or 'reason not stated'}"
     return "archived · read-back pending"
@@ -2090,12 +2152,15 @@ class ArchiveReadBackFailed(GatewayError):
 
 def _element_archived(registry, slug: str, schema: str, guid: str, typ: str, qualified_name: str, read_back: str, *,
                       name: str, planned: int, curation_id: str, outbox_id: int | None, by: str,
-                      reason: str = "") -> None:
+                      reason: str = "", not_sent: bool = False) -> None:
     detail = {"read_back": read_back, "type": typ, "name": name, "planned": planned,
-              **({"reason": reason} if reason else {})}
+              **({"reason": reason} if reason else {}), **({"not_sent": True} if not_sent else {})}
     _proof(registry, slug, P_ELEMENT_ARCHIVED, schema=schema, element_guid=guid, qualified_name=qualified_name,
            curation_id=curation_id, outbox_id=outbox_id, recorded_by=by,
            detail={**detail, "words": element_archived_words(detail)})
+
+
+STILL_LIVE = "still readable under its own name"
 
 
 def _archive_seen(gateway: CatalogueGateway, qualified_name: str, guid: str, typ: str) -> str:
@@ -2105,7 +2170,7 @@ def _archive_seen(gateway: CatalogueGateway, qualified_name: str, guid: str, typ
     if not qualified_name:
         return "no qualified name to read it back by"
     if gateway.read_element(qualified_name) is not None:
-        return "still readable under its own name"
+        return STILL_LIVE
     if _archived_copy(gateway, qualified_name, guid, typ) is None:
         return "no archived copy under its archived name"
     return ""
@@ -2114,7 +2179,7 @@ def _archive_seen(gateway: CatalogueGateway, qualified_name: str, guid: str, typ
 def archive_attempt(proofs: list[dict], schema: str, outbox_id: int | None) -> dict | None:
     """One leave-out's archive, from its `element_archived` rows (one outbox row's): None when Egeria accepted no
     call for it. `accepted` counts the elements with a row, `planned` the walk; `elements` is each element's newest
-    row, in the order the calls were accepted."""
+    row, in the order the calls were accepted. `unsent` are those RE sent nothing for and Egeria has not shown archived."""
     rows = [p for p in proofs if p["proof"] == P_ELEMENT_ARCHIVED and p["schema_name"] == schema
             and p.get("outbox_id") == outbox_id]
     if not rows:
@@ -2125,7 +2190,8 @@ def archive_attempt(proofs: list[dict], schema: str, outbox_id: int | None) -> d
     els = list(newest.values())
     planned = max(int((r["detail"] or {}).get("planned") or 0) for r in rows)
     by_state = {k: [r for r in els if (r["detail"] or {}).get("read_back") == k] for k in (RB_PENDING, RB_CONFIRMED, RB_FAILED)}
-    return {"accepted": len(els), "planned": planned or len(els), "elements": els, **by_state}
+    return {"accepted": len(els), "planned": planned or len(els), "elements": els, **by_state,
+            "unsent": [r for r in els if (r["detail"] or {}).get("not_sent") and r not in by_state[RB_CONFIRMED]]}
 
 
 def apply_leave_out(registry, gateway: CatalogueGateway, payload: dict, *, outbox_id: int | None = None) -> str:
@@ -2139,8 +2205,7 @@ def apply_leave_out(registry, gateway: CatalogueGateway, payload: dict, *, outbo
     at all is refused with "the plan changed · preview again" and nothing is sent.
     A restored schema passes no lifted scope; a walk holding a SurveyReport is
     refused whole. Both forms send one call per element, leaf first (columns,
-    tables, the connection graph, the schema type, then the schema), `forLineage`
-    true, never a cascade: an archive archives each element leaf-first."""
+    tables, the connection graph, then the schema and its type: `leave_out_walk`), never a cascade: an archive archives each element leaf-first."""
     slug, schema = payload["slug"], payload["schema"]
     e = _entity(registry, slug)
     qn = schema_qn(e, schema)
@@ -2176,9 +2241,9 @@ def apply_leave_out(registry, gateway: CatalogueGateway, payload: dict, *, outbo
             raise GatewayError(f"{schema}: {CANT_CHECK}: {read['error']}")
         if read.get("in_use"):
             raise GatewayError(in_use_text(schema, read["in_use"]))
-        walk = leave_out_walk(read, qn) if read["state"] == "read" else []
         # The SAFER form wins: if the preview said soft delete and something now hangs off the schema, it archives.
         form = ARCHIVE if ARCHIVE in (payload.get("form"), read.get("form")) else SOFT_DELETE
+        walk = leave_out_walk(read, qn, form) if read["state"] == "read" else []
         scope = gw.LEAVE_OUT_ARCHIVE if form == ARCHIVE and not restored else ""
         if gw.issue_117_blocked(slug, scope=scope):
             refuse_117()                                  # the soft delete keeps the block; nothing is detached
@@ -2216,6 +2281,20 @@ def apply_leave_out(registry, gateway: CatalogueGateway, payload: dict, *, outbo
         # found by that name. A lookup that cannot be made raises, never "absent".
         archived = gateway.archived_siblings(qn)
         if archived:
+            types = _archived_schemas_types(gateway, schema, archived[0].guid)
+            live = [t for t in types if not t[3]]
+            if live and not {t[0] for t in live} <= set(payload.get("plan_guids") or []):
+                raise GatewayError(f"{schema}: {PLAN_CHANGED}")
+            if live:
+                walk = [(archived[0].guid, "DeployedDatabaseSchema", qn)] + [t[:3] for t in types]
+                rb = dict(planned=len(walk), curation_id=cid, outbox_id=outbox_id, by=by)
+                _element_archived(registry, slug, schema, walk[0][0], walk[0][1], qn, RB_PENDING, name=schema, **rb)
+                for t in walk[1:]:
+                    _archive_type_if_live(registry, gateway, t, qn, rb, slug=slug, schema=schema, form=ARCHIVE,
+                                          curation_id=cid, outbox_id=outbox_id, by=by,
+                                          scope="" if restored else gw.LEAVE_OUT_ARCHIVE)
+                return _read_back_archive(registry, gateway, slug, schema, qn, archived[0].guid, walk, rb,
+                                          detail={"form": ARCHIVE, "note": "the schema was archived already"})
             _proof(registry, slug, P_ARCHIVED, schema=schema, element_guid=archived[0].guid, qualified_name=qn,
                    curation_id=cid, outbox_id=outbox_id,
                    detail={"note": "already archived when read", "archived_qualified_name": archived[0].qualified_name,
@@ -2224,14 +2303,16 @@ def apply_leave_out(registry, gateway: CatalogueGateway, payload: dict, *, outbo
         _proof(registry, slug, P_REMOVED, schema=schema, qualified_name=qn, curation_id=cid, outbox_id=outbox_id,
                detail={"form": "absent", "note": "no schema element in Egeria when read"})
         return ""
-    # Every element by GUID, leaf first (columns, tables, the template's connection graph, the schema type), then the
-    # schema: tables, columns and the schema type are anchored to the database, so deleting the schema never cascades
+    # Every element by GUID, in `leave_out_walk`'s order: tables, columns and the schema type are anchored to the database, so deleting the schema never cascades
     # them. Each is read back; the schema's own read-back is the proof row. `walk` is the list read above, before the
     # detach, and equal to the GUID set the preview counted.
     order = walk[:-1]
     send = dict(slug=slug, schema=schema, form=form, curation_id=cid, outbox_id=outbox_id, by=by, scope=scope)
     rb = dict(planned=len(walk), curation_id=cid, outbox_id=outbox_id, by=by)
     for g, typ, mqn in walk:
+        if form == ARCHIVE and typ == "RelationalDBSchemaType":      # the schema went before it (`leave_out_walk`)
+            _archive_type_if_live(registry, gateway, (g, typ, mqn), qn, rb, **send)
+            continue
         _send_destructive(registry, gateway, "delete", element_guid=g, typ=typ, qualified_name=mqn or "", **send)
         if form == ARCHIVE:
             # Ruling (1) 2026-10-25: the row the moment Egeria accepts the call, before any read-back.
@@ -2253,6 +2334,47 @@ def apply_leave_out(registry, gateway: CatalogueGateway, payload: dict, *, outbo
     return guid
 
 
+def _archived_schemas_types(gateway: CatalogueGateway, schema: str, guid: str) -> list[tuple[str, str, str, bool]]:
+    """(guid, type, name before any archive, archived?) of the schema types an ARCHIVED schema still points to."""
+    try:
+        rels = gateway.relationships(guid)
+    except GatewayError as exc:
+        raise GatewayError(f"{schema}: archived in Egeria already, but whether its type is could not be read: {exc}") from exc
+    return [(r.other_guid, "RelationalDBSchemaType", (r.other_qualified_name or "").split(gw.ARCHIVED_ON)[0],
+             r.other_archived) for r in rels if r.type_name == "Schema" and r.other_guid]
+
+
+def _archive_type_if_live(registry, gateway: CatalogueGateway, member: tuple[str, str, str], qn: str, rb: dict, *,
+                          slug: str, schema: str, **send) -> None:
+    """A schema's type, after the schema is archived. Egeria 6.4 archives it with its schema and refuses a second
+    request for it (`archiveBeanInRepository` takes the parts anchored under the element, egeria 2038a6b371); an older
+    one leaves it live. So it is read first and a request goes only for one that is still live. A read that gives no
+    answer sends nothing and leaves a `not_sent` row: neither archived nor failed until a read-back shows it."""
+    g, typ, mqn = member
+    seen, reason, sent = RB_PENDING, "", False
+    try:
+        reason = _archive_seen(gateway, mqn or "", g, typ)
+    except Exception as exc:                              # not an answer: `_read_back_archive` reads it again
+        log.warning("leave-out %s/%s: the type %s could not be read after its schema was archived: %s", slug, schema, g, exc)
+    else:
+        if reason == STILL_LIVE:
+            _send_destructive(registry, gateway, "delete", slug=slug, schema=schema, element_guid=g, typ=typ,
+                              qualified_name=mqn or "", **send)
+            sent, reason = True, ""
+        elif reason:
+            seen = RB_FAILED
+        else:
+            seen = RB_CONFIRMED
+    _element_archived(registry, slug, schema, g, typ, mqn or "", seen, name=member_name(mqn or g, qn, schema),
+                      reason=reason, not_sent=not sent, **rb)
+
+
+def _not_sent(registry, slug: str, schema: str, outbox_id: int | None) -> set[str]:
+    """GUIDs of the elements this leave-out sent no request for."""
+    a = archive_attempt(registry.list_catalogue_commit_proofs(slug), schema, outbox_id)
+    return {r["element_guid"] for r in (a or {}).get("elements", []) if (r["detail"] or {}).get("not_sent")}
+
+
 def _read_back_archive(registry, gateway: CatalogueGateway, slug: str, schema: str, qn: str, guid: str,
                        walk: list[tuple[str, str, str]], rb: dict, *, detail: dict) -> str:
     """Read back every element whose archive Egeria accepted, in walk order, and move its row: confirmed, or
@@ -2260,6 +2382,7 @@ def _read_back_archive(registry, gateway: CatalogueGateway, slug: str, schema: s
     writes the schema's `archived` row; anything else raises `ArchiveReadBackFailed` naming the first element
     not confirmed (the outbox keeps the "not retried: destructive write" guard)."""
     failed: tuple[str, str] | None = None
+    unsent = _not_sent(registry, slug, schema, rb["outbox_id"])
     for g, typ, mqn in walk:
         name = member_name(mqn or g, qn, schema)
         try:
@@ -2268,7 +2391,7 @@ def _read_back_archive(registry, gateway: CatalogueGateway, slug: str, schema: s
             said = egeria_first_sentence(" ".join(str(exc).split()) or type(exc).__name__)[0]
             raise ArchiveReadBackFailed(f"{schema}: read-back failed on {name}: {said}") from exc
         _element_archived(registry, slug, schema, g, typ, mqn or "", RB_FAILED if reason else RB_CONFIRMED,
-                          name=name, reason=reason, **rb)
+                          name=name, reason=reason, not_sent=g in unsent, **rb)
         if reason and failed is None:
             failed = (name, reason)
     if failed is not None:
@@ -2336,21 +2459,22 @@ def read_back(registry, gateway: CatalogueGateway, slug: str, schemas: list[str]
     becomes `catalogued`: elements found under it by qualified name.
 
     A failed read writes a `read_failed` row and changes no state, so "Egeria
-    could not be read just now" never poses as a state of any schema."""
+    could not be read just now" never poses as a state of any schema.
+
+    The integration daemon's status is not one of those reads: a person may be allowed to read what was written and
+    not the daemon. When it can't be read, `daemon_unread` says why and the schemas are read as usual."""
     e = _entity(registry, slug)
-    summary = {"catalogued": 0, "attached_waiting": 0, "read_failed": 0, "schemas": {}, "errors": []}
+    summary = {"catalogued": 0, "attached_waiting": 0, "read_failed": 0, "schemas": {}, "errors": [], "daemon_unread": ""}
     started = time.perf_counter()
     # F29 (2026-10-30): this used to list EVERY target of the JDBC cataloguer first (73 on the coco box: 21.8 s, then
     # a 30 s timeout twice), and the list was never used: each schema's own CatalogTarget is read from its own
     # relationships below. Only the connector's status is read here.
+    status = None
     try:
         status = gateway.connector_status()
     except GatewayError as exc:
-        _proof(registry, slug, P_READ_FAILED, node_kind="database", curation_id=curation_id,
-               detail={"error": str(exc), "what": "the cataloguer's connector"})
-        summary["read_failed"] += 1
-        summary["errors"].append(f"the cataloger's connector: {exc}")
-        return summary
+        log.warning("read-back of %s: the integration daemon's status could not be read: %s", slug, exc)
+        summary["daemon_unread"] = str(exc) or type(exc).__name__
     if status is not None:
         _proof(registry, slug, P_CONNECTOR, node_kind="database", curation_id=curation_id,
                detail={"last_refresh_time": status.last_refresh_time, "status": status.status,
@@ -2401,6 +2525,12 @@ def read_back(registry, gateway: CatalogueGateway, slug: str, schemas: list[str]
     return summary
 
 
+def daemon_unread_words(summary: dict) -> str:
+    """What is added to a read-back that could not read the daemon's status, or "". Egeria's own words go in the
+    step's details."""
+    return " · the integration daemon's status could not be read" if summary.get("daemon_unread") else ""
+
+
 def read_back_line(summary: dict, chips_words: str) -> str:
     """F28: what a read-back says on the button's status line. A read that failed says it could not read, with
     Egeria's words, and that nothing changed: never the counts first, because "cataloged by Egeria 0" after a failed
@@ -2412,7 +2542,7 @@ def read_back_line(summary: dict, chips_words: str) -> str:
         more = f" · {n - 1} more read{'' if n - 1 == 1 else 's'} failed" if n > 1 else ""
         return f"could not read Egeria · {first}{more} · nothing changed: the counts are from the last read that worked"
     tail = f" · {n} read{'' if n == 1 else 's'} failed: {'; '.join(errors)}" if n else ""
-    return f"read back: {chips_words or 'nothing read back from Egeria'}{tail}"
+    return f"read back: {chips_words or 'nothing read back from Egeria'}{tail}{daemon_unread_words(summary)}"
 
 
 def reread_archives(registry, gateway: CatalogueGateway, slug: str, summary: dict, *, by: str = "") -> None:
@@ -2449,7 +2579,8 @@ def reread_archives(registry, gateway: CatalogueGateway, slug: str, summary: dic
                 all_seen = False
                 break
             _element_archived(registry, slug, schema, el["element_guid"], d.get("type") or "", el["qualified_name"] or "",
-                              RB_FAILED if reason else RB_CONFIRMED, name=d.get("name") or "", reason=reason, **rb)
+                              RB_FAILED if reason else RB_CONFIRMED, name=d.get("name") or "", reason=reason,
+                              not_sent=bool(d.get("not_sent")), **rb)
             all_seen = all_seen and not reason
         if all_seen:
             own = next((el for el in a["elements"] if (el["detail"] or {}).get("type") == "DeployedDatabaseSchema"), None)
@@ -2808,7 +2939,8 @@ def _archive_words(attempt: dict, last_error: str = "") -> str:
     """Ruling (2) 2026-10-25, from one leave-out's `element_archived` rows: "archived in Egeria (14 of 14 accepted) ·
     read-back failed on <element>: <reason> · do not press again · Refresh re-reads". The element is the first not
     confirmed; a pending one (its read raised) takes the reason the run recorded on its outbox row."""
-    head = f"archived in Egeria ({attempt['accepted']} of {attempt['planned']} accepted)"
+    unsent = {r["element_guid"] for r in attempt["unsent"]}
+    head = f"archived in Egeria ({attempt['accepted'] - len(unsent)} of {attempt['planned']} accepted)"
     if attempt["accepted"] < attempt["planned"]:
         # a call Egeria did not accept stopped the walk: what it said is the outbox row's (never "not sent")
         said = egeria_first_sentence(_unguarded(last_error))[0]
@@ -2821,6 +2953,9 @@ def _archive_words(attempt: dict, last_error: str = "") -> str:
         name, reason = d.get("name") or first["element_guid"], d.get("reason") or "reason not stated"
     else:
         name, reason = _failed_on(last_error, first)
+    if first["element_guid"] in unsent:
+        said = "is still live" if reason == STILL_LIVE else f"could not be confirmed as archived: {reason}"
+        return f"{head} · the schema's type {said} · {DO_NOT_PRESS}"
     return f"{head} · read-back failed on {name}: {reason} · {DO_NOT_PRESS}"
 
 
@@ -3245,9 +3380,19 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
         # the returned GUID reads back with exactly that name. Should the publish hand back an element
         # under another name (a race, or a lookup that landed elsewhere), that one is never stamped,
         # and the step says so.
-        notes = []
+        notes, login_notes = [], []
         for which, guid_, owner_ in (("server", pub.server_guid, behalf.owner),
                                      ("database", db_guid, "" if declared else behalf.owner)):
+            if guid_ and existed[which] and not (which == "database" and declared):
+                # It was there before: an owner RE wrote without a login gets it now (the owner step below does it
+                # for a database whose Context has an owner to publish).
+                is_db = which == "database"
+                said = gateway.add_owner_login(
+                    guid_, ours=owner_written(registry, slug, guid_) if is_db else None,
+                    ours_by=owner_written_by(registry, slug, guid_) if is_db else "",
+                    wrote=_record_owner_written(registry, slug, guid_, curation_id, author) if is_db else None)
+                if said:
+                    login_notes.append(f"{which}: {said}")
             if not guid_ or existed[which]:
                 continue
             try:
@@ -3258,7 +3403,10 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
             if got != expected[which]:
                 notes.append(f"adopted an element for a different host ({got}); requester not recorded")
                 continue
-            note = gateway.mark_on_behalf(guid_, behalf.requester, owner_)
+            note = gateway.mark_on_behalf(
+                guid_, behalf.requester, owner_,
+                wrote=(_record_owner_written(registry, slug, db_guid, curation_id, behalf.requester)
+                       if which == "database" else None))
             if note:
                 notes.append(note)
         # The database is related to its server's DatabaseManager (CapabilityAssetUse, OWNS), read first: the
@@ -3275,7 +3423,7 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
                        "server_link": {"outcome": server_link.outcome, "words": server_link.words,
                                        "capability_guid": server_link.capability_guid}})
         done = (f"server {pub.server_guid[:8]} · database {db_guid[:8]} · descriptions supplied"
-                f" · {server_link.words} · {version_words}")
+                f" · {server_link.words} · {version_words}" + "".join(f" · {n}" for n in login_notes))
         if pub.created_without_login:
             from resource_explorer.surveyors.database.hybrid_database_surveyor import NO_STORED_LOGIN
 
@@ -3296,16 +3444,24 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
     else:
         failed_text = ""
         try:
-            outcome, detail = gateway.set_owner(db_guid, owner)
+            from resource_explorer.egeria_clients import current_principal
+            from resource_explorer.egeria_identity import on_behalf_of
+
+            publisher = on_behalf_of(current_principal()).requester
+            outcome, detail = gateway.set_owner(
+                db_guid, owner, publisher=publisher, ours=owner_written(registry, slug, db_guid),
+                wrote=_record_owner_written(registry, slug, db_guid, curation_id, publisher))
         except Exception as exc:
             outcome, detail, failed_text = "failed", "", str(exc) or type(exc).__name__
-        if outcome in ("set", "already", "refused"):
+        if outcome in ("set", "already", "kept"):      # kept: Egeria already records an owner, left as it is
             _proof(registry, slug, P_OWNER, node_kind="database", element_guid=db_guid, curation_id=curation_id,
                    detail={"outcome": outcome, "owner": owner, "egeria_said": detail})
         if outcome == "failed":
             _fail_step(cur, curation_id, "owner", failed_text)
+        elif outcome == "no_login":
+            cur.set_step(curation_id, "owner", "skipped", detail)
         else:
-            cur.set_step(curation_id, "owner", "done", OWNER_REFUSED if outcome == "refused" else f"{detail}")
+            cur.set_step(curation_id, "owner", "done", detail)
 
     # 2 ── one schema-kind target per schema, through the outbox
     attach = list(sel.get("attach") or [])
@@ -3612,7 +3768,8 @@ def execute_commit(registry, curation_id: str, *, gateway: CatalogueGateway | No
         else:
             # The words come from the proof rows the read-back just wrote, never from its own counters.
             cur.set_step(curation_id, "read_back", "done",
-                         read_back_words(read_back_chips_for(registry, slug, schemas)))
+                         read_back_words(read_back_chips_for(registry, slug, schemas)) + daemon_unread_words(s),
+                         more=s["daemon_unread"])
     except Exception as exc:
         _fail_step(cur, curation_id, "read_back", exc)
     return cur.finish(curation_id)

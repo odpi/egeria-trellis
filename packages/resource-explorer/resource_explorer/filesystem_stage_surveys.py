@@ -382,6 +382,22 @@ def start_lines(file_profiles: dict | None, class_match: dict | None) -> dict:
                                     "words": f"{kinds:,}" if kinds is not None else NOT_LOOKED_AT_YET}}
 
 
+#: What Run does on a step the whole survey would skip because a fresh stored walk is there.
+ALONE_WORDS = {"walk": "Run lists the files again", "hashes": "Run hashes the files again"}
+
+
+def _alone(registry, slug: str, step: Step, files: int | None, reuse_words: str, threshold: float, network) -> dict:
+    """{words, cost, ask, ask_why?}: the step's line and cost when it is run on its own, which runs it although the survey
+    would use what is there (walk_reuse.runs_anew_alone). It asks first by the same rule as a stage does."""
+    est = estimate(registry, slug, step, files)
+    ask_network = bool(network and not est["measured"] and short_caps_words(step))
+    out = {"words": f"the survey {reuse_words.split(' · ')[0]} · {ALONE_WORDS[step.id]} ({est['words']})", "cost": est["words"],
+           "ask": bool((est["measured"] and est["seconds"] > threshold) or ask_network)}
+    if ask_network:
+        out["ask_why"] = f"reads file contents over {network}; how long that takes here is not measured yet"
+    return out
+
+
 # ── The plan: every stage survey, its steps and their cost, for the card ───────────────────────────────────────────
 
 def plan(registry, slug: str, fork, *, files: int | None = None, class_match: dict | None = None) -> dict:
@@ -408,6 +424,8 @@ def plan(registry, slug: str, fork, *, files: int | None = None, class_match: di
                    if reuse and reuse.get("words") else estimate(registry, slug, s, files))
             if reuse and reuse.get("why"):
                 est["walks_because"] = reuse["why"]
+            if est.get("reused") and s.id in ALONE_WORDS:
+                est["alone"] = _alone(registry, slug, s, files, reuse["words"], threshold, network)
             if est["seconds"] is None:
                 all_measured = False
             else:

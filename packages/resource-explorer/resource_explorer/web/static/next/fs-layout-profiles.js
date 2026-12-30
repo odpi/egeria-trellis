@@ -38,6 +38,8 @@ export const LAYOUT_WORDS = {
   noneChosen: 'no layout profile chosen',
   // S8e: a stage page's fold over the full list, and the line above it.
   chooseFold: 'Choose layouts…',
+  browse: 'Browse all layouts',
+  browseHelp: "Opens the Egeria Portal's list: the layouts that come with pyegeria and those published in Egeria. It changes nothing here.",
   chosenAre: (names) => `chosen: ${names.join(', ')}`,
   unsaved: (n) => `${n} selected · not saved yet`,
   signInToSave: 'Save is off: sign in to save a choice',
@@ -158,6 +160,12 @@ export function profilesDirHtml(dir) {
   return `<div data-fs-layout-dir="${esc(dir.state || '')}" class="mt-[2px] text-provenance ${DIR_WARN.has(dir.state) ? 'text-state-warn' : 'text-ink-muted'}">${esc(dir.words)}</div>`;
 }
 
+/** The Portal's list of every layout, when the install has said where its Portal is. */
+export function browseLayoutsHtml(url) {
+  if (!url) return '';
+  return `<div class="mt-[2px] text-caveat"><a data-fs-layout-browse href="${esc(url)}" target="_blank" rel="noopener" title="${esc(LAYOUT_WORDS.browseHelp)}" class="text-accent-ink underline">${esc(LAYOUT_WORDS.browse)}</a></div>`;
+}
+
 const ruleHtml = (r) => `<div class="ml-s3" data-fs-layout-rule="${esc(r.rule_id)}">
     <span class="text-ink">${esc(r.rule_id)}</span> <span class="text-ink-muted">· ${esc(r.kind)} · ${esc(r.status)} · ${num(r.count)}</span>${
   (r.examples || []).length ? `<div class="ml-s3 text-provenance text-ink-muted">${(r.examples || []).map((e) => esc(e)).join(' · ')}${r.more ? ` · ${esc(LAYOUT_WORDS.more(r.more))}` : ''}</div>` : ''}</div>`;
@@ -276,6 +284,7 @@ export function layoutBodyHtml(ui) {
     ${ui.foldList ? `${none ? '' : `<div data-fs-layout-chosen class="mt-s2 text-caveat text-ink">${esc(chosenWords(data))}</div>`}
     <details data-fs-layout-choose class="mt-[2px]"><summary class="cursor-pointer text-provenance text-ink-muted">${esc(W.chooseFold)}</summary>` : ''}
     <div class="mt-s2 text-caveat text-ink">${esc(W.choose(LAYOUT_PROFILE_CAP))}</div>
+    ${browseLayoutsHtml(data.browse_url)}
     ${profilesDirHtml(data.profiles_dir)}
     ${profileListHtml(data, draft, signedIn)}${ui.foldList ? '</details>' : ''}
     <div class="mt-s2 flex flex-wrap items-baseline gap-s2">
@@ -462,6 +471,12 @@ export const COMPARE_WORDS = {
   scoresNotHere: "This layout doesn't start at this folder, so neither score says how well the data follows it.",
   caught: 'Caught by Egeria under another layout-standard rule',
   caughtBy: (c) => `${c.rule || 'a rule not named'} on ${c.folder || 'a folder not named'}`,
+  /** Egeria's eight kinds of violation, in words. A kind not listed here is shown as Egeria wrote it. */
+  kinds: { MISSING_REQUIRED: 'missing', UNEXPECTED_FILE: 'unexpected file', UNEXPECTED_DIRECTORY: 'unexpected folder',
+    TOO_MANY: 'more of these than the layout allows', MISNAMED: 'misnamed', MISSING_CONTENT_FIELD: 'a required field is missing in the file',
+    INVALID_CONTENT_VALUE: "a value in the file isn't allowed", UNREADABLE_CONTENT: 'the file could not be read' },
+  missingUnnamed: 'something required is missing here; its name was not recorded',
+  thisFolder: 'this folder',
   only: { egeria: 'Egeria only', resource_explorer: 'Resource Explorer only' },
   fromCheck: (when) => `from Resource Explorer's check of ${when}`,
   runSurvey: "Run Egeria's folder survey (on Scouting) with layout analysis and change detection on, then compare again",
@@ -491,15 +506,45 @@ export const COMPARE_WORDS = {
 export const COMPARE_SURVEY_STATES = new Set(['no_survey', 'no_layout_check', 'no_fingerprint', 'changed']);
 const whenOf = (v) => { const t = String(v || '').trim(); return /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(t) ? `${t.slice(0, 10)} ${t.slice(11, 16)} UTC` : dayOf(t); };
 
+/** A layout's name pattern as a person reads it: `sub-{sub:[a-z]{2}}` is `sub-{sub}`. */
+export function readablePattern(pattern) {
+  let out = '';
+  let depth = 0;                                 // braces open now; the part after a colon may have its own
+  let skip = false;                              // past the colon of a {name:regex}
+  const s = String(pattern || '');
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s[i];
+    if (skip && c === '\\') { i += 1; continue; }  // an escaped brace opens and closes nothing
+    if (c === '{') depth += 1;
+    if (c === '}' && depth) { depth -= 1; if (!depth) skip = false; }
+    if (depth === 1 && c === ':') skip = true;
+    if (!skip) out += c;
+  }
+  return out;
+}
+
+/** What a compared finding is about, and its kind in words. For a missing item Egeria gives the folder it is missing from
+ *  (empty for the surveyed folder itself) and, apart from it, the name it expected there. */
+function findingWords(r) {
+  const W = COMPARE_WORDS;
+  const path = r.offendingPath != null ? r.offendingPath : (r.path || '');
+  const words = W.kinds[r.violationType] || r.violationType || r.kind || '';
+  if (r.violationType !== 'MISSING_REQUIRED') return { path: path || (r.violationType ? W.thisFolder : ''), words };
+  const of = (f) => (f && f.expectedPattern) || '';
+  const name = readablePattern(of(r) || of(r.egeria) || of(r.resource_explorer));
+  if (name) return { path: path ? `${path}/${name}` : name, words };
+  const own = (r.resource_explorer && r.resource_explorer.path) || '';
+  return own ? { path: own, words } : { path: path || W.thisFolder, words: W.missingUnnamed };
+}
+
 function compareListHtml(kind, label, rows, from = '') {
   const W = COMPARE_WORDS;
   const n = (rows || []).length;
   const fromHtml = from ? ` <span class="text-ink-muted" data-fs-compare-from>· ${esc(from)}</span>` : '';
   if (!n) return `<div data-fs-compare-count="${kind}"><span class="text-ink">${esc(label)}</span> ${num(0)}${fromHtml}</div>`;
   const li = rows.map((r) => {
-    const path = r.offendingPath != null ? r.offendingPath : (r.path || '');
-    const kindWords = r.violationType || r.kind || '';
-    const tail = [kindWords, r.only ? W.only[r.only] || r.only : '', r.gap ? `gap ${r.gap} · ${r.owner || ''}` : '',
+    const { path, words } = findingWords(r);
+    const tail = [words, r.only ? W.only[r.only] || r.only : '', r.gap ? `gap ${r.gap} · ${r.owner || ''}` : '',
       r.hint ? `looks like a misnamed ${r.hint.looks_like || ''}` : '', r.note || ''].filter(Boolean).join(' · ');
     return `<li>${esc(path)}${tail ? ` <span class="text-ink-muted">· ${esc(tail)}</span>` : ''}</li>`;
   }).join('');
@@ -610,7 +655,7 @@ function specificationRowHtml(p, r, head, asOf, controls) {
     : total ? `<div class="text-state-warn" data-fs-compare-spec-verdict="violations">${esc(W.specViolations(s, total))}</div>`
     : `<div class="text-ink" data-fs-compare-spec-verdict="conforms">${esc(W.specConforms(s))}</div>`;
   const byType = Object.entries(r.by_violation_type || {}).filter(([, n]) => n || !capped)
-    .map(([k, n]) => `<li data-fs-compare-spec-type="${esc(k)}">${esc(k)} <span class="text-ink-muted">· ${num(n)}</span></li>`).join('');
+    .map(([k, n]) => `<li data-fs-compare-spec-type="${esc(k)}">${esc(W.kinds[k] || k)} <span class="text-ink-muted">· ${num(n)}</span></li>`).join('');
   const rows = findings.map((f) => ({ ...f, note: f.ruleId ? `rule ${f.ruleId}` : '' }));
   return `<div data-fs-compare-row="${esc(p.profile_id || '')}" data-fs-compare-state="specification" class="mt-[2px]">${head}${asOf}
     <div class="ml-s3 text-provenance" data-fs-compare-spec>${verdict}

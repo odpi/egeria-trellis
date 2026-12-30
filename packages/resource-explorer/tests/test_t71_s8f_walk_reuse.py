@@ -6,6 +6,7 @@ A Discovery survey run soon after Scouting walked the whole tree again just to o
   * a walk older than `RE_WALK_FRESH_HOURS` (or the setting 0) walks as before;
   * a stored walk that lists no narrative file says "nothing to read" at once and opens no file;
   * with narrative files listed, exactly those files are opened, and the heads are kept on that walk's own row;
+  * a step run on its own (its own Run) runs: the files are listed again, and the plan says so with its real cost;
   * the reach check is used again within `RE_REACH_FRESH_MINUTES`, checked again after it, and a failed check never.
 The settings are read from the module (the configured value), never a literal here.
 """
@@ -93,10 +94,11 @@ def _walk(client, headers, slug):
     return r.json()["surveyed_at"]
 
 
-def _stage(registry, client, headers, slug, stage):
+def _stage(registry, client, headers, slug, stage, step=""):
     from resource_explorer import run_queue
 
-    r = client.post(f"/api/filesystems/{slug}/stage-survey", headers=headers, json={"stage": stage})
+    r = client.post(f"/api/filesystems/{slug}/stage-survey", headers=headers,
+                    json={"stage": stage, **({"step": step} if step else {})})
     assert r.status_code == 200, r.text
     run_queue.claim_and_execute_once(registry)
     return r.json()["activity_id"]
@@ -201,6 +203,60 @@ def test_scouting_after_a_fresh_walk_uses_it_too_and_the_single_press_still_walk
     assert "the files are not listed again" in _row(registry, "docs", "Detail every file (Scouting survey")["summary"]
     _walk(client, headers, "docs")
     assert walks == ["docs", "docs"], "Detail every file on its own is a fresh walk on purpose"
+
+
+# ── A step run on its own runs ──
+
+def test_detail_every_file_run_on_its_own_lists_the_files_again(world, walks):
+    registry, client, headers, trees = world
+    before = _walk(client, headers, "docs")
+    (trees["docs"] / "data" / "new.csv").write_text("d\n4\n")
+    _stage(registry, client, headers, "docs", "scouting", step="walk")
+    assert walks == ["docs", "docs"]
+    newest = registry.list_filesystem_walk_runs("docs")[0]["run_id"]
+    assert newest != before
+    assert any("new.csv" in json.dumps(r, default=str) for r in registry.list_filesystem_walk_files("docs", newest))
+
+
+def test_the_plan_says_what_run_does_and_the_whole_survey_still_reuses(world, walks):
+    registry, client, headers, _trees = world
+    _walk(client, headers, "docs")
+    _, step = _plan_step(client, headers, "docs", "scouting", "walk")
+    alone = step["estimate"]["alone"]
+    assert step["estimate"]["reused"] and step["estimate"]["seconds"] == 0.0, "the survey still counts it as nothing"
+    assert alone["words"].startswith("the survey uses the file detail of ")
+    assert "Run lists the files again (" in alone["words"] and "not listed again" not in alone["words"]
+    assert alone["ask"] is False
+    _stage(registry, client, headers, "docs", "scouting")
+    assert walks == ["docs"]
+
+
+def test_a_long_listing_run_on_its_own_asks_first_although_the_survey_would_skip_it(world, monkeypatch):
+    from resource_explorer import filesystem_stage_surveys as fss
+
+    _registry, client, headers, _trees = world
+    _walk(client, headers, "docs")
+    monkeypatch.setattr(fss, "estimate", lambda *a, **k: {"measured": True, "seconds": 7200.0, "words": "about 2 hours"})
+    _, step = _plan_step(client, headers, "docs", "scouting", "walk")
+    assert step["estimate"]["alone"]["ask"] is True and step["estimate"]["alone"]["cost"] == "about 2 hours"
+
+
+def test_hashes_and_check_run_on_their_own_run_again_and_heads_still_use_the_listing(world, walks, opened, monkeypatch):
+    from resource_explorer import file_reach
+    from resource_explorer import walk_reuse as wr
+
+    registry, client, headers, _trees = world
+    _walk(client, headers, "docs")
+    _stage(registry, client, headers, "docs", "discovery", step="heads")
+    assert walks == ["docs"] and opened, "the heads are read from the files the fresh walk listed"
+    _stage(registry, client, headers, "docs", "assessment", step="hashes")
+    assert walks == ["docs", "docs"] and wr.fresh_walk(registry, "docs", need_hashes=True)["use"]
+    _stage(registry, client, headers, "docs", "assessment", step="hashes")
+    assert walks == ["docs"] * 3, "a walk that hashed is there, and Run hashes again"
+    probes: list[str] = []
+    monkeypatch.setattr(file_reach, "probe_filesystem", lambda slug, reg, **k: probes.append(slug))
+    _stage(registry, client, headers, "docs", "scouting", step="check")
+    assert probes == ["docs"]
 
 
 # ── A stale walk, and the setting ────────────────────────────────────────────────────────────────────────────────────

@@ -267,7 +267,7 @@ first question is why that is not simply "catalog everything the trial touches".
     - nothing reaches Egeria until you press Publish;
     - "nothing found" and "not looked at yet" are always shown differently;
     - every answer can show where it came from.
-11. **Still experimental, and growing.** Resource Explorer is experimental. It is evolving with what its users ask
+11. **A Tech Preview, and growing.** Resource Explorer is a Tech Preview. It is evolving with what its users ask
     for and are interested in, so screens and surveys change from release to release, and some things are marked as
     not built yet. Feedback shapes what comes next: say how to give it (the Feedback button on every screen).
 12. **The Quickstart reminder:** this tutorial runs in a demonstration environment, the Egeria Quickstart, set up
@@ -292,10 +292,9 @@ survey engines or where surveys run; one sentence and the glossary are enough. D
 **Steps.**
 
 1. Open the address in a browser.
-   - *You see:* a panel headed "Resource Explorer" and "EXPERIMENTAL UI", with "Sign in with your Egeria user id to
-     continue.", an "Egeria user id" box, a "Password" box and a "Sign in" button (seen).
-   - *Explain "EXPERIMENTAL UI":* it means what it says. Resource Explorer is still experimental and evolving with
-     user feedback (part 1, item 11).
+   - *You see:* a panel headed "Resource Explorer", with "Sign in with your Egeria user id to continue.", an "Egeria user
+     id" box, a "Password" box and a "Sign in" button.
+   - *Say once:* Resource Explorer is a Tech Preview, evolving with user feedback (part 1, item 11).
 2. Type Peter's user id and password, then click **Sign in**.
    - *You see:* the main screen. Peter's user id and **Sign out** are at the top right (seen; Peter's id read on
      screen).
@@ -951,7 +950,7 @@ DEFINITIONS" is explained as "the surveys you can run").
 
 | Screen word | Where | Say |
 |---|---|---|
-| "EXPERIMENTAL UI" | sign-in panel | Accurate: Resource Explorer is still experimental and evolving with user feedback (owner, 2026-10-29). Say so once, in part 2. |
+| "Tech Preview" | release notes, not on a screen | All of Trellis is a Tech Preview, evolving with user feedback. Say so once, in part 2. |
 | "Slug *" | register forms | The short name with no spaces used in addresses. |
 | "resource" | everywhere | Means a data source. |
 | "SURVEY DEFINITIONS" | Survey & analyses | The surveys you can run for this stage. |

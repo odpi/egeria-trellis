@@ -88,7 +88,7 @@ class FakeEgeria:
         self.fail: dict[str, str] = {}
         self._last_find: list[dict] = []          # the first page of the newest archived-copy find
         self.zones_ok = True
-        self.owner_policy = "set"          # set | refuse | fail
+        self.owner_policy = "set"          # set | keep | fail
         self.zones: dict[str, list[str]] = {}
         self.owners: dict[str, str] = {}
         self._n = 0
@@ -127,6 +127,8 @@ class FakeEgeria:
                                "Details are in the audit log.")
         self.refresh_moves_time = True
         self.last_wire: tuple | None = None       # (kind, raw payload) of the newest read
+        # Egeria 6.4 archives a schema's type with the schema (egeria 2038a6b371, seen live); an older one leaves it.
+        self.type_goes_with_schema = True
         # The platform clock an archive stamps into the new name (a test moves it to make a newer archived copy).
         self.archive_clock = datetime(2026, 10, 9, 1, 28, 8)
         # The server link (2026-10-22): the pyegeria boundary the REAL `database_server_link` runs against. A server
@@ -309,15 +311,19 @@ class FakeEgeria:
         self._boom("read_zones")
         return list(self.zones.get(guid, []))
 
-    def set_owner(self, guid, owner):
+    def set_owner(self, guid, owner, *, publisher="", ours=None, wrote=None):
         self.calls.append(("set_owner", guid, owner))
         self._locked(guid, "Classify")
         if self.owner_policy == "fail":
             raise GatewayError("500 Egeria failed")
-        if self.owner_policy == "refuse":
-            return "refused", "LOCAL_CANNOT_CHANGE_EXTERNAL"
+        if self.owner_policy == "keep":
+            return "kept", f"{_gw.OWNER_KEPT} · not changed to {owner}"
         self.owners[guid] = owner
         return "set", f"Ownership set to {owner}"
+
+    def add_owner_login(self, guid, *, ours=None, ours_by="", wrote=None):
+        self.calls.append(("add_owner_login", guid, ours, ours_by))
+        return getattr(self, "add_owner_login_says", "")
 
     # -- reads and schema elements --------------------------------------
     def raw_element(self, guid: str) -> dict:
@@ -342,7 +348,7 @@ class FakeEgeria:
                 items.append((r.type_name, r.guid or f"rel-{len(items)}", other, props))
                 continue
             other = _raw_element(r.other_guid or "other", getattr(r, "other_qualified_name", "") or f"other::{r.other_guid}",
-                                 r.other_type or "Referenceable",
+                                 r.other_type or "Referenceable", archived=getattr(r, "other_archived", False),
                                  props=({"displayName": r.other_name} if getattr(r, "other_name", "") else None))
             items.append((r.type_name, r.guid or f"rel-{len(items)}", other))
         return _raw_related(self.raw_element(guid) if guid in self.elements else _raw_element(guid, "", ""), items)
@@ -361,7 +367,7 @@ class FakeEgeria:
         self.calls.append(("qualified_name_of", guid))
         return self.elements[guid]["qn"]
 
-    def mark_on_behalf(self, guid, requester, owner):
+    def mark_on_behalf(self, guid, requester, owner, wrote=None):
         self.calls.append(("mark_on_behalf", guid, requester, owner))
         return getattr(self, "mark_on_behalf_says", "")
 
@@ -465,7 +471,7 @@ class FakeEgeria:
         self.calls.append(("elements_under", prefix))
         self._boom("elements_under")
         raw = [self.raw_element(g) for g, e in self.elements.items()
-               if self._visible(e) and e["qn"].startswith(prefix)]
+               if not e["deleted"] and e["qn"].startswith(prefix)]
         raw += [_raw_element(f"stale-{i}", qn, typ) for i, (qn, typ) in enumerate(self.stale_under) if qn.startswith(prefix)]
         self.last_wire = ("elements", raw or "No elements found")
         return parse_elements_answer(self.last_wire[1])
@@ -546,8 +552,9 @@ class FakeEgeria:
                    "RelationalTable": ("NestedSchemaAttribute", "RelationalColumn")}.get(typ)
         if kid_rel:
             for c, x in self.elements.items():
-                if x["parent"] == guid and x["type"] == kid_rel[1] and self._visible(x):
-                    out.append(Relationship(kid_rel[0], other_guid=c, other_type=x["type"], other_qualified_name=x["qn"]))
+                if x["parent"] == guid and x["type"] == kid_rel[1] and not x["deleted"]:
+                    out.append(Relationship(kid_rel[0], other_guid=c, other_type=x["type"], other_qualified_name=x["qn"],
+                                            other_archived=x["archived"]))
         if typ == "RelationalDBSchemaType" and e["parent"]:
             out.append(Relationship("Schema", other_guid=e["parent"], other_type="DeployedDatabaseSchema"))
         return out
@@ -572,14 +579,31 @@ class FakeEgeria:
         self.calls.append(("delete_element", guid, form))
         self._boom("delete_element")
         e = self.elements[guid]
+        if e["archived"]:
+            raise GatewayError(f"400 OMAG-REPOSITORY-HANDLER-400-010 {guid} is not visible to the caller: classifications "
+                               "[Anchors, Memento] and call parameters of forLineage=false")
         kids = [c for c, x in self.elements.items() if x["parent"] == guid and self._visible(x)]
         if form == ARCHIVE:
+            if e["type"] == "DeployedDatabaseSchema":
+                # Egeria 6.4 (`validateEmptyDatabaseSchema`) reads the schema's type, which has to be visible, and
+                # refuses while a live table is under it; the type itself may be live.
+                types = [c for c in self.elements if self.elements[c]["parent"] == guid
+                         and self.elements[c]["type"] == "RelationalDBSchemaType" and not self.elements[c]["deleted"]]
+                for t in types:
+                    if self.elements[t]["archived"]:
+                        raise GatewayError(f"400 OMAG-REPOSITORY-HANDLER-400-010 A RelationalDBSchemaType entity {t} is "
+                                           "not visible to the caller: classifications [Anchors, Memento]")
+                kids = [c for c in kids if c not in types] + [c for c, x in self.elements.items()
+                                                              if x["parent"] in types and self._visible(x)]
             # NO cascade (the content is anchored to the database): an element still holding visible content is
             # refused, so a parent-first archive order fails in the test, never silently passes.
             if kids:
                 raise GatewayError(f"400 OMAG-REPOSITORY-HANDLER-400-010 an archive of {e['type']} element {guid} would "
                                    f"leave its dependent element {kids[0]} behind")
             self.deleted_order.append((e["qn"], e["type"], form))
+            if e["type"] == "DeployedDatabaseSchema" and self.type_goes_with_schema:
+                for t in types:                # in the same request, just before the schema (live 2026-12-30)
+                    self.archive(t)
             self.archive(guid)
             return
         if kids:

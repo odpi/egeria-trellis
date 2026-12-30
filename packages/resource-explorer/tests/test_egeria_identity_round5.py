@@ -173,7 +173,8 @@ def test_a_definition_run_without_a_named_egeria_stays_local_and_says_so(tmp_pat
 
 # ── 5: an Ownership client that cannot be built is partial, never a skipped record ─
 
-def test_a_blueprint_whose_ownership_client_cannot_be_built_is_still_recorded_and_partial(monkeypatch):
+def test_a_blueprint_whose_ownership_client_cannot_be_built_is_still_recorded_and_partial(
+        monkeypatch, no_owner_recorded):
     from resource_explorer.egeria_clients import PlatformNotAllowed
     from resource_explorer.surveyors.arch_recovery.blueprint_materializer import BlueprintMaterializer
 

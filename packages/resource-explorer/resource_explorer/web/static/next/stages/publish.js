@@ -123,6 +123,10 @@ export function behindCue(row, kept) {
 
 /* ── the report row: words from the server's row, never from the click ─ */
 
+/** What the publish did about the repository's owner, in the server's words. Nothing when it has none to say. */
+const ownerWordsHtml = (row) => (row && row.owner_words
+  ? ` <span class="text-provenance text-ink-muted" data-publish-owner>· ${esc(row.owner_words)}</span>` : '');
+
 /** `row` is `publish_state().row` from the server. Returns `{ state, html }`. */
 export function reportRowHtml(row, keptSurvey = null) {
   switch (row?.word) {
@@ -130,10 +134,12 @@ export function reportRowHtml(row, keptSurvey = null) {
       return cue('measured', `published · ${row.surveyed_at ? `from the survey of ${row.surveyed_at.slice(0, 10)} · ` : ''}read back ${ago(row.read_at)}`)
         + behindCue(row, keptSurvey)
         + (row.reused ? ' <span class="text-provenance text-ink-muted">· reused the report already in Egeria</span>' : '')
-        + (row.annotation_count != null ? ` <span class="text-provenance text-ink-muted">· ${num(row.annotation_count)} annotations</span>` : '');
+        + (row.annotation_count != null ? ` <span class="text-provenance text-ink-muted">· ${num(row.annotation_count)} annotations</span>` : '')
+        + ownerWordsHtml(row);
     case 'sent':
       return cue('running', 'sent · waiting for Egeria')
-        + (row.sentence && row.sentence !== 'sent · waiting for Egeria' ? ` <span class="text-provenance text-ink-muted">${esc(row.sentence)}</span>` : '');
+        + (row.sentence && row.sentence !== 'sent · waiting for Egeria' ? ` <span class="text-provenance text-ink-muted">${esc(row.sentence)}</span>` : '')
+        + ownerWordsHtml(row);
     case 'not published':
       return cue('error', `not published · ${row.first || 'Egeria gave no sentence'}`)
         + (row.sentence && row.sentence !== row.first ? ` ${detailsHtml(row.sentence)}` : '');
@@ -408,7 +414,8 @@ export function inEgeriaHtml(s) {
       + behindCue(row, s.survey)
       + (row.annotation_count != null ? ` <span class="text-provenance text-ink-muted">· ${num(row.annotation_count)} annotations</span>` : '')
       + (c.state === 'confirmed' && hhmm(c.read_at) ? ` <span class="text-provenance text-ink-muted" data-publish-read-back>· read back ${esc(hhmm(c.read_at))}</span>` : '')
-      + (row.reused ? ' <span class="text-provenance text-ink-muted">· reused the report already in Egeria</span>' : '');
+      + (row.reused ? ' <span class="text-provenance text-ink-muted">· reused the report already in Egeria</span>' : '')
+      + ownerWordsHtml(row);
   }
   const lead = s && s.in_egeria ? cue('measured', 'in Egeria') : cue('unrun', 'not in Egeria');
   return row.word && row.word !== 'none' ? `${lead} · ${reportRowHtml(row, s.survey)}` : lead;

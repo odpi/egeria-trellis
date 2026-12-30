@@ -144,14 +144,15 @@ def test_each_accepted_archive_has_a_pending_row_before_any_read_back_and_the_re
     rows = _rows(world)
     pending = [r for r in rows if r["detail"]["read_back"] == cc.RB_PENDING]
     confirmed = [r for r in rows if r["detail"]["read_back"] == cc.RB_CONFIRMED]
-    assert len(pending) == 14 and len(confirmed) == 14
+    assert len(pending) == 13 and len(confirmed) == 15       # 13 sent; the type is read once more than the rest
+    own = {r["element_guid"] for r in confirmed if r["detail"]["type"] == "RelationalDBSchemaType"}
     assert max(r["id"] for r in pending) < min(r["id"] for r in confirmed)       # every pending row first
     assert {r["detail"]["words"] for r in pending} == {"archived · read-back pending"}
     assert {r["detail"]["words"] for r in confirmed} == {"archived · confirmed"}
-    assert [r["element_guid"] for r in pending] == [r["element_guid"] for r in confirmed]
+    assert [r["element_guid"] for r in pending] == [r["element_guid"] for r in confirmed if r["element_guid"] not in own]
     assert {r["detail"]["planned"] for r in rows} == {14}
     by_type = {}
-    for r in pending:
+    for r in _newest_by_element(rows).values():
         by_type[r["detail"]["type"]] = by_type.get(r["detail"]["type"], 0) + 1
     assert by_type == {"RelationalColumn": 6, "RelationalTable": 2, "Endpoint": 2, "Connection": 1,
                        "VirtualConnection": 1, "RelationalDBSchemaType": 1, "DeployedDatabaseSchema": 1}
@@ -162,6 +163,7 @@ def test_each_accepted_archive_has_a_pending_row_before_any_read_back_and_the_re
 
 
 def test_fail_on_purpose_a_port_that_accepts_all_14_then_throws_on_the_read_leaves_14_pending_rows(world, fake, monkeypatch):
+    fake.type_goes_with_schema = False                          # an older Egeria: the type is sent after its schema
     _catalogued_then_left_out(world, fake)
     real_read = fake.read_element
     thrown = []
@@ -205,6 +207,135 @@ def test_the_live_miss_words_name_the_element_and_the_reason_and_never_say_not_s
     made_on = next(r for r in latest.values() if r["detail"]["name"] == "widgets::made_on")
     assert made_on["detail"]["words"] == "archived · read-back failed: no archived copy under its archived name"
     assert sum(r["detail"]["read_back"] == cc.RB_CONFIRMED for r in latest.values()) == 13
+
+
+# ── the schema's type: Egeria 6.4 archives it with the schema, an older one does not ─────────────────────────────
+
+TYPE = "RelationalDBSchemaType"
+
+
+def _type_guid(fake):
+    return next(g for g, e in fake.elements.items() if e["type"] == TYPE)
+
+
+def _sent(fake):
+    return [c[1] for c in fake.ops("delete_element")]
+
+
+def _type_unreadable(fake, monkeypatch, times=99):
+    """Reads of the type fail once its schema is archived."""
+    real, left = fake.read_element, [times]
+
+    def read(qn, *, for_lineage=False):
+        if qn.endswith("_schemaType") and "DeployedDatabaseSchema" in [t for _, t, _ in fake.deleted_order] and left[0]:
+            left[0] -= 1
+            raise gw.GatewayError("Egeria did not answer: read timed out")
+        return real(qn, for_lineage=for_lineage)
+    monkeypatch.setattr(fake, "read_element", read)
+    return real
+
+
+def test_a_type_archived_with_its_schema_is_read_not_sent_and_the_leave_out_is_done(world, fake):
+    _catalogued_then_left_out(world, fake)
+    _out, rec = press(world, fake)
+    t = _type_guid(fake)
+    assert t not in _sent(fake) and fake.elements[t]["archived"]
+    assert step(rec, "leave_outs")["state"] == "done" and derived(world)["schemas"]["alpha"]["state"] == "archived"
+
+
+def test_a_type_still_live_after_its_schema_is_sent_once(world, fake):
+    fake.type_goes_with_schema = False
+    _catalogued_then_left_out(world, fake)
+    _out, rec = press(world, fake)
+    t = _type_guid(fake)
+    assert _sent(fake)[-1] == t and _sent(fake).count(t) == 1 and fake.elements[t]["archived"]
+    assert step(rec, "leave_outs")["state"] == "done"
+
+
+@pytest.mark.parametrize("goes", [True, False])
+def test_a_type_that_cannot_be_read_is_neither_archived_nor_failed(world, fake, monkeypatch, goes):
+    fake.type_goes_with_schema = goes
+    _catalogued_then_left_out(world, fake)
+    real = _type_unreadable(fake, monkeypatch)
+    _out, rec = press(world, fake)
+    t = _type_guid(fake)
+    assert t not in _sent(fake) and _rows(world, cc.P_ARCHIVED) == []
+    assert step(rec, "leave_outs")["state"] == NEEDS_READ_BACK == rec["state"]
+    assert step(rec, "leave_outs")["detail"] == (
+        "alpha: archived in Egeria (13 of 14 accepted) · the schema's type could not be confirmed as archived: "
+        "Egeria did not answer: read timed out · do not press again · Refresh re-reads")
+    s = derived(world)["schemas"]["alpha"]
+    assert s["state"] == "not_confirmed" and "could not be confirmed as archived" in s["words"]
+    assert _newest_by_element(_rows(world))[t]["detail"]["words"] == "not confirmed · could not be read"
+    # Refresh reads it again: done only when Egeria shows the type archived too
+    monkeypatch.setattr(fake, "read_element", real)
+    cc.read_back(world["registry"], fake, "db", ["alpha"], by=ME, reread=True)
+    again, s = Curations(world["registry"]).get(rec["id"]), derived(world)["schemas"]["alpha"]
+    assert t not in _sent(fake)
+    if goes:
+        assert step(again, "leave_outs")["state"] == "done" and s["state"] == "archived"
+    else:
+        assert step(again, "leave_outs")["state"] == NEEDS_READ_BACK and s["state"] == "not_confirmed"
+        assert "the schema's type is still live" in s["words"]
+
+
+def test_one_failed_read_of_the_type_is_settled_by_the_read_back(world, fake, monkeypatch):
+    _catalogued_then_left_out(world, fake)
+    _type_unreadable(fake, monkeypatch, times=1)
+    _out, rec = press(world, fake)
+    assert step(rec, "leave_outs")["state"] == "done" and len(_rows(world, cc.P_ARCHIVED)) == 1
+
+
+def test_a_schema_with_no_tables_ends_archived_with_its_type(world, fake):
+    """Its tables are gone from Egeria; a term assignment on the schema makes the leave-out an archive."""
+    _catalogued_then_left_out(world, fake)
+    for e in fake.elements.values():
+        if e["type"] in ("RelationalTable", "RelationalColumn"):
+            e["deleted"] = True
+    schema = next(g for g, e in fake.elements.items() if e["type"] == "DeployedDatabaseSchema")
+    fake.rels[schema] = [gw.Relationship(type_name="SemanticAssignment", guid="r1", other_guid="term1", other_type="GlossaryTerm")]
+    out, rec = press(world, fake)
+    row = out["preview"]["leave_out"][0]
+    assert row["form"] == gw.ARCHIVE and "RelationalTable" not in row["plan"]["by_type"]
+    assert step(rec, "leave_outs")["state"] == "done" and fake.elements[_type_guid(fake)]["archived"]
+
+
+def _queued(world, fake):
+    p = cc.build_preview(world["registry"], "db", cs.build_scope_view(world["registry"], "db"), fake)
+    row = p["leave_out"][0]
+    return {"slug": "db", "schema": "alpha", "form": row["form"], "curation_id": "c1", "by": ME, "plan_guids": row["plan_guids"]}
+
+
+@pytest.mark.parametrize("type_too", [True, False])
+def test_someone_else_archived_the_schema_since_the_preview(world, fake, type_too):
+    """Archived only when its type is too: a type left live is sent, once."""
+    _catalogued_then_left_out(world, fake)
+    p, t = _queued(world, fake), _type_guid(fake)
+    schema = next(g for g, e in fake.elements.items() if e["type"] == "DeployedDatabaseSchema")
+    for g in [g for g in p["plan_guids"] if g not in (t, schema)] + ([t] if type_too else []) + [schema]:
+        fake.archive(g)
+    cc.apply_leave_out(world["registry"], fake, p)
+    assert _sent(fake) == ([] if type_too else [t]) and fake.elements[t]["archived"]
+    assert len(_rows(world, cc.P_ARCHIVED)) == 1
+
+
+def test_a_type_nobody_counted_is_not_sent_for_a_schema_someone_else_archived(world, fake):
+    _catalogued_then_left_out(world, fake)
+    p, t = _queued(world, fake), _type_guid(fake)
+    p["plan_guids"] = [g for g in p["plan_guids"] if g != t]
+    fake.archive(next(g for g, e in fake.elements.items() if e["type"] == "DeployedDatabaseSchema"))
+    with pytest.raises(gw.GatewayError, match=cc.PLAN_CHANGED):
+        cc.apply_leave_out(world["registry"], fake, p)
+    assert _sent(fake) == [] and _rows(world, cc.P_ARCHIVED) == []
+
+
+def test_a_type_someone_else_archived_first_is_never_reported_done(world, fake):
+    """Egeria 6.4 cannot read an archived type, so it refuses the schema: Egeria's words, and nothing says archived."""
+    _catalogued_then_left_out(world, fake)
+    fake.archive(_type_guid(fake))
+    _out, rec = press(world, fake)
+    assert step(rec, "leave_outs")["state"] == "failed" and "400-010" in step(rec, "leave_outs")["detail"]
+    assert derived(world)["schemas"]["alpha"]["state"] == "failed" and _rows(world, cc.P_ARCHIVED) == []
 
 
 # ── Refresh re-reads ─────────────────────────────────────────────────────────────────────────────────────────────

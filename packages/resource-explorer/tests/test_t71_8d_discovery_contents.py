@@ -85,8 +85,24 @@ def test_each_subfolder_is_ranked_as_its_own_root_and_said_as_a_listing():
     assert got["top"] is None, "three pyproject.toml files: the whole tree is no one package"
     assert {s["folder"]: (s["best"] or {}).get("profile_id") for s in got["subfolders"]} == {
         "alpha": "python-package", "beta": "python-package", "gamma": "python-package", "pipe": "kedro"}
-    assert got["words"] == ("the top folder: no layout recognised; 3 sub-folders look like python-package; "
-                            "1 like kedro")
+    assert got["words"] == ("the top folder: no layout recognised; 3 sub-folders match the layout \"python-package\"; "
+                            "1 matches \"kedro\"")
+
+
+def test_small_subfolders_are_named_with_the_limit_that_left_them_out():
+    rows = [{"file_path": f"{f}/n{i}.csv", "size_bytes": 1} for f in ("a", "b", "c", "d") for i in range(12)]
+    got = dc.recognise(rows, [], _fake_ranker())
+    assert got["subfolders"] == []
+    assert got["words"].endswith("4 sub-folders not compared here, each under 20 files (a, b, c and 1 more)")
+    one = dc.recognise(rows[:12], [], _fake_ranker())
+    assert one["words"].endswith("1 sub-folder not compared here, under 20 files (a)")
+    assert dc.recognise([{"file_path": "n.csv", "size_bytes": 1}], [], _fake_ranker())["words"].endswith("; no sub-folders")
+
+
+def test_a_layout_is_said_to_be_a_layout():
+    assert dc.layout_words({"profile_id": "lab-runs", "fit": "strong"}, []).startswith(
+        'the top folder matches the layout "lab-runs" (strong match)')
+    assert dc.layout_name({"profile_id": "lab-runs", "fit": "some"}) == 'the layout "lab-runs" (partial match)'
 
 
 def test_a_ranking_that_cannot_run_here_says_so(monkeypatch):
@@ -100,7 +116,7 @@ def test_the_answer_is_kept_and_read_back_as_discoverys_lines(reg):
     out = dc.run(reg, "box", ranker=_fake_ranker())
     assert out["files"] == len(_tree())
     lines = dc.lines(reg, "box")
-    assert lines[0].startswith("kinds of content: 24 data files, 75 code, 1 document, 1 media, 1 other")
+    assert lines[0].startswith("kinds of content: 102 files (24 data files, 75 code, 1 document, 1 media, 1 other)")
     assert lines[1].startswith("heaviest folders: pipe (")
     assert lines[2] == "layouts: " + out["layouts"]["words"]
 

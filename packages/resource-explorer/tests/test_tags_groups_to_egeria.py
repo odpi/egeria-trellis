@@ -485,10 +485,11 @@ def test_curation_access_refuses_a_group_change_and_records_nothing(client, regi
 
 
 def test_the_tag_check_asks_for_add_feedback_as_egeria_does(client, registry, egeria, zoned):
-    """A control that grants ADD_FEEDBACK and UPDATE_PROPERTIES (and nothing by DEFAULT) lets the tag through:
+    """A control that grants READ, ADD_FEEDBACK and UPDATE_PROPERTIES (and nothing by DEFAULT) lets the tag through:
     the check names Egeria's own operation for a tag link."""
     zoned.controls["sales-zone"] = {"associatedSecurityList": {
-        "ADD_FEEDBACK": ["allUsers"], "UPDATE_PROPERTIES": ["allUsers"], "DEFAULT": ["salesTeam"]}}
+        "READ": ["allUsers"], "ADD_FEEDBACK": ["allUsers"], "UPDATE_PROPERTIES": ["allUsers"],
+        "DEFAULT": ["salesTeam"]}}
     r = client.post("/api/curate/tags/repo/p", json={"tag": "sales"}, headers=as_user())
     assert r.status_code == 200, r.text
     publish(registry)
@@ -564,7 +565,7 @@ def _claim(registry, row_id):
                      (datetime.utcnow().isoformat(), row_id))
 
 
-# R2-1: a group delete is a detach of every member: author required, DETACH checked per member first ────────
+# R2-1: a group delete is a detach of every member: author required, each member checked first ────────
 
 def test_r2_a_signed_out_group_delete_is_401_and_changes_nothing(client, registry, egeria):
     client.post("/api/projects/p/group", json={"group_slug": "sales", "resource_type": "repo"}, headers=as_user())
@@ -579,7 +580,7 @@ def test_r2_a_group_delete_is_refused_whole_when_a_member_may_not_be_detached(cl
     n_rows = len(registry.list_outbox_rows_for_kinds("repo", "q", ce.KINDS))
     fake = install_zones(monkeypatch)
     fake.elements[OTHER_ASSET] = zoned_element(OTHER_ASSET, zones=["sales-zone"], owners=["someone-else"])
-    fake.controls["sales-zone"] = {"associatedSecurityList": {"DETACH": ["salesTeam"], "DEFAULT": ["allUsers"]}}
+    fake.controls["sales-zone"] = {"associatedSecurityList": {"UPDATE_PROPERTIES": ["salesTeam"], "DEFAULT": ["allUsers"]}}
     r = client.delete("/api/projects/groups/sales", headers=as_user())
     assert r.status_code == 403
     assert "q" in r.json()["detail"] and "sales-zone" in r.json()["detail"]
@@ -842,7 +843,8 @@ def test_r3_registry_delete_group_refuses_when_the_members_are_not_the_ones_chec
 def test_f_r2_a_presser_refused_a_tag_gets_that_item_not_permitted_and_the_next_publish_asks_again(
         client, registry, egeria, zoned):
     zoned.controls["sales-zone"] = {"associatedSecurityList": {
-        "ADD_FEEDBACK": ["allUsers"], "UPDATE_PROPERTIES": ["allUsers"], "DEFAULT": ["salesTeam"]}}
+        "READ": ["allUsers"], "ADD_FEEDBACK": ["allUsers"], "UPDATE_PROPERTIES": ["allUsers"],
+        "DEFAULT": ["salesTeam"]}}
     assert client.post("/api/curate/tags/repo/p", json={"tag": "sales"}, headers=as_user()).status_code == 200
     zoned.controls["sales-zone"] = {"associatedSecurityList": {"DEFAULT": ["salesTeam"]}}     # revoked since
     out = publish(registry)
@@ -851,7 +853,8 @@ def test_f_r2_a_presser_refused_a_tag_gets_that_item_not_permitted_and_the_next_
     i = item(state(client), "tag", "sales")
     assert i["state"] == "not_permitted" and i["word"].startswith("not permitted · ") and i["action"] == "link"
     zoned.controls["sales-zone"] = {"associatedSecurityList": {
-        "ADD_FEEDBACK": ["allUsers"], "UPDATE_PROPERTIES": ["allUsers"], "DEFAULT": ["salesTeam"]}}
+        "READ": ["allUsers"], "ADD_FEEDBACK": ["allUsers"], "UPDATE_PROPERTIES": ["allUsers"],
+        "DEFAULT": ["salesTeam"]}}
     publish(registry)
     assert item(state(client), "tag", "sales")["state"] == "in_egeria"
 

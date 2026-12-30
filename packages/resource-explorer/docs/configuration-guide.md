@@ -255,7 +255,17 @@ account; RE holds only the credential it presents.
   cataloguer writes it) when their UserIdentity is linked to one, else their userId
   (`UserIdentity`/`userId`). The lookup is read-only, cached (5 minutes; a failure 1 minute),
   memoized per press and bounded (15 s); a failure falls back to the userId form and shows in the
-  popover. RE never creates an identity for a person, and never sets `Ownership.userIds`.
+  popover. RE never creates an identity for a person.
+- **The owner's login is recorded with the owner**, in `Ownership.userIds`; what is shown as the owner doesn't change.
+  For a person it is their own login. For an owner typed on Context, it is that login when Egeria has a user identity or
+  an account with exactly that name, and otherwise, as for a team, the login of the person who publishes. If no login is
+  known at all, no owner is written, and the result says so.
+- **An owner already recorded in Egeria is kept.** RE writes an owner only on an element that has none. If the owner
+  can't be read, none is written. The publish result says which of these happened. The one exception is a database: a
+  signed owner on its Context tab replaces an owner that RE recorded writing there, if it and its login are unchanged in
+  Egeria. To change any other recorded owner, change it in Egeria.
+- **Owners that RE wrote before it recorded logins** get their login the next time the resource is published, or all at
+  once with `resource-explorer repair owner-logins` (see "Upgrading").
 - **Known limits.** Two RE deployments with separate registries pointed at one Egeria could both
   create on a first run (Egeria has no upsert by qualifiedName; the next start refuses the
   duplicate and reports it). An ITProfile or UserIdentity in a zone the daemon cannot read comes
@@ -304,8 +314,24 @@ per restart). Browsers re-log-in; the CLI caches a session (`resource-explorer l
 
 ### Admin gating (who may do admin actions)
 
-There is no admin role in the Egeria sign-in. RE has one small, separate admin check, configured in `.env`
-(`FeedbackConfig` in `config.py`):
+A person's role in RE comes from two security groups in Egeria, `ResourceExplorerAdmins` and `ResourceExplorerCurators`;
+everyone else is a user. A role sent by the Portal is not used.
+
+**What the two roles allow.** Both allow the same, so choose the members of either group with care:
+
+- work on or remove any resource
+- change or delete any investigation the person can see
+- publish any resource that is not in a private investigation; those are published only by the investigation's owner
+
+A user can work on resources where Egeria's zones allow it (see "Who may curate and publish" below), and change or delete the
+investigations they own.
+
+**When a change takes effect.** The role is read at sign-in. Someone removed from a group keeps the role until their session
+ends. If Egeria can't be reached at sign-in, the last answer is used when it is less than seven days old
+(`RE_ROLE_CACHE_DAYS`).
+
+**Admin page actions are set separately**, in `.env` (`FeedbackConfig` in `config.py`). Membership of
+`ResourceExplorerAdmins` doesn't open them:
 
 ```bash
 # Either or both. Unset = no admin configured.
@@ -326,8 +352,8 @@ of 2026-10-09 survives only behind `RE_ADMIN_OPEN_WHEN_UNCONFIGURED=true`, for l
 
 | Gate | What it protects | When no admin is configured |
 |---|---|---|
-| `is_admin_request` | Curate's feedback listing, Admin → Feedback | **Denies everyone** (the dev flag does not apply) |
-| `require_admin` | Publish Queue **Retry**, **Run bootstrap now**, **bulk** Egeria Links resolve | **Denies everyone** ("no admin configured"), unless `RE_ADMIN_OPEN_WHEN_UNCONFIGURED=true`, which lets any signed-in user act |
+| `is_admin_request` | Curate's feedback listing, Admin → Feedback. It also lets an admin delete another person's work list, cancel another person's Egeria survey, and see where the layout folder is | **Denies everyone** (the dev flag does not apply) |
+| `require_admin` | Publish Queue **Retry** and clearing its finished rows; **Run bootstrap now**; **bulk** Egeria Links resolve; applying Egeria resync repairs; repairing a repository's registration or a database's server link; re-indexing; removing a schedule whose resource is gone; reading the Egeria mounts, analytic steps, quality-check settings and API address policy | **Denies everyone** ("no admin configured"), unless `RE_ADMIN_OPEN_WHEN_UNCONFIGURED=true`, which lets any signed-in user act |
 
 An anonymous caller is always refused by `require_admin`. Once an admin is configured the dev flag is ignored. The
 Next controls read `GET /api/egeria/admin-status` (`{admin, configured, open}`) and show **admin only** on a control
@@ -370,8 +396,8 @@ they can control access - if zones aren't being used then it is open". One check
 blueprint, dependency confirmations, node reclassify), every Publish item, the CLI's `curate materialize` and A2A:
 
 1. **Not signed in:** refused.
-2. **Portal `curator` or `admin` role claim:** allowed. An interim override until Egeria role appointments are
-   read; it skips the zone check.
+2. **Resource Explorer curator or admin**, from the person's security groups in Egeria (see "Admin gating" above):
+   allowed. It skips the zone check.
 3. **Zones not in use:** allowed for any signed-in user. "Not in use" means the element, when it is in Egeria,
    carries no `ZoneMembership`, and RE configures no draft, publish or private zone for it
    (`EXPLORER_DRAFT_ZONE`, `EXPLORER_PUBLISH_ZONES` / `egeria.default_catalog_zones`, a creator-only investigation).
@@ -381,13 +407,16 @@ blueprint, dependency confirmations, node reclassify), every Publish item, the C
    cited) for **every operation the action performs**: a verdict or a scope decision needs `UPDATE_PROPERTIES`;
    a Publish item needs `CREATE` (new) or `UPDATE_PROPERTIES` (existing), `CLASSIFY` (Ownership and requestedBy)
    and `PUBLISH` (the zone change of promotion), and a blueprint also `ATTACH` on itself and on each member
-   component and child blueprint. RE reads the element's zones (or, for an element not in Egeria yet, the zones
+   component and child blueprint. Putting a resource in a collection needs `ATTACH` on the collection and
+   `ATTACH_TO` on the resource. Every change to an element that is already in Egeria needs `READ` as well. RE reads the element's zones (or, for an element not in Egeria yet, the zones
    RE will give it), the caller's user account first (an unknown or disabled account is refused, as Egeria
    does), and each zone's security access control. A zone named after the caller grants (their personal zone);
    **every other zone is secured**: a zone with no control, or whose control has neither a list for the operation
    nor a `DEFAULT` list, grants no one, and any other zone grants only through its list (`allUsers`, the
-   account-type group, the account's groups or roles, `instanceOwner`, maintainer groups). One granting zone is
-   enough. This is Egeria's rule since e9fd817f4c (in b49c5ed0, the quickstart image 242abf68 and later). A
+   account-type group, the account's groups or roles, `instanceOwner`, maintainer groups). `ATTACH_TO` uses the
+   `READ` list when it has none of its own. `instanceOwner` follows Egeria 6.4: an element with no owner recorded has
+   no owner, one whose owner names no login counts everyone as its owner, and otherwise it is the logins named. One
+   granting zone is enough. This is Egeria's rule since e9fd817f4c (in b49c5ed0, the quickstart image 242abf68 and later). A
    refusal never names a zone with no control unless it is one of RE's own configured zones, since such a zone
    is normally someone's personal zone and its name says whose element it is. Reads run as RE's daemon account
    (reason `access_check`), which needs the same platform-operator rights the private-zone setup already needs.
@@ -422,7 +451,7 @@ next, so two people's decisions on one plan never lock each other out.
 its own result row, "not permitted · <reason>"; the rest of the press is written. The queued run checks again, as
 the requester, immediately before each write and against the element it actually resolved (a component adopted
 from Egeria's content pack, an element found already in Egeria, members adopted mid-write), so a zone secured
-after the press, or an element the press could not see, is refused rather than written. A Portal curator or
+after the press, or an element the press could not see, is refused rather than written. A curator or
 admin role seen at the press is carried to the run.
 
 **Database catalog and publish.** The Catalog commit, every catalog-scope decision (depth, include or leave
@@ -528,7 +557,7 @@ public/private choice is backlog. `resource_explorer/feedback_egeria.py` owns th
   so no retry or revive brings them back.
 - **Round 5:** per annotation, done anywhere is done (the qualifiedName is the key); a lone cancelled row is "not
   sent"; a capped run reads "confirmed · N not sent (capped)" with both counts. A no-requester tag/group row waits
-  during an outage like any other. A Portal curator/admin seen at the press is carried on the row (`portal_role`,
+  during an outage like any other. A curator or admin role seen at the press is carried on the row (`portal_role`,
   from the verified caller only) and the drain re-check honours it. Feedback whose access cannot be read at the
   press reads "not sent · couldn't check access" and goes with the next Publish.
 - **Refusals are decided before any row exists** (round 3): a refused tag or group change is recorded as a row
@@ -606,8 +635,8 @@ value in the environment wins over `.env`. Nested settings use two underscores b
 |---|---|---|
 | `EGERIA_PLATFORM_URL`, `EGERIA_VIEW_SERVER` | The Egeria platform and view server. | `https://localhost:9443`, `qs-view-server` |
 | `EGERIA_ENGINE_HOST`, `EGERIA_INTEGRATION_DAEMON` | The engine host, and the integration daemon a catalogue commit may ask to refresh. | `engine-host`, `qs-integration-daemon` |
-| `EGERIA_KAFKA_ENDPOINT` | Egeria's Kafka. | `localhost:9092` |
-| `EGERIA_PORTAL_URL` | The Egeria Portal, for links to catalogued elements. | `http://localhost:8885` |
+| `EGERIA_KAFKA_ENDPOINT` | Egeria's Kafka. Nothing reads it at present. | `localhost:9092` |
+| `EGERIA_PORTAL_URL` | The Egeria Portal, for links to catalogued elements. The QuickStart's is `https://localhost:8843`; the default redirects there. | `http://localhost:8885` |
 | `EGERIA_ALLOWED_PLATFORM_URLS` | Further platforms a credential may be sent to, comma-separated. The configured platform is always allowed. | empty |
 | `EGERIA_HOST_ALIASES` | Names that mean "this machine" when matching a resource's host. | the usual local names |
 | `EGERIA_MOUNT_MAP`, `EGERIA_MOUNT_MAP_ONLY`, `EGERIA_QUICKSTART_COMPOSE_FILE` | Which host folders Egeria's platform container can see: host=container pairs; use only those pairs; the QuickStart compose file to read pairs from. | empty, `false`, empty |
@@ -631,7 +660,9 @@ value in the environment wins over `.env`. Nested settings use two underscores b
 | `RE_PORTAL_SECRET` (or `TRELLIS_PORTAL_SECRET`) | The Egeria Portal's sign-on secret. Empty turns Portal sign-on off. | empty: set a value of your own |
 | `RE_JWT_TTL_HOURS` | Longest session, in hours. Egeria's own token usually ends it sooner. | `8` |
 | `EXPLORER_REQUIRE_LOGIN`, `EXPLORER_ANONYMOUS_READ`, `EXPLORER_PUBLIC_PATHS`, `EXPLORER_EXPOSE_OPENAPI` (or `TRELLIS_…`) | The login policy. See [Authentication](#authentication). | `true`, `false`, none, `false` |
-| `FEEDBACK_ADMIN_USERS`, `FEEDBACK_ADMIN_TOKEN`, `RE_ADMIN_OPEN_WHEN_UNCONFIGURED` | Who is an admin. See [Admin gating](#admin-gating-who-may-do-admin-actions). | none, none (set your own), `false` |
+| `FEEDBACK_ADMIN_USERS`, `FEEDBACK_ADMIN_TOKEN`, `RE_ADMIN_OPEN_WHEN_UNCONFIGURED` | Who may use the Admin page's actions. See [Admin gating](#admin-gating-who-may-do-admin-actions). | none, none (set your own), `false` |
+| `RE_ROLE_CACHE_DAYS` | How many days a person's last known role is used when Egeria can't be reached at sign-in. | `7` |
+| `RE_BOOTSTRAP_ADMINS` | User ids, separated by commas, who are admins on an install with no Egeria at all. Ignored unless `EGERIA_PLATFORM_URL` is set to empty. | none |
 | `RE_PUBLIC_URL` | The address other machines use to reach RE. See [The web UI](#the-web-ui). | empty |
 | `A2A_PUBLIC_URL`, `A2A_ALLOW_ANONYMOUS` | The address the A2A agent card advertises (needed in a container); whether the A2A server accepts callers with no identity. | the bind address, `false` |
 | `RE_RUN_CREDENTIAL_TTL_SECONDS` | How long a credential given for one run is held. | `7200` |
@@ -692,6 +723,8 @@ value in the environment wins over `.env`. Nested settings use two underscores b
 | `LAYOUT_PROFILES_ZONES` | The Egeria zones a layout made from one of your own profiles is created in, when it is published to Egeria (comma-separated). Empty means no zones, so every Egeria user can read the layout. Never use a zone called "public" for this: a zone with no security control lets no one read, Egeria's own folder survey included. Each zone named here needs a security control that allows reading, or the publish is refused. Shipped profiles always get no zones. The rule that binds a folder always gets that folder's own zones. | empty: no zones |
 | `RE_SECRET_SCAN_MAX_FILE_BYTES`, `RE_SECRET_SCAN_FILE_BUDGET_SECONDS`, `RE_SECRET_SCAN_TOTAL_BUDGET_SECONDS` | The secret scan: largest file read, time per file, time per scan. | 5 MiB, `30`, `900` |
 | `RE_WALK_HASH_MAX_BYTES`, `RE_WALK_HASH_BUDGET_BYTES`, `RE_WALK_HASH_BUDGET_SECONDS` | File-system hashing: largest file hashed, total bytes and time per run. | 10 MiB, 2 GiB, `300` |
+| `RE_WALK_FRESH_HOURS` | A file system's survey uses the newest list of its files when it is younger than this many hours, and doesn't list them again. `0` always lists them. **Run** on "Detail every file" itself always lists them. | `24` |
+| `RE_REACH_FRESH_MINUTES` | A file system's survey uses the last passed check of who can read the folder when it is younger than this many minutes. `0` always checks. | `60` |
 | `ARTIFACT_TREE_ENABLED`, `ARTIFACT_TREE_SCHEMA` | The artifact tree, and its schema. | `false`, `artifact_tree` |
 | `PDF_OCR_ENABLED`, `PDF_OCR_ENGINE` | Text recognition for scanned PDFs. | `false`, `easyocr` |
 | `RE_API_FETCH_ALLOW` | Hosts an API-reference fetch may reach, comma-separated. | `localhost`, `127.0.0.1`, `::1` |
@@ -867,7 +900,7 @@ The `resource-explorer` command has more; `resource-explorer --help` lists them 
 | `survey`, `survey-definition` | Run a survey, or run a Survey Definition. |
 | `database …`, `filesystem …` | Register and survey databases and file systems, including their sampling settings. |
 | `group …`, `aliases …` | Group related resources; manage name aliases. |
-| `registry …`, `repair …` | Registry records; repair a repository's registration (rename, URL, collection, investigation membership); `repair update-surveys` updates the surveys in Egeria after an upgrade (see "Upgrading"). |
+| `registry …`, `repair …` | Registry records; repair a repository's registration (rename, URL, collection, investigation membership); `repair update-surveys` updates the surveys in Egeria after an upgrade, and `repair owner-logins` adds the login to owners written by an earlier release (see "Upgrading"). |
 | `egeria-reset`, `egeria-recheck`, `egeria-reports` | Clear a project's cached Egeria ids after an Egeria reset; check every cached Egeria id against Egeria; show a project's latest survey annotations. |
 | `prefect …` | Prefect flows, workers and deployments. |
 | `export-resources`, `import-resources` | Export or import the resource inventory. |
@@ -1371,6 +1404,24 @@ Visit `http://localhost:6006` to see LLM traces, token usage, and agent spans. I
    It writes to Egeria as Resource Explorer's service account, and sends only what is missing, so running it again is
    safe. Run it once for each Egeria, not once for each Resource Explorer that uses it. The web process sees the change
    within about five minutes.
+
+9. Add the login to the owners that Resource Explorer wrote before. Publish now records an owner's login with the owner.
+   If your Egeria kept its data, the owners from earlier releases don't have one.
+
+   ```bash
+   uv run --package resource-explorer resource-explorer repair owner-logins           # lists what it would add; writes nothing
+   uv run --package resource-explorer resource-explorer repair owner-logins --apply
+   ```
+
+   It looks at repositories, databases, servers, schemas, survey reports and architecture elements that have an owner. It
+   adds a login only where it can show that Resource Explorer wrote the owner: Resource Explorer's own record of writing
+   it, the element's `requestedBy` naming the same person, or Resource Explorer's record that this person published the
+   repository or its survey report. Everything else is listed as "not changed", with the reason. It can't tell whether someone typed the same
+   owner again in Egeria afterwards. It works as Resource Explorer's service account, so it can't see what that account
+   isn't allowed to read. The records are in each Resource Explorer's own database: run it once for each Resource
+   Explorer that publishes to this Egeria. Add `--element <GUID>` to do one element. Running it again is safe.
+   If Egeria doesn't confirm that a list was read to its end, the command says "the list may be incomplete", gives no
+   totals, and ends with an error code.
 
 **Going back.** Stop the web and worker processes, and leave them stopped. If you moved saved logins, put them back with
 the second set of commands under "Copying the saved logins", and remove the key from the settings. Then check out the

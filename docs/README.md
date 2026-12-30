@@ -1,11 +1,12 @@
 # Trellis docs — index
 
-Status as of **2026-11-19, the 6.3 Tech Preview**. Each file also carries its own status line at the top. Package-specific
+The **Reference** documents are as of **2026-12-28, Trellis 6.4**; the others were last checked on 2026-11-19, for the 6.3
+Tech Preview. Each file also carries its own status line at the top. Package-specific
 docs live under `packages/*/docs/`; the install path is [QUICKSTART.md](../QUICKSTART.md) at the repository root.
 
 ## Reference
 
-Checked against the code for 6.3.
+Checked against the code for 6.4, except the runbook, a dated record, and the context-compilation architecture page.
 
 | File | What it is | Status |
 |---|---|---|
@@ -13,7 +14,7 @@ Checked against the code for 6.3.
 | [demo-deployment-runbook.md](demo-deployment-runbook.md) | The verbatim 2026-09-04 Linux/GPU bring-up | Current for RE and EA; dated record, corrected in place |
 | [packaging.md](packaging.md) | Container images, entrypoint roles, health checks | Current; Studio has no image |
 | [portal-integration.md](portal-integration.md) | The Portal handoff contract | Current |
-| [trellis-architecture.md](trellis-architecture.md) | Three apps, ten libraries, shared Postgres | Current |
+| [trellis-architecture.md](trellis-architecture.md) | Three apps, twelve libraries, shared Postgres | Current |
 | [context-compilation-architecture.md](context-compilation-architecture.md) | What shipped for context compilation | Current for its packages; EA not covered |
 | [context-compilation-usage.md](context-compilation-usage.md) | The context-compilation flags and commands | Current for shipped flags |
 

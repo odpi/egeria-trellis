@@ -81,10 +81,10 @@ Model Context Protocol (MCP) is a standardized protocol for connecting AI applic
 
 ### 1. Configuration File
 
-Create `config/mcp_servers.json` from the example:
+Create `advisor/configdata/mcp_servers.json` from the example:
 
 ```bash
-cp config/mcp_servers.json.example config/mcp_servers.json
+cp advisor/configdata/mcp_servers.json.example advisor/configdata/mcp_servers.json
 ```
 
 Edit the configuration to match your environment:
@@ -800,7 +800,7 @@ export EGERIA_USER="admin"
 **Best Practices:**
 - ✅ Use environment variables for ALL sensitive data
 - ✅ Never commit credentials to version control
-- ✅ Add `config/mcp_servers.json` to `.gitignore`
+- ✅ Add `advisor/configdata/mcp_servers.json` to `.gitignore`
 - ✅ Rotate credentials regularly (every 90 days)
 - ✅ Use secure credential storage (e.g., system keyring, HashiCorp Vault)
 - ✅ Use different credentials for dev/test/prod environments
@@ -996,7 +996,7 @@ except Exception as e:
 Before deploying MCP integration:
 
 - [ ] All credentials stored in environment variables
-- [ ] `config/mcp_servers.json` added to `.gitignore`
+- [ ] `advisor/configdata/mcp_servers.json` added to `.gitignore`
 - [ ] HTTPS enabled for all Egeria connections
 - [ ] SSL certificate verification enabled
 - [ ] Tool execution timeouts configured
@@ -1080,9 +1080,9 @@ Before deploying MCP integration:
 
 ### Configuration Files
 
-- **Template**: `config/mcp_servers.json.example`
-- **Your Config**: `config/mcp_servers.json` (create from template)
-- **Add to .gitignore**: `config/mcp_servers.json`
+- **Template**: `advisor/configdata/mcp_servers.json.example`
+- **Your Config**: `advisor/configdata/mcp_servers.json` (create from template)
+- **Add to .gitignore**: `advisor/configdata/mcp_servers.json`
 
 ### Security Reminders
 

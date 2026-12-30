@@ -75,7 +75,7 @@ def test_an_archive_of_three_elements_logs_before_and_after_each_and_writes_thre
     before, after = lines(caplog, "destructive call BEFORE"), lines(caplog, "destructive call AFTER")
     assert len(before) == 3 and len(after) == 3
     for (g, typ), b, a in zip(ELEMENTS, before, after):
-        for needle in ("ARCHIVE", f"element={g}", f"type={typ}", "'deleteMethod': 'ARCHIVE'", "'forLineage': True",
+        for needle in ("ARCHIVE", f"element={g}", f"type={typ}", "'deleteMethod': 'ARCHIVE'", "'forLineage': False",
                        "'forDuplicateProcessing': True", "'cascade_delete': False", "curation=cur-1", "outbox=7"):
             assert needle in b, (needle, b)
         assert f"element={g}" in a and "outcome=ok" in a
@@ -115,7 +115,7 @@ def test_the_real_gateway_logs_before_and_after_with_the_flags_and_the_full_sent
     finally:
         del os.environ["RE_ISSUE_117_BLOCK_OFF"]
     text = "\n".join(r.getMessage() for r in caplog.records)
-    assert "BEFORE: ARCHIVE element=gx flags: deleteMethod=ARCHIVE forLineage=True forDuplicateProcessing=True cascade_delete=False" in text
+    assert "BEFORE: ARCHIVE element=gx flags: deleteMethod=ARCHIVE forLineage=False forDuplicateProcessing=True cascade_delete=False" in text
     assert "AFTER: ARCHIVE element=gx outcome=ok" in text
     assert "SOFT_DELETE element=gy outcome=failed: " + " ".join(SENTENCE.split()) in text
 

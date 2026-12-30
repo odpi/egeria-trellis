@@ -590,3 +590,23 @@ class TestBuildAnalysesIndex:
         idx = build_analyses_index(reg, slug)
         for row in idx["analyses"]:
             assert row["catalog"] == by_id[row["analysis_id"]]
+
+
+def test_a_repository_result_stored_without_a_run_is_not_counted_as_not_yet_run(reg, slug):
+    before = build_analyses_index(reg, slug)
+    reg.upsert_finding(slug, "repo_conventions", [{"check_name": "contributing", "label": "present", "summary": "x"}])
+    after = build_analyses_index(reg, slug)
+    row = next(r for r in after["analyses"] if r["analysis_id"] == "repo_conventions")
+    assert row["last_run_at"] == "" and row["stored_result"] and row["stored_at"]
+    assert after["counts"]["never_run"] == before["counts"]["never_run"] - 1
+
+
+def test_results_stored_in_parts_or_read_live_from_the_index_are_found_too(reg, slug, monkeypatch):
+    from resource_explorer.workflows.stage_page import _stored_without_a_run
+
+    ids = ["manifest_parse", "api_structure", "maturity"]
+    assert _stored_without_a_run(reg, slug, ids) == {}
+    _write_metric_row(reg, slug, "manifest_parse_dependencies", {"files": 1.0})
+    monkeypatch.setattr(reg, "get_code_symbol_file_paths", lambda _slug: ["a.py"])
+    got = _stored_without_a_run(reg, slug, ids)
+    assert set(got) == {"manifest_parse", "api_structure"} and got["manifest_parse"] and got["api_structure"] == ""

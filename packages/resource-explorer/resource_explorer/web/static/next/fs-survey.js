@@ -36,7 +36,7 @@ import { getFolderSurvey, attachFilesystemRoot, runFolderSurvey, checkFilesystem
   queueFilesystemPress, listActivity, runFilesystemStageSurvey, runFilesystemDerive, runFilesystemWithPrerequisites,
   getHashBeyondLimits, startHashBeyondLimits, cancelHashBeyondLimits, getFilesystemStoredKey } from '/static/re-api.js';
 import { QUEUE_WORDS, pressIdOf, pressLineOf, pressLineHtml, followPress, followChain, findRunningPress, chainRunOf, CHAIN_PRESSES } from '/static/next/fs-press-queue.js';
-import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, asksFirst, askMessage, lastRunWords, runStageSurvey, promoteFormHtml, promoteBody } from '/static/next/fs-stage-survey.js';
+import { STAGE_SURVEY_WORDS, stageSurveyHtml, stagePlanOf, aloneOf, shortLabel, asksFirst, askMessage, lastRunWords, runStageSurvey, promoteFormHtml, promoteBody } from '/static/next/fs-stage-survey.js';
 import { getSubResourceOptions, makeSubResource } from '/static/re-api.js';
 import { stepResult, derivedStepOf, storedTime } from '/static/next/fs-step-results.js';
 import { inPageConfirm } from '/static/next/confirm-dialog.js';
@@ -1297,15 +1297,19 @@ export async function mountFolderSurvey(host, slug, { onChange = () => {}, stage
   // One stage's survey: ONE queued server run whose steps run in turn in the worker (T71-1), asking once first when its
   // measured cost is above the threshold. The run's own row is the stage line; a failed step is said and the rest still run.
   // W2b part 3: `step` runs one of the stage's steps on its own (its own Run press); it asks first only when it reads the
-  // folder itself (a press step: the walk, its hashes) and the stage asks.
+  // folder itself (a press step: the walk, its hashes) and the stage asks. A step the survey would skip (`aloneOf`) runs
+  // anyway when pressed alone, so it asks by its own cost, not by the survey's, which counts it as nothing.
   const runStage = async (which, step = '') => {
     const p = stagePlanOf(view && view.stage_surveys, which);
     if (!p) return;
     const one = step ? (p.steps || []).find((s) => s.id === step) : null;
     if (step && !one) return;
-    if (asksFirst(p) && (!one || one.kind === 'press')) {
-      const ok = await inPageConfirm({ title: STAGE_SURVEY_WORDS.askTitle(p.label),
-        message: askMessage(p, (view.stage_surveys || {}).threshold_minutes), confirmLabel: STAGE_SURVEY_WORDS.askYes });
+    const alone = aloneOf(one);
+    if (alone ? alone.ask : asksFirst(p) && (!one || one.kind === 'press')) {
+      const minutes = (view.stage_surveys || {}).threshold_minutes;
+      const ok = await inPageConfirm({ confirmLabel: STAGE_SURVEY_WORDS.askYes, ...(alone
+        ? { title: STAGE_SURVEY_WORDS.askStepTitle(shortLabel(one.label)), message: STAGE_SURVEY_WORDS.askStep(alone.cost, alone.ask_why, minutes) }
+        : { title: STAGE_SURVEY_WORDS.askTitle(p.label), message: askMessage(p, minutes) }) });
       if (!ok) return;
     }
     error = ''; queuedLine = ''; stageUi.error = ''; stageUi.last = ''; stageUi.line = '';

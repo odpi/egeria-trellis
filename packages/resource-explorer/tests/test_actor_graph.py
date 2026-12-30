@@ -220,6 +220,7 @@ def egeria(monkeypatch):
     monkeypatch.setattr(pyegeria, "ActorManager", am)
     monkeypatch.setattr(pyegeria, "ClassificationExplorer", ce)
     monkeypatch.setattr(pyegeria, "MetadataExpert", me)
+    monkeypatch.setattr("pyegeria.omvs.metadata_expert.MetadataExpert", me)      # the read before an Ownership write
     monkeypatch.setattr(egeria_actors, "_identity_state", None)
     egeria_actors.clear_actor_cache()
     yield eg
@@ -432,13 +433,12 @@ def test_ownership_names_the_persons_profile_in_egerias_own_shape(egeria):
     result = _stamp("dana")
     assert egeria.ownership == [("elem-1", {
         "class": "OwnershipProperties", "owner": "Person::dana",
-        "ownerTypeName": "Person", "ownerPropertyName": "qualifiedName"})]
+        "ownerTypeName": "Person", "ownerPropertyName": "qualifiedName", "userIds": ["dana"]})]
     assert (result["ownership"], result["ownership_form"], result["ownership_note"]) == (True, "profile", "")
-    # Looked up read-only, as the daemon; nothing created for the person; no userIds set.
+    # Looked up read-only, as the daemon; nothing created for the person.
     am = {(b["user"], b["token"]) for b in egeria.built if b["cls"] == "ActorManager"}
     assert am == {(NPA, f"minted-for-{NPA}")}
     assert egeria.writes() == []
-    assert "userIds" not in egeria.ownership[0][1]
 
 
 @pytest.mark.parametrize("profile_type, linked", [(None, False), ("Person", False)])
@@ -446,7 +446,7 @@ def test_no_profile_keeps_the_userid_form(egeria, profile_type, linked):
     _person(egeria, profile_type=profile_type, linked=linked)
     result = _stamp("dana")
     assert egeria.ownership[0][1] == {"class": "OwnershipProperties", "owner": "dana",
-                                      "ownerTypeName": "UserIdentity", "ownerPropertyName": "userId"}
+                                      "ownerTypeName": "UserIdentity", "ownerPropertyName": "userId", "userIds": ["dana"]}
     assert (result["ownership_form"], result["ownership_note"]) == ("userId", "")
     assert egeria.writes() == []
 
@@ -507,7 +507,7 @@ def test_stamp_on_behalf_of_a_queued_requester_names_their_profile(egeria):
     assert stamp_on_behalf("elem-2", on_behalf_of(identity), identity=identity) == ""
     assert egeria.ownership == [("elem-2", {
         "class": "OwnershipProperties", "owner": "Person::dana",
-        "ownerTypeName": "Person", "ownerPropertyName": "qualifiedName"})]
+        "ownerTypeName": "Person", "ownerPropertyName": "qualifiedName", "userIds": ["dana"]})]
 
 
 def test_the_catalogue_gateway_names_the_requesters_profile_but_not_a_declared_owner(egeria):
@@ -517,13 +517,13 @@ def test_the_catalogue_gateway_names_the_requesters_profile_but_not_a_declared_o
     _person(egeria)
     gw = PyegeriaCatalogueGateway(identity=Daemon(DaemonReason.RUN_QUEUE, requested_by="dana"))
     assert gw.mark_on_behalf("db-1", "dana", "dana") == ""
-    outcome, detail = gw.set_owner("db-2", "Data Team")          # a Context-declared owner: as before
+    outcome, detail = gw.set_owner("db-2", "Data Team", publisher="dana")      # a team: shown as typed, the publisher's login
     assert (outcome, detail) == ("set", "Ownership set to Data Team")
     assert egeria.ownership == [
         ("db-1", {"class": "OwnershipProperties", "owner": "Person::dana",
-                  "ownerTypeName": "Person", "ownerPropertyName": "qualifiedName"}),
+                  "ownerTypeName": "Person", "ownerPropertyName": "qualifiedName", "userIds": ["dana"]}),
         ("db-2", {"class": "OwnershipProperties", "owner": "Data Team",
-                  "ownerTypeName": "UserIdentity", "ownerPropertyName": "userId"}),
+                  "ownerTypeName": "UserIdentity", "ownerPropertyName": "userId", "userIds": ["dana"]}),
     ]
 
 

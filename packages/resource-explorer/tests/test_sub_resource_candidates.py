@@ -74,7 +74,7 @@ def test_a_cae_like_tree_reads_as_three_lines_not_three_hundred():
     rows = cae_tree()
     out = sc.listing(rows, ranker=fake_ranker())
     assert [c["words"] for c in out["clusters"]] == [
-        "300 sub-folders under runs/* share one layout (cae-run, strong, 5 of 300 ranked)",
+        '300 sub-folders under runs/* share the layout "cae-run" (strong match, 5 of 300 compared)',
         "3 sub-folders look like code repositories (pyproject.toml)",
         "pipe looks like a kedro project (conf/base, pyproject.toml)",
     ]
@@ -181,7 +181,7 @@ def test_a_walk_keeping_its_rows_suggests_them_on_discovery_and_analysis_points_
                                    "walk_content_work": {"hash": False, "heads": False}})
     s = sc.section(reg, "cae")
     assert s["state"] == "listed" and s["heading"] == "Suggested as resources of their own"
-    assert s["groups"][0]["words"].startswith("40 sub-folders under runs/* share one layout")
+    assert s["groups"][0]["words"].startswith('40 sub-folders under runs/* share the layout "cae-run"')
     assert s["groups"][0]["words"].endswith(": not offered one by one")
     assert len(s["lines"]) <= sc.SHOWN
     plan_rows = __import__("resource_explorer.filesystem_stage_surveys", fromlist=["plan"]).plan(reg, "cae", None)
@@ -238,7 +238,7 @@ def test_a_drive_suggests_its_two_large_folders_and_the_one_that_fits_a_layout()
     lines, groups = suggested(drive_tree())
     assert [(x["locator"], x["signals"]) for x in lines] == [("lake", ["layout"]), ("Archive", ["size"]),
                                                             ("Scans", ["size"])]
-    assert lines[0]["words"] == "lake: looks like cae-run (strong)"
+    assert lines[0]["words"] == 'lake: matches the layout "cae-run" (strong match)'
     assert lines[1]["words"].startswith("Archive: holds 61% of the bytes (") and groups == []
 
 
@@ -250,6 +250,12 @@ def test_two_signals_come_first_then_a_signal_then_size_and_the_words_say_both()
     assert lines[0]["words"].startswith("repo: holds 33% of the bytes (")
     assert lines[0]["words"].endswith(" · looks like a code repository")
     assert lines[1]["words"] == "small: looks like a code repository", "never the group's marker names on one folder"
+
+
+def test_the_top_folders_own_sub_folders_are_said_in_words_not_as_a_star():
+    c = {"count": 2, "signal": "layout", "pattern": "*", "examples": ["a", "b"],
+         "evidence": {"profile_id": "cae-run", "fit": "some", "sampled": 2}}
+    assert sc.cluster_words(c) == '2 sub-folders of the top folder share the layout "cae-run" (partial match)'
 
 
 def test_the_outer_folder_is_suggested_and_a_wrapper_gives_way_to_what_is_inside_it():
