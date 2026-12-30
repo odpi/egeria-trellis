@@ -417,7 +417,8 @@ def _publish_component(registry, slug: str, path: str, check=None) -> tuple[str,
             return PARTIAL, scrub_text(f"written, but not promoted: {promotion.get('error') or promotion.get('words')}")[:300], guid
     if res.get("requester_not_recorded"):
         return PARTIAL, scrub_text(f"partial · {res['requester_not_recorded']}")[:300], guid
-    return DONE, "created in Egeria" if res.get("status") == "materialized" else "in Egeria", guid
+    done = "created in Egeria" if res.get("status") == "materialized" else "in Egeria"
+    return DONE, " · ".join(w for w in (done, res.get("owner_note")) if w), guid
 
 
 def _publish_blueprint(registry, slug: str, item: dict, check_resolved=None) -> tuple[str, str, str]:
@@ -480,7 +481,8 @@ def _publish_blueprint(registry, slug: str, item: dict, check_resolved=None) -> 
         problems.append(res["requester_not_recorded"])
     if problems:
         return PARTIAL, scrub_text("written, but " + "; ".join(problems))[:400], guid
-    return DONE, "in Egeria · compositions confirmed" if comps else "in Egeria", guid
+    done = "in Egeria · compositions confirmed" if comps else "in Egeria"
+    return DONE, " · ".join(w for w in (done, res.get("owner_note")) if w), guid
 
 
 def run_publish(registry, slug: str, target: dict, run: str) -> list[dict]:

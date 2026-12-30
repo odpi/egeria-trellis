@@ -127,6 +127,9 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
   Egeria, and the older ones don't have the new steps: Glossary Term Suggestions doesn't run with the Analysis survey, and
   the Database Discovery survey isn't offered. Run `resource-explorer repair update-surveys --check` to see what is
   missing, then the same command without `--check`. Until then, each survey says which steps it leaves out.
+- **Add the login to owners written by an earlier release**, if your Egeria kept its data. Publish now records the owner's
+  login with the owner. Run `resource-explorer repair owner-logins` to see which owners it would complete, then the same
+  command with `--apply`. Run it once for each Resource Explorer that publishes to this Egeria.
 - **pyegeria 6.3.19 is the version this release ships with**, for Resource Explorer, Egeria Advisor and Studio. Older
   versions don't work with it. Run `uv sync` from the workspace root.
 - **Publish Lakehouse and BIDS layouts again** if you published them with an earlier pyegeria. On the file system's

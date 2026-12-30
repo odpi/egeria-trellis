@@ -20,10 +20,10 @@ The mechanism comes from `evidence/SCRATCH-CATALOGUER-TEST-2-2026-10-05.md` and
   "graphQueryDepth": 0}`, because pyegeria's default sets a relationship type
   as the element type and the server answers 500 (ISSUE-122);
 * the `/archive` endpoint answers 500 on this build, so an archive is the delete
-  endpoint with `deleteMethod` ARCHIVE, and without `forLineage` and
-  `forDuplicateProcessing` true it fails 400 and leaves one child archived;
-* every delete is per element, leaf first, `forLineage` true, never a cascade
-  (a cascade is partial and not atomic, S18);
+  endpoint with `deleteMethod` ARCHIVE. Before Egeria 6.4 it needed `forLineage` true. Egeria 6.4 refuses to
+  archive an element that still has parts, and `forLineage` makes it count parts that are archived already, so an
+  archive no longer asks for it (`delete_flags`);
+* every delete is per element, leaf first, never a cascade (a cascade is partial and not atomic, S18);
 * the survey is scoped by the request parameter `includeSchemaNames`, comma
   joined; the element's own connection configuration is ignored by the service;
 * RE never restarts a connector. A forced refresh is the daemon's refresh call
@@ -305,6 +305,8 @@ class Relationship:
     properties: dict = field(default_factory=dict)
     #: Whether the far end (`other_guid`) is the relationship's end 1 (`elementAtEnd1`); None when Egeria did not say.
     other_at_end1: bool | None = None
+    #: The far end is archived (it carries a Memento).
+    other_archived: bool = False
 
 
 @dataclass
@@ -619,8 +621,10 @@ class CatalogueGateway(Protocol):
     def initiate_catalog_action(self, schema_guid: str, request_parameters: dict[str, str]) -> str: ...
     def engine_action_status(self, guid: str) -> EngineActionStatus: ...
     def survey_outcome(self, database_guid: str, engine_action_guid: str, since: str) -> SurveyOutcome: ...
-    def set_owner(self, guid: str, owner: str, *, person: bool = False, ours: dict | None = None,
+    def set_owner(self, guid: str, owner: str, *, person: bool = False, publisher: str = "", ours: dict | None = None,
                   wrote: Callable[[dict], None] | None = None) -> tuple[str, str]: ...
+    def add_owner_login(self, guid: str, *, ours: dict | None = None, ours_by: str = "",
+                        wrote: Callable[[dict], None] | None = None) -> str: ...
     def read_element(self, qualified_name: str, *, for_lineage: bool = False) -> ElementRead | None: ...
     def qualified_name_of(self, guid: str) -> str: ...
     def create_schema_element(self, db_entity, schema: str, database_guid: str, *,
@@ -736,7 +740,7 @@ def recorded_owner(element: Any) -> str | None:
 
 
 #: What RE writes in an `Ownership` (`egeria_identity.ownership_body`), and so what it records of one it wrote.
-OWNERSHIP_WRITTEN = ("owner", "ownerTypeName", "ownerPropertyName")
+OWNERSHIP_WRITTEN = ("owner", "ownerTypeName", "ownerPropertyName", "userIds")
 
 
 def _ownership_properties(classification: dict) -> dict:
@@ -754,18 +758,14 @@ def _ownership_text(classification: dict, name: str) -> str:
 
 
 def is_ownership_written(element: Any, written: dict | None) -> bool:
-    """Whether the element's `Ownership` is exactly the one RE recorded writing: the same owner, type and property
-    name, and no list of user ids, which RE never writes. False with no record, and whenever it cannot tell."""
-    if not written or not written.get("owner"):
+    """Whether the element's `Ownership` is exactly the one RE recorded writing: the same owner, type, property name
+    and logins (`owner_logins.same_as_written`). False with no record, and whenever it cannot tell."""
+    from resource_explorer.owner_logins import owned_by, same_as_written
+
+    try:
+        return bool(written) and same_as_written(owned_by(element), written)
+    except GatewayError:
         return False
-    owned = classifications_named(element, "Ownership")
-    if len(owned) != 1:
-        return False
-    props = _ownership_properties(owned[0])
-    if any((props.get(where) or {}).get("userIds") is not None for where in ("propertyValueMap", "propertiesAsStrings")
-           ) or props.get("userIds") is not None:
-        return False
-    return all(_ownership_text(owned[0], k) == str(written.get(k) or "") for k in OWNERSHIP_WRITTEN)
 
 
 def _guid_of(element: Any) -> str:
@@ -1014,7 +1014,8 @@ def parse_related_answer(res: Any) -> list[Relationship]:
                 other_qualified_name=_qn_of(other),
                 other_name=str(_strings_of(other).get("displayName") or ""),
                 properties={str(k): str(v) for k, v in rps.items()} if isinstance(rps, dict) else {},
-                other_at_end1=item.get("elementAtEnd1") if isinstance(item.get("elementAtEnd1"), bool) else None))
+                other_at_end1=item.get("elementAtEnd1") if isinstance(item.get("elementAtEnd1"), bool) else None,
+                other_archived=_is_memento(other)))
         return out
     if isinstance(res, dict) and not res:
         return []
@@ -1213,24 +1214,24 @@ class PyegeriaCatalogueGateway:
                 raise GatewayError(f"could not read survey report {newest['guid'][:8]}: {_short(exc)}") from exc
         return out
 
-    def set_owner(self, guid: str, owner: str, *, person: bool = False, ours: dict | None = None,
+    def set_owner(self, guid: str, owner: str, *, person: bool = False, publisher: str = "", ours: dict | None = None,
                   wrote: Callable[[dict], None] | None = None) -> tuple[str, str]:
-        """Add Ownership to an element that has none. ('set' | 'already' | 'kept', detail).
+        """Add Ownership to an element that has none. ('set' | 'already' | 'kept' | 'no_login', detail).
 
         An owner Egeria already records is kept: 'already' when it is the same name, else 'kept'. The one exception:
         `ours`, the Ownership RE recorded writing on this element, still there unchanged, is replaced. An owner that
         cannot be read raises, and nothing is written. `wrote` is given what was written, once Egeria accepted it.
 
+        Every owner is written with its login (`owner_logins`): the owner's own when it is one, else that of
+        `publisher`, the person publishing. With neither, nothing is written ('no_login'). A kept owner that RE wrote
+        before it recorded logins gets its login added.
+
         `person=True` (the requester): `owner` is a person's userId, and Ownership names their
         profile when Egeria links one to their UserIdentity (7h, `person_ownership_body`). A
         Context-declared owner (free text) keeps the plain form."""
         from resource_explorer.egeria_identity import ownership_body, person_ownership_body
+        from resource_explorer.owner_logins import LOGIN_ADDED, LoginUnreadable, NoLoginKnown, login_for
 
-        if person:
-            body, shape = person_ownership_body(owner)
-        else:
-            body, shape = ownership_body(owner), None
-        named = body["properties"]["owner"]
         try:
             element = self._client("MetadataExpert").get_metadata_element_by_guid(guid)
         except Exception as exc:
@@ -1239,11 +1240,29 @@ class PyegeriaCatalogueGateway:
             current = recorded_owner(element)
         except GatewayError as exc:
             raise GatewayError(f"{OWNER_UNREAD} ({_short(exc)})") from exc
-        if current is not None:
-            if current == named:
-                return "already", f"Ownership already names {named}"
-            if not is_ownership_written(element, ours):
-                return "kept", f"{OWNER_KEPT} · not changed to {named}"
+        shape = None
+        try:
+            if person:
+                body, shape = person_ownership_body(owner)
+            else:
+                body = None
+            named = body["properties"]["owner"] if body else owner
+            if current is not None:
+                mine = is_ownership_written(element, ours)
+                if not mine:
+                    added = self._add_login(guid, element, ours=ours)
+                    if current == named:
+                        return "already", f"Ownership already names {named}{added}"
+                    return "kept", f"{OWNER_KEPT}{added} · not changed to {named}"
+                if current == named and ours.get("userIds"):
+                    return "already", f"Ownership already names {named}"
+            if body is None:
+                body = ownership_body(owner, user_ids=[login_for(owner, publisher)])
+        except NoLoginKnown as exc:
+            return "no_login", str(exc)
+        except LoginUnreadable as exc:
+            raise GatewayError(f"could not tell whether {owner} is a login, so no owner was written "
+                               f"({_short(exc)})") from exc
         note = f" ({shape.note})" if shape is not None and shape.note else ""
         try:
             self._client("ClassificationExplorer").add_ownership_to_element(guid, body)
@@ -1251,8 +1270,40 @@ class PyegeriaCatalogueGateway:
             raise GatewayError(_short(exc)) from exc
         if wrote is not None:
             wrote({k: body["properties"][k] for k in OWNERSHIP_WRITTEN})
+        if current == named:
+            return "set", f"Ownership already names {named} · {LOGIN_ADDED}"
         replaced = f", in place of {current}, which Resource Explorer had written" if current is not None else ""
         return "set", f"Ownership set to {named}{replaced}{note}"
+
+    def _add_login(self, guid: str, element: Any, *, ours: dict | None = None, ours_by: str = "",
+                   wrote: Callable[[dict], None] | None = None) -> str:
+        """Add the login to the owner on `element` when RE wrote it without one. '' or ' · <what happened>'. The owner
+        itself never changes, so a login that could not be added is said, never raised."""
+        from resource_explorer.owner_logins import LOGIN_ADDED, missing_login
+
+        try:
+            found = missing_login(element, written=ours, written_by=ours_by)
+            if not found.login:
+                return ""
+            body = found.body()
+            self._client("ClassificationExplorer").add_ownership_to_element(guid, body)
+        except Exception as exc:  # noqa: BLE001 - see above
+            log.warning("egeria: the owner's login on %s was not checked or added: %s", guid, _short(exc))
+            return f" · its login could not be checked or added ({_short(exc, 160)})"
+        if wrote is not None and ours:
+            wrote({k: body["properties"][k] for k in OWNERSHIP_WRITTEN})
+        return f" · {LOGIN_ADDED}"
+
+    def add_owner_login(self, guid: str, *, ours: dict | None = None, ours_by: str = "",
+                        wrote: Callable[[dict], None] | None = None) -> str:
+        """For an element that was there before this publish: add the login to an owner RE wrote without one (`ours`,
+        RE's record of it, and `ours_by`, who published then; or the element's own `requestedBy`). It never writes an
+        owner where there is none. What was done, in words, or ''. Never raises."""
+        try:
+            element = self._client("MetadataExpert").get_metadata_element_by_guid(guid)
+        except Exception as exc:  # noqa: BLE001 - the element and its owner are as they were
+            return f"the owner's login could not be checked ({_short(exc, 160)})"
+        return self._add_login(guid, element, ours=ours, ours_by=ours_by, wrote=wrote).removeprefix(" · ")
 
     # -- schema elements and targets ---------------------------------------
 
@@ -1318,12 +1369,14 @@ class PyegeriaCatalogueGateway:
                        wrote: Callable[[dict], None] | None = None) -> str:
         """Brief I: a template copy cannot carry `additionalProperties`, so `requestedBy` is merged
         into its CURRENT map after the create (read, merge, write; UNVERIFIED LIVE), and Ownership
-        names `owner` (`set_owner`). '' when both landed (or nobody asked), else
+        names `owner` (`set_owner`). '' when both landed; NO_LOGIN_KNOWN when nobody asked; else
         "requester not recorded (<reason>)" for the caller to report as partial. Never raises."""
         from resource_explorer.egeria_identity import OnBehalf, record_requested_by
 
         if not requester:
-            return ""
+            from resource_explorer.owner_logins import NO_LOGIN_KNOWN
+
+            return NO_LOGIN_KNOWN
         reasons = []
         why = record_requested_by(guid, OnBehalf(requester=requester, owner=owner),
                                   client=self._client("MetadataExpert"))
@@ -1524,16 +1577,15 @@ class PyegeriaCatalogueGateway:
         """One element, never a cascade. `slug` is the database the delete acts for and `scope` the path it is on:
         the archive-cascade block is lifted for `LEAVE_OUT_ARCHIVE` (an ARCHIVE only; a soft delete keeps the block
         whatever scope it names), else for one named database only. An archive is the delete endpoint with
-        ARCHIVE and forLineage and forDuplicateProcessing true (the archive
-        endpoint answers 500 on this build)."""
+        ARCHIVE (the archive endpoint answered 500 when this was written); what is sent is `delete_flags`."""
         method = "ARCHIVE" if form == ARCHIVE else "SOFT_DELETE"
-        flags = "deleteMethod=%s forLineage=True forDuplicateProcessing=True cascade_delete=False" % method
+        sent = delete_flags(method)
+        flags = " ".join(f"{k}={v}" for k, v in {**sent, "cascade_delete": False}.items())
         if issue_117_blocked(slug, scope=scope if method == "ARCHIVE" else ""):
             log.warning("egeria write refused by archive-cascade block: %s element=%s slug=%r scope=%r flags: %s",
                         method, guid, slug, scope, flags)
             raise GatewayError(ISSUE_117_WORDS)          # before any client is built: nothing is sent
-        body = {"class": "DeleteElementRequestBody", "deleteMethod": method,
-                "forLineage": True, "forDuplicateProcessing": True}
+        body = {"class": "DeleteElementRequestBody", **sent}
         log.info("egeria write BEFORE: %s element=%s flags: %s", method, guid, flags)
         try:
             self._client("MetadataExpert").delete_metadata_element(guid, body, cascade_delete=False)
@@ -1569,6 +1621,14 @@ class PyegeriaCatalogueGateway:
                 JDBC_CATALOGUER_NAME, self.daemon_server, timeout)
         except Exception as exc:
             raise GatewayError(_short(exc)) from exc
+
+
+def delete_flags(method: str) -> dict:
+    """What a delete or an archive of one element is sent with. An ARCHIVE goes leaf first, so by the time an element
+    is sent its parts are archived. Egeria 6.4 refuses to archive an element that still has parts, and with
+    `forLineage` it counts the archived ones (`validateEmptyDatabaseSchema`, egeria 6d86090ac4): so not for an
+    archive. A soft delete is only sent when nothing hangs off the element, and still sees everything."""
+    return {"deleteMethod": method, "forLineage": method != "ARCHIVE", "forDuplicateProcessing": True}
 
 
 def parse_connector_status(status: Any, connector_name: str) -> ConnectorStatus | None:

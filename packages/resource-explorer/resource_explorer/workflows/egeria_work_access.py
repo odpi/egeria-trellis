@@ -14,11 +14,14 @@ The operations, from Egeria's `OpenMetadataAccessSecurityConnector` (egeria af40
 * a new element: CREATE on the zones it is created in (`validateUserForElementCreate` :1306-1330; the creator
   is its maintainer). An element created ANCHORED to another (the Folio under its Project) is judged on the
   anchor (`validateUserForAnchorMemberCreate` :1965-1990), which `curation_access(anchor_guid=)` emulates.
-* a property update (an investigation's name pushed to its Project; a ToDo's status): UPDATE_PROPERTIES
-  (`validateUserForElementDetailUpdate` :1497-1522).
-* a link (ResourceList Project->Folio, CollectionMembership collection->member): ATTACH on BOTH ends
-  (`validateUserForElementAttach` :1582-1620); an anchored end is judged on its anchor plus READ on itself
-  (`validateUserForAnchorAttach` :2100-2145).
+* a property update (an investigation's name pushed to its Project): UPDATE_PROPERTIES
+  (`validateUserForElementDetailUpdate` :1497-1522); a change of status (a ToDo's): UPDATE_STATUS
+  (`validateUserForElementStatusUpdate`).
+* a link (ResourceList Project->Folio, CollectionMembership collection->member): ATTACH on the end being changed
+  (end 1) and ATTACH_TO on the element it is linked to (end 2), which follows READ unless the zone says otherwise
+  (`OpenMetadataAPIGenericHandler.validateLinkRequest`, egeria 6d86090ac4). Every collection and asset is its own
+  anchor or anchored (`OpenMetadataAPIAnchorHandler.deriveAnchorGUID`), so the case where neither end is anchored,
+  which asks ATTACH of both, does not arise here. Removing a link: DETACH on end 1, READ on end 2.
 * a classification (the Project kind, the Investigation marker): CLASSIFY (`validateUserForElementClassify`
   :1840-1856); removing one: DECLASSIFY (`validateUserForElementDeclassify` :1930-1948); a zone change: PUBLISH
   (:1816-1822, :1911-1917).
@@ -180,15 +183,17 @@ def require_writes(registry, writes: Iterable[ElementWrite], *, entity_type: str
 
 
 def _zones_in_use(writes: list[ElementWrite], reader) -> list[str]:
-    """Every zone that governs these writes, with nobody to judge: an existing element's own zones and its
-    anchor's, a new anchored element's anchor's, a new element's creation zones. Raises `AccessUnreadable`."""
+    """Every zone that governs these writes, with nobody to judge: an existing element's own zones or, with none,
+    its anchor's; a new anchored element's anchor's; a new element's creation zones. Raises `AccessUnreadable`."""
+    from resource_explorer.zone_access import governance_of
+
     out: list[str] = []
     for w in writes:
         if w.guid:
             facts = reader.element(w.guid)
-            zones = [*facts.zones, *(reader.element(facts.anchor).zones if facts.anchor else [])]
+            zones = governance_of(facts, reader.element(facts.anchor))[0] if facts.anchor else list(facts.zones)
         elif w.anchor_guid:
-            zones = list(reader.element(w.anchor_guid).zones)
+            zones = governance_of(None, reader.element(w.anchor_guid))[0]
         else:
             zones = list(w.creation_zones)
         out += [z for z in zones if z and z not in out]
@@ -273,8 +278,8 @@ def promote_writes(inv: dict) -> list[ElementWrite]:
 
 
 def member_write(member_guid: str) -> ElementWrite:
-    """A member's end of its CollectionMembership: ATTACH on the member's asset (its own zones, or its anchor's)."""
-    return ElementWrite(member_guid, (_ops().ATTACH_OPERATION,))
+    """A member's end of its CollectionMembership (end 2, the element linked to): ATTACH_TO on the member's asset."""
+    return ElementWrite(member_guid, (_ops().ATTACH_TO_OPERATION,))
 
 
 def collection_write(collection_guid: str, label: str = "") -> ElementWrite:
@@ -284,9 +289,9 @@ def collection_write(collection_guid: str, label: str = "") -> ElementWrite:
 
 
 def member_detach_write(member_guid: str) -> ElementWrite:
-    """A member's end of a CollectionMembership being removed: DETACH (`validateUserForElementDetach`
-    :1639-1694, on both ends)."""
-    return ElementWrite(member_guid, (_ops().DETACH_OPERATION,))
+    """A member's end of a CollectionMembership being removed: READ (`validateUserForAnchorDetach`: the DETACH is on
+    the collection, the element being changed)."""
+    return ElementWrite(member_guid, (_ops().READ_OPERATION,))
 
 
 def collection_detach_write(collection_guid: str, label: str = "") -> ElementWrite:
@@ -429,20 +434,20 @@ def definition_batch_refusal(registry, entity_type: str, slug: str, *, reader=No
 # ── RFA ToDos ───────────────────────────────────────────────────────────────────────────────────────────
 
 def todo_writes(rfa_row: Optional[dict]) -> list[ElementWrite]:
-    """`rfa_egeria_sync.sync_rfa_action`'s write: UPDATE_PROPERTIES on the RFA's ToDo when it has one
-    (`update_asset`), else CREATE of a new one (`create_my_todo`: own anchor, no zone written by RE). The
+    """`rfa_egeria_sync.sync_rfa_action`'s write: UPDATE_PROPERTIES and UPDATE_STATUS (it sends the activity status
+    with the rest) on the RFA's ToDo when it has one (`update_asset`), else CREATE of a new one (`create_my_todo`: own anchor, no zone written by RE). The
     originator/assignee links it makes go to the caller's own profile and are not checked here."""
     z = _ops()
     guid = str((rfa_row or {}).get("egeria_todo_guid") or "")
     if guid:
-        return [ElementWrite(guid, (z.UPDATE_OPERATION,))]
+        return [ElementWrite(guid, (z.UPDATE_OPERATION, z.UPDATE_STATUS_OPERATION))]
     return [ElementWrite("", (z.CREATE_OPERATION,), creation_zones=())]
 
 
 def note_writes(rfa_row: Optional[dict]) -> list[ElementWrite]:
     """Round 2 (F3): `rfa_egeria_sync.sync_rfa_note`'s writes, a NoteLog (the first time) and a Note, both created
-    ANCHORED to the RFA's ToDo. They are not feedback types: Egeria judges them as anchored members, CREATE on the
-    anchor with the user as maintainer (`validateUserForAnchorMemberCreate` :1965-1990). Nothing is written while
+    ANCHORED to the RFA's ToDo. They are not feedback types: Egeria judges them as anchored members, ADD_TO_ANCHOR
+    on the anchor with the user as maintainer (`validateUserForAnchorMemberCreate`). Nothing is written while
     the RFA has no ToDo yet (the note waits for one), so nothing is checked."""
     guid = str((rfa_row or {}).get("egeria_todo_guid") or "")
     if not guid:
@@ -468,7 +473,7 @@ def all_refused_words(refused: Iterable[tuple[object, str]]) -> str:
 
 
 def investigation_member_refusal(registry, slug: str, *, unattended: bool = False) -> Callable[[dict], str]:
-    """The per-member check `promote` and `relink_members` ask (`refusal(member)`): ATTACH on the member's asset
+    """The per-member check `promote` and `relink_members` ask (`refusal(member)`): ATTACH_TO on the member's asset
     (`member["member_guid"]`). In a request (the default) it is the caller's `writes_access`, and the
     collection's end was checked by the route. `unattended` (resync, which may run with nobody signed in and has
     no route check in front of it) also checks the recorded Folio's end on every member, by `writes_refusal`'s

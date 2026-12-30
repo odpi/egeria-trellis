@@ -25,9 +25,22 @@ private"):
     - after the loop, any zone seen and none granted => denied (:1188-1191).
 * `getAssociatedSecurityListForZone` (:935-980) reads the control named after the zone and takes the list for
   the operation's enum NAME, falling back to `DEFAULT`; no control, or neither key => `null` (grants no one).
-* `getInstanceBasedGroups` (:1379) : the userId itself; `instanceOwner` when `isUserAnOwner` (:1421: TRUE when
-  the element has no `Ownership`, or its `userIds` holds the user); and `existingMaintainer` / `newMaintainer`
-  from the element's maintainers.
+* `getInstanceBasedGroups` (:1379) : the userId itself; `instanceOwner` when `isUserAnOwner` says so; and
+  `existingMaintainer` / `newMaintainer` from the element's maintainers.
+
+**The rules of Egeria 6.4** (read at egeria 6d86090ac4, 2026-12-29, same file; line numbers below are its):
+
+* `isUserAnOwner` (:1757-1780): no `Ownership` classification = the element has NO owners; an `Ownership` with no
+  `userIds` = everyone is an owner; with `userIds` = those users. Before it, no `Ownership` meant everyone.
+* `getAssociatedSecurityListForZone` (:1190-1210): the operation's own list, then for `ATTACH_TO` only the `READ`
+  list, then `DEFAULT`.
+* Each kind of change needs ONE operation, as well as `READ` on the element.
+* A link needs `ATTACH` on the element being changed (end 1) and `ATTACH_TO` on the one it is linked to (end 2)
+  (`OpenMetadataAPIGenericHandler.validateLinkRequest`).
+* Adding an anchored element is `ADD_TO_ANCHOR` on the anchor (was `CREATE`), or `ADD_FEEDBACK` for a comment, rating,
+  like or tag; removing one is `DELETE_FROM_ANCHOR` (was `DELETE_MEMBER`).
+* An anchored element is governed by its OWN zones when it has any, else its anchor's, else those its anchor
+  inherits; ownership follows the same rule separately (`OpenMetadataAPIAnchorHandler.getGoverningAnchor`).
 * The validator line numbers in the operation table and in `ANCHOR_OPERATIONS` below were read at af400039c2
   (2026-10-10). Which operation each validator checks did not change with the zone rule; the line numbers did
   (e.g. `validateUserForElementDetailUpdate` is :1658 at b49c5ed0).
@@ -70,21 +83,27 @@ log = logging.getLogger(__name__)
 #:   CREATE             validateUserForElementCreate :1306-1330 (zones the NEW element is created in; the
 #:                      creator is passed as its only maintainer)
 #:   UPDATE_PROPERTIES  validateUserForElementDetailUpdate :1497-1522
+#:   UPDATE_STATUS      validateUserForElementStatusUpdate (6d86090ac4 :2061): a change to a status property
 #:   ATTACH             validateUserForElementAttach :1582-1620, on BOTH ends
 #:   CLASSIFY           validateUserForElementClassify :1840 (any classification but ZoneMembership)
 #:   PUBLISH            validateUserForElementClassify :1816 / Declassify :1911 (a ZoneMembership change)
 #:   DETACH             validateUserForElementDetach :1639-1694, on BOTH ends (Brief Z2: a leave-out's target removal)
 #:   DELETE             validateUserForElementDelete :2540-2566 (archive, soft delete or purge: Brief Z2's leave-out
 #:                      and bulk delete, both still behind the archive-cascade block)
-#:   READ               the member side of every anchored-member check (validateUserForAnchorAttach :2129-2135)
-#:   DELETE_MEMBER      validateUserForAnchorMemberDelete :2481-2500 (on the ANCHOR's zones)
+#:   READ               every request on an existing element (validateUserForElementRead / validateUserForAnchorMemberRead)
+#:   ATTACH_TO          validateUserForElementAttachTo (6d86090ac4 :2163): the element a link points at (end 2)
+#:   ADD_TO_ANCHOR      validateUserForAnchorMemberCreate (6d86090ac4 :2581), on the ANCHOR
+#:   DELETE_FROM_ANCHOR validateUserForAnchorMemberDelete (6d86090ac4 :3097), on the ANCHOR
 #:   DECLASSIFY         validateUserForElementDeclassify :1900-1950 (any classification but ZoneMembership; Brief Z3:
 #:                      an investigation reclassify removes the old Project kind)
 READ_OPERATION = "READ"
-DELETE_MEMBER_OPERATION = "DELETE_MEMBER"
+ADD_TO_ANCHOR_OPERATION = "ADD_TO_ANCHOR"
+DELETE_FROM_ANCHOR_OPERATION = "DELETE_FROM_ANCHOR"
 CREATE_OPERATION = "CREATE"
 UPDATE_OPERATION = "UPDATE_PROPERTIES"
+UPDATE_STATUS_OPERATION = "UPDATE_STATUS"
 ATTACH_OPERATION = "ATTACH"
+ATTACH_TO_OPERATION = "ATTACH_TO"
 DETACH_OPERATION = "DETACH"
 DELETE_OPERATION = "DELETE"
 CLASSIFY_OPERATION = "CLASSIFY"
@@ -92,6 +111,7 @@ PUBLISH_OPERATION = "PUBLISH"
 DECLASSIFY_OPERATION = "DECLASSIFY"
 DEFAULT_OPERATION = "DEFAULT"
 ADD_FEEDBACK_OPERATION = "ADD_FEEDBACK"
+DELETE_FEEDBACK_OPERATION = "DELETE_FEEDBACK"
 
 #: The words a refusal uses for each operation.
 OPERATION_WORDS = {
@@ -100,7 +120,10 @@ OPERATION_WORDS = {
     ATTACH_OPERATION: "attach",
     DETACH_OPERATION: "detach",
     DELETE_OPERATION: "delete",
-    DELETE_MEMBER_OPERATION: "delete (anchored member)",
+    UPDATE_STATUS_OPERATION: "change the status of",
+    ATTACH_TO_OPERATION: "link to",
+    ADD_TO_ANCHOR_OPERATION: "create (anchored member)",
+    DELETE_FROM_ANCHOR_OPERATION: "delete (anchored member)",
     READ_OPERATION: "read",
     CLASSIFY_OPERATION: "classify",
     PUBLISH_OPERATION: "publish (zone change)",
@@ -157,14 +180,17 @@ def security_list_for(control: Optional[dict], operation: str = UPDATE_OPERATION
     neither the operation's key nor DEFAULT). None grants no one under the current rule (b49c5ed0 :1156-1161);
     only `RE_ZONE_RULE=legacy` reads it as "not secured".
 
-    Mirrors `getAssociatedSecurityListForZone` (b49c5ed0 :935-980): the operation's own key first, then DEFAULT.
+    Mirrors `getAssociatedSecurityListForZone` (6d86090ac4 :1190-1210): the operation's own key first, then for
+    ATTACH_TO the READ list ("Linking to an element does not change it, so anyone who can read it can do so unless
+    the zone says otherwise"), then DEFAULT.
     """
     if not isinstance(control, dict):
         return None
     lists = control.get("associatedSecurityList")
     if not isinstance(lists, dict):
         return None
-    for key in (operation, DEFAULT_OPERATION):
+    fallback = (READ_OPERATION,) if operation == ATTACH_TO_OPERATION else ()
+    for key in (operation, *fallback, DEFAULT_OPERATION):
         value = lists.get(key)
         if value is not None:
             return [str(v) for v in value] if isinstance(value, (list, tuple)) else [str(value)]
@@ -172,10 +198,16 @@ def security_list_for(control: Optional[dict], operation: str = UPDATE_OPERATION
 
 
 def instance_groups(user_id: str, owners: Optional[list[str]], maintainers: Optional[list[str]]) -> list[str]:
-    """`getInstanceBasedGroups` (:1218-1248). `owners` None means the element has no `Ownership` userIds,
-    which `isUserAnOwner` (:1260-1286) reads as "the user is an owner"."""
+    """`getInstanceBasedGroups` (:1218-1248), with `isUserAnOwner` as Egeria 6.4 answers it (6d86090ac4
+    :1757-1780). `owners`: None = no `Ownership`, so nobody owns the element; `[]` = an `Ownership` that names no
+    userIds, so everyone does; else the users it names. `RE_ZONE_RULE=legacy` keeps the older answer for None
+    (everyone), which is what the platforms that setting is for give."""
     groups = [user_id]
-    if owners is None or user_id in owners:
+    if owners is None:
+        owner = zone_rule() == ZONE_RULE_LEGACY
+    else:
+        owner = not owners or user_id in owners
+    if owner:
         groups.append(INSTANCE_OWNER_GROUP)
     if maintainers is not None:
         groups.append(EXISTING_MAINTAINER_GROUP if user_id in maintainers else NEW_MAINTAINER_GROUP)
@@ -349,41 +381,71 @@ def uncontrolled_refusal_words(user_id: str, verdict: ZoneVerdict) -> str:
     return "; ".join(parts) + f" ({user_id} may not {word} it in Egeria)"
 
 
-#: Brief Z2 round 2: what Egeria checks on the ANCHOR when the element written is an anchored member (its
-#: `Anchors.anchorGUID` names another element), by the operation on the member, and whether the member is then
-#: also checked for READ. OpenMetadataAccessSecurityConnector.java at egeria af400039c2:
-#:   CREATE            validateUserForAnchorMemberCreate :1965-1990  CREATE on the anchor, maintainer = the user
-#:   UPDATE_PROPERTIES validateUserForAnchorMemberUpdate :2010-2035  UPDATE_PROPERTIES on the anchor, maintainer = the user
-#:   ATTACH            validateUserForAnchorAttach :2100-2145         ATTACH on the anchor (maintainer = the user), READ on the member
-#:   DETACH            validateUserForAnchorDetach :2162-2207         DETACH on the anchor (maintainer = the user), READ on the member
-#:   CLASSIFY          validateUserForAnchorClassify :2346-2400       CLASSIFY on the anchor, the anchor's own maintainers
-#:   PUBLISH           validateUserForAnchorClassify :2346-2370       PUBLISH on the anchor (a zone change), the anchor's maintainers
-#:   DELETE            validateUserForAnchorMemberDelete :2481-2520   DELETE_MEMBER on the anchor (maintainer = the user), READ on the member
-#:   DECLASSIFY        validateUserForAnchorDeclassify :2416-2466     DECLASSIFY on the anchor, the anchor's maintainers (Brief Z3)
-#:   ADD_FEEDBACK      validateUserForAnchorAddFeedback :2224-2250    ADD_FEEDBACK on the anchor (maintainer = the user), READ on
-#:                     the feedback element once it exists (Brief F: a Rating, a tag link; a NEW one has nothing to read)
-#: (operation on the member) -> (operation on the anchor, the user is the maintainer, READ on the member too)
+#: Whose maintainers an anchored member's check is made with (`ANCHOR_OPERATIONS`).
+BY_USER = "user"        #: the person asking is the only maintainer (`Collections.singletonList(userId)`)
+BY_ANCHOR = "anchor"    #: the anchor's own maintainers
+BY_MEMBER = "member"    #: the member's own maintainers
+
+#: What Egeria checks when the element written is an anchored member (its `Anchors.anchorGUID` names another
+#: element), by the operation on the member. OpenMetadataAccessSecurityConnector.java at egeria 6d86090ac4:
+#:   CREATE            validateUserForAnchorMemberCreate :2581     ADD_TO_ANCHOR, the user as maintainer
+#:   READ              validateUserForAnchorMemberRead :1897       READ, the member's maintainers
+#:   UPDATE_PROPERTIES validateUserForAnchorMemberUpdate :2626     UPDATE_PROPERTIES, the user as maintainer
+#:   UPDATE_STATUS     validateUserForAnchorMemberStatusUpdate :2669  UPDATE_STATUS, the user as maintainer
+#:   ATTACH            validateUserForAnchorAttach :2716           ATTACH, the user as maintainer
+#:   ATTACH_TO         validateUserForElementAttachTo :2163        ATTACH_TO, the member's maintainers
+#:   DETACH            validateUserForAnchorDetach :2778           DETACH, the user as maintainer
+#:   CLASSIFY, PUBLISH validateUserForAnchorClassify :2962         the anchor's maintainers
+#:   DECLASSIFY        validateUserForAnchorDeclassify :3032       the anchor's maintainers
+#:   DELETE            validateUserForAnchorMemberDelete :3097     DELETE_FROM_ANCHOR, the user as maintainer
+#:   ADD_FEEDBACK      validateUserForAnchorAddFeedback :2840      ADD_FEEDBACK, the user as maintainer
+#:   DELETE_FEEDBACK   validateUserForAnchorDeleteFeedback :2901   DELETE_FEEDBACK, the user as maintainer
+#: The zones and owners are the ones that GOVERN the member (`governance_of`), not always the anchor's own.
+#: (operation on the member) -> (operation checked, whose maintainers)
 ANCHOR_OPERATIONS = {
-    CREATE_OPERATION: (CREATE_OPERATION, True, False),
-    UPDATE_OPERATION: (UPDATE_OPERATION, True, False),
-    ATTACH_OPERATION: (ATTACH_OPERATION, True, True),
-    DETACH_OPERATION: (DETACH_OPERATION, True, True),
-    CLASSIFY_OPERATION: (CLASSIFY_OPERATION, False, False),
-    PUBLISH_OPERATION: (PUBLISH_OPERATION, False, False),
-    DELETE_OPERATION: (DELETE_MEMBER_OPERATION, True, True),
-    DECLASSIFY_OPERATION: (DECLASSIFY_OPERATION, False, False),
-    ADD_FEEDBACK_OPERATION: (ADD_FEEDBACK_OPERATION, True, False),
+    CREATE_OPERATION: (ADD_TO_ANCHOR_OPERATION, BY_USER),
+    READ_OPERATION: (READ_OPERATION, BY_MEMBER),
+    UPDATE_OPERATION: (UPDATE_OPERATION, BY_USER),
+    UPDATE_STATUS_OPERATION: (UPDATE_STATUS_OPERATION, BY_USER),
+    ATTACH_OPERATION: (ATTACH_OPERATION, BY_USER),
+    ATTACH_TO_OPERATION: (ATTACH_TO_OPERATION, BY_MEMBER),
+    DETACH_OPERATION: (DETACH_OPERATION, BY_USER),
+    CLASSIFY_OPERATION: (CLASSIFY_OPERATION, BY_ANCHOR),
+    PUBLISH_OPERATION: (PUBLISH_OPERATION, BY_ANCHOR),
+    DECLASSIFY_OPERATION: (DECLASSIFY_OPERATION, BY_ANCHOR),
+    DELETE_OPERATION: (DELETE_FROM_ANCHOR_OPERATION, BY_USER),
+    ADD_FEEDBACK_OPERATION: (ADD_FEEDBACK_OPERATION, BY_USER),
+    DELETE_FEEDBACK_OPERATION: (DELETE_FEEDBACK_OPERATION, BY_USER),
 }
 
 
 class ElementFacts(NamedTuple):
     """What a zone decision needs from one element: (zones, owners, maintainers, anchor). `anchor` is the
-    `Anchors.anchorGUID` when it names ANOTHER element ('' when the element is its own anchor or has none)."""
+    `Anchors.anchorGUID` when it names ANOTHER element ('' when the element is its own anchor or has none).
+
+    `owners`: None = no `Ownership` classification; `[]` = one that names no `userIds`; else those userIds. The two
+    empty answers mean opposite things to Egeria 6.4 (`instance_groups`).
+    `inherited_zones` / `inherited_owners`: its anchor's, as Egeria records them in the element's own `Anchors`
+    classification (same three answers for the owners). Only read when `anchor` is set."""
 
     zones: list
     owners: Optional[list]
     maintainers: Optional[list]
     anchor: str = ""
+    inherited_zones: tuple = ()
+    inherited_owners: Optional[list] = None
+
+
+def governance_of(member: Optional[ElementFacts], anchor: ElementFacts) -> "tuple[list, Optional[list]]":
+    """(zones, owners) that govern `member`, which is anchored to `anchor`: its own when it has them, else its
+    anchor's, else those its anchor inherits. The two are worked out separately, as
+    `OpenMetadataAPIAnchorHandler.getGoverningAnchor` does (egeria 6d86090ac4). `member` None: a new member, which
+    has neither yet."""
+    zones = list((member.zones if member else None) or anchor.zones or anchor.inherited_zones or [])
+    for owners in (member.owners if member else None, anchor.owners, anchor.inherited_owners):
+        if owners is not None:
+            return zones, owners
+    return zones, None
 
 
 # ── reading the element, the controls and the account from Egeria ─────────────────────────────────────
@@ -432,7 +494,7 @@ def _classifications(element: dict, name: str) -> list[dict]:
 
 
 _ANCHORS_BEAN_KEYS = {"class", "typeName", "anchorGUID", "anchorTypeName", "anchorDomainName", "anchorScopeGUIDs",
-                      "zoneMembership", "effectiveFrom", "effectiveTo", "extendedProperties"}
+                      "zoneMembership", "owner", "ownerTypeName", "ownerPropertyName", "userIds", "effectiveFrom", "effectiveTo", "extendedProperties"}
 
 
 def _anchor_of(element: dict) -> str:
@@ -469,11 +531,31 @@ def _anchor_of(element: dict) -> str:
     return ""
 
 
+def _inherited(element: dict) -> "tuple[tuple, Optional[list]]":
+    """(zones, owners) of the element's anchor, as its `Anchors` classification records them
+    (`AnchorsOwnership.getOwnership`, egeria 6d86090ac4: there is ownership when any of the four ownership
+    properties is set, an empty `userIds` included)."""
+    for c in _classifications(element, "Anchors"):
+        zones = tuple(_string_array(c, "zoneMembership") or ())
+        users = _string_array(c, "userIds")
+        if users is not None:
+            return zones, users
+        cp = c.get("classificationProperties") or c.get("properties") or {}
+        held: set = set()
+        for holder in (cp, cp.get("propertyValueMap"), cp.get("propertiesAsStrings")):
+            if isinstance(holder, dict):
+                held |= {k for k in ("userIds", "owner", "ownerTypeName", "ownerPropertyName")
+                         if holder.get(k) is not None}
+        return zones, ([] if held else None)
+    return (), None
+
+
 def element_facts(element: Any, requested_guid: str = "") -> ElementFacts:
     """(zones, owners, maintainers, anchor) of a raw metadata element. Raises `AccessUnreadable` when the
     answer is not an element (so "unreadable" is never read as "no zones").
 
-    owners: the `Ownership` classification's `userIds` (what `isUserAnOwner` reads), None when absent.
+    owners: the `Ownership` classification's `userIds` (what `isUserAnOwner` reads): None with no `Ownership` at
+    all, `[]` when there is one that names no userIds (its `owner` alone names nobody to Egeria).
     maintainers: `versions.maintainedBy` when Egeria returned it, else None (no maintainer groups).
     """
     from resource_explorer.catalogue_gateway import GatewayError, zones_of_element
@@ -484,7 +566,7 @@ def element_facts(element: Any, requested_guid: str = "") -> ElementFacts:
         raise AccessUnreadable(str(exc)) from exc
     owners: Optional[list[str]] = None
     for c in _classifications(element, "Ownership"):
-        owners = _string_array(c, "userIds")
+        owners = _string_array(c, "userIds") or []
         break
     maintainers = None
     for holder in (element, element.get("elementHeader") or {}):
@@ -501,7 +583,8 @@ def element_facts(element: Any, requested_guid: str = "") -> ElementFacts:
             raise AccessUnreadable("an Anchors classification on an element read without its GUID")
         if anchor == requested_guid:
             anchor = ""                     # its own anchor: its own zones decide
-    return ElementFacts(zones, owners, maintainers, anchor)
+    inherited_zones, inherited_owners = _inherited(element) if anchor else ((), None)
+    return ElementFacts(zones, owners, maintainers, anchor, inherited_zones, inherited_owners)
 
 
 def _metadata_expert():

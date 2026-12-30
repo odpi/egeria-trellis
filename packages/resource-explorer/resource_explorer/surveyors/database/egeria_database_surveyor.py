@@ -1029,13 +1029,21 @@ class EgeriaDatabaseSurveyor:
         # (`publish_engine_action_report`): a queued press is `Daemon(RUN_QUEUE, requested_by=<presser>)`, so the
         # service account never becomes the owner. Best-effort and reported, never a failed publish.
         governance: dict = {}
-        from resource_explorer.egeria_identity import draft_zones, on_behalf_of, stamp_published
+        from resource_explorer.egeria_identity import (
+            OWNER_NO_LOGIN,
+            draft_zones,
+            on_behalf_of,
+            stamp_published,
+        )
 
         owner = ""
         try:
             owner = on_behalf_of(self.principal()).owner
             if owner:
                 governance = stamp_published(report_guid, owner, identity=self.principal(), zones=draft_zones())
+            else:
+                governance = {"ownership": False, "ownership_outcome": OWNER_NO_LOGIN, "zone_membership": False,
+                              "owner": ""}
         except Exception as exc:  # noqa: BLE001 - a governance gap is reported, never a failed publish
             governance = {"ownership": False, "zone_membership": False, "owner": owner,
                           "reason": f"{type(exc).__name__}: {exc}"[:300]}
@@ -1705,6 +1713,11 @@ class EgeriaDatabaseSurveyor:
             except Exception as exc:  # noqa: BLE001 - a governance gap is reported, never a failed survey
                 out["governance"] = {"ownership": False, "zone_membership": False, "owner": requester,
                                      "reason": f"{type(exc).__name__}: {exc}"[:300]}
+        else:
+            from resource_explorer.egeria_identity import OWNER_NO_LOGIN
+
+            out["governance"] = {"ownership": False, "ownership_outcome": OWNER_NO_LOGIN, "zone_membership": False,
+                                 "owner": ""}
         # A QualityAnnotation is linked to the column or table it describes (design 2.6), as the press does. An
         # element not in Egeria is counted, not an error.
         from resource_explorer.surveyors.survey_report import QualityCheckAnnotation

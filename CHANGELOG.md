@@ -115,6 +115,19 @@ Released with Egeria 6.4 and pyegeria 6.3.19. All of Trellis is a Tech Preview. 
 ### Changed
 
 - **Egeria 6.4 is required.**
+- **Resource Explorer's access checks follow Egeria 6.4's access rules**, for every kind of resource, and for work lists,
+  investigations, feedback, tags and requests for action (#1404).
+- **Publish records the owner's login with the owner**, on repositories, databases and their servers, schemas, survey
+  reports and architecture elements. An owner that isn't a login, such as a team, gets the login of the person who
+  publishes. If no login is known, no owner is written, and Publish says so. An owner that Resource Explorer wrote before
+  gets its login when the resource is published again (#1404).
+- **Publish no longer says "failed" when only the integration daemon's status could not be read.** Everything had been
+  written, but the last step stopped there. It now reads back what was written and says that the daemon's status could not
+  be read (#1404).
+- **Leaving out a schema works with Egeria 6.4.** Egeria 6.4 refuses to archive an element that still has parts. Resource
+  Explorer archives the tables first, then the schema. Egeria archives the schema's type with it, so Resource Explorer reads
+  the type back and sends a request only if it is still live. It says "archived" only when Egeria shows both. Parts that are
+  archived already are not sent again (#1404).
 - **Results go to Egeria unless someone keeps them in Resource Explorer.** Before, a result went only if someone chose it.
   Dates found in the data, and results of installed analysis packages, still start as kept (#1364).
 - **Saving a login under a name needs an encryption key to be set** (#1385, #1386).

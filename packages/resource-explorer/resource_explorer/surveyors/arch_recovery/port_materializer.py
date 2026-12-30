@@ -211,6 +211,7 @@ class PortMaterializer:
                 entity_type, entity_slug, scope_locator, port_name
             )
             if cached and cached.get("guid"):
+                self._add_owner_login(cached["guid"])
                 return {"status": "already_materialized", "guid": cached["guid"],
                         "qualified_name": cached["qualified_name"]}
 
@@ -223,6 +224,7 @@ class PortMaterializer:
                     entity_type, entity_slug, scope_locator, port_name, qualified_name, existing_guid,
                 )
             self._attach_if_needed(component_guid, existing_guid)
+            self._add_owner_login(existing_guid)
             return {"status": "already_materialized", "guid": existing_guid,
                     "qualified_name": qualified_name}
 
@@ -277,10 +279,22 @@ class PortMaterializer:
             self._registry.record_materialized_port(
                 entity_type, entity_slug, scope_locator, port_name, qualified_name, guid,
             )
+        from resource_explorer.owner_logins import NO_LOGIN_KNOWN
+
+        if not_recorded == NO_LOGIN_KNOWN:
+            return {"status": "materialized", "guid": guid, "qualified_name": qualified_name,
+                    "owner_note": not_recorded}
         if not_recorded:
             return {"status": "partial", "words": f"partial · {not_recorded}", "guid": guid,
                     "qualified_name": qualified_name}
         return {"status": "materialized", "guid": guid, "qualified_name": qualified_name}
+
+    def _add_owner_login(self, guid: str) -> None:
+        """An owner RE wrote on this port before it recorded logins gets its login."""
+        from resource_explorer.egeria_clients import current_principal
+        from resource_explorer.egeria_identity import add_owner_login
+
+        add_owner_login(guid, identity_from=lambda: self._identity or current_principal())
 
     def _attach_if_needed(self, component_guid: str, port_guid: str) -> None:
         """SolutionComponentPort is UNI_LINK (confirmed live) — safe to call

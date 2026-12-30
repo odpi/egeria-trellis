@@ -546,14 +546,23 @@ class TestOwnershipAndZones:
         which is what the server enforces. Logged upstream."""
         from resource_explorer.egeria_identity import ownership_body
 
-        body = ownership_body("dan")
+        body = ownership_body("dan", user_ids=["dan", " ", "dan"])
         assert body["class"] == "NewClassificationRequestBody"
         assert body["properties"] == {
             "class": "OwnershipProperties",
             "owner": "dan",
             "ownerTypeName": "UserIdentity",
             "ownerPropertyName": "userId",
+            "userIds": ["dan"],
         }
+
+    def test_an_owner_is_never_written_without_a_login(self):
+        from resource_explorer.egeria_identity import ownership_body
+        from resource_explorer.owner_logins import NoLoginKnown
+
+        for nobody in ([], [""], [None]):
+            with pytest.raises(NoLoginKnown):
+                ownership_body("Data Team", user_ids=nobody)
 
     def test_zone_body_matches_pyegerias_own_contract(self):
         from resource_explorer.egeria_identity import zone_membership_body

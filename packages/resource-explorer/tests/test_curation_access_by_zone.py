@@ -109,9 +109,14 @@ class TestZoneGrants:
         assert self._grants([SECURED], {SECURED: {"associatedSecurityList": {"DEFAULT": ["employeeUsers"]}}},
                             {**AVAILABLE, "userAccountType": "EMPLOYEE"}, owners=[PETER]).allowed
 
-    def test_instance_owner_holds_when_there_is_no_ownership_userids(self):
-        """isUserAnOwner (:1260-1286) is TRUE when the element carries no Ownership userIds at all."""
+    def test_instance_owner_follows_the_ownership_the_element_has(self, monkeypatch):
+        """isUserAnOwner (egeria 6d86090ac4 :1757-1780): no Ownership = no owners; an Ownership that names no userIds =
+        everyone; else the people it names."""
         controls = {SECURED: {"associatedSecurityList": {"DEFAULT": ["instanceOwner"]}}}
+        assert self._grants([SECURED], controls, owners=None).allowed is False
+        assert self._grants([SECURED], controls, owners=[]).allowed is True
+        assert self._grants([SECURED], controls, owners=[ERIN]).allowed is True
+        monkeypatch.setenv("RE_ZONE_RULE", "legacy")              # an older platform: no Ownership = everyone
         assert self._grants([SECURED], controls, owners=None).allowed is True
         assert self._grants([SECURED], controls, owners=[PETER]).allowed is False
 

@@ -479,7 +479,9 @@ def test_the_preview_set_rides_in_the_payload_and_an_unchanged_walk_archives(wor
     p = _payload(world, fake)
     assert p["form"] == gw.ARCHIVE and len(p["plan_guids"]) > 1
     cc.apply_leave_out(world["registry"], fake, p)
-    assert {c[1] for c in fake.ops("delete_element")} == set(p["plan_guids"])
+    sent = {c[1] for c in fake.ops("delete_element")}
+    assert {fake.elements[g]["type"] for g in set(p["plan_guids"]) - sent} == {"RelationalDBSchemaType"} and sent < set(p["plan_guids"])
+    assert all(fake.elements[g]["archived"] for g in p["plan_guids"])       # Egeria took the type with its schema
 
 
 def test_known_negative_a_guid_the_preview_did_not_count_is_refused(world, fake):
@@ -589,10 +591,12 @@ def test_by_default_a_cataloged_leave_out_archives_and_the_preview_names_the_pla
     sent = _types_sent(fake)[before:]
     assert all(c[2] == gw.ARCHIVE for c in fake.ops("delete_element")[before:])
     counts = {}
+    assert sent[-1] == "DeployedDatabaseSchema" and "RelationalDBSchemaType" not in sent
+    sent.append("RelationalDBSchemaType")                 # Egeria archives it with the schema: counted, not sent
     for t in sent:
         counts[t] = counts.get(t, 0) + 1
-    assert row["plan"] == {"total": len(sent), "by_type": counts}, "the preview counts the list the apply walks"
-    assert sent[-1] == "DeployedDatabaseSchema" and counts["RelationalTable"] == 2 and counts["RelationalColumn"] == 4
+    assert row["plan"] == {"total": len(sent), "by_type": counts}, "the preview counts what is archived"
+    assert counts["RelationalTable"] == 2 and counts["RelationalColumn"] == 4
     words = (f"will archive {len(sent)} elements anchored to sales: "
              + " · ".join(f"{n} {t}" for t, n in counts.items()))
     assert words in row["text"], row["text"]

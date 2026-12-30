@@ -216,7 +216,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.delenv("EXPLORER_DRAFT_ZONE", raising=False)
     monkeypatch.setattr(ident, "_private_zone_state", {"status": "exists", "zone": ident.private_zone(),
                                                        "control_present": True, "enforced": True})
-    monkeypatch.setattr(ident, "person_ownership_body", lambda uid: (ident.ownership_body(uid), None))
+    monkeypatch.setattr(ident, "person_ownership_body", lambda uid: (ident.ownership_body(uid, user_ids=[uid]), None))
     store = Store(ident.private_zone())
     monkeypatch.setattr("resource_explorer.egeria_clients.egeria_client",
                         lambda identity, *, purpose, **kw: store.clients_for(_client_user(identity)))

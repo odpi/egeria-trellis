@@ -48,6 +48,7 @@ class TestFreshMaterialization:
             "status": "materialized",
             "guid": "11111111-1111-1111-1111-111111111111",
             "qualified_name": "SolutionBlueprint::repo::myproj::deployment",
+            "owner_note": "no login is known, so no owner was recorded",      # nobody is signed in here
         }
         m._connect.assert_called_once()
         body = m._solution_architect.create_solution_blueprint.call_args[0][0]

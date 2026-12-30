@@ -31,9 +31,8 @@ Two jobs, and nothing else:
     `ACTOR_LOOKUP_FAILURE_TTL_SECONDS`; successes are also memoized per request/job scope (one
     press). Concurrent lookups for one person share one Egeria call.
 
-Neither job sets `Ownership.userIds`, the property Egeria's access connector reads
-(`isUserAnOwner`); RE has never set it, and changing that is a security decision, not this one.
-The lookup never authorizes anything: it only chooses what Ownership names.
+The person's login goes into `Ownership.userIds` beside this (`egeria_identity.ownership_body`,
+`owner_logins`). The lookup itself only chooses what Ownership shows as the owner.
 
 Known limits (on the Egeria-lead list):
 
@@ -410,17 +409,19 @@ def ensure_re_identity_in_egeria(client: Any = None) -> dict:
 @dataclass(frozen=True)
 class OwnershipShape:
     """What one Ownership classification names. `form` is 'profile' or 'userId'; `note` says why
-    the userId form was used when a lookup was attempted and failed ('' otherwise)."""
+    the userId form was used when a lookup was attempted and failed ('' otherwise). `known`: Egeria
+    has a UserIdentity with this userId."""
 
     owner: str
     owner_type_name: str
     owner_property_name: str
     form: str
     note: str = ""
+    known: bool = False
 
 
-def _user_id_form(user_id: str, note: str = "") -> OwnershipShape:
-    return OwnershipShape(user_id, USER_ID_OWNER_TYPE, USER_ID_OWNER_PROPERTY, "userId", note)
+def _user_id_form(user_id: str, note: str = "", known: bool = False) -> OwnershipShape:
+    return OwnershipShape(user_id, USER_ID_OWNER_TYPE, USER_ID_OWNER_PROPERTY, "userId", note, known)
 
 
 _cache_lock = threading.Lock()
@@ -503,11 +504,11 @@ def _lookup_with(user_id: str, am: Any) -> OwnershipShape:
         full = _element("UserIdentity read", lambda: am.get_user_identity_by_guid(_guid(mine[0]), output_format="JSON"))
         profile = _profile_of_identity(full)
     if profile is None:
-        return _user_id_form(user_id)
+        return _user_id_form(user_id, known=True)
     qn, type_name = _props(profile).get("qualifiedName"), _type_name(profile)
     if not qn or not type_name:
         raise _Unreadable(f"the profile linked to {user_id!r} came back without a qualifiedName or type")
-    return OwnershipShape(str(qn), type_name, PROFILE_OWNER_PROPERTY, "profile")
+    return OwnershipShape(str(qn), type_name, PROFILE_OWNER_PROPERTY, "profile", known=True)
 
 
 def _press_memo() -> Optional[dict]:
