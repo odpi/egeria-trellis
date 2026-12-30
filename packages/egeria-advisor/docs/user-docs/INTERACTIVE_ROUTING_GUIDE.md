@@ -199,7 +199,7 @@ Different query types get different follow-up suggestions:
 
 ## Configuration
 
-The interactive behavior is configured in `config/routing.yaml`:
+The interactive behavior is configured in `advisor/configdata/routing.yaml`:
 
 ```yaml
 # Confidence thresholds
@@ -352,7 +352,7 @@ This will test:
 **Problem:** Responses don't include follow-up options
 
 **Solutions:**
-1. Check `config/routing.yaml` has `followup_templates`
+1. Check `advisor/configdata/routing.yaml` has `followup_templates`
 2. Verify confidence is above threshold
 3. Ensure interactive handler is being used
 
@@ -429,7 +429,7 @@ formatted = handler.format_succinct_response(
 - More efficient information discovery
 
 **Configuration Files:**
-- `config/routing.yaml` - Main configuration
+- `advisor/configdata/routing.yaml` - Main configuration
 - `advisor/interactive_response.py` - Response handler
 - `advisor/prompt_templates.py` - Prompt formatting
 

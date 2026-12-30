@@ -1,5 +1,8 @@
 # Virtual Environment Setup Guide
 
+> **For the old separate Advisor repository.** In Trellis there is one `.venv`, at the repository root, made by `uv sync`
+> there. Use the [Quickstart](../../QUICKSTART.md) to install; the `.venv` paths below are from before the move.
+
 ## Current Status
 ✅ Virtual environment created successfully at `.venv/`
 ✅ Python 3.12.12 installed

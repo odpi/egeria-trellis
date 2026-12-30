@@ -22,7 +22,7 @@ docker run -d \
 
 ## Required models
 
-Egeria Advisor routes different tasks to different models (see `config/advisor.yaml` →
+Egeria Advisor routes different tasks to different models (see `advisor/configdata/advisor.yaml` →
 `llm.models`):
 
 | Model | Used for |
@@ -51,7 +51,7 @@ curl http://localhost:11434/api/tags
 
 Should list all pulled models. If the web UI's MCP status dot or query responses report
 connection errors, confirm Ollama is running and reachable at the `base_url` configured in
-`config/advisor.yaml` (`llm.base_url`, default `http://localhost:11434`).
+`advisor/configdata/advisor.yaml` (`llm.base_url`, default `http://localhost:11434`).
 
 ## GPU acceleration
 
@@ -62,7 +62,7 @@ automatically.
 
 ## Changing models
 
-To use a different model for a given role, edit `config/advisor.yaml`:
+To use a different model for a given role, edit `advisor/configdata/advisor.yaml`:
 
 ```yaml
 llm:

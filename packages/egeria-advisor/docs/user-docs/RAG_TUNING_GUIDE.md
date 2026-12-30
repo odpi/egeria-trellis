@@ -28,7 +28,7 @@ Common issues:
 
 #### 1.1 Lower the Similarity Threshold
 
-Edit `config/advisor.yaml`:
+Edit `advisor/configdata/advisor.yaml`:
 
 ```yaml
 rag:
@@ -113,7 +113,7 @@ ollama pull codellama:13b
 
 #### 3.2 Update Configuration
 
-Edit `config/advisor.yaml`:
+Edit `advisor/configdata/advisor.yaml`:
 
 ```yaml
 llm:
@@ -129,7 +129,7 @@ llm:
 
 #### 4.1 Lower Temperature for Factual Queries
 
-Edit `config/advisor.yaml`:
+Edit `advisor/configdata/advisor.yaml`:
 
 ```yaml
 llm:
@@ -206,7 +206,7 @@ EGERIA_TERMS = {
 
 ```bash
 cd ~/localGit/egeria-v6/egeria-advisor
-nano config/advisor.yaml
+nano advisor/configdata/advisor.yaml
 ```
 
 Change:
@@ -229,7 +229,7 @@ egeria-advisor "What is a glossary?" --verbose
 ollama list
 
 # If you have llama3.1:8b
-nano config/advisor.yaml
+nano advisor/configdata/advisor.yaml
 ```
 
 Change:
@@ -242,7 +242,7 @@ llm:
 ### Fix 3: Lower Temperature
 
 ```bash
-nano config/advisor.yaml
+nano advisor/configdata/advisor.yaml
 ```
 
 Change:

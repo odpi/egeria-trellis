@@ -50,7 +50,7 @@ in the QuickStart's own documentation (`portal-docs/quickstart/`):
    everywhere, created nowhere).
 2. `shared-infra` (Kafka, Postgres with pgvector on host port 5442, Kroki).
 3. The QuickStart (`./quick-start-local`), which starts the Egeria platform on port 9443 with the
-   `qs-*` servers and the Portal on port 8800 (8843 with TLS).
+   `qs-*` servers and the Portal at `https://localhost:8843`.
 
 Wait for the line `SERVER-OPS-0004 The qs-view-server server has successfully completed start up. The following
 services are running: ...` in `docker logs quickstart-egeria-main` before starting either app.

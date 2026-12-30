@@ -98,7 +98,7 @@ Before the per-collection table, here is why each parameter class differs:
 | `https://github.com/odpi/egeria-docs.git` | `egeria_concepts`, `egeria_types`, `egeria_general` |
 | `https://github.com/odpi/egeria-workspaces.git` | `egeria_workspaces` |
 
-Local clones are expected under `data/repos/` by the ingestion scripts. The pgvector backend runs at `localhost:5442` (database `egeria_advisor`).
+Local clones are expected under `~/egeria-advisor-data/repos/` (or `$ADVISOR_DATA_PATH/repos`) by the ingestion scripts. The pgvector backend runs at `localhost:5442` (database `egeria_advisor`).
 
 ---
 
@@ -155,7 +155,7 @@ python scripts/ingest_collections.py --phase all --force
 
 1. Define a `CollectionMetadata` instance in `advisor/collection_config.py`. Choose parameters using the rationale above.
 2. Add it to `ALL_COLLECTIONS` in the same file.
-3. Add domain terms to `config/routing.yaml` under `collection_domain_terms` so the `CollectionRouter` can select it.
+3. Add domain terms to `advisor/configdata/routing.yaml` under `collection_domain_terms` so the `CollectionRouter` can select it.
 4. Run `uv run --package egeria-advisor python -m advisor.incremental_indexer --collection <new_name>` to populate it.
 5. Verify with `python scripts/count_vectors.py` and a test query via the Web UI.
 
@@ -163,7 +163,7 @@ python scripts/ingest_collections.py --phase all --force
 
 ## Modifying RAG parameters
 
-Collection-level parameters (`chunk_size`, `chunk_overlap`, `min_score`, `default_top_k`) are set in `advisor/collection_config.py`. The global fallback values are in `config/advisor.yaml` under `rag:`.
+Collection-level parameters (`chunk_size`, `chunk_overlap`, `min_score`, `default_top_k`) are set in `advisor/collection_config.py`. The global fallback values are in `advisor/configdata/advisor.yaml` under `rag:`.
 
 After changing parameters, the collection must be re-ingested — the chunk size and overlap affect how documents are split at index time, not just at query time.
 
@@ -178,6 +178,6 @@ Set `enabled: True/False` on the `CollectionMetadata` instance in `advisor/colle
 ## See also
 
 - `advisor/collection_config.py` — authoritative collection definitions
-- `config/routing.yaml` — domain terms and routing patterns per collection
+- `advisor/configdata/routing.yaml` — domain terms and routing patterns per collection
 - `docs/user-docs/RAG_TUNING_GUIDE.md` — troubleshooting poor answer quality
 - `docs/user-docs/QUERY_ROUTING_GUIDE.md` — how queries are routed to collections

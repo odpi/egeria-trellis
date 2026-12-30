@@ -1,14 +1,14 @@
 # Data-Driven Query Routing Configuration Guide
 
 **Version:** 1.0  
-**Last Updated:** 2026-03-10 (mechanism still current as of 2026-07-11 — `config/routing.yaml`
+**Last Updated:** 2026-03-10 (mechanism still current as of 2026-07-11 — `advisor/configdata/routing.yaml`
 still has `collection_domain_terms`, `intent_keywords`, and `special_rules` sections as
 described below)
 
 > For the full current routing pipeline (pattern matching, LLM intent classification,
 > role-aware routing, pipeline dispatch, and the 8 intent buttons), see the
 > [Query Routing Guide](QUERY_ROUTING_GUIDE.md). This document focuses specifically on how
-> to customize `config/routing.yaml` without touching Python code.
+> to customize `advisor/configdata/routing.yaml` without touching Python code.
 
 ## Overview
 
@@ -33,7 +33,7 @@ Create custom rules for edge cases
 
 ## Configuration File
 
-**Location:** `config/routing.yaml`
+**Location:** `advisor/configdata/routing.yaml`
 
 The system automatically loads this file on startup. If the file doesn't exist, it falls back to hardcoded defaults.
 
@@ -131,7 +131,7 @@ special_rules:
 
 ### Adding New Query Patterns
 
-1. Open `config/routing.yaml`
+1. Open `advisor/configdata/routing.yaml`
 2. Find the appropriate priority level
 3. Add your pattern under the correct query type:
 
@@ -361,7 +361,7 @@ domain_terms:
 
 ## Fallback Behavior
 
-If `config/routing.yaml` is not found or fails to load:
+If `advisor/configdata/routing.yaml` is not found or fails to load:
 1. System logs a warning
 2. Falls back to hardcoded defaults in Python code
 3. Continues operating normally
@@ -371,7 +371,7 @@ If `config/routing.yaml` is not found or fails to load:
 If you have custom modifications in Python code:
 
 1. **Identify your changes** in `advisor/query_patterns.py` or `advisor/collection_config.py`
-2. **Copy patterns** to `config/routing.yaml`
+2. **Copy patterns** to `advisor/configdata/routing.yaml`
 3. **Test** with `scripts/test_routing_config.py`
 4. **Verify** routing behavior matches expectations
 5. **Remove** Python code modifications (optional)
@@ -385,7 +385,7 @@ If you have custom modifications in Python code:
 **Solutions:**
 1. Restart the application
 2. Call `reload_config()` programmatically
-3. Check file location: `config/routing.yaml` relative to project root
+3. Check file location: `advisor/configdata/routing.yaml` in `packages/egeria-advisor`
 4. Check YAML syntax with a validator
 
 ### Patterns Not Matching
@@ -446,13 +446,13 @@ When these keywords appear, collections with matching content types get priority
 - ✅ Falls back to defaults if config missing
 
 **Key Files:**
-- `config/routing.yaml` - Main configuration file
+- `advisor/configdata/routing.yaml` - Main configuration file
 - `advisor/query_patterns.py` - Pattern loading logic
 - `advisor/collection_config.py` - Collection configuration
 - `scripts/test_routing_config.py` - Test script
 
 **Next Steps:**
-1. Review current `config/routing.yaml`
+1. Review current `advisor/configdata/routing.yaml`
 2. Identify customization needs
 3. Make changes to YAML file
 4. Test with test script

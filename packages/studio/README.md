@@ -1,15 +1,16 @@
 # Trellis Studio
 
 The deliberate authoring surface for report specs, Reports and dashboard sheets: forms, preview and lifecycle,
-over `pyegeria.authoring`. Studio has **no LLM of its own** (D6); AI-assisted authoring is Egeria Advisor's, and
+over `pyegeria.authoring`. Studio has **no LLM of its own**; AI-assisted authoring is Egeria Advisor's, and
 Studio embeds EA's chat as a side panel.
 
-- Port **8840** on laz, **7840** for freshstart (D2). `studio web --port 8840`.
+- Port **8840** by default: open `http://localhost:8840`. To use another, give it to the start script, for example
+  `packages/studio/scripts/start-studio.sh 7840` to run one beside a Freshstart. It answers only on the machine it runs on.
 - Every Egeria read and write runs **as the signed-in user**, through a client that never holds a password and is closed after each request. Studio has no service account: with no user token
   there is no Egeria call (`trellis_studio.egeria.user_client` refuses with 401 before building a client).
 - Sign-in is trellis-auth's: password, or Portal SSO (`#pt=<token>` fragment, or `postMessage` from an origin in
   `STUDIO_PORTAL_ORIGINS`). The session JWT is signed with the box-wide `TRELLIS_JWT_SECRET`, so it is valid at
-  EA too (owner decision A; see `packages/trellis-auth/README.md`).
+  EA too (see `packages/trellis-auth/README.md`).
 
 ## Settings
 

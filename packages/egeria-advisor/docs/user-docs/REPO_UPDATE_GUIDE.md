@@ -4,7 +4,7 @@ This guide explains how to update cloned repositories and incrementally update t
 
 ## Full reset
 
-If the downloaded repos under `data/repos/`, the pgvector store, and `config/advisor.yaml`
+If the downloaded repos under `~/egeria-advisor-data/repos/` (or `$ADVISOR_DATA_PATH/repos`), the pgvector store, and `advisor/configdata/advisor.yaml`
 have drifted out of sync with each other — e.g. a repo directory was deleted after
 ingestion, or only some collections were re-ingested after a repo update — the fastest
 way back to a known-good state is a full reset:
@@ -54,30 +54,30 @@ Required services (must be running before indexing):
 - **pgvector** at `localhost:5442` — database: `egeria_advisor`, user: `egeria_advisor`
 - **Ollama** at `localhost:11434` — for LLM inference
 
-Configuration is in `config/advisor.yaml` under the `pgvector` key.
+Configuration is in `advisor/configdata/advisor.yaml` under the `pgvector` key.
 
 ## Step-by-Step Guide
 
 ### 1. Initial Repository Setup
 
 ```bash
-# Clone all required repositories
-python scripts/clone_repos.py
+# Clone all required repositories (without --phase all you get egeria-python only)
+python scripts/clone_repos.py --phase all
 
 # Creates:
-# data/repos/egeria-python/     (pyegeria SDK)
-# data/repos/egeria/            (Java core)
-# data/repos/egeria-docs/       (documentation)
-# data/repos/egeria-workspaces/ (example notebooks)
+# ~/egeria-advisor-data/repos/egeria-python/     (pyegeria SDK)
+# ~/egeria-advisor-data/repos/egeria/            (Java core)
+# ~/egeria-advisor-data/repos/egeria-docs/       (documentation)
+# ~/egeria-advisor-data/repos/egeria-workspaces/ (example notebooks)
 ```
 
 ### 2. Update Repositories from GitHub
 
 ```bash
-cd data/repos/egeria-python && git pull origin main && cd ../../..
-cd data/repos/egeria && git pull origin main && cd ../../..
-cd data/repos/egeria-docs && git pull origin main && cd ../../..
-cd data/repos/egeria-workspaces && git pull origin main && cd ../../..
+git -C ~/egeria-advisor-data/repos/egeria-python pull origin main
+git -C ~/egeria-advisor-data/repos/egeria pull origin main
+git -C ~/egeria-advisor-data/repos/egeria-docs pull origin main
+git -C ~/egeria-advisor-data/repos/egeria-workspaces pull origin main
 ```
 
 Or use the helper script:
@@ -166,7 +166,7 @@ uv run --package egeria-advisor python -m advisor.dashboard.terminal_dashboard
 psql -h localhost -p 5442 -U egeria_advisor -d egeria_advisor -c "SELECT COUNT(*) FROM information_schema.tables;"
 ```
 
-Verify connection settings in `config/advisor.yaml`:
+Verify connection settings in `advisor/configdata/advisor.yaml`:
 ```yaml
 pgvector:
   host: localhost
@@ -186,10 +186,10 @@ python -c "from sentence_transformers import SentenceTransformer; SentenceTransf
 ### Git pull fails with conflicts
 
 ```bash
-cd data/repos/egeria-python
+cd ~/egeria-advisor-data/repos/egeria-python
 git fetch origin
 git reset --hard origin/main
-cd ../../..
+cd -
 ```
 
 ## Related Documentation
