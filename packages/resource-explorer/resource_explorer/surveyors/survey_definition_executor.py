@@ -210,7 +210,7 @@ def steps_summary(steps_report: list[dict], errors: list) -> str:
         for r in steps_report:
             st = r.get("status") or ""
             if st not in ("ok", "triggered"):
-                word = _STEP_STATUS_WORDS.get(st) or (st.replace("_", " ") or "status not recorded")
+                word = r.get("word") or _STEP_STATUS_WORDS.get(st) or (st.replace("_", " ") or "status not recorded")
                 others[word] = others.get(word, 0) + 1
         if total == 1:
             head = f"1 step: {next(iter(others), 'ran')}"
@@ -1189,6 +1189,8 @@ class SurveyDefinitionExecutor:
                             "step": step.qualified_name, "re_analysis_step": _step_key(step),
                             "status": result_status.SKIPPED_BY_DESIGN, "detail": str(declined),
                             "declined_by_step": True,
+                            # The step's own short word for the run's one line ("done by Egeria"), when it has one.
+                            **({"word": str(output["skipped_word"])} if output.get("skipped_word") else {}),
                         })
                         i += 1
                         continue

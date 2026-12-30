@@ -808,6 +808,10 @@ def make_port(identity=None):
     return pyegeria_port_class()(identity=identity)
 
 
+def _short_text(text: str) -> str:
+    return " ".join(str(text).split())[:300]
+
+
 def _short(exc: Exception) -> str:
     return " ".join(f"{type(exc).__name__}: {exc}".split())[:300]
 
@@ -1092,6 +1096,68 @@ def read_back_egeria(fs_entity, registry, port: CsvSurveyPort, *, run_id: str | 
     return counts
 
 
+class EgeriaResultsMissing(RuntimeError):
+    """Egeria took the files and gave no profile for any of them in the time the run waits; the words say so."""
+
+
+#: A survey's wait for Egeria's CSV reports: how often it reads, how long it waits with nothing new, and at most.
+EGERIA_POLL_SECONDS = 5
+EGERIA_QUIET_SECONDS = 3 * 60
+EGERIA_WAIT_SECONDS = 30 * 60
+
+
+def finish_egeria_half(fs_entity, registry, summary: dict, port_factory: Callable[[], CsvSurveyPort], *,
+                       clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], Any] = time.sleep,
+                       progress: Callable[[str], Any] | None = None) -> str:
+    """Wait for the reports of the files `summary`'s run sent to Egeria and read them into that run, so the steps after
+    a survey's profile step have columns to work with. It goes on while reports keep coming.
+
+    Returns "" when every file was answered, else words for the files that were not. When Egeria gave no profile for any
+    of them: an earlier run's profile of those files is kept and this run's rows are removed (EarlierProfileKept);
+    with nothing earlier the run stays as it is, so its reports can still be read later (EgeriaResultsMissing)."""
+    if summary.get("egeria_half") not in (EGERIA_HALF_SUBMITTED, EGERIA_HALF_PARTIAL):
+        return ""
+    from resource_explorer.native_survey_run import port_session
+    from resource_explorer.surveyors.run_cancellation import raise_if_cancelled
+
+    slug, run_id = fs_entity.slug, summary["run_id"]
+    sent = {rel for rel, act in (summary.get("egeria_actions") or {}).items() if act.get("engine_action_guid")}
+    started = last_new = clock()
+    answered = 0
+    with port_session(port_factory()) as port:
+        while True:
+            counts = read_back_egeria(fs_entity, registry, port, run_id=run_id)
+            new = counts["read"] + counts["no_columns"]
+            missing = counts["waiting"] + counts["failed"]
+            answered += new
+            now = clock()
+            last_new = now if new else last_new
+            if not missing or now - last_new >= EGERIA_QUIET_SECONDS or now - started >= EGERIA_WAIT_SECONDS:
+                break
+            if progress is not None:
+                progress(f"Egeria has answered for {answered:,} of {_files(len(sent), 'CSV')}")
+            raise_if_cancelled("waiting for Egeria's file profiles")
+            sleep(EGERIA_POLL_SECONDS)
+    words = ""
+    if missing:
+        why = next(iter(counts["errors"].values()), "")
+        words = f"{_files(missing, 'CSV')} without a result from Egeria" + (f": {why}" if why else "")
+    if sent & _profiled_files(registry, slug, run_id):
+        return words
+    words = words or f"Egeria's reports on {_files(len(sent), 'CSV')} hold no column profile"
+    earlier = [r for r in registry.list_filesystem_file_column_runs(slug) if r < run_id]
+    if earlier and sent & _profiled_files(registry, slug, earlier[0]):
+        published = last_published_run(registry, slug, since_reset=False)
+        registry.add_filesystem_file_columns(slug, run_id, [], keep_also=(published,) if published else ())
+        raise EarlierProfileKept(f"{words} · {EARLIER_KEPT_WORDS}")
+    raise EgeriaResultsMissing(words)
+
+
+def _profiled_files(registry, slug: str, run_id: str) -> set[str]:
+    return {s["file_path"] for s in registry.filesystem_file_profile_states(slug, run_id)
+            if s["state"] in _HELD_STATES and s["state"] != SUBMITTED}
+
+
 # ── the run ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 class NothingToProfile(RuntimeError):
@@ -1125,6 +1191,55 @@ def run_record(registry, slug: str, run_id: str) -> dict | None:
 def latest_run_record(registry, slug: str) -> dict | None:
     rows = registry.query_step_runs(slug=slug, step_key=STEP_KEY, entity_type="filesystem", limit=1)
     return rows[0] if rows else None
+
+
+class EarlierProfileKept(RuntimeError):
+    """This run could not read files that the newest stored run holds a profile for, so nothing was stored; the words
+    say why and that the earlier profile was kept."""
+
+
+#: Appended to the reason when a run stores nothing because an earlier profile would be lost.
+EARLIER_KEPT_WORDS = "the earlier profile was kept"
+#: The states that hold something worth keeping: a profile, or one Egeria is still working on.
+_HELD_STATES = frozenset({MEASURED, SAMPLED, HEADER_SUSPECT, SUBMITTED})
+#: The states of a file that was tried and could not be read (never "nothing to read here").
+_NOT_READ_STATES = frozenset({NOT_PERMITTED, UNREADABLE, NOT_REACHABLE, NOT_INSTALLED, EGERIA_UNCHECKED,
+                              FS_NAME_UNKNOWN, SUBMIT_FAILED})
+#: The outcomes of Egeria's half in which it took none of the files routed to it.
+_EGERIA_HALF_TOOK_NONE = frozenset({EGERIA_HALF_NOT_INSTALLED, EGERIA_HALF_UNCHECKED, EGERIA_HALF_SUBMIT_FAILED,
+                                    EGERIA_HALF_FS_NAME_UNKNOWN})
+
+
+def _files(n: int, kind: str = "") -> str:
+    return f"{n:,} {kind + ' ' if kind else ''}file{'' if n == 1 else 's'}"
+
+
+def not_read_words(rows: list[dict], egeria_state: str, egeria_actions: dict, reachable: bool,
+                   mount_error: str = "") -> str:
+    """Why this run could not read its files, or "" when it could: the path is not reachable, Egeria took none of the
+    CSV files routed to it, or no file at all was read and at least one refused. One file refused among others that were
+    read is that file's own state, not the run's."""
+    if not reachable:
+        return "the files could not be read: the path is not reachable from here" + (f" ({mount_error})" if mount_error else "")
+    if egeria_state in _EGERIA_HALF_TOOK_NONE:
+        n = len({r["file_path"] for r in rows if r["state"] in
+                 (NOT_INSTALLED, EGERIA_UNCHECKED, SUBMIT_FAILED, FS_NAME_UNKNOWN)})
+        why = ("Egeria's CSV Survey Service is not installed there" if egeria_state == EGERIA_HALF_NOT_INSTALLED
+               else next((str(a["error"]) for a in egeria_actions.values() if a.get("error")), "no reason was given"))
+        return f"{_files(n, 'CSV')} could not be profiled by Egeria: {why}"
+    states = {r["file_path"]: r["state"] for r in rows}
+    refused = sum(1 for s in states.values() if s in _NOT_READ_STATES)
+    if refused and not any(s in _HELD_STATES for s in states.values()):
+        return f"no file could be read: {_files(refused)} refused or could not be opened"
+    return ""
+
+
+def _held_files(registry, slug: str) -> set[str]:
+    """The files the newest stored run holds a profile for (or that Egeria is still profiling)."""
+    runs = registry.list_filesystem_file_column_runs(slug)
+    if not runs:
+        return set()
+    return {s["file_path"] for s in registry.filesystem_file_profile_states(slug, runs[0]) if s["state"] in _HELD_STATES}
 
 
 class AlreadyRunning(RuntimeError):
@@ -1214,7 +1329,9 @@ def run_file_profiles(fs_entity, registry, *, port: CsvSurveyPort | None = None,
                       clock: Callable[[], float] = time.monotonic) -> dict:
     """Profile every data file of the newest walk, store the rows for this run and the run's own record, and return the
     run's summary. Raises NothingToProfile when there is no walk yet, AlreadyRunning when a run for this file system
-    holds the claim (nothing is submitted or read). Writes nothing into the path."""
+    holds the claim (nothing is submitted or read). Raises EarlierProfileKept, storing nothing, when this run could not
+    read files the newest stored run holds a profile for. `could_not_read` in the summary says why a stored run (one with
+    nothing earlier to lose) did not read its files; "" when it did. Writes nothing into the path."""
     slug = fs_entity.slug
     walk, files = walk_data_files(registry, slug)
     if walk is None:
@@ -1280,11 +1397,18 @@ def _run(fs_entity, registry, walk: dict, files: list[dict], run_id: str, *, por
         else:
             re_files.append(f)
 
+    held_before = _held_files(registry, slug)
+    if not reachable and held_before.intersection(f["file_path"] for f in re_files):
+        # Said before anything is submitted to Egeria: this run would store "not reachable" over a good profile.
+        raise EarlierProfileKept(f"{not_read_words([], EGERIA_HALF_NONE, {}, False, remote_error)} · {EARLIER_KEPT_WORDS}")
+
     made_here = None
     port_error: str | None = None
     if egeria_files and port is None and port_factory is not None:
         try:
             port = made_here = port_factory()
+        except PermissionError:
+            raise       # nobody is signed in, or the sign-in ended: the run is refused in those words, nothing is stored
         except Exception as exc:  # noqa: BLE001 -- said as could_not_check below, and the cause kept in the metrics
             port_error = f"{type(exc).__name__}: {exc}"
             log.warning("%s: no Egeria port for the CSV half", slug, exc_info=True)
@@ -1295,8 +1419,14 @@ def _run(fs_entity, registry, walk: dict, files: list[dict], run_id: str, *, por
         if made_here is not None and hasattr(made_here, "close"):
             made_here.close()
 
+    if port_error:
+        for action in egeria_actions.values():
+            action["error"] = f"{action['error']} ({_short_text(port_error)})"
     for rel, rows in egeria_rows.items():
         all_rows.extend({**r, "file_path": rel} for r in rows)
+    if egeria_state in _EGERIA_HALF_TOOK_NONE and held_before.intersection(egeria_rows):
+        # Before Resource Explorer reads its own half: the run stops here with the earlier profile in place.
+        raise EarlierProfileKept(f"{not_read_words(all_rows, egeria_state, egeria_actions, True)} · {EARLIER_KEPT_WORDS}")
 
     errors: dict[str, str] = {}
     bytes_read = 0
@@ -1335,6 +1465,10 @@ def _run(fs_entity, registry, walk: dict, files: list[dict], run_id: str, *, por
         all_rows.extend({**r, "file_path": rel} for r in rows)
     seconds = max(0.0, clock() - started)
 
+    could_not_read = not_read_words(all_rows, egeria_state, egeria_actions, reachable, remote_error)
+    if could_not_read and not any(r["state"] in _HELD_STATES for r in all_rows) and held_before:
+        raise EarlierProfileKept(f"{could_not_read} · {EARLIER_KEPT_WORDS}")
+
     published = last_published_run(registry, slug, since_reset=False)  # retention: keep it whatever the reset
     stored = registry.add_filesystem_file_columns(slug, run_id, all_rows, keep_also=(published,) if published else ())
     metrics = {
@@ -1343,7 +1477,7 @@ def _run(fs_entity, registry, walk: dict, files: list[dict], run_id: str, *, por
         "data_files": len(files), "egeria_files": len(egeria_files), "re_files": len(re_files),
         "re_bytes_read": bytes_read, "re_seconds": round(seconds, 3),
         "egeria_half": egeria_state, "egeria_actions": egeria_actions, "egeria_port_error": port_error,
-        "errors": errors, "notes": notes,
+        "errors": errors, "notes": notes, "could_not_read": could_not_read,
         **({"protocol": fs_entity.protocol, "list_calls_and_reads": mechanism.calls} if mechanism is not None else {}),
         **({"mount_error": remote_error} if remote_error else {}),
         **({"delta_tables": len(delta_tables), "delta_note": DELTA_NOTE} if delta_tables else {}),

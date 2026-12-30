@@ -133,18 +133,31 @@ def test_a_file_that_turns_out_longer_than_the_cap_is_also_not_profiled(store, l
 
 
 def test_a_format_not_read_and_a_failed_download_are_each_said(store, listed):
+    gone, _ = _run(store, listed, Gone())            # nothing earlier is held, so the failed downloads are stored and said
+    d = next(x for ds in gone["datasets"] for x in ds["distributions"] if x["name"] == "visits.csv")
+    assert d["state"] == profile.DOWNLOAD_FAILED and "HTTP 503" in d["words"]
+
     out, _ = _run(store, listed)
     a = next(d for d in out["datasets"] if "anna" in d["slug"])
     odd = next(d for d in a["distributions"] if d["name"] == "odd.xyz")
     assert odd["state"] == profile.NOT_READ_FORMAT and "not read here" in odd["words"]
 
-    class Gone(ProfileFake):
-        def get_bytes(self, url, max_bytes, headers=None):
-            raise TransportError(f"{url}: HTTP 503")
 
-    gone, _ = _run(store, listed, Gone())
-    d = next(x for ds in gone["datasets"] for x in ds["distributions"] if x["name"] == "visits.csv")
-    assert d["state"] == profile.DOWNLOAD_FAILED and "HTTP 503" in d["words"]
+class Gone(ProfileFake):
+    """The portal lists the distributions, and no file can be downloaded."""
+
+    def get_bytes(self, url, max_bytes, headers=None):
+        raise TransportError(f"{url}: HTTP 503")
+
+
+def test_a_run_that_can_download_nothing_fails_and_keeps_the_earlier_profile(store, listed):
+    from resource_explorer.open_data.analyses import RunnerFailed
+
+    before, _ = _run(store, listed)
+    assert before["profiled"]
+    with pytest.raises(RunnerFailed, match="HTTP 503.*the earlier profile was kept"):
+        _run(store, listed, Gone())
+    assert [d["profile"] for d in profile.view(store, listed)["datasets"] if d["profile"]] == before["datasets"]
 
 
 def test_the_data_dictionary_is_read_as_evidence_stated_by_its_file(store, listed):

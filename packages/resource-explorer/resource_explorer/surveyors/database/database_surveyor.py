@@ -350,6 +350,12 @@ def _reset_of(activity: dict):
     return activity.get("stats_reset") or None
 
 
+#: How `results["errors"]` starts when a profiling section could not be made; the survey step that asked for that section
+#: reads it, so the step says it failed instead of "ok".
+COLUMN_PROFILE_FAILED = "Column profiling failed (non-fatal)"
+NESTED_COLUMNS_FAILED = "Nested column profiling failed (non-fatal)"
+
+
 class DatabaseSurveyor:
     """Custom surveyor for databases when Egeria can't access them directly."""
 
@@ -673,6 +679,11 @@ class DatabaseSurveyor:
                             sampling_overrides=sampling_overrides,
                             scope_settings=scoped_settings(self.registry, "database", self.db_entity.slug),
                         )
+                        counts = profile_result.get("counts") or {}
+                        if counts.get("errored") and not counts.get("sampled"):
+                            # Not one column could be read: storing this run would put an empty profile over the
+                            # one held, so it is this step's error (below) and nothing of it is stored.
+                            raise RuntimeError(f"no column could be read: {profile_result.get('first_error') or 'no reason was given'}")
                         results["column_profile"] = profile_result
                         results["annotations"].extend(profile_result["annotations"])
                         # This step's rows are ADDITIONAL rows, not edits to
@@ -681,7 +692,7 @@ class DatabaseSurveyor:
                         results["column_sample_rows"] = profile_result["column_profile_rows"]
                     except Exception as profile_err:
                         results["errors"].append(
-                            f"Column profiling failed (non-fatal): {profile_err}"
+                            f"{COLUMN_PROFILE_FAILED}: {profile_err}"
                         )
 
                 # postgres_nested_columns: JSONB/JSON/XML value sampling and
@@ -711,7 +722,7 @@ class DatabaseSurveyor:
                         results["annotations"].extend(nested_result["annotations"])
                     except Exception as nested_err:
                         results["errors"].append(
-                            f"Nested column profiling failed (non-fatal): {nested_err}"
+                            f"{NESTED_COLUMNS_FAILED}: {nested_err}"
                         )
 
         except Exception as e:
