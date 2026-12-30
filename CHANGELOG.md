@@ -194,6 +194,12 @@ Released with Egeria 6.4 and pyegeria 6.3.20. All of Trellis is a Tech Preview. 
   replaces one that Publish itself wrote earlier. To change any other recorded owner, change it in Egeria (#1402).
   A repository's Publish page now says it too, beside the report's result.
 
+- **A survey's profile step runs as the person who started the survey**, or as the scheduled job that did. If the files
+  can't be read, the step says why and ends in error, and the earlier profile is kept: an empty profile no longer replaces
+  a good one. The same goes for a database's column profiles and for open data whose files can't be downloaded.
+- **A folder survey where Egeria's own Folder Survey leads** no longer ends in error. The listing step says that Egeria
+  does it.
+- **A database's Publish says "sign in again"** when Egeria has restarted since you signed in, as a folder's does.
 - **Compare with Egeria** names each missing file or folder, and says what is wrong in words rather than Egeria's codes.
 - **Surveys in an Egeria that kept its data through an upgrade can be updated**: `resource-explorer repair update-surveys`
   sends only what is missing. Until then, a survey and its run say which steps Egeria's copy doesn't have; before, the page

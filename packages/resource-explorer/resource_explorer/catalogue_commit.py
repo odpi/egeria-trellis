@@ -1392,6 +1392,7 @@ def build_preview(registry, slug: str, view: dict, gateway: CatalogueGateway | N
     lap("derive")
     checks = reinclude_checks(gateway, db_entity, [] if colliding or gateway is None else chosen + kept, confirms,
                               held=states)
+    _raise_if_sign_in_refused(checks.values())
     lap("reinclude")
     for name in chosen + kept:
         st = states.get(name, {})
@@ -1420,6 +1421,7 @@ def build_preview(registry, slug: str, view: dict, gateway: CatalogueGateway | N
         db_check = reinclude_check(gateway, gw.database_qualified_name(gw.server_name_for(db_entity),
                                                                       db_entity.database_name),
                                    confirmed_guid_for(confirms, "database"))
+        _raise_if_sign_in_refused([db_check])
         if db_check["state"] == NEEDS_CONFIRMATION:
             needs_confirmation.insert(0, reinclude_row("database", "", db_check))
         elif db_check["state"] == "changed":
@@ -1753,7 +1755,29 @@ def reinclude_check(gateway: CatalogueGateway, qn: str, confirmed_guid: str = ""
 
 def _cannot_check(exc: Exception) -> dict:
     return {"state": "cannot_check", "live": None, "sibling": None, "text": SIBLING_UNREADABLE,
-            "error": egeria_first_sentence(str(exc))[0]}
+            "error": egeria_first_sentence(str(exc))[0], "sign_in": _sign_in_refusal(exc)}
+
+
+def _sign_in_refusal(exc: BaseException | None) -> PermissionError | None:
+    """The refusal of the person's own sign-in behind a failed Egeria read (Egeria restarted since they signed in, or the
+    sign-in expired), else None. The gateway raises its own error `from` it, so the cause chain is read."""
+    from resource_explorer.egeria_clients import CallerTokenExpired, EgeriaTokenRefused
+
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, (CallerTokenExpired, EgeriaTokenRefused)):
+            return exc
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return None
+
+
+def _raise_if_sign_in_refused(checks) -> None:
+    """A check that failed because the person must sign in again is said as that (401), by the preview and the press alike:
+    "could not check" would leave them nothing to do about it."""
+    for check in checks:
+        if check and check.get("sign_in") is not None:
+            raise check["sign_in"]
 
 
 #: D1-a: a schema another family holds at this endpoint. The check reads both families: it says so, and a create still

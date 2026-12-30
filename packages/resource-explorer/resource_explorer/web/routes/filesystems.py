@@ -2960,7 +2960,8 @@ def run_filesystem_file_profiles(slug: str, req: QueuedPress = QueuedPress()) ->
     """The press (consent is this press; the card showed the cost line before it). Profiles every data file of the newest
     walk: a `.csv` on an Egeria-led file system goes to Egeria's CSV Survey Service, every other readable file is profiled
     here. Writes nothing into the path. 409 when there is no walk yet, and 409 while a run for this file system is in
-    flight (server-side claim: a second press submits nothing). F58: when Egeria refuses the signed-in person's token
+    flight (server-side claim: a second press submits nothing). 409 too when the files could not be read and an earlier
+    profile would be lost: nothing is stored and the words say the earlier one was kept. F58: when Egeria refuses the signed-in person's token
     on the run's first call as them (Egeria restarted since they signed in), the whole run is refused — 401 with the
     `egeria_token_refused` marker and "… sign in again · nothing was profiled" (`egeria_clients.EgeriaTokenRefused`,
     answered by the app's handler), no run row stored, the previous run's card kept."""
@@ -2982,7 +2983,7 @@ def run_filesystem_file_profiles(slug: str, req: QueuedPress = QueuedPress()) ->
 
     try:
         summary = fp.run_file_profiles(fs, registry, port_factory=lambda: fp.make_port(identity=Caller()))
-    except (fp.NothingToProfile, fp.AlreadyRunning, fp.ClaimLost) as exc:
+    except (fp.NothingToProfile, fp.AlreadyRunning, fp.ClaimLost, fp.EarlierProfileKept) as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     return _press_answer(summary, PROFILE_ANSWER_KEYS, fp.profiles_view(registry, slug))
 

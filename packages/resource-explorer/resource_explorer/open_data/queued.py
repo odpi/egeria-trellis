@@ -56,6 +56,17 @@ def run_refresh(ctx: analyses.RunContext) -> analyses.OpenDataResult:
 
 # ── profile ──────────────────────────────────────────────────────────────────
 
+EARLIER_PROFILE_KEPT = "the earlier profile was kept"
+
+
+def _holds_a_profile(ctx: analyses.RunContext, profile) -> bool:
+    """Whether the newest stored run of this dataset profiled at least one distribution."""
+    held = ctx.registry.query_step_runs(slug=ctx.dataset["slug"], step_key=profile.STEP_KEY,
+                                        entity_type=profile.ENTITY_TYPE, limit=1)
+    return any(d.get("state") == profile.PROFILED
+               for r in held for d in (r.get("metrics") or {}).get("distributions") or [])
+
+
 def run_profile(ctx: analyses.RunContext) -> analyses.OpenDataResult:
     from resource_explorer.open_data import profile
     from resource_explorer.surveyors.filesystem import file_class_match as fcm
@@ -65,11 +76,15 @@ def run_profile(ctx: analyses.RunContext) -> analyses.OpenDataResult:
     if result.get("portal_failed"):
         portal = ctx.store.get_portal(ctx.dataset.get("portal_slug") or "") or {}
         raise _failed(ctx.dataset, f"{result['words']} (portal {portal.get('display_name') or ctx.dataset.get('portal_slug')})",
-                      "the earlier profile was kept")
+                      EARLIER_PROFILE_KEPT)
+    rows = result.get("distributions") or []
+    failed = [r for r in rows if r.get("state") == profile.DOWNLOAD_FAILED]
+    if failed and not any(r.get("state") == profile.PROFILED for r in rows) and _holds_a_profile(ctx, profile):
+        # Nothing could be downloaded this time: storing it would put an empty profile over the one held.
+        raise _failed(ctx.dataset, f"{result['words']} ({failed[0].get('name')}: {failed[0].get('words')})", EARLIER_PROFILE_KEPT)
     ctx.registry.record_step_run(ctx.dataset["slug"], profile.STEP_KEY, result["ran_at"], entity_type=profile.ENTITY_TYPE,
                                  source=profile.SOURCE, executor="local", metrics=result)    # what the work-list profile view reads
     listed = int(result.get("distributions_listed") or 0)
-    rows = result.get("distributions") or []
     profiled = sum(1 for r in rows if r.get("state") == profile.PROFILED)
     not_read = [f"{r.get('name')}: {r.get('words')}" for r in rows if r.get("state") != profile.PROFILED]
     if not listed:
