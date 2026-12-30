@@ -102,7 +102,7 @@ dependencies = [
     "cryptography>=43.0.0",
     "textual>=8.2.4",
     "openpyxl>=3.1.5",
-    "pyarrow>=23.0.1",
+    "pyarrow>=26.0.1",
     # S3 reach (outcome 3, BRIEF-S3-REACH-AND-PARQUET-SLICE-2026-11-02): the built-in `s3` reach mechanism lists,
     # heads and range-reads objects; it never calls a write. Already in the lock as mlflow's transitive; pinned here
     # because RE now imports it directly.
