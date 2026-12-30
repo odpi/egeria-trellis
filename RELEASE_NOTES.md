@@ -11,7 +11,7 @@ This release makes Resource Explorer calmer to use and clearer about what it kno
 All of Trellis is a **Tech Preview**: Resource Explorer, Egeria Advisor and Trellis Studio. They are changing quickly, and
 your feedback shapes where they go next.
 
-This release needs **Egeria 6.4** and ships with **pyegeria 6.3.19**. If you are on Egeria 6.3, upgrade Egeria first. For the changes to the Egeria platform itself,
+This release needs **Egeria 6.4** and ships with **pyegeria 6.3.20**. If you are on Egeria 6.3, upgrade Egeria first. For the changes to the Egeria platform itself,
 see the [Egeria release notes](https://egeria-project.org/release-notes/latest/). Please read the
 [upgrade notes](#upgrade-notes) before you upgrade.
 
@@ -130,7 +130,7 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 - **Add the login to owners written by an earlier release**, if your Egeria kept its data. Publish now records the owner's
   login with the owner. Run `resource-explorer repair owner-logins` to see which owners it would complete, then the same
   command with `--apply`. Run it once for each Resource Explorer that publishes to this Egeria.
-- **pyegeria 6.3.19 is the version this release ships with**, for Resource Explorer, Egeria Advisor and Studio. Older
+- **pyegeria 6.3.20 is the version this release ships with**, for Resource Explorer, Egeria Advisor and Studio. Older
   versions don't work with it. Run `uv sync` from the workspace root.
 - **Publish Lakehouse and BIDS layouts again** if you published them with an earlier pyegeria. On the file system's
   Assessment page, under Layout profiles, press Publish to Egeria, then run Egeria's folder survey. Until you do, Egeria
