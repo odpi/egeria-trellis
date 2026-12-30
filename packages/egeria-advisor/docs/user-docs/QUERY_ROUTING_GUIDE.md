@@ -25,7 +25,7 @@ Query + perspective + intent_override
 
 ---
 
-## Layer 1 — Pattern Matching (`config/routing.yaml`)
+## Layer 1 — Pattern Matching (`advisor/configdata/routing.yaml`)
 
 Patterns are checked in priority order. The **first match wins**; lower-priority patterns are ignored.
 

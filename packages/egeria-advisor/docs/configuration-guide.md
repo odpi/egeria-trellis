@@ -120,7 +120,7 @@ Planning work is kept in your home folder: plans under `egeria-plans/` and sessi
 
 ## Configuration files
 
-These files are in `packages/egeria-advisor/advisor/configdata/`. Some older topic guides point to a `config/` folder instead; the files are now here.
+These files are in `packages/egeria-advisor/advisor/configdata/`. The topic guides write this folder as `advisor/configdata/`, from `packages/egeria-advisor`.
 
 | File | What it holds |
 |---|---|

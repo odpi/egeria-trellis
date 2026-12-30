@@ -2,7 +2,7 @@
 
 **Version**: 1.0  
 **Date**: 2026-03-03  
-**Status: not adopted.** `config/advisor.yaml` → `embeddings.backend` is `pytorch` as of
+**Status: not adopted.** `advisor/configdata/advisor.yaml` → `embeddings.backend` is `pytorch` as of
 2026-07-11; this migration was proposed and prototyped but PyTorch remains the active
 embedding backend. Kept for reference if ONNX migration is revisited.
 
@@ -262,7 +262,7 @@ SUCCESS CRITERIA
 
 ### Step 4: Update Configuration
 
-Edit `config/advisor.yaml`:
+Edit `advisor/configdata/advisor.yaml`:
 
 ```yaml
 embeddings:
@@ -403,7 +403,7 @@ python scripts/benchmark_onnx.py --num-texts 100
 python scripts/convert_to_onnx.py --no-optimize
 
 # 3. If still issues, fallback to PyTorch
-# Edit config/advisor.yaml: backend: pytorch
+# Edit advisor/configdata/advisor.yaml: backend: pytorch
 ```
 
 ### Issue: Slower than PyTorch
@@ -422,7 +422,7 @@ python -c "import onnxruntime as ort; print(ort.get_available_providers())"
 python scripts/convert_to_onnx.py
 
 # 3. Increase batch size in config
-# Edit config/advisor.yaml: batch_size: 128
+# Edit advisor/configdata/advisor.yaml: batch_size: 128
 ```
 
 ## Rollback to PyTorch
@@ -430,7 +430,7 @@ python scripts/convert_to_onnx.py
 If you encounter issues, you can easily rollback:
 
 ```yaml
-# config/advisor.yaml
+# advisor/configdata/advisor.yaml
 embeddings:
   backend: pytorch  # Change back to pytorch
 ```
@@ -472,7 +472,7 @@ For maximum performance:
 python scripts/convert_to_onnx.py
 
 # Use the optimized model
-# config/advisor.yaml
+# advisor/configdata/advisor.yaml
 embeddings:
   onnx:
     model_path: models/all-MiniLM-L6-v2.optimized.onnx

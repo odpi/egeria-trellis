@@ -334,7 +334,7 @@ The sidebar refreshes automatically after each plan lifecycle event.
 | `~/egeria-plans/sessions/` | Full conversation transcripts (for review / learning) |
 | `~/egeria-plans/versions/` | Automatic backups saved before each edit |
 
-Paths are configurable in `config/advisor.yaml`:
+Paths are configurable in `advisor/configdata/advisor.yaml`:
 
 ```yaml
 governance_plans:

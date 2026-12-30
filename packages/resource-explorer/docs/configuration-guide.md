@@ -635,8 +635,8 @@ value in the environment wins over `.env`. Nested settings use two underscores b
 |---|---|---|
 | `EGERIA_PLATFORM_URL`, `EGERIA_VIEW_SERVER` | The Egeria platform and view server. | `https://localhost:9443`, `qs-view-server` |
 | `EGERIA_ENGINE_HOST`, `EGERIA_INTEGRATION_DAEMON` | The engine host, and the integration daemon a catalogue commit may ask to refresh. | `engine-host`, `qs-integration-daemon` |
-| `EGERIA_KAFKA_ENDPOINT` | Egeria's Kafka. | `localhost:9092` |
-| `EGERIA_PORTAL_URL` | The Egeria Portal, for links to catalogued elements. | `http://localhost:8885` |
+| `EGERIA_KAFKA_ENDPOINT` | Egeria's Kafka. Nothing reads it at present. | `localhost:9092` |
+| `EGERIA_PORTAL_URL` | The Egeria Portal, for links to catalogued elements. The QuickStart's is `https://localhost:8843`; the default redirects there. | `http://localhost:8885` |
 | `EGERIA_ALLOWED_PLATFORM_URLS` | Further platforms a credential may be sent to, comma-separated. The configured platform is always allowed. | empty |
 | `EGERIA_HOST_ALIASES` | Names that mean "this machine" when matching a resource's host. | the usual local names |
 | `EGERIA_MOUNT_MAP`, `EGERIA_MOUNT_MAP_ONLY`, `EGERIA_QUICKSTART_COMPOSE_FILE` | Which host folders Egeria's platform container can see: host=container pairs; use only those pairs; the QuickStart compose file to read pairs from. | empty, `false`, empty |

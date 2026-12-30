@@ -55,8 +55,8 @@ Portal can keep a single `EGERIA_ADVISOR_SSO_SECRET` (or rename it to something 
 ## 4. Reachable URLs
 
 `http://localhost:8880/` only works on the operator's own machine. Per deployment the Portal needs the
-URL a browser can reach: on trevor today `EGERIA_ADVISOR_URL=http://egeria.pdr-associates.com:8880/`
-(from the live quickstart env); on a LAN demo the box's LAN or tailnet name. Both apps publish their ports
+URL a browser can reach, for example `EGERIA_ADVISOR_URL=http://egeria.example.com:8880/`; on a local network, the
+machine's name there. Both apps publish their ports
 on all interfaces in the compose runtime. Same for the new RE URL.
 
 ## 5. Ownership of files
