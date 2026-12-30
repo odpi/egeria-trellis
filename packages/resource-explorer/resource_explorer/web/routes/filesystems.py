@@ -1412,6 +1412,11 @@ class QueuedPress(BaseModel):
     chain: dict | None = None
 
 
+class ProfileInAChain(QueuedPress):
+    """The Profile press as one step of a queued chain (a stage survey, or a step's prerequisite): it waits for Egeria's
+    reports, because the next step reads the columns. Built by the queue only; a request body is never one."""
+
+
 #: The walk's content work a walk press may ask for: "" the default walk (names, sizes and times), "heads" the narrative
 #: file heads (Discovery), "hashes" the content hashes within the walk's budget (Assessment).
 WALK_CONTENT = ("", "heads", "hashes")
@@ -2983,7 +2988,11 @@ def run_filesystem_file_profiles(slug: str, req: QueuedPress = QueuedPress()) ->
 
     try:
         summary = fp.run_file_profiles(fs, registry, port_factory=lambda: fp.make_port(identity=Caller()))
-    except (fp.NothingToProfile, fp.AlreadyRunning, fp.ClaimLost, fp.EarlierProfileKept) as exc:
+        if isinstance(req, ProfileInAChain):
+            from resource_explorer.filesystem_press import say_progress
+
+            fp.finish_egeria_half(fs, registry, summary, lambda: fp.make_port(identity=Caller()), progress=say_progress)
+    except (fp.NothingToProfile, fp.AlreadyRunning, fp.ClaimLost, fp.EarlierProfileKept, fp.EgeriaResultsMissing) as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     return _press_answer(summary, PROFILE_ANSWER_KEYS, fp.profiles_view(registry, slug))
 

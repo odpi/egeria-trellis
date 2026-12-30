@@ -185,14 +185,20 @@ def _run_file_profiles(fs_entity, registry, **_) -> dict:
     """Profile the newest walk's data files: the same press as the file-profiles Run route (no second implementation),
     as the person or job that started the survey.
 
+    The files Egeria profiles are waited for and read back (`finish_egeria_half`).
+
     The press's own refusals (NothingToProfile, AlreadyRunning, ClaimLost, EarlierProfileKept) propagate; the executor
     records their words as this step's error, never an empty success. A run that was stored but could not read its files
     is an error too (`FileProfilesNotRead`). `words` is what the run found, in the route's own words."""
     from resource_explorer.surveyors.filesystem import file_profiles as fp
 
-    summary = fp.run_file_profiles(fs_entity, registry,
-                                   port_factory=lambda: fp.make_port(identity=_who_started_the_run()))
-    words = _run_words(fp.profiles_view, registry, fs_entity.slug)
+    def port():
+        return fp.make_port(identity=_who_started_the_run())
+
+    summary = fp.run_file_profiles(fs_entity, registry, port_factory=port)
+    # The steps after this one read the profiled columns, so the step ends when Egeria has answered.
+    unanswered = fp.finish_egeria_half(fs_entity, registry, summary, port)
+    words = " · ".join(w for w in (_run_words(fp.profiles_view, registry, fs_entity.slug), unanswered) if w)
     if summary.get("could_not_read"):
         raise FileProfilesNotRead(" · ".join(w for w in (str(summary["could_not_read"]), words) if w))
     return {"step": "file_profiles", **summary, "words": words}

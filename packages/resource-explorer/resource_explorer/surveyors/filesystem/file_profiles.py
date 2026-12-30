@@ -1096,6 +1096,68 @@ def read_back_egeria(fs_entity, registry, port: CsvSurveyPort, *, run_id: str | 
     return counts
 
 
+class EgeriaResultsMissing(RuntimeError):
+    """Egeria took the files and gave no profile for any of them in the time the run waits; the words say so."""
+
+
+#: A survey's wait for Egeria's CSV reports: how often it reads, how long it waits with nothing new, and at most.
+EGERIA_POLL_SECONDS = 5
+EGERIA_QUIET_SECONDS = 3 * 60
+EGERIA_WAIT_SECONDS = 30 * 60
+
+
+def finish_egeria_half(fs_entity, registry, summary: dict, port_factory: Callable[[], CsvSurveyPort], *,
+                       clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], Any] = time.sleep,
+                       progress: Callable[[str], Any] | None = None) -> str:
+    """Wait for the reports of the files `summary`'s run sent to Egeria and read them into that run, so the steps after
+    a survey's profile step have columns to work with. It goes on while reports keep coming.
+
+    Returns "" when every file was answered, else words for the files that were not. When Egeria gave no profile for any
+    of them: an earlier run's profile of those files is kept and this run's rows are removed (EarlierProfileKept);
+    with nothing earlier the run stays as it is, so its reports can still be read later (EgeriaResultsMissing)."""
+    if summary.get("egeria_half") not in (EGERIA_HALF_SUBMITTED, EGERIA_HALF_PARTIAL):
+        return ""
+    from resource_explorer.native_survey_run import port_session
+    from resource_explorer.surveyors.run_cancellation import raise_if_cancelled
+
+    slug, run_id = fs_entity.slug, summary["run_id"]
+    sent = {rel for rel, act in (summary.get("egeria_actions") or {}).items() if act.get("engine_action_guid")}
+    started = last_new = clock()
+    answered = 0
+    with port_session(port_factory()) as port:
+        while True:
+            counts = read_back_egeria(fs_entity, registry, port, run_id=run_id)
+            new = counts["read"] + counts["no_columns"]
+            missing = counts["waiting"] + counts["failed"]
+            answered += new
+            now = clock()
+            last_new = now if new else last_new
+            if not missing or now - last_new >= EGERIA_QUIET_SECONDS or now - started >= EGERIA_WAIT_SECONDS:
+                break
+            if progress is not None:
+                progress(f"Egeria has answered for {answered:,} of {_files(len(sent), 'CSV')}")
+            raise_if_cancelled("waiting for Egeria's file profiles")
+            sleep(EGERIA_POLL_SECONDS)
+    words = ""
+    if missing:
+        why = next(iter(counts["errors"].values()), "")
+        words = f"{_files(missing, 'CSV')} without a result from Egeria" + (f": {why}" if why else "")
+    if sent & _profiled_files(registry, slug, run_id):
+        return words
+    words = words or f"Egeria's reports on {_files(len(sent), 'CSV')} hold no column profile"
+    earlier = [r for r in registry.list_filesystem_file_column_runs(slug) if r < run_id]
+    if earlier and sent & _profiled_files(registry, slug, earlier[0]):
+        published = last_published_run(registry, slug, since_reset=False)
+        registry.add_filesystem_file_columns(slug, run_id, [], keep_also=(published,) if published else ())
+        raise EarlierProfileKept(f"{words} · {EARLIER_KEPT_WORDS}")
+    raise EgeriaResultsMissing(words)
+
+
+def _profiled_files(registry, slug: str, run_id: str) -> set[str]:
+    return {s["file_path"] for s in registry.filesystem_file_profile_states(slug, run_id)
+            if s["state"] in _HELD_STATES and s["state"] != SUBMITTED}
+
+
 # ── the run ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 class NothingToProfile(RuntimeError):

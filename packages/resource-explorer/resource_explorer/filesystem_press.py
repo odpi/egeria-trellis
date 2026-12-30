@@ -308,6 +308,8 @@ def _request_for(press: str, target: dict):
         return r.FolderSurveyRequest(publish=bool(target.get("publish")), content=target.get("content") or "")
     if press == "measure":
         return r.WalkExtensionsRequest(publish=bool(target.get("publish")), content=target.get("content") or "heads")
+    if press == "profile" and target.get("in_a_chain"):
+        return r.ProfileInAChain()
     if press == "layout-publish":
         return r.LayoutPublishBody(profile_id=target.get("profile_id") or "", mode=target.get("mode") or "advisory")
     if press == "layout-compare":
