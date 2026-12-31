@@ -104,11 +104,14 @@ You can add to Trellis without changing its code:
   [tutorial](packages/trellis-analytics/docs/TUTORIAL-ADD-AN-ANALYTIC-STEP-2026-10-30.md), which takes about an hour.
 - **Layout profiles.** Describe how your own folders should look. Usually you extend a profile that comes with Trellis, and
   change only what differs. See [the settings](packages/resource-explorer/docs/configuration-guide.md).
-- **Surveys and questions.** Choose the steps of a survey in a Dr.Egeria document, and add your own questions under
-  Admin > Question Catalog. See [Extending and customizing](packages/resource-explorer/docs/user-guide.md#7-extending-and-customizing).
+- **Surveys and questions.** Choose the steps of a survey in a Dr.Egeria document. An analysis you add can bring its own
+  questions. See [Extending and customizing](packages/resource-explorer/docs/user-guide.md#7-extending-and-customizing).
 - **Open data sources.** CKAN, DCAT-AP and Zenodo portals are built in. A package can add
   [an adapter for another kind](packages/resource-explorer/docs/open-data-adapters.md).
 - **Reports and dashboards.** Build report specs and dashboards in Egeria Advisor, and keep them in Egeria.
+
+If you run Trellis in containers, build your own image with the package in it. A package installed in a running container is
+lost when the container is replaced.
 
 Admin > Observe > Analytic steps lists the analysis steps that packages add. If a package can't be loaded, the page says why,
 and the others still work.
