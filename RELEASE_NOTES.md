@@ -6,6 +6,7 @@ This release makes Resource Explorer calmer to use and clearer about what it kno
 * **You can say how a store of files should be laid out**, check it, publish that layout to Egeria, and compare what
   Egeria finds with what Resource Explorer finds.
 * **You can ask of open data** whether you may use it, whether it is kept up to date, and what it really covers.
+* **You can extend it** with your own analyses, layouts, surveys, questions, reports and open data sources.
 * **It says what is missing.** "Not measured", "not run" and "none found" are different answers, and now look different.
 
 All of Trellis is a **Tech Preview**: Resource Explorer, Egeria Advisor and Trellis Studio. They are changing quickly, and
@@ -92,6 +93,25 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 - Someone who isn't signed in sees nothing private, and other people's private investigations stay out of lists, activity
   and runs.
 - Every way of starting, changing or removing something checks who is asking.
+
+## Extend it
+
+You can add to Trellis without changing its code:
+
+- **Analyses.** Write an analysis as a small Python package and install it. Its results appear with the built-in ones, with
+  a Run button and the question it answers. If it can't measure something, the page says why, in your words. Start from one
+  of the 13 example steps, and follow the
+  [tutorial](packages/trellis-analytics/docs/TUTORIAL-ADD-AN-ANALYTIC-STEP-2026-10-30.md), which takes about an hour.
+- **Layout profiles.** Describe how your own folders should look. Usually you extend a profile that comes with Trellis, and
+  change only what differs. See [the settings](packages/resource-explorer/docs/configuration-guide.md).
+- **Surveys and questions.** Choose the steps of a survey in a Dr.Egeria document, and add your own questions under
+  Admin > Question Catalog. See [Extending and customizing](packages/resource-explorer/docs/user-guide.md#7-extending-and-customizing).
+- **Open data sources.** CKAN, DCAT-AP and Zenodo portals are built in. A package can add
+  [an adapter for another kind](packages/resource-explorer/docs/open-data-adapters.md).
+- **Reports and dashboards.** Build report specs and dashboards in Egeria Advisor, and keep them in Egeria.
+
+Admin > Observe > Analytic steps lists the analysis steps that packages add. If a package can't be loaded, the page says why,
+and the others still work.
 
 ## For administrators
 
