@@ -6,7 +6,7 @@ are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases are named after the
 Egeria release they ship with. Pull requests are `#N` in this repository.
 
-## [6.4] - not yet released
+## [6.4] - 2027-01-01
 
 Released with Egeria 6.4 and pyegeria 6.4.0. All of Trellis is a Tech Preview. See
 [RELEASE_NOTES.md](RELEASE_NOTES.md) for the narrative, the known issues and the upgrade notes.
@@ -480,5 +480,5 @@ Resource Explorer and Egeria Advisor as early previews. See [RELEASE_NOTES.md](R
 - Design notes: files, open data, quality, extensibility, local dashboards, OSI metric exchange, feedback extraction,
   closed loop, re-index, hardware acceleration (#785, #786, #889, #939, #978, #984, #1011, #1016, #1035, #1072).
 
-[6.4]: https://github.com/dwolfson/trellis/compare/v6.3-tech-preview...HEAD
+[6.4]: https://github.com/odpi/egeria-trellis/compare/v6.3-tech-preview...v6.4.0
 [6.3 Tech Preview]: https://github.com/dwolfson/trellis/compare/b74b07f9...v6.3-tech-preview
