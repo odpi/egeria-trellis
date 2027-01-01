@@ -149,6 +149,8 @@ def _run_press(registry, target: dict, step: dict, chain: dict | None, by: str, 
     from resource_explorer.filesystem_stage_surveys import EGERIA_SURVEY_PRESS
 
     step_target: dict = {"slug": target["slug"], "press": step["press"]}
+    if step["press"] == "profile":
+        step_target["in_a_chain"] = True         # it waits for Egeria's reports: the next step reads the columns
     if step.get("content"):
         step_target["content"] = step["content"]
     if step.get("profile_id"):

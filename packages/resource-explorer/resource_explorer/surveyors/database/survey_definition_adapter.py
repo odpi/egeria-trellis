@@ -136,6 +136,18 @@ def _run_db_derived(db_entity, registry, **_) -> dict:
     }
 
 
+class ProfileNotMade(RuntimeError):
+    """A profiling step's own section could not be made; the words are the surveyor's reason."""
+
+
+def _raise_if_not_made(result: dict, failed_words: str) -> None:
+    """The surveyor keeps going when one section fails and records why. For the step that asked for that section this is
+    the step's error, never "ok"; what an earlier run stored is untouched."""
+    for error in result.get("errors") or []:
+        if str(error).startswith(failed_words):
+            raise ProfileNotMade(str(error))
+
+
 def _run_postgres_column_profile(
     db_entity, registry, db_user: str = "", db_pwd: str = "",
     sampling: dict | None = None, read_egeria_catalog: bool = True,
@@ -160,7 +172,7 @@ def _run_postgres_column_profile(
     platform what exists has established nothing about whether a column
     matches something, and the two must not render alike.
     """
-    from resource_explorer.surveyors.database.database_surveyor import DatabaseSurveyor
+    from resource_explorer.surveyors.database.database_surveyor import COLUMN_PROFILE_FAILED, DatabaseSurveyor
 
     from resource_explorer.surveyors.database.egeria_reference_catalog import (
         ReferenceCatalog,
@@ -202,6 +214,7 @@ def _run_postgres_column_profile(
         steps=["column_profile"], sampling_overrides=sampling, reference_catalog=catalog,
         surveyed_at=scan_surveyed_at or None,
     )
+    _raise_if_not_made(result, COLUMN_PROFILE_FAILED)
     return {
         "schema_info": result.get("schema_info", {}),
         "column_profile": result.get("column_profile", {}),
@@ -234,13 +247,14 @@ def _run_postgres_nested_columns(
     part of a default survey. `sampling` is the same §5.8 configuration
     surface, resolved at the run scope.
     """
-    from resource_explorer.surveyors.database.database_surveyor import DatabaseSurveyor
+    from resource_explorer.surveyors.database.database_surveyor import NESTED_COLUMNS_FAILED, DatabaseSurveyor
 
     surveyor = DatabaseSurveyor(db_entity, {"user": db_user, "password": db_pwd}, registry)
     result = surveyor.survey(
         steps=["nested_columns"], sampling_overrides=sampling,
         surveyed_at=scan_surveyed_at or None,
     )
+    _raise_if_not_made(result, NESTED_COLUMNS_FAILED)
     return {
         "schema_info": result.get("schema_info", {}),
         "nested_columns": result.get("nested_columns", {}),

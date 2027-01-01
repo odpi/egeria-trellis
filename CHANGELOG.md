@@ -6,9 +6,9 @@ are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases are named after the
 Egeria release they ship with. Pull requests are `#N` in this repository.
 
-## [6.4] - not yet released
+## [6.4] - 2027-01-01
 
-Released with Egeria 6.4 and pyegeria 6.3.20. All of Trellis is a Tech Preview. See
+Released with Egeria 6.4 and pyegeria 6.4.0. All of Trellis is a Tech Preview. See
 [RELEASE_NOTES.md](RELEASE_NOTES.md) for the narrative, the known issues and the upgrade notes.
 
 ### Added
@@ -145,7 +145,7 @@ Released with Egeria 6.4 and pyegeria 6.3.20. All of Trellis is a Tech Preview. 
   your own rating and notes. The page lists them before the press, and says afterwards what went and what didn't.
 - **`POST /api/databases/{slug}/publish` is retired** and answers 410. Use `POST /api/catalogue-scope/{slug}/commit`, which
   publishes with the database's stored login.
-- **pyegeria 6.3.20 or later is required** (#1147, #1150, #1161, #1185, #1215, #1280, #1288, #1295, #1298).
+- **pyegeria 6.4.0 or later is required** (#1147, #1150, #1161, #1185, #1215, #1280, #1288, #1295, #1298).
 - **Roles in Resource Explorer come from Egeria.** Members of the security groups `ResourceExplorerAdmins` and
   `ResourceExplorerCurators` are admins and curators; everyone else is a user (#1271, #1274).
 - **A GitHub repository is published as a source control library** on a GitHub platform, no longer as a plain asset, and is
@@ -194,6 +194,13 @@ Released with Egeria 6.4 and pyegeria 6.3.20. All of Trellis is a Tech Preview. 
   replaces one that Publish itself wrote earlier. To change any other recorded owner, change it in Egeria (#1402).
   A repository's Publish page now says it too, beside the report's result.
 
+- **A survey's profile step runs as the person who started the survey**, or as the scheduled job that did. It waits for the
+  files Egeria profiles, so the steps after it have columns to work with. If the files
+  can't be read, the step says why and ends in error, and the earlier profile is kept: an empty profile no longer replaces
+  a good one. The same goes for a database's column profiles and for open data whose files can't be downloaded.
+- **A folder survey where Egeria's own Folder Survey leads** no longer ends in error. The listing step says that Egeria
+  does it.
+- **A database's Publish says "sign in again"** when Egeria has restarted since you signed in, as a folder's does.
 - **Compare with Egeria** names each missing file or folder, and says what is wrong in words rather than Egeria's codes.
 - **Surveys in an Egeria that kept its data through an upgrade can be updated**: `resource-explorer repair update-surveys`
   sends only what is missing. Until then, a survey and its run say which steps Egeria's copy doesn't have; before, the page
@@ -473,5 +480,5 @@ Resource Explorer and Egeria Advisor as early previews. See [RELEASE_NOTES.md](R
 - Design notes: files, open data, quality, extensibility, local dashboards, OSI metric exchange, feedback extraction,
   closed loop, re-index, hardware acceleration (#785, #786, #889, #939, #978, #984, #1011, #1016, #1035, #1072).
 
-[6.4]: https://github.com/dwolfson/trellis/compare/v6.3-tech-preview...HEAD
+[6.4]: https://github.com/odpi/egeria-trellis/compare/v6.3-tech-preview...v6.4.0
 [6.3 Tech Preview]: https://github.com/dwolfson/trellis/compare/b74b07f9...v6.3-tech-preview

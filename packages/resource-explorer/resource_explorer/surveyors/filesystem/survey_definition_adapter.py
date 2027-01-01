@@ -45,14 +45,34 @@ class FolderSurveyNotRunHere(RuntimeError):
     """The folder-survey step was asked where Resource Explorer's walk does not lead; the words say why."""
 
 
+class EgeriaDoesTheFolderSurvey(FolderSurveyNotRunHere):
+    """Egeria's own Folder Survey leads on this file system: the listing is Egeria's step, not one that failed here."""
+
+
+#: A survey's step entry and its one-line summary when the listing is Egeria's step.
+EGERIA_DOES_THIS_WORDS = ("Egeria does this step: its Folder Survey lists this file system. "
+                          "Run it from the file system's folder survey card")
+EGERIA_DOES_THIS_SHORT = "done by Egeria"
+
+
+def _inventory_step(fs_entity, registry, **kwargs) -> dict:
+    """The survey's inventory step. Where Egeria's Folder Survey leads there is nothing for Resource Explorer to do: the
+    step is declined with a sentence saying so and the survey goes on, with no error. Any other refusal is an error."""
+    try:
+        return _run_filesystem_inventory(fs_entity, registry, **kwargs)
+    except EgeriaDoesTheFolderSurvey:
+        return {"skipped_by_design": EGERIA_DOES_THIS_WORDS, "skipped_word": EGERIA_DOES_THIS_SHORT}
+
+
 def _run_filesystem_inventory(fs_entity, registry, fork=None, content_work=None, **_) -> dict:
     """The file system's folder survey, led by whoever can read the path (Files step 2).
 
     The stored reachability state decides who leads (the probe launches nothing in Egeria):
 
     * Egeria is expected to read (or has been shown to read) the canonical mount: Egeria's Folder Survey leads, run
-      from the survey card. This step measures NOTHING Egeria lists as its own, and REFUSES (`FolderSurveyNotRunHere`,
-      the executor records it as the step's error), exactly as the folder-survey route does; it never succeeds empty.
+      from the survey card. This step measures NOTHING Egeria lists as its own, and REFUSES
+      (`EgeriaDoesTheFolderSurvey`), exactly as the folder-survey route does; it never succeeds empty. In a survey,
+      `_inventory_step` turns that refusal into "Egeria does this step", which is not an error.
     * Resource Explorer leads (only it can read the path, Egeria's mounts are unknown, or Egeria failed to read it): the walk runs here, names sizes and times
       only (no file is opened), and PERSISTS the result. Whether it may be PUBLISHED as "Egeria could not reach the
       path" is decided at publish, from the stored probe row (`_publish`).
@@ -81,7 +101,7 @@ def _run_filesystem_inventory(fs_entity, registry, fork=None, content_work=None,
         # Same refusal as the folder-survey route, never an empty success: this step is Resource Explorer's walk, and
         # it says why it did not run.
         if fork.state in (file_reach.EGERIA, file_reach.EXPECTED):
-            raise FolderSurveyNotRunHere(
+            raise EgeriaDoesTheFolderSurvey(
                 f"{fork.sentence} · Egeria's Folder Survey leads; run it from the file system's folder survey card. "
                 "Resource Explorer measures none of what that survey lists here")
         raise FolderSurveyNotRunHere(file_reach.refusal_words(fork, for_egeria_lead=False))
@@ -143,16 +163,45 @@ def _run_words(view, registry, slug: str) -> str:
         return ""
 
 
-def _run_file_profiles(fs_entity, registry, **_) -> dict:
-    """Profile the newest walk's data files: the same press as the file-profiles Run route (no second implementation).
+class FileProfilesNotRead(RuntimeError):
+    """The profile run could not read the files it was asked to; the words say which and why."""
 
-    The press's own refusals (NothingToProfile, AlreadyRunning, ClaimLost) propagate; the executor records their words
-    as this step's error, never an empty success. `words` is what the run found, in the route's own words."""
-    from resource_explorer.egeria_clients import Caller
+
+def _who_started_the_run():
+    """The identity Egeria's half of a survey's file profile runs as: the person who pressed the survey (their held
+    session), else whoever the run already acts as (the signed-in person, or the job for a scheduled run). A pressed run
+    whose session has ended is refused, never carried on as the service account."""
+    from resource_explorer import presser_hold
+    from resource_explorer.egeria_clients import CallerTokenExpired, current_principal
+
+    try:
+        with presser_hold.publishing_as_presser():
+            return current_principal()
+    except presser_hold.PresserSignInExpired:
+        raise CallerTokenExpired() from None
+
+
+def _run_file_profiles(fs_entity, registry, **_) -> dict:
+    """Profile the newest walk's data files: the same press as the file-profiles Run route (no second implementation),
+    as the person or job that started the survey.
+
+    The files Egeria profiles are waited for and read back (`finish_egeria_half`).
+
+    The press's own refusals (NothingToProfile, AlreadyRunning, ClaimLost, EarlierProfileKept) propagate; the executor
+    records their words as this step's error, never an empty success. A run that was stored but could not read its files
+    is an error too (`FileProfilesNotRead`). `words` is what the run found, in the route's own words."""
     from resource_explorer.surveyors.filesystem import file_profiles as fp
 
-    summary = fp.run_file_profiles(fs_entity, registry, port_factory=lambda: fp.make_port(identity=Caller()))
-    return {"step": "file_profiles", **summary, "words": _run_words(fp.profiles_view, registry, fs_entity.slug)}
+    def port():
+        return fp.make_port(identity=_who_started_the_run())
+
+    summary = fp.run_file_profiles(fs_entity, registry, port_factory=port)
+    # The steps after this one read the profiled columns, so the step ends when Egeria has answered.
+    unanswered = fp.finish_egeria_half(fs_entity, registry, summary, port)
+    words = " · ".join(w for w in (_run_words(fp.profiles_view, registry, fs_entity.slug), unanswered) if w)
+    if summary.get("could_not_read"):
+        raise FileProfilesNotRead(" · ".join(w for w in (str(summary["could_not_read"]), words) if w))
+    return {"step": "file_profiles", **summary, "words": words}
 
 
 def _run_narrative_docs(fs_entity, registry, **_) -> dict:
@@ -371,7 +420,7 @@ _ADAPTER = ResourceTypeAdapter(
     # RE's candidate lookup.
     technology_type="File System Directory",
     re_analysis_steps={
-        "filesystem_inventory": _run_filesystem_inventory,
+        "filesystem_inventory": _inventory_step,
         "file_profiles": _run_file_profiles,
         "narrative_docs": _run_narrative_docs,
         "file_data_class_match": _run_file_data_class_match,
