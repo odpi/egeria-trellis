@@ -6,12 +6,13 @@ This release makes Resource Explorer calmer to use and clearer about what it kno
 * **You can say how a store of files should be laid out**, check it, publish that layout to Egeria, and compare what
   Egeria finds with what Resource Explorer finds.
 * **You can ask of open data** whether you may use it, whether it is kept up to date, and what it really covers.
+* **You can extend it** with your own analyses, layouts, surveys, questions, reports and open data sources.
 * **It says what is missing.** "Not measured", "not run" and "none found" are different answers, and now look different.
 
 All of Trellis is a **Tech Preview**: Resource Explorer, Egeria Advisor and Trellis Studio. They are changing quickly, and
 your feedback shapes where they go next.
 
-This release needs **Egeria 6.4** and ships with **pyegeria 6.3.20**. If you are on Egeria 6.3, upgrade Egeria first. For the changes to the Egeria platform itself,
+This release needs **Egeria 6.4** and ships with **pyegeria 6.4.0**. If you are on Egeria 6.3, upgrade Egeria first. For the changes to the Egeria platform itself,
 see the [Egeria release notes](https://egeria-project.org/release-notes/latest/). Please read the
 [upgrade notes](#upgrade-notes) before you upgrade.
 
@@ -93,6 +94,28 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
   and runs.
 - Every way of starting, changing or removing something checks who is asking.
 
+## Extend it
+
+You can add to Trellis without changing its code:
+
+- **Analyses.** Write an analysis as a small Python package and install it. Its results appear with the built-in ones, with
+  a Run button and the question it answers. If it can't measure something, the page says why, in your words. Start from one
+  of the 13 example steps, and follow the
+  [tutorial](packages/trellis-analytics/docs/TUTORIAL-ADD-AN-ANALYTIC-STEP-2026-10-30.md), which takes about an hour.
+- **Layout profiles.** Describe how your own folders should look. Usually you extend a profile that comes with Trellis, and
+  change only what differs. See [the settings](packages/resource-explorer/docs/configuration-guide.md).
+- **Surveys and questions.** Choose the steps of a survey in a Dr.Egeria document. An analysis you add can bring its own
+  questions. See [Extending and customizing](packages/resource-explorer/docs/user-guide.md#7-extending-and-customizing).
+- **Open data sources.** CKAN, DCAT-AP and Zenodo portals are built in. A package can add
+  [an adapter for another kind](packages/resource-explorer/docs/open-data-adapters.md).
+- **Reports and dashboards.** Build report specs and dashboards in Egeria Advisor, and keep them in Egeria.
+
+If you run Trellis in containers, build your own image with the package in it. A package installed in a running container is
+lost when the container is replaced.
+
+Admin > Observe > Analytic steps lists the analysis steps that packages add. If a package can't be loaded, the page says why,
+and the others still work.
+
 ## For administrators
 
 - Both images run under an arbitrary user id, as OpenShift requires, and database schema changes can be applied as a
@@ -105,12 +128,6 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 
 ## Known issues
 
-- **The clinical trials workbook runs once on each Egeria.** If you run it a second time, the hospitals' deliveries are
-  refused. To run it again, start from a new Egeria.
-- **The Unity Catalog notebook stops at "Provision a new catalog".** Egeria refuses to link the new catalog to its
-  server, so the steps after it can't be run.
-- **Data lake files can be catalogued twice** after you run the clinical trials workbook. The files themselves are not
-  changed.
 - **Directory Layouts lists at most 100 violations for a folder** by default. The count is the true total, and the page
   says when the list is shorter.
 
@@ -130,7 +147,7 @@ see the [Egeria release notes](https://egeria-project.org/release-notes/latest/)
 - **Add the login to owners written by an earlier release**, if your Egeria kept its data. Publish now records the owner's
   login with the owner. Run `resource-explorer repair owner-logins` to see which owners it would complete, then the same
   command with `--apply`. Run it once for each Resource Explorer that publishes to this Egeria.
-- **pyegeria 6.3.20 is the version this release ships with**, for Resource Explorer, Egeria Advisor and Studio. Older
+- **pyegeria 6.4.0 is the version this release ships with**, for Resource Explorer, Egeria Advisor and Studio. Older
   versions don't work with it. Run `uv sync` from the workspace root.
 - **Publish Lakehouse and BIDS layouts again** if you published them with an earlier pyegeria. On the file system's
   Assessment page, under Layout profiles, press Publish to Egeria, then run Egeria's folder survey. Until you do, Egeria

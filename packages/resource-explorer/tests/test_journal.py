@@ -6,6 +6,8 @@ fresh registry and the route with a faked identity.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -25,11 +27,14 @@ def registry(tmp_path):
 class TestAppendOnly:
     def test_entries_accumulate_newest_first_and_nothing_is_overwritten(self, registry):
         j = Journal(registry)
+        before = datetime.now(timezone.utc)
         j.write("repo", "p", author="a", body="Picked up during scouting.")
         j.write("repo", "p", author="a", body="Dependency count moved 57 → 68.")
+        after = datetime.now(timezone.utc)
         entries = j.entries("repo", "p")
         assert [e["body"] for e in entries] == ["Dependency count moved 57 → 68.", "Picked up during scouting."]
-        assert all(e["author"] == "a" and e["written_at"].startswith("2026") for e in entries)
+        assert all(e["author"] == "a" for e in entries)
+        assert all(before <= datetime.fromisoformat(e["written_at"]) <= after for e in entries)
 
     def test_an_entry_needs_an_author_and_a_body(self, registry):
         j = Journal(registry)

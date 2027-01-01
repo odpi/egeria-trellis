@@ -8,6 +8,8 @@ test is what the server stamps.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -39,14 +41,16 @@ def signed_in_as(monkeypatch, user_id):
 class TestJudgements:
     def test_author_and_date_are_stamped_by_the_server(self, client, monkeypatch):
         signed_in_as(monkeypatch, "peterprofile")
+        before = datetime.now(timezone.utc)
         r = client.patch("/api/context/repo/p/field", json={
             "key": "sensitivity", "value": "internal", "kind": "judgement",
             "evidence": {"cve_scan": "2026-09-03T00:00:00"},
         })
+        after = datetime.now(timezone.utc)
         assert r.status_code == 200, r.text
         f = r.json()["field"]
         assert f["author"] == "peterprofile"
-        assert f["set_at"].startswith("2026")
+        assert before <= datetime.fromisoformat(f["set_at"]) <= after
         assert f["evidence"] == {"cve_scan": "2026-09-03T00:00:00"}
         assert f["kind"] == "judgement"
 
